@@ -73,9 +73,12 @@ export async function probeFrames(
   return totalMs / Math.max(1, good);
 }
 
-/** Seconds a video takes to make: its frames, the sound, and a second to finish. */
+/**
+ * Seconds a video takes to make: its frames or its sound, whichever takes longer, as they are made together,
+ * and a second to finish.
+ */
 export function videoSeconds(frames: number, msPerFrame: number, duration: number, withAudio: boolean): number {
-  return Math.round((frames * msPerFrame + (withAudio ? duration * AUDIO_RENDER_MS_PER_SECOND : 0) + 1000) / 1000);
+  return Math.round((Math.max(frames * msPerFrame, withAudio ? duration * AUDIO_RENDER_MS_PER_SECOND : 0) + 1000) / 1000);
 }
 
 /** Seconds a GIF takes to make: drawing and encoding each frame, and a second to finish. */

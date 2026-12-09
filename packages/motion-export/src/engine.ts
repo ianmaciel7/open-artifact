@@ -69,6 +69,16 @@ export interface ExportEngine {
 const audible = (sound: FilmSound | null): sound is FilmSound =>
   sound !== null && (sound.score.sounds.length > 0 || (sound.speech?.clips.length ?? 0) > 0 || (sound.footage?.pieces.length ?? 0) > 0);
 
+/**
+ * The film's sound, rendered while the frames are drawn: the encoder waits for it after the last frame. A failure
+ * after the export stopped for another reason is let go.
+ */
+const soundOf = (sound: FilmSound): Promise<AudioBuffer> => {
+  const buffer = renderFilmAudio(sound).then((render) => render.buffer);
+  buffer.catch(() => undefined);
+  return buffer;
+};
+
 const withSignal = (signal: AbortSignal | undefined): { signal?: AbortSignal } => (signal !== undefined ? { signal } : {});
 
 /** Makes videos, GIFs and MOVs of the film a FrameSource draws. */
@@ -194,12 +204,8 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
       const plan = await planFor(film, settings);
       if (plan === null) throw new VideoUnsupportedError();
       const sound = source.sound();
-      let audio: AudioBuffer | null = null;
-      if (plan.format.audioCodec !== null && audible(sound)) {
-        run.onProgress?.({ done: 0, total: plan.frames, phase: 'audio' });
-        audio = (await renderFilmAudio(sound)).buffer;
-      }
       if (isAborted(run.signal)) throw exportAbortError();
+      const audio = plan.format.audioCodec !== null && audible(sound) ? soundOf(sound) : null;
       const made = await withStage((frame) =>
         encodeVideo({
           plan,
@@ -260,12 +266,8 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
       const film = facts();
       const plan = planMovFrames(film, choices);
       const sound = source.sound();
-      let audio: AudioBuffer | null = null;
-      if (audible(sound)) {
-        run.onProgress?.({ done: 0, total: plan.frames, phase: 'audio' });
-        audio = (await renderFilmAudio(sound)).buffer;
-      }
       if (isAborted(run.signal)) throw exportAbortError();
+      const audio = audible(sound) ? soundOf(sound) : null;
       const made = await withStage((frame) =>
         encodeMov({
           plan,

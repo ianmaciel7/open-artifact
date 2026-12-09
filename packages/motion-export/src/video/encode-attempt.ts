@@ -1,7 +1,7 @@
 import { AudioBufferSource, CanvasSource } from 'mediabunny';
 import type { EncodedPacket } from 'mediabunny';
 import { EncoderFailure, EncoderSilentError, ExportCheckError, SkippedVideoFramesError, asError, exportAbortError, isAborted } from '../errors.ts';
-import { renderExportFrames } from '../frames.ts';
+import { afterFrames, renderExportFrames } from '../frames.ts';
 import { EXPORT_AUDIO_BITRATE } from '../plan.ts';
 import type { ExportFrame, ExportProgress, HeldFrames } from '../types.ts';
 import { withVisibleTimeout } from '../visibility.ts';
@@ -20,8 +20,8 @@ export const SUPERSAMPLE_SCALE = 2;
 export interface VideoEncodeOptions {
   plan: VideoPlan;
   frame: ExportFrame;
-  /** The film's sound, rendered; null for a silent file. */
-  audio: AudioBuffer | null;
+  /** The film's sound, rendered while the frames are drawn (every try waits for the same one); null for a silent file. */
+  audio: Promise<AudioBuffer> | null;
   supersample?: boolean;
   /** How long the encoder may stay silent, while the page is visible, before the try is given up. */
   firstPacketMs?: number;
@@ -109,6 +109,8 @@ export async function encodeVideoAttempt(options: VideoEncodeOptions, context: A
   const audioSource =
     options.audio !== null && plan.format.audioCodec !== null ? new AudioBufferSource({ codec: plan.format.audioCodec, bitrate: EXPORT_AUDIO_BITRATE }) : null;
   if (audioSource !== null) output.addAudioTrack(audioSource);
+  const sound = audioSource !== null && options.audio !== null ? options.audio : null;
+  const soundAfterFrames = sound === null ? null : afterFrames(sound, plan.frames, onProgress, signal);
 
   let rejectEncoder: (reason: unknown) => void = () => undefined;
   const encoderAborted = new Promise<never>((_resolve, reject) => {
@@ -169,10 +171,12 @@ export async function encodeVideoAttempt(options: VideoEncodeOptions, context: A
         if (bitmap !== null) draw.drawImage(bitmap, 0, 0, plan.width, plan.height);
       },
       commit: (index) => run(videoSource.add(index / plan.fps, 1 / plan.fps)),
+      ...(sound !== null ? { alongside: sound } : {}),
     });
+    const buffer = soundAfterFrames === null ? null : await soundAfterFrames();
     onProgress({ done: plan.frames, total: plan.frames, phase: 'mux' });
-    if (audioSource !== null && options.audio !== null) {
-      await audioSource.add(options.audio);
+    if (audioSource !== null && buffer !== null) {
+      await audioSource.add(buffer);
       audioSource.close();
     }
     videoSource.close();

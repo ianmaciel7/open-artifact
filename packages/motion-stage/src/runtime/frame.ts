@@ -40,6 +40,7 @@ function snapshot(ask: FrameAsk, scale: number, t: FilmSeconds): Omit<FrameReply
         height,
         mediaScale: ask.smallMedia ? scale : 1,
         fx: ask.readFx ? null : parts.fxWatch,
+        blank: parts.fxWatch.blank() ? parts.fxCanvas : null,
         smoothAt: ask.smooth ? scale : 0,
         warn: warnOnce,
         lift: lifted === null ? null : backdrop,

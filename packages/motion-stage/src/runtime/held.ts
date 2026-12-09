@@ -113,6 +113,7 @@ async function pictureAt(need: HeldNeed, scale: number, look: HeldLook, gone: ()
       height,
       mediaScale: look.smallMedia === true ? scale : 1,
       fx: look.readFx === true ? null : parts.fxWatch,
+      blank: parts.fxWatch.blank() ? parts.fxCanvas : null,
       smoothAt: look.smooth === true ? scale : 0,
       warn: (video, key, message) => {
         missing = true;

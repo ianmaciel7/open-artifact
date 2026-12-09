@@ -1,5 +1,6 @@
 import { RealMutationObserver, realNow } from './determinism.ts';
 import { attachFontStyle, stackCss } from './fonts.ts';
+import { fxTouches } from './fx-touches.ts';
 import { el } from './kit/dom.ts';
 import { stageSize } from './stage-size.ts';
 import type { FxPicture } from './snapshot/serialize.ts';
@@ -19,60 +20,65 @@ const FX_HARMLESS = new Set(
 export interface FxWatch extends FxPicture {
   clear(width: number, height: number): void;
   reset(): void;
+  /** Nothing has drawn on the canvas since it was last known to hold no pixels: a snapshot need not read it. */
+  blank(): boolean;
   end(): void;
 }
 
 function watchFx(canvas: HTMLCanvasElement, context: CanvasRenderingContext2D): FxWatch {
-  let touches = 0;
-  let clearedAt = -1;
-  let blankAt = -1;
+  const known = fxTouches();
   let kept: { at: number; url: string } | null = null;
   const proto: object = Object.getPrototypeOf(context);
   const clearRect = context.clearRect;
   const touch = (): void => {
-    touches++;
+    known.touch();
   };
   // On this one context, which every getContext('2d') on #fx returns: a film's own canvases keep the browser's methods.
   for (const name of Object.getOwnPropertyNames(proto)) {
     const method: unknown = Object.getOwnPropertyDescriptor(proto, name)?.value;
     if (typeof method !== 'function' || FX_HARMLESS.has(name)) continue;
+    const clips = name === 'clip';
     Object.defineProperty(context, name, {
       configurable: true,
       writable: true,
       enumerable: true,
       value(this: unknown, ...args: unknown[]): unknown {
-        touches++;
+        known.touch();
+        if (clips) known.clip();
         return Reflect.apply(method, this, args);
       },
     });
   }
   const sized = new RealMutationObserver(touch);
   const sizedNow = (): void => {
-    if (sized.takeRecords().length) touches++;
+    if (sized.takeRecords().length) known.touch();
   };
   sized.observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] });
   canvas.addEventListener('contextlost', touch);
   canvas.addEventListener('contextrestored', touch);
-  // The stage's own wipes are touches only where they may change something: a clip the film left on narrows a clear, and a reset drops it.
   return {
     canvas,
     clear(width, height) {
       sizedNow();
       context.setTransform(1, 0, 0, 1, 0, 0);
       clearRect.call(context, 0, 0, width, height);
-      if (touches !== clearedAt) clearedAt = ++touches;
+      known.cleared(canvas.width <= width && canvas.height <= height);
     },
     reset() {
       sizedNow();
       // Giving a canvas its own width again blanks it and its state.
       canvas.width = canvas.width;
       sized.takeRecords();
-      if (touches !== blankAt) blankAt = clearedAt = ++touches;
+      known.reset();
     },
     png() {
       sizedNow();
-      if (kept === null || kept.at !== touches) kept = { at: touches, url: canvas.toDataURL('image/png') };
+      if (kept === null || kept.at !== known.at()) kept = { at: known.at(), url: canvas.toDataURL('image/png') };
       return kept.url;
+    },
+    blank() {
+      sizedNow();
+      return known.blank();
     },
     end() {
       sized.disconnect();

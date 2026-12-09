@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { playSeconds } from '@openartifactsai/motion-core';
 import { createMovWriter } from '@openartifactsai/wasm-motion';
-import type { MovWriter } from '@openartifactsai/wasm-motion';
+import type { MovSound, MovWriter } from '@openartifactsai/wasm-motion';
 import { MovMemoryError } from '../src/errors.ts';
 import type { ExportSurface } from '../src/gif/surface.ts';
 import { encodeMov, isOutOfMemory } from '../src/mov/encode.ts';
@@ -41,7 +41,9 @@ test('an estimate counts the busiest frame probed for each second, and the sound
   assert.ok(silent.bytesPerSecond > 30 * 32 * 18 * 4 * 0.5, 'noise hardly compresses');
   assert.equal(silent.bytes, Math.round(estimateMovHeaderBytes(plan.frames) + silent.bytesPerSecond * 10));
   assert.equal(loud.bytes - silent.bytes, 10 * STEREO_PCM_BYTES_PER_SECOND);
-  assert.equal(movSeconds(300, 20, 5, 10, true), Math.round((300 * 25 + 2500) / 1000 + 1));
+  // The sound is rendered while the frames are drawn: only the longer of the two counts.
+  assert.equal(movSeconds(300, 20, 5, 10, true), Math.round((300 * 25) / 1000 + 1));
+  assert.equal(movSeconds(30, 20, 5, 10, true), Math.round(2500 / 1000 + 1));
 });
 
 const shown: Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'> = { hidden: false, addEventListener: () => undefined, removeEventListener: () => undefined };
@@ -128,4 +130,51 @@ test('a file the browser could not keep counts as out of memory', async () => {
   } finally {
     globalThis.Blob = kept;
   }
+});
+
+const quiet = (): AudioBuffer =>
+  ({ numberOfChannels: 2, length: 480, sampleRate: 48_000, duration: 0.01, getChannelData: () => new Float32Array(480) }) as unknown as AudioBuffer;
+
+test('a MOV’s frames are drawn while its sound is rendered, and the sound is waited for after them', async () => {
+  let give: (audio: AudioBuffer) => void = () => undefined;
+  const audio = new Promise<AudioBuffer>((resolve) => {
+    give = resolve;
+  });
+  const phases: string[] = [];
+  const seen: { sound?: MovSound | null } = {};
+  const make: typeof createMovWriter = (options) => {
+    const real = createMovWriter(options);
+    return {
+      add: (pixels) => real.add(pixels),
+      get byteLength() {
+        return real.byteLength;
+      },
+      finish: (sound) => {
+        seen.sound = sound;
+        return real.finish(sound);
+      },
+      dispose: () => real.dispose(),
+    };
+  };
+  const made = encodeMov({ plan: tiny, frame, audio, supersample: false, surface: clear, page, writer: make, onProgress: (progress) => phases.push(progress.phase) });
+  while (!phases.includes('audio')) await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(phases.filter((phase) => phase === 'frames').length, tiny.frames, 'every frame is drawn before the sound has come');
+  assert.equal('sound' in seen, false, 'nothing is written before the sound has come');
+  give(quiet());
+  await made;
+  assert.deepEqual(phases.slice(-2), ['audio', 'mux']);
+  assert.equal(seen.sound?.pcm.length, 480 * 2 * 2);
+});
+
+test('a MOV whose sound fails stops with the sound’s error, without drawing every frame', async () => {
+  const broken = new Error('the sound could not be rendered');
+  let asked = 0;
+  const counting: ExportFrame = () => {
+    asked++;
+    return new Promise<ImageBitmap>((resolve) => setTimeout(() => resolve(bitmap()), 5));
+  };
+  const long: MovPlan = { ...tiny, frames: 1000 };
+  const audio = new Promise<AudioBuffer>((_resolve, reject) => setTimeout(() => reject(broken), 20));
+  await assert.rejects(encodeMov({ plan: long, frame: counting, audio, supersample: false, surface: clear, page }), (error: unknown) => error === broken);
+  assert.ok(asked < long.frames);
 });

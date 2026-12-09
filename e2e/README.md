@@ -264,9 +264,10 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - At 1200px two bars float on top. Playback holds Play, Back to the start and Loop, a divider, then the time (and Mute, for a film with sound); Actions ends with Export, Full screen, More and Properties. Neither has a shape menu or a Comments button (comments sit in the Shell's header).
 - At 340px the two join into one bar at the bottom, with Properties in it.
 
-**Motion: stills without a login keychain** (`motion-stills.test.mjs`, one case, Chrome only; skipped on Windows)
+**Motion: stills without a login keychain, and `kit.fx` drawn part of the time** (`motion-stills.test.mjs`, two cases, Chrome only; skipped on Windows)
 
 - Under a `HOME` with no login keychain, `stills` draws a PNG, and on macOS its Chrome is started with `--use-mock-keychain`, so it never stops at "Keychain Not Found". The browser runs through a stand-in that writes down its switches and, on macOS, will not start Chrome without that one: before the fix the case fails there instead of putting the dialog on the screen.
+- A frame does not read the `#fx` canvas while nothing has drawn on it since it was cleared, and still takes every drawing: in one run of stills, a scene's red box on `kit.fx` (from 1 s to 2 s of the scene) is in the still at 3.5 s and gone at 2.5 s and 4.5 s, and another scene's fill through a clip on the left half is red on the left only at 5.75 s and gone at 6.5 s.
 
 **Sheets** (`sheets.test.mjs`)
 

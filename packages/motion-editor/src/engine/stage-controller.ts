@@ -35,6 +35,8 @@ export interface StageEvents {
 type FramePull = {
   resolve(message: FrameMessage): void;
   reject(error: Error): void;
+  /** Gives the pull up as not answered in time. */
+  late(): void;
   timer: ReturnType<typeof setTimeout>;
 };
 
@@ -211,7 +213,7 @@ export class StageController {
       const late = (): void =>
         this.#settlePull(seq, new StageFrameError(frameTimedOut(request.t, STAGE_FRAME_TIMEOUT_MS / 1000), { hold: true, env: true }));
       const timer = setTimeout(late, STAGE_FRAME_TIMEOUT_MS);
-      this.#pulls.set(seq, { resolve, reject, timer });
+      this.#pulls.set(seq, { resolve, reject, late, timer });
       port.send({
         type: 'frame',
         seq,
@@ -323,6 +325,11 @@ export class StageController {
     if (pull === undefined) return;
     this.#pulls.delete(seq);
     clearTimeout(pull.timer);
+    // The stage draws its pulls in turn: one asked behind this one has its whole time from now.
+    for (const waiting of this.#pulls.values()) {
+      clearTimeout(waiting.timer);
+      waiting.timer = setTimeout(waiting.late, STAGE_FRAME_TIMEOUT_MS);
+    }
     if (outcome instanceof Error) pull.reject(outcome);
     else pull.resolve(outcome);
   }

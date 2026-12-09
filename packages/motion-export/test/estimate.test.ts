@@ -14,7 +14,10 @@ const fakeBitmap = (): ImageBitmap => ({ close: () => undefined }) as unknown as
 
 test('estimated seconds add a second to finish', () => {
   assert.equal(videoSeconds(300, 20, 10, false), 7);
-  assert.equal(videoSeconds(300, 20, 10, true), 10);
+  // The sound is rendered while the frames are drawn: only the longer of the two counts.
+  assert.equal(videoSeconds(300, 20, 10, true), 7);
+  assert.equal(videoSeconds(25, 20, 12, false), 2);
+  assert.equal(videoSeconds(25, 20, 12, true), 4);
   assert.equal(gifSeconds(100, 15, 5), 3);
 });
 

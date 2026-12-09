@@ -6,6 +6,7 @@ import { FILM_SIZE_UNIFORM, fragmentSource, noiseKey, shapeOf, thashAt, tnoiseAt
 import { namesFx, ownsFx } from '../src/runtime/fx/index.ts';
 import { stepKey } from '../src/runtime/fx/key.ts';
 import { hash, kick, mix32, noise, rng, spring } from '../src/runtime/fx/numbers.ts';
+import { fxTouches } from '../src/runtime/fx-touches.ts';
 import { PACE_STEPS, WEIGHED, liveScale, newPace, notePaint } from '../src/runtime/fx/pace.ts';
 
 class Picture {}
@@ -220,4 +221,56 @@ test('FX is given to a film that names it and does not make its own', () => {
   assert.ok(ownsFx(['const FX = {};']));
   assert.ok(ownsFx(['function FX() {}']));
   assert.ok(!ownsFx(['FX.hex("var(--sea)")']));
+});
+
+test('#fx is known blank only while nothing has drawn since a wipe that reached every pixel', () => {
+  const known = fxTouches();
+  assert.equal(known.blank(), false, 'nothing is known before the first wipe');
+  known.cleared(true);
+  assert.equal(known.blank(), true);
+  known.cleared(true);
+  assert.equal(known.blank(), true);
+  known.touch();
+  assert.equal(known.blank(), false, 'a draw');
+  known.cleared(true);
+  assert.equal(known.blank(), true, 'the next frame’s wipe');
+  known.touch();
+  known.cleared(false);
+  assert.equal(known.blank(), false, 'a canvas larger than the wipe');
+  known.reset();
+  assert.equal(known.blank(), true, 'a reset blanks it whatever its size');
+});
+
+test('a clip the film set keeps #fx from being known blank until the stage resets it', () => {
+  const known = fxTouches();
+  known.cleared(true);
+  known.touch();
+  known.clip();
+  known.cleared(true);
+  assert.equal(known.blank(), false);
+  // A restore is a touch, and is not taken to drop the clip.
+  known.touch();
+  known.cleared(true);
+  assert.equal(known.blank(), false);
+  known.reset();
+  assert.equal(known.blank(), true);
+  known.cleared(true);
+  assert.equal(known.blank(), true);
+});
+
+test('the count a kept picture of #fx goes by moves as before: once per wipe after a touch, never for an idle one', () => {
+  const known = fxTouches();
+  known.cleared(true);
+  const first = known.at();
+  known.cleared(true);
+  known.cleared(false);
+  assert.equal(known.at(), first);
+  known.touch();
+  known.cleared(true);
+  assert.equal(known.at(), first + 2);
+  known.reset();
+  assert.equal(known.at(), first + 3);
+  known.reset();
+  known.cleared(true);
+  assert.equal(known.at(), first + 3, 'a reset or wipe of a canvas nothing touched since moves nothing');
 });

@@ -2,7 +2,7 @@ import { encodePcmWave } from '@openartifactsai/motion-audio';
 import { createMovWriter } from '@openartifactsai/wasm-motion';
 import type { MovSound } from '@openartifactsai/wasm-motion';
 import { MovMemoryError } from '../errors.ts';
-import { renderExportFrames } from '../frames.ts';
+import { afterFrames, renderExportFrames } from '../frames.ts';
 import type { SurfaceMaker } from '../gif/surface.ts';
 import type { ExportFrame, ExportProgress, HeldFrames } from '../types.ts';
 import { MOV_SETTINGS } from './plan.ts';
@@ -14,8 +14,8 @@ const WAVE_HEADER_BYTES = 44;
 export interface MovEncodeOptions {
   plan: MovPlan;
   frame: ExportFrame;
-  /** The film's sound, rendered; null for a silent movie. */
-  audio: AudioBuffer | null;
+  /** The film's sound, rendered while the frames are drawn; null for a silent movie. */
+  audio: Promise<AudioBuffer> | null;
   supersample: boolean;
   settings?: MovSettings;
   surface?: SurfaceMaker;
@@ -67,8 +67,9 @@ export async function encodeMov(options: MovEncodeOptions): Promise<EncodedMov> 
   const { plan, signal } = options;
   const settings = options.settings ?? MOV_SETTINGS;
   const startedAt = performance.now();
-  const audio = options.audio;
-  const sound = audio === null ? null : holding(() => movSound(audio));
+  // Made as soon as the sound is rendered: a sound too long to hold stops the frames there.
+  const sound = options.audio === null ? null : options.audio.then((audio) => holding(() => movSound(audio)));
+  const soundAfterFrames = sound === null ? null : afterFrames(sound, plan.frames, options.onProgress, signal);
   const target = (options.surface ?? createAlphaSurface)(plan);
   const writer = (options.writer ?? createMovWriter)({ width: plan.width, height: plan.height, fps: plan.fps, keyEvery: settings.keyEvery, repeats: settings.repeats });
   try {
@@ -85,9 +86,11 @@ export async function encodeMov(options: MovEncodeOptions): Promise<EncodedMov> 
       commit: () => {
         holding(() => writer.add(target.pixels()));
       },
+      ...(sound !== null ? { alongside: sound } : {}),
     });
+    const pcm = soundAfterFrames === null ? null : await soundAfterFrames();
     options.onProgress?.({ done: plan.frames, total: plan.frames, phase: 'mux' });
-    const blob = await movFile(holding(() => writer.finish(sound)));
+    const blob = await movFile(holding(() => writer.finish(pcm)));
     return { blob, held, ms: performance.now() - startedAt };
   } finally {
     writer.dispose();

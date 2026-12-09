@@ -45,6 +45,8 @@ export interface SerializeOptions {
   warn: (video: HTMLVideoElement, key: string, message: string) => void;
   /** A backdrop taken out of the snapshot (see lift.ts): it and what lies under it draw nothing. */
   lift?: HTMLCanvasElement | null;
+  /** A canvas known to hold no pixels: it is not read. */
+  blank?: HTMLCanvasElement | null;
 }
 
 /**
@@ -67,7 +69,7 @@ export function serializeForRaster(node: HTMLElement, options: SerializeOptions)
   const fx = options.fx && node.querySelector('video') ? null : options.fx;
   const lift = options.lift ?? null;
   if (lift !== null) clearUnder(node, clone, lift);
-  replaceCanvases(node, clone, options.mediaScale, fx, standIn, lift);
+  replaceCanvases(node, clone, options.mediaScale, fx, standIn, lift, options.blank ?? null);
   replaceVideos(node, clone, options, standIn);
   keepInputs(node, clone);
   decodeFirst(clone);
@@ -125,6 +127,7 @@ function replaceCanvases(
   fx: FxPicture | null,
   standIn: (image: HTMLImageElement, url: string) => void,
   lift: HTMLCanvasElement | null,
+  blank: HTMLCanvasElement | null,
 ): void {
   const sources = node.querySelectorAll('canvas');
   const copies = clone.querySelectorAll('canvas');
@@ -146,7 +149,9 @@ function replaceCanvases(
     try {
       // A backdrop is painted at the pull's own scale already.
       const small = scale < 1 && !source.hasAttribute('data-film-backdrop');
-      url = small ? copyAt(source, source.width, source.height, scale).toDataURL('image/png') : fx && fx.canvas === source ? fx.png() : source.toDataURL('image/png');
+      // A canvas known to be blank is not read: its stand-in gets the clear pixel and keeps the canvas's style.
+      if (source !== blank)
+        url = small ? copyAt(source, source.width, source.height, scale).toDataURL('image/png') : fx && fx.canvas === source ? fx.png() : source.toDataURL('image/png');
     } catch {
       image.alt = '';
     }

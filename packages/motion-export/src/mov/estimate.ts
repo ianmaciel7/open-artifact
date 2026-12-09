@@ -49,7 +49,10 @@ export function createMovProbe(plan: MovPlan, duration: number, surface: ExportS
   };
 }
 
-/** Seconds a MOV takes to make: its frames drawn and encoded, the sound, and a second to finish. */
+/**
+ * Seconds a MOV takes to make: its frames drawn and encoded or its sound, whichever takes longer, as they are made
+ * together, and a second to finish.
+ */
 export function movSeconds(frames: number, frameMs: number, encodeMs: number, duration: number, withAudio: boolean): number {
-  return Math.round((frames * (frameMs + encodeMs) + (withAudio ? duration * AUDIO_RENDER_MS_PER_SECOND : 0)) / 1000 + 1);
+  return Math.round(Math.max(frames * (frameMs + encodeMs), withAudio ? duration * AUDIO_RENDER_MS_PER_SECOND : 0) / 1000 + 1);
 }
