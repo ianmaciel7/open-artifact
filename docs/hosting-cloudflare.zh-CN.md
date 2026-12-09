@@ -774,3 +774,8 @@ PORT=8797 PERSIST_TO=/tmp/oa-cf-state npm run dev -- --ip 127.0.0.1 --env-file ~
 wrangler 没读到 secret：`deploy/cloudflare` 里没有 `.dev.vars`，或者 `--env-file` 路径写错了。用 `curl` 带一个不可能是
 名字的 Host（`-H 'Host: a b'`）会得到 `wrangler dev` 自己回的 500 `Internal Server Error`，请求根本到不了 Worker；在
 Cloudflare 上这种请求到不了 Worker，在 Node 上会得到 400。
+
+
+### 在网页中创建作品
+
+此 Cloudflare 部署允许已登录用户从“新建”创建所有已安装的内置作品类型，也可以在有编辑权限的文件夹中创建。设置中的类型列表显示内置类型和创建按钮，已发布的自定义类型单独列出。创建时检查登录状态、文件夹权限和 artifact.create 插件守卫。代理继续通过原有 OAuth MCP 连接工作。

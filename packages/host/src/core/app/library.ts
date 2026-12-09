@@ -8,7 +8,8 @@ import { ARCHIVE_CONTENT_TYPE, askRequestText, type ArtifactDetail, type AskRequ
 import { newArtifactId, purgeArtifact } from '../catalog/catalog.ts';
 import { randomId } from '../crypto.ts';
 import { loadPrincipal, principalRef, type PrincipalRef } from '../authz/access.ts';
-import { folderRoles } from '../authz/folders.ts';
+import { checkArtifactMove, folderRoles } from '../authz/folders.ts';
+import { folderAsker, folderRoleOf } from './folders.ts';
 import { effectiveRole, roleAtLeast } from '../authz/roles.ts';
 import { httpError, json, readBody, readJson, type Router } from '../http.ts';
 import type { ArtifactRole, ArtifactRow } from '../types.ts';
@@ -101,6 +102,38 @@ export async function artifactsWithRoles(
 
 /** Registers the Library routes. */
 export function libraryRoutes(router: Router<AppCtx>): void {
+  router.get('/api/open-artifacts.artifacts.creatable', async (request, ctx) => {
+    await signedIn(request, ctx);
+    return json({ types: (ctx.creation?.types() ?? []).map((type) => ({ ...type, enabled: true, runnable: true })) });
+  });
+
+  router.post('/api/open-artifacts.artifacts.create', async (request, ctx) => {
+    const { principal, person } = await folderAsker(request, ctx);
+    if (!ctx.creation) throw httpError('unsupported', 'This host does not offer web creation.', { status: 404 });
+    const body = await readJson<unknown>(request, LIBRARY_BODY_BYTES);
+    if (!isRecord(body) || typeof body.type !== 'string') throw invalid('Choose an installed artifact type.');
+    const type = ctx.creation.types().find((item) => item.id === body.type);
+    if (!type) throw invalid('This artifact type is not available on this host.');
+    if (body.title !== undefined && typeof body.title !== 'string') throw invalid('title must be a string.');
+    if (body.folderId !== undefined && body.folderId !== null && typeof body.folderId !== 'string') throw invalid('folderId must be a string or null.');
+    const folderId = typeof body.folderId === 'string' ? body.folderId : null;
+    if (folderId !== null) {
+      const target = await folderRoleOf(ctx, principal, folderId);
+      checkArtifactMove({ role: 'owner', to: folderId, toRole: target.role });
+    }
+    const title = (typeof body.title === 'string' ? body.title.trim() : '') || type.title;
+    if (title.length > MAX_TITLE) throw invalid('The title is too long.');
+    await guards.create(ctx, principal, { type: type.id, title, via: 'library' });
+    const id = newArtifactId(ctx.now());
+    await ctx.creation.scaffold({ id, type: type.id, title });
+    const row = await ctx.catalog.createArtifact({ id, type: type.id, title, ownerUser: person.id });
+    if (folderId !== null) await ctx.catalog.moveArtifactToFolder(id, folderId);
+    await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, artifactId: id, action: 'artifact.create', detail: { type: type.id, via: 'library' } });
+    emitEvent(ctx, 'artifact.created', { ...eventBase(row, principal), via: 'library' });
+    ctx.events.emit('artifact-changed', { id });
+    return json(await artifactViewFor(ctx, row, 'owner', person));
+  });
+
   router.get('/api/open-artifacts.artifacts', async (request, ctx) => {
     const { auth, person } = await signedIn(request, ctx);
     const trashed = new URL(request.url).searchParams.get('trashed') === '1';

@@ -628,3 +628,8 @@ A page published to a site keeps its declaration, but what it reaches there diff
 - A site takes up to 100 MiB per push on Node, 32 MiB on Cloudflare.
 - Publishing an artifact that someone else already published under the same id is refused; duplicate it and publish
   the copy.
+
+
+### Web artifact creation
+
+This Cloudflare deployment lets signed-in people create any installed built-in artifact type from New, including inside an editable folder. Settings → Types also lists built-in types with Create buttons; published custom types remain a separate list. Creation checks sign-in, folder permissions and the artifact.create plugin guard. Agents keep using the existing OAuth MCP connection.
