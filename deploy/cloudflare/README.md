@@ -677,3 +677,8 @@ Start it with `npm run dev -- -c wrangler.rooms.jsonc`. Its addresses (on `:8787
 Under `wrangler dev`, the abort signal does not reach a request that was forwarded to a Durable Object. Instead, the
 HTTP bridge writes an SSE comment to an idle event stream about once a second. That write is how a page that left is
 noticed, within about a second.
+
+
+### Web artifact creation
+
+This Cloudflare deployment lets signed-in people create any installed built-in artifact type from New, including inside an editable folder. Settings → Types also lists built-in types with Create buttons; published custom types remain a separate list. Creation checks sign-in, folder permissions and the artifact.create plugin guard. Agents keep using the existing OAuth MCP connection.

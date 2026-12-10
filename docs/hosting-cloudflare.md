@@ -864,3 +864,8 @@ over.
 check included, means wrangler read no secrets: no `.dev.vars` in `deploy/cloudflare`, or a wrong `--env-file` path.
 `curl` with a Host that cannot be a name (`-H 'Host: a b'`) gets a 500 `Internal Server Error` from `wrangler dev`
 itself, before the Worker; on Cloudflare such a request never reaches it, and on Node it gets a 400.
+
+
+### Web artifact creation
+
+This Cloudflare deployment lets signed-in people create any installed built-in artifact type from New, including inside an editable folder. Settings → Types also lists built-in types with Create buttons; published custom types remain a separate list. Creation checks sign-in, folder permissions and the artifact.create plugin guard. Agents keep using the existing OAuth MCP connection.

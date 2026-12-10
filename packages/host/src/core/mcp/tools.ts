@@ -34,6 +34,7 @@ import {
   artifactUrl,
   COMMENTS_ACTIONS,
   DATA_ACTIONS,
+  LIBRARY_ROUTES,
   errorBody,
   PAGE_CONTENT_NOTICE,
   PUBLISH_FILES_FIX,
@@ -60,13 +61,15 @@ import {
   isReservedActionName,
 } from '@openartifactsai/protocol';
 import { roleAtLeast } from '../authz/roles.ts';
+import { checkArtifactMove } from '../authz/folders.ts';
+import { folderRoleOf, folderViewFor, libraryPath, registerFolderRoutes, subjectQuery, type FolderCtx } from '../app/folders.ts';
 import type { CachedAccess } from '../authz/access.ts';
 import { artifactsWithRoles } from '../app/library.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { newArtifactId } from '../catalog/catalog.ts';
 import { mayDownloadSiteType, mayListSiteType, SiteTypes, type SiteTypeRow } from '../catalog/site-types.ts';
 import { base64urlDecode, base64urlEncode, sha256Hex } from '../crypto.ts';
-import { httpError, type BaseCtx } from '../http.ts';
+import { httpError, Router, type BaseCtx } from '../http.ts';
 import { contentOriginOf, signPageToken, snapshotTokenClaims, SNAPSHOT_TOKEN_TTL_SECONDS } from '../page-token.ts';
 import { LINK_REFUSED_ACTIONS } from '../link/routes.ts';
 import type { LinkWrite } from '@openartifactsai/protocol';
@@ -82,6 +85,30 @@ export const MCP_AUTHOR = 'mcp';
 export const MCP_WAIT_CAP_MS = 25_000;
 /** How often a waiting call looks at the outbox again (another instance may have queued the wake). */
 const WAIT_POLL_MS = 2000;
+
+const FOLDER_TOOL = {
+  name: 'ArtifactFolders',
+  description: 'List/read library folders and their entries, create, rename, delete empty folders, and move an artifact or folder. Moves changing access require explicit user confirmation of the returned preview. Verify placement before reporting success. Root is null.',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['action'],
+    properties: {
+      action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'delete', 'move'] },
+      folder_id: { type: 'string' },
+      name: { type: 'string' },
+      parent_id: { type: ['string', 'null'] },
+      kind: { type: 'string', enum: ['artifact', 'folder'] },
+      id: { type: 'string' },
+      to: { type: ['string', 'null'] },
+      from: { type: ['string', 'null'] },
+      confirm: { type: 'string' },
+      etag: { type: ['string', 'number'] },
+      limit: { type: 'integer', minimum: 1, maximum: 200 },
+      cursor: { type: 'string' },
+    },
+  },
+};
 
 const MAX_READ = 256 * 1024;
 const MAX_READ_TOTAL = 1024 * 1024;
@@ -145,6 +172,7 @@ export const REMOTE_NOTE = [
   '- People comment on the page. Their comments and requests reach you in the messages of your next call about that artifact, or from ArtifactComments {action: "wait"}; read them with ArtifactComments {action: "read", url}, handle them and reply.',
   `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes. To see your work, open it with your browser tool if you have one; if not, run check and read the files instead.`,
   '- Artifact {action: "import"} (a copy link, or a claude.ai link) is not available here: a copy is made with Open Artifacts on the computer of the person who wants it.',
+  '- Use ArtifactFolders to list, read, create, rename, move and delete empty library folders when explicitly requested. Use library_folder on Artifact publish to create in the specified folder; read the destination to verify placement before reporting success. Do not retry an uncertain creation without checking for the existing artifact. Never confirm access-changing moves without the person approving the returned preview.',
 ].join('\n');
 
 /**
@@ -177,6 +205,13 @@ function checkedPath(rel: unknown): string {
   return clean;
 }
 const invalid = (message: string, fix?: string): Error => httpError('invalid_argument', message, fix ? { fix } : {});
+
+// An action must not silently accept fields that belong to another action.
+function usedArgs(args: object, keys: readonly string[]): void {
+  for (const [key, value] of Object.entries(args)) {
+    if (value !== undefined && key !== 'action' && !keys.includes(key)) throw invalid(key + ' is not supported for this hosted action.');
+  }
+}
 
 const changedNote = (count: number): string =>
   `The person changed ${count === 1 ? 'a file' : `${count} files`} (changed_files) since you last read this artifact: read ${count === 1 ? 'it' : 'them'} before changing ${count === 1 ? 'it' : 'them'}.`;
@@ -357,7 +392,9 @@ export class HostTools {
 
   /** `tools/list`: the agent tools and ShowArtifact. */
   definitions(): Array<Record<string, unknown>> {
-    return [...TOOL_DEFINITIONS.map((d) => ({ ...d }) as Record<string, unknown>), showArtifactTool('the agent')];
+    return [...TOOL_DEFINITIONS.map((d) => d.name === 'Artifact' ? {
+      ...d, inputSchema: { ...d.inputSchema, properties: { ...d.inputSchema.properties, idempotency_key: { type: 'string', description: 'Hosted creation only: stable request key, reused on retries. Do not reuse for a different creation.' } } },
+    } : ({ ...d })), showArtifactTool('the agent'), FOLDER_TOOL];
   }
 
   /** The MCP instructions: the always-on prompt with the installed types, and the note for a remote agent. */
@@ -380,6 +417,7 @@ export class HostTools {
       else if (name === 'ArtifactData') result = await this.#data(input as unknown as ArtifactDataArgs);
       else if (name === 'ArtifactComments') result = await this.#comments(input as unknown as ArtifactCommentsArgs);
       else if (name === 'ShowArtifact') result = await this.#show(input as unknown as ArtifactArgs);
+      else if (name === 'ArtifactFolders') result = await this.#folders(input);
       else throw httpError('unknown_tool', `No tool ${name}.`);
     } catch (error) {
       const known = isRecord(error) && typeof (error as { code?: unknown }).code === 'string';
@@ -400,6 +438,60 @@ export class HostTools {
       }
     }
     return result;
+  }
+
+  /** Adapter to the native library operations, with the agent's OAuth scopes in addition to native ACLs. */
+  async #folders(args: Record<string, unknown>): Promise<ToolCallResult> {
+    const action = args.action;
+    if (!['list', 'read', 'create', 'rename', 'delete', 'move'].includes(String(action))) throw invalid('Unknown folder action.');
+    this.#scope(action === 'list' || action === 'read' ? 'artifacts.read' : 'artifacts.write', 'manage library folders');
+    const person = this.#agent.user;
+    const asker = { principal: this.#agent, person, query: subjectQuery(person) };
+    const ctx: FolderCtx & { access: McpServices['access'] } = { ...this.#ctx, access: this.#s.access, events: this.#s.events, refreshAccess: (id) => this.#s.refreshAccess(id), connected: () => [] };
+    const router = new Router<typeof ctx>();
+    registerFolderRoutes(router, async () => asker);
+    const invoke = async (route: string, body?: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const request = new Request(this.#config.issuer + libraryPath(route), body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
+      const response = await router.handle(request, ctx);
+      const result = await response.json() as Record<string, unknown>;
+      return response.ok ? result : { error: result };
+    };
+    const allowed: Record<string, string[]> = {
+      list: ['limit', 'cursor'], read: ['folder_id', 'limit', 'cursor'], create: ['name', 'parent_id'],
+      rename: ['folder_id', 'name', 'etag'], delete: ['folder_id', 'etag'], move: ['kind', 'id', 'to', 'from', 'confirm'],
+    };
+    for (const key of Object.keys(args)) if (key !== 'action' && !allowed[String(action)]!.includes(key)) throw invalid(key + ' is not valid for this folder action.');
+    if ((action === 'create' || action === 'rename') && (typeof args.name !== 'string' || !args.name.trim())) throw invalid('name must be a nonempty string.');
+    if (action === 'move' && args.from !== undefined && args.from !== null && (typeof args.from !== 'string' || !args.from)) throw invalid('from must be a folder id or null.');
+    if (action === 'create' && args.parent_id !== undefined && args.parent_id !== null && (typeof args.parent_id !== 'string' || !args.parent_id)) throw invalid('parent_id must be a folder id or null.');
+    if (action === 'create') return invoke(LIBRARY_ROUTES.foldersCreate, { name: args.name, parentId: args.parent_id });
+    if (action === 'rename') return invoke(LIBRARY_ROUTES.foldersUpdate, { id: args.folder_id, name: args.name, etag: args.etag });
+    if (action === 'delete') return invoke(LIBRARY_ROUTES.foldersDelete, { id: args.folder_id, etag: args.etag });
+    if (action === 'move') {
+      if (!Object.hasOwn(args, 'to') || (args.to !== null && (typeof args.to !== 'string' || !args.to))) throw invalid('to must be a folder id or explicit null for the root.');
+      const result = await invoke(LIBRARY_ROUTES.foldersMove, { kind: args.kind, id: args.id, to: args.to, from: args.from, confirm: args.confirm });
+      if ('error' in result) return result;
+      const persisted = args.kind === 'artifact' ? await this.#ctx.catalog.artifactFolderId(String(args.id)) : (await this.#ctx.catalog.getFolder(String(args.id)))?.parentId;
+      if (persisted !== args.to) throw httpError('conflict', 'Placement changed after move; read before retrying.', { current: persisted });
+      return { ...result, ...(args.kind === 'artifact' ? { view_url: this.#viewUrl(String(args.id)) } : {}) };
+    }
+    const listed = await invoke(LIBRARY_ROUTES.folders);
+    if ('error' in listed) return listed;
+    const folders = (listed.folders ?? []) as Array<{ id: string; parentId: string | null; name: string }>;
+    const limit = Math.min(200, Math.max(1, Math.floor(Number(args.limit)) || 50));
+    const offset = args.cursor === undefined ? 0 : Number(args.cursor);
+    if (!Number.isInteger(offset) || offset < 0) throw invalid('Invalid cursor.');
+    const page = (entries: unknown[]) => ({ total: entries.length, entries: entries.slice(offset, offset + limit), ...(offset + limit < entries.length ? { next_cursor: String(offset + limit) } : {}) });
+    const summary = (f: { id: string; parentId: string | null; name: string }) => ({ ...f, kind: 'folder', parent_id: f.parentId, view_url: this.#config.issuer + '/f/' + f.id });
+    if (action === 'list') return page(folders.map(summary));
+    if (typeof args.folder_id !== 'string') throw invalid('read needs folder_id.');
+    const folder = await folderViewFor(this.#ctx, asker, args.folder_id);
+    if (!folder) throw httpError('not_found', 'No such folder, or it is not shared with you.');
+    const entries = [
+      ...folders.filter((child) => child.parentId === folder.id).map(summary),
+      ...(await this.#visible()).filter((entry) => entry.folderId === folder.id).map(({ row, role }) => ({ kind: 'artifact', id: row.id, title: row.title, type: row.type, role, url: artifactUrl(row.id), view_url: this.#viewUrl(row.id) })),
+    ];
+    return { folder: summary(folder), ...page(entries) };
   }
 
   // ---- Access -------------------------------------------------------------------------------------------------------
@@ -479,8 +571,19 @@ export class HostTools {
 
   // ---- Artifact -----------------------------------------------------------------------------------------------------
 
-  async #artifact(args: ArtifactArgs): Promise<ToolCallResult> {
+  async #artifact(args: ArtifactArgs & { idempotency_key?: string }): Promise<ToolCallResult> {
     const action = args.action ?? 'publish';
+    const allowed: Record<string, string[]> = {
+      quickstart: ['intent', 'query', 'type', 'title', 'related'],
+      list: ['scope', 'type', 'query', 'limit', 'cursor'],
+      publish: args.url ? ['url', 'files', 'if_match', 'check', 'capabilities', 'file_path', 'asset'] : ['type_url', 'title', 'library_folder', 'folder', 'location', 'open', 'capabilities', 'idempotency_key'],
+      read: args.url ? ['url', 'path', 'paths', 'limit', 'cursor'] : ['type_url', 'path'],
+      open: ['url', 'panel'], call: ['url', 'name', 'args'], share: ['url', 'lan', 'links', 'cloud'], delete: ['url'],
+      adopt: ['url', 'folder'], import: ['source', 'folder', 'location', 'open'],
+    };
+    if (action !== 'adopt' && action !== 'import' && Object.hasOwn(allowed, action)) usedArgs(args, allowed[action]!);
+    if (args.idempotency_key !== undefined && (action !== 'publish' || args.url)) throw invalid('idempotency_key is only valid on creation.');
+    if (args.library_folder !== undefined && (action !== 'publish' || args.url)) throw invalid('library_folder is only valid when creating an artifact.');
     switch (action) {
       case 'quickstart':
         return this.#quickstart(args);
@@ -601,6 +704,9 @@ export class HostTools {
 
   async #quickstart(args: ArtifactArgs): Promise<ToolCallResult> {
     const types = [...this.#s.types.list(), ...(await this.#publishedTypes())];
+    if (args.intent !== undefined && args.query !== undefined && args.intent !== args.query) throw invalid('Use intent or query, not two different values.');
+    const explicit = args.type === undefined ? null : typeIdOf(args.type);
+    if (args.type !== undefined && (!explicit || !types.some((t) => t.id === explicit))) throw invalid('Unknown quickstart type. List scope types to discover installed types.');
     const want = String(args.intent ?? args.query ?? '').trim().toLowerCase();
     const wanted = words(want);
     const terms = wanted.trim().split(' ').filter((w) => w.length > 2 && !STOP_WORDS.has(w));
@@ -618,12 +724,12 @@ export class HostTools {
     };
     const ranked = types.map((t) => ({ t, s: score(t) })).sort((a, b) => b.s - a.s || a.t.id.localeCompare(b.t.id));
     const fit = ranked.filter(({ s }) => s > 0);
-    const top = fit[0]?.t;
+    const top = explicit ? types.find((t) => t.id === explicit) : fit[0]?.t;
     const related = top && args.related !== false && top.uses.length && this.#agent.scopes.includes('artifacts.read') ? await this.#related(top) : [];
     return {
       recommended: top ? this.#typeSummary(top) : null,
-      alternatives: fit.slice(1, 6).map(({ t }) => this.#typeSummary(t)),
-      ...(top ? { create: { action: 'publish', type_url: typeUrl(top.id), title: '<name>' } } : {}),
+      alternatives: fit.filter(({ t }) => t.id !== top?.id).slice(0, 5).map(({ t }) => this.#typeSummary(t)),
+      ...(top ? { create: { action: 'publish', type_url: typeUrl(top.id), title: args.title ?? '<name>' } } : {}),
       ...(related.length ? { related } : {}),
       types: ranked.map(({ t }) => this.#typeSummary(t)),
       next: top
@@ -638,11 +744,11 @@ export class HostTools {
   }
 
   /** The artifacts the person can open, with their role, newest first. */
-  async #visible(): Promise<Array<{ row: ArtifactRow; role: ArtifactRole }>> {
+  async #visible(): Promise<Array<{ row: ArtifactRow; role: ArtifactRole; folderId: string | null }>> {
     const person = this.#agent.user;
     const query = { id: person.id, email: person.email ?? null, emailVerified: person.emailVerified === true, ...(person.groups ? { groups: person.groups } : {}) };
     // One read for the whole list (`artifactsWithRoles`), not a role lookup per artifact.
-    return (await artifactsWithRoles({ ...this.#ctx, access: this.#s.access }, { kind: 'agent', id: this.#agent.id }, query)).map(({ row, role }) => ({ row, role }));
+    return (await artifactsWithRoles({ ...this.#ctx, access: this.#s.access }, { kind: 'agent', id: this.#agent.id }, query)).map(({ row, role, folderId }) => ({ row, role, folderId }));
   }
 
   async #related(type: McpTypeInfo): Promise<Array<Record<string, unknown>>> {
@@ -656,7 +762,15 @@ export class HostTools {
     const scope = args.scope ?? 'all';
     if (scope === 'types') {
       const types = [...this.#s.types.list(), ...(await this.#publishedTypes())];
-      return { types: types.map((t) => ({ ...this.#typeSummary(t), enabled: true })), note: TYPE_TEXT_NOTE };
+      const type = args.type === undefined ? null : typeIdOf(args.type);
+      if (args.type !== undefined && !type) throw invalid('type: a type id or open-artifacts://type/<id>.');
+      const query = String(args.query ?? '').trim().toLowerCase();
+      const filtered = types.filter((t) => (!type || t.id === type) && (!query || (t.id + ' ' + t.title + ' ' + t.description).toLowerCase().includes(query)));
+      const offset = args.cursor === undefined ? 0 : Number(args.cursor);
+      if (!Number.isInteger(offset) || offset < 0) throw invalid('cursor must be the preceding next_cursor.');
+      const limit = args.limit ?? Math.max(1, filtered.length);
+      if (!Number.isInteger(limit) || limit < 1 || (args.limit !== undefined && limit > LIST_MAX)) throw invalid('limit must be 1-200.');
+      return { types: filtered.slice(offset, offset + limit).map((t) => ({ ...this.#typeSummary(t), enabled: true })), total: filtered.length, ...(offset + limit < filtered.length ? { next_cursor: String(offset + limit) } : {}), note: TYPE_TEXT_NOTE };
     }
     if (scope !== 'mine' && scope !== 'all') throw invalid('scope: all (yours and those shared with you, the default here), mine or types.');
     this.#scope('artifacts.read', 'list artifacts');
@@ -672,7 +786,8 @@ export class HostTools {
     );
     const page = shown.slice(offset, offset + limit);
     return {
-      artifacts: page.map(({ row, role }) => ({
+      artifacts: page.map(({ row, role, folderId }) => ({
+        library_folder: folderId,
         url: artifactUrl(row.id),
         title: row.title,
         type: row.type,
@@ -723,7 +838,7 @@ export class HostTools {
     return `${this.#hostNote(type, id)}\n\n---\n\n${this.#s.types.skill(type.id) ?? `(The type ${type.id} has no instructions: ${type.description})`}`;
   }
 
-  async #create(args: ArtifactArgs): Promise<ToolCallResult> {
+  async #create(args: ArtifactArgs & { idempotency_key?: string }): Promise<ToolCallResult> {
     this.#scope('artifacts.write', 'make artifacts');
     const typeId = typeIdOf(args.type_url);
     if (!typeId) {
@@ -736,24 +851,54 @@ export class HostTools {
     if (args.open !== undefined && args.open !== 'after_first_write' && args.open !== 'now' && args.open !== 'never') {
       throw invalid('open: "after_first_write", "now" or "never".');
     }
+    if (args.folder !== undefined || args.location !== undefined) throw invalid('folder and location are local filesystem options; use library_folder on a hosted server.');
+    if (args.library_folder !== undefined && (typeof args.library_folder !== 'string' || !args.library_folder)) throw invalid('library_folder must be a nonempty folder id.');
+    const folderId = args.library_folder ?? null;
+    if (folderId !== null) {
+      if (typeof folderId !== 'string' || !folderId) throw invalid('library_folder must be a nonempty folder id.');
+      const target = await folderRoleOf(this.#ctx, this.#agent, folderId);
+      checkArtifactMove({ role: 'owner', to: folderId, toRole: target.role });
+    }
     const title = (String(args.title ?? '').trim() || type.artifactTitle || type.title).slice(0, 200);
     const capabilities = this.#capabilitiesArg(args.capabilities, typeId);
     await guards.create(this.#ctx, this.#agent, { type: typeId, title, via: 'mcp' });
-    const id = newArtifactId(this.#ctx.now());
+    let id = newArtifactId(this.#ctx.now());
+    const key = args.idempotency_key;
+    const driver = this.#ctx.catalog.driver;
+    const owner = this.#agent.user.id;
+    if (key !== undefined) {
+      if (typeof key !== 'string' || !/^[A-Za-z0-9._:-]{8,128}$/.test(key)) throw invalid('idempotency_key must be 8-128 ASCII letters, numbers or ._:-.');
+      const fingerprint = await sha256Hex(new TextEncoder().encode(JSON.stringify({ typeId, title, folderId, capabilities })));
+      const inserted = await driver.run('INSERT INTO mcp_creations (user_id, request_key, fingerprint, artifact_id) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, request_key) DO NOTHING', [owner, key, fingerprint, id]);
+      if (!inserted.changes) {
+        const previous = await driver.get<{ fingerprint: string; artifact_id: string; completed: number }>('SELECT fingerprint, artifact_id, completed FROM mcp_creations WHERE user_id = ? AND request_key = ?', [owner, key]);
+        if (!previous || previous.fingerprint !== fingerprint) throw httpError('conflict', 'This idempotency key already belongs to a different creation.');
+        id = previous.artifact_id;
+        const row = await this.#ctx.catalog.getArtifact(id);
+        if (!previous.completed || !row || row.trashedAt !== null) throw httpError('conflict', 'Creation is incomplete or no longer available; reconcile this ID before attempting a new creation.', { current: { url: artifactUrl(id) } });
+        const persisted = await this.#ctx.catalog.artifactFolderId(id);
+        if (persisted !== folderId) throw httpError('conflict', 'The original artifact was moved; do not recreate it.', { current: { url: artifactUrl(id), library_folder: persisted } });
+        return { url: artifactUrl(id), view_url: this.#viewUrl(id), type_url: typeUrl(typeId), library_folder: persisted, replayed: true, actions: this.#actions(type), instructions: published ? await this.#publishedInstructions(published) : this.#instructionsFor(type, id) };
+      }
+    }
     if (published) await this.#s.siteTypes!.scaffold!({ id, type: typeId, typeUid: published.row.uid, title });
     else await this.#s.create({ id, type: typeId, title });
-    const row = await this.#ctx.catalog.createArtifact({ id, type: typeId, title, ownerUser: this.#agent.user.id });
+    const row = await this.#ctx.catalog.createArtifact({ id, type: typeId, title, ownerUser: this.#agent.user.id, folderId });
+    const persistedFolder = await this.#ctx.catalog.artifactFolderId(id);
+    if (persistedFolder !== folderId) throw httpError('conflict', 'Artifact placement changed; read the artifact before retrying.', { current: { url: artifactUrl(id), library_folder: persistedFolder } });
     emitEvent(this.#ctx, 'artifact.created', { ...eventBase(row, this.#agent), via: 'mcp' });
     await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: id, action: 'artifact.create', detail: { type: typeId, via: 'mcp', ...(published ? { typeUid: published.row.uid, version: published.row.version } : {}) } });
     this.#s.events.emit('artifact-changed', { id, author: MCP_AUTHOR });
     if (capabilities) await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR);
     // What this connection made is one it touched: feedback on it reaches the connection as events.
     if (this.#config.events) await this.#store.saw(this.#agent.id, id, (await this.#changes(id)).etags);
+    if (key !== undefined) await driver.run('UPDATE mcp_creations SET completed = 1 WHERE user_id = ? AND request_key = ?', [owner, key]);
     const check = type.actions.some((a) => a.name === 'check');
     return {
       url: artifactUrl(id),
       view_url: this.#viewUrl(id),
       type_url: typeUrl(typeId),
+      library_folder: persistedFolder,
       ...(args.open && args.open !== 'never' ? { note: `Nothing opens by itself here: once the content is written (never while it is empty), ${SHOW_IT}.` } : {}),
       actions: this.#actions(type),
       instructions: published ? `${this.#hostNote(type, id)}\n\n---\n\n${await this.#publishedInstructions(published)}` : this.#instructionsFor(type, id),
@@ -793,16 +938,17 @@ export class HostTools {
     // A page's capabilities are its owner's to change: an editor writes its files, never what it may reach.
     const { artifact } = await this.#reach(args.url, args.capabilities === undefined ? 'editor' : 'owner', 'artifacts.write', args.capabilities === undefined ? 'change it' : "change a page's capabilities");
     const id = artifact.id;
-    if (args.files === undefined && (args.file_path !== undefined || args.asset !== undefined)) {
+    if (args.file_path !== undefined || args.asset !== undefined) {
       throw invalid(
         'publish with url writes files: {"rel/path": …}; it takes no file_path or asset.',
         'A hosted server runs no upload action: write the file with files: {"<rel/path>": {content, encoding: "base64"}} ("<text>" for text).',
       );
     }
     const capabilities = this.#capabilitiesArg(args.capabilities, artifact.type);
-    if (capabilities) {
+    if (capabilities && args.files === undefined) {
+      if (args.if_match !== undefined || args.check !== undefined) throw invalid('if_match and check require files.');
       await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR);
-      if (args.files === undefined) return { url: artifactUrl(id), view_url: this.#viewUrl(id), capabilities };
+      return { url: artifactUrl(id), view_url: this.#viewUrl(id), capabilities };
     }
     const given = args.files as unknown;
     if (!given || typeof given !== 'object') {
@@ -828,6 +974,7 @@ export class HostTools {
       if (value === null) return { clean, bytes: null as Uint8Array | null };
       const content = typeof value === 'string' ? value : isRecord(value) ? value.content : undefined;
       if (typeof content !== 'string') throw invalid(`${rel}: give text, or {content, encoding: "base64"}.`);
+      if (isRecord(value) && value.encoding !== undefined && value.encoding !== 'base64') throw invalid(rel + ': unsupported encoding; use base64 or plain text.');
       if (isRecord(value) && value.encoding === 'base64') {
         const bytes = fromBase64(content);
         if (!bytes) throw invalid(`${rel}: content is not base64.`);
@@ -872,10 +1019,19 @@ export class HostTools {
     }
     const { etags, changed } = await this.#changes(id, new Set(paths));
     await this.#store.saw(this.#agent.id, id, etags);
-    if (raced.length) return { ...(await this.#conflict(id, raced)), written };
+    if (raced.length) {
+      const conflict = await this.#conflict(id, raced);
+      if (written.length) return { ...conflict, error: { code: 'conflict', message: 'Some files were written before a concurrent change. Re-read the artifact; do not replay the whole batch blindly.' }, written, partial: true };
+      return { ...conflict, written };
+    }
+    if (capabilities) {
+      try { await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR); }
+      catch (error) { return { url: artifactUrl(id), view_url: this.#viewUrl(id), error: { code: 'partial_write', message: 'Files were written but capabilities were not confirmed. Read before retrying.', }, cause: errorBody(error), written, partial: true }; }
+    }
     const result: ToolCallResult = {
       url: artifactUrl(id),
       written,
+      ...(capabilities ? { capabilities } : {}),
       view_url: this.#viewUrl(id),
       ...(changed.length ? { changed_files: changed, notes: [changedNote(changed.length)] } : {}),
     };
@@ -953,6 +1109,7 @@ export class HostTools {
     await this.#store.saw(this.#agent.id, id, etags);
     const seen = changed.length ? { changed_files: changed, notes: [changedNote(changed.length)] } : {};
     if (args.paths !== undefined) {
+      if (args.path !== undefined || args.limit !== undefined || args.cursor !== undefined) throw invalid('paths is a separate multi-file read; do not combine with path or pagination.');
       if (!Array.isArray(args.paths) || !args.paths.length || args.paths.some((p) => typeof p !== 'string' || !p)) throw invalid('paths: a list of files of the artifact.');
       if (args.paths.length > MAX_PATHS) throw invalid(`paths: at most ${MAX_PATHS} files at once.`);
       let budget = MAX_READ_TOTAL;
@@ -975,6 +1132,7 @@ export class HostTools {
       url: artifactUrl(id),
       title: artifact.title,
       type: artifact.type,
+      library_folder: (await this.#visible()).find(({ row }) => row.id === id)?.folderId ?? null,
       type_url: typeUrl(artifact.type),
       ...(type ? { type_title: type.title } : ((p) => (p ? { type_title: p.name } : {}))(this.#s.publishedType?.(artifact.type))),
       role,
@@ -1025,6 +1183,7 @@ export class HostTools {
   }
 
   async #show(args: ArtifactArgs): Promise<ToolCallResult> {
+    usedArgs(args, ['url']);
     const { artifact } = await this.#reach(args.url, 'viewer', 'artifacts.read', 'show it');
     return { url: artifactUrl(artifact.id), title: artifact.title, type: artifact.type, view_url: this.#viewUrl(artifact.id) };
   }
@@ -1140,6 +1299,15 @@ export class HostTools {
 
   async #data(args: ArtifactDataArgs): Promise<ToolCallResult> {
     const action = args.action;
+    const address = ['url', 'path', 'collection', 'doc_id'];
+    const byAction: Record<string, string[]> = {
+      get: [...address, 'out_file'], list: [...address, 'limit', 'cursor', 'out_file'], query: [...address, 'limit', 'cursor', 'where', 'order_by', 'out_file'],
+      set: [...address, 'data', 'file_path', 'if_match'], update: [...address, 'data', 'file_path', 'if_match'],
+      delete: [...address, 'if_match'], str_replace: [...address, 'if_match', 'field', 'old', 'new'], batch: ['url', 'writes'],
+    };
+    if (Object.hasOwn(byAction, action)) usedArgs(args, byAction[action]!);
+    if (args.path !== undefined && (args.collection !== undefined || args.doc_id !== undefined)) throw invalid('Use path or collection/doc_id, not both.');
+    if (args.doc_id !== undefined && !args.collection) throw invalid('doc_id needs collection.');
     if (!(DATA_ACTIONS as readonly string[]).includes(action)) throw invalid(`action: ${DATA_ACTIONS.join(', ')}.`);
     const reading = action === 'get' || action === 'list' || action === 'query';
     const { artifact } = reading ? await this.#reach(args.url, 'viewer', 'artifacts.read', 'read its data') : await this.#reach(args.url, 'editor', 'artifacts.write', 'change its data');
@@ -1153,6 +1321,7 @@ export class HostTools {
     const writeOf = (w: Record<string, unknown>): Record<string, unknown> => {
       if (w.file_path !== undefined) throw httpError('unsupported', 'file_path is not available on a hosted server.', { fix: 'Pass the document as data.' });
       const out: Record<string, unknown> = {};
+      for (const key of Object.keys(w)) if (w[key] !== undefined && !(DATA_WRITE_KEYS as readonly string[]).includes(key)) throw invalid('Unsupported data write field: ' + key);
       for (const key of DATA_WRITE_KEYS) if (w[key] !== undefined) out[key] = w[key];
       return out;
     };
@@ -1193,7 +1362,7 @@ export class HostTools {
       case 'delete':
       case 'str_replace': {
         if (!docPath) throw invalid(`${action}: give path, or collection and doc_id.`);
-        return write([writeOf({ ...(args as unknown as Record<string, unknown>), op: action, path: docPath, collection: undefined, doc_id: undefined })]);
+        return write([writeOf({ ...(args as unknown as Record<string, unknown>), op: action, path: docPath, action: undefined, url: undefined, collection: undefined, doc_id: undefined })]);
       }
       case 'batch': {
         if (!Array.isArray(args.writes) || !args.writes.length) throw invalid('batch needs writes: [{op, path, ...}].');
@@ -1237,6 +1406,12 @@ export class HostTools {
   }
 
   async #comments(args: ArtifactCommentsArgs): Promise<ToolCallResult> {
+    const byAction: Record<string, string[]> = {
+      wait: ['url', 'timeout_ms'], read: ['url', 'all', 'since', 'thread_id'],
+      reply: ['url', 'thread_id', 'text', 'resolve', 'acknowledge_duplicate'],
+      resolve: ['url', 'thread_id'], reopen: ['url', 'thread_id'],
+    };
+    if (Object.hasOwn(byAction, args.action)) usedArgs(args, byAction[args.action]!);
     if (args.action === 'wait') return this.#wait(args);
     if (!(COMMENTS_ACTIONS as readonly string[]).includes(args.action)) throw invalid('action: read, reply, resolve, reopen or wait.');
     const { artifact } = await this.#reach(args.url, 'commenter', 'comments', args.action === 'read' ? 'read its comments' : 'answer its comments');

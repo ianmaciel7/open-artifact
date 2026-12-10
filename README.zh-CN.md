@@ -278,3 +278,8 @@ Open Artifact Desktop 0.19.x 会原地更新到它，设置、登录状态、装
 ## 许可证
 
 [Apache License 2.0](LICENSE)，详见 [NOTICE](NOTICE)。
+
+
+### 在网页中创建作品
+
+此 Cloudflare 部署允许已登录用户从“新建”创建所有已安装的内置作品类型，也可以在有编辑权限的文件夹中创建。设置中的类型列表显示内置类型和创建按钮，已发布的自定义类型单独列出。创建时检查登录状态、文件夹权限和 artifact.create 插件守卫。代理继续通过原有 OAuth MCP 连接工作。

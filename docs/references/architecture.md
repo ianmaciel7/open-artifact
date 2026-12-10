@@ -600,7 +600,7 @@ at a file that exists in this repository.
   no artifact is deleted) and `folders.move` (an artifact or a folder; `from` is checked) answer refusals with
   `FOLDER_ERRORS` (400 `folder_name_invalid`, 404 `not_found`, 409 for the rest; `statusOf` in `daemon.ts`), and a
   write of `folders.json` emits `folders/changed` on the Library event stream and, as a `HarnessEvent`, to subscribed
-  adapters. `artifacts.create` takes `folderId` (checked before anything is made) and a duplicate keeps the original's. An agent's create takes the `Artifact` tool's `library_folder` (`ArtifactArgs.library_folder`, a `fld_` id; `libraryFolderOf` in `packages/daemon/src/tools.ts` checks it against the library before anything is made and refuses a missing one with `not_found`; other calls ignore it; the tool's own text says to pass it only when the person or the prompt gave the id, and that it is not `folder`). Only this computer's library knows it (a site's MCP tool ignores it). The DeepSeek Harness plugin sends it in the prompt it gives the agent when New is used on a folder's page of a session-less library (`promptFor` in `plugins/dsh/src/client/page-host.ts`, the `prompt.folder` words); the daemon's page and Desktop call `artifacts.create` with `folderId` themselves.
+  adapters. `artifacts.create` takes `folderId` (checked before anything is made) and a duplicate keeps the original's. An agent's create takes the `Artifact` tool's `library_folder` (`ArtifactArgs.library_folder`, a `fld_` id; `libraryFolderOf` in `packages/daemon/src/tools.ts` checks it against the library before anything is made and refuses a missing one with `not_found`; other calls ignore it; the tool's own text says to pass it only when the person or the prompt gave the id, and that it is not `folder`). The hosted MCP validates and persists the destination too. The DeepSeek Harness plugin sends it in the prompt it gives the agent when New is used on a folder's page of a session-less library (`promptFor` in `plugins/dsh/src/client/page-host.ts`, the `prompt.folder` words); the daemon's page and Desktop call `artifacts.create` with `folderId` themselves.
   `FolderView.can`, `shared`, `role` and `owner` are there for a site's library; this computer's allows everything but
   `share`. The library page gets them through the optional host interface `PageApi.folders` (`FolderApi`:
   `list`, `create`, `update`, `remove`, `move`; without it the page lists every artifact flat and shows no folder), and
@@ -694,7 +694,7 @@ at a file that exists in this repository.
   and Usage sections on the browser-kept model routes (`SettingsApi.browserKeys`); someone not signed in gets no
   Settings and no folders. It keeps `/f/<id>` and the page in step (`folder-address.ts`), and `FolderShareDialog` draws the Share dialog with the
   Share panel's own parts (`packages/shell/src/components/CloudShare.tsx`, which `SharePanel` uses too).
-  Not built: public folders and folders in the site's MCP tools. The user guide is `docs/library.md`; `e2e/site-folders.test.mjs` drives
+  Not built: public folders. The user guide is `docs/library.md`; `e2e/site-folders.test.mjs` drives
   it.
 - **Starting without an agent** (`libraryCall` in `packages/daemon/src/daemon.ts`): `artifacts.create` makes an
   artifact as `open-artifacts-home`, then clears `owner` and `createdBy`; it writes only `.artifact.json`, so `bootOf`
@@ -1559,3 +1559,8 @@ out a write debounce (the Shell shows it after `SAVING_SHOWN_AFTER_MS`); `unsave
 `shellArtifactId()` (also `ShellConnection.artifactId`) reads the artifact id the Shell puts on the page address: on a
 cloud host the page path carries a page token that changes on every load, so per-artifact memory in the page's browser
 storage is keyed by that id (the whiteboard keeps its camera, saved copy, load marker and agent status this way).
+
+
+### Hosted MCP folder operations
+
+Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.

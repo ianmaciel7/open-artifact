@@ -98,7 +98,7 @@ export function sharedHere(facts: FolderFacts, folder: FolderRow): boolean {
  * One folder as `GET folders` would list it for the asker (its path up to the highest folder they may see), or null
  * when they have no role on it. Read from its chain, so a site admin's view of anyone's folder works too.
  */
-export async function folderViewFor(ctx: AppCtx, asker: Pick<FolderAsker, 'principal' | 'person'>, id: string): Promise<FolderView | null> {
+export async function folderViewFor(ctx: BaseCtx, asker: Pick<FolderAsker, 'principal' | 'person'>, id: string): Promise<FolderView | null> {
   if (!FOLDER_ID.test(id)) return null;
   const facts = await ctx.catalog.folderChainsAccess([id]);
   if (!facts.folders.some((row) => row.id === id)) return null;
@@ -151,7 +151,7 @@ function previewRefusal(code: string, message: string, preview: FolderMovePrevie
  * home an artifact directly in the folder, outside the trash, that the asker may open (`folder_home_invalid`
  * otherwise), or `null` to clear it.
  */
-export async function folderPageChange(ctx: AppCtx, principal: Principal, folder: FolderRow, body: { description?: unknown; home?: unknown }): Promise<{ description?: string | null; home?: string | null } | undefined> {
+export async function folderPageChange(ctx: BaseCtx & Pick<AppServices, 'access'>, principal: Principal, folder: FolderRow, body: { description?: unknown; home?: unknown }): Promise<{ description?: string | null; home?: string | null } | undefined> {
   if (body.description === undefined && body.home === undefined) return undefined;
   const change: { description?: string | null; home?: string | null } = {};
   if (body.description !== undefined) {
@@ -177,23 +177,30 @@ export async function folderPageChange(ctx: AppCtx, principal: Principal, folder
 
 /** Registers the folder routes of the Library API. */
 export function folderRoutes(router: Router<AppCtx>): void {
+  registerFolderRoutes(router, folderAsker);
+}
+
+export type FolderRouteActor = Omit<FolderAsker, 'auth'> & { auth?: Pick<Authentication, 'setCookie'> };
+
+/** Shared native handlers. The MCP supplies its already-authenticated, scoped agent principal. */
+export function registerFolderRoutes<C extends FolderCtx & Pick<AppServices, 'access'>>(router: Router<C>, ask: (request: Request, ctx: C) => Promise<FolderRouteActor>): void {
   router.get(libraryPath(LIBRARY_ROUTES.folders), async (request, ctx) => {
-    const asker = await folderAsker(request, ctx);
+    const asker = await ask(request, ctx);
     const listed = await ctx.catalog.listFoldersWithAccess(asker.query);
     const others = [...new Set(listed.folders.map((row) => row.ownerUser))].filter((id) => id !== asker.person.id);
     const owners = others.length > 0 ? await ctx.catalog.getUsers(others) : new Map();
     const answer: FoldersResponse = { folders: folderViews(asker.principal, listed, owners, ctx.config, ctx.now()), limits: { ...FOLDER_LIMITS } };
-    return json(answer, asker.auth.setCookie ? { headers: { 'set-cookie': asker.auth.setCookie } } : {});
+    return json(answer, asker.auth?.setCookie ? { headers: { 'set-cookie': asker.auth.setCookie } } : {});
   });
 
   router.post(libraryPath(LIBRARY_ROUTES.foldersCreate), async (request, ctx) => {
     const body = await folderBody(request);
     const parentId = placeIn(body, 'parentId');
-    const asker = await folderAsker(request, ctx);
+    const asker = await ask(request, ctx);
     // A folder made in someone else's folder: they must have given the asker `add_child` (an editor's).
     if (parentId !== null) checkFolderCreate(parentId, (await folderRoleOf(ctx, asker.principal, parentId)).role);
     const made = await ctx.catalog.createFolder({ name: body.name, parentId, createdBy: asker.person.id });
-    await ctx.catalog.appendAudit({ actorKind: 'user', actorId: asker.person.id, action: 'folder.create', detail: { folder: made.id, parent: parentId, owner: made.ownerUser } });
+    await ctx.catalog.appendAudit({ actorKind: asker.principal.kind === 'agent' ? 'agent' : 'user', actorId: asker.principal.kind === 'agent' ? asker.principal.id : asker.person.id, action: 'folder.create', detail: { folder: made.id, parent: parentId, owner: made.ownerUser } });
     ctx.events.emit('folders-changed', { id: made.id });
     const folder = await folderViewFor(ctx, asker, made.id);
     if (!folder) throw noFolder();
@@ -205,7 +212,7 @@ export function folderRoutes(router: Router<AppCtx>): void {
     const body = await folderBody(request);
     const id = idIn(body);
     if (body.pinned !== undefined && typeof body.pinned !== 'boolean') throw invalid('pinned is true or false.');
-    const asker = await folderAsker(request, ctx);
+    const asker = await ask(request, ctx);
     const { folder, role } = await folderRoleOf(ctx, asker.principal, id);
     if (!folder || !role) throw noFolder();
     let changed = false;
@@ -216,9 +223,9 @@ export function folderRoutes(router: Router<AppCtx>): void {
       const updated = await ctx.catalog.updateFolder(id, { ...(body.name !== undefined ? { name: body.name } : {}), ...page }, { etag: body.etag });
       if (updated.etag !== folder.etag) {
         changed = true;
-        if (updated.name !== folder.name) await ctx.catalog.appendAudit({ actorKind: 'user', actorId: asker.person.id, action: 'folder.rename', detail: { folder: id, from: folder.name, to: updated.name } });
+        if (updated.name !== folder.name) await ctx.catalog.appendAudit({ actorKind: asker.principal.kind === 'agent' ? 'agent' : 'user', actorId: asker.principal.kind === 'agent' ? asker.principal.id : asker.person.id, action: 'folder.rename', detail: { folder: id, from: folder.name, to: updated.name } });
         if (updated.description !== folder.description || updated.homeArtifact !== folder.homeArtifact) {
-          await ctx.catalog.appendAudit({ actorKind: 'user', actorId: asker.person.id, action: 'folder.update', detail: { folder: id, description: updated.description !== folder.description, home: updated.homeArtifact } });
+          await ctx.catalog.appendAudit({ actorKind: asker.principal.kind === 'agent' ? 'agent' : 'user', actorId: asker.principal.kind === 'agent' ? asker.principal.id : asker.person.id, action: 'folder.update', detail: { folder: id, description: updated.description !== folder.description, home: updated.homeArtifact } });
         }
       }
     } else if (body.etag !== undefined) {
@@ -240,12 +247,12 @@ export function folderRoutes(router: Router<AppCtx>): void {
     const body = await folderBody(request);
     const id = idIn(body);
     if (body.contents !== undefined && body.contents !== 'up') throw invalid("contents is 'up' (move what it holds up a level) or absent.");
-    const asker = await folderAsker(request, ctx);
+    const asker = await ask(request, ctx);
     const { folder, role } = await folderRoleOf(ctx, asker.principal, id);
     if (!folder) throw noFolder();
     checkFolderOwner(role);
     const { moved, affected } = await ctx.catalog.deleteFolder(id, { etag: body.etag, contents: body.contents });
-    await ctx.catalog.appendAudit({ actorKind: 'user', actorId: asker.person.id, action: 'folder.delete', detail: { folder: id, name: folder.name, owner: folder.ownerUser, moved, artifacts: affected.length } });
+    await ctx.catalog.appendAudit({ actorKind: asker.principal.kind === 'agent' ? 'agent' : 'user', actorId: asker.principal.kind === 'agent' ? asker.principal.id : asker.person.id, action: 'folder.delete', detail: { folder: id, name: folder.name, owner: folder.ownerUser, moved, artifacts: affected.length } });
     ctx.events.emit('folders-changed', { id });
     // What it held lost what this folder gave; those filed in it are now in its parent.
     await accessChanged(ctx, affected);
@@ -263,7 +270,7 @@ export function folderRoutes(router: Router<AppCtx>): void {
     const from = body.from === undefined ? undefined : placeIn(body, 'from');
     if (body.confirm !== undefined && typeof body.confirm !== 'string') throw invalid("confirm is the preview's digest.");
     const confirm = body.confirm as string | undefined;
-    const asker = await folderAsker(request, ctx);
+    const asker = await ask(request, ctx);
 
     /**
      * Refuses a move that changes who may open it until the request confirms this preview (the answer to send), and
@@ -280,7 +287,7 @@ export function folderRoutes(router: Router<AppCtx>): void {
     /** The audit entry of a move that changed who may open it. */
     const audited = async (current: string | null, preview: FolderMovePreview | null): Promise<void> => {
       if (!preview) return;
-      await ctx.catalog.appendAudit({ actorKind: 'user', actorId: asker.person.id, artifactId: kind === 'artifact' ? id : null, action: 'folder.move', detail: { kind, id, from: current, to, gains: preview.gains, loses: preview.loses } });
+      await ctx.catalog.appendAudit({ actorKind: asker.principal.kind === 'agent' ? 'agent' : 'user', actorId: asker.principal.kind === 'agent' ? asker.principal.id : asker.person.id, artifactId: kind === 'artifact' ? id : null, action: 'folder.move', detail: { kind, id, from: current, to, gains: preview.gains, loses: preview.loses } });
     };
 
     if (kind === 'artifact') {
