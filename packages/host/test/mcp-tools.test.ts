@@ -105,6 +105,32 @@ describe('MCP tools', () => {
     assert.equal(await host.catalog.countOwnedArtifacts(bo.id), before);
   });
 
+  it('honors explicit quickstart type and rejects ignored or ambiguous hosted parameters', async () => {
+    const quick = await host.tool(adaToken, 'Artifact', { action: 'quickstart', intent: 'docs', type: 'whiteboard', title: 'Exact' });
+    assert.equal((quick.recommended as {id: string}).id, 'whiteboard');
+    assert.equal((quick.create as {title: string}).title, 'Exact');
+    const types = await host.tool(adaToken, 'Artifact', { action: 'list', scope: 'types', type: 'whiteboard', limit: 1 });
+    assert.equal((types.types as unknown[]).length, 1);
+    const count = await host.catalog.countOwnedArtifacts(ada.id);
+    const badCreate = await host.tool(adaToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', files: {'a.txt':'lost'} });
+    assert.ok(badCreate.error);
+    assert.equal(await host.catalog.countOwnedArtifacts(ada.id), count);
+    const row = await host.artifact(ada, {'a.txt':'unchanged'});
+    const url = 'open-artifacts://artifact/' + row.id;
+    for (const [tool, args] of [
+      ['Artifact', {action:'publish',url,files:{'a.txt':{content:'changed',encoding:'invalid'}}}],
+      ['Artifact', {action:'read',url,path:'a.txt',paths:['a.txt']}],
+      ['ArtifactData', {action:'get',url,path:'x/y',collection:'z'}],
+      ['ArtifactComments', {action:'read',url,text:'ignored'}],
+      ['ShowArtifact', {url,title:'ignored'}],
+    ] as const) {
+      const result = await host.tool(adaToken, tool, args);
+      assert.ok(result.error, tool);
+    }
+    const file = await host.tool(adaToken, 'Artifact', {action:'read',url,path:'a.txt'});
+    assert.equal(file.content,'unchanged');
+  });
+
   it('prevents duplicate keyed creates and refuses changed requests', async () => {
     const args = { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Retry test', idempotency_key: 'regression-create-001' };
     const first = await host.tool(adaToken, 'Artifact', args);

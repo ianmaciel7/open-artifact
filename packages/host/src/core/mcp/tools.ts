@@ -206,6 +206,13 @@ function checkedPath(rel: unknown): string {
 }
 const invalid = (message: string, fix?: string): Error => httpError('invalid_argument', message, fix ? { fix } : {});
 
+// An action must not silently accept fields that belong to another action.
+function usedArgs(args: object, keys: readonly string[]): void {
+  for (const [key, value] of Object.entries(args)) {
+    if (value !== undefined && key !== 'action' && !keys.includes(key)) throw invalid(key + ' is not supported for this hosted action.');
+  }
+}
+
 const changedNote = (count: number): string =>
   `The person changed ${count === 1 ? 'a file' : `${count} files`} (changed_files) since you last read this artifact: read ${count === 1 ? 'it' : 'them'} before changing ${count === 1 ? 'it' : 'them'}.`;
 
@@ -566,6 +573,15 @@ export class HostTools {
 
   async #artifact(args: ArtifactArgs & { idempotency_key?: string }): Promise<ToolCallResult> {
     const action = args.action ?? 'publish';
+    const allowed: Record<string, string[]> = {
+      quickstart: ['intent', 'query', 'type', 'title', 'related'],
+      list: ['scope', 'type', 'query', 'limit', 'cursor'],
+      publish: args.url ? ['url', 'files', 'if_match', 'check', 'capabilities', 'file_path', 'asset'] : ['type_url', 'title', 'library_folder', 'folder', 'location', 'open', 'capabilities', 'idempotency_key'],
+      read: args.url ? ['url', 'path', 'paths', 'limit', 'cursor'] : ['type_url', 'path'],
+      open: ['url', 'panel'], call: ['url', 'name', 'args'], share: ['url', 'lan', 'links', 'cloud'], delete: ['url'],
+      adopt: ['url', 'folder'], import: ['source', 'folder', 'location', 'open'],
+    };
+    if (action !== 'adopt' && action !== 'import' && Object.hasOwn(allowed, action)) usedArgs(args, allowed[action]!);
     if (args.idempotency_key !== undefined && (action !== 'publish' || args.url)) throw invalid('idempotency_key is only valid on creation.');
     if (args.library_folder !== undefined && (action !== 'publish' || args.url)) throw invalid('library_folder is only valid when creating an artifact.');
     switch (action) {
@@ -688,6 +704,9 @@ export class HostTools {
 
   async #quickstart(args: ArtifactArgs): Promise<ToolCallResult> {
     const types = [...this.#s.types.list(), ...(await this.#publishedTypes())];
+    if (args.intent !== undefined && args.query !== undefined && args.intent !== args.query) throw invalid('Use intent or query, not two different values.');
+    const explicit = args.type === undefined ? null : typeIdOf(args.type);
+    if (args.type !== undefined && (!explicit || !types.some((t) => t.id === explicit))) throw invalid('Unknown quickstart type. List scope types to discover installed types.');
     const want = String(args.intent ?? args.query ?? '').trim().toLowerCase();
     const wanted = words(want);
     const terms = wanted.trim().split(' ').filter((w) => w.length > 2 && !STOP_WORDS.has(w));
@@ -705,12 +724,12 @@ export class HostTools {
     };
     const ranked = types.map((t) => ({ t, s: score(t) })).sort((a, b) => b.s - a.s || a.t.id.localeCompare(b.t.id));
     const fit = ranked.filter(({ s }) => s > 0);
-    const top = fit[0]?.t;
+    const top = explicit ? types.find((t) => t.id === explicit) : fit[0]?.t;
     const related = top && args.related !== false && top.uses.length && this.#agent.scopes.includes('artifacts.read') ? await this.#related(top) : [];
     return {
       recommended: top ? this.#typeSummary(top) : null,
-      alternatives: fit.slice(1, 6).map(({ t }) => this.#typeSummary(t)),
-      ...(top ? { create: { action: 'publish', type_url: typeUrl(top.id), title: '<name>' } } : {}),
+      alternatives: fit.filter(({ t }) => t.id !== top?.id).slice(0, 5).map(({ t }) => this.#typeSummary(t)),
+      ...(top ? { create: { action: 'publish', type_url: typeUrl(top.id), title: args.title ?? '<name>' } } : {}),
       ...(related.length ? { related } : {}),
       types: ranked.map(({ t }) => this.#typeSummary(t)),
       next: top
@@ -743,7 +762,15 @@ export class HostTools {
     const scope = args.scope ?? 'all';
     if (scope === 'types') {
       const types = [...this.#s.types.list(), ...(await this.#publishedTypes())];
-      return { types: types.map((t) => ({ ...this.#typeSummary(t), enabled: true })), note: TYPE_TEXT_NOTE };
+      const type = args.type === undefined ? null : typeIdOf(args.type);
+      if (args.type !== undefined && !type) throw invalid('type: a type id or open-artifacts://type/<id>.');
+      const query = String(args.query ?? '').trim().toLowerCase();
+      const filtered = types.filter((t) => (!type || t.id === type) && (!query || (t.id + ' ' + t.title + ' ' + t.description).toLowerCase().includes(query)));
+      const offset = args.cursor === undefined ? 0 : Number(args.cursor);
+      if (!Number.isInteger(offset) || offset < 0) throw invalid('cursor must be the preceding next_cursor.');
+      const limit = args.limit ?? Math.max(1, filtered.length);
+      if (!Number.isInteger(limit) || limit < 1 || (args.limit !== undefined && limit > LIST_MAX)) throw invalid('limit must be 1-200.');
+      return { types: filtered.slice(offset, offset + limit).map((t) => ({ ...this.#typeSummary(t), enabled: true })), total: filtered.length, ...(offset + limit < filtered.length ? { next_cursor: String(offset + limit) } : {}), note: TYPE_TEXT_NOTE };
     }
     if (scope !== 'mine' && scope !== 'all') throw invalid('scope: all (yours and those shared with you, the default here), mine or types.');
     this.#scope('artifacts.read', 'list artifacts');
@@ -911,16 +938,17 @@ export class HostTools {
     // A page's capabilities are its owner's to change: an editor writes its files, never what it may reach.
     const { artifact } = await this.#reach(args.url, args.capabilities === undefined ? 'editor' : 'owner', 'artifacts.write', args.capabilities === undefined ? 'change it' : "change a page's capabilities");
     const id = artifact.id;
-    if (args.files === undefined && (args.file_path !== undefined || args.asset !== undefined)) {
+    if (args.file_path !== undefined || args.asset !== undefined) {
       throw invalid(
         'publish with url writes files: {"rel/path": …}; it takes no file_path or asset.',
         'A hosted server runs no upload action: write the file with files: {"<rel/path>": {content, encoding: "base64"}} ("<text>" for text).',
       );
     }
     const capabilities = this.#capabilitiesArg(args.capabilities, artifact.type);
-    if (capabilities) {
+    if (capabilities && args.files === undefined) {
+      if (args.if_match !== undefined || args.check !== undefined) throw invalid('if_match and check require files.');
       await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR);
-      if (args.files === undefined) return { url: artifactUrl(id), view_url: this.#viewUrl(id), capabilities };
+      return { url: artifactUrl(id), view_url: this.#viewUrl(id), capabilities };
     }
     const given = args.files as unknown;
     if (!given || typeof given !== 'object') {
@@ -946,6 +974,7 @@ export class HostTools {
       if (value === null) return { clean, bytes: null as Uint8Array | null };
       const content = typeof value === 'string' ? value : isRecord(value) ? value.content : undefined;
       if (typeof content !== 'string') throw invalid(`${rel}: give text, or {content, encoding: "base64"}.`);
+      if (isRecord(value) && value.encoding !== undefined && value.encoding !== 'base64') throw invalid(rel + ': unsupported encoding; use base64 or plain text.');
       if (isRecord(value) && value.encoding === 'base64') {
         const bytes = fromBase64(content);
         if (!bytes) throw invalid(`${rel}: content is not base64.`);
@@ -990,10 +1019,19 @@ export class HostTools {
     }
     const { etags, changed } = await this.#changes(id, new Set(paths));
     await this.#store.saw(this.#agent.id, id, etags);
-    if (raced.length) return { ...(await this.#conflict(id, raced)), written };
+    if (raced.length) {
+      const conflict = await this.#conflict(id, raced);
+      if (written.length) return { ...conflict, error: { code: 'conflict', message: 'Some files were written before a concurrent change. Re-read the artifact; do not replay the whole batch blindly.' }, written, partial: true };
+      return { ...conflict, written };
+    }
+    if (capabilities) {
+      try { await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR); }
+      catch (error) { return { url: artifactUrl(id), view_url: this.#viewUrl(id), error: { code: 'partial_write', message: 'Files were written but capabilities were not confirmed. Read before retrying.', }, cause: errorBody(error), written, partial: true }; }
+    }
     const result: ToolCallResult = {
       url: artifactUrl(id),
       written,
+      ...(capabilities ? { capabilities } : {}),
       view_url: this.#viewUrl(id),
       ...(changed.length ? { changed_files: changed, notes: [changedNote(changed.length)] } : {}),
     };
@@ -1071,6 +1109,7 @@ export class HostTools {
     await this.#store.saw(this.#agent.id, id, etags);
     const seen = changed.length ? { changed_files: changed, notes: [changedNote(changed.length)] } : {};
     if (args.paths !== undefined) {
+      if (args.path !== undefined || args.limit !== undefined || args.cursor !== undefined) throw invalid('paths is a separate multi-file read; do not combine with path or pagination.');
       if (!Array.isArray(args.paths) || !args.paths.length || args.paths.some((p) => typeof p !== 'string' || !p)) throw invalid('paths: a list of files of the artifact.');
       if (args.paths.length > MAX_PATHS) throw invalid(`paths: at most ${MAX_PATHS} files at once.`);
       let budget = MAX_READ_TOTAL;
@@ -1144,6 +1183,7 @@ export class HostTools {
   }
 
   async #show(args: ArtifactArgs): Promise<ToolCallResult> {
+    usedArgs(args, ['url']);
     const { artifact } = await this.#reach(args.url, 'viewer', 'artifacts.read', 'show it');
     return { url: artifactUrl(artifact.id), title: artifact.title, type: artifact.type, view_url: this.#viewUrl(artifact.id) };
   }
@@ -1259,6 +1299,15 @@ export class HostTools {
 
   async #data(args: ArtifactDataArgs): Promise<ToolCallResult> {
     const action = args.action;
+    const address = ['url', 'path', 'collection', 'doc_id'];
+    const byAction: Record<string, string[]> = {
+      get: [...address, 'out_file'], list: [...address, 'limit', 'cursor', 'out_file'], query: [...address, 'limit', 'cursor', 'where', 'order_by', 'out_file'],
+      set: [...address, 'data', 'file_path', 'if_match'], update: [...address, 'data', 'file_path', 'if_match'],
+      delete: [...address, 'if_match'], str_replace: [...address, 'if_match', 'field', 'old', 'new'], batch: ['url', 'writes'],
+    };
+    if (Object.hasOwn(byAction, action)) usedArgs(args, byAction[action]!);
+    if (args.path !== undefined && (args.collection !== undefined || args.doc_id !== undefined)) throw invalid('Use path or collection/doc_id, not both.');
+    if (args.doc_id !== undefined && !args.collection) throw invalid('doc_id needs collection.');
     if (!(DATA_ACTIONS as readonly string[]).includes(action)) throw invalid(`action: ${DATA_ACTIONS.join(', ')}.`);
     const reading = action === 'get' || action === 'list' || action === 'query';
     const { artifact } = reading ? await this.#reach(args.url, 'viewer', 'artifacts.read', 'read its data') : await this.#reach(args.url, 'editor', 'artifacts.write', 'change its data');
@@ -1272,6 +1321,7 @@ export class HostTools {
     const writeOf = (w: Record<string, unknown>): Record<string, unknown> => {
       if (w.file_path !== undefined) throw httpError('unsupported', 'file_path is not available on a hosted server.', { fix: 'Pass the document as data.' });
       const out: Record<string, unknown> = {};
+      for (const key of Object.keys(w)) if (w[key] !== undefined && !(DATA_WRITE_KEYS as readonly string[]).includes(key)) throw invalid('Unsupported data write field: ' + key);
       for (const key of DATA_WRITE_KEYS) if (w[key] !== undefined) out[key] = w[key];
       return out;
     };
@@ -1312,7 +1362,7 @@ export class HostTools {
       case 'delete':
       case 'str_replace': {
         if (!docPath) throw invalid(`${action}: give path, or collection and doc_id.`);
-        return write([writeOf({ ...(args as unknown as Record<string, unknown>), op: action, path: docPath, collection: undefined, doc_id: undefined })]);
+        return write([writeOf({ ...(args as unknown as Record<string, unknown>), op: action, path: docPath, action: undefined, url: undefined, collection: undefined, doc_id: undefined })]);
       }
       case 'batch': {
         if (!Array.isArray(args.writes) || !args.writes.length) throw invalid('batch needs writes: [{op, path, ...}].');
@@ -1356,6 +1406,12 @@ export class HostTools {
   }
 
   async #comments(args: ArtifactCommentsArgs): Promise<ToolCallResult> {
+    const byAction: Record<string, string[]> = {
+      wait: ['url', 'timeout_ms'], read: ['url', 'all', 'since', 'thread_id'],
+      reply: ['url', 'thread_id', 'text', 'resolve', 'acknowledge_duplicate'],
+      resolve: ['url', 'thread_id'], reopen: ['url', 'thread_id'],
+    };
+    if (Object.hasOwn(byAction, args.action)) usedArgs(args, byAction[args.action]!);
     if (args.action === 'wait') return this.#wait(args);
     if (!(COMMENTS_ACTIONS as readonly string[]).includes(args.action)) throw invalid('action: read, reply, resolve, reopen or wait.');
     const { artifact } = await this.#reach(args.url, 'commenter', 'comments', args.action === 'read' ? 'read its comments' : 'answer its comments');
