@@ -632,3 +632,8 @@ call to the caller's workspace: folders, file paths in arguments and listings; s
 ### Web artifact creation
 
 This Cloudflare deployment lets signed-in people create any installed built-in artifact type from New, including inside an editable folder. Settings → Types also lists built-in types with Create buttons; published custom types remain a separate list. Creation checks sign-in, folder permissions and the artifact.create plugin guard. Agents keep using the existing OAuth MCP connection.
+
+
+### Hosted MCP folder operations
+
+Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.

@@ -34,6 +34,7 @@ import {
   artifactUrl,
   COMMENTS_ACTIONS,
   DATA_ACTIONS,
+  LIBRARY_ROUTES,
   errorBody,
   PAGE_CONTENT_NOTICE,
   PUBLISH_FILES_FIX,
@@ -60,13 +61,15 @@ import {
   isReservedActionName,
 } from '@openartifactsai/protocol';
 import { roleAtLeast } from '../authz/roles.ts';
+import { checkArtifactMove } from '../authz/folders.ts';
+import { folderRoleOf, folderViewFor, libraryPath, registerFolderRoutes, subjectQuery, type FolderCtx } from '../app/folders.ts';
 import type { CachedAccess } from '../authz/access.ts';
 import { artifactsWithRoles } from '../app/library.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { newArtifactId } from '../catalog/catalog.ts';
 import { mayDownloadSiteType, mayListSiteType, SiteTypes, type SiteTypeRow } from '../catalog/site-types.ts';
 import { base64urlDecode, base64urlEncode, sha256Hex } from '../crypto.ts';
-import { httpError, type BaseCtx } from '../http.ts';
+import { httpError, Router, type BaseCtx } from '../http.ts';
 import { contentOriginOf, signPageToken, snapshotTokenClaims, SNAPSHOT_TOKEN_TTL_SECONDS } from '../page-token.ts';
 import { LINK_REFUSED_ACTIONS } from '../link/routes.ts';
 import type { LinkWrite } from '@openartifactsai/protocol';
@@ -82,6 +85,30 @@ export const MCP_AUTHOR = 'mcp';
 export const MCP_WAIT_CAP_MS = 25_000;
 /** How often a waiting call looks at the outbox again (another instance may have queued the wake). */
 const WAIT_POLL_MS = 2000;
+
+const FOLDER_TOOL = {
+  name: 'ArtifactFolders',
+  description: 'List/read library folders and their entries, create, rename, delete empty folders, and move an artifact or folder. Moves changing access require explicit user confirmation of the returned preview. Verify placement before reporting success. Root is null.',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['action'],
+    properties: {
+      action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'delete', 'move'] },
+      folder_id: { type: 'string' },
+      name: { type: 'string' },
+      parent_id: { type: ['string', 'null'] },
+      kind: { type: 'string', enum: ['artifact', 'folder'] },
+      id: { type: 'string' },
+      to: { type: ['string', 'null'] },
+      from: { type: ['string', 'null'] },
+      confirm: { type: 'string' },
+      etag: { type: ['string', 'number'] },
+      limit: { type: 'integer', minimum: 1, maximum: 200 },
+      cursor: { type: 'string' },
+    },
+  },
+};
 
 const MAX_READ = 256 * 1024;
 const MAX_READ_TOTAL = 1024 * 1024;
@@ -145,6 +172,7 @@ export const REMOTE_NOTE = [
   '- People comment on the page. Their comments and requests reach you in the messages of your next call about that artifact, or from ArtifactComments {action: "wait"}; read them with ArtifactComments {action: "read", url}, handle them and reply.',
   `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes. To see your work, open it with your browser tool if you have one; if not, run check and read the files instead.`,
   '- Artifact {action: "import"} (a copy link, or a claude.ai link) is not available here: a copy is made with Open Artifacts on the computer of the person who wants it.',
+  '- Use ArtifactFolders to list, read, create, rename, move and delete empty library folders when explicitly requested. Use library_folder on Artifact publish to create in the specified folder; read the destination to verify placement before reporting success. Do not retry an uncertain creation without checking for the existing artifact. Never confirm access-changing moves without the person approving the returned preview.',
 ].join('\n');
 
 /**
@@ -357,7 +385,9 @@ export class HostTools {
 
   /** `tools/list`: the agent tools and ShowArtifact. */
   definitions(): Array<Record<string, unknown>> {
-    return [...TOOL_DEFINITIONS.map((d) => ({ ...d }) as Record<string, unknown>), showArtifactTool('the agent')];
+    return [...TOOL_DEFINITIONS.map((d) => d.name === 'Artifact' ? {
+      ...d, inputSchema: { ...d.inputSchema, properties: { ...d.inputSchema.properties, idempotency_key: { type: 'string', description: 'Hosted creation only: stable request key, reused on retries. Do not reuse for a different creation.' } } },
+    } : ({ ...d })), showArtifactTool('the agent'), FOLDER_TOOL];
   }
 
   /** The MCP instructions: the always-on prompt with the installed types, and the note for a remote agent. */
@@ -380,6 +410,7 @@ export class HostTools {
       else if (name === 'ArtifactData') result = await this.#data(input as unknown as ArtifactDataArgs);
       else if (name === 'ArtifactComments') result = await this.#comments(input as unknown as ArtifactCommentsArgs);
       else if (name === 'ShowArtifact') result = await this.#show(input as unknown as ArtifactArgs);
+      else if (name === 'ArtifactFolders') result = await this.#folders(input);
       else throw httpError('unknown_tool', `No tool ${name}.`);
     } catch (error) {
       const known = isRecord(error) && typeof (error as { code?: unknown }).code === 'string';
@@ -400,6 +431,60 @@ export class HostTools {
       }
     }
     return result;
+  }
+
+  /** Adapter to the native library operations, with the agent's OAuth scopes in addition to native ACLs. */
+  async #folders(args: Record<string, unknown>): Promise<ToolCallResult> {
+    const action = args.action;
+    if (!['list', 'read', 'create', 'rename', 'delete', 'move'].includes(String(action))) throw invalid('Unknown folder action.');
+    this.#scope(action === 'list' || action === 'read' ? 'artifacts.read' : 'artifacts.write', 'manage library folders');
+    const person = this.#agent.user;
+    const asker = { principal: this.#agent, person, query: subjectQuery(person) };
+    const ctx: FolderCtx & { access: McpServices['access'] } = { ...this.#ctx, access: this.#s.access, events: this.#s.events, refreshAccess: (id) => this.#s.refreshAccess(id), connected: () => [] };
+    const router = new Router<typeof ctx>();
+    registerFolderRoutes(router, async () => asker);
+    const invoke = async (route: string, body?: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const request = new Request(this.#config.issuer + libraryPath(route), body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
+      const response = await router.handle(request, ctx);
+      const result = await response.json() as Record<string, unknown>;
+      return response.ok ? result : { error: result };
+    };
+    const allowed: Record<string, string[]> = {
+      list: ['limit', 'cursor'], read: ['folder_id', 'limit', 'cursor'], create: ['name', 'parent_id'],
+      rename: ['folder_id', 'name', 'etag'], delete: ['folder_id', 'etag'], move: ['kind', 'id', 'to', 'from', 'confirm'],
+    };
+    for (const key of Object.keys(args)) if (key !== 'action' && !allowed[String(action)]!.includes(key)) throw invalid(key + ' is not valid for this folder action.');
+    if ((action === 'create' || action === 'rename') && (typeof args.name !== 'string' || !args.name.trim())) throw invalid('name must be a nonempty string.');
+    if (action === 'move' && args.from !== undefined && args.from !== null && (typeof args.from !== 'string' || !args.from)) throw invalid('from must be a folder id or null.');
+    if (action === 'create' && args.parent_id !== undefined && args.parent_id !== null && (typeof args.parent_id !== 'string' || !args.parent_id)) throw invalid('parent_id must be a folder id or null.');
+    if (action === 'create') return invoke(LIBRARY_ROUTES.foldersCreate, { name: args.name, parentId: args.parent_id });
+    if (action === 'rename') return invoke(LIBRARY_ROUTES.foldersUpdate, { id: args.folder_id, name: args.name, etag: args.etag });
+    if (action === 'delete') return invoke(LIBRARY_ROUTES.foldersDelete, { id: args.folder_id, etag: args.etag });
+    if (action === 'move') {
+      if (!Object.hasOwn(args, 'to') || (args.to !== null && (typeof args.to !== 'string' || !args.to))) throw invalid('to must be a folder id or explicit null for the root.');
+      const result = await invoke(LIBRARY_ROUTES.foldersMove, { kind: args.kind, id: args.id, to: args.to, from: args.from, confirm: args.confirm });
+      if ('error' in result) return result;
+      const persisted = args.kind === 'artifact' ? await this.#ctx.catalog.artifactFolderId(String(args.id)) : (await this.#ctx.catalog.getFolder(String(args.id)))?.parentId;
+      if (persisted !== args.to) throw httpError('conflict', 'Placement changed after move; read before retrying.', { current: persisted });
+      return { ...result, ...(args.kind === 'artifact' ? { view_url: this.#viewUrl(String(args.id)) } : {}) };
+    }
+    const listed = await invoke(LIBRARY_ROUTES.folders);
+    if ('error' in listed) return listed;
+    const folders = (listed.folders ?? []) as Array<{ id: string; parentId: string | null; name: string }>;
+    const limit = Math.min(200, Math.max(1, Math.floor(Number(args.limit)) || 50));
+    const offset = args.cursor === undefined ? 0 : Number(args.cursor);
+    if (!Number.isInteger(offset) || offset < 0) throw invalid('Invalid cursor.');
+    const page = (entries: unknown[]) => ({ total: entries.length, entries: entries.slice(offset, offset + limit), ...(offset + limit < entries.length ? { next_cursor: String(offset + limit) } : {}) });
+    const summary = (f: { id: string; parentId: string | null; name: string }) => ({ ...f, kind: 'folder', parent_id: f.parentId, view_url: this.#config.issuer + '/f/' + f.id });
+    if (action === 'list') return page(folders.map(summary));
+    if (typeof args.folder_id !== 'string') throw invalid('read needs folder_id.');
+    const folder = await folderViewFor(this.#ctx, asker, args.folder_id);
+    if (!folder) throw httpError('not_found', 'No such folder, or it is not shared with you.');
+    const entries = [
+      ...folders.filter((child) => child.parentId === folder.id).map(summary),
+      ...(await this.#visible()).filter((entry) => entry.folderId === folder.id).map(({ row, role }) => ({ kind: 'artifact', id: row.id, title: row.title, type: row.type, role, url: artifactUrl(row.id), view_url: this.#viewUrl(row.id) })),
+    ];
+    return { folder: summary(folder), ...page(entries) };
   }
 
   // ---- Access -------------------------------------------------------------------------------------------------------
@@ -479,8 +564,10 @@ export class HostTools {
 
   // ---- Artifact -----------------------------------------------------------------------------------------------------
 
-  async #artifact(args: ArtifactArgs): Promise<ToolCallResult> {
+  async #artifact(args: ArtifactArgs & { idempotency_key?: string }): Promise<ToolCallResult> {
     const action = args.action ?? 'publish';
+    if (args.idempotency_key !== undefined && (action !== 'publish' || args.url)) throw invalid('idempotency_key is only valid on creation.');
+    if (args.library_folder !== undefined && (action !== 'publish' || args.url)) throw invalid('library_folder is only valid when creating an artifact.');
     switch (action) {
       case 'quickstart':
         return this.#quickstart(args);
@@ -638,11 +725,11 @@ export class HostTools {
   }
 
   /** The artifacts the person can open, with their role, newest first. */
-  async #visible(): Promise<Array<{ row: ArtifactRow; role: ArtifactRole }>> {
+  async #visible(): Promise<Array<{ row: ArtifactRow; role: ArtifactRole; folderId: string | null }>> {
     const person = this.#agent.user;
     const query = { id: person.id, email: person.email ?? null, emailVerified: person.emailVerified === true, ...(person.groups ? { groups: person.groups } : {}) };
     // One read for the whole list (`artifactsWithRoles`), not a role lookup per artifact.
-    return (await artifactsWithRoles({ ...this.#ctx, access: this.#s.access }, { kind: 'agent', id: this.#agent.id }, query)).map(({ row, role }) => ({ row, role }));
+    return (await artifactsWithRoles({ ...this.#ctx, access: this.#s.access }, { kind: 'agent', id: this.#agent.id }, query)).map(({ row, role, folderId }) => ({ row, role, folderId }));
   }
 
   async #related(type: McpTypeInfo): Promise<Array<Record<string, unknown>>> {
@@ -672,7 +759,8 @@ export class HostTools {
     );
     const page = shown.slice(offset, offset + limit);
     return {
-      artifacts: page.map(({ row, role }) => ({
+      artifacts: page.map(({ row, role, folderId }) => ({
+        library_folder: folderId,
         url: artifactUrl(row.id),
         title: row.title,
         type: row.type,
@@ -723,7 +811,7 @@ export class HostTools {
     return `${this.#hostNote(type, id)}\n\n---\n\n${this.#s.types.skill(type.id) ?? `(The type ${type.id} has no instructions: ${type.description})`}`;
   }
 
-  async #create(args: ArtifactArgs): Promise<ToolCallResult> {
+  async #create(args: ArtifactArgs & { idempotency_key?: string }): Promise<ToolCallResult> {
     this.#scope('artifacts.write', 'make artifacts');
     const typeId = typeIdOf(args.type_url);
     if (!typeId) {
@@ -736,24 +824,54 @@ export class HostTools {
     if (args.open !== undefined && args.open !== 'after_first_write' && args.open !== 'now' && args.open !== 'never') {
       throw invalid('open: "after_first_write", "now" or "never".');
     }
+    if (args.folder !== undefined || args.location !== undefined) throw invalid('folder and location are local filesystem options; use library_folder on a hosted server.');
+    if (args.library_folder !== undefined && (typeof args.library_folder !== 'string' || !args.library_folder)) throw invalid('library_folder must be a nonempty folder id.');
+    const folderId = args.library_folder ?? null;
+    if (folderId !== null) {
+      if (typeof folderId !== 'string' || !folderId) throw invalid('library_folder must be a nonempty folder id.');
+      const target = await folderRoleOf(this.#ctx, this.#agent, folderId);
+      checkArtifactMove({ role: 'owner', to: folderId, toRole: target.role });
+    }
     const title = (String(args.title ?? '').trim() || type.artifactTitle || type.title).slice(0, 200);
     const capabilities = this.#capabilitiesArg(args.capabilities, typeId);
     await guards.create(this.#ctx, this.#agent, { type: typeId, title, via: 'mcp' });
-    const id = newArtifactId(this.#ctx.now());
+    let id = newArtifactId(this.#ctx.now());
+    const key = args.idempotency_key;
+    const driver = this.#ctx.catalog.driver;
+    const owner = this.#agent.user.id;
+    if (key !== undefined) {
+      if (typeof key !== 'string' || !/^[A-Za-z0-9._:-]{8,128}$/.test(key)) throw invalid('idempotency_key must be 8-128 ASCII letters, numbers or ._:-.');
+      const fingerprint = await sha256Hex(new TextEncoder().encode(JSON.stringify({ typeId, title, folderId, capabilities })));
+      const inserted = await driver.run('INSERT INTO mcp_creations (user_id, request_key, fingerprint, artifact_id) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, request_key) DO NOTHING', [owner, key, fingerprint, id]);
+      if (!inserted.changes) {
+        const previous = await driver.get<{ fingerprint: string; artifact_id: string; completed: number }>('SELECT fingerprint, artifact_id, completed FROM mcp_creations WHERE user_id = ? AND request_key = ?', [owner, key]);
+        if (!previous || previous.fingerprint !== fingerprint) throw httpError('conflict', 'This idempotency key already belongs to a different creation.');
+        id = previous.artifact_id;
+        const row = await this.#ctx.catalog.getArtifact(id);
+        if (!previous.completed || !row || row.trashedAt !== null) throw httpError('conflict', 'Creation is incomplete or no longer available; reconcile this ID before attempting a new creation.', { current: { url: artifactUrl(id) } });
+        const persisted = await this.#ctx.catalog.artifactFolderId(id);
+        if (persisted !== folderId) throw httpError('conflict', 'The original artifact was moved; do not recreate it.', { current: { url: artifactUrl(id), library_folder: persisted } });
+        return { url: artifactUrl(id), view_url: this.#viewUrl(id), type_url: typeUrl(typeId), library_folder: persisted, replayed: true, actions: this.#actions(type), instructions: published ? await this.#publishedInstructions(published) : this.#instructionsFor(type, id) };
+      }
+    }
     if (published) await this.#s.siteTypes!.scaffold!({ id, type: typeId, typeUid: published.row.uid, title });
     else await this.#s.create({ id, type: typeId, title });
-    const row = await this.#ctx.catalog.createArtifact({ id, type: typeId, title, ownerUser: this.#agent.user.id });
+    const row = await this.#ctx.catalog.createArtifact({ id, type: typeId, title, ownerUser: this.#agent.user.id, folderId });
+    const persistedFolder = await this.#ctx.catalog.artifactFolderId(id);
+    if (persistedFolder !== folderId) throw httpError('conflict', 'Artifact placement changed; read the artifact before retrying.', { current: { url: artifactUrl(id), library_folder: persistedFolder } });
     emitEvent(this.#ctx, 'artifact.created', { ...eventBase(row, this.#agent), via: 'mcp' });
     await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: id, action: 'artifact.create', detail: { type: typeId, via: 'mcp', ...(published ? { typeUid: published.row.uid, version: published.row.version } : {}) } });
     this.#s.events.emit('artifact-changed', { id, author: MCP_AUTHOR });
     if (capabilities) await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR);
     // What this connection made is one it touched: feedback on it reaches the connection as events.
     if (this.#config.events) await this.#store.saw(this.#agent.id, id, (await this.#changes(id)).etags);
+    if (key !== undefined) await driver.run('UPDATE mcp_creations SET completed = 1 WHERE user_id = ? AND request_key = ?', [owner, key]);
     const check = type.actions.some((a) => a.name === 'check');
     return {
       url: artifactUrl(id),
       view_url: this.#viewUrl(id),
       type_url: typeUrl(typeId),
+      library_folder: persistedFolder,
       ...(args.open && args.open !== 'never' ? { note: `Nothing opens by itself here: once the content is written (never while it is empty), ${SHOW_IT}.` } : {}),
       actions: this.#actions(type),
       instructions: published ? `${this.#hostNote(type, id)}\n\n---\n\n${await this.#publishedInstructions(published)}` : this.#instructionsFor(type, id),
@@ -975,6 +1093,7 @@ export class HostTools {
       url: artifactUrl(id),
       title: artifact.title,
       type: artifact.type,
+      library_folder: (await this.#visible()).find(({ row }) => row.id === id)?.folderId ?? null,
       type_url: typeUrl(artifact.type),
       ...(type ? { type_title: type.title } : ((p) => (p ? { type_title: p.name } : {}))(this.#s.publishedType?.(artifact.type))),
       role,

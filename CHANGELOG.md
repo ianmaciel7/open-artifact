@@ -8,6 +8,10 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.26.3-ian.1] - 2026-12-10
+
+Private hosted integration patch: validate and persist library folders during creation; expose native folder CRUD and moves through scoped MCP; verify placement; support persistent keyed creation retries.
+
 ## [0.26.2] - 2026-12-09
 
 Install Open Artifacts in Kimi Work and MiniMax Code, copy decks, design systems and pages shared on claude.ai, import a Motion film's source ZIP, and keep the Claude Code comments monitor out of sessions that never use the skill.

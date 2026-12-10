@@ -126,8 +126,7 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     await guards.create(ctx, principal, { type: type.id, title, via: 'library' });
     const id = newArtifactId(ctx.now());
     await ctx.creation.scaffold({ id, type: type.id, title });
-    const row = await ctx.catalog.createArtifact({ id, type: type.id, title, ownerUser: person.id });
-    if (folderId !== null) await ctx.catalog.moveArtifactToFolder(id, folderId);
+    const row = await ctx.catalog.createArtifact({ id, type: type.id, title, ownerUser: person.id, folderId });
     await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, artifactId: id, action: 'artifact.create', detail: { type: type.id, via: 'library' } });
     emitEvent(ctx, 'artifact.created', { ...eventBase(row, principal), via: 'library' });
     ctx.events.emit('artifact-changed', { id });

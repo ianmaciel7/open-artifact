@@ -719,14 +719,16 @@ export class Catalog {
     title: string;
     ownerUser: string;
     workspaceId?: string | null;
+    folderId?: string | null;
     generalAccess?: GeneralAccess;
     settings?: Partial<ArtifactSettings>;
   }): Promise<ArtifactRow> {
     const id = input.id ?? newArtifactId(this.#now());
     if (!ARTIFACT_ID.test(id)) throw httpError('invalid_argument', `Not an artifact id: ${id}`);
     const now = this.#iso();
-    await this.driver.run(
-      'INSERT INTO artifacts (id, type, type_release, title, owner_user, workspace_id, general_access, settings_json, grants_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
+    const folderId = input.folderId ?? null;
+    const inserted = await this.driver.run(
+      'INSERT INTO artifacts (id, type, type_release, title, owner_user, workspace_id, general_access, settings_json, grants_version, created_at, updated_at, folder_id) SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ? WHERE ? IS NULL OR EXISTS (SELECT 1 FROM folders WHERE id = ?)',
       [
         id,
         input.type,
@@ -738,8 +740,12 @@ export class Catalog {
         JSON.stringify({ ...DEFAULT_ARTIFACT_SETTINGS, ...input.settings }),
         now,
         now,
+        folderId,
+        folderId,
+        folderId,
       ],
     );
+    if (inserted.changes !== 1) throw httpError('not_found', 'The destination folder no longer exists.');
     return (await this.getArtifact(id))!;
   }
 

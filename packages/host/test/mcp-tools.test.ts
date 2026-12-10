@@ -87,6 +87,70 @@ describe('MCP tools', () => {
     assert.deepEqual(after.changed_files, ['index.html']);
   });
 
+  it('files MCP creations directly in an authorized folder, and refuses missing destinations', async () => {
+    const folder = await host.catalog.createFolder({ name: 'MCP regression', parentId: null, createdBy: ada.id });
+    const child = await host.catalog.createFolder({ name: 'Nested', parentId: folder.id, createdBy: ada.id });
+    for (const destination of [null, folder.id, child.id]) {
+      const result = await host.tool(adaToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Filed', ...(destination ? { library_folder: destination } : {}) });
+      assert.equal(result.library_folder, destination);
+      assert.equal(await host.catalog.artifactFolderId(idOf(result.url)), destination);
+    }
+    const count = await host.catalog.countOwnedArtifacts(ada.id);
+    const missing = await host.tool(adaToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Refused', library_folder: 'fld_missing' });
+    assert.ok(missing.error);
+    assert.equal(await host.catalog.countOwnedArtifacts(ada.id), count);
+    const before = await host.catalog.countOwnedArtifacts(bo.id);
+    const forbidden = await host.tool(boToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Refused', library_folder: child.id });
+    assert.ok(forbidden.error);
+    assert.equal(await host.catalog.countOwnedArtifacts(bo.id), before);
+  });
+
+  it('prevents duplicate keyed creates and refuses changed requests', async () => {
+    const args = { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Retry test', idempotency_key: 'regression-create-001' };
+    const first = await host.tool(adaToken, 'Artifact', args);
+    assert.ok(first.url);
+    const count = await host.catalog.countOwnedArtifacts(ada.id);
+    const second = await host.tool(adaToken, 'Artifact', args);
+    assert.equal(second.url, first.url);
+    assert.equal(second.replayed, true);
+    const changed = await host.tool(adaToken, 'Artifact', { ...args, title: 'Different' });
+    assert.ok(changed.error);
+    assert.equal(await host.catalog.countOwnedArtifacts(ada.id), count);
+  });
+
+  it('manages folders using native routes through the OAuth MCP', async () => {
+    const create = await host.tool(adaToken, 'ArtifactFolders', { action: 'create', name: 'Folder API test' });
+    const id = (create.folder as { id: string }).id;
+    const nested = await host.tool(adaToken, 'ArtifactFolders', { action: 'create', name: 'Nested', parent_id: id });
+    const child = (nested.folder as { id: string }).id;
+    const renamed = await host.tool(adaToken, 'ArtifactFolders', { action: 'rename', folder_id: child, name: 'Renamed' });
+    assert.equal((renamed.folder as { name: string }).name, 'Renamed');
+    const artifact = await host.tool(adaToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Move test', library_folder: id });
+    const artifactId = idOf(artifact.url);
+    const denied = await host.tool(boToken, 'ArtifactFolders', { action: 'move', kind: 'artifact', id: artifactId, to: null });
+    assert.ok(denied.error);
+    for (const to of [child, null, id]) {
+      const moved = await host.tool(adaToken, 'ArtifactFolders', { action: 'move', kind: 'artifact', id: artifactId, to });
+      assert.equal(moved.folderId, to);
+      assert.equal(await host.catalog.artifactFolderId(artifactId), to);
+      const repeated = await host.tool(adaToken, 'ArtifactFolders', { action: 'move', kind: 'artifact', id: artifactId, to });
+      assert.equal(repeated.folderId, to);
+    }
+    const read = await host.tool(adaToken, 'ArtifactFolders', { action: 'read', folder_id: id });
+    assert.equal(read.total, 2);
+    const page = await host.tool(adaToken, 'ArtifactFolders', { action: 'read', folder_id: id, limit: 1 });
+    assert.equal(page.next_cursor, '1');
+    const second = await host.tool(adaToken, 'ArtifactFolders', { action: 'read', folder_id: id, limit: 1, cursor: page.next_cursor });
+    assert.equal((second.entries as unknown[]).length, 1);
+    const movedFolder = await host.tool(adaToken, 'ArtifactFolders', { action: 'move', kind: 'folder', id: child, to: null });
+    assert.equal(movedFolder.folderId, null);
+    const removed = await host.tool(adaToken, 'ArtifactFolders', { action: 'delete', folder_id: child });
+    assert.ok(!removed.error);
+    assert.equal(await host.catalog.getFolder(child), undefined);
+    const nonempty = await host.tool(adaToken, 'ArtifactFolders', { action: 'delete', folder_id: id });
+    assert.ok(nonempty.error);
+  });
+
   it('pages file listings past 400 files on root and folder reads', async () => {
     const files: Record<string, string> = { 'root.txt': 'r' };
     for (let i = 0; i < 405; i++) files[`assets/f-${String(i).padStart(3, '0')}.txt`] = String(i);

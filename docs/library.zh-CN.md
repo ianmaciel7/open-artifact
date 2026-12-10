@@ -249,8 +249,13 @@ open-artifacts folder delete <id> [--up]                  # --up：里面的东�
 - 文件夹不能公开。设了 `OA_GUESTS=false` 时，文件夹链接需要登录。
 - 文件夹的访客能看到文件夹里的作品，但看不到作品库页面、搜索和**回收站**。
 - 给文件夹添加成员不会给他们发邮件，发邀请的插件也不会收到通知（见[插件](plugins.zh-CN.md#受守卫的操作)）；请把文件夹的地址告诉他们。
-- 在作品库页面里直接新建作品、agent 的 `library_folder` 和站点的 MCP 工具都还不认文件夹：先上传，再移动。
+- 站点 MCP 支持通过 `library_folder` 创建作品，并通过 `ArtifactFolders` 管理文件夹。
 
 ## Agent
 
-文件夹由你来整理：除非你要求，agent 不会把作品放进文件夹。`Artifact {action: "list"}` 给出每个作品的 `library_folder`（它的 id 和由名字组成的路径）。agent 的 `Artifact` 工具只有一个文件夹参数 `library_folder`（文件夹 id，`fld_…`），用于在你指定的文件夹里、或你在它的页面里新建作品时创建作品（`Artifact {action: "publish", type_url, title, library_folder}`）；它不是文件放的位置（那是 `folder`），只对这台电脑的作品库有效（站点的工具不认它），文件夹不存在时在创建前就被拒绝，什么都不会建。整理（新建、移动、重命名文件夹，写简介）通过 `open-artifacts folder …` 或守护进程的 Library API（`folders`、`folders.create`、`folders.update`、`folders.delete`、`folders.move`、`folders.suggestions`，以及 `artifacts.create` 的 `folderId`）。在 agent 的会话里，分享文件夹、停止分享、从分享里排除东西和 `follow auto` 都会被拒绝；移动从不提问、也从不发送；agent 放进共享文件夹的东西等你处理。见 [Agent 如何使用 Open Artifacts](agent-guide.zh-CN.md) 和 [Harness API](spec/harness-api.zh-CN.md#库文件夹)。
+文件夹由你来整理：除非你要求，agent 不会把作品放进文件夹。`Artifact {action: "list"}` 给出每个作品的 `library_folder`（它的 id 和由名字组成的路径）。agent 的 `Artifact` 工具只有一个文件夹参数 `library_folder`（文件夹 id，`fld_…`），用于在你指定的文件夹里、或你在它的页面里新建作品时创建作品（`Artifact {action: "publish", type_url, title, library_folder}`）；它不是文件放的位置（那是 `folder`），本地和站点作品库均支持，文件夹不存在时在创建前就被拒绝，什么都不会建。整理（新建、移动、重命名文件夹，写简介）通过 `open-artifacts folder …` 或守护进程的 Library API（`folders`、`folders.create`、`folders.update`、`folders.delete`、`folders.move`、`folders.suggestions`，以及 `artifacts.create` 的 `folderId`）。在 agent 的会话里，分享文件夹、停止分享、从分享里排除东西和 `follow auto` 都会被拒绝；移动从不提问、也从不发送；agent 放进共享文件夹的东西等你处理。见 [Agent 如何使用 Open Artifacts](agent-guide.zh-CN.md) 和 [Harness API](spec/harness-api.zh-CN.md#库文件夹)。
+
+
+### 站点 MCP 文件夹操作
+
+仅在用户要求时使用 `ArtifactFolders` 列出、读取、创建、重命名、移动或删除空文件夹。移动到根目录明确传入 `to: null`。更改访问权限的移动需要用户确认预览。创建作品使用 `library_folder` 和稳定的 `idempotency_key`，重试时复用同一键；完成后独立读取确认实际位置，未完成的创建应核对原 ID，避免重复创建。
