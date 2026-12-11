@@ -12,7 +12,7 @@ import type { ArtifactView, FolderMovePreview, FolderShareView, HomeToHost, Libr
 import { folderOfPath, pathFolderAddress, pathOfFolder, syncFolderAddress, type FolderStore } from '../src/home/folder-address.ts';
 import { hashFolderAddress } from '../src/home/library/page.ts';
 import type { HomeHost } from '../src/home/host.ts';
-import { siteApi, siteArtifact, siteHost, siteSections, siteSettings, siteWords, type SiteHostEnv, type SiteModelRoutes } from '../src/home/site-library.ts';
+import { siteApi, siteArtifact, siteCanCopyPages, siteCopyPage, siteHost, siteSections, siteSettings, siteWords, type SiteHostEnv, type SiteModelRoutes } from '../src/home/site-library.ts';
 import {
   applyFolderShareChange,
   FOLDER_ACCESS,
@@ -62,6 +62,24 @@ const FOLDER = { id: 'fld_aaaaaaaaaa', name: 'Design', parentId: null, path: [],
 const PREVIEW: FolderMovePreview = { gains: { people: 1, link: false }, loses: { people: 0, link: false }, from: null, to: 'Design', digest: 'd1' };
 
 describe('site library: routes', () => {
+  it('discovers Page copy support and sends the exact idempotent browser request', async () => {
+    const { fetcher, calls } = fakeFetch({
+      'artifacts.creatable': { types: [], copyPages: true },
+      'artifacts.copy': { ...ARTIFACT, id: 'art_copy', type: 'page', title: 'Copy', role: 'owner' },
+    });
+    assert.equal(await siteCanCopyPages(fetcher), true);
+    assert.equal(await siteCanCopyPages(fakeFetch({}).fetcher), false);
+    const input = { id: 'art_1', title: 'Copy', folderId: FOLDER.id, copyKey: 'web-copy-test-01' };
+    const copy = await siteCopyPage(input, fetcher);
+    assert.equal(copy.id, 'art_copy');
+    assert.equal(copy.title, 'Copy');
+    assert.equal(calls[1]!.url, '/api/open-artifacts.artifacts.copy');
+    assert.equal(calls[1]!.init?.method, 'POST');
+    assert.deepEqual(bodyOf(calls[1]!), input);
+    const denied = fakeFetch({ 'artifacts.copy': () => [403, { code: 'not_granted', message: 'Private folder required' }] });
+    await assert.rejects(siteCopyPage(input, denied.fetcher), /Private folder required/);
+  });
+
   it('offers installed types only to signed-in people and hides unavailable types', async () => {
     const { fetcher } = fakeFetch({ artifacts: { artifacts: [] }, 'artifacts.creatable': { types: [
       { id: 'docs', title: 'Docs', enabled: true, runnable: true },
