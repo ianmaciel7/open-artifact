@@ -60,10 +60,10 @@ import {
   isReservedActionName,
 } from '@openartifactsai/protocol';
 import { roleAtLeast } from '../authz/roles.ts';
-import { movePreview } from '../authz/folders.ts';
+import { folderViews, movePreview } from '../authz/folders.ts';
 import type { CachedAccess } from '../authz/access.ts';
 import { artifactsWithRoles } from '../app/library.ts';
-import { folderRoleOf } from '../app/folders.ts';
+import { folderRoleOf, subjectQuery } from '../app/folders.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { newArtifactId } from '../catalog/catalog.ts';
 import { mayDownloadSiteType, mayListSiteType, SiteTypes, type SiteTypeRow } from '../catalog/site-types.ts';
@@ -380,7 +380,7 @@ export class HostTools {
         },
         actions: { ...d.actions, move: 'write', rename: 'write', restore: 'write', pin: 'write', unpin: 'write', ...(copy ? { copy: 'write' } : {}) },
       };
-    }), showArtifactTool('the agent')];
+    }), { name: 'ArtifactFolders', description: 'List and read visible library folders; create, rename, move or delete empty private folders you own; pin/unpin your visible folders. Read before changing, use the returned etag. Folder IDs are not filesystem paths. Sharing changes are not supported.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'move', 'delete', 'pin', 'unpin'] }, folder_id: { type: 'string', description: 'Existing folder ID.' }, name: { type: 'string', description: 'New folder name for create or rename.' }, parent_id: { type: 'string', description: 'Destination folder ID or top (root); omitted for root creation.' }, from_folder: { type: 'string', description: 'Move: expected current parent ID or top.' }, etag: { type: 'string', description: 'Current revision from list/read; required for rename, move, delete.' }, limit: { type: 'integer', description: 'Page size 1–200.' }, cursor: { type: 'string', description: 'Next cursor from the same listing.' } }, required: ['action'] }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, actions: { list: 'read', read: 'read', create: 'write', rename: 'write', move: 'write', delete: 'remove', pin: 'write', unpin: 'write' } }, showArtifactTool('the agent')];
   }
 
   /** The MCP instructions: the always-on prompt with the installed types, and the note for a remote agent. */
@@ -403,6 +403,7 @@ export class HostTools {
       else if (name === 'ArtifactData') result = await this.#data(input as unknown as ArtifactDataArgs);
       else if (name === 'ArtifactComments') result = await this.#comments(input as unknown as ArtifactCommentsArgs);
       else if (name === 'ShowArtifact') result = await this.#show(input as unknown as ArtifactArgs);
+      else if (name === 'ArtifactFolders') result = await this.#folders(input);
       else throw httpError('unknown_tool', `No tool ${name}.`);
     } catch (error) {
       const known = isRecord(error) && typeof (error as { code?: unknown }).code === 'string';
@@ -773,6 +774,88 @@ export class HostTools {
       });
     }
     return folder.id;
+  }
+
+  async #folders(args: Record<string, unknown>): Promise<ToolCallResult> {
+    const action = args.action;
+    if (!['list', 'read', 'create', 'rename', 'move', 'delete', 'pin', 'unpin'].includes(String(action))) throw invalid('Unknown folder action.');
+    this.#scope(action === 'list' || action === 'read' ? 'artifacts.read' : 'artifacts.write', 'manage library folders');
+    const catalog = this.#ctx.catalog;
+    const person = this.#agent.user;
+    const views = async () => {
+      const listed = await catalog.listFoldersWithAccess(subjectQuery(person));
+      const owners = await catalog.getUsers([...new Set(listed.folders.map((row) => row.ownerUser))].filter((id) => id !== person.id));
+      return folderViews(this.#agent, listed, owners, this.#ctx.config, this.#ctx.now());
+    };
+    const visible = async (id: string) => {
+      const view = (await views()).find((folder) => folder.id === id);
+      if (!view) throw httpError('not_found', 'No such folder, or it is not shared with you.');
+      return view;
+    };
+    const place = async (value: unknown) => value === 'top' ? null : this.#privateLibraryFolder(value);
+    const audit = async (name: string, detail: Record<string, unknown>) => {
+      await catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, action: name, detail: { ...detail, via: 'mcp' } });
+    };
+    const changed = (id: string) => this.#s.events.emit('folders-changed', { id });
+    if (action === 'list' || action === 'read') {
+      const folders = await views();
+      const limit = Math.min(200, Math.max(1, Math.floor(Number(args.limit)) || 50));
+      const offset = args.cursor === undefined ? 0 : Number(args.cursor);
+      if (!Number.isInteger(offset) || offset < 0) throw invalid('cursor must be the next_cursor from the preceding page.');
+      if (action === 'list') return { folders: folders.slice(offset, offset + limit), total: folders.length, ...(offset + limit < folders.length ? { next_cursor: String(offset + limit) } : {}) };
+      const folder = folders.find((row) => row.id === args.folder_id);
+      if (!folder) throw httpError('not_found', 'No such folder, or it is not shared with you.');
+      const children = folders.filter((row) => row.parentId === folder.id);
+      const artifacts = (await this.#visible()).filter((row) => row.folderId === folder.id).map(({ row, role }) => ({ url: artifactUrl(row.id), title: row.title, type: row.type, role, view_url: this.#viewUrl(row.id) }));
+      const total = children.length + artifacts.length;
+      return { folder, folders: children.slice(offset, offset + limit), artifacts: artifacts.slice(Math.max(0, offset - children.length), Math.max(0, offset + limit - children.length)), total, ...(offset + limit < total ? { next_cursor: String(offset + limit) } : {}) };
+    }
+    if (action === 'create') {
+      if (typeof args.name !== 'string' || !args.name.trim()) throw invalid('name must be nonempty text.');
+      const parentId = args.parent_id === undefined ? null : await place(args.parent_id);
+      const made = await catalog.createFolder({ name: args.name, parentId, createdBy: person.id }, { privateParent: true });
+      await audit('folder.create', { folder: made.id, parent: parentId });
+      changed(made.id);
+      return { folder: await visible(made.id) };
+    }
+    if (typeof args.folder_id !== 'string' || !args.folder_id) throw invalid('folder_id is required.');
+    const id = args.folder_id;
+    if (action === 'pin' || action === 'unpin') {
+      await visible(id);
+      await catalog.setFolderPinned(person.id, id, action === 'pin');
+      changed(id);
+      return { folder: await visible(id) };
+    }
+    await this.#privateLibraryFolder(id);
+    const folder = await catalog.getFolder(id);
+    if (!folder || folder.ownerUser !== person.id) throw httpError('not_found', 'No such folder.');
+    if (typeof args.etag !== 'string' || args.etag !== String(folder.etag)) throw httpError('folder_stale', 'Read the current folder etag before changing it.', { status: 409 });
+    if (action === 'rename') {
+      if (typeof args.name !== 'string' || !args.name.trim()) throw invalid('name must be nonempty text.');
+      const updated = await catalog.updateFolder(id, { name: args.name }, { etag: args.etag });
+      if (updated.name !== folder.name) { await audit('folder.rename', { folder: id, from: folder.name, to: updated.name }); changed(id); }
+      return { folder: await visible(id) };
+    }
+    if (action === 'delete') {
+      await catalog.deleteEmptyPrivateFolder(id, person.id, args.etag);
+      await audit('folder.delete', { folder: id });
+      changed(id);
+      return { deleted: id };
+    }
+    if (typeof args.from_folder !== 'string' || typeof args.parent_id !== 'string') throw invalid('move requires from_folder and parent_id, a folder ID or top.');
+    const from = await place(args.from_folder);
+    const to = await place(args.parent_id);
+    const facts = await catalog.folderChainsAccess([id, ...(to ? [to] : [])]);
+    const { preview, changes } = await movePreview(facts, { kind: 'folder', id, owner: person.id, from, to }, this.#ctx.now(), this.#ctx.config);
+    if (changes) throw httpError('not_granted', 'Moves that change sharing must use the Library UI.');
+    if (from !== to) await guards.folderMove(this.#ctx, this.#agent, undefined, { kind: 'folder', id, from, to, gains: preview.gains, loses: preview.loses, via: 'site' });
+    const moved = await catalog.moveFolder(id, to, { from, privateOwner: person.id, etag: args.etag });
+    if (moved.moved) {
+      await audit('folder.move', { folder: id, from, to });
+      changed(id);
+      for (const artifactId of moved.affected) { await this.#s.refreshAccess(artifactId); this.#s.events.emit('access-changed', { id: artifactId }); }
+    }
+    return { folder: await visible(id), moved: moved.moved };
   }
 
   async #move(args: HostedArtifactArgs): Promise<ToolCallResult> {

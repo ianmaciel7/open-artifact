@@ -35,6 +35,8 @@ Hosted Cloudflare MCP also offers `Artifact {action: "copy", url, library_folder
 
 Hosted MCP also supports `move` (explicit source and destination private folder IDs, or `top`), `rename` (library title), `pin`, `unpin`, `list {trashed: true}` and `restore`. Moves that change shared access must use the Library UI. Restore applies the existing access settings again. These actions do not edit content files.
 
+Hosted MCP exposes `ArtifactFolders`: `list`, `read` (`folder_id`), `create` (`name`, optional `parent_id`), `rename`, `move`, `delete`, `pin`, and `unpin`. Rename, move and delete require the current `etag`; move also requires `from_folder` and `parent_id` (use `top` for root). Writes to the folder tree are limited to private owned folders; deletion refuses any contents, including trashed artifacts, and linked folders. Sharing changes remain in the Library UI.
+
 ### B. CLI fallback (any agent without MCP tools)
 
 The skill folder bundles the daemon and CLI entrypoint (`<skill>/scripts/open-artifacts.mjs`). Pass the exact same JSON payload as one shell-quoted argument; JSON is printed to stdout:

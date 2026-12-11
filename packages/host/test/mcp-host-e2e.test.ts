@@ -110,7 +110,7 @@ describe('remote MCP on a Node host, end to end', () => {
 
   it('lists the tools and the installed types', async () => {
     const tools = (await client.listTools()).map((t) => t.name).sort();
-    assert.deepEqual(tools, ['Artifact', 'ArtifactComments', 'ArtifactData', 'ShowArtifact']);
+    assert.deepEqual(tools, ['Artifact', 'ArtifactComments', 'ArtifactData', 'ArtifactFolders', 'ShowArtifact']);
     const types = textOf(await client.callTool('Artifact', { action: 'list', scope: 'types' }));
     const ids = (types.types as Array<{ id: string }>).map((t) => t.id);
     assert.ok(ids.includes('whiteboard'), ids.join(','));

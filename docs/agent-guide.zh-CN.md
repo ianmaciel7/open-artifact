@@ -34,6 +34,8 @@
 
 托管 MCP 还支持 `move`（明确指定源和目标私有文件夹 ID，顶层用 `top`）、`rename`（库标题）、`pin`、`unpin`、`list {trashed: true}` 和 `restore`。改变共享权限的移动必须通过库界面完成。恢复时重新应用已有访问设置。这些操作不修改内容文件。
 
+托管 MCP 提供 `ArtifactFolders`：`list`、`read`、`create`、`rename`、`move`、`delete`、`pin`、`unpin`。重命名、移动和删除必须传入当前 `etag`，移动还须指定 `from_folder` 与 `parent_id`（顶层使用 `top`）。文件夹结构变更仅限自己拥有的私有文件夹；非空文件夹（含回收站作品）和已链接文件夹不可删除。共享变更仍通过库界面处理。
+
 ### B. 命令行回退（未接入 MCP 的任意 Agent）
 
 Skill 目录自带 daemon 与 CLI 入口（`<skill>/scripts/open-artifacts.mjs`）。参数与 MCP 工具完全一致，以单个 shell 引号包裹的 JSON 传入，结果以 JSON 输出到 stdout：

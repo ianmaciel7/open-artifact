@@ -395,6 +395,33 @@ describe('MCP tools', () => {
     assert.equal(await host.catalog.artifactFolderId(row.id), null);
   });
 
+  it('manages private folders over MCP, requires current revisions, and refuses deleting contents', async () => {
+    const make = await host.tool(adaToken, 'ArtifactFolders', { action: 'create', name: 'MCP folder fixture' });
+    assert.ok(!make.error, JSON.stringify(make));
+    const parent = make.folder as { id: string; etag: string };
+    const nested = await host.tool(adaToken, 'ArtifactFolders', { action: 'create', parent_id: parent.id, name: 'Child fixture' });
+    assert.ok(!nested.error, JSON.stringify(nested));
+    const child = nested.folder as { id: string; etag: string };
+    const hidden = await host.tool(boToken, 'ArtifactFolders', { action: 'read', folder_id: child.id });
+    assert.equal((hidden.error as { code: string }).code, 'not_found');
+    const read = await host.tool(adaToken, 'ArtifactFolders', { action: 'read', folder_id: parent.id });
+    assert.ok((read.folders as Array<{ id: string }>).some((row) => row.id === child.id));
+    assert.ok((await host.tool(adaToken, 'ArtifactFolders', { action: 'delete', folder_id: parent.id, etag: parent.etag })).error);
+    const rename = await host.tool(adaToken, 'ArtifactFolders', { action: 'rename', folder_id: child.id, etag: child.etag, name: 'Renamed child' });
+    const renamed = rename.folder as { id: string; etag: string; name: string };
+    assert.equal(renamed.name, 'Renamed child');
+    assert.equal((await host.tool(adaToken, 'ArtifactFolders', { action: 'rename', folder_id: child.id, etag: child.etag, name: 'Stale' })).error && true, true);
+    const move = await host.tool(adaToken, 'ArtifactFolders', { action: 'move', folder_id: child.id, etag: renamed.etag, from_folder: parent.id, parent_id: 'top' });
+    assert.ok(!move.error, JSON.stringify(move));
+    const moved = move.folder as { id: string; etag: string; parentId: string | null };
+    assert.equal(moved.parentId, null);
+    assert.equal((await host.tool(adaToken, 'ArtifactFolders', { action: 'pin', folder_id: child.id })).error, undefined);
+    assert.ok((await host.catalog.folderPinsOf(ada.id)).has(child.id));
+    const deleted = await host.tool(adaToken, 'ArtifactFolders', { action: 'delete', folder_id: child.id, etag: moved.etag });
+    assert.equal(deleted.deleted, child.id, JSON.stringify(deleted));
+    assert.equal(await host.catalog.getFolder(child.id), undefined);
+  });
+
   it('keeps a read-only token from writing and creating', async () => {
     const { user: cy, cookie } = await host.person('Cy');
     const readOnly = (await host.connect(cookie, { scope: 'artifacts.read' })).access_token;
