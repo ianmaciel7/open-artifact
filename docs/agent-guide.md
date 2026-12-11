@@ -31,6 +31,8 @@ Check available types silently with `Artifact {action: "list", scope: "types"}` 
 | `ArtifactComments` | `read`, `reply`, `resolve`, `reopen`, `wait` | Read comment threads, reply as the agent, resolve/reopen threads, or block waiting for user comments. |
 | `ShowArtifact` | `{url?}` | *Shown only in apps supporting MCP Apps (`io.modelcontextprotocol/ui`).* Embeds the live artifact page (or the Open Artifacts library when `url` is omitted, such as when opened from Antigravity's left sidebar or side-pane `+` menu: the library page DSH and Desktop show, whose cards open an artifact in the same view with a **Library** button back, and whose type tiles make a new one). When the app keeps the page out of the card (Codex shows only https pages in its cards, so it refuses the local page), the card says so at once and offers Open in browser and the page's address to copy. |
 
+Hosted Cloudflare MCP also offers `Artifact {action: "copy", url, library_folder?, title?, copy_key}` for static Pages you own. It copies text and binary content internally (up to 500 files, 128 MiB total and 16 MiB per file), verifies SHA-256 and refuses source changes. Use a unique operation key for each copy and reuse that key only for the same request. Only private destinations are supported; omitted means the library root. Runtime state, permission approvals, comments and history are not copied; persisted document stores are refused. Other types and local MCP do not offer this action.
+
 ### B. CLI fallback (any agent without MCP tools)
 
 The skill folder bundles the daemon and CLI entrypoint (`<skill>/scripts/open-artifacts.mjs`). Pass the exact same JSON payload as one shell-quoted argument; JSON is printed to stdout:

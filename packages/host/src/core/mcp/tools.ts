@@ -311,6 +311,7 @@ export interface HostToolsOptions {
 }
 
 type Access = CachedAccess & { artifact: ArtifactRow };
+type HostedArtifactArgs = Omit<ArtifactArgs, 'action'> & { action?: ArtifactArgs['action'] | 'copy'; copy_key?: string };
 
 /** Parses `limit` and `cursor` for an `Artifact.read` file listing. */
 function readPage(args: Pick<ArtifactArgs, 'limit' | 'cursor'>): { offset: number; limit: number } {
@@ -358,7 +359,24 @@ export class HostTools {
 
   /** `tools/list`: the agent tools and ShowArtifact. */
   definitions(): Array<Record<string, unknown>> {
-    return [...TOOL_DEFINITIONS.map((d) => ({ ...d }) as Record<string, unknown>), showArtifactTool('the agent')];
+    return [...TOOL_DEFINITIONS.map((d) => {
+      if (d.name !== 'Artifact' || !this.#s.copyPage || !this.#s.removeArtifact) return { ...d } as Record<string, unknown>;
+      const properties = d.inputSchema.properties;
+      return {
+        ...d,
+        description: d.description + '\n- copy {url, library_folder?, title?, copy_key}: copy a static Page you own on this host. Use a unique key for each requested copy and reuse it only for the same request. The destination must be private; omitted means library root. Runtime state, permissions, comments and history are not copied.',
+        inputSchema: {
+          ...d.inputSchema,
+          properties: {
+            ...properties,
+            action: { ...properties.action, enum: [...(properties.action?.enum ?? []), 'copy'], description: 'Artifact action, including hosted static Page copy.' },
+            library_folder: { ...properties.library_folder, description: 'Private library folder ID for creation or copy; omitted means the root.' },
+            copy_key: { type: 'string', description: 'copy: a unique 8–128 character operation key; reuse it only for the same request.' },
+          },
+        },
+        actions: { ...d.actions, copy: 'write' },
+      };
+    }), showArtifactTool('the agent')];
   }
 
   /** The MCP instructions: the always-on prompt with the installed types, and the note for a remote agent. */
@@ -377,7 +395,7 @@ export class HostTools {
     this.#reached = null;
     let result: ToolCallResult;
     try {
-      if (name === 'Artifact') result = await this.#artifact(input as unknown as ArtifactArgs);
+      if (name === 'Artifact') result = await this.#artifact(input as unknown as HostedArtifactArgs);
       else if (name === 'ArtifactData') result = await this.#data(input as unknown as ArtifactDataArgs);
       else if (name === 'ArtifactComments') result = await this.#comments(input as unknown as ArtifactCommentsArgs);
       else if (name === 'ShowArtifact') result = await this.#show(input as unknown as ArtifactArgs);
@@ -480,20 +498,22 @@ export class HostTools {
 
   // ---- Artifact -----------------------------------------------------------------------------------------------------
 
-  async #artifact(args: ArtifactArgs): Promise<ToolCallResult> {
+  async #artifact(args: HostedArtifactArgs): Promise<ToolCallResult> {
     const action = args.action ?? 'publish';
+    if (action === 'copy') return this.#copyPage(args);
+    const ordinary = args as ArtifactArgs;
     if (args.library_folder !== undefined && (action !== 'publish' || args.url !== undefined)) {
       throw invalid('library_folder is only valid when creating an artifact.');
     }
     switch (action) {
       case 'quickstart':
-        return this.#quickstart(args);
+        return this.#quickstart(ordinary);
       case 'list':
-        return this.#list(args);
+        return this.#list(ordinary);
       case 'publish':
-        return args.url ? this.#write(args) : this.#create(args);
+        return args.url ? this.#write(ordinary) : this.#create(ordinary);
       case 'read':
-        return this.#read(args);
+        return this.#read(ordinary);
       case 'open': {
         const { artifact } = await this.#reach(args.url, 'viewer', 'artifacts.read', 'open it');
         const panel = args.panel;
@@ -502,9 +522,9 @@ export class HostTools {
         return { opened: false, view_url: view, next: 'Pages do not open from here: give the person this link (or show it with ShowArtifact {url} in an app that shows cards).' };
       }
       case 'call':
-        return this.#callOp(args);
+        return this.#callOp(ordinary);
       case 'share':
-        return this.#share(args);
+        return this.#share(ordinary);
       case 'delete': {
         const { artifact } = await this.#reach(args.url, 'owner', 'artifacts.write', 'delete it');
         await guards.delete(this.#ctx, this.#agent, artifact, { permanent: false });
@@ -741,6 +761,47 @@ export class HostTools {
       });
     }
     return folder.id;
+  }
+
+  async #copyPage(args: HostedArtifactArgs): Promise<ToolCallResult> {
+    if (!this.#s.copyPage || !this.#s.removeArtifact) throw httpError('unsupported', 'Hosted static Page copy is not offered here.');
+    const { artifact } = await this.#reach(args.url, 'owner', 'artifacts.read', 'copy it');
+    this.#scope('artifacts.write', 'make a copy');
+    if (artifact.ownerUser !== this.#agent.user.id) throw httpError('not_granted', 'Only the actual owner can copy a Page here.');
+    if (artifact.type !== 'page') throw httpError('unsupported', 'Hosted copy currently supports static Page artifacts only.');
+    if (typeof args.copy_key !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(args.copy_key)) throw invalid('copy_key: an 8–128 character operation key (letters, digits, underscore or hyphen).');
+    if (args.title !== undefined && (typeof args.title !== 'string' || !args.title.trim())) throw invalid('title must be nonempty text.');
+    const title = (args.title?.trim() || `${artifact.title} (Copy)`).slice(0, 200);
+    const folderId = await this.#privateLibraryFolder(args.library_folder);
+    const keyHash = await sha256Hex(JSON.stringify(['hosted-page-copy-v1', this.#agent.user.id, artifact.id, args.copy_key, title, folderId]));
+    const id = artifact.id.slice(0, 13) + keyHash.slice(0, 16);
+    if (id === artifact.id) throw httpError('conflict', 'Copy identity collided. Choose another copy_key.');
+    const catalog = this.#ctx.catalog;
+    const existing = await catalog.getArtifact(id);
+    if (existing) {
+      if (existing.ownerUser !== this.#agent.user.id || existing.type !== 'page' || existing.trashedAt !== null) throw httpError('conflict', 'The copy identity is already in use.');
+      return { url: artifactUrl(id), view_url: this.#viewUrl(id), copied: true, reused: true, library_folder: await catalog.artifactFolderId(id) };
+    }
+    await guards.export(this.#ctx, this.#agent, artifact, { format: 'zip' });
+    await guards.create(this.#ctx, this.#agent, { type: 'page', title, via: 'mcp' });
+    const result = await this.#s.copyPage({ source: artifact.id, id, title });
+    let row: ArtifactRow;
+    try {
+      const current = await this.#reach(args.url, 'owner', 'artifacts.read', 'finish copying it');
+      if (current.artifact.ownerUser !== artifact.ownerUser || current.artifact.grantsVersion !== artifact.grantsVersion) {
+        throw httpError('conflict', 'The source access changed while copying.', { status: 409 });
+      }
+      row = await catalog.createArtifact({ id, type: 'page', title, ownerUser: this.#agent.user.id, privateFolderId: folderId });
+    } catch (error) {
+      if (!(await catalog.getArtifact(id))) {
+        await this.#s.removeArtifact(id).catch((cleanup) => this.#ctx.log(`mcp: could not remove unpublished copy ${id}: ${String(cleanup)}`));
+      }
+      throw error;
+    }
+    await catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: id, action: 'artifact.copy', detail: { source: artifact.id, folderId, ...result } });
+    emitEvent(this.#ctx, 'artifact.created', { ...eventBase(row, this.#agent), via: 'mcp' });
+    this.#s.events.emit('artifact-changed', { id, author: MCP_AUTHOR });
+    return { url: artifactUrl(id), view_url: this.#viewUrl(id), copied: true, library_folder: folderId, ...result, note: 'Static content verified. Runtime permissions and state, history and comments are not copied.' };
   }
 
   async #create(args: ArtifactArgs): Promise<ToolCallResult> {
