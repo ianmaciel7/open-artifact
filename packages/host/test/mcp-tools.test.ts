@@ -363,6 +363,38 @@ describe('MCP tools', () => {
     }
   });
 
+  it('manages owned artifacts through hosted MCP without copying or changing their identity', async () => {
+    const row = await host.artifact(ada, undefined, { title: 'Management fixture' });
+    const url = `open-artifacts://artifact/${row.id}`;
+    const folder = await host.catalog.createFolder({ name: 'Management destination', createdBy: ada.id });
+    const shared = await host.catalog.createFolder({ name: 'Management shared', createdBy: ada.id });
+    await host.catalog.upsertFolderGrant({ folderId: shared.id, subjectKind: 'user', subject: bo.id, role: 'viewer', createdBy: ada.id });
+    assert.equal((await host.tool(adaToken, 'Artifact', { action: 'rename', url, title: 'Renamed fixture' })).title, 'Renamed fixture');
+    assert.equal((await host.tool(adaToken, 'Artifact', { action: 'pin', url })).pinned, true);
+    assert.ok((await host.catalog.pinnedBy(ada.id)).has(row.id));
+    assert.equal((await host.tool(adaToken, 'Artifact', { action: 'unpin', url })).pinned, false);
+    assert.ok(!(await host.catalog.pinnedBy(ada.id)).has(row.id));
+    const moved = await host.tool(adaToken, 'Artifact', { action: 'move', url, from_folder: 'top', library_folder: folder.id });
+    assert.equal(moved.library_folder, folder.id, JSON.stringify(moved));
+    assert.equal(moved.url, url);
+    const stale = await host.tool(adaToken, 'Artifact', { action: 'move', url, from_folder: 'top', library_folder: folder.id });
+    assert.equal((stale.error as { code: string }).code, 'moved_elsewhere');
+    const denied = await host.tool(adaToken, 'Artifact', { action: 'move', url, from_folder: folder.id, library_folder: shared.id });
+    assert.equal((denied.error as { code: string }).code, 'not_granted');
+    assert.equal(await host.catalog.artifactFolderId(row.id), folder.id);
+    await host.tool(adaToken, 'Artifact', { action: 'delete', url });
+    const trash = await host.tool(adaToken, 'Artifact', { action: 'list', trashed: true, query: 'Renamed fixture' });
+    assert.ok((trash.artifacts as Array<{ url: string }>).some((item) => item.url === url));
+    assert.equal((await host.tool(boToken, 'Artifact', { action: 'restore', url })).error && true, true);
+    const restored = await host.tool(adaToken, 'Artifact', { action: 'restore', url });
+    assert.equal(restored.restored, true, JSON.stringify(restored));
+    assert.equal(restored.library_folder, folder.id);
+    assert.equal((await host.catalog.getArtifact(row.id))?.trashedAt, null);
+    const back = await host.tool(adaToken, 'Artifact', { action: 'move', url, from_folder: folder.id, library_folder: 'top' });
+    assert.equal(back.library_folder, null);
+    assert.equal(await host.catalog.artifactFolderId(row.id), null);
+  });
+
   it('keeps a read-only token from writing and creating', async () => {
     const { user: cy, cookie } = await host.person('Cy');
     const readOnly = (await host.connect(cookie, { scope: 'artifacts.read' })).access_token;

@@ -1471,12 +1471,29 @@ export class Catalog {
    * now in another. Only its folder changes, not its `updated_at` (its content's time). `moved` is false when it was
    * there already. Who may move it, and into which folder, is the caller's to check.
    */
-  async moveArtifactToFolder(artifactId: string, to: string | null, options: { from?: string | null } = {}): Promise<{ folderId: string | null; moved: boolean } & FolderAccessChange> {
+  async moveArtifactToFolder(artifactId: string, to: string | null, options: { from?: string | null; privateOwner?: string } = {}): Promise<{ folderId: string | null; moved: boolean } & FolderAccessChange> {
     const current = await this.artifactFolderId(artifactId);
     if (current === undefined) throw folderRefused(FOLDER_ERRORS.notFound, `No artifact ${JSON.stringify(artifactId)}.`);
     if (to !== null && !(await this.getFolder(to))) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(to)} to move it to.`);
     if (options.from !== undefined && options.from !== current) throw movedElsewhere(current);
     if (to === current) return { folderId: current, moved: false, affected: [] };
+    if (options.privateOwner !== undefined) {
+      // Check both folder chains and the original location in the same statement that changes the artifact.
+      const roots = JSON.stringify([current, to].filter((id) => id !== null));
+      const updated = await this.driver.run(
+        `WITH RECURSIVE ${chainCte('SELECT value, 0 FROM json_each(?)')}
+         UPDATE artifacts SET folder_id = ?, grants_version = grants_version + 1
+         WHERE id = ? AND owner_user = ? AND trashed_at IS NULL
+           AND ((folder_id IS NULL AND ? IS NULL) OR folder_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id
+             WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted'
+               OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id))`,
+        [roots, to, artifactId, options.privateOwner, current, current, options.privateOwner],
+      );
+      if (updated.changes !== 1) throw httpError('conflict', 'The artifact or its private folder chains changed. Read them again.', { status: 409 });
+      await this.driver.run('UPDATE folders SET home_artifact = NULL, etag = etag + 1 WHERE home_artifact = ? AND NOT EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ? AND a.folder_id = folders.id)', [artifactId, artifactId]);
+      return { folderId: to, moved: true, affected: [artifactId] };
+    }
     await this.driver.batch([
       { sql: 'UPDATE artifacts SET folder_id = ? WHERE id = ?', params: [to, artifactId] },
       bump(artifactId),

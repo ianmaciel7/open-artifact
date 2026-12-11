@@ -60,6 +60,7 @@ import {
   isReservedActionName,
 } from '@openartifactsai/protocol';
 import { roleAtLeast } from '../authz/roles.ts';
+import { movePreview } from '../authz/folders.ts';
 import type { CachedAccess } from '../authz/access.ts';
 import { artifactsWithRoles } from '../app/library.ts';
 import { folderRoleOf } from '../app/folders.ts';
@@ -311,7 +312,7 @@ export interface HostToolsOptions {
 }
 
 type Access = CachedAccess & { artifact: ArtifactRow };
-type HostedArtifactArgs = Omit<ArtifactArgs, 'action'> & { action?: ArtifactArgs['action'] | 'copy'; copy_key?: string };
+type HostedArtifactArgs = Omit<ArtifactArgs, 'action'> & { action?: ArtifactArgs['action'] | 'copy' | 'move' | 'rename' | 'restore' | 'pin' | 'unpin'; copy_key?: string; from_folder?: string; trashed?: boolean };
 
 /** Parses `limit` and `cursor` for an `Artifact.read` file listing. */
 function readPage(args: Pick<ArtifactArgs, 'limit' | 'cursor'>): { offset: number; limit: number } {
@@ -360,21 +361,24 @@ export class HostTools {
   /** `tools/list`: the agent tools and ShowArtifact. */
   definitions(): Array<Record<string, unknown>> {
     return [...TOOL_DEFINITIONS.map((d) => {
-      if (d.name !== 'Artifact' || !this.#s.copyPage || !this.#s.removeArtifact) return { ...d } as Record<string, unknown>;
+      if (d.name !== 'Artifact') return { ...d } as Record<string, unknown>;
+      const copy = !!this.#s.copyPage && !!this.#s.removeArtifact;
       const properties = d.inputSchema.properties;
       return {
         ...d,
-        description: d.description + '\n- copy {url, library_folder?, title?, copy_key}: copy a static Page you own on this host. Use a unique key for each requested copy and reuse it only for the same request. The destination must be private; omitted means library root. Runtime state, permissions, comments and history are not copied.',
+        description: d.description + '\n- move {url, library_folder, from_folder}: move your artifact between private folders; use top for the library root. rename {url, title}: change the library title. restore {url}: restore your trashed artifact. pin/unpin {url}: change your own pin. list {trashed: true}: list your trash.' + (copy ? '\n- copy {url, library_folder?, title?, copy_key}: copy a static Page you own on this host. Reuse the operation key only for the same request. The destination must be private; omitted means library root. Runtime state, permissions, comments and history are not copied.' : ''),
         inputSchema: {
           ...d.inputSchema,
           properties: {
             ...properties,
-            action: { ...properties.action, enum: [...(properties.action?.enum ?? []), 'copy'], description: 'Artifact action, including hosted static Page copy.' },
-            library_folder: { ...properties.library_folder, description: 'Private library folder ID for creation or copy; omitted means the root.' },
-            copy_key: { type: 'string', description: 'copy: a unique 8–128 character operation key; reuse it only for the same request.' },
+            action: { ...properties.action, enum: [...(properties.action?.enum ?? []), 'move', 'rename', 'restore', 'pin', 'unpin', ...(copy ? ['copy'] : [])], description: 'Artifact action, including hosted library management.' },
+            library_folder: { ...properties.library_folder, description: 'Private library folder ID for creation, copy or move. Move requires an explicit ID or top.' },
+            from_folder: { type: 'string', description: 'move: expected current folder ID, or top. Required to avoid moving from an unexpected location.' },
+            trashed: { type: 'boolean', description: 'list: true to list your own trashed artifacts instead of live ones.' },
+            ...(copy ? { copy_key: { type: 'string', description: 'copy: a unique 8–128 character operation key; reuse it only for the same request.' } } : {}),
           },
         },
-        actions: { ...d.actions, copy: 'write' },
+        actions: { ...d.actions, move: 'write', rename: 'write', restore: 'write', pin: 'write', unpin: 'write', ...(copy ? { copy: 'write' } : {}) },
       };
     }), showArtifactTool('the agent')];
   }
@@ -501,6 +505,11 @@ export class HostTools {
   async #artifact(args: HostedArtifactArgs): Promise<ToolCallResult> {
     const action = args.action ?? 'publish';
     if (action === 'copy') return this.#copyPage(args);
+    if (action === 'move') return this.#move(args);
+    if (action === 'rename') return this.#rename(args);
+    if (action === 'restore') return this.#restore(args);
+    if (action === 'pin' || action === 'unpin') return this.#pin(args, action === 'pin');
+    if (args.trashed !== undefined && action !== 'list') throw invalid('trashed is only valid for list.');
     const ordinary = args as ArtifactArgs;
     if (args.library_folder !== undefined && (action !== 'publish' || args.url !== undefined)) {
       throw invalid('library_folder is only valid when creating an artifact.');
@@ -509,7 +518,7 @@ export class HostTools {
       case 'quickstart':
         return this.#quickstart(ordinary);
       case 'list':
-        return this.#list(ordinary);
+        return this.#list(args);
       case 'publish':
         return args.url ? this.#write(ordinary) : this.#create(ordinary);
       case 'read':
@@ -662,11 +671,11 @@ export class HostTools {
   }
 
   /** The artifacts the person can open, with their role, newest first. */
-  async #visible(): Promise<Array<{ row: ArtifactRow; role: ArtifactRole; folderId: string | null }>> {
+  async #visible(trashed = false): Promise<Array<{ row: ArtifactRow; role: ArtifactRole; folderId: string | null }>> {
     const person = this.#agent.user;
     const query = { id: person.id, email: person.email ?? null, emailVerified: person.emailVerified === true, ...(person.groups ? { groups: person.groups } : {}) };
     // One read for the whole list (`artifactsWithRoles`), not a role lookup per artifact.
-    return (await artifactsWithRoles({ ...this.#ctx, access: this.#s.access }, { kind: 'agent', id: this.#agent.id }, query)).map(({ row, role, folderId }) => ({ row, role, folderId }));
+    return (await artifactsWithRoles({ ...this.#ctx, access: this.#s.access }, { kind: 'agent', id: this.#agent.id }, query, { trashed })).map(({ row, role, folderId }) => ({ row, role, folderId }));
   }
 
   async #related(type: McpTypeInfo): Promise<Array<Record<string, unknown>>> {
@@ -676,8 +685,10 @@ export class HostTools {
       .map(({ row, role }) => ({ url: artifactUrl(row.id), title: row.title, type: row.type, role, mine: row.ownerUser === this.#agent.user.id, updatedAt: row.updatedAt }));
   }
 
-  async #list(args: ArtifactArgs): Promise<ToolCallResult> {
-    const scope = args.scope ?? 'all';
+  async #list(args: HostedArtifactArgs): Promise<ToolCallResult> {
+    if (args.trashed !== undefined && typeof args.trashed !== 'boolean') throw invalid('trashed must be a boolean.');
+    if (args.trashed && args.scope === 'types') throw invalid('trashed lists artifacts, not types.');
+    const scope = args.trashed ? 'mine' : (args.scope ?? 'all');
     if (scope === 'types') {
       const types = [...this.#s.types.list(), ...(await this.#publishedTypes())];
       return { types: types.map((t) => ({ ...this.#typeSummary(t), enabled: true })), note: TYPE_TEXT_NOTE };
@@ -691,8 +702,8 @@ export class HostTools {
     const offset = args.cursor === undefined || args.cursor === '' ? 0 : Number(args.cursor);
     if (!Number.isInteger(offset) || offset < 0) throw invalid('cursor: the next_cursor of the previous page.');
     const me = this.#agent.user.id;
-    const shown = (await this.#visible()).filter(
-      ({ row }) => (scope === 'all' || row.ownerUser === me) && (!typeId || row.type === typeId) && (!query || row.title.toLowerCase().includes(query)),
+    const shown = (await this.#visible(args.trashed === true)).filter(
+      ({ row }) => (!args.trashed || row.trashedAt !== null) && (scope === 'all' || row.ownerUser === me) && (!typeId || row.type === typeId) && (!query || row.title.toLowerCase().includes(query)),
     );
     const page = shown.slice(offset, offset + limit);
     return {
@@ -704,6 +715,7 @@ export class HostTools {
         updatedAt: row.updatedAt,
         role,
         mine: row.ownerUser === me,
+        ...(row.trashedAt ? { trashed_at: row.trashedAt } : {}),
         ...(folderId ? { library_folder: folderId } : {}),
       })),
       total: shown.length,
@@ -761,6 +773,66 @@ export class HostTools {
       });
     }
     return folder.id;
+  }
+
+  async #move(args: HostedArtifactArgs): Promise<ToolCallResult> {
+    const { artifact } = await this.#reach(args.url, 'owner', 'artifacts.write', 'move it');
+    const owner = this.#agent.user.id;
+    if (artifact.ownerUser !== owner) throw httpError('not_granted', 'Only the actual owner can move it through MCP.');
+    if (typeof args.library_folder !== 'string' || typeof args.from_folder !== 'string') throw invalid('move requires library_folder and from_folder (folder ID or top).');
+    const from = args.from_folder === 'top' ? null : await this.#privateLibraryFolder(args.from_folder);
+    const to = args.library_folder === 'top' ? null : await this.#privateLibraryFolder(args.library_folder);
+    const current = await this.#ctx.catalog.artifactFolderId(artifact.id);
+    if (current !== from) throw httpError('moved_elsewhere', 'The artifact is no longer in the expected folder.', { status: 409, current });
+    const facts = await this.#ctx.catalog.folderChainsAccess([from, to].filter((id): id is string => id !== null));
+    const { preview, changes } = await movePreview(facts, { kind: 'artifact', id: artifact.id, owner, from, to }, this.#ctx.now(), this.#ctx.config);
+    if (changes) throw httpError('not_granted', 'Moves that change sharing must use the Library Move action.');
+    if (from !== to) await guards.folderMove(this.#ctx, this.#agent, artifact, { kind: 'artifact', id: artifact.id, from, to, gains: preview.gains, loses: preview.loses, via: 'site' });
+    const result = await this.#ctx.catalog.moveArtifactToFolder(artifact.id, to, { from, privateOwner: owner });
+    if (result.moved) {
+      await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: artifact.id, action: 'folder.move', detail: { from, to, via: 'mcp' } });
+      await this.#s.refreshAccess(artifact.id);
+      this.#s.events.emit('artifact-changed', { id: artifact.id, author: MCP_AUTHOR });
+      this.#s.events.emit('access-changed', { id: artifact.id });
+    }
+    return { url: artifactUrl(artifact.id), view_url: this.#viewUrl(artifact.id), moved: result.moved, library_folder: result.folderId };
+  }
+
+  async #rename(args: HostedArtifactArgs): Promise<ToolCallResult> {
+    const { artifact } = await this.#reach(args.url, 'editor', 'artifacts.write', 'rename it');
+    if (typeof args.title !== 'string' || !args.title.trim()) throw invalid('title must be nonempty text.');
+    const title = args.title.trim().slice(0, 200);
+    if (title !== artifact.title) {
+      await this.#ctx.catalog.touchArtifact(artifact.id, { title });
+      await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: artifact.id, action: 'artifact.rename', detail: { from: artifact.title, title, via: 'mcp' } });
+      this.#s.events.emit('artifact-changed', { id: artifact.id, author: MCP_AUTHOR });
+      emitEvent(this.#ctx, 'artifact.changed', { ...eventBase({ ...artifact, title }, this.#agent), changes: { title } });
+    }
+    return { url: artifactUrl(artifact.id), view_url: this.#viewUrl(artifact.id), title, renamed: title !== artifact.title };
+  }
+
+  async #restore(args: HostedArtifactArgs): Promise<ToolCallResult> {
+    this.#scope('artifacts.write', 'restore an artifact');
+    const id = this.#idOf(args.url);
+    if (!id) throw invalid('url must name an artifact.');
+    const access = await this.#s.access.role(id, { kind: 'agent', id: this.#agent.id });
+    if (!access || access.role !== 'owner' || access.artifact.ownerUser !== this.#agent.user.id) throw httpError('not_found', 'No such artifact.');
+    const restored = await this.#ctx.catalog.restoreArtifact(id);
+    if (restored) {
+      await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: id, action: 'artifact.restore' });
+      await this.#s.refreshAccess(id);
+      this.#s.events.emit('artifact-changed', { id, author: MCP_AUTHOR });
+      this.#s.events.emit('access-changed', { id });
+      emitEvent(this.#ctx, 'artifact.restored', eventBase(access.artifact, this.#agent));
+    }
+    return { url: artifactUrl(id), view_url: this.#viewUrl(id), restored, library_folder: await this.#ctx.catalog.artifactFolderId(id) };
+  }
+
+  async #pin(args: HostedArtifactArgs, pinned: boolean): Promise<ToolCallResult> {
+    const { artifact } = await this.#reach(args.url, 'viewer', 'artifacts.write', 'change your pin');
+    await this.#ctx.catalog.setPinned(this.#agent.user.id, artifact.id, pinned);
+    this.#s.events.emit('artifact-changed', { id: artifact.id, author: MCP_AUTHOR });
+    return { url: artifactUrl(artifact.id), pinned };
   }
 
   async #copyPage(args: HostedArtifactArgs): Promise<ToolCallResult> {
