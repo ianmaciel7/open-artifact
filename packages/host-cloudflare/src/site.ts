@@ -427,6 +427,7 @@ export class Site {
       },
       version: this.build.version,
       removeArtifact: (id) => this.removeArtifact(id),
+      ...(this.pages ? { copyPage: ({ source, id, title }: { source: string; id: string; title: string }) => this.room(id).copyPage(source, title) } : {}),
       // Checked when the config is parsed, so it does not throw here.
       trashDays: parseTrashDays(stringVars(this.env)),
       importMaxBytes: CLOUDFLARE_IMPORT_MAX_BYTES,
