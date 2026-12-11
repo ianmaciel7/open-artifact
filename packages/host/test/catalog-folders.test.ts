@@ -34,7 +34,7 @@ test('migration 14 comes on a catalog at 13 and leaves its artifacts, shares and
     const { link } = await old.createLink('art_migrated0000000001', 'viewer');
     const before = await old.getArtifact('art_migrated0000000001');
 
-    assert.deepEqual(await migrate(driver), [14, 15, 16, 17]);
+    assert.deepEqual(await migrate(driver), [14, 15, 16, 17, 18]);
     assert.deepEqual(await migrate(driver), [], 'once');
     const catalog = new Catalog(driver, { signingKeys: KEYS });
     assert.deepEqual(await catalog.getArtifact('art_migrated0000000001'), before);
