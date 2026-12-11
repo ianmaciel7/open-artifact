@@ -125,6 +125,9 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
                 return Response.json(online.get(id) ?? []);
               case 'destroy':
                 return Response.json({ ok: true });
+              case 'copy-page':
+                created.push({ id, body: (await request.json()) as Record<string, unknown> });
+                return Response.json({ files: 2, bytes: 408 });
               case 'create':
                 created.push({ id, body: (await request.json()) as Record<string, unknown> });
                 return Response.json({ ok: true });
