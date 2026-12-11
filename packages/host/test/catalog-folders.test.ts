@@ -62,3 +62,44 @@ test('migration 14 comes on a catalog at 13 and leaves its artifacts, shares and
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// These checks exercise the real Catalog methods rather than a mock or a hand-written copy of their SQL.
+test('private MCP folder writes preserve placement and refuse stale, shared or nonempty destinations', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'oa-private-folder-check-'));
+  const driver = openSqlite(join(dir, 'catalog.db'));
+  try {
+    await migrate(driver);
+    const catalog = new Catalog(driver, { signingKeys: KEYS });
+    const ada = await catalog.createUser({ name: 'Ada', email: 'ada@example.com', emailVerified: true });
+    const bob = await catalog.createUser({ name: 'Bob', email: 'bob@example.com', emailVerified: true });
+    const root = await catalog.createFolder({ name: 'Root', createdBy: ada.id }, { privateParent: true });
+    const child = await catalog.createFolder({ name: 'Child', parentId: root.id, createdBy: ada.id }, { privateParent: true });
+    const sibling = await catalog.createFolder({ name: 'Sibling', createdBy: ada.id }, { privateParent: true });
+    const row = await catalog.createArtifact({ type: 'page', title: 'Private artifact', ownerUser: ada.id, privateFolderId: child.id });
+    assert.equal(await catalog.artifactFolderId(row.id), child.id);
+    const rootArtifact = await catalog.createArtifact({ type: 'page', title: 'Root artifact', ownerUser: ada.id });
+    assert.equal(await catalog.artifactFolderId(rootArtifact.id), null);
+    await catalog.upsertFolderGrant({ folderId: root.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
+    await assert.rejects(catalog.createFolder({ name: 'Unsafe', parentId: child.id, createdBy: ada.id }, { privateParent: true }), { code: 'conflict' });
+    await assert.rejects(catalog.createArtifact({ type: 'page', title: 'Unsafe', ownerUser: ada.id, privateFolderId: child.id }), { code: 'conflict' });
+    await assert.rejects(catalog.moveArtifactToFolder(rootArtifact.id, child.id, { from: null, privateOwner: ada.id }), { code: 'conflict' });
+    await assert.rejects(catalog.moveArtifactToFolder(row.id, null, { from: child.id, privateOwner: ada.id }), { code: 'conflict' });
+    await assert.rejects(catalog.moveFolder(child.id, sibling.id, { from: root.id, privateOwner: ada.id, etag: String(child.etag) }), { code: 'conflict' });
+    assert.equal(await catalog.artifactFolderId(row.id), child.id);
+    assert.equal(await catalog.artifactFolderId(rootArtifact.id), null);
+    const moved = await catalog.moveArtifactToFolder(rootArtifact.id, sibling.id, { from: null, privateOwner: ada.id });
+    assert.equal(moved.folderId, sibling.id);
+    await assert.rejects(catalog.moveArtifactToFolder(rootArtifact.id, null, { from: child.id, privateOwner: ada.id }), { code: 'moved_elsewhere' });
+    await assert.rejects(catalog.deleteEmptyPrivateFolder(sibling.id, ada.id, String(sibling.etag)), { code: 'conflict' });
+    await catalog.trashArtifact(rootArtifact.id);
+    await assert.rejects(catalog.deleteEmptyPrivateFolder(sibling.id, ada.id, String(sibling.etag)), { code: 'conflict' });
+    const empty = await catalog.createFolder({ name: 'Empty', createdBy: ada.id }, { privateParent: true });
+    const renamed = await catalog.updateFolder(empty.id, { name: 'Renamed' }, { etag: String(empty.etag) });
+    await assert.rejects(catalog.deleteEmptyPrivateFolder(empty.id, ada.id, String(empty.etag)), { code: 'conflict' });
+    await catalog.deleteEmptyPrivateFolder(empty.id, ada.id, String(renamed.etag));
+    assert.equal(await catalog.getFolder(empty.id), undefined);
+  } finally {
+    driver.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
