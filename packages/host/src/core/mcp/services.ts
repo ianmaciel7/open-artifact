@@ -55,6 +55,8 @@ export interface McpServices {
   types: McpTypeService;
   /** Makes a new artifact's folder: its `.artifact.json` and the type's empty content. The catalog row is the caller's. */
   create(input: { id: string; type: string; title: string }): Promise<void>;
+  /** Removes unpublished content if catalog creation fails. */
+  removeArtifact?(id: string): Promise<void>;
   /** Page artifacts' declared capabilities, on a site that runs pages (the Link's `pages`); absent: none. */
   pages?: PageServices;
   /**
