@@ -30,7 +30,7 @@ import { Account } from '../../components/Account.tsx';
 import { uploadFiles } from '../actions.ts';
 import { pathFolderAddress, syncFolderAddress } from '../folder-address.ts';
 import { homeBoot, toHost } from '../host.ts';
-import { browserAddress, syncSettingsHash } from '../library/page.ts';
+import { browserAddress, syncSettingsHash, libraryCall } from '../library/page.ts';
 import { siteApi, siteHost, siteSections, siteSettings, siteSettingsHash, siteWords } from '../site-library.ts';
 import { useHome } from '../store.ts';
 import { dragHasFiles, uploadBusy, uploadPercent } from '../upload.ts';
@@ -52,6 +52,8 @@ try {
   // Storage blocked: the layout choice lasts the visit.
 }
 
+let creating = false;
+
 const api = siteApi({
   folders: signedIn,
   app: () => useHome.getState().host,
@@ -64,6 +66,14 @@ export const siteStore = createPageStore({
   t: pageT,
   host: siteHost({
     appOrigin: cloud?.appOrigin || location.origin,
+    ...(signedIn ? { create: (type?: { id: string; title: string }, into?: string | null) => {
+      if (!type || creating) return;
+      creating = true;
+      void libraryCall<{ id: string }>(fetch, 'artifacts.create', { body: { type: type.id, title: type.title, folderId: into ?? null } })
+        .then((artifact) => location.assign(`/a/${encodeURIComponent(artifact.id)}`))
+        .catch((error: unknown) => siteStore.getState().showToast(error instanceof Error ? error.message : String(error), 'error'))
+        .finally(() => { creating = false; });
+    } } : {}),
     app: () => useHome.getState().host,
     toApp: toHost,
     navigate: (url) => location.assign(url),
@@ -291,7 +301,7 @@ export function SiteHome() {
         <StoreProvider store={siteStore}>
           <DropZone>
             <ArtifactsPage
-              canCreate={false}
+              canCreate={signedIn}
               createSession={false}
               theme={theme}
               headingTools={<HeadingTools />}

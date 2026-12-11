@@ -478,9 +478,16 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE INDEX mcp_event_deliveries_due ON mcp_event_deliveries (due_at)',
     ],
   },
+  {
+    version: 18,
+    name: 'mcp-create-idempotency',
+    statements: [
+      'CREATE TABLE mcp_creations (user_id TEXT NOT NULL, request_key TEXT NOT NULL, fingerprint TEXT NOT NULL, artifact_id TEXT NOT NULL, completed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, request_key))',
+    ],
+  },
 ];
 
-/** Applies the migrations not yet applied; returns the versions it applied. */
+ /** Applies the migrations not yet applied; returns the versions it applied. */
 export async function migrate(driver: SqlDriver, migrations: readonly Migration[] = MIGRATIONS): Promise<number[]> {
   await driver.run('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
   const rows = await driver.all<{ version: number }>('SELECT version FROM schema_migrations');

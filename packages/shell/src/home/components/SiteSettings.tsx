@@ -69,6 +69,7 @@ function SiteTypeRow({ type }: { type: LinkSiteType }) {
 
 /** Settings → Types: the site's types the person may list, and whether they may publish here. */
 function TypesSection() {
+  const nativeTypes = usePage((state) => state.types);
   const [result, setResult] = useState<SiteTypesResult | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -78,6 +79,13 @@ function TypesSection() {
   if (!result) return <SettingsNote>{t('loading')}</SettingsNote>;
   return (
     <div data-home-site-types="" className="oa-set-stack">
+      <h3>{locale === 'zh-CN' ? '内置类型' : 'Built-in types'}</h3>
+      <SettingsGroup>
+        {nativeTypes.map((type) => <SettingsRow key={type.id} label={type.title} hint={type.description}>
+          <SettingsButton onClick={() => siteStore.getState().create(type.id)}>{locale === 'zh-CN' ? '创建' : 'Create'}</SettingsButton>
+        </SettingsRow>)}
+      </SettingsGroup>
+      <h3>{locale === 'zh-CN' ? '已发布的自定义类型' : 'Published custom types'}</h3>
       <SettingsNote>
         {sentences(t('siteTypesNote'), result.publish.allowed ? t('siteTypesYouMayPublish') : result.publish.refusal ? t('siteTypesNoPublish', { why: result.publish.refusal }) : null)}
       </SettingsNote>
