@@ -459,6 +459,48 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal((await at(page, host, `/_f/${after}/app.js`)).body, '/* poll 2 */');
   });
 
+  it('copies Page text and binary content without copying history, comments or capabilities', async () => {
+    const original = await catalog.createArtifact({ type: 'page', title: 'Copy source', ownerUser: ada.id });
+    const destination = await catalog.createArtifact({ type: 'page', title: 'Copy destination', ownerUser: ada.id });
+    const { room: from } = await objectOf(original);
+    const { room: to } = await objectOf(destination);
+    await from.seed(original.id, {
+      ...pageFiles(original, 'copy test'),
+      'assets/binary.bin': new Uint8Array([0, 255, 128, 1]),
+      'comments.json': '[]',
+      'history/old.txt': 'old',
+    });
+    const result = await to.copyPageFrom(destination.id, destination.title, from);
+    const before = await from.manifest();
+    const after = await to.manifest();
+    assert.equal(result.files, 3);
+    for (const path of ['index.html', 'app.js', 'assets/binary.bin']) assert.deepEqual(after[path], before[path]);
+    assert.ok(!after['comments.json'] && !after['history/old.txt']);
+    assert.deepEqual(await to.capabilities(), {});
+    assert.equal(JSON.parse(new TextDecoder().decode((await to.readFile('.artifact.json'))!.bytes)).id, destination.id);
+    await assert.rejects(to.copyPageFrom(destination.id, destination.title, from), /has a folder already/);
+    assert.deepEqual(await to.manifest(), after);
+  });
+
+  it('refuses changed sources before publishing a destination folder', async () => {
+    const original = await catalog.createArtifact({ type: 'page', title: 'Changing source', ownerUser: ada.id });
+    const destination = await catalog.createArtifact({ type: 'page', title: 'Unpublished copy', ownerUser: ada.id });
+    const { room: from } = await objectOf(original, pageFiles(original, 'first'));
+    const { room: to } = await objectOf(destination);
+    let reads = 0;
+    const changing = {
+      manifest: () => from.manifest(),
+      async readFile(path: string) {
+        if (++reads === 2) await from.writeFiles([{ path, content: 'Y2hhbmdlZA==' }], 'test');
+        return from.readFile(path);
+      },
+    };
+    await assert.rejects(to.copyPageFrom(destination.id, destination.title, changing), /source changed/i);
+    await assert.rejects(to.manifest(), /no folder/);
+    await to.copyPageFrom(destination.id, destination.title, from);
+    assert.deepEqual((await to.manifest())['app.js'], (await from.manifest())['app.js']);
+  });
+
   it('takes the title from <title>, scaffolds a new page, and imports a page archive by its marker only when pages run', async () => {
     const { room } = live.get(page.id)!;
     assert.equal(await room.contentTitle('page'), 'Poll');

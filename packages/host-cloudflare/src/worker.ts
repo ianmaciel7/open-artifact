@@ -118,6 +118,7 @@ export class ArtifactObject {
       const host = this.#host;
       return handleRoomCall(this.#room, {
         refresh: (room, id) => host.refresh(room, id),
+        sourceRoom: (id) => new RoomClient(this.#env.ROOMS.get(this.#env.ROOMS.idFromName(id)), id),
         limits: { maxBytes: ROOM_IMPORT_MAX_BYTES, maxFiles: ROOM_IMPORT_MAX_FILES },
         extraStats: () => ({ d1: this.#driver.counters() }),
       }, request);

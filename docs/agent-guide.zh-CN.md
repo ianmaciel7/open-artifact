@@ -30,6 +30,8 @@
 | `ArtifactComments` | `read`、`reply`、`resolve`、`reopen`、`wait` | 读取评论线程、以 Agent 身份回复、标记已解决/重新打开，或阻塞等待页面发来的评论。 |
 | `ShowArtifact` | `{url?}` | *仅在支持 MCP Apps（`io.modelcontextprotocol/ui`）的应用中可见。* 将作品实时页面嵌入应用中；省略 `url` 时（例如从 Antigravity 左侧边栏或侧边面板 `+` 菜单直接打开）打开 Open Artifacts 作品库：与 DSH 和 Desktop 相同的作品库页面，点卡片在同一视图里打开作品（带返回作品库的 **Library** 按钮），点类型卡片新建一个作品。应用不让页面在卡片里显示时（Codex 的卡片只显示 https 页面，本机页面会被拒绝），卡片会立刻说明情况，并给出“在浏览器中打开”（Open in browser）和可复制的页面地址。 |
 
+托管在 Cloudflare 上的 MCP 还提供 `Artifact {action: "copy", url, library_folder?, title?, copy_key}`，用于复制用户自己拥有的静态 Page。文本和二进制文件在服务器内部传输（最多 500 个文件、总计 128 MiB、单文件 16 MiB），校验 SHA-256，源内容变化时拒绝复制。每次复制使用唯一操作键，只对同一次请求重用该键。只支持私有目标文件夹，省略时放在库的顶层。不复制运行时状态、权限批准、评论或历史；有持久文档存储的页面会被拒绝。其他类型和本地 MCP 不提供此动作。
+
 ### B. 命令行回退（未接入 MCP 的任意 Agent）
 
 Skill 目录自带 daemon 与 CLI 入口（`<skill>/scripts/open-artifacts.mjs`）。参数与 MCP 工具完全一致，以单个 shell 引号包裹的 JSON 传入，结果以 JSON 输出到 stdout：
