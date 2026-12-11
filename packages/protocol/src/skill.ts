@@ -551,7 +551,7 @@ export function renderSkillBody(o: SkillOptions = {}, form: 'entry' | 'full' = '
   const parts =
     form === 'entry'
       ? [HEADING, rules, callsSection(o), ENTRY_STEPS.replace(/<oa>/g, typesCli(o)), confirmNote(o.confirm)]
-      : [INTRO, rules, callsSection(o), WHERE, stepsSection(o), commentsSection(o), laterSection(), newTypeSection(o)];
+      : [INTRO, rules, callsSection(o), WHERE, stepsSection(o), commentsSection(o), laterSection(), newTypeSection(o), "### Hosted MCP folder operations\n\nUse `ArtifactFolders` only when requested, and discover the actual server schema. For hosted creation, send the explicit private `library_folder` and a stable `idempotency_key` for retries. Verify placement with a separate read; reconcile an incomplete ID rather than making a duplicate. Use the Library UI for shared placements and never approve an access-changing move without explicit approval."];
   return fill(parts.filter((part): part is string => !!part).join('\n\n'), o);
 }
 

@@ -694,7 +694,7 @@ at a file that exists in this repository.
   and Usage sections on the browser-kept model routes (`SettingsApi.browserKeys`); someone not signed in gets no
   Settings and no folders. It keeps `/f/<id>` and the page in step (`folder-address.ts`), and `FolderShareDialog` draws the Share dialog with the
   Share panel's own parts (`packages/shell/src/components/CloudShare.tsx`, which `SharePanel` uses too).
-  Not built: public folders and folders in the site's MCP tools. The user guide is `docs/library.md`; `e2e/site-folders.test.mjs` drives
+  Not built: public folders. The user guide is `docs/library.md`; `e2e/site-folders.test.mjs` drives
   it.
 - **Starting without an agent** (`libraryCall` in `packages/daemon/src/daemon.ts`): `artifacts.create` makes an
   artifact as `open-artifacts-home`, then clears `owner` and `createdBy`; it writes only `.artifact.json`, so `bootOf`
@@ -1559,3 +1559,8 @@ out a write debounce (the Shell shows it after `SAVING_SHOWN_AFTER_MS`); `unsave
 `shellArtifactId()` (also `ShellConnection.artifactId`) reads the artifact id the Shell puts on the page address: on a
 cloud host the page path carries a page token that changes on every load, so per-artifact memory in the page's browser
 storage is keyed by that id (the whiteboard keeps its camera, saved copy, load marker and agent status this way).
+
+
+### Hosted MCP folder operations
+
+Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
