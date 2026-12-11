@@ -10,7 +10,7 @@
  * names before 0.23 that are still read: `adoptLegacyEnv`, `resolveHome`; also exported here).
  */
 
-export { api, daemonHealth, daemonStartPlan, defaultDaemonBin, ensureDaemon, isOlderVersion, openArtifactsHome, readDaemon, restartDaemon, startDaemonProcess, stopDaemon, type ApiOptions, type DaemonExitSource, type DaemonSpawn, type DaemonStart, type DaemonStartPlan, type EnsureDaemonOptions, type RestartDaemonOptions, type RestartDaemonResult, type StopDaemonOptions } from './daemon.ts';
+export { api, daemonHealth, daemonStartPlan, defaultDaemonBin, ensureDaemon, isOlderVersion, openArtifactsHome, processIsAlive, readDaemon, restartDaemon, startDaemonProcess, stopDaemon, type ApiOptions, type DaemonExitSource, type DaemonSpawn, type DaemonStart, type DaemonStartPlan, type EnsureDaemonOptions, type RestartDaemonOptions, type RestartDaemonResult, type StopDaemonOptions } from './daemon.ts';
 export {
   LEGACY_PROTOCOLS,
   LEGACY_RUNTIME,

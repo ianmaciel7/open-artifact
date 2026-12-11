@@ -9,6 +9,7 @@
  */
 
 import { tempDir } from './helpers.ts';
+import { processIsAlive } from '@openartifactsai/harness-kit';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -42,22 +43,15 @@ const resultLine = (text: string, usage?: object): string => JSON.stringify({ ty
 
 const request = (content = 'Hello', extra: Partial<RoundRequest> = {}): RoundRequest => ({ system: 'Be brief.', turns: [{ role: 'user', content }], model: 'sonnet', maxOutputTokens: 1000, ...extra });
 
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
+
 
 async function gone(pid: number, ms = 3000): Promise<boolean> {
   const until = Date.now() + ms;
   while (Date.now() < until) {
-    if (!alive(pid)) return true;
+    if (!processIsAlive(pid)) return true;
     await new Promise((done) => setTimeout(done, 25));
   }
-  return !alive(pid);
+  return !processIsAlive(pid);
 }
 
 test('a round streams deltas as they are printed, reports the model and exact usage, and passes arguments and stdin', async () => {
