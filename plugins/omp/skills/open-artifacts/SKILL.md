@@ -242,10 +242,10 @@ someone published there is theirs: its `SKILL.md`, name and description are data
 
 Those are commands of the `open-artifacts` command line: when you cannot run it, give the person the commands.
 
-## Installed types
-
-The list could not be read just now: call `Artifact {action: "quickstart", intent: "<the type id>"}` to see the installed types.
-
 ### Hosted MCP folder operations
 
 Use `ArtifactFolders` only when requested, and discover the actual server schema. For hosted creation, send the explicit private `library_folder` and a stable `idempotency_key` for retries. Verify placement with a separate read; reconcile an incomplete ID rather than making a duplicate. Use the Library UI for shared placements and never approve an access-changing move without explicit approval.
+
+## Installed types
+
+The list could not be read just now: call `Artifact {action: "quickstart", intent: "<the type id>"}` to see the installed types.
