@@ -721,13 +721,16 @@ export class Catalog {
     workspaceId?: string | null;
     /** An explicitly selected, private folder owned by ownerUser. Checked again in the INSERT. */
     privateFolderId?: string | null;
+    /** Web Library placement, authorized by the native route before calling this method. */
+    folderId?: string | null;
     generalAccess?: GeneralAccess;
     settings?: Partial<ArtifactSettings>;
   }): Promise<ArtifactRow> {
     const id = input.id ?? newArtifactId(this.#now());
     if (!ARTIFACT_ID.test(id)) throw httpError('invalid_argument', `Not an artifact id: ${id}`);
     const now = this.#iso();
-    const folderId = input.privateFolderId ?? null;
+    if (input.privateFolderId !== undefined && input.folderId !== undefined) throw httpError('invalid_argument', 'Use only one folder placement option.');
+    const folderId = input.privateFolderId ?? input.folderId ?? null;
     // File the artifact in the same statement that publishes its catalog row. Refuse a folder
     // deleted, transferred, or shared while the platform was preparing the content.
     const inserted = await this.driver.run(
@@ -736,11 +739,11 @@ export class Catalog {
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?
        WHERE ? IS NULL OR (
          EXISTS (SELECT 1 FROM folders WHERE id = ?)
-         AND NOT EXISTS (
+         AND (? = 0 OR NOT EXISTS (
            SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id
            WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted'
              OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id)
-         )
+         ))
        )`,
       [
         folderId,
@@ -757,10 +760,14 @@ export class Catalog {
         folderId,
         folderId,
         folderId,
+        input.privateFolderId !== undefined ? 1 : 0,
         input.ownerUser,
       ],
     );
-    if (inserted.changes !== 1) throw httpError('conflict', 'The destination folder is no longer private, owned by you, and present.', { status: 409 });
+    if (inserted.changes !== 1) {
+      if (input.privateFolderId !== undefined) throw httpError('conflict', 'The destination folder is no longer private, owned by you, and present.', { status: 409 });
+      throw httpError('not_found', 'The destination folder no longer exists.');
+    }
     return (await this.getArtifact(id))!;
   }
 
