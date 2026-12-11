@@ -62,6 +62,7 @@ import {
 import { roleAtLeast } from '../authz/roles.ts';
 import type { CachedAccess } from '../authz/access.ts';
 import { artifactsWithRoles } from '../app/library.ts';
+import { folderRoleOf } from '../app/folders.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { newArtifactId } from '../catalog/catalog.ts';
 import { mayDownloadSiteType, mayListSiteType, SiteTypes, type SiteTypeRow } from '../catalog/site-types.ts';
@@ -481,6 +482,9 @@ export class HostTools {
 
   async #artifact(args: ArtifactArgs): Promise<ToolCallResult> {
     const action = args.action ?? 'publish';
+    if (args.library_folder !== undefined && (action !== 'publish' || args.url !== undefined)) {
+      throw invalid('library_folder is only valid when creating an artifact.');
+    }
     switch (action) {
       case 'quickstart':
         return this.#quickstart(args);
@@ -638,11 +642,11 @@ export class HostTools {
   }
 
   /** The artifacts the person can open, with their role, newest first. */
-  async #visible(): Promise<Array<{ row: ArtifactRow; role: ArtifactRole }>> {
+  async #visible(): Promise<Array<{ row: ArtifactRow; role: ArtifactRole; folderId: string | null }>> {
     const person = this.#agent.user;
     const query = { id: person.id, email: person.email ?? null, emailVerified: person.emailVerified === true, ...(person.groups ? { groups: person.groups } : {}) };
     // One read for the whole list (`artifactsWithRoles`), not a role lookup per artifact.
-    return (await artifactsWithRoles({ ...this.#ctx, access: this.#s.access }, { kind: 'agent', id: this.#agent.id }, query)).map(({ row, role }) => ({ row, role }));
+    return (await artifactsWithRoles({ ...this.#ctx, access: this.#s.access }, { kind: 'agent', id: this.#agent.id }, query)).map(({ row, role, folderId }) => ({ row, role, folderId }));
   }
 
   async #related(type: McpTypeInfo): Promise<Array<Record<string, unknown>>> {
@@ -672,7 +676,7 @@ export class HostTools {
     );
     const page = shown.slice(offset, offset + limit);
     return {
-      artifacts: page.map(({ row, role }) => ({
+      artifacts: page.map(({ row, role, folderId }) => ({
         url: artifactUrl(row.id),
         title: row.title,
         type: row.type,
@@ -680,6 +684,7 @@ export class HostTools {
         updatedAt: row.updatedAt,
         role,
         mine: row.ownerUser === me,
+        ...(folderId ? { library_folder: folderId } : {}),
       })),
       total: shown.length,
       ...(offset + limit < shown.length ? { next_cursor: String(offset + limit) } : {}),
@@ -723,6 +728,21 @@ export class HostTools {
     return `${this.#hostNote(type, id)}\n\n---\n\n${this.#s.types.skill(type.id) ?? `(The type ${type.id} has no instructions: ${type.description})`}`;
   }
 
+  /** Hosted creation may file into a folder explicitly named by the person. Never silently expose
+   * a new artifact through a shared destination; shared-folder placement needs a separate confirmation flow. */
+  async #privateLibraryFolder(value: unknown): Promise<string | null> {
+    if (value === undefined) return null;
+    if (typeof value !== 'string' || !value) throw invalid('library_folder: a library folder id (fld_...).');
+    const { folder, role, facts } = await folderRoleOf(this.#ctx, this.#agent, value);
+    if (!folder || !role) throw httpError('not_found', 'No such library folder, or it is not shared with you.');
+    if (folder.ownerUser !== this.#agent.user.id || facts.folders.some((f) => f.generalAccess !== 'restricted') || facts.grants.length) {
+      throw httpError('not_granted', 'Hosted MCP creation currently takes only your private library folders.', {
+        fix: 'Choose a private folder, or create at the top level and use the library’s Move action.',
+      });
+    }
+    return folder.id;
+  }
+
   async #create(args: ArtifactArgs): Promise<ToolCallResult> {
     this.#scope('artifacts.write', 'make artifacts');
     const typeId = typeIdOf(args.type_url);
@@ -738,11 +758,16 @@ export class HostTools {
     }
     const title = (String(args.title ?? '').trim() || type.artifactTitle || type.title).slice(0, 200);
     const capabilities = this.#capabilitiesArg(args.capabilities, typeId);
+    const folderId = await this.#privateLibraryFolder(args.library_folder);
     await guards.create(this.#ctx, this.#agent, { type: typeId, title, via: 'mcp' });
     const id = newArtifactId(this.#ctx.now());
     if (published) await this.#s.siteTypes!.scaffold!({ id, type: typeId, typeUid: published.row.uid, title });
     else await this.#s.create({ id, type: typeId, title });
-    const row = await this.#ctx.catalog.createArtifact({ id, type: typeId, title, ownerUser: this.#agent.user.id });
+    const row = await this.#ctx.catalog.createArtifact({ id, type: typeId, title, ownerUser: this.#agent.user.id, privateFolderId: folderId })
+      .catch(async (error) => {
+        if (this.#s.removeArtifact) await this.#s.removeArtifact(id).catch((cleanup) => this.#ctx.log(`mcp: could not remove unpublished artifact ${id}: ${String(cleanup)}`));
+        throw error;
+      });
     emitEvent(this.#ctx, 'artifact.created', { ...eventBase(row, this.#agent), via: 'mcp' });
     await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: id, action: 'artifact.create', detail: { type: typeId, via: 'mcp', ...(published ? { typeUid: published.row.uid, version: published.row.version } : {}) } });
     this.#s.events.emit('artifact-changed', { id, author: MCP_AUTHOR });
@@ -754,6 +779,7 @@ export class HostTools {
       url: artifactUrl(id),
       view_url: this.#viewUrl(id),
       type_url: typeUrl(typeId),
+      ...(folderId ? { library_folder: folderId } : {}),
       ...(args.open && args.open !== 'never' ? { note: `Nothing opens by itself here: once the content is written (never while it is empty), ${SHOW_IT}.` } : {}),
       actions: this.#actions(type),
       instructions: published ? `${this.#hostNote(type, id)}\n\n---\n\n${await this.#publishedInstructions(published)}` : this.#instructionsFor(type, id),
@@ -971,8 +997,11 @@ export class HostTools {
     const page = readPage(args);
     if (args.path) return { ...(await this.#readOne(id, args.path, MAX_READ, manifest, page)), ...seen };
     const type = this.#s.types.get(artifact.type);
+    const folderId = await this.#ctx.catalog.artifactFolderId(id);
+    const folderVisible = folderId && (await folderRoleOf(this.#ctx, this.#agent, folderId)).role;
     return {
       url: artifactUrl(id),
+      ...(folderVisible ? { library_folder: folderId } : {}),
       title: artifact.title,
       type: artifact.type,
       type_url: typeUrl(artifact.type),

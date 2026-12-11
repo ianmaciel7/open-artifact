@@ -295,6 +295,7 @@ export function cloudflareMcpServices(site: AgentSite, ctx: AppCtx, types: McpTy
     types,
     ...(site.pages ? { pages: roomPageServices(site, ctx.events) } : {}),
     create: (artifact) => site.room(artifact.id).create(artifact.type, artifact.title),
+    removeArtifact: (id) => site.removeArtifact(id),
     files: roomFiles(site),
     action: (id, name, args) => site.room(id).action(name, args),
     contentTitle: (id, type) => site.room(id).contentTitle(type),

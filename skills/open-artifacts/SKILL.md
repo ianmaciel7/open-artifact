@@ -204,7 +204,7 @@ beyond it (running commands, sending things, opening links).
   `open-artifacts share <id>` in their own terminal. Deleting a shared artifact keeps its link live: the delete answer's
   `web_share` says so; tell the person.
 - **Library folders** (`open-artifacts folder …`, the folders of the library page, not places on disk):
-  `Artifact {action: "list"}` gives each artifact's `library_folder` (its id and path). You may make folders, file
+  `Artifact {action: "list"}` gives each filed artifact's `library_folder` (its id and path locally, its id on a host). Hosted MCP creates in the person's explicitly selected private folder; shared destinations require the Library's Move action. You may make folders, file
   artifacts in them (`folder create <name> [--in <folder>] [<artifact>…]`, `folder move <artifact|folder> <folder>|top`),
   rename them and give them a description or a home page, when the person asks. What you file in a folder that is
   shared to a site waits there, not sent, until the person sends it. Sharing a folder, stopping it, leaving things out
