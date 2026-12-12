@@ -39,6 +39,7 @@ import {
   type ArtifactCommentsArgs,
   type ArtifactDataArgs,
   type ArtifactRecord,
+  type ArtifactRemote,
   type ArtifactsLocation,
   type DataWrite,
   type OpenArtifactsSettings,
@@ -730,11 +731,13 @@ export class Tools {
         // Where it is read, found while the record is still there (a shared folder's address is found through it).
         const link = record.share ? (this.o.snapshotLink?.(record) ?? record.share.url) : null;
         this.o.store.remove(record.id);
+        // An offline copy of a site's artifact: its delete goes to the site's trash too.
+        const onSite = this.o.store.trashed(record.id)?.remote?.deleted ? ` It is an offline copy of ${record.remote!.host}, so it goes to that site's trash too.` : '';
         // A share to the web is the person's: an agent's delete never stops it, and says that it stays live.
         const shared = record.share
           ? ` It is still shared to the web at ${link}: anyone with that link can still open it. Tell the person; only they can stop it (on the share service's page for their shares, ${webShareAccountUrl(record.share.endpoint)}).`
           : '';
-        return { deleted: artifactUrl(record.id), note: `The record is gone; the folder ${record.root} stays.${shared}`, ...(link ? { web_share: link } : {}) };
+        return { deleted: artifactUrl(record.id), note: `The record is gone; the folder ${record.root} stays.${onSite}${shared}`, ...(link ? { web_share: link } : {}) };
       }
       default:
         throw new OpenArtifactsError('invalid_argument', `Unknown action ${String(action)}.`);
@@ -1981,9 +1984,11 @@ export class Tools {
    * Adds the folder `root`, unpacked from a site's export, as the offline copy of that site's artifact `id`: a record
    * of nobody's session under the site's id. Not published by itself (it is on its site already); the caller links it.
    */
-  adoptCopy(root: string, id: string, title: string): ArtifactRecord {
+  adoptCopy(root: string, id: string, title: string, remote?: ArtifactRemote): ArtifactRecord {
     const record = this.recordFor(root, { harness: 'home', session: null, workspace: null } as SessionRef, { title, id }).record;
-    const mine = this.o.store.update(record.id, { owner: null, createdBy: null });
+    // Linked at once (with no agreed base yet): a copy cut short before the caller links it is merged with the site's
+    // next time, not left unlinked under the site's id.
+    const mine = this.o.store.update(record.id, { owner: null, createdBy: null, ...(remote ? { remote, autoPublish: 'off' as const } : {}) });
     this.o.created?.(mine);
     return mine;
   }

@@ -865,6 +865,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     const browse = options.browse === undefined ? systemBrowse : options.browse;
     this.link = new LinkHub({
       store: this.store,
+      siteOfRemote: (remote) => this.sites?.siteIdOfRemote(remote) ?? remote,
       inbox: this.inbox,
       settings: () => this.settings,
       wake: (id, item) => this.queuePageWake(id, item),
@@ -907,7 +908,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
           label: `${artifact.id} of ${artifact.name}`,
           workspace,
           where: (read) => where(artifact.title || read.top),
-          adopt: async (root) => this.tools.adoptCopy(root, artifact.id, artifact.title || basename(root)),
+          adopt: async (root) => this.tools.adoptCopy(root, artifact.id, artifact.title || basename(root), artifact.remote),
           asked: `the offline copy of ${artifact.name}`,
         });
         return done.record;

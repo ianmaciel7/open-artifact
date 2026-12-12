@@ -371,7 +371,17 @@ export async function linkToken(host: string, request: LinkTokenRequest, fetchIm
   if (response.ok && typeof body?.access_token === 'string' && typeof body.refresh_token === 'string') {
     return { token: { access_token: body.access_token, refresh_token: body.refresh_token, expires_in: Number(body.expires_in) || 3600, user: body.user ?? { id: '', name: '' } } };
   }
-  if (response.status >= 500) throw new OpenArtifactsError('server_failed', `${host} link.token answered ${response.status}.`);
+  if (response.status >= 500) {
+    // A spent daily quota (a token trade is a write): said so, with when to come back, not as a plain failure.
+    const said = body as { code?: unknown; error?: unknown; message?: unknown; current?: unknown } | null;
+    if (response.status === 503 && (said?.code === 'quota_exceeded' || said?.error === 'quota_exceeded')) {
+      const error = new OpenArtifactsError('quota_exceeded', typeof said.message === 'string' ? said.message : `${host} takes no writes until its daily quota resets.`, { status: 503 }) as QuotaError;
+      const wait = retryAfterMs(response, said);
+      if (wait !== null) error.retryAfterMs = wait;
+      throw error;
+    }
+    throw new OpenArtifactsError('server_failed', `${host} link.token answered ${response.status}.`);
+  }
   const error = typeof body?.error === 'string' ? body.error : 'access_denied';
   return { refused: { error: error as LinkTokenError['error'], ...(typeof body?.error_description === 'string' ? { error_description: body.error_description } : {}) }, status: response.status };
 }
@@ -574,10 +584,17 @@ export class LinkClient {
     this.refreshing = (async () => {
       const remote = this.stored();
       if (!remote.refreshToken) throw this.notSignedIn();
+      // A token trade is a write on the host: while its quota is spent it is not asked (it would only refuse again).
+      if (this.writesPaused()) {
+        const paused = this.pausedError();
+        this.failed(paused);
+        throw paused;
+      }
       let answer: Awaited<ReturnType<typeof linkToken>>;
       try {
         answer = await linkToken(remote.host, { grant_type: 'refresh_token', refresh_token: remote.refreshToken }, this.fetchImpl);
       } catch (error) {
+        this.noteQuota(error);
         this.failed(error);
         throw error;
       }
@@ -614,11 +631,7 @@ export class LinkClient {
   /** Sends a request with the access token; a 401 refreshes once and tries again. Network failures are `connect_failed`. */
   async request(route: string, init: LinkRequest = {}): Promise<Response> {
     const method = init.method ?? (init.json !== undefined || init.body ? 'POST' : 'GET');
-    if (method !== 'GET' && this.quota && this.now() < this.writesPausedUntil) {
-      const paused = new OpenArtifactsError('quota_exceeded', this.quota.message, { status: 503, fix: `It takes writes again after ${new Date(this.writesPausedUntil).toISOString()}.` }) as QuotaError;
-      paused.retryAfterMs = this.writesPausedUntil - this.now();
-      throw paused;
-    }
+    if (method !== 'GET' && this.writesPaused()) throw this.pausedError();
     for (let attempt = 0; ; attempt++) {
       const token = await this.accessToken();
       const timeout = init.timeoutMs === null ? null : AbortSignal.timeout(init.timeoutMs ?? 60_000);
@@ -679,9 +692,18 @@ export class LinkClient {
     return (await response.json()) as T;
   }
 
-  /** A spent quota: writes pause until its `Retry-After` (an hour when it gives none). */
+  /** The refusal a write meets here, without a request, while the host's quota is spent. */
+  private pausedError(): QuotaError {
+    const paused = new OpenArtifactsError('quota_exceeded', this.quota?.message ?? `${this.name} takes no writes until its daily quota resets.`, { status: 503, fix: `It takes writes again after ${new Date(this.writesPausedUntil).toISOString()}.` }) as QuotaError;
+    paused.retryAfterMs = this.writesPausedUntil - this.now();
+    return paused;
+  }
+
+  /** A spent quota (the host's `503 quota_exceeded`): writes pause until its `Retry-After` (an hour when it gives none). */
   noteQuota(error: unknown): void {
     if (!isQuotaError(error)) return;
+    const status = (error as OpenArtifactsError & { status?: number }).status;
+    if (status !== undefined && status !== 503) return;
     this.quota = error;
     this.writesPausedUntil = this.now() + (error.retryAfterMs ?? 3600_000);
   }

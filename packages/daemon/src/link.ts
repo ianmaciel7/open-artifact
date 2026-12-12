@@ -250,6 +250,8 @@ interface EventStream {
 
 /** How soon after an event for an artifact not here the offline copy looks at the site's list, ms. */
 const MIRROR_EVENT_MS = 2000;
+/** At least this many linked artifacts gone from a site at once, and most of them, and the offline copy moves none. */
+const MIRROR_MASS_GONE = 5;
 
 /** How long an artifact whose host sent no event is not asked again (the rescan reads only the folder), ms. */
 const hostCheckMs = (): number => envMs('OPEN_ARTIFACTS_LINK_HOST_CHECK_MS', 10 * 60_000);
@@ -435,7 +437,9 @@ export interface LinkHubOptions {
    * (the offline copy, `sharing.sites.<name>.mirror`). Throws when it cannot (its type is not installed here, a bad
    * zip): nothing is left behind then.
    */
-  mirrorImport?: (zip: Uint8Array, artifact: { id: string; title: string; type: string; name: string }) => Promise<ArtifactRecord>;
+  mirrorImport?: (zip: Uint8Array, artifact: { id: string; title: string; type: string; name: string; remote: ArtifactRemote }) => Promise<ArtifactRecord>;
+  /** The id of the site a remote is, as `sharing.sites` keys it (`sites.ts`); the remote's name when left out. */
+  siteOfRemote?: (remote: string) => string;
 }
 
 /** The offline copy of one site (`sharing.sites.<name>.mirror`), in {@link RemoteStatus.mirror}. */
@@ -611,10 +615,26 @@ export class LinkHub {
     // An artifact of a site that keeps an offline copy here, deleted here: it goes to the site's trash too. Marked on
     // the trashed record first, so a delete made while the site is away (or before a restart) is not lost.
     this.o.store.on?.('changed', (record: ArtifactRecord & { removed?: boolean }) => {
-      if (!record.removed || !record.remote || record.remote.deleted || !this.mirrorOn(record.remote.name)) return;
-      this.o.store.updateTrashed(record.id, { remote: { ...record.remote, deleted: new Date().toISOString() } });
+      const remote = record.remote;
+      if (!remote) return;
+      if (!record.removed) {
+        // Put back here (Undo) before its delete reached the site: nothing is sent, it stays linked.
+        if (remote.deleted) {
+          const { deleted: _deleted, ...kept } = remote;
+          this.o.store.update(record.id, { remote: kept, updatedAt: record.updatedAt });
+          this.track(record.id);
+          this.o.log(`link: ${record.id} was put back here before its delete reached ${remote.name}: it stays linked`);
+        } else if (remote.siteRemoved) {
+          // Put back here after the site deleted it: the site has it in its trash, so it is local only now.
+          this.o.store.update(record.id, { remote: null, autoPublish: 'off', updatedAt: record.updatedAt });
+          this.o.log(`link: ${record.id}, deleted on ${remote.name}, was put back here: local only now`);
+        }
+        return;
+      }
+      if (remote.deleted || remote.siteRemoved || !this.mirrorOn(remote.name)) return;
+      this.o.store.updateTrashed(record.id, { remote: { ...remote, deleted: new Date().toISOString() } });
       this.untrack(record.id);
-      this.mirrorSoon(record.remote.name, 0);
+      this.mirrorSoon(remote.name, 0);
     });
   }
 
@@ -2129,7 +2149,11 @@ export class LinkHub {
 
   /** Whether an offline copy of the person's artifacts on `name` is kept here (`sharing.sites.<name>.mirror`). */
   mirrorOn(name: string): boolean {
-    return !!this.o.mirrorImport && sharingOf(this.o.settings()).sites[name]?.mirror === true && !!this.remotes.get(name);
+    if (!this.o.mirrorImport || !this.remotes.get(name)) return false;
+    const sites = sharingOf(this.o.settings()).sites;
+    // Kept under the site's id, which is the remote's name except for the built-in site added under another name.
+    const site = this.o.siteOfRemote?.(name) ?? name;
+    return (sites[site] ?? sites[name])?.mirror === true;
   }
 
   private mirrorState(name: string): MirrorState {
@@ -2203,8 +2227,11 @@ export class LinkHub {
 
     // Deletes made here first: what the person deleted is not copied back.
     let firstError: unknown = null;
-    for (const trashed of this.o.store.listTrashed()) {
-      if (trashed.remote?.name !== name || !trashed.remote.deleted) continue;
+    for (const listedTrash of this.o.store.listTrashed()) {
+      if (listedTrash.remote?.name !== name || !listedTrash.remote.deleted) continue;
+      // Put back here meanwhile (Undo): not sent.
+      const trashed = this.o.store.trashed(listedTrash.id);
+      if (!trashed?.remote?.deleted) continue;
       try {
         await client.unpublish(trashed.id);
         this.o.log(`link: ${trashed.id}, deleted here, went to the trash of ${name}`);
@@ -2214,7 +2241,13 @@ export class LinkHub {
           continue;
         }
       }
-      this.o.store.updateTrashed(trashed.id, { remote: null, autoPublish: 'off' });
+      const back = this.o.store.get(trashed.id);
+      if (back) {
+        // Put back here while its delete was on its way: the site has it in its trash now, so this one is local only.
+        this.untrack(back.id);
+        this.o.store.update(back.id, { remote: null, autoPublish: 'off', updatedAt: back.updatedAt });
+        this.tell(back, `[Open Artifacts] "${back.title}" (${artifactUrl(back.id)}) was put back here while its delete reached ${trashed.remote.host}: it is in the site's trash, and a local artifact here now, its folder ${back.root} kept.`);
+      } else this.o.store.updateTrashed(trashed.id, { remote: null, autoPublish: 'off' });
     }
 
     const listed = (await client.artifacts()).artifacts ?? [];
@@ -2232,20 +2265,26 @@ export class LinkHub {
         continue; // local only, or published elsewhere: not this copy's
       }
       const trashed = this.o.store.trashed(artifact.id);
-      if (trashed?.remote) continue; // deleted here: its delete is on its way (above)
+      if (trashed?.remote && !trashed.remote.siteRemoved) continue; // deleted here: its delete is on its way (above)
       const failed = state.failed.get(artifact.id);
       if (failed?.final && failed.title === artifact.title) continue;
       try {
         if (trashed) {
           // Gone from the site before (its copy went to the trash here), and put back there: put back here too.
-          this.o.store.restore(artifact.id);
-          this.linkCopy(this.o.store.get(artifact.id)!, name, remote.host, artifact.url);
+          // Linked again with the base it had when the site deleted it (none when not known): edits made to its folder
+          // since, and the site's own, are merged as any others, a conflict kept under `_agent/conflicts/`.
+          const base = trashed.remote?.siteRemoved ? { ...(trashed.remote.base ?? {}) } : {};
+          this.o.store.updateTrashed(artifact.id, { remote: null });
+          const back = this.o.store.restore(artifact.id);
+          if (!back) continue;
+          this.o.store.update(artifact.id, { remote: { name, host: remote.host, url: artifact.url || `${remote.host}/a/${artifact.id}`, base, syncedAt: null }, autoPublish: 'off', updatedAt: back.updatedAt });
+          this.track(artifact.id);
           this.o.log(`link: ${artifact.id} was put back on ${name}: put back here`);
         } else {
           const zip = await client.exportZip(artifact.id, mirrorMaxBytes());
           // The person may have deleted or made it here meanwhile.
           if (this.o.store.get(artifact.id) || this.o.store.trashed(artifact.id)) continue;
-          const record = await this.o.mirrorImport!(zip, { id: artifact.id, title: artifact.title, type: artifact.type, name });
+          const record = await this.o.mirrorImport!(zip, { id: artifact.id, title: artifact.title, type: artifact.type, name, remote: { name, host: remote.host, url: artifact.url || `${remote.host}/a/${artifact.id}`, base: {}, syncedAt: null } });
           this.linkCopy(record, name, remote.host, artifact.url);
           this.o.log(`link: ${artifact.id} ("${artifact.title}") of ${name} copied to ${record.root}`);
         }
@@ -2260,9 +2299,15 @@ export class LinkHub {
     }
     for (const id of state.failed.keys()) if (!onSite.has(id)) state.failed.delete(id);
 
-    // Gone from the site (its trash): asked once more, then the same as its `artifact` event.
-    for (const record of this.o.store.list()) {
-      if (record.remote?.name !== name || onSite.has(record.id)) continue;
+    // Gone from the site (its trash): asked once more, then the same as its `artifact` event. When most of what is
+    // linked here seems gone at once (another account, or a host started over on new storage), nothing is moved: that
+    // is said instead, for the person to look at.
+    const linked = this.o.store.list().filter((r) => r.remote?.name === name);
+    const gone = linked.filter((r) => !onSite.has(r.id));
+    if (gone.length >= MIRROR_MASS_GONE && gone.length * 2 > linked.length) {
+      throw new OpenArtifactsError('conflict', `${gone.length} of the ${linked.length} artifacts linked to ${name} are not on it any more: none was moved to the trash here. Check that you are signed in to the right account on ${remote.host}.`);
+    }
+    for (const record of gone) {
       try {
         await client.manifest(record.id);
         continue; // still there (the list was older): left alone
@@ -2274,6 +2319,7 @@ export class LinkHub {
       }
       if (!this.hostRemoved(record as ArtifactRecord & { remote: ArtifactRemote }, name)) {
         this.untrack(record.id);
+        if (!record.remote) continue;
         this.o.store.update(record.id, { remote: null, autoPublish: 'off', updatedAt: record.updatedAt });
         this.o.log(`link: ${record.id} is gone from ${name} with edits made here not sent: local only now`);
         this.tell(record, `[Open Artifacts] "${record.title}" (${artifactUrl(record.id)}) is gone from ${record.remote.host}, but it had edits made here that had not reached the site: it is a local artifact now, its folder ${record.root} kept with them.`);
@@ -2300,8 +2346,10 @@ export class LinkHub {
   private hostRemoved(record: ArtifactRecord & { remote: ArtifactRemote }, name: string): boolean {
     if (!this.mirrorOn(name) || this.unsent(record)) return false;
     this.untrack(record.id);
-    // Marked as not linked before it goes: deleting it here sends nothing back.
-    this.o.store.update(record.id, { remote: null, autoPublish: 'off', updatedAt: record.updatedAt });
+    // Marked as removed by the site before it goes: deleting it here sends nothing back, and its base is kept for a
+    // restore on the site.
+    const { deleted: _deleted, ...kept } = record.remote;
+    this.o.store.update(record.id, { remote: { ...kept, siteRemoved: new Date().toISOString() }, autoPublish: 'off', updatedAt: record.updatedAt });
     this.o.store.remove(record.id);
     this.o.log(`link: ${record.id} was removed from ${name}: its copy here went to the trash (folder ${record.root} kept)`);
     this.tell(record, `[Open Artifacts] "${record.title}" (${artifactUrl(record.id)}) was deleted on ${record.remote.host}, so its copy on this computer went to the trash too (its folder ${record.root} stays, and Undo in the Library puts it back).`);
@@ -2455,6 +2503,9 @@ export class LinkHub {
       this.remotes.patch(name, { lastEventId: event.id });
     } catch (error) {
       this.o.log(`link: ${name}: ack of ${event.id} failed: ${message(error)}`);
+      // Handled here all the same: while the site takes no writes, where the events stand is kept here, so a reconnect
+      // or a restart does not play them again from long before.
+      if (isQuotaError(error)) this.remotes.patch(name, { lastEventId: event.id });
     }
   }
 
@@ -2504,6 +2555,19 @@ export class LinkHub {
       }
       case 'artifact': {
         if (event.removed) {
+          if (this.mirrorOn(name)) {
+            // An event can come again later (one not acknowledged, or replayed after a restart): the site is asked
+            // whether it is gone before its copy here goes. Not known now: the next offline-copy pass asks again.
+            try {
+              await this.client(name).manifest(record.id);
+              return; // there again (put back on the site since)
+            } catch (error) {
+              if ((error as OpenArtifactsError).code !== 'not_found') {
+                this.mirrorSoon(name);
+                return;
+              }
+            }
+          }
           if (this.hostRemoved(record, name)) return;
           this.untrack(record.id);
           const local = this.o.store.update(record.id, { remote: null, autoPublish: 'off', updatedAt: record.updatedAt });

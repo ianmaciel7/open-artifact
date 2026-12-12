@@ -121,10 +121,15 @@ export interface ArtifactRemote {
    * has; kept while the site cannot be reached, so the delete is not lost.
    */
   deleted?: string;
+  /**
+   * Set on a trashed record only: the site deleted the artifact, and its offline copy here went to the trash with it
+   * (ISO, when). Its `base` is kept, so a restore on the site links it again without taking the folder's edits for agreed.
+   */
+  siteRemoved?: string;
 }
 
-/** Where an artifact is published, as lists show it: {@link ArtifactRemote} without the sync bookkeeping (`base`, `capabilities`, `deleted`). */
-export type ArtifactRemoteView = Omit<ArtifactRemote, 'base' | 'capabilities' | 'deleted'>;
+/** Where an artifact is published, as lists show it: {@link ArtifactRemote} without the sync bookkeeping (`base`, `capabilities`, `deleted`, `siteRemoved`). */
+export type ArtifactRemoteView = Omit<ArtifactRemote, 'base' | 'capabilities' | 'deleted' | 'siteRemoved'>;
 
 /**
  * Why a remote or a published artifact's last sync failed, as a stable code beside its English `lastError`: the host
