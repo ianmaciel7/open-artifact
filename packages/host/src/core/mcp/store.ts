@@ -12,7 +12,7 @@
  * Plain SQL over the catalog's {@link SqlDriver}, in the SQLite/Postgres common subset, like the catalog.
  */
 
-import type { Catalog } from '../catalog/catalog.ts';
+import { isD1WriteQuotaError, type Catalog } from '../catalog/catalog.ts';
 import { sha256Hex } from '../crypto.ts';
 import type { OutboxRecord, SqlDriver } from '../types.ts';
 
@@ -366,7 +366,7 @@ export class McpStore {
       await this.saw(tokenId, artifactId, files);
       return true;
     } catch (error) {
-      if (error instanceof Error && /D1_ERROR:.*exceeded D1's free tier daily row write limit/i.test(error.message)) return false;
+      if (isD1WriteQuotaError(error)) return false;
       throw error;
     }
   }
