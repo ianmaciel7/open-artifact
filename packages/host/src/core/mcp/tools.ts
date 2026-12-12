@@ -29,7 +29,6 @@
 
 import {
   agentPrompt,
-  FOLDER_ERRORS,
   capabilitiesProblem,
   artifactIdOf,
   artifactUrl,
@@ -835,13 +834,23 @@ export class HostTools {
     if (action === 'delete') return invoke(LIBRARY_ROUTES.foldersDelete, { id: args.folder_id, etag: args.etag });
     if (action === 'move') {
       if (!Object.hasOwn(args, 'to') || (args.to !== null && (typeof args.to !== 'string' || !args.to))) throw invalid('to must be a folder id or explicit null for the root.');
-      const result = await invoke(LIBRARY_ROUTES.foldersMove, { kind: args.kind, id: args.id, to: args.to, from: args.from });
-      // The route would accept a confirmation; an agent has none to give, so a change of sharing ends here.
-      if ((result.error as { code?: unknown } | undefined)?.code === FOLDER_ERRORS.movePreviewRequired) throw httpError('not_granted', 'Moves that change sharing must use the Library Move action.');
-      if ('error' in result) return result;
-      const persisted = args.kind === 'artifact' ? await this.#ctx.catalog.artifactFolderId(String(args.id)) : (await this.#ctx.catalog.getFolder(String(args.id)))?.parentId;
-      if (persisted !== args.to) throw httpError('conflict', 'Placement changed after move; read before retrying.', { current: persisted });
-      return { ...result, ...(args.kind === 'artifact' ? { view_url: this.#viewUrl(String(args.id)) } : {}) };
+      if (args.kind !== 'artifact' && args.kind !== 'folder') throw invalid('kind must be artifact or folder.');
+      if (typeof args.id !== 'string' || !args.id) throw invalid('id must be an artifact or folder id.');
+      // The older {kind, id, to} form takes the same path as the current one: only the owner's private folders, the
+      // checks repeated in the statement that moves it, an audit entry and the folder-move guard. An agent has no
+      // confirmation to give, so a move that would change sharing ends here.
+      const to = args.to === null ? 'top' : args.to;
+      const id = args.id;
+      if (args.kind === 'artifact') {
+        const from = args.from === undefined ? ((await this.#ctx.catalog.artifactFolderId(id)) ?? null) : args.from;
+        const moved = await this.#move({ url: artifactUrl(id), library_folder: to, from_folder: from === null ? 'top' : String(from) });
+        return { kind: 'artifact', id, folderId: moved.library_folder ?? null, view_url: this.#viewUrl(id) };
+      }
+      const current = await this.#ctx.catalog.getFolder(id);
+      const from = args.from === undefined ? (current?.parentId ?? null) : args.from;
+      const moved = await this.#folders({ action: 'move', folder_id: id, etag: String(current?.etag ?? ''), from_folder: from === null ? 'top' : String(from), parent_id: to });
+      const folder = moved.folder as { parentId?: string | null } | undefined;
+      return { kind: 'folder', id, folderId: folder?.parentId ?? null, folder: moved.folder };
     }
     const listed = await invoke(LIBRARY_ROUTES.folders);
     if ('error' in listed) return listed;
@@ -992,7 +1001,8 @@ export class HostTools {
     if (!id) throw invalid('url must name an artifact.');
     const access = await this.#s.access.role(id, { kind: 'agent', id: this.#agent.id });
     if (!access || access.role !== 'owner' || access.artifact.ownerUser !== this.#agent.user.id) throw httpError('not_found', 'No such artifact.');
-    const restored = await this.#ctx.catalog.restoreArtifact(id);
+    // Back into its folder only while that folder is still private: an agent never widens who sees it.
+    const restored = await this.#ctx.catalog.restoreArtifact(id, { privateOwner: this.#agent.user.id });
     if (restored) {
       await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: id, action: 'artifact.restore' });
       await this.#s.refreshAccess(id);
