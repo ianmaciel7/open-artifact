@@ -37,3 +37,8 @@ above, `chatgpt/skills/open-artifacts/scripts/open-artifacts.mjs`, from the new 
   through `Artifact` (`publish` with `files`, `read` with `path`).
 
 The page itself opens at `http://127.0.0.1:<port>/a/<id>`, so it opens on the computer running the connector.
+
+
+### Hosted MCP folder operations
+
+Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.

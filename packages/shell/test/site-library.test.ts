@@ -12,7 +12,7 @@ import type { ArtifactView, FolderMovePreview, FolderShareView, HomeToHost, Libr
 import { folderOfPath, pathFolderAddress, pathOfFolder, syncFolderAddress, type FolderStore } from '../src/home/folder-address.ts';
 import { hashFolderAddress } from '../src/home/library/page.ts';
 import type { HomeHost } from '../src/home/host.ts';
-import { siteApi, siteArtifact, siteHost, siteSections, siteSettings, siteWords, type SiteHostEnv, type SiteModelRoutes } from '../src/home/site-library.ts';
+import { siteApi, siteArtifact, siteCanCopyPages, siteCopyPage, siteHost, siteSections, siteSettings, siteWords, type SiteHostEnv, type SiteModelRoutes } from '../src/home/site-library.ts';
 import {
   applyFolderShareChange,
   FOLDER_ACCESS,
@@ -35,7 +35,7 @@ function fakeFetch(answers: Record<string, unknown | ((call: Call) => [number, u
     const call = { url, init };
     calls.push(call);
     const route = url.split('?')[0]!.replace('/api/open-artifacts.', '');
-    const answer = answers[route];
+    const answer = answers[route] ?? (route === 'artifacts.creatable' ? { types: [] } : undefined);
     const [status, body] = typeof answer === 'function' ? (answer as (call: Call) => [number, unknown])(call) : answer === undefined ? [404, { message: `no ${route}` }] : [200, answer];
     return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   }) as typeof fetch;
@@ -62,6 +62,33 @@ const FOLDER = { id: 'fld_aaaaaaaaaa', name: 'Design', parentId: null, path: [],
 const PREVIEW: FolderMovePreview = { gains: { people: 1, link: false }, loses: { people: 0, link: false }, from: null, to: 'Design', digest: 'd1' };
 
 describe('site library: routes', () => {
+  it('discovers Page copy support and sends the exact idempotent browser request', async () => {
+    const { fetcher, calls } = fakeFetch({
+      'artifacts.creatable': { types: [], copyPages: true },
+      'artifacts.copy': { ...ARTIFACT, id: 'art_copy', type: 'page', title: 'Copy', role: 'owner' },
+    });
+    assert.equal(await siteCanCopyPages(fetcher), true);
+    assert.equal(await siteCanCopyPages(fakeFetch({}).fetcher), false);
+    const input = { id: 'art_1', title: 'Copy', folderId: FOLDER.id, copyKey: 'web-copy-test-01' };
+    const copy = await siteCopyPage(input, fetcher);
+    assert.equal(copy.id, 'art_copy');
+    assert.equal(copy.title, 'Copy');
+    assert.equal(calls[1]!.url, '/api/open-artifacts.artifacts.copy');
+    assert.equal(calls[1]!.init?.method, 'POST');
+    assert.deepEqual(bodyOf(calls[1]!), input);
+    const denied = fakeFetch({ 'artifacts.copy': () => [403, { code: 'not_granted', message: 'Private folder required' }] });
+    await assert.rejects(siteCopyPage(input, denied.fetcher), /Private folder required/);
+  });
+
+  it('offers installed types only to signed-in people and hides unavailable types', async () => {
+    const { fetcher } = fakeFetch({ artifacts: { artifacts: [] }, 'artifacts.creatable': { types: [
+      { id: 'docs', title: 'Docs', enabled: true, runnable: true },
+      { id: 'page', title: 'Page', enabled: true, runnable: false },
+    ] } });
+    assert.deepEqual((await siteApi({ fetcher, folders: true }).list()).types.map((type) => type.id), ['docs']);
+    assert.deepEqual((await siteApi({ fetcher, folders: false }).list()).types, []);
+  });
+
   it("lists the site's artifacts in the page's shape: no type tiles, Opened as when it last changed, the role and folder kept", async () => {
     const { fetcher, calls } = fakeFetch({ artifacts: { artifacts: [ARTIFACT] } });
     const list = await siteApi({ fetcher, folders: true }).list();
@@ -92,13 +119,13 @@ describe('site library: routes', () => {
     await api.list();
     assert.deepEqual(await api.open('art_1'), { url: '/a/art_1', sessionId: '', title: 'Deck' });
     assert.equal((await api.update('art_1', { title: 'Plan' })).title, 'Plan');
-    assert.deepEqual(bodyOf(calls[1]!), { id: 'art_1', title: 'Plan' });
+    assert.deepEqual(bodyOf(calls[2]!), { id: 'art_1', title: 'Plan' });
     const removed = await api.remove('art_1');
     assert.equal(removed.trash, 'art_1');
-    assert.deepEqual(bodyOf(calls[2]!), { id: 'art_1' });
-    await api.restore('art_1');
     assert.deepEqual(bodyOf(calls[3]!), { id: 'art_1' });
-    for (const call of calls.slice(1)) assert.equal(call.init?.method, 'POST');
+    await api.restore('art_1');
+    assert.deepEqual(bodyOf(calls[4]!), { id: 'art_1' });
+    for (const call of calls.slice(2)) assert.equal(call.init?.method, 'POST');
     assert.equal(await api.preview('art_1'), null);
     assert.equal(await api.saveThumbnail('art_1', 'v1', new Uint8Array()), null);
   });
@@ -181,6 +208,15 @@ describe('site library: the home page', () => {
     });
     return { host, sent, went };
   }
+
+
+  it('passes the chosen type and current folder to the web creation handler', () => {
+    const made: unknown[] = [];
+    const host = siteHost({ appOrigin: 'https://site.test', app: () => null, toApp: () => {}, navigate: () => {}, copy: async () => {}, visible: () => true, storage: null, typeOf: () => '', create: (type, into) => made.push({ type, into }) });
+    assert.equal(host.canCreate(), true);
+    host.create({ id: 'docs', title: 'Docs' }, 'fld_aaaaaaaaaa');
+    assert.deepEqual(made, [{ type: { id: 'docs', title: 'Docs' }, into: 'fld_aaaaaaaaaa' }]);
+  });
 
   it('makes nothing and starts no session; a folder links to its page on the site', () => {
     const { host } = env(null);

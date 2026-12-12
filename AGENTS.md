@@ -42,6 +42,8 @@ cd apps/desktop && npm run package:release      # Developer ID signed, notarized
 
 Node.js **22.18+** is required.
 
+Windows CLI model execution also requires the installed .NET Framework 4 compiler. Its per-daemon temporary Job supervisor must fail closed if compilation or containment fails; preserve the real Windows descendant-lifetime tests.
+
 The Check workflow (`.github/workflows/ci.yml`) runs `npm ci`, `npm run build` and `npm run check` on Node 24 (the
 release workflows' version), on Ubuntu, for every pull request and every push to
 `main`; it does not run `npm run e2e`. Check (Windows) (`ci-windows.yml`) runs the same steps on Windows, as a

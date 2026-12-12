@@ -60,14 +60,31 @@ export function defaultDaemonBin(): string | undefined {
   return process.env.OPEN_ARTIFACTS_DAEMON_BIN || undefined;
 }
 
-/** True when a process with this id is alive. */
-function alive(pid: number): boolean {
+/** Linux /proc/PID/stat contains the command in parentheses; it may itself contain spaces or parentheses. */
+export function procStatHasExited(stat: string): boolean {
+  const end = stat.lastIndexOf(')');
+  return end >= 0 && /^ [ZX] /.test(stat.slice(end + 1));
+}
+
+/** A process that can still execute. On Linux an exited, unreaped child (a zombie) still answers kill(pid, 0).
+ * Some container init processes do not reap orphans promptly. Treat only an observed Z/X state as exited;
+ * when procfs is unavailable or inaccessible, retain the conservative signal-probe result.
+ */
+export function processIsAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
+  if (process.platform === 'linux') {
+    try {
+      if (procStatHasExited(readFileSync(`/proc/${pid}/stat`, 'utf8'))) return false;
+    } catch {
+      // Procfs may be restricted or unavailable. Never mistake a possibly live process for a dead one.
+    }
+  }
+  return true;
 }
 
 /**
@@ -81,7 +98,7 @@ export async function readDaemon(home?: string): Promise<DaemonState | null> {
   } catch {
     return null;
   }
-  if (!state?.url || !state.pid || !alive(state.pid)) return null;
+  if (!state?.url || !state.pid || !processIsAlive(state.pid)) return null;
   try {
     const body = await daemonHealth(state, 1500);
     return markerOf(body) === 1 ? state : null;
@@ -236,10 +253,10 @@ async function replaceDaemon(state: DaemonState, timeoutMs: number): Promise<voi
     return;
   }
   const deadline = Date.now() + timeoutMs;
-  while (alive(state.pid) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 100));
+  while (processIsAlive(state.pid) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 100));
   // Windows gives an ended process its exit code before it lets go of its port: a daemon started then would find the
   // port taken and listen on the next one.
-  if (process.platform === 'win32' && !alive(state.pid)) {
+  if (process.platform === 'win32' && !processIsAlive(state.pid)) {
     while (!(await portFree(state.port)) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 100));
   }
 }
@@ -356,7 +373,7 @@ export async function stopDaemon(options: StopDaemonOptions = {}): Promise<Daemo
   if (!running) return null;
   if (running.pid === process.pid) throw new OpenArtifactsError('invalid_argument', 'The daemon runs in this process: it cannot be stopped from here.');
   await replaceDaemon(running, options.stopTimeoutMs ?? 10_000);
-  if (alive(running.pid)) {
+  if (processIsAlive(running.pid)) {
     throw new OpenArtifactsError('daemon_failed', `The open-artifacts daemon (pid ${running.pid}) did not exit in time.`, { fix: 'Run `open-artifacts daemon status`, then try again.' });
   }
   return running;

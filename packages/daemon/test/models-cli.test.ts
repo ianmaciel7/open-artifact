@@ -9,7 +9,9 @@
  */
 
 import { tempDir } from './helpers.ts';
+import { processIsAlive } from '@openartifactsai/harness-kit';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -42,22 +44,15 @@ const resultLine = (text: string, usage?: object): string => JSON.stringify({ ty
 
 const request = (content = 'Hello', extra: Partial<RoundRequest> = {}): RoundRequest => ({ system: 'Be brief.', turns: [{ role: 'user', content }], model: 'sonnet', maxOutputTokens: 1000, ...extra });
 
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
+
 
 async function gone(pid: number, ms = 3000): Promise<boolean> {
   const until = Date.now() + ms;
   while (Date.now() < until) {
-    if (!alive(pid)) return true;
+    if (!processIsAlive(pid)) return true;
     await new Promise((done) => setTimeout(done, 25));
   }
-  return !alive(pid);
+  return !processIsAlive(pid);
 }
 
 test('a round streams deltas as they are printed, reports the model and exact usage, and passes arguments and stdin', async () => {
@@ -181,6 +176,43 @@ const runOptions = (extra: Partial<CliRunOptions>): CliRunOptions => ({
   killGraceMs: 200,
   onStdout: () => undefined,
   ...extra,
+});
+
+test('Windows Job preserves Unicode, quotes, trailing backslashes and shell metacharacters as arguments', async (t) => {
+  if (process.platform !== 'win32') return t.skip('Windows command-line quoting');
+  const args = ['', 'ação 漢字', 'a"b', 'C:\\space here\\', '& | > $(ignored)'];
+  let output = '';
+  const result = await runCli(runOptions({
+    args: ['-e', 'process.stdout.write(JSON.stringify(process.argv.slice(1)))', '--', ...args],
+    onStdout: chunk => { output += Buffer.from(chunk).toString('utf8'); },
+  }));
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(output), args);
+});
+
+test('Windows Job ends detached descendants after abrupt daemon death without ending unrelated processes', async (t) => {
+  if (process.platform !== 'win32') return t.skip('Windows Job lifetime');
+  const dir = tempDir('open-artifacts-cli-crash-');
+  const report = join(dir, 'report.json');
+  const module = new URL('../src/models/cli/process.ts', import.meta.url).href;
+  const code = `import {runCli} from ${JSON.stringify(module)};
+    await runCli({command:process.execPath,args:[${JSON.stringify(FAKE)}],cwd:${JSON.stringify(dir)},
+      env:{...process.env,FAKE_REPORT:${JSON.stringify(report)},FAKE_STDIN:'ignore',FAKE_HANG:'1',FAKE_WORKER:'1',FAKE_DETACHED:'1'},
+      signal:new AbortController().signal,timeoutMs:30000,maxStdoutBytes:1024,maxStderrBytes:4096,killGraceMs:100,onStdout(){}});`;
+  const unrelated = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
+  const daemon = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: 'ignore' });
+  try {
+    const until = Date.now() + 15_000;
+    while (!existsSync(report) && Date.now() < until) await new Promise(done => setTimeout(done, 50));
+    assert.ok(existsSync(report), 'contained command started');
+    const got = JSON.parse(readFileSync(report, 'utf8'));
+    daemon.kill('SIGKILL');
+    for (const name of ['pid', 'child', 'worker', 'parent']) assert.ok(await gone(got[name]), `${name} ended`);
+    assert.ok(processIsAlive(unrelated.pid!), 'unrelated command is untouched');
+  } finally {
+    daemon.kill('SIGKILL');
+    unrelated.kill('SIGKILL');
+  }
 });
 
 test('runCli: a signal cancelled before the start starts nothing', async () => {

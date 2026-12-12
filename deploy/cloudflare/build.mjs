@@ -82,7 +82,7 @@ function referencesOf(dir) {
 /** What `open-artifacts:build` holds. */
 async function buildInfo() {
   const { TYPES, isTypeName } = await import(pathToFileURL(join(repo, 'packages/type-server/src/types.ts')).href);
-  const version = JSON.parse(readFileSync(join(repo, 'packages/host-cloudflare/package.json'), 'utf8')).version;
+  const version = process.env.OA_HOST_VERSION || JSON.parse(readFileSync(join(repo, 'packages/host-cloudflare/package.json'), 'utf8')).version;
   const typesDir = join(repo, 'artifact-types');
   const types = [];
   for (const folder of readdirSync(typesDir, { withFileTypes: true })) {

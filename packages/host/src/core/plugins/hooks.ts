@@ -26,7 +26,7 @@ type GuardCtx = Pick<BaseCtx, 'plugins'>;
  * A path added for an action must call that action's helper below.
  */
 export const GUARD_PATHS: Readonly<Record<keyof GuardDetails, readonly string[]>> = {
-  'artifact.create': ['POST /api/open-artifacts.artifacts.import (after unpacking)', 'POST /api/open-artifacts.link.import (a new id)', 'MCP Artifact publish (create)'],
+  'artifact.create': ['POST /api/open-artifacts.artifacts.create', 'POST /api/open-artifacts.artifacts.import (after unpacking)', 'POST /api/open-artifacts.link.import (a new id)', 'MCP Artifact publish (create)'],
   'artifact.import': ['POST /api/open-artifacts.artifacts.import'],
   'artifact.delete': ['POST /api/open-artifacts.artifacts.delete', 'POST /api/open-artifacts.artifacts.purge', 'POST /api/open-artifacts.link.unpublish', 'MCP Artifact delete'],
   'artifact.export': ['GET /api/open-artifacts.artifact.archive', 'GET /api/open-artifacts.link.export'],

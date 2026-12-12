@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, it } from 'node:test';
-import { createHarness, readDaemon, restartDaemon } from '../src/index.ts';
+import { createHarness, processIsAlive, readDaemon, restartDaemon } from '../src/index.ts';
 import { startFakeDaemon } from '../src/testing.ts';
 
 const TESTING = resolve(fileURLToPath(new URL('../src/testing.ts', import.meta.url)));
@@ -50,7 +50,7 @@ describe('restarting the daemon', () => {
     const second = await restartDaemon({ home, bin, env, timeoutMs: 15_000 });
     assert.equal(second.stopped?.pid, first.daemon.pid);
     assert.notEqual(second.daemon.pid, first.daemon.pid);
-    assert.throws(() => process.kill(first.daemon.pid, 0), 'the old process has exited');
+    assert.equal(processIsAlive(first.daemon.pid), false, 'the old process has exited');
     assert.equal((await readDaemon(home))?.pid, second.daemon.pid);
   });
 
@@ -89,7 +89,7 @@ describe('restarting the daemon', () => {
       assert.equal(stopped.stopped?.pid, before.pid);
       assert.equal('token' in (stopped.stopped ?? {}), false, 'the token stays with the harness');
       assert.deepEqual(stopped.others, [], 'no other app was connected (its own connection is left out)');
-      assert.throws(() => process.kill(before.pid, 0), 'the process has exited');
+      assert.equal(processIsAlive(before.pid), false, 'the process has exited');
       assert.equal(harness.connected, false);
       assert.equal(harness.daemon.stopped, true);
       assert.deepEqual(states, ['stopped'], 'the end is a stop, not a drop');

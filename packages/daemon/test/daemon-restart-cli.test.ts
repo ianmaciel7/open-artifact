@@ -5,6 +5,7 @@
  */
 
 import { tempDir } from './helpers.ts';
+import { processIsAlive } from '@openartifactsai/harness-kit';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -62,7 +63,7 @@ test('daemon restart in the person\'s terminal: a start when none runs, then a n
     const again = JSON.parse(second.out) as { pid: number; stopped?: number };
     assert.equal(again.stopped, started.pid);
     assert.notEqual(again.pid, started.pid);
-    assert.throws(() => process.kill(started.pid, 0), 'the old daemon has exited');
+    assert.equal(processIsAlive(started.pid), false, 'the old daemon has exited (including an unreaped zombie)');
     const now = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8')) as { url: string; pid: number };
     assert.equal(now.pid, again.pid);
     assert.equal(((await (await fetch(`${now.url}/__open-artifacts/health`)).json()) as { openArtifacts?: number }).openArtifacts, 1, 'the new daemon answers');

@@ -514,7 +514,11 @@ at a file that exists in this repository.
   list, a typed name the list lacks) and `HarnessChoiceEditor` edit it; `SourceModelChoice` (`lib/source-choice.ts`) edits a source's default model and effort
   in the consent dialog (the selected source; its `models.set` is sent before the page is allowed, "Don't allow" sends
   none) and in the AI models panel (the source in use; each change is sent at once). A command line's process group is ended when
-  the round ends too, so a helper it left running does not outlive it.
+  the round ends too, so a helper it left running does not outlive it. On Windows, `models/cli/windows-job.ts`
+  compiles a short-lived .NET Framework supervisor once per daemon. It joins a non-breakaway Job with
+  `KILL_ON_JOB_CLOSE` before creating the command, preserves binary standard streams and arguments, and watches
+  an opened daemon process handle. Normal command exit, cancellation and daemon death close the sole Job handle;
+  no exited Windows PID is looked up for termination. Failure to compile or establish containment refuses the run.
 - **Pages and connectors** (`packages/daemon/src/page-mcp.ts`, `PageMcpService`): one `ConnectorsHost`
   (`packages/server-sdk/src/connectors/`) for the computer, over `<home>/connectors.json`. Type servers reach it through
   the Type API (`mcp.tools`, `mcp.call`; `DaemonConnectors` in `connectors/daemon-connectors.ts` forwards `_api/mcp/*`,
@@ -694,7 +698,7 @@ at a file that exists in this repository.
   and Usage sections on the browser-kept model routes (`SettingsApi.browserKeys`); someone not signed in gets no
   Settings and no folders. It keeps `/f/<id>` and the page in step (`folder-address.ts`), and `FolderShareDialog` draws the Share dialog with the
   Share panel's own parts (`packages/shell/src/components/CloudShare.tsx`, which `SharePanel` uses too).
-  Not built: public folders and folders in the site's MCP tools. The user guide is `docs/library.md`; `e2e/site-folders.test.mjs` drives
+  Not built: public folders. The user guide is `docs/library.md`; `e2e/site-folders.test.mjs` drives
   it.
 - **Starting without an agent** (`libraryCall` in `packages/daemon/src/daemon.ts`): `artifacts.create` makes an
   artifact as `open-artifacts-home`, then clears `owner` and `createdBy`; it writes only `.artifact.json`, so `bootOf`
@@ -1559,3 +1563,8 @@ out a write debounce (the Shell shows it after `SAVING_SHOWN_AFTER_MS`); `unsave
 `shellArtifactId()` (also `ShellConnection.artifactId`) reads the artifact id the Shell puts on the page address: on a
 cloud host the page path carries a page token that changes on every load, so per-artifact memory in the page's browser
 storage is keyed by that id (the whiteboard keeps its camera, saved copy, load marker and agent status this way).
+
+
+### Hosted MCP folder operations
+
+Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.

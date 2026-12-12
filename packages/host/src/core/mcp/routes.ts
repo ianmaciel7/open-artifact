@@ -147,7 +147,7 @@ async function mcpAgent(request: Request, ctx: BaseCtx, config: McpConfig): Prom
   const user = await catalog.getUser(token.userId);
   if (!user || user.disabledAt) return null;
   const now = ctx.now().getTime();
-  if (!token.usedAt || now - Date.parse(token.usedAt) >= MCP_USE_MARK_MS) await catalog.markAgentTokenUsed(token.id);
+  if (!token.usedAt || now - Date.parse(token.usedAt) >= MCP_USE_MARK_MS) await catalog.markAgentTokenUsedBestEffort(token.id);
   return { kind: 'agent', id: token.id, user: await userPrincipal(user, ctx), label: token.label, harness: MCP_HARNESS, scopes: token.scopes, accessExpiresAt: token.accessExpiresAt };
 }
 

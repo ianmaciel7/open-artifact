@@ -247,6 +247,8 @@ export interface CardAction {
   id: string;
   label: string;
   icon?: string;
+  /** Optional per-artifact availability for a host's action. */
+  visible?(artifact: PageArtifact): boolean;
   run(artifact: PageArtifact): void;
 }
 
@@ -328,7 +330,7 @@ function ActionsMenu({
           <span className="oa-menu-label">{share.label}</span>
         </button>
       ))}
-      {extra.map((action) => (
+      {extra.filter((action) => action.visible?.(artifact) !== false).map((action) => (
         <button key={action.id} type="button" className="oa-menu-item" role="menuitem" data-action={action.id} onMouseEnter={() => setOpen(null)} onClick={() => onExtra?.(action)}>
           <Icon d={action.icon ?? ''} />
           <span className="oa-menu-label">{action.label}</span>

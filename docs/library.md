@@ -396,8 +396,7 @@ else put in goes back to the top level of its owner's list when the folder was a
 - A guest of a folder sees the folder's artifacts but not the library page, search or the **Trash**.
 - Adding someone to a folder does not send them an e-mail, and a plugin that sends invitations is not told (see
   [Plugins](plugins.md#guarded-actions)); tell them the folder's address.
-- Making an artifact from the library page, an agent's `library_folder` and the site's MCP tools do not know folders
-  yet: upload, then move.
+- The hosted MCP supports creation with `library_folder` and native folder management via `ArtifactFolders`.
 
 ## Agents
 
@@ -405,10 +404,15 @@ Folders are yours to arrange: an agent does not file artifacts in folders unless
 gives each artifact's `library_folder` (its id and its path of names). The agent's `Artifact` tool has one folder
 parameter, `library_folder` (a folder id, `fld_…`), for making an artifact in a folder you named or whose page you made
 it from (`Artifact {action: "publish", type_url, title, library_folder}`); it is not where the files go (that is
-`folder`), it works on this computer's library only (a site's tools do not take it), and a folder that does not exist
+`folder`), it works on both local and hosted libraries, and a folder that does not exist
 is refused before anything is made. Arranging (making, moving, renaming, describing folders) goes through
 `open-artifacts folder …` or the daemon's Library API (`folders`, `folders.create`, `folders.update`, `folders.delete`,
 `folders.move`, `folders.suggestions`, and `folderId` of `artifacts.create`). Inside an agent's session, sharing a
 folder, stopping it, leaving things out of its share and `follow auto` are refused, a move is never asked and never
 sent, and what the agent files in a shared folder waits for you. See [How agents use Open Artifacts](agent-guide.md)
 and the [Harness API](spec/harness-api.md#library-folders).
+
+
+### Hosted MCP folder operations
+
+Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.

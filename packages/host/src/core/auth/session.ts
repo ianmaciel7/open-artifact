@@ -221,7 +221,7 @@ export async function authenticate(request: Request, ctx: BaseCtx, options: { ar
     const token = match ? await catalog.findAgentTokenByAccess(match[1]!) : undefined;
     const user = token ? await catalog.getUser(token.userId) : undefined;
     if (token && user && !user.disabledAt) {
-      if (!token.usedAt || now - Date.parse(token.usedAt) >= SESSION_TOUCH_MS) await catalog.markAgentTokenUsed(token.id);
+      if (!token.usedAt || now - Date.parse(token.usedAt) >= SESSION_TOUCH_MS) await catalog.markAgentTokenUsedBestEffort(token.id);
       return {
         principal: { kind: 'agent', id: token.id, user: await userPrincipal(user, ctx), label: token.label, ...(token.harness ? { harness: token.harness } : {}), scopes: token.scopes },
         credential: 'bearer',

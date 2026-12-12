@@ -246,7 +246,9 @@ describe('app origin rules', () => {
           }
           const seen = buffer;
           buffer = '';
-          return seen;
+          // A complete SSE keepalive comment carries no artifact event. Keep all other bytes,
+          // including unexpected events, so the access-control assertions still detect leaks.
+          return seen.replace(/(^|\n): ping\r?\n\r?\n/g, '$1');
         },
         close() {
           abort.abort();

@@ -474,7 +474,7 @@ describe('cloudflare: Link and remote MCP on the product Worker under wrangler d
     const init = await mcp(app, access, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '0' } });
     assert.ok(init.serverInfo, JSON.stringify(init));
     const tools = (await mcp(app, access, 'tools/list')).tools.map(t => t.name).sort();
-    assert.deepEqual(tools, ['Artifact', 'ArtifactComments', 'ArtifactData', 'ShowArtifact']);
+    assert.deepEqual(tools, ['Artifact', 'ArtifactComments', 'ArtifactData', 'ArtifactFolders', 'ShowArtifact']);
     const call = async (name, args) => toolText(await mcp(app, access, 'tools/call', { name, arguments: args }));
     const types = (await call('Artifact', { action: 'list', scope: 'types' })).types.map(t => t.id);
     assert.ok(types.includes('whiteboard') && types.includes('docs'), types.join(','));
