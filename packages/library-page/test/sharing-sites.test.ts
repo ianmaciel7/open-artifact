@@ -25,6 +25,7 @@ import {
   siteAddressOf,
   siteHost,
   siteOffers,
+  syncWords,
   turnOffPlan,
 } from '../src/settings/logic/index.ts';
 
@@ -309,5 +310,47 @@ describe('a site with both ways: its accounts, the second sign-in, removing the 
     assert.equal(removeTurnsAutoOff({ autoShare: 'auto', defaultSite: 'work' }, def), true);
     assert.equal(removeTurnsAutoOff({ autoShare: 'manual', defaultSite: 'work' }, def), false);
     assert.equal(removeTurnsAutoOff({ autoShare: 'auto', defaultSite: 'official' }, site('work', { caps: LIVE })), false);
+  });
+});
+
+describe("a site's live artifacts and this computer: the sync line", () => {
+  const sync = (over: Partial<NonNullable<SiteView['sync']>> = {}): NonNullable<SiteView['sync']> => ({
+    remote: 'cloud',
+    connected: true,
+    reachable: true,
+    artifacts: 3,
+    pending: 0,
+    conflicts: 0,
+    lastSyncAt: '2026-12-12T18:00:00.000Z',
+    ...over,
+  });
+  const when = { ago: () => '3 minutes ago', clock: () => '21:00' };
+  const words = (s: NonNullable<SiteView['sync']>) => syncWords(s, say(en), when);
+
+  it('says when they last synced, and nothing else when all went up', () => {
+    assert.deepEqual(words(sync()), { facts: 'Synced 3 minutes ago', mirror: null, problem: null });
+    assert.equal(words(sync({ lastSyncAt: null })).facts, 'Not synced yet');
+  });
+
+  it('counts what waits to go up and the conflicting copies kept aside', () => {
+    assert.equal(words(sync({ pending: 1, conflicts: 2 })).facts, 'Synced 3 minutes ago · 1 change waiting to go up · 2 conflicting copies kept aside in _agent/conflicts/');
+  });
+
+  it('says a spent daily quota first: edits wait here until it resets, changes there still come down', () => {
+    const out = words(sync({ pending: 2, writesPausedUntil: '2026-12-13T00:00:00.000Z', error: 'quota', code: 'quota' }));
+    assert.equal(out.problem?.kind, 'quota');
+    assert.match(out.problem!.text, /daily free quota.*after 21:00/);
+  });
+
+  it('says offline, then any other error, with the edits kept', () => {
+    assert.equal(words(sync({ reachable: false, error: 'fetch failed', code: 'connect_failed' })).problem?.kind, 'offline');
+    assert.deepEqual(words(sync({ error: 'The site refused.', code: 'forbidden' })).problem, { kind: 'forbidden', text: 'Syncing stopped: The site refused.' });
+  });
+
+  it('says the offline copy and what could not be copied, in Chinese too', () => {
+    assert.equal(words(sync({ mirror: { lastAt: null, copies: 4, deletes: 0, failed: 1 } })).mirror, 'Offline copy: 4 of your artifacts there are kept on this computer too · 1 could not be copied (open-artifacts remote status says why)');
+    const zhWords = syncWords(sync({ pending: 1, mirror: { lastAt: null, copies: 2, deletes: 0, failed: 0 } }), say(zh), when);
+    assert.equal(zhWords.facts, '3 minutes ago同步过 · 1 处改动等待上传');
+    assert.equal(zhWords.mirror, '离线副本：你在那里的 2 个作品也保存在这台电脑上');
   });
 });

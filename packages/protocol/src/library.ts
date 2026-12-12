@@ -115,18 +115,24 @@ export interface ArtifactRemote {
    * and the `artifact` event carry them: no file push does); absent before the first agreement and for other types.
    */
   capabilities?: Record<string, unknown>;
+  /**
+   * Set on a record in the trash: the person deleted it on this computer while an offline copy of its site was kept
+   * (`sharing.sites.<name>.mirror`), so it is to go to the site's trash too (ISO, when it was deleted). Cleared once it
+   * has; kept while the site cannot be reached, so the delete is not lost.
+   */
+  deleted?: string;
 }
 
-/** Where an artifact is published, as lists show it: {@link ArtifactRemote} without the sync bookkeeping (`base`, `capabilities`). */
-export type ArtifactRemoteView = Omit<ArtifactRemote, 'base' | 'capabilities'>;
+/** Where an artifact is published, as lists show it: {@link ArtifactRemote} without the sync bookkeeping (`base`, `capabilities`, `deleted`). */
+export type ArtifactRemoteView = Omit<ArtifactRemote, 'base' | 'capabilities' | 'deleted'>;
 
 /**
  * Why a remote or a published artifact's last sync failed, as a stable code beside its English `lastError`: the host
  * could not be reached (`unreachable`), the person must sign in again (`signed_out`), the id is taken there
- * (`conflict`), the artifact is larger than the host takes (`too_large`), the host refused otherwise (`refused`), or
- * anything else (`error`).
+ * (`conflict`), the artifact is larger than the host takes (`too_large`), the host's storage quota for the day is spent
+ * and writes wait until it resets (`quota`), the host refused otherwise (`refused`), or anything else (`error`).
  */
-export type RemoteErrorCode = 'unreachable' | 'signed_out' | 'conflict' | 'too_large' | 'refused' | 'error';
+export type RemoteErrorCode = 'unreachable' | 'signed_out' | 'conflict' | 'too_large' | 'quota' | 'refused' | 'error';
 
 /** `.artifact.json` in the artifact folder: lets a moved folder be recognized. */
 export interface ArtifactMarker {

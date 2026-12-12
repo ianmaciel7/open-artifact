@@ -20,6 +20,7 @@ import {
   type PeerNames,
   TYPE_PUBLISHER_HEADER,
   type LinkArtifact,
+  type LinkArtifactsResult,
   LINK_FOLDER_ROUTES,
   type FolderShareRequest,
   type FolderShareView,
@@ -284,11 +285,41 @@ export function decodedHeader(value: string | null): string | null {
 
 /** A failure a host answered, as an error with the host's code (its body is `{code, message, fix?}`). */
 async function hostError(response: Response, what: string): Promise<OpenArtifactsError> {
-  type Body = { code?: unknown; message?: unknown; fix?: unknown; error?: unknown; error_description?: unknown };
+  type Body = { code?: unknown; message?: unknown; fix?: unknown; error?: unknown; error_description?: unknown; current?: unknown };
   const body = (await response.json().catch(() => null)) as Body | null;
   const code = typeof body?.code === 'string' ? body.code : typeof body?.error === 'string' ? body.error : response.status === 404 ? 'not_found' : response.status === 409 ? 'conflict' : response.status === 413 ? 'too_large' : response.status === 401 ? 'unauthorized' : response.status === 403 ? 'not_granted' : 'server_failed';
   const message = typeof body?.message === 'string' ? body.message : typeof body?.error_description === 'string' ? body.error_description : `${what} answered ${response.status}.`;
-  return new OpenArtifactsError(code, message, { status: response.status, ...(typeof body?.fix === 'string' ? { fix: body.fix } : {}) });
+  const error = new OpenArtifactsError(code, message, { status: response.status, ...(typeof body?.fix === 'string' ? { fix: body.fix } : {}) });
+  const wait = retryAfterMs(response, body);
+  if (wait !== null) (error as QuotaError).retryAfterMs = wait;
+  return error;
+}
+
+/** An error a host answered with a `Retry-After` (a spent storage quota): how long to wait, ms. */
+export type QuotaError = OpenArtifactsError & { retryAfterMs?: number };
+
+/** At most this long is waited on a host's `Retry-After` before trying again (a day's quota resets within a day). */
+export const RETRY_AFTER_MAX_MS = 24 * 3600_000;
+
+/** The wait a refused answer asks for: its `Retry-After` header (seconds), else its body's `current.retry_after`. */
+function retryAfterMs(response: Response, body: { current?: unknown } | null): number | null {
+  const header = response.headers.get('retry-after');
+  let seconds = header !== null && /^\d+$/.test(header.trim()) ? Number(header.trim()) : NaN;
+  if (Number.isNaN(seconds) && header) {
+    const at = Date.parse(header);
+    if (!Number.isNaN(at)) seconds = Math.max(0, (at - Date.now()) / 1000);
+  }
+  if (Number.isNaN(seconds)) {
+    const current = body?.current as { retry_after?: unknown } | undefined;
+    if (typeof current?.retry_after === 'number') seconds = current.retry_after;
+  }
+  if (Number.isNaN(seconds) || seconds < 0) return null;
+  return Math.min(Math.round(seconds * 1000), RETRY_AFTER_MAX_MS);
+}
+
+/** Whether a failure is a host's spent storage quota (`quota_exceeded`, 503): writes wait for the reset. */
+export function isQuotaError(error: unknown): error is QuotaError {
+  return (error as OpenArtifactsError | null)?.code === 'quota_exceeded';
 }
 
 /** `POST link.device`: starts a device sign-in. */
@@ -452,6 +483,7 @@ export function remoteErrorCode(error: unknown): RemoteErrorCode {
   if (code === 'unauthorized' || status === 401) return 'signed_out';
   if (code === 'conflict' || status === 409) return 'conflict';
   if (code === 'too_large' || status === 413) return 'too_large';
+  if (code === 'quota_exceeded') return 'quota';
   if (code === 'not_granted' || code === 'forbidden' || (typeof status === 'number' && status >= 400 && status < 500)) return 'refused';
   return 'error';
 }
@@ -486,6 +518,13 @@ export class LinkClient {
   /** {@link lastError} as a stable code ({@link remoteErrorCode}). */
   lastCode: RemoteErrorCode | null = null;
   lastOkAt: number | null = null;
+  /**
+   * Until when (ms) the host takes no writes: its storage quota for the day is spent ({@link isQuotaError}). Writes
+   * (anything but GET) fail here without a request until then; reads still go.
+   */
+  writesPausedUntil = 0;
+  /** The quota refusal that set {@link writesPausedUntil}. */
+  private quota: QuotaError | null = null;
   private readonly remotes: RemotesFile;
   private readonly fetchImpl: Fetch;
   private readonly now: () => number;
@@ -574,6 +613,12 @@ export class LinkClient {
 
   /** Sends a request with the access token; a 401 refreshes once and tries again. Network failures are `connect_failed`. */
   async request(route: string, init: LinkRequest = {}): Promise<Response> {
+    const method = init.method ?? (init.json !== undefined || init.body ? 'POST' : 'GET');
+    if (method !== 'GET' && this.quota && this.now() < this.writesPausedUntil) {
+      const paused = new OpenArtifactsError('quota_exceeded', this.quota.message, { status: 503, fix: `It takes writes again after ${new Date(this.writesPausedUntil).toISOString()}.` }) as QuotaError;
+      paused.retryAfterMs = this.writesPausedUntil - this.now();
+      throw paused;
+    }
     for (let attempt = 0; ; attempt++) {
       const token = await this.accessToken();
       const timeout = init.timeoutMs === null ? null : AbortSignal.timeout(init.timeoutMs ?? 60_000);
@@ -626,11 +671,47 @@ export class LinkClient {
       const error = await hostError(response, `${this.name} ${route}`);
       this.lastError = error.message;
       this.lastCode = remoteErrorCode(error);
+      this.noteQuota(error);
       throw error;
     }
     this.lastError = null;
     this.lastCode = null;
     return (await response.json()) as T;
+  }
+
+  /** A spent quota: writes pause until its `Retry-After` (an hour when it gives none). */
+  noteQuota(error: unknown): void {
+    if (!isQuotaError(error)) return;
+    this.quota = error;
+    this.writesPausedUntil = this.now() + (error.retryAfterMs ?? 3600_000);
+  }
+
+  /** Whether writes wait for the host's quota to reset now. */
+  writesPaused(): boolean {
+    return !!this.quota && this.now() < this.writesPausedUntil;
+  }
+
+  /** `GET link.artifacts`: the person's own artifacts on the host (live ones: a trashed one is not listed). */
+  artifacts(): Promise<LinkArtifactsResult> {
+    return this.json<LinkArtifactsResult>(LINK_ROUTES.artifacts);
+  }
+
+  /** `GET link.export`: the artifact's folder as the host keeps it, as a zip (at most `maxBytes`). */
+  async exportZip(id: string, maxBytes: number): Promise<Uint8Array> {
+    const response = await this.request(LINK_ROUTES.export, { query: { id }, timeoutMs: 300_000 });
+    if (!response.ok) {
+      const error = await hostError(response, `${this.name} export`);
+      this.noteQuota(error);
+      throw error;
+    }
+    const declared = Number(response.headers.get('content-length') ?? NaN);
+    if (declared > maxBytes) {
+      await response.body?.cancel();
+      throw new OpenArtifactsError('too_large', `${this.name} export of ${id} is ${declared} bytes, more than ${maxBytes}.`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > maxBytes) throw new OpenArtifactsError('too_large', `${this.name} export of ${id} is more than ${maxBytes} bytes.`);
+    return bytes;
   }
 
   hello(): Promise<LinkHello> {

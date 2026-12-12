@@ -45,6 +45,7 @@ import {
   LINK_SHARE_SCOPE,
   type ShareRequest,
   type ShareView,
+  type SiteSyncView,
   type LinkRequestState,
   type LinkUser,
   type WakeItemIds,
@@ -68,6 +69,7 @@ import {
   SITE_DISABLED,
   WEB_SHARE_DISABLED,
   sharingOf,
+  ARTIFACT_ID,
 } from '@openartifactsai/protocol';
 import type { Inbox } from './inbox.ts';
 import { inside, writeFileAtomic } from './paths.ts';
@@ -79,6 +81,7 @@ import {
   checkHost,
   decodedHeader,
   insecureOrigin,
+  isQuotaError,
   insecureWarning,
   linkDevice,
   linkToken,
@@ -224,6 +227,13 @@ interface SyncState {
   agentUntil: number;
   /** Etag cache of the working copy: path -> size, mtime and etag. */
   hashes: Map<string, { size: number; mtimeMs: number; etag: string }>;
+  /**
+   * The host may have changed since it was last asked (an event named it, the stream came back, a pass failed): the next
+   * pass reads its manifest. Otherwise a pass with nothing to send reads only the folder, while the stream is connected.
+   */
+  hostDirty: boolean;
+  /** When the host's manifest was last read (ms). */
+  hostCheckedAt: number;
 }
 
 /** The event stream of one remote. */
@@ -234,6 +244,22 @@ interface EventStream {
   lastError: string | null;
   /** {@link lastError} as a stable code. */
   lastCode: RemoteErrorCode | null;
+  /** The last failure, until the wait after it is chosen. */
+  failure?: unknown;
+}
+
+/** How soon after an event for an artifact not here the offline copy looks at the site's list, ms. */
+const MIRROR_EVENT_MS = 2000;
+
+/** How long an artifact whose host sent no event is not asked again (the rescan reads only the folder), ms. */
+const hostCheckMs = (): number => envMs('OPEN_ARTIFACTS_LINK_HOST_CHECK_MS', 10 * 60_000);
+
+/** The longest an event stream waits for a spent quota before it looks again, ms. */
+const STREAM_QUOTA_MAX_MS = 15 * 60_000;
+
+/** What a status or a tool result says while a host's daily quota is spent. */
+export function quotaNote(host: string, until: number): string {
+  return `${host} has used up its daily free quota, so it takes no writes until ${new Date(until).toISOString()}. Edits made here are kept and queued on this computer, changes made on the site still come down, and the queued edits sync by themselves once it takes writes again (open-artifacts remote status lists what is pending).`;
 }
 
 /** What a status or a tool result says while a host cannot be reached. */
@@ -266,6 +292,10 @@ export interface RemoteStatus {
    * opened for them). Absent while none is under way.
    */
   approval?: RemoteApproval;
+  /** The site takes no writes until then (ISO): its daily quota is spent. Absent otherwise. */
+  writesPausedUntil?: string;
+  /** The offline copy of the person's artifacts there, when it is on (`sharing.sites.<name>.mirror`). */
+  mirror?: MirrorStatus;
   artifacts: RemoteArtifactStatus[];
 }
 
@@ -325,6 +355,22 @@ export interface RemoteArtifactStatus {
   lastError: string | null;
   /** {@link lastError} as a stable code, `null` with it. */
   code: RemoteErrorCode | null;
+  /** Copies kept aside under `_agent/conflicts/` (the host's version won each path); absent when there are none. */
+  conflicts?: string[];
+}
+
+/** The copies kept aside under `_agent/conflicts/` in an artifact's folder (paths under it, `/`-separated). */
+export function conflictCopies(root: string): string[] {
+  const dir = join(root, '_agent', 'conflicts');
+  if (!existsSync(dir)) return [];
+  try {
+    return readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name).slice(dir.length + 1).split(sep).join('/'))
+      .sort();
+  } catch {
+    return [];
+  }
 }
 
 /** Options of {@link LinkHub}. */
@@ -384,7 +430,46 @@ export interface LinkHubOptions {
   siteType?: (record: ArtifactRecord) => TypeInfo | null;
   /** Packs a type folder for a site (`packTypeBytes`: the `--for-share` checks first). */
   packType?: (type: TypeInfo, workspace: string | null) => Promise<PackedType>;
+  /**
+   * Adds a site's export of its artifact `id` as a new local artifact under that id, in the home's artifacts folder
+   * (the offline copy, `sharing.sites.<name>.mirror`). Throws when it cannot (its type is not installed here, a bad
+   * zip): nothing is left behind then.
+   */
+  mirrorImport?: (zip: Uint8Array, artifact: { id: string; title: string; type: string; name: string }) => Promise<ArtifactRecord>;
 }
+
+/** The offline copy of one site (`sharing.sites.<name>.mirror`), in {@link RemoteStatus.mirror}. */
+export interface MirrorStatus {
+  /** When the last pass over the site's list finished (ISO), `null` before the first. */
+  lastAt: string | null;
+  /** The person's artifacts on the site that have a copy here. */
+  copies: number;
+  /** Deletes made here that wait to reach the site's trash. */
+  deletes: number;
+  /** Artifacts of the site that could not be copied here, and why (a type not installed here, too large...). */
+  failed: Array<{ id: string; title: string; error: string }>;
+  lastError: string | null;
+  code: RemoteErrorCode | null;
+}
+
+/** The state of one site's offline copy (in memory). */
+interface MirrorState {
+  timer: ReturnType<typeof setTimeout> | undefined;
+  running: Promise<void> | null;
+  again: boolean;
+  attempt: number;
+  lastAt: string | null;
+  copies: number;
+  lastError: string | null;
+  lastCode: RemoteErrorCode | null;
+  /** By artifact id: why it could not be copied, and whether trying again can help before the site's version changes. */
+  failed: Map<string, { title: string; error: string; final: boolean }>;
+}
+
+/** The largest export taken for an offline copy, bytes (`OPEN_ARTIFACTS_MIRROR_MAX_BYTES`). */
+const mirrorMaxBytes = (): number => envMs('OPEN_ARTIFACTS_MIRROR_MAX_BYTES', 200 << 20);
+/** Failures that come back each time until something changes here or on the site: not tried again on every pass. */
+const MIRROR_FINAL = new Set(['type_missing', 'bad_archive', 'too_large', 'invalid_argument', 'unsupported']);
 
 /** Why a site takes no published types: older, or its app and pages share one domain. */
 const TYPES_NO_SITE = 'This site keeps no published types (it is older than this Open Artifacts, or it serves everything on one domain).';
@@ -517,8 +602,20 @@ export class LinkHub {
   /** One `link.hello` at a time per remote. */
   private readonly helloReads = new Map<string, Promise<LinkHello>>();
 
+  /** The offline copy of each site that keeps one. */
+  private readonly mirrors = new Map<string, MirrorState>();
+  private mirrorTick: ReturnType<typeof setInterval> | undefined;
+
   constructor(options: LinkHubOptions) {
     this.o = options;
+    // An artifact of a site that keeps an offline copy here, deleted here: it goes to the site's trash too. Marked on
+    // the trashed record first, so a delete made while the site is away (or before a restart) is not lost.
+    this.o.store.on?.('changed', (record: ArtifactRecord & { removed?: boolean }) => {
+      if (!record.removed || !record.remote || record.remote.deleted || !this.mirrorOn(record.remote.name)) return;
+      this.o.store.updateTrashed(record.id, { remote: { ...record.remote, deleted: new Date().toISOString() } });
+      this.untrack(record.id);
+      this.mirrorSoon(record.remote.name, 0);
+    });
   }
 
   private get retryMs(): number {
@@ -537,6 +634,19 @@ export class LinkHub {
   }
 
   /**
+   * How long to wait after `error`, the `attempt`th failure in a row: until the host takes writes again when it said its
+   * daily quota is spent (its `Retry-After`, plus up to two minutes of jitter so that computers do not all come back at
+   * once, never more than `cap`), else {@link backoff}. Retrying every minute against a spent quota only adds refusals.
+   */
+  private waitAfter(error: unknown, attempt: number, cap = Infinity): number {
+    if (isQuotaError(error) && typeof error.retryAfterMs === 'number') {
+      const jitter = Math.random() * Math.min(120_000, error.retryAfterMs * 0.1);
+      return Math.max(this.retryMs, Math.min(Math.round(error.retryAfterMs + jitter), cap));
+    }
+    return this.backoff(attempt);
+  }
+
+  /**
    * Connects the remotes and starts syncing what is published (nothing happens without a remote), after applying the
    * install-time `preset` (a remote to add, a token to sign in with); artifacts waiting to be published by themselves
    * are tried again.
@@ -548,10 +658,19 @@ export class LinkHub {
       else if (record.autoPublish === 'pending') this.scheduleAuto(record.id, AUTO_FIRST_MS);
     }
     void this.applyPreset(preset, 0);
+    const every = envMs('OPEN_ARTIFACTS_LINK_MIRROR_MS', 15 * 60_000);
+    if (every > 0) {
+      this.mirrorTick = setInterval(() => {
+        for (const [name, remote] of Object.entries(this.remotes.list())) if (remote.refreshToken && this.mirrorOn(name)) this.mirrorSoon(name, 0);
+      }, every);
+      this.mirrorTick.unref?.();
+    }
   }
 
   close(): void {
     this.closed = true;
+    clearInterval(this.mirrorTick);
+    for (const state of this.mirrors.values()) clearTimeout(state.timer);
     clearTimeout(this.presetRetry);
     for (const flow of this.flows.values()) flow.abort.abort();
     for (const stream of this.streams.values()) stream.abort.abort();
@@ -916,7 +1035,7 @@ export class LinkHub {
         }
         this.o.autoChanged?.(id);
         if (!this.closed && this.autos.get(id) === state) {
-          const wait = this.backoff(state.attempts - 1);
+          const wait = this.waitAfter(error, state.attempts - 1);
           state.nextAt = Date.now() + wait;
           state.timer = setTimeout(() => void this.autoPublish(id), wait);
           state.timer.unref?.();
@@ -1110,7 +1229,12 @@ export class LinkHub {
         lastEventId: remote.lastEventId,
         lastError: failure?.[0] ?? null,
         code: failure?.[1] ?? null,
-        ...(client?.offline ? { note: queuedNote(remote.host) } : {}),
+        ...(client?.writesPaused()
+          ? { note: quotaNote(remote.host, client.writesPausedUntil), writesPausedUntil: new Date(client.writesPausedUntil).toISOString() }
+          : client?.offline
+            ? { note: queuedNote(remote.host) }
+            : {}),
+        ...(this.mirrorOn(name) ? { mirror: this.mirrorStatus(name) } : {}),
         ...(name === chosen ? { default: true } : {}),
         ...(remote.preset ? { preset: true } : {}),
         ...(insecureOrigin(remote.host) ? { insecure: true } : {}),
@@ -1129,10 +1253,35 @@ export class LinkHub {
               pending: state?.pending ?? [],
               lastError: state?.lastError ?? null,
               code: state?.lastError ? (state.lastCode ?? 'error') : null,
+              ...(() => {
+                const conflicts = conflictCopies(record.root);
+                return conflicts.length ? { conflicts } : {};
+              })(),
             };
           }),
       };
     });
+  }
+
+  /** How the remote `name`'s artifacts stand, in short, for the site's row in the settings ({@link SiteSyncView}). */
+  siteSync(name: string): SiteSyncView | null {
+    const remote = this.status().find((r) => r.name === name);
+    if (!remote?.signedIn) return null;
+    const newest = remote.artifacts.map((a) => a.lastSyncAt).filter((at): at is string => !!at).sort().at(-1) ?? null;
+    const failed = remote.artifacts.find((a) => a.lastError);
+    const error = remote.lastError ? { error: remote.lastError, code: remote.code ?? 'error' } : failed ? { error: failed.lastError!, code: failed.code ?? 'error' } : {};
+    return {
+      remote: name,
+      connected: remote.connected,
+      reachable: remote.reachable,
+      artifacts: remote.artifacts.length,
+      pending: remote.artifacts.reduce((sum, a) => sum + a.pending.length, 0),
+      conflicts: remote.artifacts.reduce((sum, a) => sum + (a.conflicts?.length ?? 0), 0),
+      lastSyncAt: newest,
+      ...(remote.writesPausedUntil ? { writesPausedUntil: remote.writesPausedUntil } : {}),
+      ...error,
+      ...(remote.mirror ? { mirror: { lastAt: remote.mirror.lastAt, copies: remote.mirror.copies, deletes: remote.mirror.deletes, failed: remote.mirror.failed.length } } : {}),
+    };
   }
 
   /** A preset remote's approval under way, as {@link RemoteStatus.approval}; one is started when none is. */
@@ -1517,7 +1666,7 @@ export class LinkHub {
   async unpublish(record: ArtifactRecord): Promise<ArtifactRecord> {
     if (!record.remote) throw new OpenArtifactsError('invalid_argument', `${artifactUrl(record.id)} is not published.`);
     const client = this.client(record.remote.name);
-    await this.syncNow(record.id);
+    await this.syncNow(record.id, true);
     const state = this.syncs.get(record.id);
     if (state?.lastError) throw new OpenArtifactsError('connect_failed', `Could not bring the host's version home first: ${state.lastError}`, { fix: 'Try again once the host is reachable.' });
     await client.unpublish(record.id);
@@ -1554,7 +1703,7 @@ export class LinkHub {
     const remote = record.remote;
     if (!remote) return { note: null, reload: false };
     if (!this.syncs.has(record.id)) this.track(record.id);
-    await this.syncNow(record.id);
+    await this.syncNow(record.id, true);
     // A server store (doc/, sheet/) is read once by the local type server: it reads the pulled files anew.
     const reload = !!type?.store && SERVER_STORES.has(type.store);
     const failed = this.syncs.get(record.id)?.lastError ?? (this.reachable(remote.name) ? null : `${remote.host} is not reachable`);
@@ -1571,7 +1720,7 @@ export class LinkHub {
   async call(record: ArtifactRecord, action: string, args: Record<string, unknown>, effect: 'read' | 'write' = 'write'): Promise<unknown> {
     const remote = record.remote;
     if (!remote) throw new OpenArtifactsError('invalid_argument', `${artifactUrl(record.id)} is not published.`);
-    if (action.startsWith('open-artifacts.db.')) await this.syncNow(record.id).catch(() => undefined);
+    if (action.startsWith('open-artifacts.db.')) await this.syncNow(record.id, true).catch(() => undefined);
     let out: unknown;
     try {
       out = await this.client(remote.name).call(record.id, action, this.inlineFiles(action, args));
@@ -1585,7 +1734,7 @@ export class LinkHub {
       const written = action === 'open-artifacts.db.write' ? (out as { writes?: Array<{ path?: unknown }> } | null)?.writes : undefined;
       for (const write of Array.isArray(written) ? written : []) if (typeof write?.path === 'string' && write.path) state.agentPaths.set(`db/${write.path}.json`, until);
       state.agentUntil = Date.now() + AGENT_CALL_MS;
-      await this.syncNow(record.id).catch(() => undefined);
+      await this.syncNow(record.id, true).catch(() => undefined);
     }
     return out;
   }
@@ -1644,6 +1793,8 @@ export class LinkHub {
       personPaths: new Set(),
       agentUntil: 0,
       hashes: new Map(),
+      hostDirty: true,
+      hostCheckedAt: 0,
     };
     this.syncs.set(id, state);
     try {
@@ -1691,10 +1842,14 @@ export class LinkHub {
     state.debounce.unref?.();
   }
 
-  /** Syncs the artifact now (joining a sync under way, which then runs once more). Failures are kept, not thrown. */
-  syncNow(id: string): Promise<void> {
+  /**
+   * Syncs the artifact now (joining a sync under way, which then runs once more). Failures are kept, not thrown.
+   * `fresh`: the host is asked even when nothing is to be sent (the caller needs its latest version now).
+   */
+  syncNow(id: string, fresh = false): Promise<void> {
     const state = this.syncs.get(id);
     if (!state) return Promise.resolve();
+    if (fresh) state.hostDirty = true;
     if (state.running) {
       state.again = true;
       return state.running;
@@ -1711,11 +1866,12 @@ export class LinkHub {
           state.attempt = 0;
           state.lastSyncAt = new Date().toISOString();
         } catch (error) {
+          state.hostDirty = true;
           state.lastError = message(error);
           state.lastCode = remoteErrorCode(error);
           this.o.log(`link: sync of ${id} failed: ${state.lastError}`);
           if ((error as OpenArtifactsError).code !== 'unauthorized' && this.syncs.get(id) === state && !this.closed) {
-            const wait = this.backoff(state.attempt++);
+            const wait = this.waitAfter(error, state.attempt++);
             state.retry = setTimeout(() => void this.syncNow(id), wait);
             state.retry.unref?.();
           }
@@ -1784,7 +1940,27 @@ export class LinkHub {
     const pushable = (path: string): boolean => !serverWrittenPath(path);
     state.pending = [...new Set([...local.keys(), ...Object.keys(base)])].filter((p) => pushable(p) && (local.get(p) ?? null) !== (base[p] ?? null)).sort();
 
-    await this.pushCapabilities(record, client);
+    /**
+     * The host refused a write because its daily quota is spent: the writes left wait (they stay pending, the working
+     * copy keeps them), while what the host changed is still pulled; the pass then fails with it, so it is tried again
+     * when the host takes writes.
+     */
+    let deferred: unknown = null;
+    const deferOnQuota = async (write: () => Promise<void>): Promise<void> => {
+      if (deferred) return;
+      try {
+        await write();
+      } catch (error) {
+        if (!isQuotaError(error)) throw error;
+        deferred = error;
+      }
+    };
+    await deferOnQuota(() => this.pushCapabilities(record, client));
+    // Nothing to send, no word that the host changed, and its stream would say so: the host is not asked (each ask is a
+    // request and a database read on a cloud host's daily quota). It is asked again every few minutes all the same.
+    if (!deferred && !state.pending.length && !state.hostDirty && this.streams.get(remote.name)?.connected === true && Date.now() - state.hostCheckedAt < hostCheckMs()) return;
+    state.hostDirty = false;
+    state.hostCheckedAt = Date.now();
     const manifest = await client.manifest(id);
     const host = new Map<string, string>();
     for (const [path, file] of Object.entries(manifest.files ?? {})) {
@@ -1826,19 +2002,21 @@ export class LinkHub {
     let batchBytes = 0;
     /** The title the host answered a push with (the push renamed the artifact); newer than the manifest's. */
     let pushedTitle: string | undefined;
-    const flush = async (): Promise<void> => {
-      if (!batch.length) return;
-      const sent = batch;
-      batch = [];
-      batchBytes = 0;
-      const answer = await client.writeFiles(id, sent);
-      if (typeof answer.title === 'string' && answer.title) pushedTitle = answer.title;
-      for (const result of answer.results ?? []) {
-        if ('conflict' in result && result.conflict) conflicts.push(result.path);
-        else setBase(result.path, result.etag);
-      }
-    };
+    const flush = (): Promise<void> =>
+      deferOnQuota(async () => {
+        if (!batch.length) return;
+        const sent = batch;
+        batch = [];
+        batchBytes = 0;
+        const answer = await client.writeFiles(id, sent);
+        if (typeof answer.title === 'string' && answer.title) pushedTitle = answer.title;
+        for (const result of answer.results ?? []) {
+          if ('conflict' in result && result.conflict) conflicts.push(result.path);
+          else setBase(result.path, result.etag);
+        }
+      });
     for (const write of pushes) {
+      if (deferred) break;
       let content: string | null = null;
       try {
         const bytes = readFileSync(inside(root, write.path));
@@ -1921,6 +2099,7 @@ export class LinkHub {
           `Their version is now in the folder${kept.length ? `; yours is kept under ${root}/_agent/conflicts/` : ''}. Read ${paths.length === 1 ? 'it' : 'them'} again (Artifact {action: "read", url, paths}) and re-apply your change.`,
       );
     }
+    if (deferred) throw deferred;
   }
 
   /**
@@ -1944,6 +2123,235 @@ export class LinkHub {
     const owner = this.o.store.get(record.id)?.owner ?? record.owner;
     const key = (owner && sessionKeyOf(owner)) || UNOWNED_KEY;
     this.o.inbox.append(key, { kind: 'link', artifact: artifactUrl(record.id), artifactId: record.id, text });
+  }
+
+  // ---- the offline copy of a site -------------------------------------------------------------------------------------
+
+  /** Whether an offline copy of the person's artifacts on `name` is kept here (`sharing.sites.<name>.mirror`). */
+  mirrorOn(name: string): boolean {
+    return !!this.o.mirrorImport && sharingOf(this.o.settings()).sites[name]?.mirror === true && !!this.remotes.get(name);
+  }
+
+  private mirrorState(name: string): MirrorState {
+    let state = this.mirrors.get(name);
+    if (!state) {
+      state = { timer: undefined, running: null, again: false, attempt: 0, lastAt: null, copies: 0, lastError: null, lastCode: null, failed: new Map() };
+      this.mirrors.set(name, state);
+    }
+    return state;
+  }
+
+  /** A pass of the offline copy of `name` in `delay` ms (one waiting pass at a time). */
+  mirrorSoon(name: string, delay: number = MIRROR_EVENT_MS): void {
+    if (this.closed || !this.mirrorOn(name)) return;
+    const state = this.mirrorState(name);
+    if (state.running) {
+      state.again = true;
+      return;
+    }
+    clearTimeout(state.timer);
+    state.timer = setTimeout(() => void this.mirrorNow(name).catch(() => undefined), delay);
+    state.timer.unref?.();
+  }
+
+  /**
+   * One pass of the offline copy of `name` now (joining one under way, which then runs once more): deletes made here go
+   * to the site's trash, artifacts of the person's on the site that are not here are copied here and kept in sync,
+   * ones gone from the site go to the trash here (unless edits made here wait to go up: those stay, local only). A
+   * failure is kept and the pass tried again with back-off, or when a spent quota resets; not thrown.
+   */
+  mirrorNow(name: string): Promise<void> {
+    if (!this.mirrorOn(name)) return Promise.resolve();
+    const state = this.mirrorState(name);
+    if (state.running) {
+      state.again = true;
+      return state.running;
+    }
+    clearTimeout(state.timer);
+    state.timer = undefined;
+    state.running = (async () => {
+      do {
+        state.again = false;
+        try {
+          await this.mirrorPass(name, state);
+          state.lastError = null;
+          state.lastCode = null;
+          state.attempt = 0;
+          state.lastAt = new Date().toISOString();
+        } catch (error) {
+          state.lastError = message(error);
+          state.lastCode = remoteErrorCode(error);
+          this.o.log(`link: ${name}: offline copy: ${state.lastError}`);
+          const code = (error as OpenArtifactsError).code;
+          if (code !== 'unauthorized' && !this.closed && this.mirrorOn(name)) {
+            const wait = this.waitAfter(error, state.attempt++);
+            state.timer = setTimeout(() => void this.mirrorNow(name).catch(() => undefined), wait);
+            state.timer.unref?.();
+          }
+        }
+      } while (state.again && !this.closed && this.mirrorOn(name));
+    })().finally(() => {
+      state.running = null;
+    });
+    return state.running;
+  }
+
+  private async mirrorPass(name: string, state: MirrorState): Promise<void> {
+    const client = this.client(name);
+    if (!client.signedIn()) throw new OpenArtifactsError('unauthorized', `not signed in to ${name}`);
+    const remote = this.remotes.get(name)!;
+
+    // Deletes made here first: what the person deleted is not copied back.
+    let firstError: unknown = null;
+    for (const trashed of this.o.store.listTrashed()) {
+      if (trashed.remote?.name !== name || !trashed.remote.deleted) continue;
+      try {
+        await client.unpublish(trashed.id);
+        this.o.log(`link: ${trashed.id}, deleted here, went to the trash of ${name}`);
+      } catch (error) {
+        if ((error as OpenArtifactsError).code !== 'not_found') {
+          firstError ??= error;
+          continue;
+        }
+      }
+      this.o.store.updateTrashed(trashed.id, { remote: null, autoPublish: 'off' });
+    }
+
+    const listed = (await client.artifacts()).artifacts ?? [];
+    const onSite = new Set(listed.map((a) => a.id));
+    let copies = 0;
+    for (const artifact of listed) {
+      if (this.closed || !this.mirrorOn(name)) return;
+      if (typeof artifact.id !== 'string' || !ARTIFACT_ID.test(artifact.id)) continue;
+      const here = this.o.store.get(artifact.id);
+      if (here) {
+        if (here.remote?.name === name) {
+          copies++;
+          if (!this.syncs.has(here.id)) this.track(here.id);
+        }
+        continue; // local only, or published elsewhere: not this copy's
+      }
+      const trashed = this.o.store.trashed(artifact.id);
+      if (trashed?.remote) continue; // deleted here: its delete is on its way (above)
+      const failed = state.failed.get(artifact.id);
+      if (failed?.final && failed.title === artifact.title) continue;
+      try {
+        if (trashed) {
+          // Gone from the site before (its copy went to the trash here), and put back there: put back here too.
+          this.o.store.restore(artifact.id);
+          this.linkCopy(this.o.store.get(artifact.id)!, name, remote.host, artifact.url);
+          this.o.log(`link: ${artifact.id} was put back on ${name}: put back here`);
+        } else {
+          const zip = await client.exportZip(artifact.id, mirrorMaxBytes());
+          // The person may have deleted or made it here meanwhile.
+          if (this.o.store.get(artifact.id) || this.o.store.trashed(artifact.id)) continue;
+          const record = await this.o.mirrorImport!(zip, { id: artifact.id, title: artifact.title, type: artifact.type, name });
+          this.linkCopy(record, name, remote.host, artifact.url);
+          this.o.log(`link: ${artifact.id} ("${artifact.title}") of ${name} copied to ${record.root}`);
+        }
+        state.failed.delete(artifact.id);
+        copies++;
+      } catch (error) {
+        const code = (error as OpenArtifactsError).code;
+        state.failed.set(artifact.id, { title: artifact.title, error: message(error), final: MIRROR_FINAL.has(code) });
+        this.o.log(`link: ${name}: could not copy ${artifact.id} here: ${message(error)}`);
+        if (isQuotaError(error) || code === 'connect_failed' || code === 'unauthorized') throw error;
+      }
+    }
+    for (const id of state.failed.keys()) if (!onSite.has(id)) state.failed.delete(id);
+
+    // Gone from the site (its trash): asked once more, then the same as its `artifact` event.
+    for (const record of this.o.store.list()) {
+      if (record.remote?.name !== name || onSite.has(record.id)) continue;
+      try {
+        await client.manifest(record.id);
+        continue; // still there (the list was older): left alone
+      } catch (error) {
+        if ((error as OpenArtifactsError).code !== 'not_found') {
+          firstError ??= error;
+          continue;
+        }
+      }
+      if (!this.hostRemoved(record as ArtifactRecord & { remote: ArtifactRemote }, name)) {
+        this.untrack(record.id);
+        this.o.store.update(record.id, { remote: null, autoPublish: 'off', updatedAt: record.updatedAt });
+        this.o.log(`link: ${record.id} is gone from ${name} with edits made here not sent: local only now`);
+        this.tell(record, `[Open Artifacts] "${record.title}" (${artifactUrl(record.id)}) is gone from ${record.remote.host}, but it had edits made here that had not reached the site: it is a local artifact now, its folder ${record.root} kept with them.`);
+      }
+      copies = Math.max(0, copies - 1);
+    }
+    state.copies = copies;
+    if (firstError) throw firstError;
+  }
+
+  /** Links a copy made from the site to it: its files now are the agreed base, and it syncs from here on. */
+  private linkCopy(record: ArtifactRecord, name: string, host: string, url: string): void {
+    const scratch = { hashes: new Map() } as unknown as SyncState;
+    const base = Object.fromEntries([...this.scan(record.root, scratch)].filter(([path]) => !serverWrittenPath(path)));
+    this.o.store.update(record.id, { remote: { name, host, url: url || `${host}/a/${record.id}`, base, syncedAt: null }, autoPublish: 'off', updatedAt: record.updatedAt });
+    this.track(record.id);
+  }
+
+  /**
+   * The site removed (trashed) a published artifact, and this computer keeps an offline copy of that site: the copy
+   * goes to the trash here too, its folder kept, unless edits made here have not reached the site yet. True when it
+   * went; false leaves it to the caller (it becomes local only).
+   */
+  private hostRemoved(record: ArtifactRecord & { remote: ArtifactRemote }, name: string): boolean {
+    if (!this.mirrorOn(name) || this.unsent(record)) return false;
+    this.untrack(record.id);
+    // Marked as not linked before it goes: deleting it here sends nothing back.
+    this.o.store.update(record.id, { remote: null, autoPublish: 'off', updatedAt: record.updatedAt });
+    this.o.store.remove(record.id);
+    this.o.log(`link: ${record.id} was removed from ${name}: its copy here went to the trash (folder ${record.root} kept)`);
+    this.tell(record, `[Open Artifacts] "${record.title}" (${artifactUrl(record.id)}) was deleted on ${record.remote.host}, so its copy on this computer went to the trash too (its folder ${record.root} stays, and Undo in the Library puts it back).`);
+    return true;
+  }
+
+  /** Whether the working copy has edits the host does not have yet (pushable paths that differ from the base). */
+  private unsent(record: ArtifactRecord & { remote: ArtifactRemote }): boolean {
+    const state = this.syncs.get(record.id) ?? ({ hashes: new Map() } as unknown as SyncState);
+    const local = this.scan(record.root, state);
+    const base = record.remote.base ?? {};
+    for (const path of new Set([...local.keys(), ...Object.keys(base)])) {
+      if (serverWrittenPath(path)) continue;
+      if ((local.get(path) ?? null) !== (base[path] ?? null)) return true;
+    }
+    return false;
+  }
+
+  /** {@link MirrorStatus} of `name`. */
+  private mirrorStatus(name: string): MirrorStatus {
+    const state = this.mirrors.get(name);
+    const deletes = this.o.store.listTrashed().filter((r) => r.remote?.name === name && !!r.remote.deleted).length;
+    return {
+      lastAt: state?.lastAt ?? null,
+      copies: state?.copies ?? 0,
+      deletes,
+      failed: [...(state?.failed ?? [])].map(([id, f]) => ({ id, title: f.title, error: f.error })),
+      lastError: state?.lastError ?? null,
+      code: state?.lastError ? (state.lastCode ?? 'error') : null,
+    };
+  }
+
+  /**
+   * `remotes.sync`: a pass of each site's offline copy (where it is kept), then a sync of every published artifact,
+   * awaited. `name` limits it to one site.
+   */
+  async syncAll(name?: string): Promise<{ remotes: string[]; artifacts: number }> {
+    const names = Object.keys(this.remotes.list()).filter((n) => !name || n === name);
+    if (name && !names.length) throw new OpenArtifactsError('not_found', `No remote ${name}.`, { fix: 'open-artifacts remote list shows the remotes.' });
+    for (const n of names) if (this.mirrorOn(n)) await this.mirrorNow(n);
+    const ids: string[] = [];
+    for (const record of this.o.store.list()) {
+      if (!record.remote || !names.includes(record.remote.name)) continue;
+      if (!this.syncs.has(record.id)) this.track(record.id);
+      const state = this.syncs.get(record.id);
+      if (state) state.hostDirty = true;
+      ids.push(record.id);
+    }
+    await Promise.all(ids.map((id) => this.syncNow(id)));
+    return { remotes: names, artifacts: ids.length };
   }
 
   // ---- events --------------------------------------------------------------------------------------------------------
@@ -1978,8 +2386,14 @@ export class LinkHub {
         stream.attempt = 0;
         stream.lastError = null;
         stream.lastCode = null;
-        // Syncs that waited for the host try again now that it answers.
-        for (const [id, state] of this.syncs) if (state.lastError && this.o.store.get(id)?.remote?.name === name) this.schedule(id, 0);
+        // Syncs that waited for the host try again now that it answers; events missed while away come again from
+        // `lastEventId`, but each artifact asks the host once more all the same.
+        for (const [id, state] of this.syncs) {
+          if (this.o.store.get(id)?.remote?.name !== name) continue;
+          state.hostDirty = true;
+          if (state.lastError) this.schedule(id, 0);
+        }
+        if (this.mirrorOn(name)) this.mirrorSoon(name, 0);
         for await (const sse of readSse(response.body!)) {
           const event = parseLinkEvent(sse);
           if (event) await this.handleEvent(name, event);
@@ -1993,10 +2407,13 @@ export class LinkHub {
         stream.lastCode = remoteErrorCode(error);
         this.o.log(`link: ${name}: events: ${stream.lastError}`);
         if ((error as OpenArtifactsError).code === 'unauthorized' || (error as OpenArtifactsError).code === 'not_found') break;
+        stream.failure = error;
       }
       stream.connected = false;
       if (signal.aborted || this.closed) break;
-      const wait = this.backoff(stream.attempt++);
+      // A spent read quota: wait for it, but look again at least every 15 minutes (the host may have been moved on).
+      const wait = this.waitAfter(stream.failure, stream.attempt++, STREAM_QUOTA_MAX_MS);
+      stream.failure = undefined;
       await new Promise<void>((done) => {
         const timer = setTimeout(done, wait);
         signal.addEventListener(
@@ -2045,6 +2462,8 @@ export class LinkHub {
   private async apply(name: string, event: LinkEvent): Promise<boolean> {
     const record = this.o.store.get(event.artifact);
     if (!record || record.remote?.name !== name) {
+      // Made (or put back) on the site: the offline copy takes it on its next pass, soon.
+      if (!record && this.mirrorOn(name)) this.mirrorSoon(name, MIRROR_EVENT_MS);
       this.o.log(`link: ${name}: event ${event.id} (${event.type}) for ${event.artifact}, which is not published from here: acknowledged`);
       return false;
     }
@@ -2077,6 +2496,7 @@ export class LinkHub {
         const state = this.syncs.get(record.id);
         const byAgent = /^agent\b/.test(String(event.author ?? ''));
         if (state) for (const path of event.paths ?? []) byAgent ? state.agentPaths.set(path, Date.now() + AGENT_PATH_MS) : state.personPaths.add(path);
+        if (state) state.hostDirty = true;
         if (event.title && event.title !== record.title) this.o.store.update(record.id, { title: event.title.slice(0, 200), updatedAt: record.updatedAt });
         if (!state) this.track(record.id);
         await this.syncNow(record.id);
@@ -2084,6 +2504,7 @@ export class LinkHub {
       }
       case 'artifact': {
         if (event.removed) {
+          if (this.hostRemoved(record, name)) return;
           this.untrack(record.id);
           const local = this.o.store.update(record.id, { remote: null, autoPublish: 'off', updatedAt: record.updatedAt });
           this.o.data?.unpublished(local);

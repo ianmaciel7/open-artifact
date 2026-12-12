@@ -27,6 +27,7 @@ describe('settings routes', () => {
       'models.remove',
       'models.set',
       'models.test',
+      'remotes.sync',
       'runtime.check',
       'runtime.status',
       'runtime.update',

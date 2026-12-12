@@ -24,6 +24,7 @@
  *   open-artifacts remote add <name> <https://host> [--insecure-http] [--no-browser] | list | remove <name> [--force] [--json] | status [--json]    cloud remotes
  *   open-artifacts remote default <name> | --clear       the remote used when none is named
  *   open-artifacts remote auto on|off                     publish new artifacts to the default remote by themselves
+ *   open-artifacts remote sync [<name>]   sync now: each site's offline copy, then every published artifact
  *   open-artifacts publish <id|folder> [--remote <name>]  publish an artifact (a folder not added yet is added first); unpublish <id> takes it off
  *   open-artifacts site list | status | add <url> | remove | default | login | logout | enable | disable   the sites (cli-share.ts)
  *   open-artifacts share <id> --site <site> [...] | --update | --status | --stop [--site <site>]   shares on any site (cli-share.ts)
@@ -169,6 +170,7 @@ open-artifacts remote add <name> <https://host> [--insecure-http] [--no-browser]
 open-artifacts remote list | status [--json] | remove <name> [--force] [--json]
 open-artifacts remote default <name> | --clear        the remote publish uses when none is named (the first one added)
 open-artifacts remote auto on|off                     publish every new artifact to the default remote by itself
+open-artifacts remote sync [<name>] [--json]          sync now: each site's offline copy, then every published artifact
 open-artifacts publish <id|folder> [--remote <name>] [--with-type]   publish an artifact to a cloud remote (its folder
                                                      keeps syncing; a folder not added yet is added first; --with-type
                                                      publishes its type to the site first)
@@ -1025,6 +1027,13 @@ async function remote(sub: string | undefined): Promise<void> {
           : 'Automatic publishing is on, but there is no default remote yet: add one (open-artifacts remote add) or choose one (open-artifacts remote default <name>).',
       );
     }
+    case 'sync': {
+      // Sync now: each site's offline copy, then every published artifact, waited for; then the status.
+      const name = argv.find((a) => a !== '--json');
+      const answer = await daemonCall<{ remotes: RemoteStatus[]; synced: string[]; artifacts: number }>('remotes.sync', name ? { name } : {});
+      if (argv.includes('--json')) return out(answer);
+      return out(`Synced ${answer.artifacts} artifact${answer.artifacts === 1 ? '' : 's'} with ${answer.synced.join(', ') || 'no site'}.\n\n${remoteStatusText(answer.remotes)}`);
+    }
     case 'remove': {
       const force = argv.includes('--force');
       const name = argv.find((a) => a !== '--force' && a !== '--json');
@@ -1034,7 +1043,7 @@ async function remote(sub: string | undefined): Promise<void> {
       return out(argv.includes('--json') ? removed : remoteRemovedText(removed));
     }
     default:
-      die('remote add <name> <https://host> [--insecure-http] [--no-browser] | list | status [--json] | remove <name> [--force] [--json] | default <name>|--clear | auto on|off');
+      die('remote add <name> <https://host> [--insecure-http] [--no-browser] | list | status [--json] | sync [<name>] [--json] | mirror <name> on|off | remove <name> [--force] [--json] | default <name>|--clear | auto on|off');
   }
 }
 

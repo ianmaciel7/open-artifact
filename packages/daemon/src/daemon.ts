@@ -893,6 +893,25 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         return type && isSiteKindType(type) ? type : null;
       },
       packType: (type, workspace) => packTypeBytes(type.dir, { settings: this.settings, registry: this.types, workspace: workspace ?? this.settings.homeWorkspace }),
+      // The offline copy of a site (`sharing.sites.<name>.mirror`): its artifacts come into the home's artifacts folder,
+      // named by their title, under their id there.
+      mirrorImport: async (zip, artifact) => {
+        const workspace = this.settings.homeWorkspace ?? null;
+        const where = (named: string): string => {
+          const base = this.tools.resolveFolder(undefined, { harness: 'home', session: null, workspace }, named);
+          let dest = base;
+          for (let n = 2; existsSync(dest); n++) dest = `${base}-${n}`;
+          return dest;
+        };
+        const done = await this.importArchive(zip, {
+          label: `${artifact.id} of ${artifact.name}`,
+          workspace,
+          where: (read) => where(artifact.title || read.top),
+          adopt: async (root) => this.tools.adoptCopy(root, artifact.id, artifact.title || basename(root)),
+          asked: `the offline copy of ${artifact.name}`,
+        });
+        return done.record;
+      },
       data: {
         published: (id) => this.data.published(id),
         requested: (id, queries) => void this.data.refresh(id, { ...(queries ? { queries } : {}), reason: 'asked from the host' }),
@@ -922,7 +941,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         if (!type) throw new OpenArtifactsError('not_found', `The type ${record.type} is not installed.`);
         return this.servers.call<DataRefreshResult>(type, 'POST', `${TYPE_SERVER_ROUTES.actions}${encodeURIComponent(DATA_REFRESH_ACTION)}`, { id: record.id, root: this.store.authorizedRoot(record), args }, undefined, DATA_REFRESH_MS);
       },
-      sync: (id) => this.link.syncNow(id),
+      sync: (id) => this.link.syncNow(id, true),
       owner: (record) => this.link.ownerName(record),
       log,
     });
@@ -3423,14 +3442,18 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           let stopped: { stopped: string[]; failed: { id: string; message: string }[] } | null = null;
           if (body.stopShares === true && entry.id !== LOCAL_SITE) stopped = await this.shares.stopAll(entry.id);
           const before = entry.enabled;
-          const after = sites.setSite(entry.id, { enabled: body.enabled, agentMayPublish: body.agentMayPublish });
+          const after = sites.setSite(entry.id, { enabled: body.enabled, agentMayPublish: body.agentMayPublish, mirror: body.mirror });
           if (after.enabled !== before) said.push(`the site ${entry.id} turned ${after.enabled ? 'on' : 'off'}`);
           if (typeof body.agentMayPublish === 'boolean') said.push(`the agent ${body.agentMayPublish ? 'may' : 'may not'} share to ${entry.id}`);
+          if (typeof body.mirror === 'boolean') {
+            said.push(`${body.mirror ? 'an offline copy is kept' : 'no offline copy is kept'} of the artifacts on ${entry.id}`);
+            if (body.mirror && after.remote) this.link.mirrorSoon(after.remote, 0);
+          }
           if (stopped?.stopped.length) said.push(`stopped sharing ${stopped.stopped.join(', ')} there`);
           if (said.length) this.log(`audit: ${said.join(', ')}, asked by ${who()}`);
           return sendJson(res, 200, { ...(await sites.list()), ...(stopped ? { stopped: stopped.stopped, failed: stopped.failed } : {}) });
         }
-        if (body.stopShares !== undefined || body.agentMayPublish !== undefined) throw new OpenArtifactsError('invalid_argument', 'stopShares and agentMayPublish go with a site.');
+        if (body.stopShares !== undefined || body.agentMayPublish !== undefined || body.mirror !== undefined) throw new OpenArtifactsError('invalid_argument', 'stopShares, agentMayPublish and mirror go with a site.');
         const patch: SharingPatch = {};
         if (body.enabled !== undefined) {
           if (typeof body.enabled !== 'boolean') throw new OpenArtifactsError('invalid_argument', 'enabled: true or false.');
@@ -4292,6 +4315,15 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       }
       case 'remotes':
         return sendJson(res, 200, { remotes: this.link.status(), cloud: this.link.cloudStatus(), ...(this.link.presetProblem ? { presetProblem: this.link.presetProblem } : {}) });
+      case 'remotes.sync': {
+        // Sync now (the CLI's `remote sync`, the Library's Sync now): each site's offline copy, then every published
+        // artifact, awaited; the answer is the status after it. Nothing is published or deleted that was not already due.
+        if (get) throw new OpenArtifactsError('invalid_argument', 'remotes.sync is a write (POST).', { status: 405 });
+        const body = await readJsonBody<{ name?: unknown }>(req);
+        const only = typeof body.name === 'string' && body.name ? body.name : undefined;
+        const done = await this.link.syncAll(only);
+        return sendJson(res, 200, { ...done, remotes: this.link.status(), synced: done.remotes });
+      }
       case 'cloud.settings': {
         // A person's choice (the CLI's `remote default` / `remote auto`, the Share panel): never an agent tool.
         const body = await readJsonBody<{ default: string | null; publish: 'auto' | 'manual' }>(req);
