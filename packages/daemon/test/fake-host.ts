@@ -213,6 +213,10 @@ export class FakeHost {
   quotaUntil = 0;
   /** Writes refused for the spent quota. */
   quotaRefusals = 0;
+  /** Like D1: a token rotation is a write too, so with this a refresh is refused while the quota is spent. */
+  quotaToken = false;
+  /** Like D1: with this, an event's acknowledgement (a write) is refused too while the quota is spent. */
+  quotaAck = false;
   /** The artifacts the person removed on the host (its trash): a `restore` puts one back. */
   readonly trash = new Map<string, FakeArtifact>();
   /** Every `link.export` id, in order. */
@@ -612,6 +616,12 @@ export class FakeHost {
       }
       if (ask.grant_type === 'refresh_token') {
         const token = String(ask.refresh_token);
+        if (this.quotaToken && this.quotaUntil > Date.now()) {
+          this.quotaRefusals++;
+          const seconds = Math.max(1, Math.ceil((this.quotaUntil - Date.now()) / 1000));
+          res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': String(seconds) });
+          return void res.end(JSON.stringify({ code: 'quota_exceeded', message: 'The site has used up its daily database quota.' }));
+        }
         if (!this.refreshTokens.has(token)) return json(400, { error: 'expired_token', error_description: 'Sign in again.' });
         this.refreshTokens.delete(token);
         this.refreshes++;
@@ -626,7 +636,7 @@ export class FakeHost {
     const until = this.accessTokens.get(bearer);
     if (!until || until <= Date.now()) return fail(401, 'unauthorized', 'Sign in.');
 
-    if (this.quotaUntil > Date.now() && req.method !== 'GET' && route !== 'ack') {
+    if (this.quotaUntil > Date.now() && req.method !== 'GET' && (route !== 'ack' || this.quotaAck)) {
       this.quotaRefusals++;
       const seconds = Math.max(1, Math.ceil((this.quotaUntil - Date.now()) / 1000));
       res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': String(seconds) });

@@ -221,6 +221,48 @@ test('a delete here goes to the site trash, even when made while the site is awa
   assert.equal(daemon.store.get(id), null);
 });
 
+test('a removal event replayed for an artifact still on the site trashes nothing here', async () => {
+  const id = 'art_mirror00000004';
+  host.make(id, 'card', 'Still there', { 'index.html': '<p>4</p>' });
+  await api(state, 'remotes.sync', { name: 'dev' });
+  assert.equal(daemon.store.get(id)?.remote?.name, 'dev');
+  host.emit({ type: 'artifact', artifact: id, removed: true });
+  await api(state, 'remotes.sync', { name: 'dev' });
+  await new Promise((done) => setTimeout(done, 400));
+  assert.equal(daemon.store.get(id)?.remote?.name, 'dev', 'kept and linked');
+  assert.equal(host.trash.has(id), false);
+});
+
+test('most of the site gone at once (a wrong list, another account) moves nothing to the trash here', async () => {
+  const ids = Array.from({ length: 6 }, (_, i) => `art_mirror0000001${i}`);
+  for (const id of ids) host.make(id, 'card', `Bulk ${id}`, { 'index.html': `<p>${id}</p>` });
+  await api(state, 'remotes.sync', { name: 'dev' });
+  for (const id of ids) assert.equal(daemon.store.get(id)?.remote?.name, 'dev');
+  for (const id of ids) host.remove(id, false);
+  await api(state, 'remotes.sync', { name: 'dev' });
+  await new Promise((done) => setTimeout(done, 400));
+  for (const id of ids) assert.ok(daemon.store.get(id), `${id} stays here`);
+  for (const id of ids) host.restore(id);
+  await api(state, 'remotes.sync', { name: 'dev' });
+});
+
+test('a spent quota that also refuses token rotation and acknowledgements: writes wait, no hammering, then go up', async () => {
+  const id = 'art_mirror00000004';
+  host.quotaToken = true;
+  host.quotaAck = true;
+  host.quotaRefusals = 0;
+  host.quotaUntil = Date.now() + 1500;
+  host.expireAccessTokens();
+  write(id, 'token.md', 'made while tokens could not rotate');
+  await waitFor(async () => (await status())?.writesPausedUntil);
+  host.emit({ type: 'files', artifact: id, author: 'user:u_kim', paths: ['index.html'] });
+  await waitFor(() => host.text(id, 'token.md') === 'made while tokens could not rotate', 10_000);
+  assert.ok(host.quotaRefusals <= 4, `the paused client sent ${host.quotaRefusals} requests into the spent quota`);
+  host.quotaToken = false;
+  host.quotaAck = false;
+  assert.equal(daemon.store.get(id)?.remote?.name, 'dev');
+});
+
 test('the sync line of Settings > Sharing, the command line, and turning the copy off copies nothing new', async () => {
   const before = await status();
   assert.ok(before?.mirror?.lastAt, 'a pass finished');
