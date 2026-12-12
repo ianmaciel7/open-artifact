@@ -24,3 +24,7 @@ The validation workflow uses standard hosted GitHub runners without Cloudflare s
 Use disposable static Pages. In the library, check that Duplicate appears only on supported owned Pages, is distinct from Copy link, and can target the root and a private nested folder. Verify default title, custom title, loading/cancel/error states, a successful duplicate, repeated requests, file integrity, unchanged source, and absence of copied comments/history/runtime state/permissions. Exercise desktop and mobile viewport widths. Remove only disposable test artifacts after acceptance; retain original artifacts and their intended template copies.
 
 Record the deployed version, commit, workflow runs, remaining skip reasons, security audit findings, and browser evidence. A successful deployment alone does not imply visual acceptance.
+
+## Known platform limitation
+
+The CLI's `endGroup` contract applies to POSIX process groups. Windows cancellation of a still-running command is covered separately, but containment of descendants after a successful parent exit is not implemented on Windows. The POSIX natural-exit assertion is therefore explicitly skipped there; this is not evidence that Windows orphan containment is fixed. A future Windows implementation needs reliable lifetime containment (such as a Job Object), without killing a recycled PID or unrelated processes. Temporary-directory deletion retries transient locks and still rejects persistent failures. Keep this limitation visible in acceptance evidence.
