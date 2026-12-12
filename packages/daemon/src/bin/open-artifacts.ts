@@ -1043,7 +1043,7 @@ async function remote(sub: string | undefined): Promise<void> {
       return out(argv.includes('--json') ? removed : remoteRemovedText(removed));
     }
     default:
-      die('remote add <name> <https://host> [--insecure-http] [--no-browser] | list | status [--json] | sync [<name>] [--json] | mirror <name> on|off | remove <name> [--force] [--json] | default <name>|--clear | auto on|off');
+      die('remote add <name> <https://host> [--insecure-http] [--no-browser] | list | status [--json] | sync [<name>] [--json] | remove <name> [--force] [--json] | default <name>|--clear | auto on|off');
   }
 }
 

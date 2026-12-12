@@ -247,6 +247,8 @@ work (https://artifacts.example.com): signed in as Owner, connected
 - 它变成**工作副本**。作品现在以站点上的为准。Agent 在文件夹里写的文件几秒内就送到站点（看到过：白板上新加的元素 5 秒内
   出现在站点上），别人在站点上的改动也会回到文件夹。
 - 两边改了同一处时，以站点的版本为准，你的版本保存在文件夹的 `_agent/conflicts/` 里。
+- 站点不在或今天的额度用完时，改动先留在你的电脑上，之后再上传；具体怎么运作、`open-artifacts remote sync` 和整个站点的离线副本，
+  见[离线工作，并和站点保持同步](offline-sync.zh-CN.md)。
 - 在你电脑上打开这个作品（本地端口上的 `/a/<id>`），站点连得上时会跳到网址；连不上时，本地页面显示工作副本，改动先等着。
 - Agent 的截图和导出仍然在你的电脑上、用工作副本完成。
 - 分享在站点上设置：打开网址，在那里点**分享**。
@@ -263,7 +265,7 @@ open-artifacts unpublish art_0mwrwt1jtf8c269e185698c2e
 ### 在 Agent 的会话里，这些命令会被拒绝
 
 有 shell 的 Agent 也能运行这个命令行，所以命令行会查找 Agent 应用给 Agent 的命令设置的变量，只要设了其中一个，就拒绝
-`publish`、`unpublish`、`remote add`、`remote remove`、`remote default` 和 `remote auto`（以及它们的新写法：`site add | login | logout | remove | default | enable | disable`，和带 `--site` 的 `share`）。完整列表
+`publish`、`unpublish`、`remote add`、`remote remove`、`remote default` 和 `remote auto`（以及它们的新写法：`site add | login | logout | remove | default | enable | disable`，和带 `--site` 的 `share`），以及 `site <name> --mirror on|off`。完整列表
 （`packages/daemon/src/agent-session.ts`）：
 
 | 变量 | 由谁设置 |
@@ -280,7 +282,7 @@ open-artifacts unpublish art_0mwrwt1jtf8c269e185698c2e
 | `KIMI_CODE_SESSION_ID` | Kimi Work |
 | 每个 Agent 应用配置的 `markers` 和 `sessionEnv` | `<OPEN_ARTIFACTS_HOME>/harnesses/*.json` 里的配置，以及 Open Artifacts 自带的配置（自带的没有比上面更多的变量） |
 
-`remote status`、`remote list`、`daemon …` 和 Agent 自己的工具不受影响。在这里只设了 `CLAUDE_CODE_SESSION_ID` 时运行过：
+`remote status`、`remote list`、`remote sync`、`daemon …` 和 Agent 自己的工具不受影响。在这里只设了 `CLAUDE_CODE_SESSION_ID` 时运行过：
 
 ```
 open-artifacts: Turning automatic publishing on or off is the person's decision, and this command runs inside an agent session (claude-code: CLAUDE_CODE_SESSION_ID is set), so it was not done.

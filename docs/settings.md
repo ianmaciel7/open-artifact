@@ -120,8 +120,8 @@ every app and project on this computer. Only what you changed is in it. The keys
 
 Its other keys (types, trusted projects, sites, the port, the runtime) have commands of their own: see
 [Making your own artifact types](custom-types.md), [Connecting your computers and agents](connecting-agents.md) and
-[Runtime and updates](integrating/runtime.md); `sharing` (the sites artifacts are shared to, the default site, whether sharing to the web is on, automatic sharing) is in
-[Sharing an artifact to the web](sharing.md#settings); the older `share`, `cloud` and `remotes` keys it replaces are still read. An install preset (`preset.json`) is a different thing: it gives a
+[Runtime and updates](integrating/runtime.md); `sharing` (the sites artifacts are shared to, the default site, whether sharing to the web is on, automatic sharing, a site's offline copy `sharing.sites.<name>.mirror`, set with `open-artifacts site <name> --mirror on|off`) is in
+[Sharing an artifact to the web](sharing.md#settings) and [Working offline, with a site in sync](offline-sync.md); the older `share`, `cloud` and `remotes` keys it replaces are still read. An install preset (`preset.json`) is a different thing: it gives a
 computer its site at install time and sets nothing on this page.
 
 `orca` is about agents in Orca's terminals on this computer when no Orca plugin speaks for them, as on a Remote Orca
@@ -238,7 +238,7 @@ tab, or the browser's Back, returns to the library.
 
 | Section | What you do there |
 | --- | --- |
-| **Sharing** | The sites artifacts are shared to (this network, the official site, the ones you added): adding a site, signing in, the default site, automatic sharing, turning a site off, removing one ([Sites](sharing.md#sites)). |
+| **Sharing** | The sites artifacts are shared to (this network, the official site, the ones you added): adding a site, signing in, the default site, automatic sharing, turning a site off, removing one ([Sites](sharing.md#sites)); how each site's sync stands (last sync, changes waiting, conflicting copies, offline or out of its daily quota), **Sync now**, and the offline copy in the site's **…** menu ([Working offline](offline-sync.md)). |
 | **Models** | Your model sources: add, edit, test, make one the default, remove. The model and effort of each agent app's command line ([below](#models-permissions-and-connectors)). |
 | **Access & limits** | **Always allow** and the source it uses, the types you allowed as a whole (each can be taken back), the calls per artifact per hour and the output tokens per answer. |
 | **Usage** | Each artifact's model calls and tokens today, this month and in all; **Export JSON** or **Export CSV**. |
