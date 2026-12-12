@@ -344,10 +344,31 @@ export class McpStore {
   }
 
   async saw(tokenId: string, artifactId: string, files: Record<string, string>): Promise<void> {
+    // The record also subscribes the token to feedback. Keep the first sighting,
+    // but do not spend a D1 row write on an unchanged manifest.
+    const previous = await this.seen(tokenId, artifactId);
+    const keys = Object.keys(files).sort();
+    if (previous && Object.keys(previous).length === keys.length &&
+      keys.every((key) => Object.hasOwn(previous, key) && previous[key] === files[key])) return;
+    const canonical = JSON.stringify(Object.fromEntries(keys.map((key) => [key, files[key]])));
     await this.#driver.run(
-      'INSERT INTO mcp_seen (token_id, artifact_id, files_json, seen_at) VALUES (?, ?, ?, ?) ON CONFLICT (token_id, artifact_id) DO UPDATE SET files_json = excluded.files_json, seen_at = excluded.seen_at',
-      [tokenId, artifactId, JSON.stringify(files), this.#iso()],
+      'INSERT INTO mcp_seen (token_id, artifact_id, files_json, seen_at) VALUES (?, ?, ?, ?) ON CONFLICT (token_id, artifact_id) DO UPDATE SET files_json = excluded.files_json, seen_at = excluded.seen_at WHERE mcp_seen.files_json <> excluded.files_json',
+      [tokenId, artifactId, canonical, this.#iso()],
     );
+  }
+
+  /** An authorized read can still return files when D1 refuses the seen-record write.
+   * The caller must report that change tracking/feedback registration was deferred.
+   * Keep all other errors, and the strict saw() contract for mutations.
+   */
+  async sawForRead(tokenId: string, artifactId: string, files: Record<string, string>): Promise<boolean> {
+    try {
+      await this.saw(tokenId, artifactId, files);
+      return true;
+    } catch (error) {
+      if (error instanceof Error && /D1_ERROR:.*exceeded D1's free tier daily row write limit/i.test(error.message)) return false;
+      throw error;
+    }
   }
 
   // ---- Wakes --------------------------------------------------------------------------------------------------------

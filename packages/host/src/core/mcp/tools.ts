@@ -1312,8 +1312,10 @@ export class HostTools {
     const id = artifact.id;
     const manifest = await this.#s.files.manifest(id);
     const { etags, changed } = await this.#changes(id);
-    await this.#store.saw(this.#agent.id, id, etags);
-    const seen = changed.length ? { changed_files: changed, notes: [changedNote(changed.length)] } : {};
+    const tracked = await this.#store.sawForRead(this.#agent.id, id, etags);
+    const notes = changed.length ? [changedNote(changed.length)] : [];
+    if (!tracked) notes.push('D1 daily write quota exceeded: read succeeded, but manifest tracking was deferred. Change notices may repeat and feedback registration may be delayed until tracking succeeds.');
+    const seen = { ...(changed.length ? { changed_files: changed } : {}), ...(notes.length ? { notes } : {}) };
     if (args.paths !== undefined) {
       if (args.path !== undefined || args.limit !== undefined || args.cursor !== undefined) throw invalid('paths is a separate multi-file read; do not combine with path or pagination.');
       if (!Array.isArray(args.paths) || !args.paths.length || args.paths.some((p) => typeof p !== 'string' || !p)) throw invalid('paths: a list of files of the artifact.');
