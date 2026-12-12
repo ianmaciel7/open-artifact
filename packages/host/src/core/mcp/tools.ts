@@ -29,6 +29,7 @@
 
 import {
   agentPrompt,
+  FOLDER_ERRORS,
   capabilitiesProblem,
   artifactIdOf,
   artifactUrl,
@@ -148,7 +149,7 @@ export const REMOTE_NOTE = [
   '- People comment on the page. Their comments and requests reach you in the messages of your next call about that artifact, or from ArtifactComments {action: "wait"}; read them with ArtifactComments {action: "read", url}, handle them and reply.',
   `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes. To see your work, open it with your browser tool if you have one; if not, run check and read the files instead.`,
   '- Artifact {action: "import"} (a copy link, or a claude.ai link) is not available here: a copy is made with Open Artifacts on the computer of the person who wants it.',
-  '- Use ArtifactFolders to list, read, create, rename, move and delete empty library folders when explicitly requested. Use library_folder on Artifact publish to create in the specified folder; read the destination to verify placement before reporting success. Do not retry an uncertain creation without checking for the existing artifact. Never confirm access-changing moves without the person approving the returned preview.',
+  '- Use ArtifactFolders to list, read, create, rename, move and delete empty library folders when explicitly requested. Use library_folder on Artifact publish to create in the specified folder; read the destination to verify placement before reporting success. Do not retry an uncertain creation without checking for the existing artifact. Moves that change sharing are refused: the person makes them with the Library Move action.',
 ].join('\n');
 
 /**
@@ -390,7 +391,7 @@ export class HostTools {
         },
         actions: { ...d.actions, move: 'write', rename: 'write', restore: 'write', pin: 'write', unpin: 'write', ...(copy ? { copy: 'write' } : {}) },
       };
-    }), { name: 'ArtifactFolders', description: 'List and read visible library folders; create, rename, move or delete empty private folders you own; pin/unpin your visible folders. Read before changing, use the returned etag. Folder IDs are not filesystem paths. Sharing changes are not supported.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'move', 'delete', 'pin', 'unpin'] }, folder_id: { type: 'string', description: 'Existing folder ID.' }, name: { type: 'string', description: 'New folder name for create or rename.' }, parent_id: { type: ['string', 'null'], description: 'Destination folder ID or top (root); omitted for root creation.' }, kind: { type: 'string', enum: ['artifact', 'folder'], description: 'Legacy native move target kind.' }, id: { type: 'string', description: 'Legacy native move target ID.' }, to: { type: ['string', 'null'], description: 'Legacy native move destination.' }, from: { type: ['string', 'null'], description: 'Legacy native move expected source.' }, confirm: { type: 'string', description: 'Access-changing legacy move preview digest; use only after explicit approval.' }, from_folder: { type: 'string', description: 'Move: expected current parent ID or top.' }, etag: { type: 'string', description: 'Current revision from list/read; required for rename, move, delete.' }, limit: { type: 'integer', description: 'Page size 1–200.' }, cursor: { type: 'string', description: 'Next cursor from the same listing.' } }, required: ['action'] }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, actions: { list: 'read', read: 'read', create: 'write', rename: 'write', move: 'write', delete: 'remove', pin: 'write', unpin: 'write' } }, showArtifactTool('the agent')];
+    }), { name: 'ArtifactFolders', description: 'List and read visible library folders; create, rename, move or delete empty private folders you own; pin/unpin your visible folders. Read before changing, use the returned etag. Folder IDs are not filesystem paths. Sharing changes are not supported.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'move', 'delete', 'pin', 'unpin'] }, folder_id: { type: 'string', description: 'Existing folder ID.' }, name: { type: 'string', description: 'New folder name for create or rename.' }, parent_id: { type: ['string', 'null'], description: 'Destination folder ID or top (root); omitted for root creation.' }, kind: { type: 'string', enum: ['artifact', 'folder'], description: 'Legacy native move target kind.' }, id: { type: 'string', description: 'Legacy native move target ID.' }, to: { type: ['string', 'null'], description: 'Legacy native move destination.' }, from: { type: ['string', 'null'], description: 'Legacy native move expected source.' }, from_folder: { type: 'string', description: 'Move: expected current parent ID or top.' }, etag: { type: 'string', description: 'Current revision from list/read; required for rename, move, delete.' }, limit: { type: 'integer', description: 'Page size 1–200.' }, cursor: { type: 'string', description: 'Next cursor from the same listing.' } }, required: ['action'] }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, actions: { list: 'read', read: 'read', create: 'write', rename: 'write', move: 'write', delete: 'remove', pin: 'write', unpin: 'write' } }, showArtifactTool('the agent')];
   }
 
   /** The MCP instructions: the always-on prompt with the installed types, and the note for a remote agent. */
@@ -823,7 +824,7 @@ export class HostTools {
     };
     const allowed: Record<string, string[]> = {
       list: ['limit', 'cursor'], read: ['folder_id', 'limit', 'cursor'], create: ['name', 'parent_id'],
-      rename: ['folder_id', 'name', 'etag'], delete: ['folder_id', 'etag'], move: ['kind', 'id', 'to', 'from', 'confirm'],
+      rename: ['folder_id', 'name', 'etag'], delete: ['folder_id', 'etag'], move: ['kind', 'id', 'to', 'from'],
     };
     for (const key of Object.keys(args)) if (key !== 'action' && !allowed[String(action)]!.includes(key)) throw invalid(key + ' is not valid for this folder action.');
     if ((action === 'create' || action === 'rename') && (typeof args.name !== 'string' || !args.name.trim())) throw invalid('name must be a nonempty string.');
@@ -834,7 +835,9 @@ export class HostTools {
     if (action === 'delete') return invoke(LIBRARY_ROUTES.foldersDelete, { id: args.folder_id, etag: args.etag });
     if (action === 'move') {
       if (!Object.hasOwn(args, 'to') || (args.to !== null && (typeof args.to !== 'string' || !args.to))) throw invalid('to must be a folder id or explicit null for the root.');
-      const result = await invoke(LIBRARY_ROUTES.foldersMove, { kind: args.kind, id: args.id, to: args.to, from: args.from, confirm: args.confirm });
+      const result = await invoke(LIBRARY_ROUTES.foldersMove, { kind: args.kind, id: args.id, to: args.to, from: args.from });
+      // The route would accept a confirmation; an agent has none to give, so a change of sharing ends here.
+      if ((result.error as { code?: unknown } | undefined)?.code === FOLDER_ERRORS.movePreviewRequired) throw httpError('not_granted', 'Moves that change sharing must use the Library Move action.');
       if ('error' in result) return result;
       const persisted = args.kind === 'artifact' ? await this.#ctx.catalog.artifactFolderId(String(args.id)) : (await this.#ctx.catalog.getFolder(String(args.id)))?.parentId;
       if (persisted !== args.to) throw httpError('conflict', 'Placement changed after move; read before retrying.', { current: persisted });
