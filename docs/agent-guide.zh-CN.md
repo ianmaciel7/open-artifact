@@ -2,6 +2,8 @@
 
 [English](agent-guide.md)
 
+Windows 上的 CLI 模型调用需要已安装的 .NET Framework 4 编译器。每次调用均在 Job Object 中运行：命令结束、取消或守护进程退出时，所有后代进程（包括分离的进程）都会结束。无法建立进程约束时拒绝执行。参见[发布验证](../deploy/cloudflare/RELEASE-VALIDATION.md#windows-process-containment)。
+
 本指南面向 **AI Agent**（以及为 Agent 配置工作流的开发者），帮助 Agent 快速掌握：何时该创建 Open Artifacts、如何调用工具或 CLI、如何处理页面评论，以及必须遵守的并发与安全规则。
 
 安装到各 Agent 应用中的完整运行时 skill 提示词见 [skills/open-artifacts/SKILL.md](../skills/open-artifacts/SKILL.md)。

@@ -25,6 +25,8 @@ Use disposable static Pages. In the library, check that Duplicate appears only o
 
 Record the deployed version, commit, workflow runs, remaining skip reasons, security audit findings, and browser evidence. A successful deployment alone does not imply visual acceptance.
 
-## Known platform limitation
+## Windows process containment
 
-The CLI's `endGroup` contract applies to POSIX process groups. Windows cancellation of a still-running command is covered separately, but containment of descendants after a successful parent exit is not implemented on Windows. The POSIX natural-exit assertion is therefore explicitly skipped there; this is not evidence that Windows orphan containment is fixed. A future Windows implementation needs reliable lifetime containment (such as a Job Object), without killing a recycled PID or unrelated processes. Temporary-directory deletion retries transient locks and still rejects persistent failures. Keep this limitation visible in acceptance evidence.
+The CLI's `endGroup` contract applies to POSIX process groups. Windows runs each CLI round under a short-lived supervisor in a non-breakaway Job Object with `KILL_ON_JOB_CLOSE`. The supervisor joins the Job before creating the command; descendants inherit containment at creation, and the non-inherited Job handle closes when the supervisor exits. Natural command exit, cancellation, timeout and abrupt daemon termination end the descendants. Cancellation uses Node's live child handle rather than a later PID lookup. The supervisor watches an opened daemon process handle; it never kills the daemon or unrelated processes.
+
+Windows requires the installed .NET Framework 4 compiler (`%SystemRoot%/Microsoft.NET/Framework64/v4.0.30319/csc.exe`). The embedded supervisor is compiled once per daemon into a fresh temporary directory. Compilation or Job setup failure refuses the command; there is no uncontained fallback. Record the real Windows lifecycle test results, including detached descendants, daemon death, argument/stream fidelity and an unrelated process remaining alive. The separate POSIX process-group assertion remains POSIX-only.

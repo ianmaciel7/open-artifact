@@ -1,5 +1,7 @@
 # How agents use Open Artifacts
 
+CLI model rounds on Windows require the installed .NET Framework 4 compiler. Each round runs in a Job Object: helpers end with the command, cancellation or daemon exit, including detached descendants. A containment setup failure refuses execution. See [release validation](../deploy/cloudflare/RELEASE-VALIDATION.md#windows-process-containment).
+
 [中文](agent-guide.zh-CN.md)
 
 This guide is a fast, practical reference for **AI agents** (and people wiring up agent workflows) on how to decide when to make an Open Artifacts, call the tools or CLI, handle comments, and avoid common mistakes.

@@ -31,7 +31,7 @@ if (process.argv[2] === 'list-models' && env.FAKE_MODELS !== undefined) {
   process.exit(0);
 }
 
-const report = { argv: process.argv.slice(2), cwd: process.cwd(), files: readdirSync(process.cwd()), env: Object.keys(env).sort(), pid: process.pid };
+const report = { argv: process.argv.slice(2), cwd: process.cwd(), files: readdirSync(process.cwd()), env: Object.keys(env).sort(), pid: process.pid, parent: process.ppid };
 let stdin = '';
 if (env.FAKE_STDIN !== 'ignore') stdin = await readStdin();
 report.stdin = stdin;
@@ -40,7 +40,7 @@ if (env.FAKE_HANG === '1') {
   report.child = child.pid;
 }
 if (env.FAKE_WORKER === '1') {
-  const worker = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const worker = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: env.FAKE_DETACHED === '1' });
   worker.unref();
   report.worker = worker.pid;
 }
