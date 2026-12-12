@@ -154,7 +154,11 @@ test('a cancel ends the command and the process it started, promptly, and remove
   assert.equal(existsSync(String(got.cwd)), false);
 });
 
-test('a command that ends by itself takes along what it started in its group and left running', async () => {
+test('a command that ends by itself takes along what it started in its group and left running', async (t) => {
+  // endGroup deliberately signals only POSIX process groups; Windows cannot recover an exited parent's tree by PID.
+  // Windows cancellation of a live process tree is covered by the preceding test. Natural-exit orphan handling
+  // on Windows needs a separate process-containment implementation (for example a Job Object).
+  if (process.platform === 'win32') return t.skip('POSIX group contract; Windows natural-exit orphan containment is not implemented');
   const { generate, report } = fake({ FAKE_WORKER: '1', FAKE_LINES: JSON.stringify([delta('done'), resultLine('done')]) });
   const result = await createCliProvider('fake', generate, { label: 'Fake' }).round(request(), () => undefined, new AbortController().signal);
   assert.equal(result.text, 'done');

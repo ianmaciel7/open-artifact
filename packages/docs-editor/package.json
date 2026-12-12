@@ -15,7 +15,7 @@
     "@openartifactsai/ui": "0.26.2",
     "gemoji": "8.1.0",
     "highlight.js": "11.11.1",
-    "katex": "0.16.27",
+    "katex": "0.19.1",
     "mermaid": "12.2.0",
     "prosemirror-commands": "1.7.2",
     "prosemirror-dropcursor": "1.8.4",

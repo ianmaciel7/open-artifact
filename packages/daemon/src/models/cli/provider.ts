@@ -21,7 +21,8 @@
  * with `estimated: true`, so the usage record says `estimated`).
  */
 
-import { accessSync, constants, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cancelled, SampleFailure, type ModelProvider, type ProviderDescription, type RoundRequest, type RoundResult } from '@openartifactsai/model-gateway';
@@ -267,7 +268,9 @@ export function createCliProvider(profileName: string, generate: HarnessGenerate
         };
         return result;
       } finally {
-        rmSync(dir, { recursive: true, force: true });
+        // Windows can keep a directory handle briefly after a child exits. Retry transient locks,
+        // but still report a persistent cleanup failure rather than silently leaving files behind.
+        await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     },
   };
