@@ -181,6 +181,38 @@ describe('MCP tools', () => {
     assert.equal(await host.catalog.countOwnedArtifacts(ada.id), count);
   });
 
+  it('does not restore an artifact into a folder that was shared while it sat in the trash', async () => {
+    const made = await host.tool(adaToken, 'ArtifactFolders', { action: 'create', name: 'Shared after trashing' });
+    const folder = (made.folder as { id: string }).id;
+    const published = await host.tool(adaToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Trashed private', library_folder: folder });
+    const url = published.url as string;
+    const id = idOf(url);
+    assert.ok(!(await host.tool(adaToken, 'Artifact', { action: 'delete', url })).error);
+    await host.catalog.upsertFolderGrant({ folderId: folder, subjectKind: 'user', subject: bo.id, role: 'viewer', createdBy: ada.id });
+    const refused = await host.tool(adaToken, 'Artifact', { action: 'restore', url });
+    assert.equal((refused.error as { code: string }).code, 'not_granted', JSON.stringify(refused));
+    assert.notEqual((await host.catalog.getArtifact(id))?.trashedAt, null);
+    // The person can still restore it themselves, from the Library, where they see who gets access.
+    assert.equal(await host.catalog.restoreArtifact(id), true);
+  });
+
+  it('keeps the older folder-move form to private folders the agent’s person owns, dormant sharing included', async () => {
+    const made = await host.tool(adaToken, 'ArtifactFolders', { action: 'create', name: 'Dormant link folder' });
+    const folder = (made.folder as { id: string }).id;
+    // General access set to link with no link yet: nobody gains access today, but a link turned on later would.
+    await host.catalog.setFolderGeneralAccess(folder, 'link');
+    const published = await host.tool(adaToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Stays out of dormant' });
+    const id = idOf(published.url);
+    const refused = await host.tool(adaToken, 'ArtifactFolders', { action: 'move', kind: 'artifact', id, to: folder });
+    assert.equal((refused.error as { code: string }).code, 'not_granted', JSON.stringify(refused));
+    assert.equal(await host.catalog.artifactFolderId(id), null);
+    const child = await host.tool(adaToken, 'ArtifactFolders', { action: 'create', name: 'Folder into dormant' });
+    const childId = (child.folder as { id: string }).id;
+    const folderRefused = await host.tool(adaToken, 'ArtifactFolders', { action: 'move', kind: 'folder', id: childId, to: folder });
+    assert.equal((folderRefused.error as { code: string }).code, 'not_granted', JSON.stringify(folderRefused));
+    assert.equal((await host.catalog.getFolder(childId))?.parentId, null);
+  });
+
   it('never lets an agent confirm a move that changes sharing', async () => {
     const made = await host.tool(adaToken, 'ArtifactFolders', { action: 'create', name: 'Shared destination' });
     const folder = (made.folder as { id: string }).id;
