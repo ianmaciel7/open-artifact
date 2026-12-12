@@ -6,7 +6,7 @@
 
 import { ARCHIVE_CONTENT_TYPE, askRequestText, type ArtifactDetail, type AskRequest, type CloudAskAnswer, type UpdateArtifactRequest, type WakeRequestItem } from '@openartifactsai/protocol';
 import { newArtifactId, purgeArtifact } from '../catalog/catalog.ts';
-import { randomId } from '../crypto.ts';
+import { randomId, sha256Hex } from '../crypto.ts';
 import { loadPrincipal, principalRef, type PrincipalRef } from '../authz/access.ts';
 import { checkArtifactMove, folderRoles } from '../authz/folders.ts';
 import { folderAsker, folderRoleOf } from './folders.ts';
@@ -104,7 +104,7 @@ export async function artifactsWithRoles(
 export function libraryRoutes(router: Router<AppCtx>): void {
   router.get('/api/open-artifacts.artifacts.creatable', async (request, ctx) => {
     await signedIn(request, ctx);
-    return json({ types: (ctx.creation?.types() ?? []).map((type) => ({ ...type, enabled: true, runnable: true })) });
+    return json({ types: (ctx.creation?.types() ?? []).map((type) => ({ ...type, enabled: true, runnable: true })), ...(ctx.copyPage && ctx.removeArtifact ? { copyPages: true } : {}) });
   });
 
   router.post('/api/open-artifacts.artifacts.create', async (request, ctx) => {
@@ -128,6 +128,58 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     await ctx.creation.scaffold({ id, type: type.id, title });
     const row = await ctx.catalog.createArtifact({ id, type: type.id, title, ownerUser: person.id, folderId });
     await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, artifactId: id, action: 'artifact.create', detail: { type: type.id, via: 'library' } });
+    emitEvent(ctx, 'artifact.created', { ...eventBase(row, principal), via: 'library' });
+    ctx.events.emit('artifact-changed', { id });
+    return json(await artifactViewFor(ctx, row, 'owner', person));
+  });
+
+  // A static Page copy uses the same internal, manifest-verified room transfer as hosted MCP.
+  // The destination is not published until the transfer and access checks succeed.
+  router.post('/api/open-artifacts.artifacts.copy', async (request, ctx) => {
+    const { principal, person } = await folderAsker(request, ctx);
+    const copyPage = ctx.copyPage;
+    const removeArtifact = ctx.removeArtifact;
+    if (!copyPage || !removeArtifact) throw httpError('unsupported', 'This host does not offer static Page copy.', { status: 404 });
+    const body = await bodyWithId<{ id: string; title?: unknown; folderId?: unknown; copyKey?: unknown }>(request);
+    const { access } = await reach(request, ctx, body.id);
+    const artifact = access.artifact;
+    if (access.role !== 'owner' || artifact.ownerUser !== person.id) throw refused('Only the actual owner can copy a Page.');
+    if (artifact.type !== 'page') throw invalid('Only static Page artifacts can be copied here.');
+    if (typeof body.copyKey !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(body.copyKey)) throw invalid('A valid copy key is required.');
+    if (typeof body.title !== 'string' || !body.title.trim() || body.title.trim().length > MAX_TITLE) throw invalid('Choose a nonempty title of at most 200 characters.');
+    if (body.folderId !== null && (typeof body.folderId !== 'string' || !body.folderId)) throw invalid('Choose a library folder or the library root.');
+    const title = body.title.trim();
+    const folderId = body.folderId;
+    if (folderId !== null) {
+      const target = await folderRoleOf(ctx, principal, folderId);
+      if (!target.folder || !target.role) throw httpError('not_found', 'No such library folder.', { status: 404 });
+      if (target.folder.ownerUser !== person.id || target.facts.folders.some((f) => f.generalAccess !== 'restricted') || target.facts.grants.length) {
+        throw refused('Choose a private library folder you own.');
+      }
+    }
+    const keyHash = await sha256Hex(JSON.stringify(['web-page-copy-v1', person.id, artifact.id, body.copyKey, title, folderId]));
+    const id = artifact.id.slice(0, 13) + keyHash.slice(0, 16);
+    if (id === artifact.id) throw httpError('conflict', 'Copy identity collided.', { status: 409 });
+    const existing = await ctx.catalog.getArtifact(id);
+    if (existing) {
+      if (existing.ownerUser !== person.id || existing.type !== 'page' || existing.trashedAt !== null) throw httpError('conflict', 'The copy identity is already in use.', { status: 409 });
+      return json(await artifactViewFor(ctx, existing, 'owner', person));
+    }
+    await guards.export(ctx, principal, artifact, { format: 'zip' });
+    await guards.create(ctx, principal, { type: 'page', title, via: 'library' });
+    const result = await copyPage({ source: artifact.id, id, title });
+    let row: ArtifactRow;
+    try {
+      const current = await reach(request, ctx, artifact.id);
+      if (current.access.role !== 'owner' || current.access.artifact.ownerUser !== person.id || current.access.artifact.grantsVersion !== artifact.grantsVersion) {
+        throw httpError('conflict', 'The source access changed while copying.', { status: 409 });
+      }
+      row = await ctx.catalog.createArtifact({ id, type: 'page', title, ownerUser: person.id, privateFolderId: folderId });
+    } catch (error) {
+      if (!(await ctx.catalog.getArtifact(id))) await removeArtifact(id).catch((cleanup) => ctx.log(`library: could not remove unpublished copy ${id}: ${String(cleanup)}`));
+      throw error;
+    }
+    await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, artifactId: id, action: 'artifact.copy', detail: { source: artifact.id, folderId, ...result } });
     emitEvent(ctx, 'artifact.created', { ...eventBase(row, principal), via: 'library' });
     ctx.events.emit('artifact-changed', { id });
     return json(await artifactViewFor(ctx, row, 'owner', person));

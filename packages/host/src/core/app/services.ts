@@ -68,6 +68,8 @@ export interface AppServices {
    * The catalog rows are the caller's. Without it `artifacts.purge` is not offered.
    */
   removeArtifact?(artifactId: string): Promise<void>;
+  /** Copy static Page content through the same verified platform service as hosted MCP. */
+  copyPage?(input: { source: string; id: string; title: string }): Promise<{ files: number; bytes: number }>;
   /**
    * Days an artifact stays in the trash before the upkeep deletes it for good (`OA_TRASH_DAYS`; 0: never), for the
    * home page's note. Left out: the page says nothing of a limit.

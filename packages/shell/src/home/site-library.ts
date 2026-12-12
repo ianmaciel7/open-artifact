@@ -109,6 +109,16 @@ export function siteApi(options: SiteApiOptions): PageApi {
   };
 }
 
+/** A host advertises the server-side Page copy capability rather than exposing a nonfunctional menu. */
+export async function siteCanCopyPages(fetcher: typeof fetch = fetch): Promise<boolean> {
+  return (await libraryCall<{ copyPages?: boolean }>(fetcher, 'artifacts.creatable')).copyPages === true;
+}
+
+/** Server-side content duplication; the request key is stable for retries of the same dialog. */
+export async function siteCopyPage(input: { id: string; title: string; folderId: string | null; copyKey: string }, fetcher: typeof fetch = fetch): Promise<PageArtifact> {
+  return siteArtifact(await libraryCall<ArtifactView>(fetcher, 'artifacts.copy', { body: input }));
+}
+
 /** What {@link siteHost} needs from the home page; replaceable in tests. */
 export interface SiteHostEnv {
   /** The site's own address (`HomeBoot.cloud.appOrigin`): a folder's link is on it. */

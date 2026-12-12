@@ -35,3 +35,44 @@ test('web creation requires a session and validates types and folder access befo
     assert.equal(app.created.length, 2);
   } finally { await app.close(); }
 });
+
+test('web copy exposes its capability only on a page host; owner-only copy is private and idempotent', async () => {
+  const app = await makeApp({ frames: {
+    types: [{ id: 'page', label: 'page', fingerprint: 'test0000test0000', manifest: { title: 'Page', description: 'Free page', intents: ['page'] }, skill: 'Write index.html.', indexHtml: null, files: {}, page: true }],
+    client: { base: '/_open-artifacts/frame/test0000test0000/', files: [] },
+  } });
+  try {
+    const { cookie, user } = await app.person('Ada');
+    const other = await app.person('Bob');
+    const source = await app.artifact(user, { type: 'page', title: 'Source' });
+    const board = await app.artifact(user, { type: 'whiteboard' });
+    const privateFolder = await app.catalog.createFolder({ name: 'Template', parentId: null, createdBy: user.id });
+    const foreign = await app.catalog.createFolder({ name: 'Foreign', parentId: null, createdBy: other.user.id });
+    const capability = await app.fetch('/api/open-artifacts.artifacts.creatable', { cookie });
+    assert.equal((await capability.json() as { copyPages?: boolean }).copyPages, true);
+    const route = '/api/open-artifacts.artifacts.copy';
+    const body = { id: source.id, title: 'Copy', folderId: privateFolder.id, copyKey: 'web-copy-test-01' };
+    assert.equal((await app.fetch(route, { body })).status, 401);
+    assert.equal((await app.fetch(route, { cookie, origin: 'https://other.test', body })).status, 403);
+    assert.equal((await app.fetch(route, { cookie: other.cookie, body })).status, 404);
+    assert.equal((await app.fetch(route, { cookie, body: { ...body, id: board.id } })).status, 400);
+    assert.equal((await app.fetch(route, { cookie, body: { ...body, folderId: foreign.id } })).status, 404);
+    assert.equal(app.created.length, 0);
+    const answer = await app.fetch(route, { cookie, body });
+    assert.equal(answer.status, 200, await answer.clone().text());
+    const copy = await answer.json() as { id: string; title: string; folderId: string; role: string };
+    assert.notEqual(copy.id, source.id);
+    assert.equal(copy.title, 'Copy');
+    assert.equal(copy.role, 'owner');
+    assert.equal(copy.folderId, privateFolder.id);
+    assert.equal(app.created.length, 1);
+    assert.deepEqual(app.created[0]!.body, { source: source.id, title: 'Copy' });
+    const retry = await app.fetch(route, { cookie, body });
+    assert.equal(retry.status, 200);
+    assert.equal((await retry.json() as { id: string }).id, copy.id);
+    assert.equal(app.created.length, 1);
+    const row = await app.catalog.getArtifact(copy.id);
+    assert.equal(row?.generalAccess, 'restricted');
+    assert.equal((await app.catalog.getArtifact(source.id))?.title, 'Source');
+  } finally { await app.close(); }
+});
