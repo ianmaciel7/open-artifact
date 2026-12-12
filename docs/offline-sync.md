@@ -13,7 +13,8 @@ In short:
 - You create, open, edit and delete artifacts on this computer whether or not the site can be reached.
 - Each published artifact syncs both ways by itself. What you change here waits on this computer until the site takes it.
 - With the **offline copy** on, artifacts made on the site (by a hosted agent or in the browser) come to this computer
-  too, and a delete on either side reaches the other side's trash.
+  too, and a delete on either side reaches the other side's trash. They also open here, from the library or the
+  desktop app, with no sign-in to the site: the copy here is the one you edit, and it syncs.
 - Nothing is thrown away to settle a disagreement: when both sides changed the same file, the site's version keeps the
   path and yours is kept next to it under `_agent/conflicts/`.
 

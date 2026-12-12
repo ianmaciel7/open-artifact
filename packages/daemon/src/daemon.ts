@@ -1944,7 +1944,9 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       return;
     }
     // A published artifact is edited on its host: one editable page, not two. Offline, the working copy shows here.
-    if (found.remote && this.link.reachable(found.remote.name)) {
+    // With the site's offline copy kept here (local-first), the working copy is the page: it opens here with no sign-in
+    // to the site (an app's window may hold none), offline or not, and what changes on either side is synced.
+    if (found.remote && !this.link.mirrorOn(found.remote.name) && this.link.reachable(found.remote.name)) {
       res.writeHead(302, { Location: found.remote.url, 'Cache-Control': 'no-store' }).end();
       return;
     }

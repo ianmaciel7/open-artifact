@@ -127,6 +127,10 @@ test('an artifact made on the site (a hosted agent) comes to this computer, link
   assert.equal(host.exports.filter((id) => id === record.id).length, 1, 'exported once');
   assert.equal(daemon.store.list().filter((r) => r.id === record.id).length, 1);
   assert.equal((await status())?.mirror?.copies, 1);
+  // Local-first: the copy opens here while the site answers, with no sign-in to the site (an app window may have none).
+  const page = await fetch(new URL(`/a/${record.id}`, state.url), { redirect: 'manual' });
+  assert.equal(page.status, 200, 'the working copy, not a redirect to the site');
+  await page.body?.cancel();
 });
 
 test('one made on the site while this computer listens comes by its event, without Sync now', async () => {

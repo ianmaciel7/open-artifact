@@ -1,5 +1,7 @@
-/* The window's look: the home page's tokens (--oa-page-*, the package's README lists them), the sidebar, the tab bar
-   and the new-artifact dialog. Light and dark follow the system (the main process sets data-theme on the root). */
+/* The window's look: the home page's tokens (--oa-page-*, the package's README lists them, the same values a site's
+   home page uses), the sidebar, the tab bar and the new-artifact dialog, whose colors are a site's (the shared kit's
+   canvas, lines and text: `@openartifactsai/ui`'s --open-artifacts-*). Light and dark follow the system (the main
+   process sets data-theme on the root). */
 :root {
   --bar-height: 40px;
   --sidebar-width: 240px;
@@ -23,23 +25,23 @@
   --oa-page-focus-ring-color: #2f5fe0;
   --oa-page-top-clearance: 0px;
 
-  --side-bg: #f4f3ef;
-  --side-border: #dddcd6;
-  --side-active: #e5e3dc;
-  --side-hover: #ebe9e3;
-  --side-label: #63625c;
-  --side-disabled: #a3a29c;
-  --bar-bg: #ececec;
-  --bar-border: #d6d6d6;
-  --bar-hover: #e2e2e2;
+  --side-bg: #f2f2f0;
+  --side-border: #dcdcd9;
+  --side-active: #e6e6e3;
+  --side-hover: #eaeae8;
+  --side-label: #5c5c57;
+  --side-disabled: #8a8a84;
+  --bar-bg: #f2f2f0;
+  --bar-border: #dcdcd9;
+  --bar-hover: #e6e6e3;
   --tab-active: #ffffff;
   --tab-active-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.08);
-  --tab-text: #4a4a4a;
-  --tab-close: #6b6b6b;
+  --tab-text: #5c5c57;
+  --tab-close: #8a8a84;
   --dialog-bg: #ffffff;
   --dialog-shadow: 0 24px 60px rgba(0, 0, 0, 0.24), 0 0 0 1px rgba(0, 0, 0, 0.06);
   --scrim: rgba(0, 0, 0, 0.18);
-  --picked-bg: #eaf0fe;
+  --picked-bg: #e2ebfc;
   --agent-tile-bg: #ffffff;
   --ok: #1d8a3a;
   --warn: #b7791f;
@@ -69,23 +71,23 @@
   --oa-page-skeleton-bg: #2a2a2c;
   --oa-page-focus-ring-color: #5b84f0;
 
-  --side-bg: #232325;
-  --side-border: #333335;
-  --side-active: #333336;
-  --side-hover: #2c2c2e;
-  --side-label: #9a9a95;
-  --side-disabled: #5a5a57;
-  --bar-bg: #262628;
-  --bar-border: #333335;
-  --bar-hover: #303032;
-  --tab-active: #3a3a3c;
+  --side-bg: #1a1a19;
+  --side-border: #313130;
+  --side-active: #2c2c2a;
+  --side-hover: #252524;
+  --side-label: #a8a8a3;
+  --side-disabled: #5c5c58;
+  --bar-bg: #1a1a19;
+  --bar-border: #313130;
+  --bar-hover: #2a2a29;
+  --tab-active: #2c2c2a;
   --tab-active-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4);
-  --tab-text: #b8b8b4;
-  --tab-close: #9a9a95;
-  --dialog-bg: #2a2a2c;
+  --tab-text: #a8a8a3;
+  --tab-close: #7c7c77;
+  --dialog-bg: #242423;
   --dialog-shadow: 0 24px 60px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --scrim: rgba(0, 0, 0, 0.4);
-  --picked-bg: #243058;
+  --picked-bg: #24344a;
   --agent-tile-bg: #1c1c1e;
   --ok: #3fb760;
   --warn: #e0a84a;
