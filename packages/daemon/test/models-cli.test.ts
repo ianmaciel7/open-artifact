@@ -11,6 +11,7 @@
 import { tempDir } from './helpers.ts';
 import { processIsAlive } from '@openartifactsai/harness-kit';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -154,11 +155,7 @@ test('a cancel ends the command and the process it started, promptly, and remove
   assert.equal(existsSync(String(got.cwd)), false);
 });
 
-test('a command that ends by itself takes along what it started in its group and left running', async (t) => {
-  // endGroup deliberately signals only POSIX process groups; Windows cannot recover an exited parent's tree by PID.
-  // Windows cancellation of a live process tree is covered by the preceding test. Natural-exit orphan handling
-  // on Windows needs a separate process-containment implementation (for example a Job Object).
-  if (process.platform === 'win32') return t.skip('POSIX group contract; Windows natural-exit orphan containment is not implemented');
+test('a command that ends by itself takes along what it started in its group and left running', async () => {
   const { generate, report } = fake({ FAKE_WORKER: '1', FAKE_LINES: JSON.stringify([delta('done'), resultLine('done')]) });
   const result = await createCliProvider('fake', generate, { label: 'Fake' }).round(request(), () => undefined, new AbortController().signal);
   assert.equal(result.text, 'done');
@@ -179,6 +176,43 @@ const runOptions = (extra: Partial<CliRunOptions>): CliRunOptions => ({
   killGraceMs: 200,
   onStdout: () => undefined,
   ...extra,
+});
+
+test('Windows Job preserves Unicode, quotes, trailing backslashes and shell metacharacters as arguments', async (t) => {
+  if (process.platform !== 'win32') return t.skip('Windows command-line quoting');
+  const args = ['', 'ação 漢字', 'a"b', 'C:\\space here\\', '& | > $(ignored)'];
+  let output = '';
+  const result = await runCli(runOptions({
+    args: ['-e', 'process.stdout.write(JSON.stringify(process.argv.slice(1)))', '--', ...args],
+    onStdout: chunk => { output += Buffer.from(chunk).toString('utf8'); },
+  }));
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(output), args);
+});
+
+test('Windows Job ends detached descendants after abrupt daemon death without ending unrelated processes', async (t) => {
+  if (process.platform !== 'win32') return t.skip('Windows Job lifetime');
+  const dir = tempDir('open-artifacts-cli-crash-');
+  const report = join(dir, 'report.json');
+  const module = new URL('../src/models/cli/process.ts', import.meta.url).href;
+  const code = `import {runCli} from ${JSON.stringify(module)};
+    await runCli({command:process.execPath,args:[${JSON.stringify(FAKE)}],cwd:${JSON.stringify(dir)},
+      env:{...process.env,FAKE_REPORT:${JSON.stringify(report)},FAKE_STDIN:'ignore',FAKE_HANG:'1',FAKE_WORKER:'1',FAKE_DETACHED:'1'},
+      signal:new AbortController().signal,timeoutMs:30000,maxStdoutBytes:1024,maxStderrBytes:4096,killGraceMs:100,onStdout(){}});`;
+  const unrelated = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
+  const daemon = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: 'ignore' });
+  try {
+    const until = Date.now() + 15_000;
+    while (!existsSync(report) && Date.now() < until) await new Promise(done => setTimeout(done, 50));
+    assert.ok(existsSync(report), 'contained command started');
+    const got = JSON.parse(readFileSync(report, 'utf8'));
+    daemon.kill('SIGKILL');
+    for (const name of ['pid', 'child', 'worker', 'parent']) assert.ok(await gone(got[name]), `${name} ended`);
+    assert.ok(processIsAlive(unrelated.pid!), 'unrelated command is untouched');
+  } finally {
+    daemon.kill('SIGKILL');
+    unrelated.kill('SIGKILL');
+  }
 });
 
 test('runCli: a signal cancelled before the start starts nothing', async () => {

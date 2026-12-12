@@ -414,6 +414,11 @@ function normalizeSubject(kind: GrantSubjectKind, subject: string): string {
 }
 
 /** The statement that invalidates an artifact's page tokens. */
+/** Whether D1 refused a write because the account's daily row write quota is spent (its documented error text). */
+export function isD1WriteQuotaError(error: unknown): boolean {
+  return error instanceof Error && /D1_ERROR:.*exceeded D1['\u2019]s free tier daily row write limit/i.test(error.message);
+}
+
 function bump(artifactId: string): SqlStatement {
   return { sql: 'UPDATE artifacts SET grants_version = grants_version + 1 WHERE id = ?', params: [artifactId] };
 }
@@ -920,10 +925,32 @@ export class Catalog {
     return true;
   }
 
-  /** Takes an artifact out of the trash; false when missing or not trashed. */
-  async restoreArtifact(id: string): Promise<boolean> {
+  /**
+   * Takes an artifact out of the trash, back into the folder it was in; false when missing or not trashed. With
+   * `privateOwner`, only when that owner owns it and its folder chain is still theirs, restricted and granted to no one,
+   * checked in the same statement that restores it: a folder shared while the artifact sat in the trash would otherwise
+   * show it to new people.
+   */
+  async restoreArtifact(id: string, options: { privateOwner?: string } = {}): Promise<boolean> {
     const artifact = await this.getArtifact(id);
     if (!artifact || artifact.trashedAt === null) return false;
+    if (options.privateOwner !== undefined) {
+      const updated = await this.driver.run(
+        `WITH RECURSIVE ${chainCte('SELECT folder_id, 0 FROM artifacts WHERE id = ? AND folder_id IS NOT NULL')}
+         UPDATE artifacts SET trashed_at = NULL, grants_version = grants_version + 1
+         WHERE id = ? AND owner_user = ? AND trashed_at IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id
+             WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted'
+               OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id))`,
+        [id, id, options.privateOwner, options.privateOwner],
+      );
+      if (updated.changes === 1) return true;
+      if ((await this.getArtifact(id))?.trashedAt === null) return false;
+      throw httpError('not_granted', 'Its folder is no longer private, so restoring it would show it to more people.', {
+        status: 403,
+        fix: 'Restore it from the Library, where the owner sees who will get access.',
+      });
+    }
     await this.driver.batch([{ sql: 'UPDATE artifacts SET trashed_at = NULL WHERE id = ?', params: [id] }, bump(id)]);
     return true;
   }
@@ -1837,6 +1864,21 @@ export class Catalog {
 
   async markAgentTokenUsed(id: string): Promise<void> {
     await this.driver.run('UPDATE agent_tokens SET used_at = ? WHERE id = ?', [this.#iso(), id]);
+  }
+
+  /**
+   * Marks a token used after it was already authorized; false when D1's daily row write quota refused the write. The
+   * mark is bookkeeping, so a token that is valid keeps working while the quota is spent (its `used_at` only lags, which
+   * never extends it). Any other failure is thrown.
+   */
+  async markAgentTokenUsedBestEffort(id: string): Promise<boolean> {
+    try {
+      await this.markAgentTokenUsed(id);
+      return true;
+    } catch (error) {
+      if (isD1WriteQuotaError(error)) return false;
+      throw error;
+    }
   }
 
   async revokeAgentToken(id: string): Promise<boolean> {

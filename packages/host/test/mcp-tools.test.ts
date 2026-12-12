@@ -87,6 +87,33 @@ describe('MCP tools', () => {
     assert.deepEqual(after.changed_files, ['index.html']);
   });
 
+  it('returns authorized file reads during a simulated D1 write quota failure and keeps change notices', async (t) => {
+    const artifact = await host.artifact(ada, { 'index.html': '<h1>Original</h1>' });
+    const url = `open-artifacts://artifact/${artifact.id}`;
+    const original = await host.tool(adaToken, 'Artifact', { action: 'read', url, path: 'index.html' });
+    assert.equal(original.content, '<h1>Original</h1>');
+    await writeFile(join(host.dataDir, 'artifacts', artifact.id, 'index.html'), '<h1>Changed</h1>');
+    const driver = host.catalog.driver;
+    const run = driver.run.bind(driver);
+    const blocked = t.mock.method(driver, 'run', async (...args: Parameters<typeof run>) => {
+      if (args[0].includes('INSERT INTO mcp_seen')) throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row write limit.");
+      return run(...args);
+    });
+    const result = await host.tool(adaToken, 'Artifact', { action: 'read', url, path: 'index.html' });
+    assert.equal(result.error, undefined);
+    assert.equal(result.content, '<h1>Changed</h1>');
+    assert.deepEqual(result.changed_files, ['index.html']);
+    assert.match(JSON.stringify(result.notes), /quota exceeded.*tracking was deferred/);
+    const denied = await host.tool(boToken, 'Artifact', { action: 'read', url, path: 'index.html' });
+    assert.ok(denied.error);
+    assert.equal(denied.content, undefined);
+    blocked.mock.restore();
+    const recovered = await host.tool(adaToken, 'Artifact', { action: 'read', url, path: 'index.html' });
+    assert.deepEqual(recovered.changed_files, ['index.html']);
+    const next = await host.tool(adaToken, 'Artifact', { action: 'read', url, path: 'index.html' });
+    assert.equal(next.changed_files, undefined);
+  });
+
   it('files hosted MCP creation in the requested private library folder and reports its placement', async () => {
     const folder = await host.catalog.createFolder({ name: 'Templates', createdBy: ada.id });
     const nested = await host.catalog.createFolder({ name: 'Pages', parentId: folder.id, createdBy: ada.id });
@@ -179,6 +206,38 @@ describe('MCP tools', () => {
     const changed = await host.tool(adaToken, 'Artifact', { ...args, title: 'Different' });
     assert.ok(changed.error);
     assert.equal(await host.catalog.countOwnedArtifacts(ada.id), count);
+  });
+
+  it('does not restore an artifact into a folder that was shared while it sat in the trash', async () => {
+    const made = await host.tool(adaToken, 'ArtifactFolders', { action: 'create', name: 'Shared after trashing' });
+    const folder = (made.folder as { id: string }).id;
+    const published = await host.tool(adaToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Trashed private', library_folder: folder });
+    const url = published.url as string;
+    const id = idOf(url);
+    assert.ok(!(await host.tool(adaToken, 'Artifact', { action: 'delete', url })).error);
+    await host.catalog.upsertFolderGrant({ folderId: folder, subjectKind: 'user', subject: bo.id, role: 'viewer', createdBy: ada.id });
+    const refused = await host.tool(adaToken, 'Artifact', { action: 'restore', url });
+    assert.equal((refused.error as { code: string }).code, 'not_granted', JSON.stringify(refused));
+    assert.notEqual((await host.catalog.getArtifact(id))?.trashedAt, null);
+    // The person can still restore it themselves, from the Library, where they see who gets access.
+    assert.equal(await host.catalog.restoreArtifact(id), true);
+  });
+
+  it('keeps the older folder-move form to private folders the agent’s person owns, dormant sharing included', async () => {
+    const made = await host.tool(adaToken, 'ArtifactFolders', { action: 'create', name: 'Dormant link folder' });
+    const folder = (made.folder as { id: string }).id;
+    // General access set to link with no link yet: nobody gains access today, but a link turned on later would.
+    await host.catalog.setFolderGeneralAccess(folder, 'link');
+    const published = await host.tool(adaToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Stays out of dormant' });
+    const id = idOf(published.url);
+    const refused = await host.tool(adaToken, 'ArtifactFolders', { action: 'move', kind: 'artifact', id, to: folder });
+    assert.equal((refused.error as { code: string }).code, 'not_granted', JSON.stringify(refused));
+    assert.equal(await host.catalog.artifactFolderId(id), null);
+    const child = await host.tool(adaToken, 'ArtifactFolders', { action: 'create', name: 'Folder into dormant' });
+    const childId = (child.folder as { id: string }).id;
+    const folderRefused = await host.tool(adaToken, 'ArtifactFolders', { action: 'move', kind: 'folder', id: childId, to: folder });
+    assert.equal((folderRefused.error as { code: string }).code, 'not_granted', JSON.stringify(folderRefused));
+    assert.equal((await host.catalog.getFolder(childId))?.parentId, null);
   });
 
   it('never lets an agent confirm a move that changes sharing', async () => {
