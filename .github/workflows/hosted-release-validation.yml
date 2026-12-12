@@ -45,6 +45,10 @@ jobs:
     env:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
+      - name: Preserve repository LF bytes on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -83,5 +87,56 @@ jobs:
       - name: Validate types and tests
         run: npm run check
       - name: Build Cloudflare bundle without deployment
+        working-directory: deploy/cloudflare
+        run: npm run build
+
+  dependency-candidate:
+    name: Generate and validate targeted security updates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Resolve targeted advisory fixes without lifecycle scripts
+        shell: bash
+        run: |
+          npm update dompurify --package-lock-only --ignore-scripts --no-audit
+          npm install --workspace packages/docs-editor --save-exact katex@0.19.1 --package-lock-only --ignore-scripts --no-audit
+          npm install --prefix deploy/cloudflare --save-dev --save-exact wrangler@4.173.1 --package-lock-only --ignore-scripts --no-audit
+          git diff -- package.json package-lock.json packages/docs-editor/package.json deploy/cloudflare/package.json deploy/cloudflare/package-lock.json > "$RUNNER_TEMP/security-candidate.patch"
+          test -s "$RUNNER_TEMP/security-candidate.patch"
+          git diff --stat
+      - name: Save reproducible dependency patch for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: security-candidate-patch
+          path: ${{ runner.temp }}/security-candidate.patch
+          retention-days: 7
+      - name: Audit candidate workspace
+        run: npm audit --audit-level=low
+      - name: Audit candidate Cloudflare tooling
+        working-directory: deploy/cloudflare
+        run: npm audit --audit-level=low
+      - name: Install candidate workspace
+        run: npm ci --no-audit
+      - name: Install candidate Cloudflare tooling
+        working-directory: deploy/cloudflare
+        run: npm ci --no-audit
+      - name: Build and validate candidate
+        shell: bash
+        run: |
+          export CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)"
+          export OPEN_ARTIFACTS_CHROME="$CHROME_PATH"
+          test -x "$CHROME_PATH"
+          npm run build
+          npm run check
+      - name: Build candidate Cloudflare bundle without deployment
         working-directory: deploy/cloudflare
         run: npm run build
