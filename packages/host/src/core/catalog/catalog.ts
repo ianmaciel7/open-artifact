@@ -414,6 +414,11 @@ function normalizeSubject(kind: GrantSubjectKind, subject: string): string {
 }
 
 /** The statement that invalidates an artifact's page tokens. */
+/** Whether D1 refused a write because the account's daily row write quota is spent (its documented error text). */
+export function isD1WriteQuotaError(error: unknown): boolean {
+  return error instanceof Error && /D1_ERROR:.*exceeded D1['\u2019]s free tier daily row write limit/i.test(error.message);
+}
+
 function bump(artifactId: string): SqlStatement {
   return { sql: 'UPDATE artifacts SET grants_version = grants_version + 1 WHERE id = ?', params: [artifactId] };
 }
@@ -1859,6 +1864,21 @@ export class Catalog {
 
   async markAgentTokenUsed(id: string): Promise<void> {
     await this.driver.run('UPDATE agent_tokens SET used_at = ? WHERE id = ?', [this.#iso(), id]);
+  }
+
+  /**
+   * Marks a token used after it was already authorized; false when D1's daily row write quota refused the write. The
+   * mark is bookkeeping, so a token that is valid keeps working while the quota is spent (its `used_at` only lags, which
+   * never extends it). Any other failure is thrown.
+   */
+  async markAgentTokenUsedBestEffort(id: string): Promise<boolean> {
+    try {
+      await this.markAgentTokenUsed(id);
+      return true;
+    } catch (error) {
+      if (isD1WriteQuotaError(error)) return false;
+      throw error;
+    }
   }
 
   async revokeAgentToken(id: string): Promise<boolean> {
