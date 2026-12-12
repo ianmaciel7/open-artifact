@@ -514,7 +514,11 @@ at a file that exists in this repository.
   list, a typed name the list lacks) and `HarnessChoiceEditor` edit it; `SourceModelChoice` (`lib/source-choice.ts`) edits a source's default model and effort
   in the consent dialog (the selected source; its `models.set` is sent before the page is allowed, "Don't allow" sends
   none) and in the AI models panel (the source in use; each change is sent at once). A command line's process group is ended when
-  the round ends too, so a helper it left running does not outlive it.
+  the round ends too, so a helper it left running does not outlive it. On Windows, `models/cli/windows-job.ts`
+  compiles a short-lived .NET Framework supervisor once per daemon. It joins a non-breakaway Job with
+  `KILL_ON_JOB_CLOSE` before creating the command, preserves binary standard streams and arguments, and watches
+  an opened daemon process handle. Normal command exit, cancellation and daemon death close the sole Job handle;
+  no exited Windows PID is looked up for termination. Failure to compile or establish containment refuses the run.
 - **Pages and connectors** (`packages/daemon/src/page-mcp.ts`, `PageMcpService`): one `ConnectorsHost`
   (`packages/server-sdk/src/connectors/`) for the computer, over `<home>/connectors.json`. Type servers reach it through
   the Type API (`mcp.tools`, `mcp.call`; `DaemonConnectors` in `connectors/daemon-connectors.ts` forwards `_api/mcp/*`,

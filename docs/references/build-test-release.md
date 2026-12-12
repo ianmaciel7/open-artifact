@@ -7,6 +7,7 @@ Load this reference when building packages/plugins/WASM, running tests, or prepa
 - **Node.js 22.18+** (workspace uses native TypeScript stripping for tests/scripts and Node's built-in `node:test`).
 - **Rust toolchain** (only when editing `crates/`): `cargo`, `wasm32-unknown-unknown` target, `wasm-bindgen`, `wasm-opt`.
 - **Chrome / Chromium** (for browser checks in `npm run e2e` and Motion `stills`).
+- **Windows CLI model execution**: .NET Framework 4's installed `Framework64/v4.0.30319/csc.exe`; the Job supervisor is compiled into a fresh temporary directory once per daemon. The Windows CLI tests exercise normal exit, cancellation, timeout and daemon death, including detached descendants and an unrelated process.
 
 ## Build pipeline
 

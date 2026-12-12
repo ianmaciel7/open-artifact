@@ -1,10 +1,11 @@
 /**
- * Running a `generate` command for one round: no shell, its own process group (so a cancel ends the children it
+ * Running a `generate` command for one round: no shell, its own process group / Windows Job (so a cancel ends the children it
  * started too), standard output handed on as it arrives up to a cap, only the end of standard error kept, and a time
  * limit of its own besides the caller's signal.
  */
 
 import { execFile, spawn } from 'node:child_process';
+import { windowsJobCommand } from './windows-job.ts';
 
 /** {@link runCli}'s options. */
 export interface CliRunOptions {
@@ -71,18 +72,23 @@ export function endGroup(pid: number, signal: NodeJS.Signals = 'SIGTERM'): void 
 }
 
 /**
- * The process groups of the runs going on, by their leader's id (`true` once the leader has exited): ended with the
+ * Active runs, keyed by their leader's id and retaining the live child handle: ended with the
  * daemon, which they would otherwise outlive.
  */
-const running = new Map<number, boolean>();
+const running = new Map<number, { child: ReturnType<typeof spawn>; exited: boolean }>();
 let exitHook = false;
 
-function track(pid: number): void {
-  running.set(pid, false);
+function track(child: ReturnType<typeof spawn>): void {
+  if (child.pid === undefined) return;
+  running.set(child.pid, { child, exited: false });
   if (exitHook) return;
   exitHook = true;
   process.once('exit', () => {
-    for (const [id, exited] of running) (exited ? endGroup : killTree)(id, 'SIGKILL');
+    for (const [id, { child, exited }] of running) {
+      // Node owns this live process handle. Never look up an exited Windows PID with taskkill.
+      if (process.platform === 'win32') { if (!exited) child.kill('SIGKILL'); }
+      else (exited ? endGroup : killTree)(id, 'SIGKILL');
+    }
   });
 }
 
@@ -101,7 +107,8 @@ export function runCli(options: CliRunOptions): Promise<CliRunOutcome> {
 
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(options.command, options.args, {
+      const launch = process.platform === 'win32' ? windowsJobCommand(options.command, options.args) : options;
+      child = spawn(launch.command, launch.args, {
         cwd: options.cwd,
         env: options.env,
         shell: false,
@@ -132,7 +139,8 @@ export function runCli(options: CliRunOptions): Promise<CliRunOutcome> {
     };
     // Once the leader has exited, only what is left of its group is signalled: its own id may already be another program's.
     const kill = (signal: NodeJS.Signals): void => {
-      if (child.pid !== undefined) (exit ? endGroup : killTree)(child.pid, signal);
+      if (process.platform === 'win32') { if (!exit) child.kill(signal); }
+      else if (child.pid !== undefined) (exit ? endGroup : killTree)(child.pid, signal);
     };
     const end = (why: CliRunOutcome['reason']): void => {
       if (ended || settled) return;
@@ -146,7 +154,7 @@ export function runCli(options: CliRunOptions): Promise<CliRunOutcome> {
       }, options.killGraceMs);
     };
     const onAbort = (): void => end('aborted');
-    if (child.pid !== undefined) track(child.pid);
+    track(child);
 
     child.on('error', (error) => {
       if (child.pid === undefined) finish({ reason: 'spawn_error', code: null, signal: null, error });
@@ -163,7 +171,10 @@ export function runCli(options: CliRunOptions): Promise<CliRunOutcome> {
     });
     child.on('exit', (code, signal) => {
       exit = { code, signal };
-      if (child.pid !== undefined && running.has(child.pid)) running.set(child.pid, true);
+      if (child.pid !== undefined) {
+        const tracked = running.get(child.pid);
+        if (tracked) tracked.exited = true;
+      }
       // Children that keep its output open: give them a moment, then end them.
       linger = setTimeout(() => {
         kill('SIGKILL');
