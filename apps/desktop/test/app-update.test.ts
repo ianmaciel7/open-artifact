@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compareVersions, githubReleases, releaseBase, selectRelease, UPDATE_FEED, updateFeed, validateFeed, validateWindowsFeed, WINDOWS_FEED, windowsPackage, windowsReleaseBase } from '../src/app-update-feed.ts';
+import { compareVersions, githubReleases, githubWindowsReleases, releaseBase, selectRelease, UPDATE_FEED, updateFeed, validateFeed, validateWindowsFeed, WINDOWS_FEED, windowsPackage, windowsReleaseBase } from '../src/app-update-feed.ts';
 import { AppUpdates, CHECK_INTERVAL_MS, FIRST_CHECK_MS, hasAppUpdate, updateAvailability, type AppUpdateDeps, type AppUpdateView } from '../src/app-update.ts';
 
 const digest = 'a'.repeat(64);
@@ -274,4 +274,35 @@ test('a fork\'s Windows build looks only at its own desktop-win-v releases with 
     assert.equal(view.phase, 'available');
     assert.deepEqual(checked, [found!.feed]);
   } finally { updates.close(); }
+});
+
+test('a fork\'s Windows releases come from its release feed, not the rate-limited API', async () => {
+  const repo = 'someone/open-artifact';
+  const sha = 'a'.repeat(40);
+  const atom = [
+    `<link rel="alternate" type="text/html" href="https://github.com/${repo}/releases/tag/desktop-win-v0.26.6"/>`,
+    `<link rel="alternate" type="text/html" href="https://github.com/${repo}/releases/tag/desktop-win-v0.26.5"/>`,
+    `<link rel="alternate" type="text/html" href="https://github.com/${repo}/releases/tag/desktop-v9.0.0"/>`,
+    `<link rel="alternate" type="text/html" href="https://github.com/other/repo/releases/tag/desktop-win-v9.0.0"/>`,
+    `<link rel="alternate" type="text/html" href="https://github.com/${repo}/releases/tag/desktop-win-v0.26.1"/>`,
+  ].join('\n');
+  const asked: string[] = [];
+  const fetchText = async (url: string) => {
+    asked.push(url);
+    if (url === `https://github.com/${repo}/releases.atom`) return atom;
+    // 0.26.6 is still uploading (no RELEASES yet): 0.26.5 is the newest one there.
+    if (url === `${windowsReleaseBase('0.26.5', repo)}/${WINDOWS_FEED}`) return `${sha} ${windowsPackage('0.26.5')} 1234\n`;
+    throw new Error('GitHub HTTP 404');
+  };
+  const rows = await githubWindowsReleases(fetchText, AbortSignal.timeout(1000), repo, '0.26.3');
+  assert.ok(asked.every((url) => !url.includes('api.github.com')));
+  const found = selectRelease(rows, '0.26.3', { repository: repo, platform: 'win32' });
+  assert.equal(found?.version, '0.26.5');
+  assert.equal(found?.size, 1234);
+  assert.equal(found?.feed, `${windowsReleaseBase('0.26.5', repo)}/${WINDOWS_FEED}`);
+  assert.deepEqual(validateWindowsFeed(`${sha} ${windowsPackage('0.26.5')} 1234`, found!), { sha1: sha, name: windowsPackage('0.26.5'), size: 1234 });
+  // Nothing newer than the app: no release, and no RELEASES asked for.
+  asked.length = 0;
+  assert.deepEqual(await githubWindowsReleases(fetchText, AbortSignal.timeout(1000), repo, '0.26.6'), []);
+  assert.deepEqual(asked, [`https://github.com/${repo}/releases.atom`]);
 });

@@ -90,6 +90,38 @@ export async function githubReleases(fetchJson: (url: string, signal: AbortSigna
   throw new Error('GitHub release history exceeds the update search limit');
 }
 
+/**
+ * A fork's Windows releases without GitHub's API, whose anonymous limit (60 requests an hour for the whole address,
+ * shared with every other program there) answers 403 once spent: the repository's release feed
+ * (`github.com/<repo>/releases.atom`, published releases only, newest first) names the tags, and each candidate's
+ * `RELEASES` (`sha1 name size`) gives its package's size. Returns release rows in the API's shape for
+ * {@link selectRelease}: the newest `desktop-win-v` version above `current` whose `RELEASES` is there, or none.
+ */
+export async function githubWindowsReleases(fetchText: (url: string, signal: AbortSignal) => Promise<string>, signal: AbortSignal, repository: string, current: string) {
+  if (!validRepository(repository)) throw new Error('Invalid desktop release');
+  const atom = await fetchText(`https://github.com/${repository}/releases.atom`, signal);
+  const versions = new Set<string>();
+  const escaped = repository.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const tag = new RegExp(`https://github\\.com/${escaped}/releases/tag/${WINDOWS_TAG}([0-9A-Za-z.+-]+)`, 'g');
+  for (const match of atom.matchAll(tag)) if (stableVersion(match[1]!) && compareVersions(match[1]!, current) > 0) versions.add(match[1]!);
+  for (const version of [...versions].sort((a, b) => compareVersions(b, a))) {
+    let text: string;
+    try {
+      text = await fetchText(`${windowsReleaseBase(version, repository)}/${WINDOWS_FEED}`, signal);
+    } catch {
+      continue; // A release still uploading, or one without the Windows files.
+    }
+    const line = text.replace(/^\uFEFF/, '').split(/\r?\n/).map(row => row.trim()).find(Boolean) ?? '';
+    const [, name, size] = line.split(/\s+/);
+    if (name !== windowsPackage(version) || !Number.isSafeInteger(Number(size)) || Number(size) <= 0) continue;
+    return [{
+      tag_name: `${WINDOWS_TAG}${version}`, draft: false, prerelease: false, body: '',
+      assets: [{ name: WINDOWS_FEED, state: 'uploaded', size: text.length }, { name, state: 'uploaded', size: Number(size) }],
+    }];
+  }
+  return [];
+}
+
 /** Ignore drafts, prereleases, npm releases, older versions and older desktop releases without an update feed. */
 export function selectRelease(releases: unknown[], current: string, target: UpdateTarget = DEFAULT_TARGET): DesktopRelease | null {
   let newest: DesktopRelease | null = null;

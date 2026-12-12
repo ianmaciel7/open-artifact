@@ -1,7 +1,7 @@
 import { app, autoUpdater, net } from 'electron';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DEFAULT_TARGET, githubReleases, validateFeed, validateWindowsFeed, validRepository, windowsReleaseBase, type UpdateTarget } from './app-update-feed.ts';
+import { DEFAULT_TARGET, githubReleases, githubWindowsReleases, validateFeed, validateWindowsFeed, validRepository, windowsReleaseBase, type UpdateTarget } from './app-update-feed.ts';
 import { AppUpdates, updateAvailability, type AppUpdateDeps } from './app-update.ts';
 import { downloadUpdateZip, nativeUpdateServer } from './app-update-download.ts';
 
@@ -10,10 +10,12 @@ async function fetchJson(url: string, signal: AbortSignal) {
   return JSON.parse(await fetchText(url, signal)) as unknown;
 }
 
-async function fetchText(url: string, signal: AbortSignal) {
+async function fetchText(url: string, signal: AbortSignal, accept = 'application/json') {
   const response = await net.fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), cache: 'no-store', headers: {
-    Accept: 'application/json', 'User-Agent': `Open-Artifacts-Desktop/${app.getVersion()}`,
+    Accept: accept, 'User-Agent': `Open-Artifacts-Desktop/${app.getVersion()}`,
   } });
+  // GitHub's anonymous limit is per address, shared with every program on this network: it answers 403 or 429 once spent.
+  if (response.status === 403 || response.status === 429) throw new Error(`GitHub HTTP ${response.status} (too many requests from this network for now; the next check tries again)`);
   if (!response.ok) throw new Error(`GitHub HTTP ${response.status}`);
   if (!response.body) throw new Error('Empty GitHub response');
   const reader = response.body.getReader();
@@ -46,7 +48,7 @@ export function electronAppUpdates(options: Pick<AppUpdateDeps, 'preferences' | 
     ? 'platform' : updateAvailability(app.isPackaged, release, options.testMode, process.platform, process.arch);
   const updates = new AppUpdates({
     ...options, current: app.getVersion(), unavailable, target,
-    releases: signal => githubReleases(fetchJson, signal, target.repository),
+    releases: signal => windows ? githubWindowsReleases((url, s) => fetchText(url, s, '*/*'), signal, target.repository, app.getVersion()) : githubReleases(fetchJson, signal, target.repository),
     feed: fetchJson,
     async download(release, signal, progress) {
       const feed = validateFeed(await fetchJson(release.feed, signal), release);
@@ -61,7 +63,7 @@ export function electronAppUpdates(options: Pick<AppUpdateDeps, 'preferences' | 
     },
     install: () => autoUpdater.quitAndInstall(),
     ...(windows ? ({
-      async verify(found, signal) { validateWindowsFeed(await fetchText(found.feed, signal), found); },
+      async verify(found, signal) { validateWindowsFeed(await fetchText(found.feed, signal, '*/*'), found); },
       // Squirrel.Windows downloads the package `RELEASES` names, checks its SHA-1 and stages it; the next start runs it.
       download(found) {
         autoUpdater.setFeedURL({ url: windowsReleaseBase(found.version, target.repository) });
