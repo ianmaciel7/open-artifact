@@ -5,7 +5,7 @@ import type { Log } from './types.ts';
  * home (they are this app's, not the library's). What the window remembers between runs: whether the sidebar is
  * collapsed, the look (`theme`: `system`, `light` or `dark`), the language (`locale`: `system`, `en` or `zh-CN`) and
  * where new artifacts go (`artifactsFolder`: an absolute folder, or empty for the library's own default), and desktop
- * update preferences (`appAutoCheck`: true, `appAutoDownload`: false; separate from the runtime's policy), and the
+ * update preferences (`appAutoCheck`: true, `appAutoDownload`: false, true on Windows; separate from the runtime's policy), and the
  * version of this app the agent apps' plugin notice was last decided for (`agentsNoticeVersion`: shown once per new
  * version). A file that is missing or does not parse is the defaults, and a value it holds that is not one of a setting's choices
  * is that setting's default; a write that fails is logged and the setting lasts the run.
@@ -30,7 +30,8 @@ export const DEFAULTS: Readonly<SettingsValues> = Object.freeze({
   artifactsFolder: '',
   autoPublishAsked: false,
   appAutoCheck: true,
-  appAutoDownload: false,
+  // Windows: Squirrel stages the update in the background and the next start runs it, so it downloads by itself.
+  appAutoDownload: process.platform === 'win32',
   agentsNoticeVersion: '',
 });
 

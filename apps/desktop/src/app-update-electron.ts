@@ -1,12 +1,16 @@
 import { app, autoUpdater, net } from 'electron';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { githubReleases, validateFeed } from './app-update-feed.ts';
+import { DEFAULT_TARGET, githubReleases, validateFeed, validateWindowsFeed, validRepository, windowsReleaseBase, type UpdateTarget } from './app-update-feed.ts';
 import { AppUpdates, updateAvailability, type AppUpdateDeps } from './app-update.ts';
 import { downloadUpdateZip, nativeUpdateServer } from './app-update-download.ts';
 
 /** Chromium networking follows the system proxy, as in BaoCut. All remote endpoints are derived in the main process. */
 async function fetchJson(url: string, signal: AbortSignal) {
+  return JSON.parse(await fetchText(url, signal)) as unknown;
+}
+
+async function fetchText(url: string, signal: AbortSignal) {
   const response = await net.fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), cache: 'no-store', headers: {
     Accept: 'application/json', 'User-Agent': `Open-Artifacts-Desktop/${app.getVersion()}`,
   } });
@@ -23,17 +27,26 @@ async function fetchJson(url: string, signal: AbortSignal) {
       if (size > 4 * 1024 * 1024) throw new Error('GitHub response is too large');
       chunks.push(value);
     }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+    return Buffer.concat(chunks).toString('utf8');
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
 export function electronAppUpdates(options: Pick<AppUpdateDeps, 'preferences' | 'save' | 'confirmInstall' | 'openNotes' | 'changed' | 'log'> & { testMode: boolean }) {
   let release = false;
-  try { release = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')).desktopUpdates === true; } catch { /* development */ }
-  const unavailable = updateAvailability(app.isPackaged, release, options.testMode, process.platform, process.arch);
+  let repository: unknown;
+  try {
+    const meta = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'));
+    release = meta.desktopUpdates === true;
+    repository = meta.desktopUpdateRepository;
+  } catch { /* development */ }
+  const windows = process.platform === 'win32';
+  const target: UpdateTarget = { repository: validRepository(repository) ? repository : DEFAULT_TARGET.repository, platform: windows ? 'win32' : 'darwin' };
+  // A Windows package checks only when its release named the repository its updates come from (a fork's own build).
+  const unavailable = windows && !(release && validRepository(repository)) && !options.testMode
+    ? 'platform' : updateAvailability(app.isPackaged, release, options.testMode, process.platform, process.arch);
   const updates = new AppUpdates({
-    ...options, current: app.getVersion(), unavailable,
-    releases: signal => githubReleases(fetchJson, signal),
+    ...options, current: app.getVersion(), unavailable, target,
+    releases: signal => githubReleases(fetchJson, signal, target.repository),
     feed: fetchJson,
     async download(release, signal, progress) {
       const feed = validateFeed(await fetchJson(release.feed, signal), release);
@@ -47,6 +60,14 @@ export function electronAppUpdates(options: Pick<AppUpdateDeps, 'preferences' | 
       autoUpdater.checkForUpdates();
     },
     install: () => autoUpdater.quitAndInstall(),
+    ...(windows ? ({
+      async verify(found, signal) { validateWindowsFeed(await fetchText(found.feed, signal), found); },
+      // Squirrel.Windows downloads the package `RELEASES` names, checks its SHA-1 and stages it; the next start runs it.
+      download(found) {
+        autoUpdater.setFeedURL({ url: windowsReleaseBase(found.version, target.repository) });
+        autoUpdater.checkForUpdates();
+      },
+    } satisfies Pick<AppUpdateDeps, 'verify' | 'download'>) : {}),
   });
   // Never initialize Squirrel on development, ad hoc, unsupported or test builds.
   if (!unavailable) {

@@ -143,7 +143,7 @@ describe('the look and the language in the artifact views', () => {
       artifactsFolder: '',
       autoPublishAsked: false,
       appAutoCheck: true,
-      appAutoDownload: false,
+      appAutoDownload: process.platform === 'win32',
     });
     await app.quit();
     app = null;

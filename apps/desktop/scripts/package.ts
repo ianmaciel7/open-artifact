@@ -76,10 +76,17 @@ rmSync(stage, { recursive: true, force: true });
 mkdirSync(join(stage, 'out'), { recursive: true });
 for (const entry of ['main.mjs', 'preload.cjs', 'notice-preload.cjs', 'artifact-preload.cjs', 'renderer', ...(windows ? ['icon.png'] : []), 'CHANGELOG.md'])
   cpSync(join(here, 'out', entry), join(stage, 'out', entry), { recursive: true });
-// The desktop updater is macOS's (`app-update.ts`): a Windows package never checks, release or not.
+// The desktop updater (`app-update.ts`): a macOS release checks this app's repository; a Windows package checks only
+// when its release names the repository its updates come from (OA_DESKTOP_UPDATE_REPOSITORY, a fork's own build, which
+// also publishes Squirrel's `RELEASES` and package; `.github/workflows/desktop-windows.yml`).
+const updateRepository = windows && release ? process.env.OA_DESKTOP_UPDATE_REPOSITORY?.trim() || '' : '';
+if (updateRepository && !/^[\w.-]+\/[\w.-]+$/.test(updateRepository)) fail(`OA_DESKTOP_UPDATE_REPOSITORY is not owner/name: ${updateRepository}`);
 writeFileSync(
   join(stage, 'package.json'),
-  `${JSON.stringify({ name: pkg.name, productName: NAME, version: pkg.version, description: pkg.description, type: 'module', main: 'out/main.mjs', license: pkg.license, desktopUpdates: release && !windows }, null, 2)}\n`,
+  `${JSON.stringify({
+    name: pkg.name, productName: NAME, version: pkg.version, description: pkg.description, type: 'module', main: 'out/main.mjs', license: pkg.license,
+    desktopUpdates: release && (!windows || !!updateRepository), ...(updateRepository ? { desktopUpdateRepository: updateRepository } : {}),
+  }, null, 2)}\n`,
 );
 const icon = windows ? writeIco(join(dist, 'icon.ico')) : writeIcns(join(dist, 'icon.icns'));
 // The icons of artifacts installed as apps, one per type (`Contents/Resources/app-icons/<type>.icns`): macOS only.
@@ -143,7 +150,7 @@ rmSync(stage, { recursive: true, force: true });
 if (windows) {
   if (release) {
     const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: here, encoding: 'utf8' }).trim();
-    await distributeWindows(appDir, pkg.version, icon, dist, source);
+    await distributeWindows(appDir, pkg.version, icon, dist, source, !!updateRepository);
   }
   console.log(`package: ${join(appDir, `${NAME}.exe`)}`);
 } else {

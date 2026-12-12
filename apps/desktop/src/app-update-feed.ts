@@ -36,6 +36,40 @@ export function updateFeed(version: string, size: number, sha256: string, reposi
   };
 }
 
+/**
+ * Where an app looks for its updates. macOS: `desktop-v<version>` releases of `repository` with the JSON feed and the
+ * signed ZIP (above). Windows: `desktop-win-v<version>` releases with Squirrel.Windows' `RELEASES` file and the full
+ * package it names; Squirrel itself downloads and checks the package (by its SHA-1 in `RELEASES`), and the update takes
+ * effect at the next start. A fork names its own repository at packaging (`desktopUpdateRepository`).
+ */
+export interface UpdateTarget { repository: string; platform: 'darwin' | 'win32' }
+export const DEFAULT_TARGET: UpdateTarget = Object.freeze({ repository: UPDATE_REPOSITORY, platform: 'darwin' });
+export const WINDOWS_TAG = 'desktop-win-v';
+/** Squirrel's package id (`scripts/windows-distribution.ts`, `SQUIRREL_NAME`) names the package. */
+export const windowsPackage = (version: string) => `OpenArtifacts-${version}-full.nupkg`;
+export const WINDOWS_FEED = 'RELEASES';
+
+export function validRepository(repository: unknown): repository is string {
+  return typeof repository === 'string' && repository === repository.trim() && /^[\w.-]+\/[\w.-]+$/.test(repository) &&
+    repository.split('/').every(part => !/^\.+$/.test(part));
+}
+
+export function windowsReleaseBase(version: string, repository: string) {
+  if (!stableVersion(version) || !validRepository(repository)) throw new Error('Invalid desktop release');
+  return `https://github.com/${repository}/releases/download/${WINDOWS_TAG}${version}`;
+}
+
+/** Fail closed: `RELEASES` names exactly the full package of `release`, at its size, with a SHA-1. */
+export function validateWindowsFeed(text: unknown, release: Pick<DesktopRelease, 'version' | 'size'>) {
+  if (typeof text !== 'string') throw new Error('Invalid update feed');
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (lines.length !== 1) throw new Error('Update feed lists other packages');
+  const [sha1, name, size, ...rest] = lines[0]!.split(/\s+/);
+  if (rest.length || !/^[A-Fa-f0-9]{40}$/.test(sha1 ?? '') || name !== windowsPackage(release.version) || Number(size) !== release.size)
+    throw new Error('Update feed package differs');
+  return { sha1: sha1!.toLowerCase(), name, size: release.size };
+}
+
 export interface DesktopRelease {
   version: string;
   feed: string;
@@ -44,10 +78,11 @@ export interface DesktopRelease {
   size: number;
 }
 
-export async function githubReleases(fetchJson: (url: string, signal: AbortSignal) => Promise<unknown>, signal: AbortSignal) {
+export async function githubReleases(fetchJson: (url: string, signal: AbortSignal) => Promise<unknown>, signal: AbortSignal, repository = UPDATE_REPOSITORY) {
+  if (!validRepository(repository)) throw new Error('Invalid desktop release');
   const all: unknown[] = [];
   for (let page = 1; page <= 10; page++) {
-    const rows = await fetchJson(`https://api.github.com/repos/${UPDATE_REPOSITORY}/releases?per_page=100&page=${page}`, signal);
+    const rows = await fetchJson(`https://api.github.com/repos/${repository}/releases?per_page=100&page=${page}`, signal);
     if (!Array.isArray(rows)) throw new Error('Invalid GitHub releases response');
     all.push(...rows);
     if (rows.length < 100) return all;
@@ -56,20 +91,32 @@ export async function githubReleases(fetchJson: (url: string, signal: AbortSigna
 }
 
 /** Ignore drafts, prereleases, npm releases, older versions and older desktop releases without an update feed. */
-export function selectRelease(releases: unknown[], current: string): DesktopRelease | null {
+export function selectRelease(releases: unknown[], current: string, target: UpdateTarget = DEFAULT_TARGET): DesktopRelease | null {
   let newest: DesktopRelease | null = null;
+  const prefix = target.platform === 'win32' ? WINDOWS_TAG : 'desktop-v';
   for (const input of releases) {
     const release = record(input);
     if (release.draft !== false || release.prerelease !== false || typeof release.tag_name !== 'string') continue;
-    const version = release.tag_name.startsWith('desktop-v') ? release.tag_name.slice(9) : '';
+    const version = release.tag_name.startsWith(prefix) ? release.tag_name.slice(prefix.length) : '';
     if (!stableVersion(version) || compareVersions(version, current) <= 0 || (newest && compareVersions(version, newest.version) <= 0)) continue;
     const assets = Array.isArray(release.assets) ? release.assets.map(record) : [];
+    if (target.platform === 'win32') {
+      const feed = assets.find(asset => asset.name === WINDOWS_FEED && asset.state === 'uploaded');
+      const nupkg = assets.find(asset => asset.name === windowsPackage(version) && asset.state === 'uploaded');
+      if (!feed || !nupkg || !Number.isSafeInteger(nupkg.size) || Number(nupkg.size) <= 0) continue;
+      newest = {
+        version, feed: `${windowsReleaseBase(version, target.repository)}/${WINDOWS_FEED}`,
+        page: `https://github.com/${target.repository}/releases/tag/${WINDOWS_TAG}${version}`,
+        notes: typeof release.body === 'string' ? release.body.slice(0, 100_000) : '', size: Number(nupkg.size),
+      };
+      continue;
+    }
     const feed = assets.find(asset => asset.name === UPDATE_FEED && asset.state === 'uploaded');
     const zip = assets.find(asset => asset.name === `Open-Artifacts-${version}-darwin-arm64.zip` && asset.state === 'uploaded');
     if (!feed || !zip || !Number.isSafeInteger(zip.size) || Number(zip.size) <= 0) continue;
     newest = {
-      version, feed: `${releaseBase(version)}/${UPDATE_FEED}`,
-      page: `https://github.com/${UPDATE_REPOSITORY}/releases/tag/desktop-v${version}`,
+      version, feed: `${releaseBase(version, target.repository)}/${UPDATE_FEED}`,
+      page: `https://github.com/${target.repository}/releases/tag/desktop-v${version}`,
       notes: typeof release.body === 'string' ? release.body.slice(0, 100_000) : '', size: Number(zip.size),
     };
   }
