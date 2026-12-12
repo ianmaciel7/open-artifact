@@ -181,6 +181,20 @@ describe('MCP tools', () => {
     assert.equal(await host.catalog.countOwnedArtifacts(ada.id), count);
   });
 
+  it('never lets an agent confirm a move that changes sharing', async () => {
+    const made = await host.tool(adaToken, 'ArtifactFolders', { action: 'create', name: 'Shared destination' });
+    const folder = (made.folder as { id: string }).id;
+    await host.catalog.upsertFolderGrant({ folderId: folder, subjectKind: 'user', subject: bo.id, role: 'viewer', createdBy: ada.id });
+    const published = await host.tool(adaToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Stays private' });
+    const id = idOf(published.url);
+    const move = { action: 'move', kind: 'artifact', id, to: folder };
+    const refused = await host.tool(adaToken, 'ArtifactFolders', move);
+    assert.equal((refused.error as { code: string }).code, 'not_granted');
+    assert.ok(!JSON.stringify(refused).includes('digest'));
+    assert.ok((await host.tool(adaToken, 'ArtifactFolders', { ...move, confirm: 'any' })).error);
+    assert.equal(await host.catalog.artifactFolderId(id), null);
+  });
+
   it('manages folders using native routes through the OAuth MCP', async () => {
     const create = await host.tool(adaToken, 'ArtifactFolders', { action: 'create', name: 'Folder API test' });
     const id = (create.folder as { id: string }).id;
