@@ -33,6 +33,8 @@ Check available types silently with `Artifact {action: "list", scope: "types"}` 
 
 Hosted Cloudflare MCP also offers `Artifact {action: "copy", url, library_folder?, title?, copy_key}` for static Pages you own. It copies text and binary content internally (up to 500 files, 128 MiB total and 16 MiB per file), verifies SHA-256 and refuses source changes. Use a unique operation key for each copy and reuse that key only for the same request. Only private destinations are supported; omitted means the library root. Runtime state, permission approvals, comments and history are not copied; persisted document stores are refused. Other types and local MCP do not offer this action.
 
+Hosted MCP also supports `move` (explicit source and destination private folder IDs, or `top`), `rename` (library title), `pin`, `unpin`, `list {trashed: true}` and `restore`. Moves that change shared access must use the Library UI. Restore applies the existing access settings again. These actions do not edit content files.
+
 ### B. CLI fallback (any agent without MCP tools)
 
 The skill folder bundles the daemon and CLI entrypoint (`<skill>/scripts/open-artifacts.mjs`). Pass the exact same JSON payload as one shell-quoted argument; JSON is printed to stdout:
