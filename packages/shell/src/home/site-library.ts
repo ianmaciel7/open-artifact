@@ -9,9 +9,9 @@
  * Nothing here touches the DOM when imported, so the tests run it in Node.
  */
 import type { PageApi, PageHost, SettingsApi } from '@openartifactsai/library-page';
-import { deleteAnswer, folderList, pageView, RouteError, type PageArtifact, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
+import { deleteAnswer, folderList, pageView, typeTiles, RouteError, type PageArtifact, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
 import { en, zh, fill, type Key } from '@openartifactsai/library-page/words';
-import { LIBRARY_ROUTES, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent } from '@openartifactsai/protocol';
+import { LIBRARY_ROUTES, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent, type TypeView } from '@openartifactsai/protocol';
 import type { MessageKey } from '../lib/i18n.ts';
 import type { ModelsApi } from '../lib/models-backend.ts';
 import type { HomeHost } from './host.ts';
@@ -49,8 +49,8 @@ function folderOf(answer: { folder?: FolderView }): PageFolder {
 }
 
 /**
- * The page's routes over the site's Library API (same-origin, JSON). A site makes no artifact from the home page (it
- * has its Upload), takes no thumbnail and opens nothing in a session: an artifact opens at its Shell's address. A
+ * The page's routes over the site's Library API (same-origin, JSON). Signed-in people can create installed types.
+ * The site takes no thumbnail and opens nothing in a session: an artifact opens at its Shell's address. A
  * refusal throws a `RouteError` with the site's code, and with the error body's `preview` for a move that changes who
  * can open something (`move_preview_required`, `move_preview_stale`).
  */
@@ -63,10 +63,10 @@ export function siteApi(options: SiteApiOptions): PageApi {
   return {
     async list() {
       const answer = await get<{ artifacts?: ArtifactView[] }>(LIBRARY_ROUTES.artifacts);
-      // No type tiles: a site's home page makes nothing of a type (its Upload brings artifacts in).
+      const types = options.folders ? await get<{ types?: TypeView[] }>('artifacts.creatable') : { types: [] };
       const artifacts = forHost(answer.artifacts ?? [], options.app?.()?.library ?? null).map(siteArtifact);
       listed = new Map(artifacts.map((a) => [a.id, a]));
-      return { artifacts, types: [] };
+      return { artifacts, types: typeTiles(types.types ?? []) };
     },
     async open(id) {
       const artifact = listed.get(id);
@@ -109,10 +109,22 @@ export function siteApi(options: SiteApiOptions): PageApi {
   };
 }
 
+/** A host advertises the server-side Page copy capability rather than exposing a nonfunctional menu. */
+export async function siteCanCopyPages(fetcher: typeof fetch = fetch): Promise<boolean> {
+  return (await libraryCall<{ copyPages?: boolean }>(fetcher, 'artifacts.creatable')).copyPages === true;
+}
+
+/** Server-side content duplication; the request key is stable for retries of the same dialog. */
+export async function siteCopyPage(input: { id: string; title: string; folderId: string | null; copyKey: string }, fetcher: typeof fetch = fetch): Promise<PageArtifact> {
+  return siteArtifact(await libraryCall<ArtifactView>(fetcher, 'artifacts.copy', { body: input }));
+}
+
 /** What {@link siteHost} needs from the home page; replaceable in tests. */
 export interface SiteHostEnv {
   /** The site's own address (`HomeBoot.cloud.appOrigin`): a folder's link is on it. */
   appOrigin: string;
+  /** Starts a new artifact for a signed-in person. No callback: creation is unavailable. */
+  create?(type?: { id: string; title: string }, into?: string | null): void;
   /** The app that frames the home page now (null: none). */
   app(): HomeHost | null;
   /** Sends the app a message (the home page's `toHost`). */
@@ -129,14 +141,14 @@ export interface SiteHostEnv {
 }
 
 /**
- * The page's {@link PageHost} on a site: it starts no session and makes no artifact here (the home page's Upload
- * does), so the page's New offers folders only. An artifact opens in the app that frames the home page when it shows
+ * The page's {@link PageHost} on a site: it starts no agent session. A signed-in person's creation callback adds
+ * installed types to New alongside folders. An artifact opens in the app that frames the home page when it shows
  * artifacts, else at its Shell's address in the page's place. A folder's link is its page on the site (`/f/<id>`).
  */
 export function siteHost(env: SiteHostEnv): PageHost {
   return {
-    canCreate: () => false,
-    create: () => {},
+    canCreate: () => !!env.create,
+    create: (type, into) => env.create?.(type, into),
     folderLink: (id) => `${env.appOrigin}${pathOfFolder(id)}`,
     ...(env.shareFolder ? { shareFolder: (folder: PageFolder) => env.shareFolder!(folder) } : {}),
     away: () => false,

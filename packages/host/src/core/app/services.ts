@@ -19,6 +19,11 @@ export const IMPORT_MAX_BYTES = 100 * 1024 * 1024;
 
 export interface AppServices {
   events: HostEvents;
+  /** Installed artifact types that the signed-in web library can create. */
+  creation?: {
+    types(): Array<{ id: string; title: string; description: string }>;
+    scaffold(input: { id: string; type: string; title: string }): Promise<void>;
+  };
   /** The live role lookup (decision 15), configured with the same `groupsOf` as the rooms. */
   access: AccessCache;
   /** The page address the Shell frames for this principal (`url`, with the Shell parameter) and the bare page (`pageUrl`). */
@@ -63,6 +68,8 @@ export interface AppServices {
    * The catalog rows are the caller's. Without it `artifacts.purge` is not offered.
    */
   removeArtifact?(artifactId: string): Promise<void>;
+  /** Copy static Page content through the same verified platform service as hosted MCP. */
+  copyPage?(input: { source: string; id: string; title: string }): Promise<{ files: number; bytes: number }>;
   /**
    * Days an artifact stays in the trash before the upkeep deletes it for good (`OA_TRASH_DAYS`; 0: never), for the
    * home page's note. Left out: the page says nothing of a limit.

@@ -10,7 +10,7 @@
   },
   "devDependencies": {
     "esbuild": "0.25.12",
-    "wrangler": "4.166.0"
+    "wrangler": "4.173.1"
   },
   "license": "Apache-2.0"
 }

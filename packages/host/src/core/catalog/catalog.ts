@@ -721,13 +721,16 @@ export class Catalog {
     workspaceId?: string | null;
     /** An explicitly selected, private folder owned by ownerUser. Checked again in the INSERT. */
     privateFolderId?: string | null;
+    /** Web Library placement, authorized by the native route before calling this method. */
+    folderId?: string | null;
     generalAccess?: GeneralAccess;
     settings?: Partial<ArtifactSettings>;
   }): Promise<ArtifactRow> {
     const id = input.id ?? newArtifactId(this.#now());
     if (!ARTIFACT_ID.test(id)) throw httpError('invalid_argument', `Not an artifact id: ${id}`);
     const now = this.#iso();
-    const folderId = input.privateFolderId ?? null;
+    if (input.privateFolderId !== undefined && input.folderId !== undefined) throw httpError('invalid_argument', 'Use only one folder placement option.');
+    const folderId = input.privateFolderId ?? input.folderId ?? null;
     // File the artifact in the same statement that publishes its catalog row. Refuse a folder
     // deleted, transferred, or shared while the platform was preparing the content.
     const inserted = await this.driver.run(
@@ -736,11 +739,11 @@ export class Catalog {
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?
        WHERE ? IS NULL OR (
          EXISTS (SELECT 1 FROM folders WHERE id = ?)
-         AND NOT EXISTS (
+         AND (? = 0 OR NOT EXISTS (
            SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id
            WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted'
              OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id)
-         )
+         ))
        )`,
       [
         folderId,
@@ -757,10 +760,14 @@ export class Catalog {
         folderId,
         folderId,
         folderId,
+        input.privateFolderId !== undefined ? 1 : 0,
         input.ownerUser,
       ],
     );
-    if (inserted.changes !== 1) throw httpError('conflict', 'The destination folder is no longer private, owned by you, and present.', { status: 409 });
+    if (inserted.changes !== 1) {
+      if (input.privateFolderId !== undefined) throw httpError('conflict', 'The destination folder is no longer private, owned by you, and present.', { status: 409 });
+      throw httpError('not_found', 'The destination folder no longer exists.');
+    }
     return (await this.getArtifact(id))!;
   }
 
@@ -1306,7 +1313,7 @@ export class Catalog {
    * (`folder_limit`), the parent holds `limits.children` (`folder_full`), the parent is `limits.depth` deep
    * (`folder_depth_limit`). Whether the person may make a folder there is the caller's to check (`add_child`).
    */
-  async createFolder(input: { name: unknown; parentId?: string | null; createdBy: string; description?: string | null; linkKey?: string | null }, options: { limits?: FolderLimits } = {}): Promise<FolderRow> {
+  async createFolder(input: { name: unknown; parentId?: string | null; createdBy: string; description?: string | null; linkKey?: string | null }, options: { limits?: FolderLimits; privateParent?: boolean } = {}): Promise<FolderRow> {
     const limits = options.limits ?? FOLDER_LIMITS;
     const checked = folderName(typeof input.name === 'string' ? input.name : '');
     if ('problem' in checked) throw folderNameRefused(checked.problem);
@@ -1314,6 +1321,7 @@ export class Catalog {
     const parent = parentId === null ? undefined : await this.getFolder(parentId);
     if (parentId !== null && !parent) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(parentId)} to make it in.`);
     const owner = parent?.ownerUser ?? input.createdBy;
+    if (options.privateParent && owner !== input.createdBy) throw httpError('not_granted', 'Only your private folders may be used here.');
     const tree = await this.listFoldersOf(owner);
     const byId = new Map(tree.map((folder) => [folder.id, folder]));
     if (tree.length >= limits.folders) throw folderRefused(FOLDER_ERRORS.limit, `The library holds ${limits.folders} folders, as many as it can.`);
@@ -1323,7 +1331,7 @@ export class Catalog {
     if (parentId !== null && folderLevel(tree, parentId) >= limits.depth) throw folderRefused(FOLDER_ERRORS.depthLimit, `Folders go ${limits.depth} levels deep at most.`);
     const id = newFolderId(this.#now());
     const now = this.#iso();
-    await this.driver.run('INSERT INTO folders (id, owner_user, created_by, name, parent_id, general_access, description, link_key, etag, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)', [
+    const values: SqlValue[] = [
       id,
       owner,
       input.createdBy,
@@ -1334,7 +1342,17 @@ export class Catalog {
       input.linkKey ?? null,
       now,
       now,
-    ]);
+    ];
+    if (options.privateParent) {
+      const snapshot = JSON.stringify(tree.map((f) => [f.id, f.etag]));
+      const result = await this.driver.run(`WITH RECURSIVE ${chainCte('SELECT ?, 0')}
+        INSERT INTO folders (id, owner_user, created_by, name, parent_id, general_access, description, link_key, etag, created_at, updated_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?
+        WHERE (? IS NULL OR NOT EXISTS (SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted' OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id)))
+        AND (SELECT COUNT(*) FROM folders WHERE owner_user = ?) = json_array_length(?)
+        AND NOT EXISTS (SELECT 1 FROM json_each(?) s LEFT JOIN folders f ON f.id = json_extract(s.value, '$[0]') WHERE f.id IS NULL OR f.etag <> json_extract(s.value, '$[1]'))`, [parentId, ...values, parentId, owner, owner, snapshot, snapshot]);
+      if (result.changes !== 1) throw httpError('conflict', 'The destination or folder tree changed. Read again.', { status: 409 });
+    } else await this.driver.run('INSERT INTO folders (id, owner_user, created_by, name, parent_id, general_access, description, link_key, etag, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)', values);
     return (await this.getFolder(id))!;
   }
 
@@ -1443,15 +1461,29 @@ export class Catalog {
     return { moved: { artifacts: filed, folders: children.length }, affected };
   }
 
+  /** MCP only: atomically delete a truly empty, private folder. Never relocate its contents. */
+  async deleteEmptyPrivateFolder(id: string, owner: string, etag: string): Promise<void> {
+    const deleted = await this.driver.run(`WITH RECURSIVE ${chainCte('SELECT ?, 0')}
+      DELETE FROM folders WHERE id = ? AND owner_user = ? AND etag = ? AND link_key IS NULL
+      AND NOT EXISTS (SELECT 1 FROM folders child WHERE child.parent_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM artifacts WHERE folder_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM folder_links WHERE folder_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM folder_guests WHERE folder_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted' OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id))`, [id, id, owner, etag, id, id, id, id, owner]);
+    if (deleted.changes !== 1) throw httpError('conflict', 'The folder is not empty, is linked/shared, or changed. Nothing was deleted.', { status: 409 });
+    await this.driver.run('DELETE FROM folder_pins WHERE folder_id = ?', [id]);
+  }
+
   /**
    * Moves a folder into another of the same tree (`to`; `null`: the top level). With `from`, refused
    * (`moved_elsewhere`) when its parent now is another. Someone else's folder takes no folder (`folder_closed`): a
    * tree has one owner. `moved` is false when it was there already (nothing written).
    */
-  async moveFolder(id: string, to: string | null, options: { from?: string | null; limits?: FolderLimits } = {}): Promise<{ folder: FolderRow; moved: boolean } & FolderAccessChange> {
+  async moveFolder(id: string, to: string | null, options: { from?: string | null; limits?: FolderLimits; privateOwner?: string; etag?: string } = {}): Promise<{ folder: FolderRow; moved: boolean } & FolderAccessChange> {
     const limits = options.limits ?? FOLDER_LIMITS;
     const folder = await this.getFolder(id);
     if (!folder) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
+    if (options.privateOwner !== undefined && (folder.ownerUser !== options.privateOwner || staleEtag(folder, options.etag))) throw folderStale(folder);
     const target = to === null ? null : await this.getFolder(to);
     if (to !== null && !target) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(to)} to move it to.`);
     const tree = await this.listFoldersOf(folder.ownerUser);
@@ -1462,7 +1494,17 @@ export class Catalog {
     if (refusal === 'here') return { folder, moved: false, affected: [] };
     if (refusal) throw folderRefused(MOVE_REFUSAL_ERRORS[refusal], moveRefusedMessage(refusal, limits));
     const affected = await this.folderSubtreeArtifacts(id);
-    await this.driver.batch([{ sql: 'UPDATE folders SET parent_id = ?, updated_at = ?, etag = etag + 1 WHERE id = ?', params: [to, this.#iso(), id] }, bumpSubtree(id)]);
+    if (options.privateOwner !== undefined) {
+      const snapshot = JSON.stringify(tree.map((f) => [f.id, f.etag]));
+      const roots = JSON.stringify([id, ...(to ? [to] : [])]);
+      const result = await this.driver.run(`WITH RECURSIVE ${chainCte('SELECT value, 0 FROM json_each(?)')}
+        UPDATE folders SET parent_id = ?, updated_at = ?, etag = etag + 1 WHERE id = ? AND owner_user = ? AND etag = ?
+        AND NOT EXISTS (SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted' OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id))
+        AND (SELECT COUNT(*) FROM folders WHERE owner_user = ?) = json_array_length(?)
+        AND NOT EXISTS (SELECT 1 FROM json_each(?) s LEFT JOIN folders f ON f.id = json_extract(s.value, '$[0]') WHERE f.id IS NULL OR f.etag <> json_extract(s.value, '$[1]'))`, [roots, to, this.#iso(), id, options.privateOwner, folder.etag, options.privateOwner, options.privateOwner, snapshot, snapshot]);
+      if (result.changes !== 1) throw httpError('conflict', 'The folder tree changed. Read again.', { status: 409 });
+      await this.driver.run(bumpSubtree(id).sql, bumpSubtree(id).params);
+    } else await this.driver.batch([{ sql: 'UPDATE folders SET parent_id = ?, updated_at = ?, etag = etag + 1 WHERE id = ?', params: [to, this.#iso(), id] }, bumpSubtree(id)]);
     return { folder: (await this.getFolder(id))!, moved: true, affected };
   }
 

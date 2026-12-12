@@ -10,6 +10,8 @@
 
 import {
   ArtifactsPage,
+  Dialog,
+  type PageArtifact,
   createPageStore,
   EMPTY_SESSIONS,
   EnvProvider,
@@ -20,7 +22,7 @@ import {
   type PageFolder,
 } from '@openartifactsai/library-page';
 import { ExternalLink, LogIn, TriangleAlert, Upload, X } from 'lucide-react';
-import { useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from 'react';
 import { subscribeLibraryEvents } from '../../lib/api.ts';
 import { leavesSite, siteLinks, signInHref } from '../../lib/cloud.ts';
 import { copyText } from '../../lib/format.ts';
@@ -30,8 +32,8 @@ import { Account } from '../../components/Account.tsx';
 import { uploadFiles } from '../actions.ts';
 import { pathFolderAddress, syncFolderAddress } from '../folder-address.ts';
 import { homeBoot, toHost } from '../host.ts';
-import { browserAddress, syncSettingsHash } from '../library/page.ts';
-import { siteApi, siteHost, siteSections, siteSettings, siteSettingsHash, siteWords } from '../site-library.ts';
+import { browserAddress, syncSettingsHash, libraryCall } from '../library/page.ts';
+import { siteApi, siteCanCopyPages, siteCopyPage, siteHost, siteSections, siteSettings, siteSettingsHash, siteWords } from '../site-library.ts';
 import { useHome } from '../store.ts';
 import { dragHasFiles, uploadBusy, uploadPercent } from '../upload.ts';
 import { FolderShareDialog } from './FolderShareDialog.tsx';
@@ -52,6 +54,8 @@ try {
   // Storage blocked: the layout choice lasts the visit.
 }
 
+let creating = false;
+
 const api = siteApi({
   folders: signedIn,
   app: () => useHome.getState().host,
@@ -64,6 +68,14 @@ export const siteStore = createPageStore({
   t: pageT,
   host: siteHost({
     appOrigin: cloud?.appOrigin || location.origin,
+    ...(signedIn ? { create: (type?: { id: string; title: string }, into?: string | null) => {
+      if (!type || creating) return;
+      creating = true;
+      void libraryCall<{ id: string }>(fetch, 'artifacts.create', { body: { type: type.id, title: type.title, folderId: into ?? null } })
+        .then((artifact) => location.assign(`/a/${encodeURIComponent(artifact.id)}`))
+        .catch((error: unknown) => siteStore.getState().showToast(error instanceof Error ? error.message : String(error), 'error'))
+        .finally(() => { creating = false; });
+    } } : {}),
     app: () => useHome.getState().host,
     toApp: toHost,
     navigate: (url) => location.assign(url),
@@ -282,25 +294,104 @@ export function SiteLinks() {
   );
 }
 
+const copyWords = locale === 'zh-CN'
+  ? { action: '复制作品…', title: '复制作品', name: '名称', destination: '目标文件夹', root: '作品库根目录', note: '仅复制静态内容，不复制历史记录、评论、运行时数据或权限。原作品保持不变。', submit: '复制', cancel: '取消', busy: '正在复制并验证内容…', done: '已复制作品' }
+  : { action: 'Duplicate…', title: 'Duplicate artifact', name: 'Name', destination: 'Destination folder', root: 'Library root', note: 'Copies static content only. History, comments, runtime state and permissions are not copied. The original stays unchanged.', submit: 'Duplicate', cancel: 'Cancel', busy: 'Copying and verifying content…', done: 'Artifact duplicated' };
+
+function DuplicateDialog({ artifact, onClose }: { artifact: PageArtifact; onClose(): void }) {
+  const folders = usePage((state) => state.folders);
+  const privateFolders = folders.filter((folder) => folder.role === 'owner' && !folder.shared);
+  const [title, setTitle] = useState(() => `${artifact.title} (Copy)`.slice(0, 200));
+  const [folderId, setFolderId] = useState(() => privateFolders.some((folder) => folder.id === artifact.folderId) ? artifact.folderId ?? '' : '');
+  const [copyKey] = useState(() => crypto.randomUUID());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const running = useRef(false);
+  const ready = !!title.trim() && (!folderId || privateFolders.some((folder) => folder.id === folderId));
+  const close = () => { if (!running.current) onClose(); };
+  const folderName = (folder: PageFolder): string => {
+    const parts = [folder.name];
+    const seen = new Set([folder.id]);
+    let parent = folders.find((item) => item.id === folder.parentId);
+    while (parent && !seen.has(parent.id)) {
+      parts.unshift(parent.name);
+      seen.add(parent.id);
+      const parentId = parent.parentId;
+      parent = folders.find((item) => item.id === parentId);
+    }
+    return parts.join(' / ');
+  };
+  const submit = async () => {
+    if (!ready || running.current) return;
+    running.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const copy = await siteCopyPage({ id: artifact.id, title: title.trim(), folderId: folderId || null, copyKey });
+      await siteStore.getState().reload();
+      siteStore.getState().showToast(`${copyWords.done}: ${copy.title}`);
+      onClose();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog label={copyWords.title} onClose={close} testId="duplicate-artifact">
+      <form aria-busy={busy} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+        <h2>{copyWords.title}</h2>
+        <div className="oa-site-copy-fields">
+          <label>{copyWords.name}<input value={title} maxLength={200} disabled={busy} onChange={(event) => setTitle(event.target.value)} /></label>
+          <label>{copyWords.destination}
+            <select value={folderId} disabled={busy} onChange={(event) => setFolderId(event.target.value)}>
+              <option value="">{copyWords.root}</option>
+              {privateFolders.map((folder) => <option key={folder.id} value={folder.id}>{folderName(folder)}</option>)}
+            </select>
+          </label>
+          <p>{copyWords.note}</p>
+          {busy && <p role="status">{copyWords.busy}</p>}
+          {error && <p role="alert" className="oa-site-copy-error">{error}</p>}
+        </div>
+        <div className="oa-dialog-actions">
+          <button type="button" className="oa-btn" disabled={busy} onClick={close}>{copyWords.cancel}</button>
+          <button type="submit" className="oa-btn" data-primary="true" disabled={!ready || busy}>{copyWords.submit}</button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 /** The home page. */
 export function SiteHome() {
   const theme = useTheme();
+  const [canCopy, setCanCopy] = useState(false);
+  const [duplicate, setDuplicate] = useState<PageArtifact | null>(null);
+  useEffect(() => {
+    if (!signedIn) return;
+    let active = true;
+    void siteCanCopyPages().then((supported) => { if (active) setCanCopy(supported); }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
   return (
     <div className="oa-site" data-site-library="">
       <EnvProvider env={env}>
         <StoreProvider store={siteStore}>
           <DropZone>
             <ArtifactsPage
-              canCreate={false}
+              canCreate={signedIn}
               createSession={false}
               theme={theme}
               headingTools={<HeadingTools />}
+              {...(canCopy ? { cardActions: [{ id: 'duplicate', label: copyWords.action, icon: 'M8 8h12v12H8z M4 16V4h12', visible: (artifact: PageArtifact) => artifact.type === 'page' && artifact.role === 'owner', run: setDuplicate }] } : {})}
               {...(sections.length ? { settingsSections: siteSettingsSections(sections) } : {})}
             />
           </DropZone>
           <UploadStatus />
           <SiteLinks />
           {signedIn && <PurgeDialog />}
+          {duplicate && <DuplicateDialog key={duplicate.id} artifact={duplicate} onClose={() => setDuplicate(null)} />}
         </StoreProvider>
       </EnvProvider>
       {signedIn && <FolderShareDialog />}
@@ -317,6 +408,11 @@ export const SITE_CSS = `
 .oa-site-main{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 .oa-site-main>.oa-page{flex:1}
 .oa-site .oa-tool:disabled{opacity:.5;cursor:default}
+.oa-site-copy-fields{display:grid;gap:12px}
+.oa-site-copy-fields label{display:grid;gap:6px;font-size:13px;color:var(--oa-page-text-primary)}
+.oa-site-copy-fields select{width:100%;min-width:0;padding:8px;border:1px solid var(--oa-page-border);border-radius:6px;background:var(--oa-page-bg);color:var(--oa-page-text-primary);font:inherit}
+.oa-site-copy-fields p{margin:0;color:var(--oa-page-text-secondary);font-size:13px;line-height:1.5}
+.oa-site-copy-fields .oa-site-copy-error{color:var(--oa-page-danger);overflow-wrap:anywhere}
 .oa-site-signin{text-decoration:none}
 .oa-site-status{position:fixed;left:50%;bottom:24px;z-index:900;display:flex;flex-direction:column;gap:8px;width:min(480px,calc(100% - 32px));padding:10px 14px;border:.5px solid var(--oa-page-border);border-radius:12px;background:var(--oa-page-bg);box-shadow:0 8px 28px -6px rgba(0,0,0,.28);transform:translateX(-50%);color:var(--oa-page-text-primary);font-size:14px;line-height:20px}
 .oa-site-status[data-kind=error]{flex-direction:row;align-items:flex-start;gap:10px;padding-right:6px;color:var(--oa-page-danger)}

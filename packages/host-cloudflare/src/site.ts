@@ -85,7 +85,7 @@ import {
 import type { ExecutionContext, ProductEnv } from './bindings.ts';
 import { parseCloudflareConfig, isLocalHostName, stringVars } from './config.ts';
 import { d1Driver, ensureMigrated, type D1Counters, type D1Driver } from './d1.ts';
-import { cappedRequest, cloudflareLinkRoutes, mcpDispatch } from './agents.ts';
+import { cappedRequest, cloudflareLinkRoutes, mcpDispatch, mcpTypesOf } from './agents.ts';
 import { adminRoutes } from './admin.ts';
 import { EVENTS_PATH, ForwardingEvents, HUB_CALL_HEADER, HubClient } from './hub.ts';
 import { ROOM_CALL_HEADER, RoomClient } from './room-calls.ts';
@@ -390,6 +390,17 @@ export class Site {
           );
         }
       },
+      creation: {
+        types: () => mcpTypesOf(this.build.types, this.pages?.build).list().map(({ id, title, description }) => ({ id, title, description })),
+        scaffold: async ({ id, type, title }) => {
+          await this.room(id).create(type, title);
+          if (type === 'page') {
+            const escaped = title.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+            const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaped}</title><style>body{font:18px/1.6 system-ui;max-width:760px;margin:80px auto;padding:24px;color:#242424}h1{line-height:1.2}</style><h1>${escaped}</h1><p>Your page is ready. Ask your connected agent to build its content.</p></html>`;
+            await this.room(id).writeFiles([{ path: 'index.html', content: btoa(unescape(encodeURIComponent(html))), if_match: null }], 'library');
+          }
+        },
+      },
       typeInfo: (type) => this.typeInfo(type),
       archive: async (id, method) => {
         const artifact = await catalog.getArtifact(id);
@@ -416,6 +427,7 @@ export class Site {
       },
       version: this.build.version,
       removeArtifact: (id) => this.removeArtifact(id),
+      ...(this.pages ? { copyPage: ({ source, id, title }: { source: string; id: string; title: string }) => this.room(id).copyPage(source, title) } : {}),
       // Checked when the config is parsed, so it does not throw here.
       trashDays: parseTrashDays(stringVars(this.env)),
       importMaxBytes: CLOUDFLARE_IMPORT_MAX_BYTES,

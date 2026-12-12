@@ -9,6 +9,7 @@
  */
 
 import { tempDir } from './helpers.ts';
+import { processIsAlive } from '@openartifactsai/harness-kit';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -42,22 +43,15 @@ const resultLine = (text: string, usage?: object): string => JSON.stringify({ ty
 
 const request = (content = 'Hello', extra: Partial<RoundRequest> = {}): RoundRequest => ({ system: 'Be brief.', turns: [{ role: 'user', content }], model: 'sonnet', maxOutputTokens: 1000, ...extra });
 
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
+
 
 async function gone(pid: number, ms = 3000): Promise<boolean> {
   const until = Date.now() + ms;
   while (Date.now() < until) {
-    if (!alive(pid)) return true;
+    if (!processIsAlive(pid)) return true;
     await new Promise((done) => setTimeout(done, 25));
   }
-  return !alive(pid);
+  return !processIsAlive(pid);
 }
 
 test('a round streams deltas as they are printed, reports the model and exact usage, and passes arguments and stdin', async () => {
@@ -160,7 +154,11 @@ test('a cancel ends the command and the process it started, promptly, and remove
   assert.equal(existsSync(String(got.cwd)), false);
 });
 
-test('a command that ends by itself takes along what it started in its group and left running', async () => {
+test('a command that ends by itself takes along what it started in its group and left running', async (t) => {
+  // endGroup deliberately signals only POSIX process groups; Windows cannot recover an exited parent's tree by PID.
+  // Windows cancellation of a live process tree is covered by the preceding test. Natural-exit orphan handling
+  // on Windows needs a separate process-containment implementation (for example a Job Object).
+  if (process.platform === 'win32') return t.skip('POSIX group contract; Windows natural-exit orphan containment is not implemented');
   const { generate, report } = fake({ FAKE_WORKER: '1', FAKE_LINES: JSON.stringify([delta('done'), resultLine('done')]) });
   const result = await createCliProvider('fake', generate, { label: 'Fake' }).round(request(), () => undefined, new AbortController().signal);
   assert.equal(result.text, 'done');

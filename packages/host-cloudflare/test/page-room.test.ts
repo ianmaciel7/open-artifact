@@ -482,6 +482,32 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.deepEqual(await to.manifest(), after);
   });
 
+  it('copies a Preview-sized static Page (333 files, >78 MB) without an archive buffer', async () => {
+    const original = await catalog.createArtifact({ type: 'page', title: 'Large copy source', ownerUser: ada.id });
+    const destination = await catalog.createArtifact({ type: 'page', title: 'Large copy destination', ownerUser: ada.id });
+    const { room: from } = await objectOf(original);
+    const { room: to } = await objectOf(destination);
+    const files: Record<string, string | Uint8Array> = pageFiles(original, 'large fixture');
+    // 3 initial files, 13 large binaries and 317 small assets = 333 files.
+    const binary = new Uint8Array(6 * 1024 * 1024);
+    for (let i = 0; i < binary.length; i++) binary[i] = i % 251;
+    for (let i = 0; i < 13; i++) files[`assets/large-${i}.bin`] = binary;
+    for (let i = 0; i < 317; i++) files[`assets/small-${i}.txt`] = `fixture ${i}`;
+    await from.seed(original.id, files);
+    const before = await from.manifest();
+    assert.equal(Object.keys(before).length, 333);
+    const result = await to.copyPageFrom(destination.id, destination.title, from);
+    const after = await to.manifest();
+    assert.equal(result.files, 332);
+    assert.ok(result.bytes > 78_000_000);
+    assert.equal(Object.keys(after).length, 333);
+    for (const [path, entry] of Object.entries(before)) {
+      if (path !== '.artifact.json') assert.deepEqual(after[path], entry, path);
+    }
+    assert.notEqual(after['.artifact.json']?.etag, before['.artifact.json']?.etag);
+    assert.deepEqual(await from.manifest(), before);
+  });
+
   it('refuses changed sources before publishing a destination folder', async () => {
     const original = await catalog.createArtifact({ type: 'page', title: 'Changing source', ownerUser: ada.id });
     const destination = await catalog.createArtifact({ type: 'page', title: 'Unpublished copy', ownerUser: ada.id });
