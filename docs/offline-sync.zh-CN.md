@@ -80,8 +80,8 @@ Codex、Gemini/Antigravity、任何 MCP 客户端、`open-artifacts` 命令）�
 | `open-artifacts site <name> --mirror on\|off` | 开关那个站点的离线副本。 |
 | `open-artifacts remote status [--json]` | 每个站点：能否连上、额度暂停、离线副本（副本数、等待送达的删除、没复制过来的作品）；每个作品：等待上传的改动和冲突副本。 |
 
-用于测试和特殊环境的环境变量：`OPEN_ARTIFACTS_LINK_HOST_CHECK_MS`（没人改过的作品多久去站点上查一次，默认 600000）、
-`OPEN_ARTIFACTS_LINK_MIRROR_MS`（离线副本每一轮的间隔，默认 900000）、`OPEN_ARTIFACTS_MIRROR_MAX_BYTES`（复制的作品最大多大，
+用于测试和特殊环境的环境变量：`OPEN_ARTIFACTS_LINK_HOST_CHECK_MS`（没人改过的作品多久去站点上查一次，默认 3600000）、
+`OPEN_ARTIFACTS_LINK_MIRROR_MS`（离线副本每一轮的间隔，默认 3600000）、`OPEN_ARTIFACTS_MIRROR_MAX_BYTES`（复制的作品最大多大，
 默认 209715200）。
 
 ## 安装和更新

@@ -97,8 +97,8 @@ low; the [costs](hosting-cloudflare.md#costs) of a site are otherwise as before.
 | `open-artifacts remote status [--json]` | Per site: reachable, the quota pause, the offline copy (copies, deletes waiting, artifacts not copied), and per artifact what is pending and the conflicting copies. |
 
 Environment variables, for tests and unusual set-ups: `OPEN_ARTIFACTS_LINK_HOST_CHECK_MS` (how often an artifact
-nobody changed is checked on the site, default 600000), `OPEN_ARTIFACTS_LINK_MIRROR_MS` (the offline copy's pass,
-default 900000), `OPEN_ARTIFACTS_MIRROR_MAX_BYTES` (the largest artifact copied, default 209715200).
+nobody changed is checked on the site, default 3600000), `OPEN_ARTIFACTS_LINK_MIRROR_MS` (the offline copy's pass,
+default 3600000), `OPEN_ARTIFACTS_MIRROR_MAX_BYTES` (the largest artifact copied, default 209715200).
 
 ## Install and update
 

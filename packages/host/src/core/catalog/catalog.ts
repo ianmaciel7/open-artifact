@@ -808,6 +808,12 @@ export class Catalog {
     return new Map(rows.map((row) => [row.id, toArtifact(row)]));
   }
 
+  /** A user's own artifacts outside the trash, most recently updated first: one query on `artifacts_owner` (a Link's list). */
+  async listOwnedArtifacts(userId: string): Promise<ArtifactRow[]> {
+    const rows = await this.driver.all<ArtifactDbRow>('SELECT * FROM artifacts WHERE owner_user = ? AND trashed_at IS NULL ORDER BY updated_at DESC, id', [userId]);
+    return rows.map(toArtifact);
+  }
+
   /**
    * The artifacts a user sees in their library: the ones they own plus the
    * ones an unexpired user, verified-email, domain or group grant shares with

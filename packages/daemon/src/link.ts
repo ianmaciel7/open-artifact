@@ -254,7 +254,7 @@ const MIRROR_EVENT_MS = 2000;
 const MIRROR_MASS_GONE = 5;
 
 /** How long an artifact whose host sent no event is not asked again (the rescan reads only the folder), ms. */
-const hostCheckMs = (): number => envMs('OPEN_ARTIFACTS_LINK_HOST_CHECK_MS', 10 * 60_000);
+const hostCheckMs = (): number => envMs('OPEN_ARTIFACTS_LINK_HOST_CHECK_MS', 60 * 60_000);
 
 /** The longest an event stream waits for a spent quota before it looks again, ms. */
 const STREAM_QUOTA_MAX_MS = 15 * 60_000;
@@ -678,7 +678,7 @@ export class LinkHub {
       else if (record.autoPublish === 'pending') this.scheduleAuto(record.id, AUTO_FIRST_MS);
     }
     void this.applyPreset(preset, 0);
-    const every = envMs('OPEN_ARTIFACTS_LINK_MIRROR_MS', 15 * 60_000);
+    const every = envMs('OPEN_ARTIFACTS_LINK_MIRROR_MS', 60 * 60_000);
     if (every > 0) {
       this.mirrorTick = setInterval(() => {
         for (const [name, remote] of Object.entries(this.remotes.list())) if (remote.refreshToken && this.mirrorOn(name)) this.mirrorSoon(name, 0);

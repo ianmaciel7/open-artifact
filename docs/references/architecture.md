@@ -1369,13 +1369,15 @@ failed}`) is `LinkHub.siteSync` for a site signed in for live artifacts; Setting
 `POST remotes.sync {name?}` (`LinkHub.syncAll`, the CLI's `remote sync`, the settings page's Sync now) runs each site's
 offline-copy pass, then syncs every published artifact, awaited, and answers `{remotes, synced, artifacts}`; it is not
 refused to an agent's session. `sharing.sites.<name>.mirror` turns on the offline copy (`LinkHub.mirrorNow`, a pass on
-an event for an artifact not here, at connecting, on Sync now and every `OPEN_ARTIFACTS_LINK_MIRROR_MS`, default 15 min):
+an event for an artifact not here, at connecting, on Sync now and every `OPEN_ARTIFACTS_LINK_MIRROR_MS`, default 1 h):
 deletes made here (marked `remote.deleted` on the trashed record) go to the site's trash first, then `link.artifacts` is
 compared with the store and each artifact missing here is fetched with `link.export` (at most
 `OPEN_ARTIFACTS_MIRROR_MAX_BYTES`) and adopted under its site id (`Tools.adoptCopy`, `CreateRecord.id`); one trashed here
 and back on the site is restored in its folder; one gone from the site goes to the trash here, or, with edits not yet
 sent, becomes local only (the owner is told). An artifact nobody changed is asked on the site at most every
-`OPEN_ARTIFACTS_LINK_HOST_CHECK_MS` (10 min); the 30 s rescan reads only the folder. A host whose D1 daily quota is spent
+`OPEN_ARTIFACTS_LINK_HOST_CHECK_MS` (1 h: the event stream says what changed); the 30 s rescan reads only the folder.
+A Link's list (`link.artifacts`) reads the owner's artifacts by the owner index, and a stream's outbox queries read
+the partial index `outbox_pending` (messages not yet acknowledged), not every message ever sent. A host whose D1 daily quota is spent
 answers 503 `quota_exceeded` with `Retry-After` (`packages/host/src/core/quota.ts`, `http.ts`); `LinkClient` then refuses
 its own writes to that host without a request until `writesPausedUntil`, reads still go, and syncs, the offline copy and
 the event stream wait for it (with up to two minutes of jitter) instead of backing off every minute; `RemoteErrorCode`

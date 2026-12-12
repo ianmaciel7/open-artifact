@@ -574,7 +574,7 @@ Not measured on a bill. From Cloudflare's pricing pages as read on 2026-11-22 (U
   all the time.
 - **D1:** rows read and written. Local counts: the home page 3 queries, the artifact list 10 queries whatever its
   length. A linked computer asks the site about an artifact only when something says it changed, and otherwise at most
-  every 10 minutes; an [offline copy](offline-sync.md) reads the list of your artifacts once per pass (every 15 minutes).
+  once an hour; an [offline copy](offline-sync.md) reads the list of your artifacts once per pass (once an hour).
 
 ## Open pages and access changes
 
