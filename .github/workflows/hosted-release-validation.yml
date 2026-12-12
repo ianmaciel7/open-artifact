@@ -1,0 +1,87 @@
+name: Hosted release validation
+
+on:
+  pull_request:
+    branches:
+      - feat/hosted-mcp-folder-management
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hosted-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Dependency audit (${{ matrix.directory }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [".", "deploy/cloudflare"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Report dependency advisories
+        working-directory: ${{ matrix.directory }}
+        run: npm audit --audit-level=high
+
+  tests:
+    name: Full validation (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Find Chrome on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          chrome="$(command -v google-chrome || command -v google-chrome-stable)"
+          test -x "$chrome"
+          "$chrome" --version
+          echo "CHROME_PATH=$chrome" >> "$GITHUB_ENV"
+          echo "OPEN_ARTIFACTS_CHROME=$chrome" >> "$GITHUB_ENV"
+      - name: Find Chrome on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+            "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"
+          )
+          $chrome = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $chrome) { throw "Chrome not available on runner" }
+          "CHROME_PATH=$chrome" >> $env:GITHUB_ENV
+          "OPEN_ARTIFACTS_CHROME=$chrome" >> $env:GITHUB_ENV
+      - name: Install workspace dependencies
+        run: npm ci --no-audit
+      - name: Install local Cloudflare test dependencies
+        working-directory: deploy/cloudflare
+        run: npm ci --no-audit
+      - name: Build workspace
+        run: npm run build
+      - name: Validate types and tests
+        run: npm run check
+      - name: Build Cloudflare bundle without deployment
+        working-directory: deploy/cloudflare
+        run: npm run build
