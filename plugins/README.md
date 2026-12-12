@@ -51,7 +51,7 @@ claude.ai (a folder or `.html`). `types enable`, `types disable`, `types trust`,
 `publish --with-type` are the person's: like `cloud`, `remote` and `site`, they refuse to run inside an agent's session
 (`types publish` puts a type of this computer in a site's catalog, so artifacts of it publish there; `types install
 https://<site>/t/<id>` installs one from its page on a site, through that site's remote when there is one). An agent
-on a site's MCP lists and makes artifacts of the types published there, never publishes or changes one. `open-artifacts import <zip>` brings an artifact's archive in from
+on a site's MCP lists and makes artifacts of the types published there, never publishes or changes one. Hosted creation accepts `library_folder` for a private folder owned by the person. `open-artifacts import <zip>` brings an artifact's archive in from
 another computer, or a Motion film's source ZIP (from Motion's Export, or from claude.ai's) in as a motion artifact, and `open-artifacts import <copy link>` (or `Artifact {action: "import", source: "<copy link>"}`,
 an action of kind `write` that needs `create`) makes a local copy of an artifact shared to the web from its copy link
 (`https://openartifacts.net/a/<id>/copy`), or of a design canvas, slide deck, design system or page shared publicly on

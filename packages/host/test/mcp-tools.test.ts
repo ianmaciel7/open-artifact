@@ -87,6 +87,43 @@ describe('MCP tools', () => {
     assert.deepEqual(after.changed_files, ['index.html']);
   });
 
+  it('files hosted MCP creation in the requested private library folder and reports its placement', async () => {
+    const folder = await host.catalog.createFolder({ name: 'Templates', createdBy: ada.id });
+    const nested = await host.catalog.createFolder({ name: 'Pages', parentId: folder.id, createdBy: ada.id });
+    const create = { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Folder placement' };
+    const made = await host.tool(adaToken, 'Artifact', { ...create, library_folder: nested.id });
+    assert.ok(!made.error, JSON.stringify(made));
+    assert.equal(made.library_folder, nested.id);
+    assert.equal(await host.catalog.artifactFolderId(idOf(made.url)), nested.id);
+    const read = await host.tool(adaToken, 'Artifact', { action: 'read', url: made.url });
+    assert.equal(read.library_folder, nested.id);
+    const list = await host.tool(adaToken, 'Artifact', { action: 'list', query: 'Folder placement' });
+    assert.equal((list.artifacts as Array<{ library_folder: string }>)[0]?.library_folder, nested.id);
+    const root = await host.tool(adaToken, 'Artifact', { ...create, title: 'Root placement' });
+    assert.equal(await host.catalog.artifactFolderId(idOf(root.url)), null);
+    assert.ok(!root.library_folder);
+  });
+
+  it('refuses missing, other-owned and shared destinations before creating content', async () => {
+    const other = await host.catalog.createFolder({ name: 'Other owner', createdBy: bo.id });
+    const shared = await host.catalog.createFolder({ name: 'Shared', createdBy: ada.id });
+    await host.catalog.upsertFolderGrant({ folderId: shared.id, subjectKind: 'user', subject: bo.id, role: 'viewer', createdBy: ada.id });
+    const before = await host.catalog.countOwnedArtifacts(ada.id);
+    for (const [folder, code] of [['fld_missing', 'not_found'], [other.id, 'not_found'], [shared.id, 'not_granted']] as const) {
+      const result = await host.tool(adaToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Refused', library_folder: folder });
+      assert.equal((result.error as { code: string }).code, code, JSON.stringify(result));
+    }
+    assert.equal(await host.catalog.countOwnedArtifacts(ada.id), before);
+  });
+
+  it('refuses a destination that becomes shared before the catalog insert', async () => {
+    const folder = await host.catalog.createFolder({ name: 'Private race', createdBy: ada.id });
+    const before = await host.catalog.countOwnedArtifacts(ada.id);
+    await host.catalog.upsertFolderGrant({ folderId: folder.id, subjectKind: 'user', subject: bo.id, role: 'viewer', createdBy: ada.id });
+    await assert.rejects(host.catalog.createArtifact({ type: 'whiteboard', title: 'Race', ownerUser: ada.id, privateFolderId: folder.id }), { code: 'conflict' });
+    assert.equal(await host.catalog.countOwnedArtifacts(ada.id), before);
+  });
+
   it('pages file listings past 400 files on root and folder reads', async () => {
     const files: Record<string, string> = { 'root.txt': 'r' };
     for (let i = 0; i < 405; i++) files[`assets/f-${String(i).padStart(3, '0')}.txt`] = String(i);
