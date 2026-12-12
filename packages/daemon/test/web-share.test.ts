@@ -668,7 +668,12 @@ test('a share taken down and restored live by the service (its files kept) is ta
   // Its automatic updates are armed again: a change goes up as a new revision of the same share.
   writeFileSync(join(store.require(id).root, 'a.json'), '3');
   r.hub.touched(id);
-  await until(() => r.fake.shares.get(first.id)?.live?.id !== first.content_id, 5000);
+  // The remote revision is visible before the daemon finishes persisting its local record.
+  await until(() => {
+    const remote = r.fake.shares.get(first.id)?.live?.id;
+    return remote !== undefined && remote !== first.content_id && !r.hub.busy()
+      && store.require(id).share?.content_id === remote;
+  }, 5000);
   assert.equal(r.fake.shares.size, 1, 'no second share');
   assert.equal(store.require(id).share?.id, first.id);
   assert.equal(store.require(id).share?.content_id, r.fake.shares.get(first.id)?.live?.id);
