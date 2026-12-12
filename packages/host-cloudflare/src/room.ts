@@ -41,7 +41,7 @@
  * the type server's, and its page-host index ({@link PAGE_HOSTS_TABLE}) is dropped with the rest by `destroy`.
  */
 import { Buffer } from 'node:buffer';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { dirname, join } from 'node:path';
@@ -65,7 +65,7 @@ import {
   type TypeServer,
   type TypeServerHosting,
 } from '@openartifactsai/type-server';
-import { createArtifactFiles } from '@openartifactsai/host/files';
+import { createArtifactFiles, linkWriteRefusal } from '@openartifactsai/host/files';
 import { bridgeRequest, HEARTBEAT_MS } from './bridge/http.ts';
 import { deferredSocket, type WebSocketPairFactory, type WorkersWebSocket } from './bridge/ws.ts';
 import { mount, mountAssets, type Unmount } from './fs/mounts.ts';
@@ -344,14 +344,21 @@ export class ArtifactRoom {
 
   /** Writes a new artifact's files (path → bytes) as its folder; `exists` when it has one. */
   async seed(id: string, files: Record<string, Uint8Array | string>): Promise<{ files: number; bytes: number }> {
+    return this.seedFrom(id, Object.entries(files));
+  }
+
+  /** Publish a complete folder by rename; an async source keeps only one file's bytes in memory. */
+  private async seedFrom(id: string, files: Iterable<[string, Uint8Array | string]> | AsyncIterable<[string, Uint8Array | string]>): Promise<{ files: number; bytes: number }> {
     this.claim(id);
     await this.boot();
     const root = this.rootOf(id);
     if (existsSync(root)) throw roomError('exists', `Artifact ${id} has a folder already.`, 409);
     const temp = `${dirname(root)}/.seed.${randomBytes(6).toString('hex')}.tmp`;
     let bytes = 0;
+    let count = 0;
     try {
-      for (const [path, content] of Object.entries(files)) {
+      for await (const [path, content] of files) {
+        count++;
         if (!path || path.startsWith('/') || path.split('/').some((part) => part === '' || part === '.' || part === '..')) {
           throw roomError('invalid_argument', `Not a path in an artifact: ${path}`);
         }
@@ -366,7 +373,76 @@ export class ArtifactRoom {
       rmSync(temp, { recursive: true, force: true });
       throw error;
     }
-    return { files: Object.keys(files).length, bytes };
+    return { files: count, bytes };
+  }
+
+  private copyingPage = false;
+
+  /**
+   * Copy a static Page into an unpublished object, one file at a time over internal room calls.
+   * The caller checks ownership and destination access. No ZIP buffer, comments, history, grants
+   * or runtime permissions travel. Refuse persisted stores rather than silently losing data.
+   */
+  async copyPageFrom(id: string, title: string, source: {
+    manifest(): Promise<Record<string, LinkFile>>;
+    readFile(path: string): Promise<{ bytes: Uint8Array; etag: string } | null>;
+  }): Promise<{ files: number; bytes: number }> {
+    if (this.copyingPage) throw roomError('conflict', 'A copy is already in progress for this destination.', 409);
+    if (!this.host.pages) throw roomError('unsupported', 'This host does not run Page artifacts.');
+    this.copyingPage = true;
+    let seeded = false;
+    const digest = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+    const portable = (manifest: Record<string, LinkFile>): Array<[string, LinkFile]> =>
+      Object.entries(manifest).filter(([path]) => {
+        const lower = path.toLowerCase();
+        return lower !== '.artifact.json' && lower !== 'comments.json' && lower !== 'history' && !lower.startsWith('history/');
+      }).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    const signature = (entries: Array<[string, LinkFile]>): string => JSON.stringify(entries.map(([path, file]) => [path, file.etag, file.size]));
+    try {
+      const before = await source.manifest();
+      const entries = portable(before);
+      const marker = await source.readFile('.artifact.json');
+      if (!marker || marker.etag !== before['.artifact.json']?.etag || JSON.parse(new TextDecoder().decode(marker.bytes)).type !== PAGE_TYPE) {
+        throw roomError('conflict', 'The source is no longer a stable Page artifact.', 409);
+      }
+      if (!entries.some(([path]) => path === 'index.html')) throw roomError('invalid_argument', 'The Page has no index.html.');
+      const bytes = entries.reduce((sum, [, file]) => sum + file.size, 0);
+      if (entries.length > 500 || bytes > 128 * 1024 * 1024 || entries.some(([, f]) => f.size > 16 * 1024 * 1024)) {
+        throw roomError('too_large', 'Page copy supports at most 500 files, 128 MiB total and 16 MiB per file.', 413);
+      }
+      for (const [path] of entries) {
+        const lower = path.toLowerCase();
+        if (['db', 'doc', 'sheet', '_blobs'].some((prefix) => lower === prefix || lower.startsWith(prefix + '/'))) {
+          throw roomError('unsupported', 'This Page has persisted state or managed assets that require a type-specific copy.');
+        }
+        const problem = linkWriteRefusal(path);
+        if (problem) throw roomError('invalid_argument', `${path} ${problem}.`);
+      }
+      const files = async function* (): AsyncGenerator<[string, Uint8Array | string]> {
+        for (const entry of Object.entries(pageScaffold(id, title))) yield entry;
+        for (const [path, expected] of entries) {
+          const file = await source.readFile(path);
+          if (!file || file.etag !== expected.etag || file.bytes.byteLength !== expected.size || digest(file.bytes) !== expected.etag) {
+            throw roomError('conflict', `The source changed while copying ${path}.`, 409);
+          }
+          yield [path, file.bytes];
+        }
+        const after = await source.manifest();
+        if (signature(portable(after)) !== signature(entries) || after['.artifact.json']?.etag !== before['.artifact.json']?.etag) {
+          throw roomError('conflict', 'The source changed during copy. No copy was published.', 409);
+        }
+      };
+      await this.seedFrom(id, files());
+      seeded = true;
+      const copied = await this.manifest();
+      if (signature(portable(copied)) !== signature(entries)) throw roomError('conflict', 'The copied content did not verify.', 409);
+      return { files: entries.length, bytes };
+    } catch (error) {
+      if (seeded) rmSync(this.rootOf(id), { recursive: true, force: true });
+      throw error;
+    } finally {
+      this.copyingPage = false;
+    }
   }
 
   /** Unpacks an export archive as this artifact's folder (the type server's `importArchive`, on the mounted storage). */

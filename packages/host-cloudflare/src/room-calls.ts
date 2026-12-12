@@ -21,7 +21,7 @@
  * | `POST destroy` | deletes everything the object stored (permanent deletion) |
  */
 
-import { OpenArtifactsError, type LinkFile, type LinkWrite, type LinkWriteResult, type OpenArtifactsErrorCode } from '@openartifactsai/protocol';
+import { ARTIFACT_ID, OpenArtifactsError, type LinkFile, type LinkWrite, type LinkWriteResult, type OpenArtifactsErrorCode } from '@openartifactsai/protocol';
 import type { PrincipalRef } from '@openartifactsai/host';
 import type { ImportLimits } from '@openartifactsai/type-server';
 import type { ArtifactRoom, RoomStats } from './room.ts';
@@ -39,6 +39,8 @@ export interface FetchStub {
 export interface RoomCallHost {
   /** After a sharing change: forget cached access and drop the connections whose holder's role moved. */
   refresh(room: ArtifactRoom, artifactId: string): Promise<{ dropped: number }>;
+  /** Trusted internal route to a source artifact object. */
+  sourceRoom?(id: string): RoomClient;
   /** Import limits (the isolate's memory). */
   limits?: ImportLimits;
   /** More to report with `stats` (the object's D1 counts). */
@@ -96,6 +98,14 @@ export async function handleRoomCall(room: ArtifactRoom, host: RoomCallHost, req
         await room.ready(id);
         const body = (await request.json()) as { writes: LinkWrite[]; author: string };
         return Response.json(await room.writeFiles(body.writes, body.author));
+      }
+      case 'copy-page': {
+        const body = (await request.json()) as { source?: unknown; title?: unknown };
+        if (!host.sourceRoom) return Response.json({ code: 'unsupported', message: 'Page copy is not offered here.' }, { status: 400 });
+        if (typeof body.source !== 'string' || !ARTIFACT_ID.test(body.source) || body.source === id || typeof body.title !== 'string' || !body.title.trim()) {
+          return Response.json({ code: 'invalid_argument', message: 'A different source artifact and a title are required.' }, { status: 400 });
+        }
+        return Response.json(await room.copyPageFrom(id, body.title, host.sourceRoom(body.source)));
       }
       case 'create': {
         const body = (await request.json()) as { type: string; title: string; typeUid?: unknown; typeSource?: unknown };
@@ -178,6 +188,10 @@ export class RoomClient {
     const code = (typeof error?.code === 'string' ? error.code : 'server_failed') as OpenArtifactsErrorCode;
     const message = typeof error?.message === 'string' ? error.message : `The artifact's object answered HTTP ${response.status}.`;
     throw new OpenArtifactsError(code, message, { status: response.status });
+  }
+
+  async copyPage(source: string, title: string): Promise<{ files: number; bytes: number }> {
+    return (await this.call('copy-page', { method: 'POST', json: { source, title } })).json() as Promise<{ files: number; bytes: number }>;
   }
 
   async importArtifact(bytes: Uint8Array): Promise<{ type: string; title: string }> {

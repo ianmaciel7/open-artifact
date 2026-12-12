@@ -316,6 +316,53 @@ describe('MCP tools', () => {
     }
   });
 
+  it('copies a Page into a private folder, checks access and reuses the same completed request', async () => {
+    const source = await host.artifact(ada, { 'index.html': '<h1>Source</h1>' }, { type: 'page', title: 'Copy fixture' });
+    const folder = await host.catalog.createFolder({ name: 'Copy fixture destination', createdBy: ada.id });
+    const shared = await host.catalog.createFolder({ name: 'Copy fixture shared', createdBy: ada.id });
+    await host.catalog.upsertFolderGrant({ folderId: shared.id, subjectKind: 'user', subject: bo.id, role: 'viewer', createdBy: ada.id });
+    await host.catalog.upsertGrant({ artifactId: source.id, subjectKind: 'user', subject: bo.id, role: 'editor', createdBy: ada.id });
+    let transfers = 0;
+    host.services.copyPage = async ({ id, title, source: sourceId }) => {
+      assert.equal(sourceId, source.id);
+      transfers++;
+      await host.services.create({ id, type: 'page', title });
+      return { files: 1, bytes: 15 };
+    };
+    host.services.removeArtifact = async () => undefined;
+    try {
+      const args = { action: 'copy', url: `open-artifacts://artifact/${source.id}`, library_folder: folder.id, title: 'Copy fixture clone', copy_key: 'copy-fixture-001' };
+      const denied = await host.tool(boToken, 'Artifact', args);
+      assert.equal((denied.error as { code: string }).code, 'not_granted');
+      const unsafe = await host.tool(adaToken, 'Artifact', { ...args, library_folder: shared.id });
+      assert.equal((unsafe.error as { code: string }).code, 'not_granted');
+      const missingKey = await host.tool(adaToken, 'Artifact', { ...args, copy_key: 'x' });
+      assert.equal((missingKey.error as { code: string }).code, 'invalid_argument');
+      assert.equal(transfers, 0);
+      const copied = await host.tool(adaToken, 'Artifact', args);
+      assert.ok(!copied.error, JSON.stringify(copied));
+      assert.equal(copied.copied, true);
+      assert.notEqual(idOf(copied.url), source.id);
+      assert.equal(await host.catalog.artifactFolderId(idOf(copied.url)), folder.id);
+      assert.equal((await host.catalog.getArtifact(idOf(copied.url)))?.ownerUser, ada.id);
+      assert.equal((await host.catalog.getArtifact(idOf(copied.url)))?.generalAccess, 'restricted');
+      const retry = await host.tool(adaToken, 'Artifact', args);
+      assert.equal(retry.url, copied.url);
+      assert.equal(retry.reused, true);
+      assert.equal(transfers, 1);
+      assert.equal(await host.catalog.artifactFolderId(source.id), null);
+      assert.equal((await host.catalog.getArtifact(source.id))?.title, 'Copy fixture');
+      const before = await host.catalog.countOwnedArtifacts(ada.id);
+      host.services.copyPage = async () => { throw new Error('test transfer failure'); };
+      const failed = await host.tool(adaToken, 'Artifact', { ...args, copy_key: 'copy-fixture-failed' });
+      assert.ok(failed.error);
+      assert.equal(await host.catalog.countOwnedArtifacts(ada.id), before);
+    } finally {
+      delete host.services.copyPage;
+      delete host.services.removeArtifact;
+    }
+  });
+
   it('keeps a read-only token from writing and creating', async () => {
     const { user: cy, cookie } = await host.person('Cy');
     const readOnly = (await host.connect(cookie, { scope: 'artifacts.read' })).access_token;

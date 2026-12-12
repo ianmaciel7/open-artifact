@@ -434,7 +434,7 @@ at a file that exists in this repository.
     (kind `write`, needs `create`) makes a local copy of an artifact shared to the web from its copy link
     (`packages/daemon/src/share-copy.ts`), or of a design canvas, a slide deck, a design system or a page shared on
     claude.ai from its link (`packages/daemon/src/claude-artifact.ts`); `packages/daemon/src/import-link.ts` tells the two apart (see
-    [Sharing to the web](#sharing-to-the-web-webshare)). The hosted MCP (`packages/host`) answers it `unsupported`.
+    [Sharing to the web](#sharing-to-the-web-webshare)). The hosted MCP (`packages/host`) answers it `unsupported`. Cloudflare-hosted MCP additionally advertises `copy` for owned static Pages: a private destination is seeded from its source room one file at a time, validated against the source manifest, then published in the catalog. Runtime state, permissions, comments and history are not cloned.
     `read {type_url}` returns a type's instructions (its `SKILL.md` body: the part every artifact needs), and
     `read {type_url, path: "reference/<file>"}` one of the reference files those instructions name, on the daemon
     and on the hosted MCP alike; only the type's `reference/` folder is read that way (see

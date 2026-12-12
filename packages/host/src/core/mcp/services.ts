@@ -57,6 +57,8 @@ export interface McpServices {
   create(input: { id: string; type: string; title: string }): Promise<void>;
   /** Removes unpublished content if catalog creation fails. */
   removeArtifact?(id: string): Promise<void>;
+  /** Copy verified static Page content into an unpublished artifact. */
+  copyPage?(input: { source: string; id: string; title: string }): Promise<{ files: number; bytes: number }>;
   /** Page artifacts' declared capabilities, on a site that runs pages (the Link's `pages`); absent: none. */
   pages?: PageServices;
   /**
