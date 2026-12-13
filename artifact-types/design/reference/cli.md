@@ -151,3 +151,8 @@ absolute path and `<root>` relative to the repository's top (a hook already ther
 #!/bin/sh
 node "<this skill's folder>/scripts/cli.mjs" check "<root>" > /dev/null || { echo "The canvas has errors: run cli.mjs check <root> to see them." >&2; exit 1; }
 ```
+
+
+### Optional fidelity contract
+
+A Design project may include `project/fidelity-contract.json` (`id: "FID-003"`, versions 1–3, stages Blockframe/LoFi/MidFi/HiFi). The native check validates bounded literal evidence, region order, preview dimensions and declared dialog states. Set `enforceOnWrite: true` only after a clean check to reject invalid proposed file batches on the type-server publish and hosted Link/MCP file-write paths. Disable enforcement in a separate contract-only edit if necessary. This is a source-level gate, not visual approval or a runtime accessibility test. It does not execute project scripts, cover every editor-internal save route, or provide a cross-client transaction.
