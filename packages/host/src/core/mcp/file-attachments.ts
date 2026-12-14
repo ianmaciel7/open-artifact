@@ -1,0 +1,113 @@
+/**
+ * ChatGPT attachment input. The host supplies a temporary download URL through
+ * openai/fileParams; the model never needs to encode file bytes.
+ * Intentionally restrict this initial bridge to PDF/JPEG/PNG, approved file
+ * hosts, a bounded response and non-executable filenames.
+ */
+import { httpError } from '../http.ts';
+import { isPrivateAddress } from './config.ts';
+import type { CimdDeps } from './cimd.ts';
+
+export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+const TIMEOUT_MS = 20_000;
+
+export const artifactUploadFileTool = {
+  name: 'ArtifactUploadFile',
+  title: 'Attach a ChatGPT file to Open Artifacts',
+  description: 'Save an explicitly selected ChatGPT attachment (PDF, JPG or PNG, up to 8 MiB) under project/documents in a restricted design artifact you own. Pass the actual ChatGPT file via the file input, not a local path or an invented URL. Choose a normalized filename. Never replaces a different file with the same name. Returns path, byte count and SHA-256; does not place a file in the canvas UI.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      url: { type: 'string', description: 'Existing artifact URL.' },
+      filename: { type: 'string', description: 'Destination name, e.g. dataprev-2026-cartao-de-respostas-tipo-1.pdf.' },
+      file: {
+        type: 'object',
+        properties: {
+          download_url: { type: 'string' },
+          file_id: { type: 'string' },
+          mime_type: { type: 'string' },
+          file_name: { type: 'string' },
+        },
+        required: ['download_url', 'file_id'],
+        additionalProperties: false,
+      },
+    },
+    required: ['url', 'filename', 'file'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  _meta: { 'openai/fileParams': ['file'] },
+};
+
+const reject = (message: string): Error => httpError('invalid_argument', message);
+
+export function attachmentPath(filename: unknown): string {
+  if (typeof filename !== 'string' || filename.length > 180 || !/^[a-z0-9][a-z0-9_-]*\.(pdf|jpe?g|png)$/.test(filename)) {
+    throw reject('Use a lowercase filename with letters, digits, hyphens or underscores and a PDF, JPG or PNG extension.');
+  }
+  return 'project/documents/' + filename;
+}
+
+function expectedMime(path: string): string {
+  return path.endsWith('.pdf') ? 'application/pdf' : path.endsWith('.png') ? 'image/png' : 'image/jpeg';
+}
+
+function hasSignature(bytes: Uint8Array, mime: string): boolean {
+  const signature = mime === 'application/pdf' ? [37, 80, 68, 70, 45] : mime === 'image/png' ? [137, 80, 78, 71, 13, 10, 26, 10] : [255, 216, 255];
+  return bytes.length >= signature.length && signature.every((byte, i) => bytes[i] === byte);
+}
+
+export async function fetchAttachment(file: unknown, path: string, deps: Pick<CimdDeps, 'fetch' | 'lookup'>): Promise<Uint8Array> {
+  if (!file || typeof file !== 'object' || Array.isArray(file)) throw reject('Select a ChatGPT file first.');
+  const f = file as Record<string, unknown>;
+  if (typeof f.file_id !== 'string' || !/^file[-_][a-zA-Z0-9_-]{1,250}$/.test(f.file_id) || typeof f.download_url !== 'string' || f.download_url.length > 16384) {
+    throw reject('A ChatGPT-authorized file object with file_id and download_url is required.');
+  }
+  let target: URL;
+  try { target = new URL(f.download_url); } catch { throw reject('Invalid attachment download URL.'); }
+  // Never fetch arbitrary external URLs, Azure tenants, redirects, private IPs, or local files.
+  if (target.protocol !== 'https:' || target.username || target.password || target.port || target.hash || !target.hostname.endsWith('.oaiusercontent.com')) {
+    throw reject('Unsupported attachment download host. Select the file again or use the authenticated editor upload.');
+  }
+  const mime = expectedMime(path);
+  if (f.mime_type !== undefined && f.mime_type !== mime && f.mime_type !== 'application/octet-stream') throw reject('Attachment MIME type does not match the destination extension.');
+  if (deps.lookup) {
+    let addresses: string[];
+    try { addresses = await deps.lookup(target.hostname); } catch { throw reject('Attachment host could not be resolved.'); }
+    if (!addresses.length || addresses.some(isPrivateAddress)) throw reject('Attachment host resolves to an unsafe address.');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let response: Response | undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    try { response = await deps.fetch(target.href, { method: 'GET', redirect: 'manual', credentials: 'omit', signal: controller.signal, headers: { accept: mime } }); }
+    catch { throw reject('Attachment download failed or expired. Select the original file again.'); }
+    if (response.status !== 200 || !response.body) throw reject('Attachment download was refused or redirected. Select the original file again.');
+    const declared = response.headers.get('content-length');
+    if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_ATTACHMENT_BYTES)) throw reject('Attachment exceeds the 8 MiB limit.');
+    const contentType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+    if (contentType && contentType !== mime && contentType !== 'application/octet-stream') throw reject('Attachment response MIME type does not match the filename.');
+    reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      let step: ReadableStreamReadResult<Uint8Array>;
+      try { step = await reader.read(); } catch { throw reject('Attachment download was interrupted. Select the original file again.'); }
+      if (step.done) break;
+      size += step.value.byteLength;
+      if (size > MAX_ATTACHMENT_BYTES) throw reject('Attachment exceeds the 8 MiB limit.');
+      chunks.push(step.value);
+    }
+    if (declared !== null && Number(declared) !== size) throw reject('Attachment download was incomplete.');
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    if (!hasSignature(bytes, mime)) throw reject('Attachment bytes do not match the requested file type.');
+    return bytes;
+  } finally {
+    clearTimeout(timer);
+    if (reader) await reader.cancel().catch(() => undefined);
+    else await response?.body?.cancel().catch(() => undefined);
+  }
+}
