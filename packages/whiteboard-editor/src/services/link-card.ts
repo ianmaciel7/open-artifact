@@ -328,6 +328,22 @@ export async function copyElementLink(id: ElementId): Promise<boolean> {
   return copyLink(elementPageUrl(id), id, true);
 }
 
+/** Copies the persisted element key as plain text, never its title or URL. */
+export async function copyElementId(id: ElementId): Promise<boolean> {
+  if (!useBoard.getState().byId.has(id)) return false;
+  try {
+    await writeClipboardText(id, maybeSession()?.shell);
+    announce('ID copied');
+    notify('ID copied');
+    return true;
+  } catch {
+    const message = "The ID couldn't be copied. Try again.";
+    announce(message);
+    notify(message);
+    return false;
+  }
+}
+
 /** Opens the card's link (focus goes back to the text it was typed in, if any). */
 export function openCardLink(): void {
   const card = useLinkCard.getState().card;

@@ -1963,6 +1963,27 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
 
+    it('copies the exact persisted ID and native link of a single selected Whiteboard object', async () => {
+      const p = await fresh();
+      const menuRow = label => `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
+      try {
+        await p.cdp('Browser.grantPermissions', { origin: await p.evaluate('location.origin'), permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+        await selectOnly(p, 'other');
+        await key(p, { key: 'F10', code: 'F10', keyCode: 121, mods: 8 });
+        assert.ok(await p.waitFor(menuRow('Copy ID'), 3000));
+        assert.ok(await p.waitFor(menuRow('Copy link to selection'), 3000));
+        await clickOn(p, menuRow('Copy ID'), 'Copy ID');
+        assert.ok(await p.waitFor("document.body.innerText.includes('ID copied')", 3000));
+        assert.equal(await p.evaluate('navigator.clipboard.readText()'), 'other');
+        await key(p, { key: 'F10', code: 'F10', keyCode: 121, mods: 8 });
+        await clickOn(p, menuRow('Copy link to selection'), 'Copy link to selection');
+        assert.ok(await p.waitFor("document.body.innerText.includes('Link copied')", 3000));
+        const link = await p.evaluate('navigator.clipboard.readText()');
+        assert.equal(new URL(link).hash, '#element=other');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
     it('sets a pixel text size from Custom in the text size panel and shows it on the button', async () => {
       const p = await fresh();
       const sizeButton = `document.querySelector('button[aria-label^="Text size: "]')`;
