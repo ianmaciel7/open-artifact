@@ -78,6 +78,7 @@ import type { McpConfig } from './config.ts';
 import type { McpScope } from './metadata.ts';
 import type { McpServices, McpTypeAction, McpTypeInfo } from './services.ts';
 import { McpStore } from './store.ts';
+import { artifactUploadFileTool, attachmentPath, fetchAttachment } from './file-attachments.ts';
 
 /** The author MCP writes are reported as (`artifact-touched`), so a linked daemon hears them. */
 export const MCP_AUTHOR = 'mcp';
@@ -141,7 +142,7 @@ const REPLY_TOO_LONG_FIX = 'Answer in one or two lines; put details in the artif
 const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'about', 'make', 'want', 'need', 'some', 'our', 'your', 'new', 'can', 'its', 'are']);
 
 /** Hosted clients do not share the daemon's filesystem. This overrides local type upload recipes. */
-const HOST_UPLOAD_NOTE = 'Hosted file transfer: never call the local upload action or pass a client filesystem path (including /mnt/data). For binary files, use Artifact publish with files: {"project/<name>": {content: "<actual base64 bytes>", encoding: "base64"}} for design support files, or the appropriate writable path for the type. Preserve the filename and bytes; verify the returned SHA-256. Do not invent base64, send a filesystem path as content, or write reserved _blobs paths. If your client cannot supply the actual bytes to the tool, tell the person and use their authenticated editor upload instead, where available. These hosted instructions override local upload commands in type skills and references.';
+const HOST_UPLOAD_NOTE = 'Hosted file transfer: never call the local upload action or pass a client filesystem path (including /mnt/data). For a ChatGPT attachment to a restricted design you own, use ArtifactUploadFile with the actual file input and normalized filename. For other binary files, use Artifact publish with files: {"project/<name>": {content: "<actual base64 bytes>", encoding: "base64"}} for design support files, or the appropriate writable path for the type. Preserve the filename and bytes; verify the returned SHA-256. Do not invent base64, send a filesystem path as content, or write reserved _blobs paths. If your client cannot supply the actual bytes to the tool, tell the person and use their authenticated editor upload instead, where available. These hosted instructions override local upload commands in type skills and references.';
 
 /** What a remote agent is told on top of the always-on prompt. */
 export const REMOTE_NOTE = [
@@ -394,7 +395,7 @@ export class HostTools {
         },
         actions: { ...d.actions, move: 'write', rename: 'write', restore: 'write', pin: 'write', unpin: 'write', ...(copy ? { copy: 'write' } : {}) },
       };
-    }), { name: 'ArtifactFolders', description: 'List and read visible library folders; create, rename, move or delete empty private folders you own; pin/unpin your visible folders. Read before changing, use the returned etag. Folder IDs are not filesystem paths. Sharing changes are not supported.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'move', 'delete', 'pin', 'unpin'] }, folder_id: { type: 'string', description: 'Existing folder ID.' }, name: { type: 'string', description: 'New folder name for create or rename.' }, parent_id: { type: ['string', 'null'], description: 'Destination folder ID or top (root); omitted for root creation.' }, kind: { type: 'string', enum: ['artifact', 'folder'], description: 'Legacy native move target kind.' }, id: { type: 'string', description: 'Legacy native move target ID.' }, to: { type: ['string', 'null'], description: 'Legacy native move destination.' }, from: { type: ['string', 'null'], description: 'Legacy native move expected source.' }, from_folder: { type: 'string', description: 'Move: expected current parent ID or top.' }, etag: { type: 'string', description: 'Current revision from list/read; required for rename, move, delete.' }, limit: { type: 'integer', description: 'Page size 1–200.' }, cursor: { type: 'string', description: 'Next cursor from the same listing.' } }, required: ['action'] }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, actions: { list: 'read', read: 'read', create: 'write', rename: 'write', move: 'write', delete: 'remove', pin: 'write', unpin: 'write' } }, showArtifactTool('the agent')];
+    }), { name: 'ArtifactFolders', description: 'List and read visible library folders; create, rename, move or delete empty private folders you own; pin/unpin your visible folders. Read before changing, use the returned etag. Folder IDs are not filesystem paths. Sharing changes are not supported.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'move', 'delete', 'pin', 'unpin'] }, folder_id: { type: 'string', description: 'Existing folder ID.' }, name: { type: 'string', description: 'New folder name for create or rename.' }, parent_id: { type: ['string', 'null'], description: 'Destination folder ID or top (root); omitted for root creation.' }, kind: { type: 'string', enum: ['artifact', 'folder'], description: 'Legacy native move target kind.' }, id: { type: 'string', description: 'Legacy native move target ID.' }, to: { type: ['string', 'null'], description: 'Legacy native move destination.' }, from: { type: ['string', 'null'], description: 'Legacy native move expected source.' }, from_folder: { type: 'string', description: 'Move: expected current parent ID or top.' }, etag: { type: 'string', description: 'Current revision from list/read; required for rename, move, delete.' }, limit: { type: 'integer', description: 'Page size 1–200.' }, cursor: { type: 'string', description: 'Next cursor from the same listing.' } }, required: ['action'] }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, actions: { list: 'read', read: 'read', create: 'write', rename: 'write', move: 'write', delete: 'remove', pin: 'write', unpin: 'write' } }, artifactUploadFileTool, showArtifactTool('the agent')];
   }
 
   /** The MCP instructions: the always-on prompt with the installed types, and the note for a remote agent. */
@@ -418,6 +419,7 @@ export class HostTools {
       else if (name === 'ArtifactComments') result = await this.#comments(input as unknown as ArtifactCommentsArgs);
       else if (name === 'ShowArtifact') result = await this.#show(input as unknown as ArtifactArgs);
       else if (name === 'ArtifactFolders') result = await this.#folders(input);
+      else if (name === 'ArtifactUploadFile') result = await this.#uploadAttachment(input);
       else throw httpError('unknown_tool', `No tool ${name}.`);
     } catch (error) {
       const known = isRecord(error) && typeof (error as { code?: unknown }).code === 'string';
@@ -1156,6 +1158,26 @@ export class HostTools {
     const problem = capabilitiesProblem(value);
     if (problem) throw invalid(problem);
     return value as Record<string, unknown>;
+  }
+
+  async #uploadAttachment(args: Record<string, unknown>): Promise<ToolCallResult> {
+    usedArgs(args, ['url', 'filename', 'file']);
+    const { artifact } = await this.#reach(args.url, 'owner', 'artifacts.write', 'attach a file');
+    if (artifact.type !== 'design' || artifact.generalAccess !== 'restricted') {
+      throw invalid('ChatGPT attachment import requires a restricted design artifact you own.');
+    }
+    const path = attachmentPath(args.filename);
+    const bytes = await fetchAttachment(args.file, path, this.#s.cimd);
+    const digest = await sha256Hex(bytes);
+    // Recheck role and general access after the network request.
+    const current = await this.#reach(args.url, 'owner', 'artifacts.write', 'attach a file');
+    if (current.artifact.generalAccess !== 'restricted' || current.artifact.type !== 'design') throw invalid('The destination is no longer a restricted design artifact.');
+    const existing = await this.#s.files.read(artifact.id, path);
+    if (existing) {
+      if (existing.etag !== digest) return this.#conflict(artifact.id, [path]);
+      return { url: artifactUrl(artifact.id), view_url: this.#viewUrl(artifact.id), written: [{ path, bytes: bytes.byteLength, sha256: digest }], replayed: true };
+    }
+    return this.#write({ url: artifactUrl(artifact.id), files: { [path]: { content: toBase64(bytes), encoding: 'base64' } }, if_match: { [path]: null } });
   }
 
   async #write(args: ArtifactArgs): Promise<ToolCallResult> {
