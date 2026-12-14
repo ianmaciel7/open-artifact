@@ -128,9 +128,25 @@ Setup.exe starts the app once with `--squirrel-install`, `--squirrel-updated`, `
 removes the shortcuts) and quits. Running the installer of a newer version over an installed one updates it in place.
 
 Neither file is code signed yet, so SmartScreen asks before the first start (**More info**, then **Run anyway**), and
-the release notes say so. The Windows app does not check for updates (`app-update.ts` is macOS only), and installing
-an artifact as an app is macOS only. On a Windows computer, `npm run package` makes the folder alone and
-`npm run package:release` (clean, committed sources) the installer and the ZIP; no credentials are needed.
+the release notes say so. The Windows app of these releases does not check for updates, and installing an artifact as
+an app is macOS only. On a Windows computer, `npm run package` makes the folder alone and `npm run package:release`
+(clean, committed sources) the installer and the ZIP; no credentials are needed.
+
+### A fork's own Windows releases, with automatic updates
+
+`.github/workflows/desktop-windows.yml` builds and publishes the Windows app of the repository it runs in, with no
+secrets, on a `desktop-win-v<X.Y.Z>` tag of a commit on main (or by hand: Run workflow, with the tag, and Publish off
+to get the files as a workflow artifact only). It sets the app's, its lockfile's and the daemon's version to X.Y.Z in
+the runner (`scripts/set-version.ts`, not pushed), then packages with `OA_DESKTOP_UPDATE_REPOSITORY` set to the
+repository. That package names the repository in its `package.json` (`desktopUpdateRepository`, `desktopUpdates: true`),
+and the release carries, beside the installer and the ZIP, Squirrel's `RELEASES` and `OpenArtifacts-<X.Y.Z>-full.nupkg`.
+
+Installed, the app checks that repository's `desktop-win-v*` releases (after launch and every 6 hours, or Check for App
+Updates), checks that `RELEASES` names exactly the package of the newest one at its size, and gives that release's
+folder to Electron's Squirrel.Windows updater, which downloads the package, checks its SHA-1 and stages it. On Windows
+`appAutoDownload` is on by default, so this happens by itself, and the new version runs at the next start (or at once
+with Restart and Update). Unsigned: only the first installer start asks SmartScreen; updates do not. Upstream's
+Windows packages and `desktop-v*` releases are unchanged.
 
 ## Desktop automatic updates
 

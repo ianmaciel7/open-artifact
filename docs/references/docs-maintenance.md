@@ -30,6 +30,7 @@ Load this reference whenever adding, modifying, or removing features, artifact t
   - `docs/hosting-server.md` / `.zh-CN.md`
   - `docs/hosting-cloudflare.md` / `.zh-CN.md`
   - `docs/connecting-agents.md` / `.zh-CN.md`
+  - `docs/offline-sync.md` / `.zh-CN.md` — Working while a site is away or out of its quota, the offline copy of a site, sync state.
   - `docs/plugins.md` / `.zh-CN.md`
 - **Integrating Open Artifacts into an agent product**
   - `docs/integrating.md` / `.zh-CN.md` — The integrator guide: levels 0–4, from the skill and the command line to the kit, embedded pages and the library.

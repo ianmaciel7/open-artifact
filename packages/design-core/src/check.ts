@@ -139,6 +139,7 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
   }
 
   // Notes.
+  const supportedNoteKinds = new Set(['title1', 'sticky', 'rect', 'oval', 'pen', 'line', 'arrow', 'image', 'link']);
   const noteIds = Object.keys(notes);
   for (const id of noteIds) {
     const note = notes[id];
@@ -146,6 +147,9 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
     if (typeof note?.x !== 'number' || typeof note?.y !== 'number') {
       add('canvas.json', 'error', `Note "${id}" needs numeric x and y.`);
       continue;
+    }
+    if (note.kind !== undefined && (typeof note.kind !== 'string' || !supportedNoteKinds.has(note.kind))) {
+      add('canvas.json', 'warning', `Note "${id}" has unsupported kind ${JSON.stringify(note.kind)}. Design notes do not provide native Sections.`);
     }
     if ((!note.kind || note.kind === 'sticky' || note.kind === 'title1') && typeof note.text !== 'string') add('canvas.json', 'error', `Note "${id}" needs text.`);
     if (note.kind === 'link' && (typeof note.href !== 'string' || !note.href.trim())) add('canvas.json', 'error', `Link card "${id}" needs an href.`);

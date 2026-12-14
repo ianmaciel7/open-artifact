@@ -525,6 +525,8 @@ open-artifacts remote add work https://artifacts.example.com   # opens the brows
 open-artifacts remote list
 open-artifacts publish <id|folder> --remote work
 open-artifacts unpublish <id>
+open-artifacts remote sync [work]          # sync now, instead of waiting
+open-artifacts site work --mirror on       # keep an offline copy here of everything on the host
 ```
 
 After `publish`:
@@ -535,6 +537,13 @@ After `publish`:
   `_agent/conflicts/` in the folder.
 - The `doc/` and `sheet/` folders become a read-only mirror of the host.
 - `unpublish` takes the artifact off the host, and the folder is local only again.
+- While the host cannot be reached, edits wait in the folder and go up by themselves when it is back.
+- On Cloudflare, when D1's free daily quota is spent, the host answers `503 quota_exceeded` with `Retry-After` (the
+  seconds until the reset at 00:00 UTC) instead of a `500`. The daemon then sends that host no writes until the reset,
+  keeps pulling its changes, and sends the queued edits afterwards. A Node host has no such quota.
+- With the offline copy on (`open-artifacts site <name> --mirror on`), artifacts made on the host come to the computer
+  too, and a delete on either side goes to the other side's trash. See
+  [Working offline, with a site in sync](../../docs/offline-sync.md).
 
 An agent on that computer keeps using its local tools on the working copy.
 

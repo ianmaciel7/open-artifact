@@ -337,6 +337,32 @@ function withParam(url: string, name: string, value: string): string {
   }
 }
 
+/**
+ * Where the site the list was last narrowed to is kept ("Shared on <site>"), so the library opens on it again: a person
+ * who keeps only what is on one site (its offline copy) sees just that each time, and the rest is a click away.
+ */
+const SITE_VIEW_KEY = 'open-artifacts.site-view';
+
+/** The filters the page opens with: none, or the site kept by {@link rememberSiteView}. */
+function readFilters(storage: PageHost['storage']): Filters {
+  try {
+    const site = storage?.getItem(SITE_VIEW_KEY);
+    return site ? { ...NO_FILTERS, sharing: 'shared', site } : NO_FILTERS;
+  } catch {
+    return NO_FILTERS;
+  }
+}
+
+/** Keeps the site the person narrowed the list to, or forgets it when they show every artifact again. */
+function rememberSiteView(storage: PageHost['storage'], filters: Filters): void {
+  try {
+    if (filters.sharing === 'shared' && filters.site) storage?.setItem(SITE_VIEW_KEY, filters.site);
+    else if (storage?.getItem(SITE_VIEW_KEY)) storage.setItem(SITE_VIEW_KEY, '');
+  } catch {
+    // Storage refused: the choice lasts this visit.
+  }
+}
+
 function readLayout(storage: PageHost['storage']): Layout {
   try {
     return storage?.getItem(LAYOUT_KEY) === 'list' ? 'list' : 'grid';
@@ -488,7 +514,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       error: '',
       opening: null,
       toast: null,
-      filters: NO_FILTERS,
+      filters: readFilters(host.storage),
       query: '',
       layout: readLayout(host.storage),
       menuFor: null,
@@ -542,8 +568,15 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         return loading;
       },
 
-      setFilters: (change) => set({ filters: { ...get().filters, ...change } }),
-      clearFilters: () => set({ filters: { ...NO_FILTERS, sort: get().filters.sort } }),
+      setFilters(change) {
+        const filters = { ...get().filters, ...change };
+        set({ filters });
+        if ('sharing' in change || 'site' in change) rememberSiteView(host.storage, filters);
+      },
+      clearFilters() {
+        set({ filters: { ...NO_FILTERS, sort: get().filters.sort } });
+        rememberSiteView(host.storage, NO_FILTERS);
+      },
       setQuery: (query) => set({ query }),
       focusSearch: () => set({ searchFocus: get().searchFocus + 1 }),
       setLayout(layout) {

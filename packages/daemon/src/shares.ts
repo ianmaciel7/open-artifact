@@ -916,7 +916,7 @@ export class Shares {
         current: { step: at, done: [...steps] } satisfies ShareConvertFailure,
       });
     };
-    await this.o.link.syncNow(record.id);
+    await this.o.link.syncNow(record.id, true);
     const synced = this.o.link.artifactStatus(record.id);
     if (synced?.lastError) throw fail('pull', `bring the latest from ${entry.id}`, new OpenArtifactsError(synced.code ?? 'connect_failed', synced.lastError));
     done.push(`the latest was brought from ${entry.id}`);
@@ -963,7 +963,7 @@ export class Shares {
     if (!sync) throw this.notShared(record, entry);
     if (entry.id !== LOCAL_SITE) {
       if (sync === 'snapshot') await this.o.webShare.update(record.id);
-      else await this.o.link.syncNow(record.id);
+      else await this.o.link.syncNow(record.id, true);
     }
     return { view: await this.view(record.id), site: entry.id, sync };
   }
@@ -1086,10 +1086,10 @@ export class Shares {
     // A share at an address no site has any more is named by that address (`lingering`).
     const at = this.snapshotSite(record);
     if (typeof given === 'string' && at === given && record.share) {
-      return { id: given, url: given, liveUrl: null, builtin: false, enabled: false, lockedOff: false, remote: null, configured: false, legacyEndpoint: false, addedAt: null, preset: false, insecure: false, agentMayPublish: false };
+      return { id: given, url: given, liveUrl: null, builtin: false, enabled: false, lockedOff: false, remote: null, configured: false, legacyEndpoint: false, addedAt: null, preset: false, insecure: false, agentMayPublish: false, mirror: false };
     }
     if (typeof given === 'string' && record.remote?.name === given) {
-      return { id: given, url: record.remote.host, liveUrl: record.remote.host, builtin: false, enabled: false, lockedOff: false, remote: given, configured: false, legacyEndpoint: false, addedAt: null, preset: false, insecure: false, agentMayPublish: false };
+      return { id: given, url: record.remote.host, liveUrl: record.remote.host, builtin: false, enabled: false, lockedOff: false, remote: given, configured: false, legacyEndpoint: false, addedAt: null, preset: false, insecure: false, agentMayPublish: false, mirror: false };
     }
     return this.sites.require(given);
   }

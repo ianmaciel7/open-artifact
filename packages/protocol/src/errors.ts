@@ -25,6 +25,11 @@ export type OpenArtifactsErrorCode =
   | 'too_large'
   | 'bad_path'
   | 'rate_limited'
+  /**
+   * A cloud host's storage refused a write because a daily quota of its platform is spent (Cloudflare D1's free-tier
+   * row writes): answered 503 with `Retry-After` (seconds until the quota resets, 00:00 UTC). Reads keep working.
+   */
+  | 'quota_exceeded'
   | 'unsupported'
   | 'unknown_action'
   | 'unknown_tool'

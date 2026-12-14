@@ -146,7 +146,8 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
   router.get(
     route(LINK_ROUTES.artifacts),
     withAgent<C>(async (request, ctx, agent) => {
-      const rows = (await ctx.catalog.listArtifactsFor({ id: agent.user.id })).filter((row) => row.ownerUser === agent.user.id && row.trashedAt === null);
+      // The owner's own, by the owner index: not every artifact the person can reach, then filtered (fewer rows read).
+      const rows = await ctx.catalog.listOwnedArtifacts(agent.user.id);
       // The files only when asked: a manifest per artifact (on Cloudflare, a call to each artifact's object).
       const withFiles = new URL(request.url).searchParams.get('files') === '1';
       const artifacts: LinkArtifactSummary[] = [];

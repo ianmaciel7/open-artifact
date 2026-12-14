@@ -81,6 +81,10 @@ first, in a **Folders** section, each saying which folder it is in; the artifact
 page is for that folder (**Search** and its name); when nothing in it matches, **Search all artifacts** widens the search
 to the library. Clear the search to go back to the folder.
 
+Narrowing the list to one site (**Sort and filter** → **Sharing** → **On <site>**) is remembered in the browser's
+storage: the library opens on that site next time, so someone who keeps only what is on their site sees just that.
+**Any** or **Clear filters** shows everything again and forgets it ([Working offline, with a site in sync](offline-sync.md)).
+
 ## Limits
 
 | What | Limit |

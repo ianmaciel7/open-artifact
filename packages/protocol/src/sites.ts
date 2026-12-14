@@ -454,6 +454,13 @@ export interface SiteSettings {
   /** The agent's `Artifact {action: "share", cloud: "<name>"}` may share an artifact there. Was `remotes.<name>.agentMayPublish`. */
   agentMayPublish?: boolean;
   /**
+   * Keep an offline copy of every artifact of the person's on this site (a site this computer is connected to through
+   * Link): what was made on the site, by a hosted agent or in the browser, comes down to this computer's artifacts
+   * folder and stays in sync both ways, so it can be read and edited here while the site is away. A delete on either
+   * side reaches the other side's trash. Off when unset.
+   */
+  mirror?: boolean;
+  /**
    * When the person added it (ISO), for the fixed order of the sites. Written for a site added by its address alone; a
    * site this computer is connected to through Link has it in `remotes.json`.
    */
@@ -498,6 +505,7 @@ export function sharingOf(settings: Pick<OpenArtifactsSettings, 'share' | 'cloud
       ...(url ? { url } : {}),
       ...(typeof site.enabled === 'boolean' ? { enabled: site.enabled } : {}),
       ...(typeof site.agentMayPublish === 'boolean' ? { agentMayPublish: site.agentMayPublish } : {}),
+      ...(typeof site.mirror === 'boolean' ? { mirror: site.mirror } : {}),
       ...(typeof site.addedAt === 'string' && site.addedAt ? { addedAt: site.addedAt } : {}),
     };
   }
@@ -532,6 +540,34 @@ export function siteNameFor(address: string, taken: readonly string[]): string {
  * A site as the settings page, the Share panel and the CLI see it. The fixed order everywhere: {@link LOCAL_SITE},
  * {@link OFFICIAL_SITE}, then the added sites in the order they were added.
  */
+/**
+ * How a site's live artifacts stand with this computer ({@link SiteView.sync}): what waits to go up, when they last
+ * synced, the conflicts kept aside, and why syncing stopped. Edits are kept on this computer whatever it says.
+ */
+export interface SiteSyncView {
+  /** The remote's name, for `POST remotes.sync {name}` (Sync now). */
+  remote: string;
+  /** The event stream is open: changes made there come down as they happen. */
+  connected: boolean;
+  /** `false` while the site cannot be reached: edits are queued here. */
+  reachable: boolean;
+  /** Artifacts of this computer linked there. */
+  artifacts: number;
+  /** Files changed here that have not gone up yet, across them. */
+  pending: number;
+  /** Copies kept aside under `_agent/conflicts/` (the site's version won the path), across them. */
+  conflicts: number;
+  /** The newest sync of any of them (ISO), `null` before the first. */
+  lastSyncAt: string | null;
+  /** The site takes no writes until then (ISO): its daily quota is spent. */
+  writesPausedUntil?: string;
+  /** Why syncing stopped, in one English sentence, with its stable code. */
+  error?: string;
+  code?: string;
+  /** The offline copy, when it is on: artifacts copied here, deletes sent there, ones that could not be copied. */
+  mirror?: { lastAt: string | null; copies: number; deletes: number; failed: number };
+}
+
 export interface SiteView {
   /** {@link LOCAL_SITE}, {@link OFFICIAL_SITE} or the name the person gave it. */
   id: string;
@@ -579,6 +615,10 @@ export interface SiteView {
   preset?: boolean;
   /** The agent may share to it (`sharing.sites.<name>.agentMayPublish`). */
   agentMayPublish?: boolean;
+  /** An offline copy of the person's artifacts there is kept on this computer (`sharing.sites.<name>.mirror`). */
+  mirror?: boolean;
+  /** How the live artifacts there stand with this computer, when it is signed in for live ones. */
+  sync?: SiteSyncView;
   /** How many artifacts of this computer are shared there now. */
   shared: number;
   /** A device approval waiting for the person. */
@@ -655,6 +695,8 @@ export interface SiteSettingsRequest {
   stopShares?: boolean;
   /** With `site`. */
   agentMayPublish?: boolean;
+  /** With `site`: keep an offline copy of the person's artifacts there ({@link SiteSettings.mirror}). */
+  mirror?: boolean;
   /** Without `site`. */
   autoShare?: 'manual' | 'auto';
 }

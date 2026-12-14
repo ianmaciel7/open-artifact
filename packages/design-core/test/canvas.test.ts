@@ -342,3 +342,21 @@ describe('artboard stacking', () => {
     assert.equal(normalizeCanvas(JSON.parse(files.get('canvas.json')!)).boards['Piece.dc.html']?.frameless, true);
   });
 });
+
+
+describe('canvas note kinds', () => {
+  it('warns about an unsupported Section without rewriting legacy notes', () => {
+    const canvas = { ...emptyCanvas(), notes: {
+      section: { kind: 'section', x: 0, y: 0, text: 'Example' },
+      legacy: { x: 1, y: 2, text: 'Old sticky' },
+      sticky: { kind: 'sticky', x: 3, y: 4, text: 'Explicit sticky' },
+      rectangle: { kind: 'rect', x: 5, y: 6 },
+    } };
+    const files = new Map([['canvas.json', JSON.stringify(canvas)]]);
+    const findings = checkDesignProject(files).filter(f => f.message.includes('unsupported kind'));
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]?.level, 'warning');
+    assert.match(findings[0]?.message ?? '', /Note "section".*"section"/);
+    assert.equal(files.get('canvas.json'), JSON.stringify(canvas));
+  });
+});

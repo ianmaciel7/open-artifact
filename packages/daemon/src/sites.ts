@@ -295,6 +295,8 @@ export interface SiteEntry {
   preset: boolean;
   insecure: boolean;
   agentMayPublish: boolean;
+  /** An offline copy of the person's artifacts there is kept here (`sharing.sites.<name>.mirror`). */
+  mirror: boolean;
 }
 
 /** Options of {@link SiteRegistry}. */
@@ -365,7 +367,7 @@ export class SiteRegistry {
     const sharing = sharingOf(settings);
     const preset = this.o.preset();
     const lockedOff = preset.officialSite === false;
-    const base = { lockedOff: false, remote: null, configured: false, legacyEndpoint: false, addedAt: null, preset: false, insecure: false, agentMayPublish: false };
+    const base = { lockedOff: false, remote: null, configured: false, legacyEndpoint: false, addedAt: null, preset: false, insecure: false, agentMayPublish: false, mirror: false };
     const local: SiteEntry = { ...base, id: LOCAL_SITE, url: null, liveUrl: null, builtin: true, enabled: true };
     const officialLive = this.liveOriginOf(this.officialUrl);
     const official: SiteEntry = {
@@ -378,6 +380,7 @@ export class SiteRegistry {
       lockedOff,
       preset: lockedOff,
       agentMayPublish: sharing.sites[OFFICIAL_SITE]?.agentMayPublish === true,
+      mirror: sharing.sites[OFFICIAL_SITE]?.mirror === true,
     };
     const added: SiteEntry[] = [];
     // The official site's addresses (its older ones too) are the official site, whatever a setting calls them.
@@ -417,6 +420,7 @@ export class SiteRegistry {
         preset: remote.preset === true,
         insecure: insecureOrigin(origin),
         agentMayPublish: own.agentMayPublish === true,
+        mirror: own.mirror === true,
       });
     }
     const legacy = siteOrigin(settings.share?.endpoint);
@@ -436,6 +440,7 @@ export class SiteRegistry {
         addedAt: own.addedAt ?? null,
         insecure: insecureOrigin(own.url),
         agentMayPublish: own.agentMayPublish === true,
+        mirror: own.mirror === true,
       });
     }
     // In the order they were added; one with no date (from the older `share.endpoint`) after them.
@@ -749,6 +754,7 @@ export class SiteRegistry {
     // As the site's last `link.hello` said: it lets a computer change sharing, and this one's token may not yet.
     const access = entry.remote && signedIn.includes('live') ? this.o.link.shareAccess(entry.remote) : null;
     const pendingSync: SyncMode = livePending ? 'live' : 'snapshot';
+    const sync = entry.remote && signedIn.includes('live') ? this.o.link.siteSync(entry.remote) : null;
     return {
       id: entry.id,
       name: offer.source === 'discovery' && offer.name ? offer.name : (offer.helloName ?? new URL(entry.url).host),
@@ -769,6 +775,8 @@ export class SiteRegistry {
       ...(entry.insecure ? { insecure: true } : {}),
       ...(entry.preset ? { preset: true } : {}),
       ...(entry.agentMayPublish ? { agentMayPublish: true } : {}),
+      ...(entry.mirror ? { mirror: true } : {}),
+      ...(sync ? { sync } : {}),
       shared,
       ...(pending ? { signIn: { sync: pendingSync, ...pending } } : {}),
       ...(offer.problem && (state === 'offline' || state === 'unsupported') ? { problem: offer.problem } : {}),
@@ -1031,7 +1039,7 @@ export class SiteRegistry {
    * install preset turned it off), lets the agent share there or not. Turning off the default site clears the default.
    * Stopping its shares is the caller's (`shares.ts`), before.
    */
-  setSite(site: unknown, change: { enabled?: unknown; agentMayPublish?: unknown }): SiteEntry {
+  setSite(site: unknown, change: { enabled?: unknown; agentMayPublish?: unknown; mirror?: unknown }): SiteEntry {
     const entry = this.require(site);
     const bool = (value: unknown, field: string): boolean | undefined => {
       if (value === undefined || value === null) return undefined;
@@ -1040,15 +1048,22 @@ export class SiteRegistry {
     };
     const enabled = bool(change.enabled, 'enabled');
     const agent = bool(change.agentMayPublish, 'agentMayPublish');
-    if (entry.id === LOCAL_SITE && (enabled !== undefined || agent !== undefined)) {
+    const mirror = bool(change.mirror, 'mirror');
+    if (entry.id === LOCAL_SITE && (enabled !== undefined || agent !== undefined || mirror !== undefined)) {
       throw new OpenArtifactsError('invalid_argument', 'This network is always there: stop sharing an artifact on it from its Share panel.');
     }
     if (enabled === true && entry.lockedOff) {
       throw new OpenArtifactsError('not_granted', 'This computer was set up without the official site (an install preset), so it cannot be turned on here.', { status: 403 });
     }
     const patch: SharingPatch = {};
-    if (enabled !== undefined || agent !== undefined) {
-      patch.sites = { [entry.id]: { ...(enabled !== undefined ? { enabled: enabled ? null : false } : {}), ...(agent !== undefined ? { agentMayPublish: agent } : {}) } };
+    if (enabled !== undefined || agent !== undefined || mirror !== undefined) {
+      patch.sites = {
+        [entry.id]: {
+          ...(enabled !== undefined ? { enabled: enabled ? null : false } : {}),
+          ...(agent !== undefined ? { agentMayPublish: agent } : {}),
+          ...(mirror !== undefined ? { mirror: mirror ? true : null } : {}),
+        },
+      };
     }
     // The default site turned off: the key goes, so the fallback applies (None is only the person's own choice).
     if (enabled === false && this.sharing().defaultSite === entry.id) patch.defaultSite = null;

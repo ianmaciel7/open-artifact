@@ -106,8 +106,8 @@ agent 用自己的文件工具写作品的文件。多数 agent 应用只让这�
 | `projects` | 不设 | 你对单个项目的设置，按项目文件夹：`{"~/code/shop": {"artifactsLocation": "home"}}`。由 `config set --local` 写入。这里的 `artifactsDir` 相对于项目的文件夹。 |
 
 其余的键（类型、信任的项目、站点、端口、运行时）各有自己的命令，见[自己做作品类型](custom-types.zh-CN.md)、
-[连接你的电脑和 Agent](connecting-agents.zh-CN.md) 和[运行时与更新](integrating/runtime.zh-CN.md)；`sharing`（作品分享到哪些站点、默认站点、是否允许分享到网上、自动分享）见
-[把作品分享到网上](sharing.zh-CN.md#设置)；它取代的旧键 `share`、`cloud` 和 `remotes` 仍然会被读取。安装预设
+[连接你的电脑和 Agent](connecting-agents.zh-CN.md) 和[运行时与更新](integrating/runtime.zh-CN.md)；`sharing`（作品分享到哪些站点、默认站点、是否允许分享到网上、自动分享、站点的离线副本 `sharing.sites.<name>.mirror`，用 `open-artifacts site <name> --mirror on|off` 设置）见
+[把作品分享到网上](sharing.zh-CN.md#设置)和[离线工作，并和站点保持同步](offline-sync.zh-CN.md)；它取代的旧键 `share`、`cloud` 和 `remotes` 仍然会被读取。安装预设
 （`preset.json`）是另一回事：它在安装时给电脑指定站点，不设置这一页里的任何东西。
 
 `orca` 管的是这台电脑上 Orca 终端里、没有 Orca 插件负责的 agent，比如远程 Orca 服务器上的（见
@@ -210,7 +210,7 @@ open-artifacts config unset artifactsLocation [--local | --project]
 
 | 分区 | 在这里做什么 |
 | --- | --- |
-| **分享** | 作品分享到的站点（本网络、官方站点、你添加的站点）：添加站点、登录、默认站点、自动分享、关闭站点、移除站点（见[站点](sharing.zh-CN.md#站点)）。 |
+| **分享** | 作品分享到的站点（本网络、官方站点、你添加的站点）：添加站点、登录、默认站点、自动分享、关闭站点、移除站点（见[站点](sharing.zh-CN.md#站点)）；每个站点的同步状态（上次同步、等待上传的改动、冲突副本、离线或今天的额度用完），**立即同步**，以及站点 **…** 菜单里的离线副本（见[离线工作](offline-sync.zh-CN.md)）。 |
 | **模型** | 你的模型来源：添加、编辑、测试、设为默认、删除；以及每个 Agent 应用的命令行用哪个模型、多大推理强度（见[下文](#模型允许和连接器)）。 |
 | **权限与限额** | **以后都允许**和它用的来源、你按类型允许过的类型（每一项都能撤销）、每个作品每小时的调用次数、每次回答最多输出的 token。 |
 | **用量** | 每个作品今天、本月和累计的模型调用次数与 token；**导出 JSON** 或 **导出 CSV**。 |

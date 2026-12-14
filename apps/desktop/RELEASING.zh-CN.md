@@ -120,7 +120,7 @@ Setup.exe 会用 `--squirrel-install`、`--squirrel-updated`、`--squirrel-unins
 在已安装的旧版本上运行新版本的安装程序，会原地更新。
 
 两个文件暂未做代码签名，所以第一次启动前 SmartScreen 会询问（点 **更多信息**，再点 **仍要运行**），Release 说明里也会写明。
-Windows 版不检查更新（`app-update.ts` 只用于 macOS），把作品装成应用也只支持 macOS。在 Windows 电脑上，
+这些 Release 的 Windows 版不检查更新（fork 自己的 Windows Release 见英文版的 “A fork's own Windows releases”：`desktop-windows.yml` 在 `desktop-win-v<X.Y.Z>` 标签上构建并发布，装好的应用会自动下载新版本，下次启动时生效），把作品装成应用也只支持 macOS。在 Windows 电脑上，
 `npm run package` 只生成文件夹，`npm run package:release`（源码已提交、工作区干净）生成安装程序和 ZIP，不需要任何凭据。
 
 ## 桌面应用自动更新

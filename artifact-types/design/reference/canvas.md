@@ -169,7 +169,7 @@ not on the canvas, a `launch` that names nothing, a
 systems without `tokens.json`. A note's `css` that is not an object, or a key
 in it a note drops, is a warning: `Note "<id>" css "<key>" is ignored: …`.
 
-### Native section metadata (v1, core only)
+### Native section metadata (v1)
 
-`sections` is optional: `{"v":1,"items":{"id":{"title":"Section","x":0,"y":0,"w":960,"h":640,"page":"optional-page-id"}}}`. Membership is a single optional `section` id on each board. Membership must resolve on the same page, including the usual first-page default. Bounds are finite; sizes are 48–100,000 canvas pixels. Up to 256 sections, each with a nonblank title up to 200 characters. Removing a section removes its membership metadata, not the artboards. A group move is one atomic edit and refuses a locked member. Omitted or unrecognized formats are not rewritten. This metadata is not drawn or editable in the Design editor yet. Do not use `notes.kind="section"`.
+`sections` is optional: `{"v":1,"items":{"id":{"title":"Section","x":0,"y":0,"w":960,"h":640,"page":"optional-page-id"}}}`. Membership is a single optional `section` id on each board. Membership must resolve on the same page, including the usual first-page default. Bounds are finite; sizes are 48–100,000 canvas pixels. Up to 256 sections, each with a nonblank title up to 200 characters. Removing a section removes its membership metadata, not the artboards. A group move is one atomic edit and refuses a locked member. Omitted or unrecognized formats are not rewritten. The Design editor draws saved sections and supports creation and detachment; direct section manipulation is still pending. Do not use `notes.kind="section"`.
 

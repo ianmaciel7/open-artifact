@@ -26,6 +26,13 @@ export function remoteStatusText(remotes: readonly RemoteStatus[], cloud?: Cloud
     if (remote.approval) lines.push(`  to sign this computer in, open ${remote.approval.verification_uri_complete} and approve the code ${remote.approval.user_code} (until ${remote.approval.expires_at})`);
     if (remote.lastError && remote.code !== 'signed_out') lines.push(`  last error (${remote.code ?? 'error'}): ${remote.lastError}`);
     if (remote.note) lines.push(`  ${remote.note}`);
+    if (remote.mirror) {
+      const m = remote.mirror;
+      const when = m.lastAt ? `, last looked ${m.lastAt}` : ', not looked yet';
+      lines.push(`  offline copy: ${m.copies} artifact${m.copies === 1 ? '' : 's'} kept here${when}${m.deletes ? `; ${m.deletes} delete${m.deletes === 1 ? '' : 's'} waiting to reach the site` : ''}`);
+      if (m.lastError) lines.push(`    last error (${m.code ?? 'error'}): ${m.lastError}`);
+      for (const f of m.failed) lines.push(`    not copied: ${f.id}  ${JSON.stringify(f.title)}: ${f.error}`);
+    }
     if (!remote.artifacts.length) lines.push('  nothing published');
     for (const artifact of remote.artifacts) {
       const waiting = artifact.pending.length ? `${artifact.pending.length} change${artifact.pending.length === 1 ? '' : 's'} waiting` : '';

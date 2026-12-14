@@ -213,3 +213,36 @@ export function mayAskPlainHttp(address: string): boolean {
     return false;
   }
 }
+
+/** How a site's live artifacts stand with this computer, in words: one line of facts, the offline copy's, and a problem. */
+export interface SyncWords {
+  /** When they last synced, what waits to go up, the conflicts kept aside. */
+  facts: string;
+  /** The offline copy, when it is on. */
+  mirror: string | null;
+  /** Why syncing stopped (edits are kept here whatever it is): the daily quota, offline, or an error. */
+  problem: { kind: string; text: string } | null;
+}
+
+/**
+ * {@link SiteView.sync} in words. `ago` says how long ago a time was ("3 minutes ago"), `clock` the time of day a
+ * pause ends at, both in the page's language.
+ */
+export function syncWords(sync: NonNullable<SiteView['sync']>, say: Say, when: { ago(iso: string): string; clock(iso: string): string }): SyncWords {
+  const facts = [sync.lastSyncAt ? say('sharingSyncAt', { when: when.ago(sync.lastSyncAt) }) : say('sharingSyncNever')];
+  if (sync.pending) facts.push(sync.pending === 1 ? say('sharingSyncPendingOne') : say('sharingSyncPendingMany', { count: String(sync.pending) }));
+  if (sync.conflicts) facts.push(sync.conflicts === 1 ? say('sharingSyncConflictsOne') : say('sharingSyncConflictsMany', { count: String(sync.conflicts) }));
+  const mirror = sync.mirror
+    ? [say('sharingMirrorOn', { count: String(sync.mirror.copies) }), sync.mirror.failed ? say('sharingMirrorFailed', { count: String(sync.mirror.failed) }) : '']
+        .filter(Boolean)
+        .join(' · ')
+    : null;
+  const problem = sync.writesPausedUntil
+    ? { kind: 'quota', text: say('sharingSyncQuota', { when: when.clock(sync.writesPausedUntil) }) }
+    : !sync.reachable
+      ? { kind: 'offline', text: say('sharingSyncOffline') }
+      : sync.error
+        ? { kind: sync.code ?? 'error', text: say('sharingSyncError', { error: sync.error }) }
+        : null;
+  return { facts: facts.join(' · '), mirror, problem };
+}
