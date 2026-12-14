@@ -54,3 +54,48 @@ test('detects clipping, overflow, overlap, runtime errors and changed pixels', {
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('waits for native Design rendering and checks its desktop and compact layouts', {
+  timeout: 90000, skip: process.env.E2E_BROWSER === '0' || !findChrome(),
+}, async () => {
+  const runtime = await fs.readFile(new URL('../dist/server/support.js', import.meta.url));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oa-visual-design-'));
+  const server = createServer((req, res) => {
+    if (req.url === '/support.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript' }).end(runtime);
+    } else if (req.url === '/Overview.dc.html') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sample Design</title><script src="./support.js"></script></head>
+<body><x-dc><helmet><style>body{margin:0}main{width:640px;height:240px;box-sizing:border-box;padding:16px;background:white}
+button{position:absolute;left:490px;top:24px}</style></helmet>
+<main data-audit-ready="{{ ready }}"><h1>Study overview</h1><button id="start">{{ label }}</button></main></x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  renderVals() { return { ready: 'rendered', label: 'Start practice' }; }
+}
+</script></body></html>`);
+    } else {
+      res.writeHead(req.url === '/favicon.ico' ? 204 : 404).end();
+    }
+  });
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const config = {
+      origin: `http://127.0.0.1:${server.address().port}`,
+      boards: [{
+        id: 'native-design', path: '/Overview.dc.html', ready: 'main[data-audit-ready=rendered]',
+        viewports: [{ width: 800, height: 500 }, { width: 390, height: 844 }], visible: ['#start'],
+      }],
+    };
+    const output = path.join(dir, 'run');
+    const { results } = await audit(config, output);
+    const [desktop, compact] = results;
+    assert.deepEqual(desktop.findings, []);
+    assert.deepEqual(compact.findings.map(f => f.kind).sort(), ['clipped', 'horizontal-overflow']);
+    for (const result of results) assert.ok((await fs.stat(path.join(output, result.screenshot))).size > 0);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

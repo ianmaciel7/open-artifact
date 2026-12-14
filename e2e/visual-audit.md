@@ -25,3 +25,5 @@ The output directory must be new. Omit the approved directory to capture a first
 The layout check reports excess horizontal scroll and checks **only the provided selectors** for clipping or unintended overlap. Select controls expected to be fully visible in the initial viewport; intentional scrolling, overlays, and overlap are not defects by themselves. This is a Chromium snapshot of the exported state in light mode, at DPR 1 and with reduced motion requested. It does not certify accessibility, all states, other browsers, or hosted behavior. The runner gives Chrome a fresh profile; it is not a network sandbox for untrusted files.
 
 Run its regression tests with `npm run e2e -- --only visual-audit` (a working Chrome is required for the rendered test). See [中文版](visual-audit.zh-CN.md).
+
+The native Design regression uses the built `dist/server/support.js`: run `npm run build -- --only support` first when starting from a fresh checkout. The fixture exercises a rendered template, not the editor or a deployed preview.

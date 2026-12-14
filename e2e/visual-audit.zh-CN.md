@@ -13,3 +13,5 @@ node e2e/visual-audit.mjs manifest.json ./candidate ./approved
 工具会检查页面横向溢出，并**仅对清单指定的选择器**检查裁剪和重叠。主动滚动、叠层和有意重叠并不自动视为缺陷。快照使用 Chromium、浅色模式、DPR 1，并请求减少动态效果；不能代替无障碍、交互状态、其他浏览器或线上验证。独立配置不是可运行不可信网页的网络沙箱。
 
 可用 `npm run e2e -- --only visual-audit` 运行回归测试；渲染用例需要可用的 Chrome。
+
+原生设计回归测试使用构建后的 `dist/server/support.js`。在新检出的工作区中，请先运行 `npm run build -- --only support`。此用例验证模板渲染，不涉及编辑器或已部署的预览。
