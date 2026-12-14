@@ -18,6 +18,7 @@ import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { BLOB_RECORD_MEDIA_TYPES, blobFileNames } from '@openartifactsai/protocol';
 import type { ConflictPath, FileListing, PublishBatch } from '@openartifactsai/runtime/capabilities';
 import { HttpError, extensionOf, mimeOf } from './http.ts';
+import { fidelityPreflight } from './fidelity.ts';
 
 /** The folder pages may see. */
 export const PROJECT_DIR = 'project';
@@ -236,6 +237,20 @@ export class ArtifactStore {
     if (conflicts.length) {
       throw new HttpError(409, 'conflict', `${conflicts.length} file(s) changed since they were read.`, { paths: conflicts });
     }
+
+    const fidelity = await fidelityPreflight(async path => {
+      const absolute = this.resolve(path);
+      try {
+        const info = await lstat(absolute);
+        if (!info.isFile()) return undefined;
+        if (info.size > 1024 * 1024) throw new HttpError(413, 'invalid', 'FID-003 input exceeds 1 MiB.');
+        return await readFile(absolute, 'utf8');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+      }
+    }, writes);
+    if (fidelity?.length) throw new HttpError(422, 'invalid', fidelity[0]!.message, { findings: fidelity });
 
     const hashes: Record<string, string | null> = {};
     for (const [path, bytes] of writes) {

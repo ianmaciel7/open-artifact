@@ -138,3 +138,8 @@ An export an agent makes (`export`, a snapshot) is not a page's: it goes where t
 - [Docs](types/docs.md) — Tabbed living documents with smart chips, tracked suggestions, Mermaid diagrams, Word/PDF import & export
 - [Motion](types/motion.md) — Deterministic HTML/CSS/JS animated films with score, voiceover, by-hand editing, MP4/GIF export
 - [Page](types/page.md) — A free HTML page the agent writes, with the runtime capabilities it declares (database, uploads, comments, live messages, a model, connector tools)
+
+
+### Optional fidelity contract
+
+A Design project may include `project/fidelity-contract.json` (`id: "FID-003"`, versions 1–3, stages Blockframe/LoFi/MidFi/HiFi). The native check validates bounded literal evidence, region order, preview dimensions and declared dialog states. Set `enforceOnWrite: true` only after a clean check to reject invalid proposed file batches on the type-server publish and hosted Link/MCP file-write paths. Disable enforcement in a separate contract-only edit if necessary. This is a source-level gate, not visual approval or a runtime accessibility test. It does not execute project scripts, cover every editor-internal save route, or provide a cross-client transaction.

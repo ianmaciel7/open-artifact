@@ -20,6 +20,7 @@ import { serverWrittenPath, type LinkFile, type LinkWrite, type LinkWriteResult 
 // The archive rules alone, not the type server's entry: this module is also bundled into a Worker (the Cloudflare room).
 import { archiveEntries, archiveKeeps, importFileLimit } from '@openartifactsai/type-server/archive';
 import { httpError } from '../core/http.ts';
+import { fidelityPreflight } from '@openartifactsai/type-server/fidelity';
 import type { ArtifactFiles } from '../core/link/services.ts';
 
 /** How many file etags are remembered before the cache starts over. */
@@ -205,6 +206,30 @@ export function createArtifactFiles(rootOf: (artifactId: string) => string, opti
             if (bytes.byteLength > limit) throw httpError('too_large', `${write.path} is ${bytes.byteLength} bytes; the limit for it is ${limit}.`);
           }
           planned.push({ write, file: await assertContained(root, write.path), bytes });
+        }
+
+        const fidelity = await fidelityPreflight(async path => {
+          const absolute = await assertContained(root, path);
+          try {
+            const info = await lstat(absolute);
+            if (!info.isFile()) return undefined;
+            if (info.size > 1024 * 1024) throw httpError('too_large', 'FID-003 input exceeds 1 MiB.');
+            return await readFile(absolute, 'utf8');
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+            throw error;
+          }
+        }, new Map(planned.map(({ write, bytes }) => [write.path, bytes])));
+        if (fidelity !== null) {
+          // An enforced revision must not partially land because a single etag is stale.
+          for (const { write, file } of planned) {
+            if (write.if_match !== undefined && write.if_match !== await currentEtag(file)) {
+              throw httpError('conflict', 'FID-003: a file changed; reread before publishing.');
+            }
+          }
+          if (fidelity.length) throw httpError('invalid_argument', fidelity[0]!.message, {
+            status: 422, fix: 'Run the fidelity check and publish the corrected complete revision.',
+          });
         }
 
         const results: LinkWriteResult[] = [];

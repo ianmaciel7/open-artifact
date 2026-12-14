@@ -16,6 +16,7 @@ import {
   MIN_BOARD_SIZE,
   noteFontSize,
 } from './canvas.ts';
+import { checkFidelityContract } from './fidelity.ts';
 import { droppedNoteCss } from './note-css.ts';
 import { droppedNoteMedia } from './note-media.ts';
 
@@ -253,5 +254,6 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
       }
     }
   }
+  out.push(...checkFidelityContract(files));
   return out;
 }
