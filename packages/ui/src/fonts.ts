@@ -271,14 +271,25 @@ export function fontRenders(family: string, measure: (font: string) => number): 
 }
 
 const availability = new Map<string, boolean>();
-let measureContext: CanvasRenderingContext2D | null | undefined;
+let measureContext: CanvasRenderingContext2D | null = null;
+let measureDocument: Document | undefined;
+const invalidateAvailability = (): void => { availability.clear(); };
 
-/** {@link fontRenders} measured on a canvas, cached per family. False outside a browser. */
+/** Measure the current document's faces; loading a face can invalidate an earlier miss. */
 export function isFontAvailable(family: string): boolean {
   const key = family.trim().toLowerCase();
+  if (typeof document === 'undefined') return GENERIC_FAMILIES.has(key);
+  if (measureDocument !== document) {
+    measureDocument?.fonts?.removeEventListener('loadingdone', invalidateAvailability);
+    measureDocument?.fonts?.removeEventListener('loadingerror', invalidateAvailability);
+    measureDocument = document;
+    invalidateAvailability();
+    measureContext = document.createElement('canvas').getContext('2d');
+    document.fonts?.addEventListener('loadingdone', invalidateAvailability);
+    document.fonts?.addEventListener('loadingerror', invalidateAvailability);
+  }
   const hit = availability.get(key);
   if (hit !== undefined) return hit;
-  if (measureContext === undefined) measureContext = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
   const ctx = measureContext;
   if (!ctx) return GENERIC_FAMILIES.has(key);
   const available = fontRenders(family, (font) => {

@@ -6,6 +6,7 @@ import {
   fontFamilyCss,
   fontMatchScore,
   fontRenders,
+  isFontAvailable,
   googleFontStylesheetUrl,
   loadGoogleFontCatalog,
   normalizeFontName,
@@ -142,5 +143,37 @@ describe('number input', () => {
     assert.equal(stepDecimals(1e-7), 7);
     assert.equal(formatNumber(1.005, 1), '1');
     assert.equal(formatNumber(-0.0001, 2), '0');
+  });
+});
+
+describe('font availability after asynchronous loading', () => {
+  it('rechecks a cached miss after a font loads, and invalidates on loading errors', () => {
+    const old = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    const fonts = new EventTarget();
+    let loaded = false;
+    const ctx = {
+      font: '',
+      measureText() {
+        return { width: loaded && this.font.includes('"Late Face"') ? 550 : this.font.includes('monospace') ? 600 : 500 };
+      },
+    };
+    try {
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: { fonts, createElement: () => ({ getContext: () => ctx }) },
+      });
+      assert.equal(isFontAvailable('Late Face'), false);
+      loaded = true;
+      assert.equal(isFontAvailable('Late Face'), false, 'the previous result is cached until the load event');
+      fonts.dispatchEvent(new Event('loadingdone'));
+      assert.equal(isFontAvailable('Late Face'), true);
+      loaded = false;
+      fonts.dispatchEvent(new Event('loadingerror'));
+      assert.equal(isFontAvailable('Late Face'), false);
+      assert.equal(isFontAvailable('serif'), true);
+    } finally {
+      if (old) Object.defineProperty(globalThis, 'document', old);
+      else Reflect.deleteProperty(globalThis, 'document');
+    }
   });
 });
