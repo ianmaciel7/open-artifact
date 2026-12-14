@@ -39,6 +39,8 @@ Hosted MCP also supports `move` (explicit source and destination private folder 
 
 Hosted MCP exposes `ArtifactFolders`: `list`, `read` (`folder_id`), `create` (`name`, optional `parent_id`), `rename`, `move`, `delete`, `pin`, and `unpin`. Rename, move and delete require the current `etag`; move also requires `from_folder` and `parent_id` (use `top` for root). Writes to the folder tree are limited to private owned folders; deletion refuses any contents, including trashed artifacts, and linked folders. Sharing changes remain in the Library UI.
 
+Hosted MCP also advertises `ArtifactUploadFile` for ChatGPT attachments in restricted Design artifacts owned by the signed-in user. Pass the actual attachment through the tool’s file input, not a local path. This tool adds a file to a Design artifact; it does not publish or modify artifact types.
+
 ### B. CLI fallback (any agent without MCP tools)
 
 The skill folder bundles the daemon and CLI entrypoint (`<skill>/scripts/open-artifacts.mjs`). Pass the exact same JSON payload as one shell-quoted argument; JSON is printed to stdout:
