@@ -1,0 +1,51 @@
+# Editor typography inventory
+
+Source audit: 2026-12-14; fork baseline `4f6321b7c811b34b919c54eed572f60e6eebb181`. Follow-up to #31, #32, #33 and #34. This is a static inventory, not computed-style or export-fidelity certification.
+
+## Official Claude evidence
+
+- [Artifacts and templates](https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them): identifies Docs, Slides, Design, Data, Sheets, Whiteboards and Motion; describes exports and design-system application to designs and decks.
+- [Design](https://support.claude.com/en/articles/14604416-get-started-with-claude-design): confirms design-system typography and direct editing, including font popups. The standalone Design product closed on 2026-12-14; compare the integrated artifact UI instead.
+- [Design systems](https://support.claude.com/en/articles/14604397-set-up-your-design-system-in-claude-design): confirms typography capture from provided sources, including fonts, and application to designs/decks.
+- [Whiteboards](https://support.claude.com/en/articles/18324319-get-started-with-claude-whiteboards): confirms native shared boards, shapes and sections. Does not establish an exact font catalog.
+- [Sheets](https://support.claude.com/en/articles/18324300-get-started-with-claude-sheets): confirms formatting, spreadsheet editing and XLSX interchange; it does not enumerate fonts.
+
+These sources establish capabilities, **not** exact CSS stacks, available weights, licensing permissions or embedding guarantees. No authenticated Claude editor DOM or screenshot was inspected. Do not infer font names from images or copy proprietary assets.
+
+## Open Artifacts source matrix
+
+All file paths below refer to the pinned baseline. Chrome and document content are distinct layers.
+
+| Editor | Chrome / content evidence | Picker / persistence | Export evidence and gap | Claude comparison |
+|---|---|---|---|---|
+| Shared UI | `packages/ui/src/theme.css`: Inter/system sans; JetBrains Mono/system mono; `styles.css` body 13px | `fonts.ts` catalog, categories, weights, italics, variable axes and detection; `font-picker.tsx` reusable chooser | Shared parser, embedding and subsetting in export-kit are not proof every format uses them | Exact chrome not verifiable |
+| Design | `packages/design-editor/src/styles.css` overrides mono with SF Mono and control weight 435; artboard HTML/CSS independent | `lib/fonts.ts` duplicates availability measurement; `PropertiesPanel.tsx` consumes it | `lib/export-fonts.ts` fetches Google CSS/WOFF sources with notices; validate failure and licensing | Font popup/design-system support confirmed; exact families unknown |
+| Whiteboard | `packages/whiteboard-editor/src/lib/fonts.ts` and `styles.css`: Inter/system stack, display same, separate code/emoji; canvas measurement must match CSS | Shared font loading remeasure exists; fixed family stack, not a persisted per-object family picker | PNG uses measured board stack; verify any new schema against collaboration and export | Native board confirmed; family picker unknown |
+| Docs | `packages/docs-editor/src/styles.css` and `editor/text.css`: Inter Variable/system, serif and mono content stacks | `page/font-lists.ts`: six device fonts plus semantic sans/serif/mono; constrained DocFont schema | Preserve format-specific fallback; DOCX/PDF/HTML fidelity requires fixtures | Living Docs and exports confirmed; exact families unknown |
+| Slides | `packages/slides-editor/src/lib/fonts.ts`: 7 web-safe and 17 Google choices plus generic options; face records for hosted fonts | Separate catalog with weights and italics; DeckFace persists stylesheet references | `services/export/font-embedding.ts`, `font-tables.ts`, `fonts.ts`; validate PPTX/PNG/PDF/HTML individually | Design system and deck exports confirmed; exact catalog unknown |
+| Sheets | `packages/sheets-editor/src/styles/theme.css`: own Inter/JetBrains stacks with CJK/Consolas fallbacks and density scales | `packages/sheets-core/src/agent/edits.ts`: font format allows bold, italic, underline, strikethrough, size and color, not family | Family support requires schema and import/export work, not just a menu | Formatting/XLSX confirmed; exact family parity unknown |
+| Motion | `packages/motion-editor/src/styles.css` Inter stack; scenes have separate typography | `packages/motion-core/src/fonts/` catalog, variants, built-ins, fetched records; separate FontMenu | `packages/motion-editor/src/export/fonts.ts` checks notices and eligibility for source exports; validate video separately | Motion template/MP4 confirmed; exact catalog unknown |
+| Data | `packages/data-editor/src/styles.css` Inter stack; generated dashboard styling may vary | No shared content picker established by this audit | `packages/data-editor/src/export/` static HTML, print/PDF; font embedding not established | Data template confirmed; catalog unknown |
+| Design System | `packages/design-system-editor/src/views/Typography.tsx` uses shared FontPicker; `services/fonts.ts` links Google faces into samples/previews | Tokens store family/style definitions; uploaded and hosted sources distinguished | Reuse token/source metadata; verify license and cross-editor consumption | Typography capture and design/deck reuse confirmed |
+| Page | Free HTML/CSS rather than a native content font picker | Author stylesheet remains source of truth | Do not inject editor font into page content; check packaged assets separately | Interactive tools/pages described; no equivalent picker confirmed |
+| Product Development | No artifact-type directory at this revision (`git ls-tree --name-only <sha>:artifact-types`) | Not applicable in this source snapshot; verify separately if enabled in a deployment | Not applicable in this snapshot | No equivalent template established by the official sources above |
+
+## Priorities and intentional exceptions
+
+1. Normalize chrome tokens, starting with Data and Motion body defaults, without changing authored content. Keep Docs document stacks, Whiteboard measured content, Sheets density/CJK and formula styles, and Design's existing mono override until visual evidence justifies a change.
+2. Share detection/search metadata and provide adapter-specific capabilities; migrate existing records conservatively. Whiteboard and Sheets require schema changes; do not show unsupported choices.
+3. Reuse export-kit and Motion's existing licence inventory. Device presence is not permission to redistribute; unknown licences must not result in font bundling.
+4. Separate per-format testing: original and fallback face, upright/italic/weight, accents (ação, português, João), CJK/emoji, failed network, cold reload, permissions, offline and zoom. Compare geometry, clipped text, baselines, wrapping, warnings and actual output. A passing source test does not establish visual parity.
+
+## Reproduce the source inventory
+
+```sh
+git checkout 4f6321b7c811b34b919c54eed572f60e6eebb181
+git ls-tree --name-only HEAD:artifact-types
+git grep -n -E 'font-family:|--font-(sans|mono|serif):|--doc-(sans|mono|serif):|--wb-face:' -- packages
+git ls-tree -r --name-only HEAD packages | grep -E 'font|typography|theme\.css'
+```
+
+For the visual acceptance gate, create synthetic fixtures (no private artifacts), capture every editor's normal/hover/focus menu and inspector in light/dark at 100% and 200% zoom, record computed family/size/weight/line-height/tracking and document content separately. Repeat in the current authenticated Claude interface when available. Mark an inaccessible editor or undisclosed catalogue as not verifiable; do not substitute invented values. Export each supported fixture and compare against an approved baseline. Store screenshots only after checking they contain no private data.
+
+**Status:** source inventory and two initial chrome substitutions; no complete visual audit, picker rollout, export validation, or issue closure.
