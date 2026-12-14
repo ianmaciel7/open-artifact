@@ -23,6 +23,7 @@ import {
   wrapSelection,
 } from '../services/commands.ts';
 import { canPasteHere, copyToSystem, menuPasteRefusal, pasteFromSystem, pasteHere, pasteIntoLocked } from '../services/clipboard.ts';
+import { addCanvasSection, removeCanvasSectionMembership } from '../services/sections.ts';
 import { toggleSelectionLock, useDeleteLockedWhy, useSelectionLock } from '../services/locks.ts';
 import { LOCKED_REASON, UNLOCKABLE_REASON } from '../lib/locks.ts';
 import { canCaptureSelection, canCopyAs, copyAs } from '../services/capture.ts';
@@ -90,6 +91,18 @@ function MenuItems() {
   const pasteLocked = pasteIntoLocked();
   const pasteOff = pasteLocked ? LOCKED_REASON : menuPasteRefusal();
   const mixed = selection.kind === 'mixed';
+  const onScreen = useView((s) => Boolean(s.screen));
+  const boards = useDocument((s) => s.canvas.boards);
+  const sectionBoards = selection.kind === 'objects' && !selection.notes.length ? selection.boards : [];
+  const canMakeSection = !readOnly && !onScreen && (selection.kind === 'none' ||
+    sectionBoards.length > 0 && sectionBoards.every(path => boards[path] && !boards[path]!.locked && !boards[path]!.section));
+  const canDetachSection = !readOnly && !onScreen && sectionBoards.length === 1 &&
+    Boolean(boards[sectionBoards[0]!]?.section && !boards[sectionBoards[0]!]?.locked);
+  const sectionActions = canMakeSection || canDetachSection ? (<>
+    <ChromeMenuSeparator />
+    {canMakeSection ? <ChromeMenuItem onSelect={addCanvasSection}>Create section</ChromeMenuItem> : null}
+    {canDetachSection ? <ChromeMenuItem onSelect={removeCanvasSectionMembership}>Remove from section</ChromeMenuItem> : null}
+  </>) : null;
 
   const selectAll = () => {
     if (elements) {
@@ -167,6 +180,7 @@ function MenuItems() {
         <ChromeMenuItem shortcut="⌘A" onSelect={selectAll}>
           Select all
         </ChromeMenuItem>
+        {sectionActions}
       </>
     );
   }
@@ -202,6 +216,7 @@ function MenuItems() {
         Copy
       </ChromeMenuItem>
       {paste}
+      {sectionActions}
       <ChromeMenuItem shortcut="⌘D" disabled={readOnly} onSelect={duplicateSelection}>
         Duplicate
       </ChromeMenuItem>

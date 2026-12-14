@@ -141,4 +141,4 @@ An export an agent makes (`export`, a snapshot) is not a page's: it goes where t
 
 Design Section metadata has a [versioned core format](types/design.md#sections-storage-contract); editor controls are not yet available.
 
-Design displays saved native section frames behind artboards on their own canvas page.
+Design displays native section frames behind artboards on their own canvas page. Create a section or detach an artboard from it from the canvas context menu.

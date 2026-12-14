@@ -56,6 +56,26 @@ it('Design sections render on their own page without intercepting artboards', { 
         assert.ok(await other.waitFor(`document.querySelector('[data-design-section="section-two"]')?.textContent === 'Second section'`, 8000));
         assert.ok(!(await other.evaluateAll(`!!document.querySelector('${first}')`)).includes(true));
         assert.deepEqual(other.problems, []);
+        if (dom) {
+          const menu = '[role="menuitem"]';
+          const name = 'Create section';
+          const item = `[...document.querySelectorAll('${menu}')].find(n => n.textContent.trim() === "${name}")`;
+          await other.evaluateAll(`(() => {
+            const canvas = document.querySelector('[data-canvas-surface]');
+            if (!canvas) return;
+            const r = canvas.getBoundingClientRect();
+            canvas.focus();
+            canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true,
+              button: 2, clientX: r.left + 25, clientY: r.top + 120 }));
+          })()`);
+          assert.ok(await other.waitFor(`!!(${item})`, 5000));
+          await other.evaluateAll(`(${item})?.click()`);
+          const added = '[data-design-section^="section-"]:not([data-design-section="section-two"])';
+          assert.ok(await other.waitFor(`document.querySelector('${added}')?.textContent === "Section 1"`, 5000));
+          await other.evaluateAll(`document.querySelector('[data-canvas-surface]')?.focus()`);
+          await other.press('z', { ctrl: true });
+          assert.ok(await other.waitFor(`!!document.querySelector('[data-design-section="section-two"]') && !document.querySelector('${added}')`, 5000));
+        }
       } finally { await other.close(); }
     }
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).sections, canvas.sections, 'Viewing does not rewrite saved sections');

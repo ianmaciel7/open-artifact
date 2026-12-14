@@ -279,4 +279,4 @@ from the command line, or to keep it in git: `reference/cli.md`.
 
 Native Section metadata is described in `reference/canvas.md`. The editor does not draw or edit these sections yet. Do not model a section as a note or migrate old designs automatically.
 
-Native section frames read from versioned `sections` metadata render behind artboards on their own page. Do not convert existing `title1` notes or assume editing controls are available.
+Native section frames read from versioned `sections` metadata render behind artboards on their own page. The editor can create a section from blank canvas or selected unlocked, unassigned artboards and detach a single artboard via the existing context menu. Do not convert existing `title1` notes.
