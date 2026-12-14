@@ -157,8 +157,23 @@ async function recorded(driver: SqlDriver): Promise<Set<number> | null> {
   }
 }
 
+/**
+ * Whether the newest migration is recorded: one row read (the primary key) instead of the whole table on every cold
+ * start. `migrate` applies them in order, each with its record, so the newest being there means the rest are too.
+ */
+async function newestRecorded(driver: SqlDriver, migrations: readonly Migration[]): Promise<boolean> {
+  if (!migrations.length) return true;
+  const newest = Math.max(...migrations.map((m) => m.version));
+  try {
+    return (await driver.get<{ version: number }>('SELECT version FROM schema_migrations WHERE version = ?', [newest])) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
 async function migrateRacing(driver: SqlDriver, migrations: readonly Migration[]): Promise<void> {
   const all = (versions: Set<number> | null): boolean => versions !== null && migrations.every((m) => versions.has(m.version));
+  if (await newestRecorded(driver, migrations)) return;
   if (all(await recorded(driver))) return;
   let lastError: unknown;
   for (let attempt = 0; attempt < 5; attempt++) {

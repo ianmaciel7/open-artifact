@@ -415,11 +415,31 @@ test('migration 11 starts outbox ids after the largest one there', async () => {
   try {
     await migrate(old, MIGRATIONS.filter((m) => m.version < 11));
     for (const id of [3, 7]) await old.run("INSERT INTO outbox (id, artifact_id, to_user, kind, payload_json, created_at) VALUES (?, 'art_x', 'usr_x', 'files', 'null', '2026-01-01T00:00:00.000Z')", [id]);
-    assert.deepEqual(await migrate(old), [11, 12, 13, 14, 15, 16, 17, 18]);
+    assert.deepEqual(await migrate(old), [11, 12, 13, 14, 15, 16, 17, 18, 19]);
     const next = await new Catalog(old, { signingKeys: KEYS }).appendOutbox({ artifactId: 'art_x', toUser: 'usr_x', kind: 'files', payload: null });
     assert.equal(next.id, 8);
   } finally {
     old.close();
+    await rm(dir2, { recursive: true, force: true });
+  }
+});
+
+test('a stream\'s outbox queries read the index of messages not yet acknowledged', async () => {
+  const dir2 = await mkdtemp(join(tmpdir(), 'open-artifacts-host-outbox-plan-'));
+  const db = openSqlite(join(dir2, 'catalog.db'));
+  try {
+    await migrate(db);
+    const plans = [
+      'SELECT MIN(id) AS n FROM outbox WHERE to_user = ? AND id <= ? AND delivered_at IS NULL AND acked_at IS NULL',
+      'SELECT * FROM outbox WHERE to_user = ? AND id <= ? AND delivered_at IS NULL AND acked_at IS NULL ORDER BY id LIMIT ?',
+      'SELECT * FROM outbox WHERE to_user = ? AND acked_at IS NULL AND id > ? ORDER BY id LIMIT ?',
+    ];
+    for (const sql of plans) {
+      const plan = await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ['usr_x', 5, 10].slice(0, (sql.match(/\?/g) ?? []).length));
+      assert.ok(plan.some((row) => row.detail.includes('outbox_pending')), `${sql}: ${plan.map((row) => row.detail).join('; ')}`);
+    }
+  } finally {
+    db.close();
     await rm(dir2, { recursive: true, force: true });
   }
 });

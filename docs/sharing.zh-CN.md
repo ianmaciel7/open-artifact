@@ -55,6 +55,8 @@ open-artifacts site status [<site>]   # 站点提供什么、你在那里是谁�
 
 站点会说明它支持哪几种。两种都支持时，第一次分享是实时的；`--sync snapshot` 选另一种。一个作品在网上同时最多有一个快照和一个实时分享（在本网络上另有一个）：在同类的第二个站点上再分享会被拒绝，并说明它已在哪个站点上。一个站点上的快照和另一个站点上的实时分享是两份分享，各有各的链接。
 
+站点不在或今天的额度用完时，实时作品照样同步：改动先留在这台电脑上，之后再上传；打开站点的离线副本后，在站点上做的作品也会来到这里（[离线工作，并和站点保持同步](offline-sync.zh-CN.md)）。
+
 ### 两种方式都支持的站点
 
 一个站点可以两种都支持，而且各在各的地址：官方站点在自己的地址上收快照，实时作品放在它的发现文档 `live.api` 所写的地方（同一站点的另一个源）。它仍然是**一个站点**：`site list` 里一行，分享面板里一张卡片。实时登录是第二次批准，在实时地址上进行：先 `site login official`，再 `site login official --sync live`。`site status official` 会说明每种方式下你是谁，以及实时作品在哪里。
@@ -285,6 +287,7 @@ open-artifacts import https://openartifacts.net/a/<id> --folder ./deck    # 分�
 | `sharing.sites.<name>.url` | | 只支持快照的站点的地址，或自身地址与 Link 端点不同的 Link 站点的地址。（通过 Link 连接的站点，Link 地址在 `remotes.json` 里；`official` 没有这一项。） |
 | `sharing.sites.<name>.enabled` | `true` | `false` 关闭这个站点（[见上](#关闭站点)）。 |
 | `sharing.sites.<name>.agentMayPublish` | `false` | `true` 允许 agent 发布到这个站点：它的 `Artifact {action: "share", url, cloud: "<name>"}`，以及[只有你能分享](#只有你能分享)里的命令。默认关闭：只有你能分享。用 `open-artifacts site <name> --agent-may-publish on\|off` 设置。 |
+| `sharing.sites.<name>.mirror` | 不设置（关闭） | `true` 在这台电脑上保留你在这个站点上作品的离线副本：那里做的作品会来到这里，两边同步，任何一边的删除都进另一边的回收站（[离线工作，并和站点保持同步](offline-sync.zh-CN.md)）。用 `open-artifacts site <name> --mirror on\|off`，或「设置 → 分享」里站点的 **…** 菜单设置。 |
 | `sharing.sites.<name>.addedAt` | | 你添加它的时间（ISO），用于站点的固定排序。 |
 
 ```bash
@@ -294,7 +297,7 @@ open-artifacts config set sharing.autoShare auto
 open-artifacts config unset sharing.defaultSite
 ```
 
-`config set` 接受 `sharing.enabled`、`sharing.defaultSite` 和 `sharing.autoShare`；站点本身用 `open-artifacts site …` 添加和修改，`agentMayPublish` 用 `open-artifacts site <name> --agent-may-publish on|off`（`site list` 里显示为 `agents may share`，`site status` 里也会写）。`config list` 会列出这三个键和每个值的来源。
+`config set` 接受 `sharing.enabled`、`sharing.defaultSite` 和 `sharing.autoShare`；站点本身用 `open-artifacts site …` 添加和修改，`agentMayPublish` 用 `open-artifacts site <name> --agent-may-publish on|off`（`site list` 里显示为 `agents may share`，`site status` 里也会写），`mirror` 用 `open-artifacts site <name> --mirror on|off`（`site list` 里显示为 `offline copy`，`site status` 里也会写，连同站点的同步状态）。`config list` 会列出这三个键和每个值的来源。
 
 ### 旧键
 
@@ -316,7 +319,7 @@ open-artifacts config unset sharing.defaultSite
 
 ## 只有你能分享
 
-分享到网上就是公开这个作品，所以只能由你决定。在 agent 的会话里，这些会被拒绝：`account login`、`site add`、`site login`、`site logout`、`site remove`、`site default`、`site enable`、`site disable`、`site <name> --agent-may-publish`、`share`（分享、更新、停止、换成另一种方式或改设置，带不带 `--site` 都一样），以及对 `sharing` 各键的 `config set`。这些可以用：`site list`、`site status`、`share <id> --status`、`share <id> --refresh` 和 `share list`。唯一的例外是：对你设了 `agentMayPublish` 的站点，发布实时分享时，仅对那个站点，agent 的 `share <id> --site <site>` 和 `--stop` 可以通过；作品的类型（`--with-type`）和数据看板的数据（`--data`）永远不行。agent 的工具没有其他分享的办法。daemon 对来自 agent 和其他网页的同样请求（`sites.*`、`shares.*` 路由）也会拒绝，并把每次分享、更新、停止、设置修改、登录、退出和站点变更作为一行 `audit:` 写进日志，注明是谁发起的。
+分享到网上就是公开这个作品，所以只能由你决定。在 agent 的会话里，这些会被拒绝：`account login`、`site add`、`site login`、`site logout`、`site remove`、`site default`、`site enable`、`site disable`、`site <name> --agent-may-publish`、`site <name> --mirror`、`share`（分享、更新、停止、换成另一种方式或改设置，带不带 `--site` 都一样），以及对 `sharing` 各键的 `config set`。这些可以用：`site list`、`site status`、`share <id> --status`、`share <id> --refresh` 和 `share list`。唯一的例外是：对你设了 `agentMayPublish` 的站点，发布实时分享时，仅对那个站点，agent 的 `share <id> --site <site>` 和 `--stop` 可以通过；作品的类型（`--with-type`）和数据看板的数据（`--data`）永远不行。agent 的工具没有其他分享的办法。daemon 对来自 agent 和其他网页的同样请求（`sites.*`、`shares.*` 路由）也会拒绝，并把每次分享、更新、停止、设置修改、登录、退出和站点变更作为一行 `audit:` 写进日志，注明是谁发起的。
 
 ## 给 agent
 

@@ -38,6 +38,8 @@ export const SETTINGS_ROUTES = Object.freeze({
   'sites.remove': 'POST',
   'sites.default': 'POST',
   'sites.settings': 'POST',
+  // Sync now: the offline copy and every published artifact of one remote (`name`) or all.
+  'remotes.sync': 'POST',
 } as const);
 
 /** A route the settings view calls. */

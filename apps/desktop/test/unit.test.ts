@@ -604,7 +604,7 @@ describe('settings', () => {
         artifactsFolder: '',
         autoPublishAsked: false,
         appAutoCheck: true,
-        appAutoDownload: false,
+        appAutoDownload: process.platform === 'win32',
         agentsNoticeVersion: '',
       });
       assert.equal(new Settings(dir).get('sidebarCollapsed'), true);

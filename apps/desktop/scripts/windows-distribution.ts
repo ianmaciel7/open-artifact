@@ -7,6 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSy
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { sha256, WINDOWS_REPORT, windowsAssets } from './release.ts';
+import { WINDOWS_FEED, windowsPackage } from '../src/app-update-feed.ts';
 
 /** Squirrel's package id: the folder under %LOCALAPPDATA% the app installs to, and its entry in Installed apps. */
 export const SQUIRREL_NAME = 'OpenArtifacts';
@@ -20,7 +21,7 @@ const windowsTar = () => join(process.env.SystemRoot ?? 'C:\\Windows', 'System32
  * Makes the release files from the packaged app folder `appDir` (`dist/Open Artifacts-win32-x64`): the ZIP first, so it
  * holds the app as packaged (Squirrel then adds its own `Squirrel.exe` to the folder), then the installer.
  */
-export async function distributeWindows(appDir: string, version: string, icon: string, dist: string, source: string) {
+export async function distributeWindows(appDir: string, version: string, icon: string, dist: string, source: string, updates = false) {
   const out = join(dist, 'release');
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
@@ -61,12 +62,18 @@ export async function distributeWindows(appDir: string, version: string, icon: s
     if (!existsSync(setup)) throw new Error(`Squirrel made no ${names.setup} (${readdirSync(work).join(', ')})`);
     // Copied, not moved: the temporary folder may be on another drive than the checkout.
     copyFileSync(setup, join(out, names.setup));
+    // With updates (a fork's own release): Squirrel's feed and the full package it names, which the installed app's
+    // updater downloads (`app-update-electron.ts`). The package keeps Squirrel's name; RELEASES names only it.
+    if (updates) for (const name of [WINDOWS_FEED, windowsPackage(version)]) {
+      if (!existsSync(join(work, name))) throw new Error(`Squirrel made no ${name} (${readdirSync(work).join(', ')})`);
+      copyFileSync(join(work, name), join(out, name));
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 
   const files = [];
-  for (const name of [names.zip, names.setup]) {
+  for (const name of [names.zip, names.setup, ...(updates ? [windowsPackage(version)] : [])]) {
     const digest = await sha256(join(out, name));
     writeFileSync(join(out, `${name}.sha256`), `${digest}  ${name}\n`);
     files.push({ name, sha256: digest });

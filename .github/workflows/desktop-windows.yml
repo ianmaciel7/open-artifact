@@ -1,0 +1,115 @@
+# Windows desktop app of this repository (a fork's own build), released on its own `desktop-win-v<X.Y.Z>` tags.
+#
+# Builds the app from the tagged commit (which must be on main) at version X.Y.Z, without Apple secrets or code
+# signing, and publishes a GitHub Release with the Squirrel.Windows installer, the portable ZIP, and Squirrel's
+# `RELEASES` and full package. Installed apps of this repository's Windows releases find the newest release, download
+# it in the background and run it at their next start (`apps/desktop/src/app-update-electron.ts`). Unsigned: Windows'
+# SmartScreen asks before the first start of the installer (More info, then Run anyway); updates do not ask.
+#
+# `desktop-release.yml` (the upstream macOS + Windows release on `desktop-v*` tags) is unchanged.
+name: Desktop (Windows)
+
+on:
+  push:
+    tags: ['desktop-win-v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing desktop-win-v<X.Y.Z> tag to build
+        required: true
+      publish:
+        description: Publish the GitHub Release (off builds the files only, as a workflow artifact)
+        type: boolean
+        default: false
+
+concurrency:
+  group: desktop-windows-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+    steps:
+      - name: Validate the tag
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^desktop-win-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Expected a stable desktop-win-v<MAJOR>.<MINOR>.<PATCH> tag'
+            exit 1
+          fi
+          echo "VERSION=${RELEASE_TAG#desktop-win-v}" >> "$GITHUB_ENV"
+      # Some tests compare generated text with files on disk, so check out with LF line endings, not CRLF.
+      - run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require trusted main ancestry before running repository code
+        run: git merge-base --is-ancestor HEAD origin/main
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
+      - name: Install dependencies and Electron
+        run: |
+          npm ci
+          cd apps/desktop
+          npm ci
+          npm exec -- install-electron
+      # The app, its lockfile and the runtime it carries take the tag's version. Committed here only, so release
+      # packaging sees clean sources; nothing is pushed.
+      - name: Set the version
+        run: |
+          node apps/desktop/scripts/set-version.ts "$VERSION"
+          git -c user.name=desktop-windows -c user.email=desktop-windows@users.noreply.github.com commit -qam "Desktop (Windows) $VERSION"
+          echo "SOURCE_COMMIT=$(git rev-parse HEAD^)" >> "$GITHUB_ENV"
+      - name: Build the runtime and check the updater
+        run: |
+          npm run build
+          node scripts/build-skill.mjs
+          cd apps/desktop
+          npm run typecheck
+          node --test test/app-update.test.ts test/release.test.ts
+      - name: Package the installer, the ZIP and the update files
+        env:
+          OA_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+        run: |
+          cd apps/desktop
+          npm run package:release
+          ls -l dist/release
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: open-artifacts-desktop-windows-x64-${{ env.VERSION }}
+          path: apps/desktop/dist/release
+          if-no-files-found: error
+      - name: Publish the GitHub Release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd apps/desktop/dist/release
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Open Artifacts Desktop $VERSION for Windows (x64), built from $SOURCE_COMMIT.
+
+          - Install: run \`Open-Artifacts-$VERSION-win32-x64-setup.exe\`. It installs for you, without administrator rights, and adds Start menu and desktop shortcuts.
+          - The app is not code signed, so Windows SmartScreen asks before the first start: choose **More info**, then **Run anyway**.
+          - Installed apps find this release by themselves, download it in the background and run it at their next start.
+          - Portable: \`Open-Artifacts-$VERSION-win32-x64.zip\`. \`RELEASES\` and the \`.nupkg\` are the app's update files.
+          EOF
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Open Artifacts Desktop $VERSION (Windows)" --notes-file "$RUNNER_TEMP/notes.md" --latest=false \
+            ./*

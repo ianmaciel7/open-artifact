@@ -9,6 +9,7 @@
 
 import { OpenArtifactsError, errorBody, type OpenArtifactsErrorCode } from '@openartifactsai/protocol';
 import type { Catalog } from './catalog/catalog.ts';
+import { isD1QuotaError, quotaExceeded } from './quota.ts';
 import type { Plugins } from './plugins/registry.ts';
 import type { HostConfig } from './types.ts';
 
@@ -75,13 +76,25 @@ export function statusOf(error: unknown): number {
   }
 }
 
+/** `Retry-After` for a `quota_exceeded` error that carries `current.retry_after` (seconds); none otherwise. */
+function retryAfterHeaders(error: OpenArtifactsError): Record<string, string> {
+  const seconds = (error.current as { retry_after?: unknown } | undefined)?.retry_after;
+  return error.code === 'quota_exceeded' && typeof seconds === 'number' && seconds > 0 ? { 'retry-after': String(Math.ceil(seconds)) } : {};
+}
+
 /**
  * A failure as a JSON answer. A protocol error answers with its own body and
  * status; anything else is a bug: 500 with a generic message (the details go
  * to `log` when given, never to the client).
  */
 export function errorResponse(error: unknown, log?: (line: string) => void): Response {
-  if (error instanceof OpenArtifactsError) return json(error.toJSON(), { status: statusOf(error) });
+  if (error instanceof OpenArtifactsError) return json(error.toJSON(), { status: statusOf(error), headers: retryAfterHeaders(error) });
+  // A spent D1 quota (Cloudflare): not a bug of the host. 503 with the time it resets, so callers wait for it.
+  if (isD1QuotaError(error)) {
+    log?.(`error: D1 quota spent: ${error instanceof Error ? error.message : String(error)}`);
+    const spent = quotaExceeded();
+    return json(spent.toJSON(), { status: 503, headers: retryAfterHeaders(spent) });
+  }
   log?.(`error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
   return json({ code: 'error', message: 'The host failed to answer this request.' }, { status: 500 });
 }

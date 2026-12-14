@@ -103,6 +103,10 @@ An artifact has at most one snapshot and one live share on the web at a time (an
 second site of the same kind is refused, naming the site it is on. A snapshot on one site and a live share on another
 are two shares, each with its own link.
 
+A live artifact keeps syncing while the site is away or out of its daily quota: edits wait on this computer and go up
+later, and with a site's offline copy on, what is made on the site comes here too ([Working offline, with a site in
+sync](offline-sync.md)).
+
 ### A site with both ways
 
 A site can offer both, each at its own address: the official site takes snapshots at its own address and keeps live
@@ -473,6 +477,7 @@ sharing on.
 | `sharing.sites.<name>.url` | | The address of a site that only takes snapshots, or of a Link site whose own address differs from its Link endpoint. (A site connected through the Link has its Link address in `remotes.json`; `official` has none.) |
 | `sharing.sites.<name>.enabled` | `true` | `false` turns the site off ([above](#turning-a-site-off)). |
 | `sharing.sites.<name>.agentMayPublish` | `false` | `true` lets an agent publish to this site: its `Artifact {action: "share", url, cloud: "<name>"}` and the commands in [Only you share](#only-you-share). Off by default: only you share. Set with `open-artifacts site <name> --agent-may-publish on\|off`. |
+| `sharing.sites.<name>.mirror` | unset (off) | `true` keeps an offline copy of your artifacts on this site on this computer: what is made there comes here, both sides sync, and a delete on either side goes to the other side's trash ([Working offline, with a site in sync](offline-sync.md)). Set with `open-artifacts site <name> --mirror on\|off` or the site's **…** menu in Settings → Sharing. |
 | `sharing.sites.<name>.addedAt` | | When you added it (ISO), for the fixed order of the sites. |
 
 ```bash
@@ -484,7 +489,8 @@ open-artifacts config unset sharing.defaultSite
 
 `config set` takes `sharing.enabled`, `sharing.defaultSite` and `sharing.autoShare`; sites themselves are added and changed
 with `open-artifacts site …`, `agentMayPublish` with `open-artifacts site <name> --agent-may-publish on|off` (shown in
-`site list` as `agents may share` and in `site status`). `config list` shows the three keys, with where each value comes
+`site list` as `agents may share` and in `site status`), `mirror` with `open-artifacts site <name> --mirror on|off` (shown
+in `site list` as `offline copy` and in `site status`, with how the site's sync stands). `config list` shows the three keys, with where each value comes
 from.
 
 ### The older keys
@@ -517,7 +523,7 @@ later at the share service's site (Manage all shares). Restoring the artifact pi
 
 Sharing to the web publishes the artifact, so only you decide it. Inside an agent's session these are refused:
 `account login`, `site add`, `site login`, `site logout`, `site remove`, `site default`, `site enable`, `site disable`,
-`site <name> --agent-may-publish`, `share` (to share, update, stop, turn into the other way or change a setting, with or
+`site <name> --agent-may-publish`, `site <name> --mirror`, `share` (to share, update, stop, turn into the other way or change a setting, with or
 without `--site`), and `config set` of the `sharing` keys.
 These work: `site list`, `site status`, `share <id> --status`, `share <id> --refresh` and `share list`. The one exception is publishing a live share to a site you set `agentMayPublish` for: for
 that site only, `share <id> --site <site>` and `--stop` go through for the agent; its type (`--with-type`) and a

@@ -43,6 +43,7 @@ Guides for putting artifacts on a **site** (a server that gives them a web addre
 | [A site on your own server, with a domain](hosting-server.md) | A VPS or EC2 with Docker Compose and Caddy, sign-in providers, AWS CloudFormation, backups. |
 | [A site on Cloudflare](hosting-cloudflare.md) | No server to look after: a Worker, D1 and Durable Objects. |
 | [Connecting your computers and agents](connecting-agents.md) | Connecting a computer, publishing, publishing by itself, install-time presets per agent app, remote MCP, dashboards' data. |
+| [Working offline, with a site in sync](offline-sync.md) | You work while the site is away, switched off or out of its daily quota, want an offline copy of everything on a site on this computer, or want to know what happens to edits, conflicts and deletes on both sides (`open-artifacts remote sync`, `open-artifacts site <site> --mirror on`). |
 | [Plugins](plugins.md) | People should sign in with your company's login, permissions should come from your own service or a table, an action must be refused by policy, or other systems must hear what happens. Using plugins on Node and Cloudflare, five worked examples, and writing one. |
 
 Each hosting guide works for a person reading it and for an agent doing it on someone's behalf: the steps are numbered, each with the exact command, the output to expect, a check and what to do if it fails, and each guide starts with the questions an agent must ask rather than guess.

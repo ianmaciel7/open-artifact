@@ -39,6 +39,7 @@ import {
   type ArtifactCommentsArgs,
   type ArtifactDataArgs,
   type ArtifactRecord,
+  type ArtifactRemote,
   type ArtifactsLocation,
   type DataWrite,
   type OpenArtifactsSettings,
@@ -730,11 +731,13 @@ export class Tools {
         // Where it is read, found while the record is still there (a shared folder's address is found through it).
         const link = record.share ? (this.o.snapshotLink?.(record) ?? record.share.url) : null;
         this.o.store.remove(record.id);
+        // An offline copy of a site's artifact: its delete goes to the site's trash too.
+        const onSite = this.o.store.trashed(record.id)?.remote?.deleted ? ` It is an offline copy of ${record.remote!.host}, so it goes to that site's trash too.` : '';
         // A share to the web is the person's: an agent's delete never stops it, and says that it stays live.
         const shared = record.share
           ? ` It is still shared to the web at ${link}: anyone with that link can still open it. Tell the person; only they can stop it (on the share service's page for their shares, ${webShareAccountUrl(record.share.endpoint)}).`
           : '';
-        return { deleted: artifactUrl(record.id), note: `The record is gone; the folder ${record.root} stays.${shared}`, ...(link ? { web_share: link } : {}) };
+        return { deleted: artifactUrl(record.id), note: `The record is gone; the folder ${record.root} stays.${onSite}${shared}`, ...(link ? { web_share: link } : {}) };
       }
       default:
         throw new OpenArtifactsError('invalid_argument', `Unknown action ${String(action)}.`);
@@ -1919,9 +1922,28 @@ export class Tools {
     const known = this.o.store.byRoot(root);
     if (known) return this.adopt({ url: artifactUrl(known.id) }, caller);
     this.allow(caller, 'create', 'Artifact adopt of a folder');
+    const { record, type } = this.recordFor(root, caller, { title: args.title, typeUrl: args.type_url });
+    const auto = this.o.link?.created?.(record) === true;
+    this.o.created?.(record);
+    const actions = type ? await this.knownActions(type, false) : null;
+    return {
+      url: artifactUrl(record.id),
+      root,
+      view_url: this.o.viewUrl(record.id),
+      ...(actions?.length ? { actions } : {}),
+      ...(type ? { instructions: this.instructionsFor(type, record, actions, undefined, caller), ...this.noticeFields(type) } : {}),
+      ...(auto ? { notes: [autoNote(this.o.link?.autoTarget?.() ?? null)] } : {}),
+    };
+  }
+
+  /**
+   * A new record for the folder `root` (the folder adopt's type detection, title and marker reading), owned by
+   * `caller`; `id`, when given, is the record's (an artifact kept from a site under its id there).
+   */
+  private recordFor(root: string, caller: SessionRef, given: { title?: string | undefined; typeUrl?: string | undefined; id?: string }): { record: ArtifactRecord; type: TypeInfo | null } {
     const workspace = this.workspaceDirectory(caller);
     const files = new WorkspaceDirectory(workspace?.resolve(root) ?? root);
-    let typeId = typeIdOf(args.type_url);
+    let typeId = typeIdOf(given.typeUrl);
     if (!typeId) {
       const marker = files.readJson<{ type?: unknown } | null>('.artifact.json', null);
       if (marker === null) {
@@ -1935,13 +1957,14 @@ export class Tools {
     if (!typeId) throw new OpenArtifactsError('invalid_argument', `Which type is ${root}? Give type_url.`);
     const type = this.o.types.get(typeId, caller.workspace);
     // The title its content declares (the type's `titleFrom`, e.g. a doc's name), else the folder's name.
-    const title = args.title || contentTitle(files, type?.titleFrom ?? null) || basename(root);
+    const title = given.title || contentTitle(files, type?.titleFrom ?? null) || basename(root);
     // A page folder keeps the capabilities its marker declares (the record is new, the declaration is the folder's).
     const capabilities = isPageType(type) ? markerCapabilities(files) : undefined;
     // The uid the folder's marker recorded is kept as it is (none recorded: none is added); the type here is checked
     // against it when the artifact is opened or written.
     const marked = markerTypeUid(files);
     const record = this.o.store.create({
+      ...(given.id ? { id: given.id } : {}),
       root,
       type: typeId,
       typeSource: type?.scope ?? null,
@@ -1954,17 +1977,20 @@ export class Tools {
       project: this.projectFor(caller),
       ...(workspace ? { workspaceDirectory: workspace.identity } : {}),
     });
-    const auto = this.o.link?.created?.(record) === true;
-    this.o.created?.(record);
-    const actions = type ? await this.knownActions(type, false) : null;
-    return {
-      url: artifactUrl(record.id),
-      root,
-      view_url: this.o.viewUrl(record.id),
-      ...(actions?.length ? { actions } : {}),
-      ...(type ? { instructions: this.instructionsFor(type, record, actions, undefined, caller), ...this.noticeFields(type) } : {}),
-      ...(auto ? { notes: [autoNote(this.o.link?.autoTarget?.() ?? null)] } : {}),
-    };
+    return { record, type };
+  }
+
+  /**
+   * Adds the folder `root`, unpacked from a site's export, as the offline copy of that site's artifact `id`: a record
+   * of nobody's session under the site's id. Not published by itself (it is on its site already); the caller links it.
+   */
+  adoptCopy(root: string, id: string, title: string, remote?: ArtifactRemote): ArtifactRecord {
+    const record = this.recordFor(root, { harness: 'home', session: null, workspace: null } as SessionRef, { title, id }).record;
+    // Linked at once (with no agreed base yet): a copy cut short before the caller links it is merged with the site's
+    // next time, not left unlinked under the site's id.
+    const mine = this.o.store.update(record.id, { owner: null, createdBy: null, ...(remote ? { remote, autoPublish: 'off' as const } : {}) });
+    this.o.created?.(mine);
+    return mine;
   }
 
   // ---- ArtifactData ------------------------------------------------------------------------------------------------
