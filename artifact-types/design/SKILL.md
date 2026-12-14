@@ -276,3 +276,5 @@ from the command line, or to keep it in git: `reference/cli.md`.
 | `reference/shaders.md` | FIRST for a shader, WebGL, or anything that moves like light, water, smoke or liquid; a plain gradient stays CSS unless they ask for a shader or a pointer reaction; also before a new design whose subject moves, which may get one shader unasked |
 | `reference/make-from-this.md` | FIRST for an artifact (deck, document, another width) made FROM this canvas: it is not delivered until its link card is on the canvas. Also what the person exports |
 | `reference/cli.md` | working standalone; `delete-asset`, `ds-sync`, `archive`, `show` (a place brought into view); history, undo, sharing from the command line, git |
+
+Native Section metadata is described in `reference/canvas.md`. The editor does not draw or edit these sections yet. Do not model a section as a note or migrate old designs automatically.

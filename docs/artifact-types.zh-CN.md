@@ -97,3 +97,5 @@ Open Artifacts 只凭确定的迹象判断「另一台设备」：运行它的�
 - [Docs（协作文档）](types/docs.zh-CN.md) — 多标签页活文档、智能芯片、修订建议、Mermaid 图表、Word/PDF 导入导出
 - [Motion（短动画）](types/motion.zh-CN.md) — 按时间渲染的 HTML/CSS/JS 动画短片、合成配乐、旁白字幕、手动微调、MP4/GIF 导出
 - [Page（自由页面）](types/page.zh-CN.md) — Agent 自己写的 HTML 页面，按声明开放运行时能力（数据库、上传、评论、实时消息、模型、连接器工具）
+
+Design 分区元数据已有[带版本的核心格式](types/design.zh-CN.md#分区存储协议)，编辑器控件尚未提供。

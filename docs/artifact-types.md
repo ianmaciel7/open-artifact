@@ -138,3 +138,5 @@ An export an agent makes (`export`, a snapshot) is not a page's: it goes where t
 - [Docs](types/docs.md) — Tabbed living documents with smart chips, tracked suggestions, Mermaid diagrams, Word/PDF import & export
 - [Motion](types/motion.md) — Deterministic HTML/CSS/JS animated films with score, voiceover, by-hand editing, MP4/GIF export
 - [Page](types/page.md) — A free HTML page the agent writes, with the runtime capabilities it declares (database, uploads, comments, live messages, a model, connector tools)
+
+Design Section metadata has a [versioned core format](types/design.md#sections-storage-contract); editor controls are not yet available.

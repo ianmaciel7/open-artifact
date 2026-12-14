@@ -107,3 +107,8 @@ On a Gemini model (in [Antigravity](../../plugins/antigravity/README.md) or anot
 5. On a Gemini model, use the `gemini-frontend-design` skill for the look when it is loaded; the Design skill's rules still decide how files are written, how images get in and what is checked. When it is not loaded, mention its link once before designing (as one of your questions when you are asking any; otherwise say it and build without waiting) and never install it unasked.
 
 For full `.dc.html` syntax, layout, shader, and print references, read [artifact-types/design/SKILL.md](../../artifact-types/design/SKILL.md) and `artifact-types/design/reference/`.
+
+### Sections: storage contract
+
+The Design core can store versioned Section metadata in `project/canvas.json`; this is a data-model foundation, not an editor feature yet. A section is `sections: {"v":1,"items":{"flow":{"title":"Flow","x":0,"y":0,"w":960,"h":640}}}`. A board joins via its optional `section: "flow"` field. Sections and their members must be on the same page. There is no automatic migration from notes or background artboards. Do not author sections expecting them to be visible or editable until the editor supports them.
+

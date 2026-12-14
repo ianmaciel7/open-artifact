@@ -9,6 +9,7 @@
  */
 
 import { normalizeCanvas, type Canvas } from './canvas.ts';
+import { readDesignSections } from './sections.ts';
 
 /** Structural equality of JSON values. */
 export function jsonEqual(a: unknown, b: unknown): boolean {
@@ -91,6 +92,15 @@ export function mergeCanvas(base: Canvas, ours: Canvas, theirs: Canvas): Canvas 
       case 'boards':
         out.boards = mergeRecords(base.boards, ours.boards, theirs.boards);
         break;
+      case 'sections': {
+        const before = readDesignSections(b);
+        const local = readDesignSections(o);
+        const incoming = readDesignSections(t);
+        if (local && incoming && (b === undefined || before)) {
+          out.sections = { ...incoming, ...local, items: mergeRecords(before?.items ?? {}, local.items, incoming.items) };
+        } else if (o !== undefined) out.sections = o;
+        break;
+      }
       case 'notes':
         out.notes = mergeRecords(base.notes, ours.notes, theirs.notes);
         break;

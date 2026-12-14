@@ -15,9 +15,11 @@ import {
   MAX_PAGES,
   MIN_BOARD_SIZE,
   noteFontSize,
+  normalizeCanvas,
 } from './canvas.ts';
 import { droppedNoteCss } from './note-css.ts';
 import { droppedNoteMedia } from './note-media.ts';
+import { checkDesignSections } from './sections.ts';
 
 /** A finding tied to a file. */
 export interface ProjectDiagnostic extends Diagnostic {
@@ -110,6 +112,10 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
     if (typeof path !== 'string' || !boards[path]) add('canvas.json', 'error', `"order" lists ${JSON.stringify(path)}, which has no board entry.`);
   }
   if (new Set(order).size !== order.length) add('canvas.json', 'error', '"order" lists a board twice.');
+
+  if (raw.sections !== undefined || Object.values(boards).some(entry => entry?.section !== undefined)) {
+    for (const message of checkDesignSections(normalizeCanvas(raw))) add('canvas.json', 'error', message);
+  }
 
   // Every artboard file outside ds/ must be on the canvas.
   for (const path of paths) {

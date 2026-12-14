@@ -104,3 +104,8 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./landing   # 放
 5. 用 Gemini 模型时，如果会话里已加载 `gemini-frontend-design` skill，就用它来定视觉；文件怎么写、图片怎么进画布、要检查什么，仍以 Design skill 的规则为准。没加载时，在开始设计前提一次它的链接（本来就要提问时，把它并进那一轮问题；否则说一句就直接开工，不等回复），没人要求就不要自行安装。
 
 完整 `.dc.html` 语法、布局、着色器与打印参考见 [artifact-types/design/SKILL.md](../../artifact-types/design/SKILL.md) 及 `artifact-types/design/reference/`。
+
+### 分区存储协议
+
+Design 核心可在 `project/canvas.json` 保存带版本的分区元数据；这是数据模型基础，编辑器尚不能显示或编辑分区。示例：`sections: {"v":1,"items":{"flow":{"title":"流程","x":0,"y":0,"w":960,"h":640}}}`。画板通过可选字段 `section: "flow"` 加入分区，分区与画板必须在同一页面。旧便签和背景画板不会被自动迁移。
+

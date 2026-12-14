@@ -81,6 +81,8 @@ export interface BoardEntry {
   radius?: number;
   /** Locked on the canvas: it can't be moved, resized or deleted until unlocked. Unlocking removes the key. */
   locked?: boolean;
+  /** Explicit membership in a native Design section on the same page. */
+  section?: string;
   [key: string]: unknown;
 }
 

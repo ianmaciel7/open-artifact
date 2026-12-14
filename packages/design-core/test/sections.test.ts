@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { emptyCanvas, parseCanvas, serializeCanvas } from '../src/canvas.ts';
+import { checkDesignProject } from '../src/check.ts';
+import { mergeCanvas } from '../src/merge.ts';
+import { checkDesignSections, editDesignSections, readDesignSections } from '../src/sections.ts';
+
+const section = { title: 'Flow', x: -12, y: 23, w: 880, h: 560, page: 'a' };
+const first = 'Main.dc.html', second = 'More.dc.html', third = 'Other.dc.html';
+
+function setup() {
+  return { ...emptyCanvas(), pages: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], boards: {
+    [first]: { x: 0, y: 50, w: 320, h: 240, page: 'a' },
+    [second]: { x: 335, y: 50, w: 320, h: 240 },
+    [third]: { x: 22, y: 36, w: 320, h: 240, page: 'b' },
+  }, order: [first, second, third] };
+}
+const create = (canvas = setup()) => editDesignSections(canvas, { kind: 'create', id: 'flow', item: section })!;
+
+test('section metadata round trips without changing legacy indices or Board order', () => {
+  const base = setup();
+  assert.equal(Object.hasOwn(parseCanvas(serializeCanvas(base)).canvas, 'sections'), false);
+  const canvas = create(base);
+  const result = parseCanvas(serializeCanvas(canvas)).canvas;
+  assert.deepEqual(readDesignSections(result.sections)?.items.flow, section);
+  assert.deepEqual(result.boards, base.boards);
+  assert.deepEqual(result.order, base.order);
+  assert.deepEqual(checkDesignSections(result), []);
+  assert.equal(editDesignSections(result, { kind: 'create', id: '__proto__', item: section }), undefined);
+});
+
+test('move is atomic, preserves relative positions and does not touch unassigned boards', () => {
+  const base = create();
+  const one = editDesignSections(base, { kind: 'assign', path: first, id: 'flow' })!;
+  const two = editDesignSections(one, { kind: 'assign', path: second, id: 'flow' })!;
+  const moved = editDesignSections(two, { kind: 'move', id: 'flow', dx: 42, dy: -8 })!;
+  assert.equal(moved.boards[first].x, 42);
+  assert.equal(moved.boards[first].y, 42);
+  assert.equal(moved.boards[second].x - moved.boards[first].x, two.boards[second].x - two.boards[first].x);
+  assert.equal(moved.boards[third], two.boards[third]);
+  assert.equal(readDesignSections(moved.sections)?.items.flow?.x, section.x + 42);
+  assert.equal(two.boards[first].x, 0);
+  assert.equal(editDesignSections(two, { kind: 'assign', path: third, id: 'flow' }), undefined);
+  const locked = { ...two, boards: { ...two.boards, [first]: { ...two.boards[first], locked: true } } };
+  assert.equal(editDesignSections(locked, { kind: 'move', id: 'flow', dx: 1, dy: 1 }), undefined);
+  assert.equal(editDesignSections(two, { kind: 'move', id: 'flow', dx: Infinity, dy: 1 }), undefined);
+});
+
+test('rename and resize only affect section geometry; detach and delete preserve content', () => {
+  const one = editDesignSections(create(), { kind: 'assign', path: first, id: 'flow' })!;
+  const two = editDesignSections(one, { kind: 'assign', path: second, id: 'flow' })!;
+  const renamed = editDesignSections(two, { kind: 'rename', id: 'flow', title: '  Questions  ' })!;
+  const resized = editDesignSections(renamed, { kind: 'resize', id: 'flow', w: 900, h: 601 })!;
+  assert.deepEqual(readDesignSections(resized.sections)?.items.flow, { ...section, title: 'Questions', w: 900, h: 601 });
+  assert.equal(resized.boards[first], two.boards[first]);
+  assert.equal(editDesignSections(resized, { kind: 'resize', id: 'flow', w: 0, h: 60 }), undefined);
+  const detached = editDesignSections(resized, { kind: 'assign', path: second, id: null })!;
+  assert.equal(detached.boards[second].section, undefined);
+  const removed = editDesignSections(detached, { kind: 'remove', id: 'flow' })!;
+  assert.deepEqual(removed.boards, setup().boards);
+  assert.deepEqual(removed.order, setup().order);
+});
+
+test('validation diagnoses bad geometry, missing/cross-page membership and unknown versions', () => {
+  const unknown = { ...setup(), sections: { v: 2, items: { flow: section }, extra: 'preserve' } };
+  assert.deepEqual(parseCanvas(serializeCanvas(unknown)).canvas.sections, unknown.sections);
+  assert.equal(editDesignSections(unknown, { kind: 'remove', id: 'flow' }), undefined);
+  const canvas = create();
+  const invalid = { ...canvas, boards: { ...canvas.boards, [first]: { ...canvas.boards[first], section: 'missing' }, [third]: { ...canvas.boards[third], section: 'flow' } } };
+  assert.equal(checkDesignSections(invalid).length, 2);
+  const diag = checkDesignProject(new Map([['canvas.json', JSON.stringify(invalid)]]));
+  assert.ok(diag.some(x => x.level === 'error' && x.message.includes('missing or unsupported section')));
+  assert.ok(diag.some(x => x.level === 'error' && x.message.includes('must be on the same page')));
+  assert.equal(readDesignSections({ v: 1, items: { flow: { ...section, w: Infinity } } }), undefined);
+});
+
+test('concurrent edits to different sections survive a three-way save', () => {
+  const base = create();
+  const ours = editDesignSections(base, { kind: 'rename', id: 'flow', title: 'Ours' })!;
+  const theirs = editDesignSections(base, { kind: 'create', id: 'new', item: { ...section, title: 'Theirs' } })!;
+  const result = mergeCanvas(base, ours, theirs);
+  assert.deepEqual(Object.values(readDesignSections(result.sections)!.items).map(x => x.title).sort(), ['Ours', 'Theirs']);
+});
