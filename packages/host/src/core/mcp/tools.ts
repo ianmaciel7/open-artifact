@@ -140,10 +140,14 @@ const DUPLICATE_FIX = 'Do not send it again. If you mean to repeat it, pass ackn
 const REPLY_TOO_LONG_FIX = 'Answer in one or two lines; put details in the artifact or in the conversation.';
 const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'about', 'make', 'want', 'need', 'some', 'our', 'your', 'new', 'can', 'its', 'are']);
 
+/** Hosted clients do not share the daemon's filesystem. This overrides local type upload recipes. */
+const HOST_UPLOAD_NOTE = 'Hosted file transfer: never call the local upload action or pass a client filesystem path (including /mnt/data). For binary files, use Artifact publish with files: {"project/<name>": {content: "<actual base64 bytes>", encoding: "base64"}} for design support files, or the appropriate writable path for the type. Preserve the filename and bytes; verify the returned SHA-256. Do not invent base64, send a filesystem path as content, or write reserved _blobs paths. If your client cannot supply the actual bytes to the tool, tell the person and use their authenticated editor upload instead, where available. These hosted instructions override local upload commands in type skills and references.';
+
 /** What a remote agent is told on top of the always-on prompt. */
 export const REMOTE_NOTE = [
   'Here Open Artifacts runs on a server, not on your computer:',
   '- You have no folder for an artifact. Write its files with Artifact {action: "publish", url, files: {"<path in root>": "<text>"}} and read them with Artifact {action: "read", url, path}; where the instructions say to write files into root, do that.',
+  `- ${HOST_UPLOAD_NOTE}`,
   '- Artifact {action: "open"} cannot show the page here: it returns view_url. Once the artifact is filled and checked, give the person view_url; in an app that shows cards, ShowArtifact {url} shows it with an Open button.',
   '- People comment on the page. Their comments and requests reach you in the messages of your next call about that artifact, or from ArtifactComments {action: "wait"}; read them with ArtifactComments {action: "read", url}, handle them and reply.',
   `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes. To see your work, open it with your browser tool if you have one; if not, run check and read the files instead.`,
@@ -766,6 +770,7 @@ export class HostTools {
       '',
       "# Running the type's commands here",
       "The instructions below were written for the type's own script, which you cannot run here.",
+      `- ${HOST_UPLOAD_NOTE}`,
       this.#s.types.references?.(type.id).length
         ? `- The instructions below are the part every artifact needs. A reference/<file> they name is read with Artifact {action: "read", type_url: "${typeUrl(type.id)}", path: "reference/<file>"}: read one when you reach the work it is for.`
         : null,
@@ -1160,7 +1165,7 @@ export class HostTools {
     if (args.file_path !== undefined || args.asset !== undefined) {
       throw invalid(
         'publish with url writes files: {"rel/path": …}; it takes no file_path or asset.',
-        'A hosted server runs no upload action: write the file with files: {"<rel/path>": {content, encoding: "base64"}} ("<text>" for text).',
+        `A hosted server runs no upload action. Use encoding: "base64" for binary files. ${HOST_UPLOAD_NOTE}`,
       );
     }
     const capabilities = this.#capabilitiesArg(args.capabilities, artifact.type);
@@ -1378,7 +1383,7 @@ export class HostTools {
     if (!type) throw httpError('type_missing', `No type ${typeId} is installed on this server.`, { fix: 'Artifact {action: "quickstart", intent} lists the installed types.' });
     return {
       ...this.#typeSummary(type),
-      instructions: published ? await this.#publishedInstructions(published) : (this.#s.types.skill(type.id) ?? `(The type ${type.id} has no instructions: ${type.description})`),
+      instructions: `${HOST_UPLOAD_NOTE}\n\n---\n\n${published ? await this.#publishedInstructions(published) : (this.#s.types.skill(type.id) ?? `(The type ${type.id} has no instructions: ${type.description})`)}`, 
       actions: this.#actions(type),
       next: `Create one with Artifact {action: "publish", type_url: "${typeUrl(type.id)}", title}; its result repeats these instructions for the new artifact.`,
     };
@@ -1402,6 +1407,7 @@ export class HostTools {
       path: rel,
       bytes: new TextEncoder().encode(text).byteLength,
       content: text.length > MAX_READ ? `${text.slice(0, MAX_READ)}\n...(cut at ${MAX_READ} characters)` : text,
+      host_note: HOST_UPLOAD_NOTE,
     };
   }
 
@@ -1471,7 +1477,7 @@ export class HostTools {
       return this.#snapshotLink(artifact, given);
     }
     if (LINK_REFUSED_ACTIONS.has(name)) {
-      throw httpError('unsupported', `${name} is not available on a hosted server.`, { fix: name === 'upload' ? 'Write the file with Artifact publish (files: {"path": {content, encoding: "base64"}}).' : undefined });
+      throw httpError('unsupported', `${name} is not available on a hosted server.`, { fix: name === 'upload' ? HOST_UPLOAD_NOTE : undefined });
     }
     if (!found) {
       const names = type ? this.#actions(type).map((a) => a.name) : [];
