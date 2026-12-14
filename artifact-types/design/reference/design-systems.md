@@ -193,3 +193,9 @@ class Component extends DCLogic {
 </body>
 </html>
 ```
+
+
+### Check installed tokens
+
+`check` compares an installed Open Artifacts-generated `tokens.css` with the `tokens.json` beside it. It reports drift without writing anything or visiting the source. The comparison does not apply to handwritten stylesheets, or validate rendered component variants. Review and refresh the two files together if the generated file is stale.
+

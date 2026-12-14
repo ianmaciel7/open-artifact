@@ -6,6 +6,7 @@
 
 import { checkDesignProject, emptyCanvas, serializeCanvas, validateViewContext } from '@openartifactsai/design-core';
 import { checkDesignSystem, emptySystemIndex } from '@openartifactsai/design-system-core';
+import { installedTokenFindings } from './ds-token-check.ts';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -129,12 +130,12 @@ export const TYPES: Record<TypeName, TypeDefinition> = {
     marker: 'canvas.json',
     scaffold: (title) => ({ 'canvas.json': serializeCanvas(emptyCanvas(title)) }),
     check: (files, context = {}) =>
-      checkDesignProject(files, {
+      [...checkDesignProject(files, {
         ...(context.blobExists ? { blobExists: context.blobExists } : {}),
         ...(context.sizes ? { sizes: context.sizes } : {}),
         ...(context.symlinks ? { symlinks: context.symlinks } : {}),
         ...(context.blobBytes !== undefined ? { blobBytes: context.blobBytes } : {}),
-      }),
+      }), ...installedTokenFindings(files)],
     validateContext: (value) => validateViewContext(value),
     // Threads live in `comments.json` beside `project/` (no document store).
     comments: true,
