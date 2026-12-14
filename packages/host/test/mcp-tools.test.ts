@@ -47,7 +47,12 @@ describe('MCP tools', () => {
     // The type's reference files are read one at a time, through the tool: there is no type folder here either.
     assert.match(String(created.instructions), /A reference\/<file> they name is read with Artifact \{action: "read", type_url: "open-artifacts:\/\/type\/whiteboard", path: "reference\/<file>"\}/);
     const reference = await host.tool(adaToken, 'Artifact', { action: 'read', type_url: 'open-artifacts://type/whiteboard', path: 'reference/elements.md' });
-    assert.deepEqual(reference, { type_url: 'open-artifacts://type/whiteboard', path: 'reference/elements.md', bytes: 16, content: '# Every element\n' });
+    const { host_note: hostNote, ...referenceFile } = reference;
+    assert.deepEqual(referenceFile, { type_url: 'open-artifacts://type/whiteboard', path: 'reference/elements.md', bytes: 16, content: '# Every element\n' });
+    assert.match(String(hostNote), /never call the local upload action/);
+    assert.match(String(created.instructions), /actual base64 bytes/);
+    const hostedType = await host.tool(adaToken, 'Artifact', { action: 'read', type_url: 'open-artifacts://type/whiteboard' });
+    assert.match(String(hostedType.instructions), /never call the local upload action/);
     const none = JSON.stringify(await host.tool(adaToken, 'Artifact', { action: 'read', type_url: 'open-artifacts://type/whiteboard', path: 'reference/nope.md' }));
     assert.match(none, /not_found/);
     assert.match(none, /reference\/elements\.md/, 'names the files it has');
@@ -612,6 +617,8 @@ describe('MCP tools', () => {
     assert.equal((reserved.error as { code: string }).code, 'invalid_argument');
     const upload = await host.tool(adaToken, 'Artifact', { action: 'call', url, name: 'upload', args: { file: '/etc/passwd' } });
     assert.equal((upload.error as { code: string }).code, 'unsupported');
+    assert.match(String((upload.error as { fix?: string }).fix), /never call the local upload action/);
+    assert.match(String((upload.error as { fix?: string }).fix), /authenticated editor upload/);
     const asAsset = await host.tool(adaToken, 'Artifact', { action: 'publish', url, file_path: '/tmp/hero.png', asset: true });
     assert.equal((asAsset.error as { code: string }).code, 'invalid_argument');
     assert.match(String((asAsset.error as { fix?: string }).fix), /encoding: "base64"/);
