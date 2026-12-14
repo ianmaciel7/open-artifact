@@ -78,6 +78,7 @@ import type { McpConfig } from './config.ts';
 import type { McpScope } from './metadata.ts';
 import type { McpServices, McpTypeAction, McpTypeInfo } from './services.ts';
 import { McpStore } from './store.ts';
+import { artifactUploadFileTool, attachmentPath, fetchAttachment } from './file-attachments.ts';
 
 /** The author MCP writes are reported as (`artifact-touched`), so a linked daemon hears them. */
 export const MCP_AUTHOR = 'mcp';
@@ -140,10 +141,14 @@ const DUPLICATE_FIX = 'Do not send it again. If you mean to repeat it, pass ackn
 const REPLY_TOO_LONG_FIX = 'Answer in one or two lines; put details in the artifact or in the conversation.';
 const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'about', 'make', 'want', 'need', 'some', 'our', 'your', 'new', 'can', 'its', 'are']);
 
+/** Hosted clients do not share the daemon's filesystem. This overrides local type upload recipes. */
+const HOST_UPLOAD_NOTE = 'Hosted file transfer: never call the local upload action or pass a client filesystem path (including /mnt/data). For a ChatGPT attachment to a restricted design you own, use ArtifactUploadFile with the actual file input and normalized filename. For other binary files, use Artifact publish with files: {"project/<name>": {content: "<actual base64 bytes>", encoding: "base64"}} for design support files, or the appropriate writable path for the type. Preserve the filename and bytes; verify the returned SHA-256. Do not invent base64, send a filesystem path as content, or write reserved _blobs paths. If your client cannot supply the actual bytes to the tool, tell the person and use their authenticated editor upload instead, where available. These hosted instructions override local upload commands in type skills and references.';
+
 /** What a remote agent is told on top of the always-on prompt. */
 export const REMOTE_NOTE = [
   'Here Open Artifacts runs on a server, not on your computer:',
   '- You have no folder for an artifact. Write its files with Artifact {action: "publish", url, files: {"<path in root>": "<text>"}} and read them with Artifact {action: "read", url, path}; where the instructions say to write files into root, do that.',
+  `- ${HOST_UPLOAD_NOTE}`,
   '- Artifact {action: "open"} cannot show the page here: it returns view_url. Once the artifact is filled and checked, give the person view_url; in an app that shows cards, ShowArtifact {url} shows it with an Open button.',
   '- People comment on the page. Their comments and requests reach you in the messages of your next call about that artifact, or from ArtifactComments {action: "wait"}; read them with ArtifactComments {action: "read", url}, handle them and reply.',
   `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes. To see your work, open it with your browser tool if you have one; if not, run check and read the files instead.`,
@@ -390,7 +395,7 @@ export class HostTools {
         },
         actions: { ...d.actions, move: 'write', rename: 'write', restore: 'write', pin: 'write', unpin: 'write', ...(copy ? { copy: 'write' } : {}) },
       };
-    }), { name: 'ArtifactFolders', description: 'List and read visible library folders; create, rename, move or delete empty private folders you own; pin/unpin your visible folders. Read before changing, use the returned etag. Folder IDs are not filesystem paths. Sharing changes are not supported.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'move', 'delete', 'pin', 'unpin'] }, folder_id: { type: 'string', description: 'Existing folder ID.' }, name: { type: 'string', description: 'New folder name for create or rename.' }, parent_id: { type: ['string', 'null'], description: 'Destination folder ID or top (root); omitted for root creation.' }, kind: { type: 'string', enum: ['artifact', 'folder'], description: 'Legacy native move target kind.' }, id: { type: 'string', description: 'Legacy native move target ID.' }, to: { type: ['string', 'null'], description: 'Legacy native move destination.' }, from: { type: ['string', 'null'], description: 'Legacy native move expected source.' }, from_folder: { type: 'string', description: 'Move: expected current parent ID or top.' }, etag: { type: 'string', description: 'Current revision from list/read; required for rename, move, delete.' }, limit: { type: 'integer', description: 'Page size 1–200.' }, cursor: { type: 'string', description: 'Next cursor from the same listing.' } }, required: ['action'] }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, actions: { list: 'read', read: 'read', create: 'write', rename: 'write', move: 'write', delete: 'remove', pin: 'write', unpin: 'write' } }, showArtifactTool('the agent')];
+    }), { name: 'ArtifactFolders', description: 'List and read visible library folders; create, rename, move or delete empty private folders you own; pin/unpin your visible folders. Read before changing, use the returned etag. Folder IDs are not filesystem paths. Sharing changes are not supported.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'move', 'delete', 'pin', 'unpin'] }, folder_id: { type: 'string', description: 'Existing folder ID.' }, name: { type: 'string', description: 'New folder name for create or rename.' }, parent_id: { type: ['string', 'null'], description: 'Destination folder ID or top (root); omitted for root creation.' }, kind: { type: 'string', enum: ['artifact', 'folder'], description: 'Legacy native move target kind.' }, id: { type: 'string', description: 'Legacy native move target ID.' }, to: { type: ['string', 'null'], description: 'Legacy native move destination.' }, from: { type: ['string', 'null'], description: 'Legacy native move expected source.' }, from_folder: { type: 'string', description: 'Move: expected current parent ID or top.' }, etag: { type: 'string', description: 'Current revision from list/read; required for rename, move, delete.' }, limit: { type: 'integer', description: 'Page size 1–200.' }, cursor: { type: 'string', description: 'Next cursor from the same listing.' } }, required: ['action'] }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, actions: { list: 'read', read: 'read', create: 'write', rename: 'write', move: 'write', delete: 'remove', pin: 'write', unpin: 'write' } }, artifactUploadFileTool, showArtifactTool('the agent')];
   }
 
   /** The MCP instructions: the always-on prompt with the installed types, and the note for a remote agent. */
@@ -414,6 +419,7 @@ export class HostTools {
       else if (name === 'ArtifactComments') result = await this.#comments(input as unknown as ArtifactCommentsArgs);
       else if (name === 'ShowArtifact') result = await this.#show(input as unknown as ArtifactArgs);
       else if (name === 'ArtifactFolders') result = await this.#folders(input);
+      else if (name === 'ArtifactUploadFile') result = await this.#uploadAttachment(input);
       else throw httpError('unknown_tool', `No tool ${name}.`);
     } catch (error) {
       const known = isRecord(error) && typeof (error as { code?: unknown }).code === 'string';
@@ -766,6 +772,7 @@ export class HostTools {
       '',
       "# Running the type's commands here",
       "The instructions below were written for the type's own script, which you cannot run here.",
+      `- ${HOST_UPLOAD_NOTE}`,
       this.#s.types.references?.(type.id).length
         ? `- The instructions below are the part every artifact needs. A reference/<file> they name is read with Artifact {action: "read", type_url: "${typeUrl(type.id)}", path: "reference/<file>"}: read one when you reach the work it is for.`
         : null,
@@ -1153,6 +1160,26 @@ export class HostTools {
     return value as Record<string, unknown>;
   }
 
+  async #uploadAttachment(args: Record<string, unknown>): Promise<ToolCallResult> {
+    usedArgs(args, ['url', 'filename', 'file']);
+    const { artifact } = await this.#reach(args.url, 'owner', 'artifacts.write', 'attach a file');
+    if (artifact.type !== 'design' || artifact.generalAccess !== 'restricted') {
+      throw invalid('ChatGPT attachment import requires a restricted design artifact you own.');
+    }
+    const path = attachmentPath(args.filename);
+    const bytes = await fetchAttachment(args.file, path, this.#s.cimd);
+    const digest = await sha256Hex(bytes);
+    // Recheck role and general access after the network request.
+    const current = await this.#reach(args.url, 'owner', 'artifacts.write', 'attach a file');
+    if (current.artifact.generalAccess !== 'restricted' || current.artifact.type !== 'design') throw invalid('The destination is no longer a restricted design artifact.');
+    const existing = await this.#s.files.read(artifact.id, path);
+    if (existing) {
+      if (existing.etag !== digest) return this.#conflict(artifact.id, [path]);
+      return { url: artifactUrl(artifact.id), view_url: this.#viewUrl(artifact.id), written: [{ path, bytes: bytes.byteLength, sha256: digest }], replayed: true };
+    }
+    return this.#write({ url: artifactUrl(artifact.id), files: { [path]: { content: toBase64(bytes), encoding: 'base64' } }, if_match: { [path]: null } });
+  }
+
   async #write(args: ArtifactArgs): Promise<ToolCallResult> {
     // A page's capabilities are its owner's to change: an editor writes its files, never what it may reach.
     const { artifact } = await this.#reach(args.url, args.capabilities === undefined ? 'editor' : 'owner', 'artifacts.write', args.capabilities === undefined ? 'change it' : "change a page's capabilities");
@@ -1160,7 +1187,7 @@ export class HostTools {
     if (args.file_path !== undefined || args.asset !== undefined) {
       throw invalid(
         'publish with url writes files: {"rel/path": …}; it takes no file_path or asset.',
-        'A hosted server runs no upload action: write the file with files: {"<rel/path>": {content, encoding: "base64"}} ("<text>" for text).',
+        `A hosted server runs no upload action. Use encoding: "base64" for binary files. ${HOST_UPLOAD_NOTE}`,
       );
     }
     const capabilities = this.#capabilitiesArg(args.capabilities, artifact.type);
@@ -1378,7 +1405,7 @@ export class HostTools {
     if (!type) throw httpError('type_missing', `No type ${typeId} is installed on this server.`, { fix: 'Artifact {action: "quickstart", intent} lists the installed types.' });
     return {
       ...this.#typeSummary(type),
-      instructions: published ? await this.#publishedInstructions(published) : (this.#s.types.skill(type.id) ?? `(The type ${type.id} has no instructions: ${type.description})`),
+      instructions: `${HOST_UPLOAD_NOTE}\n\n---\n\n${published ? await this.#publishedInstructions(published) : (this.#s.types.skill(type.id) ?? `(The type ${type.id} has no instructions: ${type.description})`)}`, 
       actions: this.#actions(type),
       next: `Create one with Artifact {action: "publish", type_url: "${typeUrl(type.id)}", title}; its result repeats these instructions for the new artifact.`,
     };
@@ -1402,6 +1429,7 @@ export class HostTools {
       path: rel,
       bytes: new TextEncoder().encode(text).byteLength,
       content: text.length > MAX_READ ? `${text.slice(0, MAX_READ)}\n...(cut at ${MAX_READ} characters)` : text,
+      host_note: HOST_UPLOAD_NOTE,
     };
   }
 
@@ -1471,7 +1499,7 @@ export class HostTools {
       return this.#snapshotLink(artifact, given);
     }
     if (LINK_REFUSED_ACTIONS.has(name)) {
-      throw httpError('unsupported', `${name} is not available on a hosted server.`, { fix: name === 'upload' ? 'Write the file with Artifact publish (files: {"path": {content, encoding: "base64"}}).' : undefined });
+      throw httpError('unsupported', `${name} is not available on a hosted server.`, { fix: name === 'upload' ? HOST_UPLOAD_NOTE : undefined });
     }
     if (!found) {
       const names = type ? this.#actions(type).map((a) => a.name) : [];
