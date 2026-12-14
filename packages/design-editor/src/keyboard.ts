@@ -425,7 +425,7 @@ export function installKeyboard(): () => void {
     const target = event.target instanceof Element ? event.target : null;
     const press = { key: event.key, meta: event.metaKey || event.ctrlKey, shift: event.shiftKey, alt: event.altKey };
     // An open "More tools" card of the strip takes the Escape first.
-    if (event.defaultPrevented || target?.closest(FOLD_OWNS_ESCAPE)) return;
+    if (event.defaultPrevented || target?.closest(FOLD_OWNS_ESCAPE) || target?.closest('[data-prototype-grip]')) return;
     // On the strip of a sticky being typed, Escape goes back to the typing.
     if (event.key === 'Escape' && target?.closest('[data-note-typing-strip]') && useView.getState().noteEdit) {
       event.preventDefault();
