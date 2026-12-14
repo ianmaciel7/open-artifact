@@ -823,6 +823,9 @@ class Board implements BoardApi {
           forward();
           return;
         }
+        // In a playing artboard, the native modal must receive Escape before the editor can exit Play.
+        // A dialog rendered inline with the open attribute is not modal and does not own the shortcut.
+        if (this.mode === 'play' && event.key === 'Escape' && document.querySelector('dialog:modal')) return;
         if (this.mode !== 'edit' && event.key !== 'Escape') return;
         const target = event.target as HTMLElement | null;
         if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;

@@ -201,6 +201,9 @@ Rules that bite (each fails silently):
 - Sizes: phone app 390×844, PAGE `w` 1280–1440. A PAGE's phone version, its own artboard beside the PAGE, is a
   phone screen, not a PAGE, and never its full height at 390: `reference/format.md` first.
 
+
+In Play, a native `<dialog>` opened with `showModal()` receives Escape before the editor. Use the native cancel event for custom dismissal.
+
 ## Designing well (full: `reference/craft.md`)
 
 - No filler, invented stats or lorem ipsum; missing facts become [YOUR PRICE] placeholders. No photos given: a toned
