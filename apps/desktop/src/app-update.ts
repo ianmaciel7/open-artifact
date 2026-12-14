@@ -1,4 +1,4 @@
-import { selectRelease, validateFeed, type DesktopRelease } from './app-update-feed.ts';
+import { selectRelease, validateFeed, type DesktopRelease, type UpdateTarget } from './app-update-feed.ts';
 import type { UpdateProgress } from './app-update-download.ts';
 
 export const FIRST_CHECK_MS = 15_000;
@@ -6,7 +6,7 @@ export const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 export type UpdateUnavailable = 'development' | 'platform' | 'test' | null;
 export function updateAvailability(packaged: boolean, release: boolean, testMode: boolean, platform: string, arch: string): UpdateUnavailable {
   if (testMode) return 'test';
-  if (platform !== 'darwin' || arch !== 'arm64') return 'platform';
+  if (!(platform === 'darwin' && arch === 'arm64') && !(platform === 'win32' && arch === 'x64')) return 'platform';
   return packaged && release ? null : 'development';
 }
 export type AppUpdateAction = 'check' | 'download' | 'cancel' | 'install' | 'checking' | 'auto-download' | 'notes';
@@ -28,6 +28,10 @@ export interface AppUpdateDeps {
   save(name: 'autoCheck' | 'autoDownload', on: boolean): void;
   releases(signal: AbortSignal): Promise<unknown[]>;
   feed(url: string, signal: AbortSignal): Promise<unknown>;
+  /** Which releases count (default: macOS, this app's repository). */
+  target?: UpdateTarget;
+  /** Checks the release's feed before it is offered (default: the macOS JSON feed, `validateFeed`). */
+  verify?(release: DesktopRelease, signal: AbortSignal): Promise<void>;
   download(release: DesktopRelease, signal: AbortSignal, progress: (value: UpdateProgress) => void): void | Promise<void>;
   /** The existing quit guard runs `install` only after pending saves/confirmation. */
   confirmInstall(install: () => void): Promise<boolean>;
@@ -87,8 +91,9 @@ export class AppUpdates {
     const run = (async () => {
       try {
         const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(30_000)]);
-        const release = selectRelease(await this.deps.releases(signal), this.state.current);
-        if (release) validateFeed(await this.deps.feed(release.feed, signal), release);
+        const release = selectRelease(await this.deps.releases(signal), this.state.current, this.deps.target);
+        if (release && this.deps.verify) await this.deps.verify(release, signal);
+        else if (release) validateFeed(await this.deps.feed(release.feed, signal), release);
         if (this.closed) return this.view();
         this.change({ release, phase: release ? 'available' : 'current', checkedAt: new Date().toISOString() });
         if (release && this.state.autoDownload) this.download();

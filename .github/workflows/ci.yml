@@ -3,7 +3,7 @@
 # build comes first.
 #
 # Node 24, the version the release workflows use, on Ubuntu; ci-windows.yml runs the same steps on Windows. End-to-end
-# tests (`npm run e2e`) need Chrome and are not run here.
+# tests (`npm run e2e`) need Chrome; only visual-audit is offered as an explicit manual option.
 name: Check
 
 on:
@@ -11,6 +11,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      visual_audit:
+        description: Run Chromium visual audit smoke tests
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,3 +43,12 @@ jobs:
       - run: npm run build
 
       - run: npm run check
+
+      - name: Run visual audit (manual opt-in)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.visual_audit }}
+        shell: bash
+        run: |
+          chrome="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
+          test -x "$chrome"
+          "$chrome" --version
+          E2E_CHROME="$chrome" E2E_BROWSER=1 npm run e2e -- --only visual-audit

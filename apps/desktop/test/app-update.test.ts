@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compareVersions, githubReleases, releaseBase, selectRelease, UPDATE_FEED, updateFeed, validateFeed } from '../src/app-update-feed.ts';
+import { compareVersions, githubReleases, githubWindowsReleases, releaseBase, selectRelease, UPDATE_FEED, updateFeed, validateFeed, validateWindowsFeed, WINDOWS_FEED, windowsPackage, windowsReleaseBase } from '../src/app-update-feed.ts';
 import { AppUpdates, CHECK_INTERVAL_MS, FIRST_CHECK_MS, hasAppUpdate, updateAvailability, type AppUpdateDeps, type AppUpdateView } from '../src/app-update.ts';
 
 const digest = 'a'.repeat(64);
@@ -217,7 +217,9 @@ test('development/ad hoc/unsupported/test builds never check or install; shutdow
   assert.equal(updateAvailability(false, true, false, 'darwin', 'arm64'), 'development');
   assert.equal(updateAvailability(true, false, false, 'darwin', 'arm64'), 'development');
   assert.equal(updateAvailability(true, true, false, 'darwin', 'x64'), 'platform');
-  assert.equal(updateAvailability(true, true, false, 'win32', 'x64'), 'platform');
+  assert.equal(updateAvailability(true, true, false, 'win32', 'x64'), null);
+  assert.equal(updateAvailability(true, false, false, 'win32', 'x64'), 'development');
+  assert.equal(updateAvailability(true, true, false, 'win32', 'arm64'), 'platform');
   for (const unavailable of ['development', 'platform', 'test'] as const) {
     const f = setup({ unavailable });
     f.updates.start();
@@ -232,4 +234,75 @@ test('development/ad hoc/unsupported/test builds never check or install; shutdow
   f.updates.close();
   await checking;
   assert.equal(f.views.length, 1, 'no late state pushed after shutdown');
+});
+
+test('a fork\'s Windows build looks only at its own desktop-win-v releases with Squirrel\'s feed and package', async () => {
+  const target = { repository: 'someone/open-artifact', platform: 'win32' } as const;
+  const win = (version: string, assets = [{ name: WINDOWS_FEED, state: 'uploaded', size: 90 }, { name: windowsPackage(version), state: 'uploaded', size }]) => ({
+    tag_name: `desktop-win-v${version}`, draft: false, prerelease: false, body: 'Windows', assets,
+  });
+  const found = selectRelease([candidate('0.30.0'), win('0.27.0'), win('0.28.0'), win('0.29.0', []), { ...win('0.31.0'), prerelease: true }], '0.26.4', target);
+  assert.equal(found?.version, '0.28.0');
+  assert.equal(found?.size, size);
+  assert.equal(found?.feed, `https://github.com/someone/open-artifact/releases/download/desktop-win-v0.28.0/${WINDOWS_FEED}`);
+  assert.equal(found?.page, 'https://github.com/someone/open-artifact/releases/tag/desktop-win-v0.28.0');
+  assert.equal(windowsReleaseBase('0.28.0', 'someone/open-artifact'), 'https://github.com/someone/open-artifact/releases/download/desktop-win-v0.28.0');
+  assert.throws(() => windowsReleaseBase('0.28.0', '../x'));
+  // macOS keeps its own tags and repository.
+  assert.equal(selectRelease([win('0.28.0')], '0.26.4'), null);
+  assert.equal(selectRelease([candidate('0.30.0')], '0.26.4', target), null);
+  // RELEASES must name exactly that package, at its size.
+  const sha1 = 'B'.repeat(40);
+  const release = { version: '0.28.0', size };
+  assert.deepEqual(validateWindowsFeed(`\uFEFF${sha1} ${windowsPackage('0.28.0')} ${size}\r\n`, release), { sha1: sha1.toLowerCase(), name: windowsPackage('0.28.0'), size });
+  assert.throws(() => validateWindowsFeed(`${sha1} ${windowsPackage('0.27.0')} ${size}`, release), /differs/);
+  assert.throws(() => validateWindowsFeed(`${sha1} ${windowsPackage('0.28.0')} 1`, release), /differs/);
+  assert.throws(() => validateWindowsFeed(`${sha1} ${windowsPackage('0.28.0')} ${size}\n${sha1} other.nupkg 3`, release), /other packages/);
+  assert.throws(() => validateWindowsFeed(`zz ${windowsPackage('0.28.0')} ${size}`, release), /differs/);
+  // The check verifies the Windows feed instead of the macOS JSON one.
+  const checked: string[] = [];
+  const updates = new AppUpdates({
+    current: '0.26.4', unavailable: null, target,
+    preferences: () => ({ autoCheck: true, autoDownload: false }), save() {},
+    releases: async () => [win('0.28.0')],
+    feed: async () => { throw new Error('not the macOS feed'); },
+    async verify(r) { checked.push(r.feed); },
+    download() {}, confirmInstall: async () => false, install() {}, openNotes() {}, changed() {}, log() {},
+  });
+  try {
+    const view = await updates.check();
+    assert.equal(view.phase, 'available');
+    assert.deepEqual(checked, [found!.feed]);
+  } finally { updates.close(); }
+});
+
+test('a fork\'s Windows releases come from its release feed, not the rate-limited API', async () => {
+  const repo = 'someone/open-artifact';
+  const sha = 'a'.repeat(40);
+  const atom = [
+    `<link rel="alternate" type="text/html" href="https://github.com/${repo}/releases/tag/desktop-win-v0.26.6"/>`,
+    `<link rel="alternate" type="text/html" href="https://github.com/${repo}/releases/tag/desktop-win-v0.26.5"/>`,
+    `<link rel="alternate" type="text/html" href="https://github.com/${repo}/releases/tag/desktop-v9.0.0"/>`,
+    `<link rel="alternate" type="text/html" href="https://github.com/other/repo/releases/tag/desktop-win-v9.0.0"/>`,
+    `<link rel="alternate" type="text/html" href="https://github.com/${repo}/releases/tag/desktop-win-v0.26.1"/>`,
+  ].join('\n');
+  const asked: string[] = [];
+  const fetchText = async (url: string) => {
+    asked.push(url);
+    if (url === `https://github.com/${repo}/releases.atom`) return atom;
+    // 0.26.6 is still uploading (no RELEASES yet): 0.26.5 is the newest one there.
+    if (url === `${windowsReleaseBase('0.26.5', repo)}/${WINDOWS_FEED}`) return `${sha} ${windowsPackage('0.26.5')} 1234\n`;
+    throw new Error('GitHub HTTP 404');
+  };
+  const rows = await githubWindowsReleases(fetchText, AbortSignal.timeout(1000), repo, '0.26.3');
+  assert.ok(asked.every((url) => !url.includes('api.github.com')));
+  const found = selectRelease(rows, '0.26.3', { repository: repo, platform: 'win32' });
+  assert.equal(found?.version, '0.26.5');
+  assert.equal(found?.size, 1234);
+  assert.equal(found?.feed, `${windowsReleaseBase('0.26.5', repo)}/${WINDOWS_FEED}`);
+  assert.deepEqual(validateWindowsFeed(`${sha} ${windowsPackage('0.26.5')} 1234`, found!), { sha1: sha, name: windowsPackage('0.26.5'), size: 1234 });
+  // Nothing newer than the app: no release, and no RELEASES asked for.
+  asked.length = 0;
+  assert.deepEqual(await githubWindowsReleases(fetchText, AbortSignal.timeout(1000), repo, '0.26.6'), []);
+  assert.deepEqual(asked, [`https://github.com/${repo}/releases.atom`]);
 });

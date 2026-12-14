@@ -573,7 +573,8 @@ Not measured on a bill. From Cloudflare's pricing pages as read on 2026-11-22 (U
   connected computer (it holds the computer's event stream). A computer left on and connected keeps the hub in memory
   all the time.
 - **D1:** rows read and written. Local counts: the home page 3 queries, the artifact list 10 queries whatever its
-  length.
+  length. A linked computer asks the site about an artifact only when something says it changed, and otherwise at most
+  once an hour; an [offline copy](offline-sync.md) reads the list of your artifacts once per pass (once an hour).
 
 ## Open pages and access changes
 
@@ -652,6 +653,13 @@ through the hub, a poll, and a signed webhook POST from the hub's alarm). Not ru
 | Storage per artifact | 10 GB (Paid), 1 GB (Free) | the disk |
 | Catalog | D1: 10 GB (Paid), 500 MB (Free) | the disk |
 | A published type's package (`.oatype`) | 16 MiB | the package limits (64 MiB unpacked) |
+
+**D1's free daily quota.** On D1's free plan, the rows read and written each day are capped. When a cap is reached, the
+site answers `503` with the code `quota_exceeded` and `Retry-After` (the seconds until the reset at 00:00 UTC), instead
+of a `500`; an MCP client is told when to come back. A linked computer keeps working: its daemon sends that site no
+writes until the reset, keeps pulling what changed there, keeps edits queued on the computer and sends them by itself
+afterwards, and says so in `open-artifacts remote status` and Settings → Sharing. Nothing is lost. See
+[Working offline, with a site in sync](offline-sync.md).
 
 ## Page artifacts
 

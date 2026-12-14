@@ -17,6 +17,7 @@
  *   site remove <site> [--force] | default <site>|--clear | enable <site> | disable <site> [--stop-shares]
  *   site login <site> [--sync snapshot|live] [--no-browser] | logout <site>
  *   site <site> --agent-may-publish on|off                       whether an agent's session may share there
+ *   site <site> --mirror on|off                                  keep an offline copy of your artifacts there on this computer
  *   share <artifact> --site <site> [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor] [--yes]
  *                                                              the other --sync than it is shared there turns it into that
  *   share <artifact> --update | --status | --stop | --refresh [--site <site>]
@@ -322,6 +323,7 @@ export function siteLine(site: SiteView): string {
     `${count(site.shared, 'artifact')} shared`,
     ...(site.isDefault ? ['default'] : []),
     ...(site.agentMayPublish ? ['agents may share'] : []),
+    ...(site.mirror ? ['offline copy'] : []),
   ]
     .filter(Boolean)
     .join('\t');
@@ -346,6 +348,15 @@ export function siteText(site: SiteView): string {
   if (!site.caps.live && site.caps.upgrade?.live) lines.push(`  Live artifacts: paid feature (upgrade at ${site.caps.upgrade.url}).`);
   lines.push(`  ${count(site.shared, 'artifact')} of this computer shared there.`);
   if (site.url) lines.push(`  An agent's session ${site.agentMayPublish ? 'may' : 'may not'} share there (open-artifacts site ${site.id} --agent-may-publish ${site.agentMayPublish ? 'off' : 'on'}).`);
+  if (site.sync) {
+    const s = site.sync;
+    const facts = [s.lastSyncAt ? `last synced ${s.lastSyncAt}` : 'not synced yet', `${count(s.pending, 'change')} waiting to go up`, ...(s.conflicts ? [`${count(s.conflicts, 'conflicting copy', 'conflicting copies')} kept aside in _agent/conflicts/`] : [])];
+    lines.push(`  ${count(s.artifacts, 'live artifact')} of this computer there: ${facts.join(', ')}.`);
+    if (s.writesPausedUntil) lines.push(`  The site's daily free quota is spent: edits wait here and go up by themselves after ${s.writesPausedUntil}.`);
+    else if (!s.reachable) lines.push('  Offline: edits are kept here and sync when the site is back.');
+    else if (s.error) lines.push(`  Syncing stopped: ${s.error}`);
+  }
+  if (site.url && site.sync) lines.push(site.mirror ? `  An offline copy of your artifacts there is kept here${site.sync.mirror ? ` (${count(site.sync.mirror.copies, 'artifact')}${site.sync.mirror.failed ? `, ${site.sync.mirror.failed} could not be copied` : ''})` : ''} (open-artifacts site ${site.id} --mirror off).` : `  No offline copy of your artifacts there is kept (open-artifacts site ${site.id} --mirror on).`);
   if (site.signIn) lines.push(`  Signing in: open ${site.signIn.verification_uri_complete} and check the code ${site.signIn.user_code}.`);
   if (site.insecure) lines.push('  Plain http: what is sent there can be read on the way.');
   return lines.join('\n');
@@ -369,7 +380,7 @@ export async function siteCommand(sub: string | undefined, io: ShareCommandIo): 
   const { args, out } = io;
   const json = has(args, 'json');
   const usageLine =
-    'site list [--fresh] [--json] | status|show [<site>] [--json] | add <url> [--name <name>] [--no-browser] [--insecure-http] | remove <site> [--force] | default <site>|--clear | login <site> [--sync snapshot|live] [--no-browser] | logout <site> | enable <site> | disable <site> [--stop-shares] | <site> --agent-may-publish on|off';
+    'site list [--fresh] [--json] | status|show [<site>] [--json] | add <url> [--name <name>] [--no-browser] [--insecure-http] | remove <site> [--force] | default <site>|--clear | login <site> [--sync snapshot|live] [--no-browser] | logout <site> | enable <site> | disable <site> [--stop-shares] | <site> --agent-may-publish on|off | <site> --mirror on|off';
   const agentMay = valueOf(args, 'agent-may-publish');
   if (agentMay !== undefined) {
     // `site <site> --agent-may-publish on|off`: whether an agent's session may share an artifact there.
@@ -379,6 +390,20 @@ export async function siteCommand(sub: string | undefined, io: ShareCommandIo): 
     const view = await io.call<SitesView>(SITES_ROUTES.settings, { site: sub, agentMayPublish: agentMay === 'on' });
     if (json) return out(view);
     return out(agentMay === 'on' ? `An agent's session may share artifacts to ${sub} now (it still cannot sign in, stop a share or change settings).` : `An agent's session may not share artifacts to ${sub} now.`);
+  }
+  const mirror = valueOf(args, 'mirror');
+  if (mirror !== undefined) {
+    // `site <site> --mirror on|off`: the offline copy, both ways, of the person's artifacts there.
+    if (mirror !== 'on' && mirror !== 'off') throw usage('--mirror on|off');
+    if (!sub || sub.startsWith('--') || args.length) throw usage('site <site> --mirror on|off');
+    io.personOnly('config-set', `open-artifacts site ${sub} --mirror ${mirror}`);
+    const view = await io.call<SitesView>(SITES_ROUTES.settings, { site: sub, mirror: mirror === 'on' });
+    if (json) return out(view);
+    return out(
+      mirror === 'on'
+        ? `An offline copy of your artifacts on ${sub} is kept on this computer from now on: what is made there comes here, everything syncs both ways, and a delete on either side goes to the other side's trash. open-artifacts remote status shows how it stands.`
+        : `No offline copy of ${sub} is kept any more: the copies made already stay here and keep syncing, and artifacts made there from now on are not copied.`,
+    );
   }
   switch (sub ?? 'list') {
     case 'list': {

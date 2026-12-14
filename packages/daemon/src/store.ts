@@ -100,6 +100,11 @@ export interface CreateRecord {
   capabilities?: Record<string, unknown> | null;
   /** The library folder to file it in ({@link ArtifactRecord.folderId}); the caller checks it is there. */
   folderId?: string | null;
+  /**
+   * The id to give it, instead of a new one: an artifact copied from a site keeps its id there (the Link's offline
+   * copy, `link.ts`). Refused (`conflict`) when the library has that id, listed or in the trash.
+   */
+  id?: string;
 }
 
 /** The records of every artifact. Emits `changed` after each write. */
@@ -182,8 +187,12 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
     const workspace = identity ? new WorkspaceDirectory(identity.root, identity) : undefined;
     const homeProblem = homeRootProblem(workspace?.resolve(fields.root) ?? resolve(fields.root));
     if (homeProblem) throw new OpenArtifactsError('invalid_argument', homeProblem);
+    if (fields.id !== undefined) {
+      if (!ARTIFACT_ID.test(fields.id)) throw new OpenArtifactsError('invalid_argument', `${JSON.stringify(fields.id)} is not an artifact id.`);
+      if (this.get(fields.id) || this.trashed(fields.id)) throw new OpenArtifactsError('conflict', `The library has ${fields.id} already.`);
+    }
     const record: ArtifactRecord = {
-      id: newArtifactId(),
+      id: fields.id ?? newArtifactId(),
       root: workspace?.resolve(fields.root) ?? resolve(fields.root),
       ...(identity ? { workspaceDirectory: identity } : {}),
       ...(fields.project ? { project: resolve(fields.project) } : {}),
@@ -275,6 +284,23 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
   trashed(id: string | null | undefined): ArtifactRecord | null {
     if (!id || !ARTIFACT_ID.test(id)) return null;
     return readJson<ArtifactRecord | null>(join(files.trash(), `${id}.json`), null);
+  }
+
+  /** Every record in the trash ({@link remove}), in no order. */
+  listTrashed(): ArtifactRecord[] {
+    let names: string[];
+    try {
+      names = readdirSync(files.trash());
+    } catch {
+      return [];
+    }
+    const out: ArtifactRecord[] = [];
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue;
+      const record = readJson<ArtifactRecord | null>(join(files.trash(), name), null);
+      if (record?.id) out.push(record);
+    }
+    return out;
   }
 
   /** Merges `patch` into a record in the trash (its share ended meanwhile); nothing is emitted, it is in no list. */

@@ -485,6 +485,13 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE TABLE mcp_creations (user_id TEXT NOT NULL, request_key TEXT NOT NULL, fingerprint TEXT NOT NULL, artifact_id TEXT NOT NULL, completed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, request_key))',
     ],
   },
+  {
+    version: 19,
+    name: 'outbox-pending',
+    // A Link's stream reads a user's messages not yet acknowledged (`acked_at IS NULL` in each of its queries): this
+    // index holds only those, so a stream that connects reads the few waiting rows, not every message ever sent.
+    statements: ['CREATE INDEX outbox_pending ON outbox (to_user, id) WHERE acked_at IS NULL'],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

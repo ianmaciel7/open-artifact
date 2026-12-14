@@ -30,6 +30,7 @@ import {
 } from '@openartifactsai/protocol';
 import { decryptString, encryptString, hmacSign, randomBytes, randomId, randomToken, sha256Hex } from '../crypto.ts';
 import { httpError } from '../http.ts';
+import { isD1WriteQuotaError } from '../quota.ts';
 import type {
   AgentTokenRecord,
   ArtifactRow,
@@ -414,10 +415,7 @@ function normalizeSubject(kind: GrantSubjectKind, subject: string): string {
 }
 
 /** The statement that invalidates an artifact's page tokens. */
-/** Whether D1 refused a write because the account's daily row write quota is spent (its documented error text). */
-export function isD1WriteQuotaError(error: unknown): boolean {
-  return error instanceof Error && /D1_ERROR:.*exceeded D1['\u2019]s free tier daily row write limit/i.test(error.message);
-}
+export { isD1WriteQuotaError };
 
 function bump(artifactId: string): SqlStatement {
   return { sql: 'UPDATE artifacts SET grants_version = grants_version + 1 WHERE id = ?', params: [artifactId] };
@@ -808,6 +806,12 @@ export class Catalog {
     if (unique.length === 0) return new Map();
     const rows = await this.driver.all<ArtifactDbRow>('SELECT * FROM artifacts WHERE id IN (SELECT value FROM json_each(?))', [JSON.stringify(unique)]);
     return new Map(rows.map((row) => [row.id, toArtifact(row)]));
+  }
+
+  /** A user's own artifacts outside the trash, most recently updated first: one query on `artifacts_owner` (a Link's list). */
+  async listOwnedArtifacts(userId: string): Promise<ArtifactRow[]> {
+    const rows = await this.driver.all<ArtifactDbRow>('SELECT * FROM artifacts WHERE owner_user = ? AND trashed_at IS NULL ORDER BY updated_at DESC, id', [userId]);
+    return rows.map(toArtifact);
   }
 
   /**

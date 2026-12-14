@@ -275,6 +275,9 @@ session, answered `"title": "Team board"`). Opening the web address shows the ch
   site within seconds (seen: a new whiteboard element appeared on the site within 5 s), and changes people make on the
   site come back to the folder.
 - If both change the same thing, the site's version wins and yours is kept in `_agent/conflicts/` in the folder.
+- While the site is away or has spent its daily quota, edits wait on your computer and go up later; how that works,
+  `open-artifacts remote sync` and the offline copy of a whole site are in
+  [Working offline, with a site in sync](offline-sync.md).
 - Opening the artifact on your computer (`/a/<id>` on the local port) sends you to the web address while the site can
   be reached; when it cannot, the local page shows the working copy and changes wait.
 - Snapshots and exports by the agent still run on your computer, from the working copy.
@@ -295,7 +298,7 @@ from the site. Publishing again works.
 An agent with a shell could run this command line too, so the CLI looks for the variables agent apps set in their
 agents' commands and refuses `publish`, `unpublish`, `remote add`, `remote remove`, `remote default` and `remote auto`
 (and their newer spellings: `site add | login | logout | remove | default | enable | disable`, and `share` with
-`--site`) when one is set. The full list (`packages/daemon/src/agent-session.ts`):
+`--site`), and `site <name> --mirror on|off`, when one is set. The full list (`packages/daemon/src/agent-session.ts`):
 
 | Variable | Set by |
 | --- | --- |
@@ -311,7 +314,7 @@ agents' commands and refuses `publish`, `unpublish`, `remote add`, `remote remov
 | `KIMI_CODE_SESSION_ID` | Kimi Work |
 | the `markers` and `sessionEnv` of each agent app profile | the profiles in `<OPEN_ARTIFACTS_HOME>/harnesses/*.json` and the ones shipped with Open Artifacts (the shipped ones add none beyond the above) |
 
-`remote status`, `remote list`, `daemon …` and the agent's own tools are not refused. Run here with only
+`remote status`, `remote list`, `remote sync`, `daemon …` and the agent's own tools are not refused. Run here with only
 `CLAUDE_CODE_SESSION_ID` set:
 
 ```

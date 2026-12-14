@@ -30,6 +30,7 @@ import type { Socket } from 'node:net';
 import type { CloudMember, GeneralAccess, LinkArtifact, LinkEvent, LinkFile, LinkWrite, LinkWriteResult, ShareGuest, ShareRole, ShareView } from '@openartifactsai/protocol';
 import { parseTitleFrom, TITLE_FROM, valueAtPointer } from '../../type-server/src/title.ts';
 import { readZip } from '../../type-server/src/unzip.ts';
+import { writeZip } from '../../type-server/src/archive.ts';
 import type { TypeName } from '../../type-server/src/types.ts';
 
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
@@ -205,6 +206,21 @@ export class FakeHost {
   private readonly filedByComputer = new Set<string>();
   /** `link.unpublish` answers 500 this many more times. */
   failUnpublish = 0;
+  /**
+   * The daily database quota is spent until then (ms since the epoch): every write is answered 503 `quota_exceeded`
+   * with `Retry-After`, as the real host does for D1's free-tier row-write limit; reads still work. 0: not spent.
+   */
+  quotaUntil = 0;
+  /** Writes refused for the spent quota. */
+  quotaRefusals = 0;
+  /** Like D1: a token rotation is a write too, so with this a refresh is refused while the quota is spent. */
+  quotaToken = false;
+  /** Like D1: with this, an event's acknowledgement (a write) is refused too while the quota is spent. */
+  quotaAck = false;
+  /** The artifacts the person removed on the host (its trash): a `restore` puts one back. */
+  readonly trash = new Map<string, FakeArtifact>();
+  /** Every `link.export` id, in order. */
+  readonly exports: string[] = [];
   private serial = 0;
 
   /** Listens on a free port of 127.0.0.1. */
@@ -279,6 +295,31 @@ export class FakeHost {
     if (content === null) artifact.files.delete(path);
     else artifact.files.set(path, Buffer.from(content));
     return this.emit({ type: 'files', artifact: id, author, paths: [path] });
+  }
+
+  /** The person makes an artifact on the site itself (a hosted agent, the browser): no event names it to this computer yet. */
+  make(id: string, type: string, title: string, files: Record<string, string>): FakeArtifact {
+    const artifact: FakeArtifact = { id, type, title, files: new Map(Object.entries(files).map(([p, t]) => [p, Buffer.from(t)])) };
+    this.artifacts.set(id, artifact);
+    return artifact;
+  }
+
+  /** The person deletes an artifact on the site (its trash there); with `event`, the stream says so. */
+  remove(id: string, event = true): void {
+    const artifact = this.artifacts.get(id);
+    if (!artifact) throw new Error(`no artifact ${id}`);
+    this.artifacts.delete(id);
+    this.trash.set(id, artifact);
+    if (event) this.emit({ type: 'artifact', artifact: id, removed: true });
+  }
+
+  /** The person puts an artifact back from the site's trash. */
+  restore(id: string): void {
+    const artifact = this.trash.get(id);
+    if (!artifact) throw new Error(`no trashed artifact ${id}`);
+    this.trash.delete(id);
+    this.artifacts.set(id, artifact);
+    this.emit({ type: 'artifact', artifact: id, title: artifact.title });
   }
 
   /** A file's text on the host, `null` when there is none. */
@@ -575,6 +616,12 @@ export class FakeHost {
       }
       if (ask.grant_type === 'refresh_token') {
         const token = String(ask.refresh_token);
+        if (this.quotaToken && this.quotaUntil > Date.now()) {
+          this.quotaRefusals++;
+          const seconds = Math.max(1, Math.ceil((this.quotaUntil - Date.now()) / 1000));
+          res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': String(seconds) });
+          return void res.end(JSON.stringify({ code: 'quota_exceeded', message: 'The site has used up its daily database quota.' }));
+        }
         if (!this.refreshTokens.has(token)) return json(400, { error: 'expired_token', error_description: 'Sign in again.' });
         this.refreshTokens.delete(token);
         this.refreshes++;
@@ -589,7 +636,31 @@ export class FakeHost {
     const until = this.accessTokens.get(bearer);
     if (!until || until <= Date.now()) return fail(401, 'unauthorized', 'Sign in.');
 
+    if (this.quotaUntil > Date.now() && req.method !== 'GET' && (route !== 'ack' || this.quotaAck)) {
+      this.quotaRefusals++;
+      const seconds = Math.max(1, Math.ceil((this.quotaUntil - Date.now()) / 1000));
+      res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': String(seconds) });
+      res.end(JSON.stringify({ code: 'quota_exceeded', message: 'The site has used up its daily database quota.', current: { retry_after: seconds } }));
+      return;
+    }
     switch (route) {
+      case 'artifacts':
+        return json(200, { artifacts: [...this.artifacts.values()].map((a) => ({ id: a.id, url: `${this.url}/a/${a.id}`, type: a.type, title: a.title })) });
+      case 'export': {
+        const id = url.searchParams.get('id') ?? '';
+        const artifact = this.artifacts.get(id);
+        if (!artifact) return fail(404, 'not_found', 'No such artifact.');
+        this.exports.push(id);
+        const at = new Date();
+        const entry = (path: string, data: Uint8Array) => ({ name: `${id}/${path}`, file: '', data, size: data.length, mode: 0o644, mtime: at });
+        const entries = [entry('.artifact.json', Buffer.from(JSON.stringify({ type: artifact.type, id }))), ...[...artifact.files].map(([path, bytes]) => entry(path, bytes))];
+        const chunks: Buffer[] = [];
+        await writeZip(entries, async (chunk) => void chunks.push(chunk));
+        const zip = Buffer.concat(chunks);
+        res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': String(zip.length) });
+        res.end(zip);
+        return;
+      }
       case 'hello':
         return json(200, {
           openArtifacts: 1,
@@ -747,7 +818,9 @@ export class FakeHost {
           return fail(500, 'server_failed', 'The unpublish failed.');
         }
         const id = String(body().id);
-        if (!this.artifacts.delete(id)) return fail(404, 'not_found', 'No such artifact.');
+        const gone = this.artifacts.get(id);
+        if (!gone || !this.artifacts.delete(id)) return fail(404, 'not_found', 'No such artifact.');
+        this.trash.set(id, gone);
         this.sharing.delete(id);
         return json(200, {});
       }

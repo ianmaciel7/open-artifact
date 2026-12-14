@@ -13,6 +13,7 @@ import type { Translate } from '../i18n.ts';
 import { errorCode } from '../library/routes.ts';
 import { Icon, ICON } from '../look.tsx';
 import { usePage } from '../store.ts';
+import { since } from '../time.ts';
 import {
   accountLines,
   autoShareOf,
@@ -26,6 +27,7 @@ import {
   siteHost,
   signInHost,
   siteOffers,
+  syncWords,
   turnOffPlan,
   type TurnOffPlan,
 } from './logic/sharing.ts';
@@ -82,6 +84,9 @@ export function ApprovalBox({ signIn, host, t, onCancel }: { signIn: SignIn; hos
   );
 }
 
+/** What a site's `…` menu offers. */
+type SiteAction = 'signin' | 'signout' | 'default' | 'mirror' | 'remove';
+
 /** One site of the list. */
 function SiteRow({
   site,
@@ -92,6 +97,7 @@ function SiteRow({
   onMenu,
   onSignIn,
   onCancelSignIn,
+  onSync,
 }: {
   site: SiteView;
   t: Translate;
@@ -101,6 +107,7 @@ function SiteRow({
   onMenu(anchor: HTMLElement): void;
   onSignIn(sync?: SyncMode): void;
   onCancelSignIn(): void;
+  onSync(): void;
 }) {
   const local = site.id === LOCAL_SITE;
   const host = siteHost(site);
@@ -159,6 +166,7 @@ function SiteRow({
               {t(site.state === 'offline' ? 'sharingOffline' : 'sharingUnsupported', { problem: site.problem ?? '' })}
             </SettingsNote>
           )}
+          {site.sync && <SyncLines sync={site.sync} t={t} />}
           {locked && <SettingsNote data-site-preset="">{t('sharingPresetOff')}</SettingsNote>}
           {signIn && <ApprovalBox signIn={signIn} host={signInHost(site, signIn.sync) || host} t={t} onCancel={onCancelSignIn} />}
         </>
@@ -174,6 +182,11 @@ function SiteRow({
           {second && (
             <SettingsButton data-site-signin={second.sync} disabled={busy} onClick={() => onSignIn(second.sync)}>
               {t(second.sync === 'live' ? 'sharingSignInLive' : 'sharingSignInSnapshot')}
+            </SettingsButton>
+          )}
+          {site.sync && site.enabled && (
+            <SettingsButton data-site-sync="" disabled={busy} onClick={onSync}>
+              {t('sharingSyncNow')}
             </SettingsButton>
           )}
           {site.account_url && (
@@ -201,9 +214,37 @@ function SiteRow({
   );
 }
 
+/**
+ * How a site's live artifacts stand with this computer: the last sync, what waits to go up, the conflicts kept aside,
+ * the offline copy; and, when syncing stopped, why (offline, the daily quota, an error) with the edits kept here.
+ */
+function SyncLines({ sync, t }: { sync: NonNullable<SiteView['sync']>; t: Translate }) {
+  const words = syncWords(sync, t, {
+    ago: (iso) => since(iso, Date.now(), t),
+    clock: (iso) => new Date(iso).toLocaleTimeString(t('time.locale'), { hour: '2-digit', minute: '2-digit' }),
+  });
+  return (
+    <>
+      <span className="oa-set-hint" data-site-sync-state="" data-pending={String(sync.pending)} data-conflicts={String(sync.conflicts)}>
+        {words.facts}
+      </span>
+      {words.mirror && (
+        <span className="oa-set-hint" data-site-mirror="">
+          {words.mirror}
+        </span>
+      )}
+      {words.problem && (
+        <SettingsNote tone="warning" data-site-sync-problem={words.problem.kind}>
+          {words.problem.text}
+        </SettingsNote>
+      )}
+    </>
+  );
+}
+
 /** The `…` menu of a site. */
-function SiteMenu({ site, view, anchor, t, onClose, onPick }: { site: SiteView; view: SitesView; anchor: HTMLElement; t: Translate; onClose(): void; onPick(action: 'signin' | 'signout' | 'default' | 'remove'): void }) {
-  const item = (action: 'signin' | 'signout' | 'default' | 'remove', label: string, danger = false) => (
+function SiteMenu({ site, view, anchor, t, onClose, onPick }: { site: SiteView; view: SitesView; anchor: HTMLElement; t: Translate; onClose(): void; onPick(action: SiteAction): void }) {
+  const item = (action: SiteAction, label: string, danger = false) => (
     <button
       key={action}
       type="button"
@@ -224,6 +265,7 @@ function SiteMenu({ site, view, anchor, t, onClose, onPick }: { site: SiteView; 
     <Menu anchor={anchor} label={t('sharingMore', { name: site.name })} onClose={onClose}>
       {site.account ? item('signout', t('sharingSignOut')) : site.enabled && site.state !== 'unsupported' ? item('signin', t('sharingSignIn')) : null}
       {canDefault && item('default', t('sharingMakeDefault'))}
+      {site.sync && item('mirror', site.mirror ? t('sharingMirrorStop') : t('sharingMirrorStart'))}
       {!site.builtin && (
         <>
           <div className="oa-menu-rule" role="separator" />
@@ -758,10 +800,11 @@ export function SharingSection() {
       return { text: errorText(failure), code: errorCode(failure) };
     }
   };
-  const pick = (site: SiteView, action: 'signin' | 'signout' | 'default' | 'remove') => {
+  const pick = (site: SiteView, action: SiteAction) => {
     if (action === 'signin') void signIn(site);
     else if (action === 'signout') void run('sites.signout', { site: site.id });
     else if (action === 'default') void run('sites.default', { site: site.id });
+    else if (action === 'mirror') void run('sites.settings', { site: site.id, mirror: !site.mirror });
     else setRemoving(site);
   };
 
@@ -805,6 +848,7 @@ export function SharingSection() {
             onSwitch={(on) => turn(site, on)}
             onMenu={(anchor) => setMenu(menu?.site === site.id ? null : { site: site.id, anchor })}
             onSignIn={(sync) => void signIn(site, sync)}
+            onSync={() => site.sync && void run('remotes.sync', { name: site.sync.remote }, () => setSaid(t('sharingSynced')))}
             onCancelSignIn={() => cancelSignIn(site.id)}
           />
         ))}

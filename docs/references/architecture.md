@@ -1342,7 +1342,7 @@ session (`X-Open-Artifacts-Agent`). Each change is an `audit:` line in `daemon.l
 
 | Routes | |
 | --- | --- |
-| `sites` (GET, `fresh=1` reads each site again), `sites.probe`, `sites.add`, `sites.add.wait`, `sites.add.cancel`, `sites.signin`, `sites.signout`, `sites.remove`, `sites.default`, `sites.settings` | The list (`SitesView`), what a site at an address offers before it is added, adding and signing in (a device approval, waited for in a loop), forgetting a sign-in, removing a site, the default site, and a site's switches (`enabled`, `stopShares`, `agentMayPublish`) or sharing as a whole (`enabled`, `autoShare`). |
+| `sites` (GET, `fresh=1` reads each site again), `sites.probe`, `sites.add`, `sites.add.wait`, `sites.add.cancel`, `sites.signin`, `sites.signout`, `sites.remove`, `sites.default`, `sites.settings` | The list (`SitesView`), what a site at an address offers before it is added, adding and signing in (a device approval, waited for in a loop), forgetting a sign-in, removing a site, the default site, and a site's switches (`enabled`, `stopShares`, `agentMayPublish`, `mirror`) or sharing as a whole (`enabled`, `autoShare`). |
 | `shares` (GET `id`), `shares.facts`, `shares.start`, `shares.update`, `shares.settings`, `shares.stop`, `shares.refresh`, `shares.list` | An artifact's shares on every site that is on, plus the ones that linger on sites turned off (`SharesView`); what the first-share question says; start, update (a new revision, or sync now), settings (`auto`, `allow_copy`, a dashboard's `data`, and for `local` the general access and links), stop, read again (a snapshot the service took down too: on the site it was on, unless one is named, and taken back when the service restored it live), and every artifact of this computer shared anywhere or on one site. |
 
 A site turned off (`sharing.sites.<name>.enabled: false`) answers 403 `site_disabled` to everything but `shares`,
@@ -1354,13 +1354,34 @@ site, or on none).
 **Settings** (`packages/protocol/src/settings.ts`, `SharingSettings`; `packages/daemon/src/settings.ts`, `config.ts`): the
 person's own file only (`projectSettingsOf` ignores `sharing`). `sharing.enabled`, `sharing.defaultSite` (an empty string
 is "none chosen": the older keys and the install preset are not read for it), `sharing.autoShare` (`manual`|`auto`) and
-`sharing.sites.<name>` (`url`, `enabled`, `agentMayPublish`, `addedAt`). `sharingOf` reads the older keys where the new
+`sharing.sites.<name>` (`url`, `enabled`, `agentMayPublish`, `mirror`, `addedAt`). `sharingOf` reads the older keys where the new
 ones are unset (`share.enabled`, `share.endpoint`, `cloud.default`, `cloud.publish`, `remotes.<name>.agentMayPublish`);
 the daemon writes only the new keys (`saveSharingSettings`) and leaves the older ones. `config set` takes
 `sharing.enabled`, `sharing.defaultSite` and `sharing.autoShare`, and still takes `share.enabled` and `share.endpoint`,
 which it writes as the new keys. Install presets add `OPEN_ARTIFACTS_DEFAULT_SITE` and `OPEN_ARTIFACTS_OFFICIAL_SITE`
 (`preset.ts`). `LinkHub` keeps `remote add | list | status | remove | default | auto` and `publish | unpublish` working on
 the same data: its default and automatic-publishing writes go to `sharing.defaultSite` and `sharing.autoShare`.
+
+**Sync state, the offline copy and a spent quota** (`link.ts`; the person's guide is
+[docs/offline-sync.md](../offline-sync.md)). `SiteView.sync` (`SiteSyncView`: `remote`, `connected`, `reachable`,
+`artifacts`, `pending`, `conflicts`, `lastSyncAt`, `writesPausedUntil`, `error`, `code`, `mirror {lastAt, copies, deletes,
+failed}`) is `LinkHub.siteSync` for a site signed in for live artifacts; Settings → Sharing and `site show` read it.
+`POST remotes.sync {name?}` (`LinkHub.syncAll`, the CLI's `remote sync`, the settings page's Sync now) runs each site's
+offline-copy pass, then syncs every published artifact, awaited, and answers `{remotes, synced, artifacts}`; it is not
+refused to an agent's session. `sharing.sites.<name>.mirror` turns on the offline copy (`LinkHub.mirrorNow`, a pass on
+an event for an artifact not here, at connecting, on Sync now and every `OPEN_ARTIFACTS_LINK_MIRROR_MS`, default 1 h):
+deletes made here (marked `remote.deleted` on the trashed record) go to the site's trash first, then `link.artifacts` is
+compared with the store and each artifact missing here is fetched with `link.export` (at most
+`OPEN_ARTIFACTS_MIRROR_MAX_BYTES`) and adopted under its site id (`Tools.adoptCopy`, `CreateRecord.id`); one trashed here
+and back on the site is restored in its folder; one gone from the site goes to the trash here, or, with edits not yet
+sent, becomes local only (the owner is told). An artifact nobody changed is asked on the site at most every
+`OPEN_ARTIFACTS_LINK_HOST_CHECK_MS` (1 h: the event stream says what changed); the 30 s rescan reads only the folder.
+A Link's list (`link.artifacts`) reads the owner's artifacts by the owner index, and a stream's outbox queries read
+the partial index `outbox_pending` (messages not yet acknowledged), not every message ever sent. A host whose D1 daily quota is spent
+answers 503 `quota_exceeded` with `Retry-After` (`packages/host/src/core/quota.ts`, `http.ts`); `LinkClient` then refuses
+its own writes to that host without a request until `writesPausedUntil`, reads still go, and syncs, the offline copy and
+the event stream wait for it (with up to two minutes of jitter) instead of backing off every minute; `RemoteErrorCode`
+`quota`. Tests: `packages/daemon/test/remote-mirror.test.ts`, `packages/host/test/quota.test.ts`.
 
 The person's commands are refused inside an agent's session by `agent-session.ts`, which also tells the person's own
 `agentMayPublish` for a site: with it set, a live share to that site and its `--stop` go through for the agent (never
@@ -1568,3 +1589,5 @@ storage is keyed by that id (the whiteboard keeps its camera, saved copy, load m
 ### Hosted MCP folder operations
 
 Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
+
+The Linux Check workflow offers a manual `visual_audit` input for Chromium checks on synthetic Design fixtures. The runner uses a local type server, not a deployment or a signed-in browser.
