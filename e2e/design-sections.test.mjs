@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { it } from 'node:test';
+import { createTypeServer } from '../packages/type-server/src/server.ts';
+import { findChrome, launch } from './lib/browser.mjs';
+import { copyFixture, repoRoot, tmpDir } from './lib/target.mjs';
+
+it('Design sections render on their own page without intercepting artboards', { timeout: 90000, skip: !findChrome() }, async () => {
+  const root = tmpDir('design-sections');
+  copyFixture('design', root);
+  const file = path.join(root, 'project/canvas.json');
+  const canvas = JSON.parse(fs.readFileSync(file, 'utf8'));
+  canvas.pages = [{ id: 'first', name: 'First page' }, { id: 'second', name: 'Second page' }];
+  canvas.sections = { v: 1, items: {
+    'section-one': { title: 'First section', x: -40, y: -40, w: 960, h: 650, page: 'first' },
+    'section-two': { title: 'Second section', x: 0, y: 0, w: 260, h: 180, page: 'second' },
+  } };
+  canvas.boards['Main.dc.html'].section = 'section-one';
+  fs.writeFileSync(file, JSON.stringify(canvas));
+  const server = createTypeServer({ assetsDir: path.join(repoRoot, 'dist/server'), idleMs: 0, secret: 'sections-test', lanAddresses: () => [] });
+  await server.listen();
+  const browser = await launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
+  try {
+    const opened = await server.open({ root, type: 'design' });
+    const first = '[data-design-section="section-one"]';
+    for (const dom of [false, true]) {
+      const url = new URL(opened.url);
+      if (dom) url.searchParams.set('open_artifacts_engine', 'off');
+      url.hash = 'page=first';
+      const page = await browser.load(String(url), { ready: '!!document.querySelector("[data-canvas-surface]")' });
+      try {
+        assert.ok(await page.waitFor(`!!document.querySelector('${first}')?.querySelector('path[d]')`), 'First section frame is rendered');
+        assert.ok(await page.waitFor(`document.querySelector('${first}')?.textContent === "First section"`));
+        const look = async () => (await page.evaluateAll(`(() => {
+          const frame = document.querySelector('${first}');
+          if (!frame) return null;
+          const paint = getComputedStyle(frame.querySelector('path'));
+          return { pointer: getComputedStyle(frame).pointerEvents, stroke: paint.strokeWidth, fill: paint.fill,
+            other: !!document.querySelector('[data-design-section="section-two"]'),
+            engine: !!document.querySelector('[data-canvas-engine]') };
+        })()`)).find(Boolean);
+        await page.evaluateAll(`if (document.querySelector('${first}')) document.documentElement.dataset.theme = 'light'`);
+        const light = await look();
+        assert.equal(light.pointer, 'none');
+        assert.equal(light.stroke, '1.25px');
+        assert.equal(light.other, false);
+        if (dom) assert.equal(light.engine, false);
+        await page.evaluateAll(`if (document.querySelector('${first}')) document.documentElement.dataset.theme = 'dark'`);
+        assert.notEqual((await look()).fill, light.fill);
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+      url.hash = 'page=second';
+      const other = await browser.load(String(url), { ready: '!!document.querySelector("[data-canvas-surface]")' });
+      try {
+        assert.ok(await other.waitFor(`document.querySelector('[data-design-section="section-two"]')?.textContent === 'Second section'`, 8000));
+        assert.ok(!(await other.evaluateAll(`!!document.querySelector('${first}')`)).includes(true));
+        assert.deepEqual(other.problems, []);
+      } finally { await other.close(); }
+    }
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).sections, canvas.sections, 'Viewing does not rewrite saved sections');
+  } finally {
+    await browser.close();
+    await server.stop();
+  }
+});

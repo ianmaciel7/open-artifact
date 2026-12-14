@@ -140,3 +140,5 @@ An export an agent makes (`export`, a snapshot) is not a page's: it goes where t
 - [Page](types/page.md) — A free HTML page the agent writes, with the runtime capabilities it declares (database, uploads, comments, live messages, a model, connector tools)
 
 Design Section metadata has a [versioned core format](types/design.md#sections-storage-contract); editor controls are not yet available.
+
+Design displays saved native section frames behind artboards on their own canvas page.

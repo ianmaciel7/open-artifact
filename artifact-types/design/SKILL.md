@@ -278,3 +278,5 @@ from the command line, or to keep it in git: `reference/cli.md`.
 | `reference/cli.md` | working standalone; `delete-asset`, `ds-sync`, `archive`, `show` (a place brought into view); history, undo, sharing from the command line, git |
 
 Native Section metadata is described in `reference/canvas.md`. The editor does not draw or edit these sections yet. Do not model a section as a note or migrate old designs automatically.
+
+Native section frames read from versioned `sections` metadata render behind artboards on their own page. Do not convert existing `title1` notes or assume editing controls are available.

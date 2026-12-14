@@ -30,6 +30,8 @@ import {
   MAX_BOARD_SIZE,
   MIN_BOARD_SIZE,
   pageOf,
+  readDesignSections,
+  type DesignSection,
   unlockedObjects,
   type BoardEntry,
   type Canvas as CanvasModel,
@@ -66,6 +68,7 @@ import { NoteView } from './NoteView.tsx';
 import { Overlay } from './Overlay.tsx';
 import { CommentCapture, CommentPins } from './comments/CommentPins.tsx';
 import { PresenceLayer } from './Presence.tsx';
+import { SectionBackdrop } from './SectionBackdrop.tsx';
 import { CanvasMenu } from './CanvasMenu.tsx';
 import { setMenuPoint } from '../services/clipboard.ts';
 import { isLive, liveAll, startLive, useLive } from '../services/live.ts';
@@ -578,6 +581,8 @@ export function Canvas() {
 
   // In Prototype view, the screen alone.
   const { boards, notes } = useMemo(() => shownOnCanvas(canvas, page, screen), [canvas, page, screen]);
+  const sections = useMemo(() => screen ? [] : Object.entries(readDesignSections(canvas.sections)?.items ?? {})
+    .filter(([, item]) => pageOf(canvas, item) === page), [canvas, page, screen]);
 
   // Track the viewport size for camera math.
   useLayoutEffect(() => {
@@ -1658,12 +1663,13 @@ export function Canvas() {
     >
       {renderer === 'engine' ? (
         <>
+          {sections.length ? <SectionBackdrop items={sections} /> : null}
           <LiveBoards boards={boards} />
           <canvas ref={engineCanvas} data-canvas-engine="" className="absolute inset-0 z-[1] size-full" />
           <NoteText notes={notes} />
         </>
       ) : (
-        <DomWorld boards={boards} notes={notes} />
+        <DomWorld boards={boards} notes={notes} sections={sections} />
       )}
       <CommentCapture />
       <div className="pointer-events-none absolute inset-0 z-[3]">
@@ -1683,7 +1689,7 @@ export function Canvas() {
         <NoteCropOverlay />
         <UploadBoxes />
       </div>
-      {boards.length === 0 && notes.length === 0 ? (
+      {boards.length === 0 && notes.length === 0 && sections.length === 0 ? (
         <div className="pointer-events-none absolute inset-0 z-[3] flex items-center justify-center text-[13px] text-fg-subtle">
           {agentStatus.busy ? `${agentStatus.name} is working…` : readOnly ? 'This page is empty.' : 'Press B and drag to add an artboard, or ask your agent to design something.'}
         </div>
@@ -1707,7 +1713,7 @@ function playTarget(path: string): void {
 }
 
 /** The DOM canvas (`?open_artifacts_engine=off`, or no WebGL2): the grid, artboards and notes in one camera-transformed layer. */
-function DomWorld({ boards, notes }: { boards: string[]; notes: string[] }) {
+function DomWorld({ boards, notes, sections }: { boards: string[]; notes: string[]; sections: [string, DesignSection][] }) {
   const camera = useView((s) => s.camera);
   const playing = useView(s => s.playing);
   const textEdit = useView((s) => s.textEdit);
@@ -1728,6 +1734,7 @@ function DomWorld({ boards, notes }: { boards: string[]; notes: string[] }) {
           display: camera.zoom < 0.3 ? 'none' : undefined,
         }}
       />
+      {sections.length ? <SectionBackdrop items={sections} /> : null}
       <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})` }}>
         {boards.map((path) => {
           const entry = canvas.boards[path]!;

@@ -1,0 +1,51 @@
+.design-section-backdrop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  transform-origin: top left;
+  --section-fill: var(--section-fill-light);
+  --section-line: var(--section-line-light);
+  --section-ink: var(--section-ink-light);
+  --section-paper: var(--section-paper-light);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .design-section-backdrop {
+    --section-fill: var(--section-fill-dark);
+    --section-line: var(--section-line-dark);
+    --section-ink: var(--section-ink-dark);
+    --section-paper: var(--section-paper-dark);
+  }
+}
+:root[data-theme="dark"] .design-section-backdrop {
+  --section-fill: var(--section-fill-dark);
+  --section-line: var(--section-line-dark);
+  --section-ink: var(--section-ink-dark);
+  --section-paper: var(--section-paper-dark);
+}
+.design-section-frame {
+  position: absolute;
+}
+.design-section-frame svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.design-section-frame path {
+  fill: var(--section-fill);
+  stroke: var(--section-line);
+  stroke-width: 1.25;
+}
+.design-section-title {
+  position: absolute;
+  left: 4px;
+  bottom: calc(100% + 6px);
+  height: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--section-ink);
+  font: 400 16px/22px Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  text-shadow: 0 0 2px var(--section-paper), 0 0 2px var(--section-paper), 0 0 4px var(--section-paper);
+  transform-origin: -4px calc(100% + 6px);
+}

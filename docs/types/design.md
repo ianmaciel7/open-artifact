@@ -19,6 +19,8 @@
   - **PDF** (fixed frames or paginated print flow)
   - **HTML** — Standalone web page, **Figma capture HTML** (open in Chrome and capture with Figma's Chrome extension), or **Entire project (.zip)** (every project file with `canvas.json`, uploads, runtime, index, and README; hidden dot-files stay out, a large project is split into numbered zips, and the README lists anything left out). The one-file HTML embeds stylesheets an artboard pulls in with `@import`, and a full-window page exported with a lot of empty frame below its content gets a notice saying how much.
 
+Design renders saved native section frames on their own page, behind artboards, using Whiteboard’s neutral section appearance. These frames are visible in the canvas view; direct editing controls are not part of this change. Existing section-title notes are unchanged.
+
 ## How to use (for users)
 
 ### Create a design canvas
