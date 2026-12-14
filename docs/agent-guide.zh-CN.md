@@ -38,6 +38,8 @@ Windows 上的 CLI 模型调用需要已安装的 .NET Framework 4 编译器。�
 
 托管 MCP 提供 `ArtifactFolders`：`list`、`read`、`create`、`rename`、`move`、`delete`、`pin`、`unpin`。重命名、移动和删除必须传入当前 `etag`，移动还须指定 `from_folder` 与 `parent_id`（顶层使用 `top`）。文件夹结构变更仅限自己拥有的私有文件夹；非空文件夹（含回收站作品）和已链接文件夹不可删除。共享变更仍通过库界面处理。
 
+托管 MCP 还提供 `ArtifactUploadFile`，用于将 ChatGPT 附件上传到登录用户自己拥有的受限 Design 作品。请通过工具的文件输入传入实际附件，不要传入本地路径。此工具只向 Design 作品添加文件，不会发布或更改作品类型。
+
 ### B. 命令行回退（未接入 MCP 的任意 Agent）
 
 Skill 目录自带 daemon 与 CLI 入口（`<skill>/scripts/open-artifacts.mjs`）。参数与 MCP 工具完全一致，以单个 shell 引号包裹的 JSON 传入，结果以 JSON 输出到 stdout：
