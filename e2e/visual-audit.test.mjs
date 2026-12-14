@@ -4,8 +4,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { findChrome } from './lib/browser.mjs';
+import { findChrome, launch } from './lib/browser.mjs';
+import { createTypeServer } from '../packages/type-server/src/server.ts';
+import { copyFixture } from './lib/target.mjs';
 import { audit, validate } from './visual-audit.mjs';
 
 const board = { id: 'sample', path: '/', ready: 'main', viewports: [{ width: 500, height: 300 }, { width: 800, height: 500 }], visible: ['#first'], disjoint: [['#first','#second']] };
@@ -96,6 +99,40 @@ class Component extends DCLogic {
     for (const result of results) assert.ok((await fs.stat(path.join(output, result.screenshot))).size > 0);
   } finally {
     await new Promise(resolve => server.close(resolve));
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('opens a native Design in the editor and renders a real artboard frame', {
+  timeout: 90000, skip: process.env.E2E_BROWSER === '0' || !findChrome(),
+}, async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oa-visual-editor-'));
+  const root = path.join(dir, 'artifact');
+  const assetsDir = new URL('../dist/server/', import.meta.url);
+  const server = createTypeServer({
+    assetsDir: fileURLToPath(assetsDir), types: ['design'], idleMs: 0, secret: 'test-only',
+    lanAddresses: () => [], downloadsDir: dir,
+  });
+  try {
+    copyFixture('design', root);
+    await server.listen(0, '127.0.0.1');
+    const opened = await server.open({ root, type: 'design' });
+    const browser = await launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
+    try {
+      const iframe = `document.querySelector('iframe[data-board="Main.dc.html"]')`;
+      const boardVisible = `${iframe}?.contentDocument?.querySelector('h1')?.textContent === 'Smoke canvas'`;
+      const page = await browser.load(new URL('index.html', opened.url).href, {
+        ready: boardVisible, ignore: [/favicon\.ico/],
+      });
+      const bounds = await page.evaluate(`(${iframe}).getBoundingClientRect().toJSON()`);
+      assert.ok(bounds.width > 0 && bounds.height > 0, JSON.stringify(bounds));
+      assert.deepEqual(page.problems, []);
+      assert.ok((await fs.stat(await page.screenshot(path.join(dir, 'editor.png')))).size > 0);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await server.stop();
     await fs.rm(dir, { recursive: true, force: true });
   }
 });

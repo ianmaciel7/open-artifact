@@ -14,4 +14,6 @@ node e2e/visual-audit.mjs manifest.json ./candidate ./approved
 
 可用 `npm run e2e -- --only visual-audit` 运行回归测试；渲染用例需要可用的 Chrome。
 
-原生设计回归测试使用构建后的 `dist/server/support.js`。在新检出的工作区中，请先运行 `npm run build -- --only support`。此用例验证模板渲染，不涉及编辑器或已部署的预览。
+在新检出的工作区中，请先运行 `npm run build`。除了独立导出文件，测试也会在真正的本地编辑器中打开一份合成设计，验证基本渲染。它不向编辑器添加审计命令，也不测试已部署的预览。
+
+在 GitHub 中，可使用 **Check → Run workflow → visual_audit** 通过 Chrome 手动运行该套件。普通拉取请求和推送检查不运行它。

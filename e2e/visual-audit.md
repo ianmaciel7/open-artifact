@@ -26,4 +26,6 @@ The layout check reports excess horizontal scroll and checks **only the provided
 
 Run its regression tests with `npm run e2e -- --only visual-audit` (a working Chrome is required for the rendered test). See [中文版](visual-audit.zh-CN.md).
 
-The native Design regression uses the built `dist/server/support.js`: run `npm run build -- --only support` first when starting from a fresh checkout. The fixture exercises a rendered template, not the editor or a deployed preview.
+Build first with `npm run build` in a fresh checkout. Besides standalone exports, the suite opens a synthetic Design in the real local editor as a smoke test. This does not add an audit command to the editor or test a deployed preview.
+
+On GitHub, use **Check → Run workflow → visual_audit** to run the suite with Chrome. Regular pull-request and push checks do not run it.
