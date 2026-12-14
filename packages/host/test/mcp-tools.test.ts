@@ -38,6 +38,45 @@ describe('MCP tools', () => {
   });
   after(() => host.close());
 
+  it('imports a ChatGPT file byte for byte, rejects unsafe URLs and permissions, and preserves retries', async (t) => {
+    const artifact = await host.artifact(ada, {}, { type: 'design' });
+    const url = 'open-artifacts://artifact/' + artifact.id;
+    const filename = 'exam-answer-sheet.pdf';
+    const path = 'project/documents/' + filename;
+    const bytes = Buffer.from('%PDF-1.7\nsynthetic-test\n%%EOF\n');
+    const source = 'https://files.oaiusercontent.com/test.pdf?signature=synthetic';
+    const fetched: string[] = [];
+    t.mock.method(host.services.cimd, 'fetch', async (input: string, init: RequestInit) => {
+      fetched.push(input);
+      assert.equal(init.redirect, 'manual');
+      assert.equal(init.credentials, 'omit');
+      return new Response(bytes, { headers: { 'content-type': 'application/pdf', 'content-length': String(bytes.length) } });
+    });
+    const list = await host.rpc(adaToken, 'tools/list');
+    const tools = (list.body.result as { tools: Array<{ name: string; _meta?: Record<string, unknown> }> }).tools;
+    assert.deepEqual(tools.find(tool => tool.name === 'ArtifactUploadFile')?._meta?.['openai/fileParams'], ['file']);
+    const input = { url, filename, file: { file_id: 'file_test', download_url: source, mime_type: 'application/pdf' } };
+    const denied = await host.tool(boToken, 'ArtifactUploadFile', input);
+    assert.ok(denied.error);
+    for (const unsafe of ['http://files.oaiusercontent.com/test.pdf', 'https://files.oaiusercontent.com.evil.example/test.pdf', 'https://127.0.0.1/test.pdf', 'https://user@files.oaiusercontent.com/test.pdf']) {
+      const refused = await host.tool(adaToken, 'ArtifactUploadFile', { ...input, file: { ...input.file, download_url: unsafe } });
+      assert.ok(refused.error);
+    }
+    const traversal = await host.tool(adaToken, 'ArtifactUploadFile', { ...input, filename: '../secret.pdf' });
+    assert.ok(traversal.error);
+    assert.equal(fetched.length, 0);
+    const imported = await host.tool(adaToken, 'ArtifactUploadFile', input);
+    assert.equal(imported.error, undefined, JSON.stringify(imported));
+    assert.deepEqual(imported.written, [{ path, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }]);
+    assert.deepEqual(await readFile(join(host.dataDir, 'artifacts', artifact.id, path)), bytes);
+    const replay = await host.tool(adaToken, 'ArtifactUploadFile', input);
+    assert.equal(replay.replayed, true);
+    await writeFile(join(host.dataDir, 'artifacts', artifact.id, path), 'different');
+    const conflict = await host.tool(adaToken, 'ArtifactUploadFile', input);
+    assert.equal((conflict.error as { code: string }).code, 'conflict');
+    assert.equal(await readFile(join(host.dataDir, 'artifacts', artifact.id, path), 'utf8'), 'different');
+  });
+
   it('creates an artifact, writes files, reads them back, and reports the person\'s edits', async () => {
     const created = await host.tool(adaToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Plan' });
     assert.match(String(created.url), /^open-artifacts:\/\/artifact\/art_/);
