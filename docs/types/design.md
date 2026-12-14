@@ -107,3 +107,5 @@ On a Gemini model (in [Antigravity](../../plugins/antigravity/README.md) or anot
 5. On a Gemini model, use the `gemini-frontend-design` skill for the look when it is loaded; the Design skill's rules still decide how files are written, how images get in and what is checked. When it is not loaded, mention its link once before designing (as one of your questions when you are asking any; otherwise say it and build without waiting) and never install it unasked.
 
 For full `.dc.html` syntax, layout, shader, and print references, read [artifact-types/design/SKILL.md](../../artifact-types/design/SKILL.md) and `artifact-types/design/reference/`.
+
+When `check` reports installed token drift, the copied `tokens.json` and generated `tokens.css` disagree. Review the source and refresh the pair together. This warning does not change the files or assess component variants or rendered style.
