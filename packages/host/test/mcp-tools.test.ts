@@ -50,7 +50,7 @@ describe('MCP tools', () => {
       fetched.push(input);
       assert.equal(init.redirect, 'manual');
       assert.equal(init.credentials, 'omit');
-      return new Response(bytes, { headers: { 'content-type': 'application/pdf', 'content-length': String(bytes.length) } });
+      return new Response(new Uint8Array(bytes), { headers: { 'content-type': 'application/pdf', 'content-length': String(bytes.length) } });
     });
     const list = await host.rpc(adaToken, 'tools/list');
     const tools = (list.body.result as { tools: Array<{ name: string; _meta?: Record<string, unknown> }> }).tools;
