@@ -37,6 +37,10 @@ All file paths below refer to the pinned baseline. Chrome and document content a
 3. Reuse export-kit and Motion's existing licence inventory. Device presence is not permission to redistribute; unknown licences must not result in font bundling.
 4. Separate per-format testing: original and fallback face, upright/italic/weight, accents (ação, português, João), CJK/emoji, failed network, cold reload, permissions, offline and zoom. Compare geometry, clipped text, baselines, wrapping, warnings and actual output. A passing source test does not establish visual parity.
 
+## Shared control weight
+
+The shared Tailwind token `--font-weight-control` generates `font-control` at weight 435 for Data, Design, Design System, Docs, Motion, Slides, Whiteboard, and the frame comment UI. These editors previously declared the same weight locally. Sheets retains its existing 500 override and the shadow-root collaboration comments retain 450. Authored artifact typography is unchanged.
+
 ## Reproduce the source inventory
 
 ```sh
@@ -48,4 +52,4 @@ git ls-tree -r --name-only HEAD packages | grep -E 'font|typography|theme\.css'
 
 For the visual acceptance gate, create synthetic fixtures (no private artifacts), capture every editor's normal/hover/focus menu and inspector in light/dark at 100% and 200% zoom, record computed family/size/weight/line-height/tracking and document content separately. Repeat in the current authenticated Claude interface when available. Mark an inaccessible editor or undisclosed catalogue as not verifiable; do not substitute invented values. Export each supported fixture and compare against an approved baseline. Store screenshots only after checking they contain no private data.
 
-**Status:** source inventory and two initial chrome substitutions; no complete visual audit, picker rollout, export validation, or issue closure.
+**Status:** source inventory, two initial chrome family substitutions and shared control-weight token; no complete visual audit, picker rollout, export validation, or issue closure.

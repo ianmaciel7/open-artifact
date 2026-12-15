@@ -24,7 +24,6 @@
   --color-tip-fg: var(--dec-tip-fg);
   --shadow-chrome: var(--dec-card-shadow);
   --shadow-chrome-popup: var(--dec-popup-shadow);
-  --font-weight-control: 435;
 }
 
 :root {

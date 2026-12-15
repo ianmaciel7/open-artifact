@@ -12,6 +12,9 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
+  /* Default control weight. Sheets and compact collaboration comments retain local overrides. */
+  --font-weight-control: 435;
+
   --color-canvas: var(--open-artifacts-canvas);
   --color-surface: var(--open-artifacts-surface);
   --color-surface-2: var(--open-artifacts-surface-2);

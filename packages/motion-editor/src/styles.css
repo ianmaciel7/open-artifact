@@ -21,7 +21,6 @@
   --shadow-chrome: var(--vid-card-shadow);
   --shadow-chrome-popup: var(--vid-popup-shadow);
   --shadow-stage: var(--vid-stage-shadow);
-  --font-weight-control: 435;
 }
 
 :root {

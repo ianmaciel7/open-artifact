@@ -28,7 +28,6 @@
   --shadow-chrome-popup: var(--chrome-popup-shadow);
   /* The slide on the stage, lifted off the canvas. */
   --shadow-slide: var(--chrome-slide-shadow);
-  --font-weight-control: 435;
 }
 
 :root {
