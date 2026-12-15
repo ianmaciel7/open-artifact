@@ -98,6 +98,8 @@ Open Artifacts 只凭确定的迹象判断「另一台设备」：运行它的�
 - [Motion（短动画）](types/motion.zh-CN.md) — 按时间渲染的 HTML/CSS/JS 动画短片、合成配乐、旁白字幕、手动微调、MP4/GIF 导出
 - [Page（自由页面）](types/page.zh-CN.md) — Agent 自己写的 HTML 页面，按声明开放运行时能力（数据库、上传、评论、实时消息、模型、连接器工具）
 
-Design 分区元数据已有[带版本的核心格式](types/design.zh-CN.md#分区存储协议)，编辑器控件尚未提供。
-
 设计画布会在各自页面的画板后方显示原生分区框。可通过画布右键菜单创建分区或解除画板的分区关联。
+
+### 可选的保真度契约
+
+Design 项目可包含 `project/fidelity-contract.json`（`id: "FID-003"`，版本 1–3，阶段 Blockframe/LoFi/MidFi/HiFi）。原生检查验证有界的字面证据、区域顺序、预览尺寸和声明的对话框状态。检查通过后，设置 `enforceOnWrite: true` 可在类型服务器发布及托管 Link/MCP 文件写入时拒绝无效批次。需要关闭时，请单独修改契约。此检查只针对源文件，不代表视觉审批或运行时可访问性验证，不执行项目脚本，也不保证所有编辑器内部保存路径或跨客户端事务。

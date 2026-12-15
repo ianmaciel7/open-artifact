@@ -54,12 +54,14 @@ import { openScreen, screenFills, setCanvasView, setScreenFit, useScreens } from
 /* ================================ top left ================================ */
 
 /** Top-left card: the page switcher and the view switch. The title lives in the page switcher's menu. */
-export function StartCard({ compact = false }: { compact?: boolean }) {
+export function StartCard({ compact = false, before, after }: { compact?: boolean; before?: ReactNode; after?: ReactNode }) {
   const screen = useView((s) => s.screen?.file ?? null);
   return (
     <Card className="h-9 px-1 py-px">
+      {before}
       {screen === null ? <PagePill /> : <ScreenPill file={screen} />}
       <ViewControl />
+      {after}
       {compact && <><ChromeDivider /><FootToolbar compact /></>}
     </Card>
   );
@@ -120,8 +122,8 @@ function ScreenPill({ file }: { file: string }) {
       className="max-h-[min(30rem,60vh)] min-w-60 max-w-[28rem] overflow-y-auto"
       tip={{ label: 'Choose a screen' }}
       trigger={
-        <ChromeButton data-focus-landing="" className="pr-2" aria-label={`Screen: ${title}. Choose a screen`}>
-          <span className="max-w-[min(20rem,clamp(10rem,50cqw-11rem,20rem))] truncate">{title}</span>
+        <ChromeButton data-focus-landing="" className="min-w-0 shrink pr-2" aria-label={`Screen: ${title}. Choose a screen`}>
+          <span className="min-w-0 max-w-[min(20rem,clamp(10rem,50cqw-11rem,20rem))] truncate">{title}</span>
           <ChevronDown className="-mx-0.5 size-3 text-chrome-muted" strokeWidth={2} />
         </ChromeButton>
       }
@@ -180,7 +182,7 @@ function PagePill() {
                 {list.length > 1 ? (
                   <span className="min-w-[18px] rounded-full bg-chrome-hover px-1.5 text-[11px] leading-[18px] tabular-nums text-chrome-muted">{list.length}</span>
                 ) : null}
-                <span className="max-w-[min(20rem,clamp(10rem,50cqw-11rem,20rem))] truncate">{current.name}</span>
+                <span className="min-w-0 max-w-[min(20rem,clamp(10rem,50cqw-11rem,20rem))] truncate">{current.name}</span>
                 <ChevronDown className="-mx-0.5 size-3 text-chrome-muted" strokeWidth={2} />
               </ChromeButton>
             }

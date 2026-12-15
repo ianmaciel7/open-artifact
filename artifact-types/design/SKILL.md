@@ -281,3 +281,5 @@ from the command line, or to keep it in git: `reference/cli.md`.
 | `reference/cli.md` | working standalone; `delete-asset`, `ds-sync`, `archive`, `show` (a place brought into view); history, undo, sharing from the command line, git |
 
 Native Section metadata is described in `reference/canvas.md`. Native section frames read from versioned `sections` metadata render behind artboards on their own page. The editor can create a section from blank canvas or selected unlocked, unassigned artboards and detach a single artboard via the existing context menu. Do not convert existing `title1` notes.
+
+Optional fidelity contract: if `project/fidelity-contract.json` exists, include its literal structural requirements in the native check. With `enforceOnWrite: true`, supported file-publish paths reject invalid proposed batches. Read `reference/cli.md` for scope and limitations. Never execute arbitrary project scripts to enforce this gate.
