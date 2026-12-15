@@ -29,7 +29,7 @@ export function openPlaceInAddress(): boolean {
   return openPlace(location.hash, true);
 }
 
-/** Opens a stable note ID supplied by the Shell. Invalid or removed targets are ignored. */
+/** Opens the note with the ID supplied by the Shell. Invalid or removed targets are ignored. */
 export function openLinkedNote(id: string): boolean {
   return openPlace('#element=' + id, false);
 }

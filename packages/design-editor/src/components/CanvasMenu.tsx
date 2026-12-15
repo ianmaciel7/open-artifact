@@ -5,7 +5,7 @@
 
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { useMemo, type ReactElement } from 'react';
-import { cn } from '@openartifactsai/ui';
+import { cn, toast } from '@openartifactsai/ui';
 import { boardsOnPage, notesOnPage, unlockedObjects } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView, type Selection } from '../state/view.ts';
@@ -202,8 +202,10 @@ function MenuItems() {
     try {
       await writeClipboardText(id, session().shell);
       announce('ID copied');
+      toast.add({ title: 'Copied the ID' });
     } catch {
       announce('Could not copy ID');
+      toast.add({ title: 'Couldn’t copy the ID' });
     }
   };
   const shell = session().shell;

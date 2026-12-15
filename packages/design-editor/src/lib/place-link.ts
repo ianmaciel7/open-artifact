@@ -55,7 +55,7 @@ function boardBySlug(index: PlaceIndex, slugs: readonly string[]): string | null
 
 /** The place a location hash names, or `null` (not such a link, nothing there, or more than one). */
 export function placeFromHash(hash: string, index: PlaceIndex): Place | null {
-  // Stable canvas-note IDs are opaque and case-sensitive. Never resolve prototype keys.
+  // Canvas-note IDs are opaque and case-sensitive. Never resolve prototype keys.
   const note = /^#element=(?!\.{1,40}$)([A-Za-z0-9_.~:@+-]{1,40})$/.exec(hash);
   if (note) return index.notes && Object.hasOwn(index.notes, note[1]!) ? { kind: 'note', id: note[1]! } : null;
   const match = /^#(page|artboard|play)-(.+)$/.exec(hash);

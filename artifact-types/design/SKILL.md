@@ -46,7 +46,9 @@ Read `<root>/project/canvas.json`: none, or `boards` empty: if just made, see Cr
 Tell the person what happens on the canvas, never the mechanism.
 When your reply mentions an artboard or a canvas page, give its link: the editor's `url` followed by `#artboard-<name>` (the
 artboard selected and in view), `#play-<name>` (running: an interactive artboard as a screen of Prototype view, any other
-on the canvas) or `#page-<id>` (a page id from the index).
+on the canvas) or `#page-<id>` (a page id from the index). A note's link is `#element=<id>`, its key under `notes`
+(the note selected and in view); it opens whichever note has that id now, and a deleted note's id can go to a new note.
+In the shell, a single note's context menu has **Copy link to selection** and **Copy ID**.
 `<name>` is its path under `project/` without `.dc.html`, in lower case, each run of other characters one `-`
 (`screens/Sign In.dc.html` → `screens-sign-in`). A name that fits two artboards opens nothing.
 Asked to send it to an app like Canva, to bring it into Figma, for the whole design as files, about blank space at
