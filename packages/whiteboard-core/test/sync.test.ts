@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { applyJsonMergePatch } from '../src/json.ts';
+import { addBoardPage, BOARD_PAGES_PATH, defaultBoardPages } from '../src/pages.ts';
 import type { Board, BoardContent, NoteElement } from '../src/schema.ts';
 import {
   ACKNOWLEDGED_WRITE_GRACE_MS,
@@ -153,6 +154,43 @@ async function open(docs = seedDocs(note('n1', 'a')), options: { readOnly?: bool
 /* ------------------------------------------------------------------ tests */
 
 describe('live board sync', () => {
+
+  it('stores added pages separately and reopens them without rewriting legacy boards', async () => {
+    const { transport, timers, doc } = await open();
+    assert.equal(doc.content().pages, undefined);
+    assert.equal(transport.docs.has(BOARD_PAGES_PATH), false);
+    const pages = addBoardPage(defaultBoardPages(), 'review', 'Review');
+    assert.equal(doc.setContent({ ...doc.content(), pages }), true);
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    assert.deepEqual(transport.writes().map((write) => write.path), [BOARD_PAGES_PATH]);
+    assert.deepEqual(transport.docs.get(BOARD_PAGES_PATH), pages);
+    const reopened = await open(Object.fromEntries(transport.docs));
+    assert.deepEqual(reopened.doc.content().pages, pages);
+    assert.equal(textOf(reopened.doc, 'n1'), 'a');
+    assert.equal(reopened.transport.writes().length, 0);
+  });
+
+  it('preserves an unsupported page record unchanged across ordinary edits', async () => {
+    const unknown = { v: 2, pages: [{ id: 'future', title: 'Future' }] };
+    const { transport, timers, doc } = await open({ ...seedDocs(note('n1', 'a')), [BOARD_PAGES_PATH]: unknown });
+    assert.equal(doc.content().pages, undefined);
+    doc.setContent(withText(doc.content(), 'n1', 'changed'));
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    assert.deepEqual(transport.docs.get(BOARD_PAGES_PATH), unknown);
+    assert.deepEqual(transport.writes().map((write) => write.path), ['elements/n1']);
+  });
+
+  it('receives remote page metadata without changing unrelated element identity', async () => {
+    const { transport, doc } = await open();
+    const first = doc.content().elements[0];
+    const pages = addBoardPage(defaultBoardPages(), 'review', 'Review');
+    transport.emit({ [BOARD_PAGES_PATH]: { ...pages } });
+    await settle();
+    assert.deepEqual(doc.content().pages, pages);
+    assert.equal(doc.content().elements[0], first);
+    assert.equal(transport.writes().length, 0);
+  });
+
   it('loads the documents and reports ready', async () => {
     const transport = new FakeTransport(seedDocs(note('n1', 'a'), note('n2', 'b')));
     const timers = new FakeTimers();

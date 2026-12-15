@@ -42,12 +42,14 @@ export function shareUnchangedContent(previous: BoardContent, next: BoardContent
     return kept;
   });
   const share = <V>(a: V | undefined, b: V | undefined): V | undefined => (a === b || (a !== undefined && b !== undefined && canonicalValuesEqual(a, b)) ? a : b);
+  const pages = share(previous.pages, next.pages);
   const timer = share(previous.timer, next.timer);
   const inks = share(previous.inks, next.inks);
   const claimed = share(previous.claimed, next.claimed);
-  if (sameElements && timer === previous.timer && inks === previous.inks && claimed === previous.claimed) return previous;
+  if (sameElements && pages === previous.pages && timer === previous.timer && inks === previous.inks && claimed === previous.claimed) return previous;
   return {
     elements: sameElements ? previous.elements : elements,
+    ...(pages !== undefined ? { pages } : {}),
     ...(timer !== undefined ? { timer } : {}),
     ...(inks !== undefined ? { inks } : {}),
     ...(claimed !== undefined ? { claimed } : {}),

@@ -9,6 +9,7 @@
  * the sync engine relies on to recognize its own writes coming back.
  */
 
+import { readBoardPages } from './pages.ts';
 import {
   ARROW_HEAD_KINDS,
   ARROW_HEAD_MODES,
@@ -502,8 +503,10 @@ export function parseBoardContent(raw: unknown): BoardContent {
       }
     }
   }
+  const pages = content.pages === undefined ? null : readBoardPages(content.pages);
   const boxIds = new Set(elements.filter(isBoxElement).map((element) => element.id));
   return {
+    ...(pages !== null ? { pages } : {}),
     elements: elements.filter((element) => element.type !== 'arrow' || arrowEndIds(element).every((id) => boxIds.has(id))),
     ...(typeof content.timer === 'object' && content.timer !== null ? { timer: normalizeTimerFields(content.timer as Loose) } : {}),
     ...(Array.isArray(content.inks) ? { inks: normalizeBoardInks(content.inks) } : {}),

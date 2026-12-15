@@ -12,6 +12,8 @@
  * theme colors, so a board reads the same in light and dark themes.
  */
 
+import type { BoardPagesRecord } from './pages.ts';
+
 /* -------------------------------------------------------------------------- */
 /* Limits                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -576,6 +578,8 @@ export interface ClaimedArea {
 /** The board's content, in drawing order (back to front). */
 export interface BoardContent {
   elements: BoardElement[];
+  /** Missing on legacy boards; the first page is then virtual. */
+  pages?: BoardPagesRecord;
   timer?: TimerFields;
   inks?: BoardInk[];
   claimed?: ClaimedArea[];
