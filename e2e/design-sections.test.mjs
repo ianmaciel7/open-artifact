@@ -4,6 +4,8 @@ import path from 'node:path';
 import { it } from 'node:test';
 import { createTypeServer } from '../packages/type-server/src/server.ts';
 import { findChrome, launch } from './lib/browser.mjs';
+import { buttonNamed, clickOn } from './lib/editor.mjs';
+import { until } from './lib/http.mjs';
 import { copyFixture, repoRoot, tmpDir } from './lib/target.mjs';
 
 it('Design sections render on their own page without intercepting artboards', { timeout: 90000, skip: !findChrome() }, async () => {
@@ -79,6 +81,28 @@ it('Design sections render on their own page without intercepting artboards', { 
       } finally { await other.close(); }
     }
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).sections, canvas.sections, 'Viewing does not rewrite saved sections');
+    const index = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+    const url = new URL('index.html', opened.url);
+    url.searchParams.set('open_artifacts_engine', 'off');
+    const pages = `document.querySelector('button[aria-label^="Pages:"]')`;
+    const edit = await browser.load(String(url), { ready: pages });
+    try {
+      await clickOn(edit, pages);
+      await clickOn(edit, buttonNamed('Actions for First page'));
+      await clickOn(edit, buttonNamed('Delete'));
+      const dialog = `[...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === 'Delete')`;
+      assert.ok(await edit.waitFor(`!!(${dialog}) && document.querySelector('[role=dialog]')?.textContent.includes('sections')`));
+      await edit.evaluate(`(${dialog}).click()`);
+      assert.ok(await until(() => !index().pages.some(item => item.id === 'first') &&
+        !index().sections.items['section-one'] && !index().boards['Main.dc.html'], 10000));
+      assert.ok(index().sections.items['section-two']);
+      await edit.evaluate(`document.querySelector('[data-canvas-surface]')?.focus()`);
+      await edit.press('z', { ctrl: true });
+      assert.ok(await until(() => index().pages.some(item => item.id === 'first') &&
+        Boolean(index().sections.items['section-one']) && index().boards['Main.dc.html']?.section === 'section-one', 10000));
+      assert.deepEqual(edit.problems, []);
+    } finally { await edit.close(); }
+
   } finally {
     await browser.close();
     await server.stop();

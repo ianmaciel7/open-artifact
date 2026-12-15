@@ -29,7 +29,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { boardsOnPage } from '@openartifactsai/design-core';
+import { boardsOnPage, pageOf, readDesignSections } from '@openartifactsai/design-core';
 import { Button, CommitInput, ConfirmDialog, Dialog, cn, isComposingKey } from '@openartifactsai/ui';
 import { useDocument, type SaveState } from '../state/document.ts';
 import { PEN_WEIGHTS, useView, type PenStyle, type Tool } from '../state/view.ts';
@@ -159,9 +159,9 @@ function PagePill() {
   const drag = usePageRowDrag(pages.map((p) => p.id), !readOnly && pages.length > 1, open);
 
   const remove = (id: string): void => {
-    const first = canvas.pages[0]?.id;
-    const hasContent =
-      Object.values(canvas.boards).some((e) => (e.page ?? first) === id) || Object.values(canvas.notes).some((n) => (n.page ?? first) === id);
+    const onPage = (item: { page?: string }) => pageOf(canvas, item) === id;
+    const hasContent = Object.values(canvas.boards).some(onPage) || Object.values(canvas.notes).some(onPage) ||
+      Object.values(readDesignSections(canvas.sections)?.items ?? {}).some(onPage);
     if (hasContent) {
       // Kept apart from the id so the title holds while the dialog closes.
       setDeleteName(list.find((p) => p.id === id)?.name ?? '');
@@ -300,7 +300,7 @@ function PagePill() {
         open={confirmDelete !== null}
         onOpenChange={(next) => !next && setConfirmDelete(null)}
         title={`Delete page “${deleteName}”?`}
-        description="Its artboards and notes are deleted too. You can undo this."
+        description="Its artboards, notes and sections are deleted too. You can undo this."
         confirmLabel="Delete"
         danger
         guardEarlyPress

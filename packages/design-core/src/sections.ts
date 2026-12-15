@@ -46,6 +46,18 @@ export function readDesignSections(value: unknown): DesignSections | undefined {
   return value as unknown as DesignSections;
 }
 
+/** Removes only the known section frames on a page being deleted. Other pages
+ * and future section formats are preserved; callers remove the page's artboards
+ * in the same transaction. Resolve implicit page membership before deleting it.
+ */
+export function sectionsAfterDeletingPage(canvas: Canvas, page: string): Canvas {
+  const sections = readDesignSections(canvas.sections);
+  if (!sections) return canvas;
+  const entries = Object.entries(sections.items).filter(([, section]) => pageOf(canvas, section) !== page);
+  if (entries.length === Object.keys(sections.items).length) return canvas;
+  return { ...canvas, sections: { ...sections, items: Object.fromEntries(entries) } };
+}
+
 /** Returns all issues without changing the index. Shared by the CLI, MCP and editor. */
 export function checkDesignSections(canvas: Canvas): string[] {
   const problems: string[] = [];

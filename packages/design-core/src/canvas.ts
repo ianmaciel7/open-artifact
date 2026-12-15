@@ -11,6 +11,7 @@
  */
 
 import { cleanNoteCss, type NoteCss } from './note-css.ts';
+import { readDesignSections } from './sections.ts';
 import { cleanNoteMedia, type NoteCrop } from './note-media.ts';
 
 /** Current index version. */
@@ -442,7 +443,12 @@ export function moveCanvasPage(canvas: Canvas, pageId: string, afterId: string |
     }
     return changed ? out : items;
   };
-  return { ...canvas, pages, boards: pin(canvas.boards), notes: pin(canvas.notes) };
+  const sections = readDesignSections(canvas.sections);
+  const items = sections ? pin(sections.items) : undefined;
+  return {
+    ...canvas, pages, boards: pin(canvas.boards), notes: pin(canvas.notes),
+    ...(sections && items !== sections.items ? { sections: { ...sections, items } } : {}),
+  };
 }
 
 /** A fresh id not used by `taken`. */
