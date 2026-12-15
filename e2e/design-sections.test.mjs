@@ -196,6 +196,19 @@ it('Design sections render on their own page without intercepting artboards', { 
       await undo();
       assert.ok(await until(() => index().boards['Main.dc.html']?.section === 'section-one', 10000));
 
+      await edit.evaluate(`document.querySelector('[data-canvas-surface]')?.focus()`);
+      await edit.press('z', { ctrl: true, shift: true });
+      assert.ok(await until(() => !index().boards['Main.dc.html'].section, 10000), 'Redo reapplies detachment');
+      await undo();
+      assert.ok(await until(() => index().boards['Main.dc.html']?.section === 'section-one', 10000));
+      const saved = index();
+      const reopened = await browser.load(String(url), { ready: pages });
+      try {
+        assert.ok(await reopened.waitFor(`document.querySelector('${first}')?.textContent === "First section"`));
+        assert.deepEqual(index().sections, saved.sections, 'Reopening preserves section geometry and title');
+        assert.equal(index().boards['Main.dc.html'].section, 'section-one', 'Reopening preserves membership');
+        assert.deepEqual(reopened.problems, []);
+      } finally { await reopened.close(); }
 
       assert.deepEqual(edit.problems, []);
     } finally { await edit.close(); }
