@@ -5,7 +5,7 @@ Source audit: 2026-12-14; fork baseline `4f6321b7c811b34b919c54eed572f60e6eebb18
 ## Official Claude evidence
 
 - [Artifacts and templates](https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them): identifies Docs, Slides, Design, Data, Sheets, Whiteboards and Motion; describes exports and design-system application to designs and decks.
-- [Design](https://support.claude.com/en/articles/14604416-get-started-with-claude-design): confirms design-system typography and direct editing, including font popups. The standalone Design product closed on 2026-12-14; compare the integrated artifact UI instead.
+- [Design](https://support.claude.com/en/articles/14604416-get-started-with-claude-design): confirms design-system typography and direct editing, including font popups.
 - [Design systems](https://support.claude.com/en/articles/14604397-set-up-your-design-system-in-claude-design): confirms typography capture from provided sources, including fonts, and application to designs/decks.
 - [Whiteboards](https://support.claude.com/en/articles/18324319-get-started-with-claude-whiteboards): confirms native shared boards, shapes and sections. Does not establish an exact font catalog.
 - [Sheets](https://support.claude.com/en/articles/18324300-get-started-with-claude-sheets): confirms formatting, spreadsheet editing and XLSX interchange; it does not enumerate fonts.
