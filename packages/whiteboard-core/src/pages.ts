@@ -74,15 +74,20 @@ export function moveBoardPage(record: BoardPagesRecord, id: string, afterId: str
 }
 
 
-/** Only missing ownership is legacy; references to unknown pages must not leak into the first page. */
-export function elementPageId(element: Pick<BoardElement, 'pageId'>): string {
-  return element.pageId ?? DEFAULT_BOARD_PAGE_ID;
+/**
+ * The page an element is shown on: its `pageId` when that names one of the board's pages, else the default page (a
+ * missing id is the legacy format, and an element whose page is gone stays visible there rather than hidden).
+ */
+export function elementPageId(element: Pick<BoardElement, 'pageId'>, pages: BoardPagesRecord = defaultBoardPages()): string {
+  const id = element.pageId;
+  return id !== undefined && pages.pages.some((page) => page.id === id) ? id : DEFAULT_BOARD_PAGE_ID;
 }
 
 /** Projects elements for page-aware clients without rewriting stored elements or other pages. */
 export function elementsForBoardPage(content: BoardContent, pageId: string): BoardElement[] {
-  if (!(content.pages ?? defaultBoardPages()).pages.some((page) => page.id === pageId)) return [];
-  const elements = content.elements.filter((element) => elementPageId(element) === pageId);
+  const pages = content.pages ?? defaultBoardPages();
+  if (!pages.pages.some((page) => page.id === pageId)) return [];
+  const elements = content.elements.filter((element) => elementPageId(element, pages) === pageId);
   const boxes = new Set(elements.filter(isBoxElement).map((element) => element.id));
   return elements.filter((element) => element.type !== 'arrow' || arrowEndIds(element).every((id) => boxes.has(id)));
 }

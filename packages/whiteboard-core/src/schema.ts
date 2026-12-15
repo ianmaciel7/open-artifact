@@ -260,7 +260,10 @@ export type ElementAuthor = 'agent';
 /** Fields every element may carry. */
 export interface ElementBase {
   id: ElementId;
-  /** Missing means the original legacy page. */
+  /**
+   * The board page the element belongs to; missing means the default page. Reserved: `normalizeElement` does not
+   * accept or persist it yet, until the editor assigns elements to pages.
+   */
   pageId?: string;
   /** Rotation in whole degrees, in (-180, 180]; only on rotatable types, never 0. */
   turn?: number;

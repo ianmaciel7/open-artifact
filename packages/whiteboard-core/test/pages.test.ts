@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addBoardPage, DEFAULT_BOARD_PAGE_ID, elementsForBoardPage, MAX_BOARD_PAGES, moveBoardPage, readBoardPages, renameBoardPage } from '../src/pages.ts';
+import { addBoardPage, DEFAULT_BOARD_PAGE_ID, elementPageId, elementsForBoardPage, MAX_BOARD_PAGES, moveBoardPage, readBoardPages, renameBoardPage } from '../src/pages.ts';
 
 test('legacy boards have an independent virtual default and do not require a store rewrite', () => {
   const legacy = readBoardPages(undefined)!;
@@ -41,20 +41,37 @@ test('maximum page count and stable id uniqueness are enforced', () => {
 import { composeBoard, decomposeBoard } from '../src/codec.ts';
 import { parseBoardContent } from '../src/normalize.ts';
 
-test('valid ownership round-trips; page projection preserves order and never exposes orphan content', () => {
+test('element page ids are not accepted or persisted yet', () => {
   const pages = addBoardPage(readBoardPages(undefined)!, 'review', 'Review');
-  const content = parseBoardContent({
+  const content = parseBoardContent({ pages, elements: [{ id: 'note', type: 'note', pageId: 'review', x: 0, y: 0 }] });
+  assert.equal('pageId' in content.elements[0]!, false);
+  const roundtrip = parseBoardContent(composeBoard(decomposeBoard({ title: '', content })).content);
+  assert.equal('pageId' in roundtrip.elements[0]!, false);
+  assert.deepEqual(roundtrip.pages, pages, 'the pages metadata itself still round-trips');
+});
+
+test('page projection preserves order and shows elements of a missing page on the default page', () => {
+  const pages = addBoardPage(readBoardPages(undefined)!, 'review', 'Review');
+  const parsed = parseBoardContent({
     pages,
     elements: [
       { id: 'legacy', type: 'note', x: 0, y: 0 },
-      { id: 'right', type: 'note', pageId: 'review', x: 0, y: 0 },
-      { id: 'orphan', type: 'note', pageId: 'missing', x: 0, y: 0 },
-      { id: 'right-two', type: 'note', pageId: 'review', x: 0, y: 0 },
+      { id: 'right', type: 'note', x: 0, y: 0 },
+      { id: 'orphan', type: 'note', x: 0, y: 0 },
+      { id: 'right-two', type: 'note', x: 0, y: 0 },
     ],
   });
-  const roundtrip = parseBoardContent(composeBoard(decomposeBoard({ title: '', content })).content);
-  assert.deepEqual(elementsForBoardPage(roundtrip, DEFAULT_BOARD_PAGE_ID).map((e) => e.id), ['legacy']);
-  assert.deepEqual(elementsForBoardPage(roundtrip, 'review').map((e) => e.id), ['right', 'right-two']);
-  assert.deepEqual(elementsForBoardPage(roundtrip, 'missing'), []);
-  assert.equal(roundtrip.elements.find((e) => e.id === 'orphan')?.pageId, 'missing', 'do not delete or reassign orphan elements');
+  // Page ids are set by hand: normalizeElement does not accept them yet.
+  const owner: Record<string, string> = { right: 'review', orphan: 'missing', 'right-two': 'review' };
+  const content = { ...parsed, elements: parsed.elements.map((e) => (owner[e.id] ? { ...e, pageId: owner[e.id] } : e)) };
+  assert.deepEqual(elementsForBoardPage(content, DEFAULT_BOARD_PAGE_ID).map((e) => e.id), ['legacy', 'orphan']);
+  assert.deepEqual(elementsForBoardPage(content, 'review').map((e) => e.id), ['right', 'right-two']);
+  assert.deepEqual(elementsForBoardPage(content, 'missing'), []);
+  assert.equal(content.elements.find((e) => e.id === 'orphan')?.pageId, 'missing', 'the projection does not rewrite elements');
+  // Without pages metadata only the default page exists, so every element is on it.
+  const legacy = { ...content, pages: undefined };
+  assert.deepEqual(elementsForBoardPage(legacy, DEFAULT_BOARD_PAGE_ID).map((e) => e.id), ['legacy', 'right', 'orphan', 'right-two']);
+  assert.equal(elementPageId({ pageId: 'review' }, pages), 'review');
+  assert.equal(elementPageId({ pageId: 'missing' }, pages), DEFAULT_BOARD_PAGE_ID);
+  assert.equal(elementPageId({}), DEFAULT_BOARD_PAGE_ID);
 });
