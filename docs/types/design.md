@@ -110,7 +110,7 @@ For full `.dc.html` syntax, layout, shader, and print references, read [artifact
 
 When `check` reports installed token drift, the copied `tokens.json` and generated `tokens.css` disagree. Review the source and refresh the pair together. This warning does not change the files or assess component variants or rendered style.
 
-If the shared font picker cannot load the Google Fonts catalog, it shows an error and a **Retry** button. Installed and Design System fonts remain available; the current font is not changed.
+In the Design editor, the font menu lists the fonts the design already uses, then common fonts that render on this computer. A web font counts once it has finished loading.
 
 ### Optional fidelity contract
 

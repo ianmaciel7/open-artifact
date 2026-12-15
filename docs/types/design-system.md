@@ -32,6 +32,7 @@ hand** goes to its sections, where you add colors, type, spacing and assets your
 - **Reuse in other artifacts**: When creating a deck, UI design, dashboard, or film, tell your agent *"use our Acme design system"*.
 - **Keep in sync**: If a system is synced from code (`"editing": "code"`), edit the source code and ask your agent to re-sync.
 - **Comment & revise**: Pin comments on tokens, components, or docs and click **Send to agent**.
+- **Pick fonts**: In the Typography section, the font picker lists the design system's fonts, fonts installed on this computer and the Google Fonts catalog. If the catalog cannot be loaded, the picker shows an error and a **Retry** button; the design system's and installed fonts stay available, and the current font is not changed.
 
 ### Bring a design system over from claude.ai
 
