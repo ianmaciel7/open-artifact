@@ -10,6 +10,14 @@ const FILTERS_KEY = 'open-artifacts.filters.v1';
 const LAYOUT_KEY = 'open-artifacts.view';
 const SITE_VIEW_KEY = 'open-artifacts.site-view';
 
+/**
+ * The preferences scope for a site's viewer: `user:<id>` only for a non-empty account id, else `visitor`, so an account
+ * whose id is missing or empty never shares another identity's namespace.
+ */
+export function viewScope(userId: unknown): string {
+  return typeof userId === 'string' && userId.length > 0 ? `user:${userId}` : 'visitor';
+}
+
 /** A site uses one namespace per signed-in identity (and another for visitors), never the unscoped legacy values. */
 export function scopedViewStorage(storage: ViewStorage | null, scope: string): ViewStorage | null {
   if (!storage) return null;

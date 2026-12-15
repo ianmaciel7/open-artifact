@@ -124,3 +124,18 @@ export function countByType(list: readonly PageArtifact[]): Map<string, number> 
   for (const a of list) counts.set(a.type, (counts.get(a.type) ?? 0) + 1);
   return counts;
 }
+
+/**
+ * The filters without the type, project and site choices that none of the artifacts has (the menu offers only what the
+ * list holds, so a remembered choice that is gone could not be seen or unpicked). The same object when nothing goes.
+ */
+export function availableFilters(f: Filters, list: readonly PageArtifact[]): Filters {
+  const types = new Set(list.map((a) => a.type));
+  const projects = new Set(list.map((a) => a.project || NO_PROJECT));
+  const sites = sharingSites(list);
+  const keptTypes = f.types.filter((type) => types.has(type));
+  const keptProjects = f.projects.filter((project) => projects.has(project));
+  const site = f.site !== null && !sites.has(f.site) ? null : f.site;
+  if (keptTypes.length === f.types.length && keptProjects.length === f.projects.length && site === f.site) return f;
+  return { ...f, types: keptTypes, projects: keptProjects, site };
+}

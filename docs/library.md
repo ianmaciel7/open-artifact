@@ -85,6 +85,8 @@ The sort order, filters (type, project, date opened, sharing/site and pinned) an
 browser storage. They survive a reload and reopening the library, and stay the same while moving between folders.
 On a website, these preferences are separate for each signed-in account and visitors; old unscoped site preferences
 are not assigned to an account. Local-library preferences retain their previous layout and remembered site.
+A remembered type, project or site that the library no longer holds is dropped from the filters when the library loads,
+so it never hides artifacts without showing in the menu.
 Creating a folder clears filters that could hide it, including after reload, while keeping the sort order.
 Search text and open menus are not remembered. **Clear filters** removes the filters while keeping the sort order;
 **Reset view** (when the sort order or layout differs from the default) restores the default sort, filters and grid layout.
