@@ -498,7 +498,8 @@ test('webhook delivery in the hub survives an alarm cut short and a failed run: 
   // The alarm starts a run whose POST never answers: the object is evicted then.
   alarm = null;
   void hub.alarm();
-  await tick(50);
+  // Wait for the POST itself rather than a fixed delay: slow runners (Windows CI) can take longer than 50 ms.
+  for (const until = Date.now() + 5000; posts.length === 0 && Date.now() < until; ) await tick(10);
   assert.deepEqual(posts, [`fb_${wake.id}`]);
   assert.equal(hub.stats().webhooksDue, clock + WEBHOOK_LEASE_MS, 'a fallback due time');
   assert.ok(wanted().includes(ada.id), 'the wants stay until a run ends');
