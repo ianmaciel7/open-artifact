@@ -100,6 +100,52 @@ it('Design sections render on their own page without intercepting artboards', { 
       await edit.press('z', { ctrl: true });
       assert.ok(await until(() => index().pages.some(item => item.id === 'first') &&
         Boolean(index().sections.items['section-one']) && index().boards['Main.dc.html']?.section === 'section-one', 10000));
+      await clickOn(edit, pages);
+      await clickOn(edit, buttonNamed('First page'));
+      assert.ok(await edit.waitFor(`!!document.querySelector('${first}')`));
+      const openSections = async () => {
+        await edit.evaluate(`(() => {
+          const canvas = document.querySelector('[data-canvas-surface]');
+          const r = canvas.getBoundingClientRect();
+          canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true,
+            button: 2, clientX: r.left + 25, clientY: r.top + 120 }));
+        })()`);
+        const manage = `[...document.querySelectorAll('[role="menuitem"]')].find(n => n.textContent.trim() === 'Manage sections…')`;
+        await clickOn(edit, manage);
+        assert.ok(await edit.waitFor(`!!document.querySelector('[role=dialog] select')`));
+        assert.deepEqual(await edit.evaluate(`[...document.querySelectorAll('[role=dialog] option')].map(x => x.value)`), ['section-one']);
+      };
+      const boardBefore = index().boards['Main.dc.html'];
+      await openSections();
+      const change = async (selector, value) => edit.evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify('[role=dialog] ' + selector)});
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await change('input[maxlength]', 'Renamed section');
+      await change('input[type=number]:nth-of-type(1)', '42');
+      await change('label:nth-child(3) input[type=number]', '10');
+      await clickOn(edit, buttonNamed('Save'));
+      assert.ok(await edit.waitFor(`!!document.querySelector('[role=dialog] [role=alert]')`));
+      assert.equal(index().sections.items['section-one'].title, 'First section');
+      await change('label:nth-child(3) input[type=number]', '700');
+      await clickOn(edit, buttonNamed('Save'));
+      assert.ok(await until(() => index().sections.items['section-one'].title === 'Renamed section' &&
+        index().sections.items['section-one'].w === 700 && index().boards['Main.dc.html'].x === boardBefore.x + 82, 10000));
+      const undo = async () => {
+        await edit.evaluate(`document.querySelector('[data-canvas-surface]')?.focus()`);
+        await edit.press('z', { ctrl: true });
+      };
+      await undo();
+      assert.ok(await until(() => index().sections.items['section-one'].title === 'First section' &&
+        index().boards['Main.dc.html'].x === boardBefore.x, 10000));
+      await openSections();
+      await clickOn(edit, buttonNamed('Delete section…'));
+      await clickOn(edit, buttonNamed('Delete section'));
+      assert.ok(await until(() => !index().sections.items['section-one'] &&
+        index().boards['Main.dc.html'] && !index().boards['Main.dc.html'].section, 10000));
+      await undo();
+      assert.ok(await until(() => index().boards['Main.dc.html']?.section === 'section-one', 10000));
       assert.deepEqual(edit.problems, []);
     } finally { await edit.close(); }
 

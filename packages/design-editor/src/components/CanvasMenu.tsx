@@ -4,9 +4,9 @@
  */
 
 import { ContextMenu } from '@base-ui/react/context-menu';
-import { useMemo, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 import { cn } from '@openartifactsai/ui';
-import { boardsOnPage, notesOnPage, unlockedObjects } from '@openartifactsai/design-core';
+import { boardsOnPage, notesOnPage, pageOf, readDesignSections, unlockedObjects } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView, type Selection } from '../state/view.ts';
 import {
@@ -30,6 +30,7 @@ import { canCaptureSelection, canCopyAs, copyAs } from '../services/capture.ts';
 import { armScale } from '../services/scale.ts';
 import { swapSelectionPaint } from '../services/paint.ts';
 import { copyProperties, copyPropertiesRefusal, pasteProperties, pastePropertiesRefusal } from '../services/properties.ts';
+import { SectionSettings } from './SectionSettings.tsx';
 import { StackingItems } from './StackingItems.tsx';
 import { ChromeMenuItem, ChromeMenuSeparator, menuFit, POPUP } from '@openartifactsai/editor-kit/react';
 import { groupSelection, ungroupSelection } from '../services/structure.ts';
@@ -42,26 +43,30 @@ const LOOSE_PIECE_RENAME = 'A loose piece shows no title on the canvas. Rename i
 
 /** Wraps the canvas root, which becomes the menu's trigger. */
 export function CanvasMenu({ children }: { children: ReactElement<Record<string, unknown>> }) {
+  const [manageSections, setManageSections] = useState(false);
   return (
+    <>
     <ContextMenu.Root>
       <ContextMenu.Trigger render={children} />
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-[1000]">
-          <MenuPopup />
+          <MenuPopup openSections={() => setManageSections(true)} />
         </ContextMenu.Positioner>
       </ContextMenu.Portal>
     </ContextMenu.Root>
+    {manageSections ? <SectionSettings onClose={() => setManageSections(false)} /> : null}
+    </>
   );
 }
 
-function MenuPopup() {
+function MenuPopup({ openSections }: { openSections: () => void }) {
   const selection = useView((s) => s.selection);
   // Read when it opens: the layer names come from the artboard file.
   const sources = useDocument((s) => s.boards);
   const title = useMemo(() => menuTitle(selection), [selection, sources]);
   return (
     <ContextMenu.Popup className={cn(POPUP, 'min-w-[220px]')} style={menuFit()} aria-label={title}>
-      <MenuItems />
+      <MenuItems openSections={openSections} />
     </ContextMenu.Popup>
   );
 }
@@ -77,7 +82,7 @@ export function menuTitle(selection: Selection): string {
   return selection.kind === 'none' ? 'Canvas actions' : 'Object actions';
 }
 
-function MenuItems() {
+function MenuItems({ openSections }: { openSections: () => void }) {
   const selection = useView((s) => s.selection);
   const readOnly = useDocument((s) => s.readOnly);
   const elements = selection.kind === 'elements' && selection.items.length > 0;
@@ -92,15 +97,21 @@ function MenuItems() {
   const pasteOff = pasteLocked ? LOCKED_REASON : menuPasteRefusal();
   const mixed = selection.kind === 'mixed';
   const onScreen = useView((s) => Boolean(s.screen));
+  const page = useView(s => s.page);
+  const hasSections = useDocument(s => {
+    return Object.values(readDesignSections(s.canvas.sections)?.items ?? {}).some(section => pageOf(s.canvas, section) === page);
+  });
+  const canManageSections = !readOnly && !onScreen && hasSections;
   const boards = useDocument((s) => s.canvas.boards);
   const sectionBoards = selection.kind === 'objects' && !selection.notes.length ? selection.boards : [];
   const canMakeSection = !readOnly && !onScreen && (selection.kind === 'none' ||
     sectionBoards.length > 0 && sectionBoards.every(path => boards[path] && !boards[path]!.locked && !boards[path]!.section));
   const canDetachSection = !readOnly && !onScreen && sectionBoards.length === 1 &&
     Boolean(boards[sectionBoards[0]!]?.section && !boards[sectionBoards[0]!]?.locked);
-  const sectionActions = canMakeSection || canDetachSection ? (<>
+  const sectionActions = canMakeSection || canDetachSection || canManageSections ? (<>
     <ChromeMenuSeparator />
     {canMakeSection ? <ChromeMenuItem onSelect={addCanvasSection}>Create section</ChromeMenuItem> : null}
+    {canManageSections ? <ChromeMenuItem onSelect={openSections}>Manage sections…</ChromeMenuItem> : null}
     {canDetachSection ? <ChromeMenuItem onSelect={removeCanvasSectionMembership}>Remove from section</ChromeMenuItem> : null}
   </>) : null;
 
