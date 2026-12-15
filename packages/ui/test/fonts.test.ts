@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   createRetryableFontCatalogLoader,
   decodeFontCatalog,
+  ensureFontStylesheet,
   findGoogleFont,
   fontFamilyCss,
   fontMatchScore,
@@ -15,6 +16,31 @@ import {
   type GoogleFont,
 } from '../src/fonts.ts';
 import { evaluateNumberInput, formatNumber, stepDecimals } from '../src/numbers.ts';
+
+it('retries a failed font preview without duplicating pending links or sharing across documents', () => {
+  class FakeLink extends EventTarget {
+    dataset: Record<string, string> = {};
+    removed = false;
+    remove() { this.removed = true; }
+  }
+  const fakeDocument = () => {
+    const added: FakeLink[] = [];
+    const doc = { createElement: () => new FakeLink(), head: { appendChild: (link: FakeLink) => added.push(link) } };
+    return { doc: doc as unknown as Document, added };
+  };
+  const a = fakeDocument();
+  const b = fakeDocument();
+  for (const target of [a, a, b]) ensureFontStylesheet(target.doc, '/preview.css', 'Example');
+  assert.equal(a.added.length, 1);
+  assert.equal(b.added.length, 1);
+  assert.equal(a.added[0]?.dataset.fontPreview, 'Example');
+  a.added[0]?.dispatchEvent(new Event('error'));
+  assert.equal(a.added[0]?.removed, true);
+  ensureFontStylesheet(a.doc, '/preview.css', 'Example');
+  ensureFontStylesheet(a.doc, '/preview.css', 'Example');
+  assert.equal(a.added.length, 2);
+  assert.equal(b.added.length, 1);
+});
 
 describe('font catalog', () => {
   it('shares in-flight loading and retries only after a failed catalog request', async () => {

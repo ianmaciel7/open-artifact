@@ -13,6 +13,7 @@ import {
   FONT_CATEGORIES,
   detectInstalledFonts,
   ensureFontPreview,
+  ensureFontStylesheet,
   fontFamilyCss,
   fontMatchScore,
   googleFontStylesheetUrl,
@@ -94,16 +95,6 @@ const LIST_HEIGHT = 320;
 const OVERSCAN = 6;
 /** Wait for scrolling to settle before loading previews. */
 const PREVIEW_DELAY_MS = 120;
-
-const loadedStylesheets = new Set<string>();
-function ensureStylesheet(href: string) {
-  if (typeof document === 'undefined' || loadedStylesheets.has(href)) return;
-  loadedStylesheets.add(href);
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = href;
-  document.head.appendChild(link);
-}
 
 /** Builds the rows for a query and category. */
 function buildRows(
@@ -358,7 +349,7 @@ function FontList({
       for (const row of rows.slice(top, bottom)) {
         if (row.kind !== 'font') continue;
         if (row.source === 'google') ensureFontPreview(row.family, row.google);
-        else if (row.source === 'design-system' && row.stylesheet) ensureStylesheet(row.stylesheet);
+        else if (row.source === 'design-system' && row.stylesheet) ensureFontStylesheet(document, row.stylesheet);
       }
     }, PREVIEW_DELAY_MS);
     return () => clearTimeout(timer);

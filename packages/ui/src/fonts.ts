@@ -323,21 +323,37 @@ export function detectInstalledFonts(candidates: readonly string[] = COMMON_SYST
 /* -------------------------------- previews -------------------------------- */
 
 const previewFamilies = new Set<string>();
-const previewLinks = new Set<string>();
+const stylesheetLinks = new WeakMap<Document, Set<string>>();
+
+/** Deduplicate a pending or loaded preview per document, but let a failed request be retried. */
+export function ensureFontStylesheet(doc: Document, href: string, previewFamily?: string): void {
+  let links = stylesheetLinks.get(doc);
+  if (!links) {
+    links = new Set();
+    stylesheetLinks.set(doc, links);
+  }
+  const key = JSON.stringify([href, previewFamily ?? null]);
+  if (links.has(key)) return;
+
+  const link = doc.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = href;
+  if (previewFamily !== undefined) link.dataset.fontPreview = previewFamily;
+  links.add(key);
+  link.addEventListener('error', () => {
+    links.delete(key);
+    link.remove();
+  }, { once: true });
+  doc.head.appendChild(link);
+}
 
 /**
  * Loads just the glyphs of `family`'s own name (a few KB) so a picker row
- * can show the name in its face. Adds one `<link>` per family, once.
+ * can show the name in its face. Adds one active `<link>` per family.
  */
 export function ensureFontPreview(family: string, font?: GoogleFont): void {
   if (typeof document === 'undefined') return;
   const href = googleFontStylesheetUrl(family, { weights: font?.weights.includes(400) ? [400] : font ? [font.weights[0]!] : [400], text: family, display: 'block' }, font);
-  if (previewLinks.has(href)) return;
-  previewLinks.add(href);
   previewFamilies.add(family.toLowerCase());
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = href;
-  link.dataset.fontPreview = family;
-  document.head.appendChild(link);
+  ensureFontStylesheet(document, href, family);
 }
