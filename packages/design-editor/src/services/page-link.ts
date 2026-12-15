@@ -10,7 +10,7 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { hashForPage, pageFromHash, syncPageHistory } from '@openartifactsai/editor-kit';
 import { placeFromHash } from '../lib/place-link.ts';
-import { pendingFit, zoomToBoards } from './viewport.ts';
+import { pendingFit, zoomToBoards, zoomToNote } from './viewport.ts';
 import { openScreen } from './prototype.ts';
 
 const exists = (page: string): boolean => useDocument.getState().canvas.pages.some((p) => p.id === page);
@@ -30,7 +30,7 @@ export function openPlaceInAddress(): boolean {
   const place = placeFromHash(location.hash, canvas);
   if (!place) return false;
   const view = useView.getState();
-  const page = place.kind === 'page' ? place.page : pageOf(canvas, canvas.boards[place.path]!);
+  const page = place.kind === 'page' ? place.page : pageOf(canvas, place.kind === 'note' ? canvas.notes[place.id]! : canvas.boards[place.path]!);
   try {
     history.replaceState(history.state, '', `${location.pathname}${location.search}${hashForPage('', page)}`);
   } catch {
@@ -47,6 +47,12 @@ export function openPlaceInAddress(): boolean {
   if (view.mode === 'focused') view.focus(null);
   view.setPage(page);
   if (place.kind === 'page') return true;
+  if (place.kind === 'note') {
+    view.select({ kind: 'objects', boards: [], notes: [place.id] });
+    if (pendingFit.current) pendingFit.note = place.id;
+    else zoomToNote(place.id);
+    return true;
+  }
   if (place.kind === 'play') view.play(place.path);
   else view.select({ kind: 'objects', boards: [place.path], notes: [] });
   if (pendingFit.current) pendingFit.boards = [place.path];

@@ -56,7 +56,7 @@ import { boardDrawTargets, drawInBoard, drawPenInBoard, drawsInside, editingInsi
 import type { PlaceTool } from '../lib/board-draw.ts';
 import { session } from '../services/session.ts';
 import { templateOf, useAgent } from '../services/agent.ts';
-import { pendingFit, viewportSize, visibleRect, zoomAt, zoomToBoards, zoomToFit } from '../services/viewport.ts';
+import { pendingFit, viewportSize, visibleRect, zoomAt, zoomToBoards, zoomToFit, zoomToNote } from '../services/viewport.ts';
 import { followScreenLink, shownBoards, shownNotes } from '../services/prototype.ts';
 import { shownOnCanvas } from '../lib/prototype-screens.ts';
 import { dashArray, noteBounds, noteFontSize } from '../lib/notes.ts';
@@ -593,9 +593,11 @@ export function Canvas() {
     viewportSize.height = element.clientHeight;
     if (pendingFit.current && element.clientWidth > 0) {
       pendingFit.current = false;
-      if (pendingFit.boards) zoomToBoards(pendingFit.boards);
+      if (pendingFit.note) zoomToNote(pendingFit.note);
+      else if (pendingFit.boards) zoomToBoards(pendingFit.boards);
       else zoomToFit();
       pendingFit.boards = null;
+      delete pendingFit.note;
     }
     return () => observer.disconnect();
   }, []);

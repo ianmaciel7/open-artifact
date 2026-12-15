@@ -56,3 +56,11 @@ describe('place links', () => {
     assert.equal(placeFromHash('#comments', index), null);
   });
 });
+
+it('matches stable note IDs exactly and never opens missing or inherited keys', () => {
+  const withNotes = { ...index, notes: { 'Note_42': {} } };
+  assert.deepEqual(placeFromHash('#element=Note_42', withNotes), { kind: 'note', id: 'Note_42' });
+  for (const id of ['note_42', 'missing', 'constructor', '__proto__', '...', 'Note_42&extra=1']) {
+    assert.equal(placeFromHash('#element=' + id, withNotes), null);
+  }
+});

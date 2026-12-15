@@ -14,7 +14,7 @@ import { screenCamera, shownOnCanvas } from '../lib/prototype-screens.ts';
 export const viewportSize = { width: 1, height: 1 };
 
 /** Fit the page, or `boards` when set, once the canvas has measured itself (on load, after the focused view). */
-export const pendingFit: { current: boolean; boards: string[] | null } = { current: true, boards: null };
+export const pendingFit: { current: boolean; boards: string[] | null; note?: string } = { current: true, boards: null };
 
 /** Zoom presets offered by the zoom menu. */
 export { ZOOM_PRESETS };
@@ -90,6 +90,12 @@ export function zoomToBoards(paths: readonly string[]): void {
   const { canvas } = useDocument.getState();
   const rect = unionRect(paths.map((path) => canvas.boards[path]).filter(Boolean).map((e) => ({ x: e!.x, y: e!.y, w: e!.w, h: e!.h })));
   if (rect) useView.getState().setCamera(fitRect(rect, 80, 2));
+}
+
+/** Fits a linked canvas note. */
+export function zoomToNote(id: string): void {
+  const { notes } = useDocument.getState().canvas;
+  if (Object.hasOwn(notes, id)) useView.getState().setCamera(fitRect(noteBounds(notes[id]!), 80, 2));
 }
 
 /** Room kept clear for the floating toolbar when fitting or revealing content. */
