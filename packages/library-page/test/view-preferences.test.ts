@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { NO_FILTERS, type Filters } from '../src/filters.ts';
-import { readFilters, readLayout, rememberFilters, rememberLayout, scopedViewStorage } from '../src/view-preferences.ts';
+import { readFilters, readLayout, rememberFilters, rememberLayout, scopedViewStorage, viewScope } from '../src/view-preferences.ts';
 
 function memoryStorage() {
   const values = new Map<string, string>();
@@ -60,6 +60,15 @@ describe('library view preferences', () => {
       assert.doesNotThrow(() => rememberFilters(storage, { ...NO_FILTERS, sort: 'name' }));
       assert.doesNotThrow(() => rememberLayout(storage, 'list'));
     }
+  });
+
+  it('scopes a non-empty account id to its user and anything else to visitors', () => {
+    assert.equal(viewScope('alice'), 'user:alice');
+    for (const missing of ['', undefined, null, 42, {}]) assert.equal(viewScope(missing), 'visitor');
+    const storage = memoryStorage();
+    rememberFilters(scopedViewStorage(storage, viewScope('')), { ...NO_FILTERS, pinned: true });
+    assert.deepEqual(readFilters(scopedViewStorage(storage, viewScope('alice'))), NO_FILTERS);
+    assert.equal(readFilters(scopedViewStorage(storage, viewScope(undefined))).pinned, true);
   });
 
   it('keeps namespaces apart even with punctuation in account IDs', () => {

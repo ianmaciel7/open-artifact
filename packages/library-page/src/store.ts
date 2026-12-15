@@ -22,7 +22,7 @@ import {
 } from '@openartifactsai/protocol';
 import { artifactActs, folderActs } from './access.ts';
 import type { PageApi, PendingWindow } from './api.ts';
-import { NO_FILTERS, projectName, siteLabel, type Filters } from './filters.ts';
+import { availableFilters, isFiltered, NO_FILTERS, projectName, siteLabel, type Filters } from './filters.ts';
 import { readFilters, readLayout, rememberFilters, rememberLayout, validFilters } from './view-preferences.ts';
 import { newerProgress } from './folder-sharing.ts';
 import { createFailure, deleteFailure, folderHolds, folderIndex, folderLabel, moveFailure, NAME_PROBLEMS, placeOf, refusalOf, refusalWords, renameFailure, type MoveSubject } from './folders.ts';
@@ -348,6 +348,9 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
   let copying = '';
   /** The folders could not be read last time (the notice says so once, not on every reload). */
   let foldersFailed = false;
+  const savedFilters = readFilters(host.storage);
+  /** The filters came from storage and nobody has changed them yet: the first list drops the choices it lacks. */
+  let checkSavedFilters = isFiltered(savedFilters);
   let sayTimer: ReturnType<typeof setTimeout> | undefined;
 
   return createStore<PageStore>()((set, get) => {
@@ -479,7 +482,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       error: '',
       opening: null,
       toast: null,
-      filters: readFilters(host.storage),
+      filters: savedFilters,
       query: '',
       layout: readLayout(host.storage),
       menuFor: null,
@@ -523,6 +526,13 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
               set({ status: 'ready', artifacts, types, error: '', ...(folders ? { folders: folders.folders, limits: folders.limits, foldersRead: true } : {}) });
               if (folders) keepFolderOnScreen(before);
             }
+            if (checkSavedFilters) {
+              checkSavedFilters = false;
+              // A remembered type, project or site the library no longer holds would filter unseen: it goes (storage
+              // keeps it until the person next changes the filters).
+              const filters = availableFilters(get().filters, artifacts);
+              if (filters !== get().filters) set({ filters });
+            }
             pump();
           } catch (error) {
             set({ status: 'error', error: (error as Error).message });
@@ -534,6 +544,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       },
 
       setFilters(change) {
+        checkSavedFilters = false;
         const filters = validFilters({ ...get().filters, ...change });
         set({ filters });
         rememberFilters(host.storage, filters);
