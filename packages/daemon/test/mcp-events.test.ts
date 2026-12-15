@@ -165,7 +165,7 @@ test('the acceptance scenario: away, the feedback waits; back with no cursor it 
   assert.equal(events(bStream.frames).length, 0, 'B never had it');
 });
 
-test('a stream that opens takes what waited, after what the log holds past its cursor; maxEvents, maxAgeMs and bad cursors', () => {
+test('a stream that opens takes what waited, after what the log holds past its cursor; maxEvents, maxAgeMs and bad cursors', async () => {
   const { inbox, hub } = setup();
   const a = session('a');
   const key = sessionKeyOf(a)!;
@@ -194,7 +194,9 @@ test('a stream that opens takes what waited, after what the log holds past its c
   const garbage = sink();
   hub.stream({ ref: a }, 6, request('nonsense', young), garbage);
   assert.equal(garbage.frames[0]!.params.truncated, true);
-  // A poll with maxAgeMs that leaves out logged entries says so.
+  // A poll with maxAgeMs that leaves out logged entries says so. Let the clock move first: entries logged in the same
+  // millisecond are not older than maxAgeMs 0, and fast runners log and poll within one.
+  await new Promise((done) => setTimeout(done, 5));
   assert.equal(hub.poll(a, request(start, { maxAgeMs: 0 })).truncated, true);
 });
 
