@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  createRetryableFontCatalogLoader,
   decodeFontCatalog,
   findGoogleFont,
   fontFamilyCss,
@@ -16,6 +17,22 @@ import {
 import { evaluateNumberInput, formatNumber, stepDecimals } from '../src/numbers.ts';
 
 describe('font catalog', () => {
+  it('shares in-flight loading and retries only after a failed catalog request', async () => {
+    let requests = 0;
+    const load = createRetryableFontCatalogLoader(async () => {
+      if (++requests === 1) throw new Error('catalog unavailable');
+      return [];
+    });
+    const first = load();
+    assert.equal(load(), first);
+    await assert.rejects(first, /catalog unavailable/);
+    const retry = load();
+    assert.notEqual(retry, first);
+    assert.deepEqual(await retry, []);
+    assert.equal(load(), retry);
+    assert.equal(requests, 2);
+  });
+
   it('loads and decodes the bundled catalog', async () => {
     const catalog = await loadGoogleFontCatalog();
     assert.ok(catalog.length > 1500, `only ${catalog.length} families`);

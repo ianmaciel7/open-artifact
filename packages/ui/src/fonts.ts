@@ -72,24 +72,25 @@ export function decodeFontCatalog(file: GoogleFontCatalogFile): GoogleFont[] {
   });
 }
 
-let catalogPromise: Promise<GoogleFont[]> | null = null;
-
-/**
- * The Google Fonts catalog, loaded once on first use (the JSON is a separate
- * chunk, about 64 KB, 15 KB gzipped).
- */
-export function loadGoogleFontCatalog(): Promise<GoogleFont[]> {
-  // Bundlers (Vite) serve JSON as a JS module and the browser then rejects
-  // a `type: 'json'` attribute; Node needs it. Try the plain import first.
-  catalogPromise ??= import('./data/google-fonts.json')
-    .catch(() => import('./data/google-fonts.json', { with: { type: 'json' } }))
-    .then((module) => decodeFontCatalog((module as { default: GoogleFontCatalogFile }).default))
-    .catch((error: unknown) => {
-      catalogPromise = null;
+/** Share an in-flight catalog request and cache only successful results. */
+export function createRetryableFontCatalogLoader(fetchCatalog: () => Promise<GoogleFont[]>): () => Promise<GoogleFont[]> {
+  let pending: Promise<GoogleFont[]> | null = null;
+  return () => {
+    pending ??= Promise.resolve().then(fetchCatalog).catch((error: unknown) => {
+      pending = null;
       throw error;
     });
-  return catalogPromise;
+    return pending;
+  };
 }
+
+/** The Google Fonts catalog is loaded on demand as a separate chunk. */
+export const loadGoogleFontCatalog = createRetryableFontCatalogLoader(() => {
+  // Bundlers serve JSON as a JS module; Node needs the JSON import attribute.
+  return import('./data/google-fonts.json')
+    .catch(() => import('./data/google-fonts.json', { with: { type: 'json' } }))
+    .then((module) => decodeFontCatalog((module as { default: GoogleFontCatalogFile }).default));
+});
 
 /* --------------------------------- search --------------------------------- */
 

@@ -109,3 +109,5 @@ On a Gemini model (in [Antigravity](../../plugins/antigravity/README.md) or anot
 For full `.dc.html` syntax, layout, shader, and print references, read [artifact-types/design/SKILL.md](../../artifact-types/design/SKILL.md) and `artifact-types/design/reference/`.
 
 When `check` reports installed token drift, the copied `tokens.json` and generated `tokens.css` disagree. Review the source and refresh the pair together. This warning does not change the files or assess component variants or rendered style.
+
+If the shared font picker cannot load the Google Fonts catalog, it shows an error and a **Retry** button. Installed and Design System fonts remain available; the current font is not changed.

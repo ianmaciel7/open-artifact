@@ -260,6 +260,7 @@ function FontList({
   const [category, setCategory] = useState<FontCategory | null>(null);
   const [catalog, setCatalog] = useState<GoogleFont[] | null>(null);
   const [catalogError, setCatalogError] = useState(false);
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
   const installed = useMemo(() => installedFonts ?? detectInstalledFonts(), [installedFonts]);
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -274,7 +275,7 @@ function FontList({
     return () => {
       live = false;
     };
-  }, [googleFonts]);
+  }, [googleFonts, catalogAttempt]);
 
   useEffect(() => inputRef.current?.focus(), []);
 
@@ -464,13 +465,29 @@ function FontList({
         </div>
         {!rows.length ? (
           <div className="absolute inset-x-0 top-8 px-3 text-center text-xs text-fg-subtle">
-            {googleFonts && !catalog && !catalogError ? 'Loading fonts…' : 'No fonts match'}
+            {googleFonts && !catalog ? (catalogError ? 'No available fonts match' : 'Loading fonts…') : 'No fonts match'}
           </div>
         ) : null}
         {googleFonts && !catalog && !catalogError && rows.length ? (
           <div className="sticky bottom-0 bg-surface px-2 py-1 text-[11px] text-fg-subtle">Loading Google Fonts…</div>
         ) : null}
       </div>
+      {googleFonts && !catalog && catalogError ? (
+        <div className="flex items-center justify-between gap-2 border-t border-line px-2 py-1.5 text-xs text-fg-muted">
+          <span role="status">Google Fonts could not be loaded.</span>
+          <button
+            type="button"
+            className="shrink-0 rounded-control px-2 py-1 text-accent outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+            onClick={() => {
+              inputRef.current?.focus();
+              setCatalogError(false);
+              setCatalogAttempt((attempt) => attempt + 1);
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

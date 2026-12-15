@@ -106,3 +106,5 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./landing   # 放
 完整 `.dc.html` 语法、布局、着色器与打印参考见 [artifact-types/design/SKILL.md](../../artifact-types/design/SKILL.md) 及 `artifact-types/design/reference/`。
 
 当 `check` 报告已安装的设计令牌不一致时，表示副本中的 `tokens.json` 和生成的 `tokens.css` 不匹配。请检查来源并同时更新两个文件。此警告不会修改文件，也不验证组件变体或实际渲染样式。
+
+如果共享字体选择器无法加载 Google Fonts 目录，它会显示错误和**重试**按钮。已安装字体和设计系统字体仍可选择，当前字体不会更改。
