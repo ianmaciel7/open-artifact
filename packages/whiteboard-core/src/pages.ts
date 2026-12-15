@@ -91,3 +91,48 @@ export function elementsForBoardPage(content: BoardContent, pageId: string): Boa
   const boxes = new Set(elements.filter(isBoxElement).map((element) => element.id));
   return elements.filter((element) => element.type !== 'arrow' || arrowEndIds(element).every((id) => boxes.has(id)));
 }
+
+/**
+ * Apply an element-only edit to a projected page. The recipe never sees inactive elements.
+ * Refuse id collisions and cross-page anchors atomically. This is an editor integration primitive;
+ * it does not enable page-id persistence in formats that do not support it yet.
+ */
+export function changeBoardPageElements(
+  content: BoardContent,
+  pageId: string,
+  recipe: (elements: readonly BoardElement[]) => readonly BoardElement[],
+): BoardContent {
+  const pages = content.pages ?? defaultBoardPages();
+  if (!pages.pages.some((p) => p.id === pageId)) return content;
+  const visible = elementsForBoardPage(content, pageId);
+  const active = new Map(visible.map((element) => [element.id, element]));
+  const inactive = new Set(content.elements.filter((element) => !active.has(element.id)).map((element) => element.id));
+  const edited = recipe(visible);
+  if (edited.length === visible.length && edited.every((e, i) => e === visible[i])) return content;
+
+  const ids = new Set<string>();
+  const boxes = new Set(edited.filter(isBoxElement).map((element) => element.id));
+  const next: BoardElement[] = [];
+  for (const element of edited) {
+    if (!ELEMENT_ID_PATTERN.test(element.id) || inactive.has(element.id) || ids.has(element.id)) return content;
+    if (element.type === 'arrow' && !arrowEndIds(element).every((id) => boxes.has(id))) return content;
+    ids.add(element.id);
+    const original = active.get(element.id);
+    // Retain original ownership, including legacy omissions and recoverable orphan references.
+    const owner = original ? original.pageId : pageId === DEFAULT_BOARD_PAGE_ID ? undefined : pageId;
+    if (element.pageId === owner && (owner !== undefined || !('pageId' in element))) {
+      next.push(element);
+    } else {
+      const { pageId: _ignored, ...rest } = element;
+      next.push(owner === undefined ? rest : { ...rest, pageId: owner });
+    }
+  }
+  let i = 0;
+  const elements: BoardElement[] = [];
+  for (const element of content.elements) {
+    if (inactive.has(element.id)) elements.push(element);
+    else if (i < next.length) elements.push(next[i++]!);
+  }
+  elements.push(...next.slice(i));
+  return { ...content, elements };
+}

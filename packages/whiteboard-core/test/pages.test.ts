@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addBoardPage, DEFAULT_BOARD_PAGE_ID, elementPageId, elementsForBoardPage, MAX_BOARD_PAGES, moveBoardPage, readBoardPages, renameBoardPage } from '../src/pages.ts';
+import { addBoardPage, changeBoardPageElements, DEFAULT_BOARD_PAGE_ID, elementPageId, elementsForBoardPage, MAX_BOARD_PAGES, moveBoardPage, readBoardPages, renameBoardPage } from '../src/pages.ts';
 
 test('legacy boards have an independent virtual default and do not require a store rewrite', () => {
   const legacy = readBoardPages(undefined)!;
@@ -74,4 +74,27 @@ test('page projection preserves order and shows elements of a missing page on th
   assert.equal(elementPageId({ pageId: 'review' }, pages), 'review');
   assert.equal(elementPageId({ pageId: 'missing' }, pages), DEFAULT_BOARD_PAGE_ID);
   assert.equal(elementPageId({}), DEFAULT_BOARD_PAGE_ID);
+});
+
+test('scoped edits preserve inactive elements, prevent id collisions and keep legacy ownership untouched', () => {
+  const pages = addBoardPage(readBoardPages(undefined)!, 'review', 'Review');
+  const { elements: [legacy, other, added] } = parseBoardContent({ elements: [
+    { id: 'legacy', type: 'note', x: 0, y: 0 },
+    { id: 'other', type: 'note', x: 0, y: 0 },
+    { id: 'added', type: 'note', x: 0, y: 0 },
+  ] });
+  const owned = { ...other!, pageId: 'review' };
+  const content = { pages, elements: [legacy!, owned] };
+  assert.strictEqual(changeBoardPageElements(content, 'unknown', () => assert.fail('must not run')), content);
+  assert.strictEqual(changeBoardPageElements(content, 'review', (items) => [...items, legacy!]), content);
+  const next = changeBoardPageElements(content, 'review', (items) => {
+    assert.deepEqual(items.map((e) => e.id), ['other']);
+    return [...items, added!];
+  });
+  assert.strictEqual(next.elements[0], legacy);
+  assert.strictEqual(next.elements[1], owned);
+  assert.equal(next.elements[2]?.pageId, 'review');
+  const cleared = changeBoardPageElements(next, 'review', () => []);
+  assert.deepEqual(cleared.elements, [legacy]);
+  assert.equal('pageId' in cleared.elements[0]!, false);
 });
