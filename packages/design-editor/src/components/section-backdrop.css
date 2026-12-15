@@ -76,3 +76,21 @@
   position: absolute;
   outline: 1px dashed var(--color-chrome-accent);
 }
+
+.design-section-resize,
+.design-section-resize:active {
+  cursor: nwse-resize;
+}
+.design-section-resize::after {
+  content: '';
+  display: block;
+  width: 8px;
+  height: 8px;
+  margin: auto;
+  border-right: 2px solid var(--color-chrome-accent);
+  border-bottom: 2px solid var(--color-chrome-accent);
+  opacity: .55;
+}
+.design-section-control-group:is(:hover, :focus-within) .design-section-resize::after {
+  opacity: 1;
+}

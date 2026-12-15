@@ -1,5 +1,5 @@
-import { useRef, useState, type CSSProperties } from 'react';
-import { editDesignSections, pageOf, readDesignSections, type DesignSection } from '@openartifactsai/design-core';
+import { useRef, useState, type CSSProperties, type ComponentPropsWithoutRef } from 'react';
+import { editDesignSections, MAX_SECTION_SIZE, MIN_SECTION_SIZE, pageOf, readDesignSections, type DesignSection } from '@openartifactsai/design-core';
 import { toast } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
@@ -41,17 +41,82 @@ export function SectionBackdrop({ items }: { items: readonly Item[] }) {
   );
 }
 
-/** Only the title has a hit area; the frame interior remains transparent to the editor. */
+type HandleKind = 'move' | 'resize';
+type SectionDrag = {
+  id: string; kind: HandleKind; pointer: number; x: number; y: number;
+  worldX: number; worldY: number; zoom: number; started: boolean; item: DesignSection;
+};
+const clampedSize = (value: number) => Math.min(MAX_SECTION_SIZE, Math.max(MIN_SECTION_SIZE, value));
+
+/** Only title and corner controls have a hit area. Keep the frame interior transparent. */
 export function SectionHandles({ items, boardPaths }: { items: readonly Item[]; boardPaths: readonly string[] }) {
   const camera = useLiveCamera();
   const canvas = useDocument(s => s.canvas);
   const open = useOpenSectionSettings();
-  const [ghost, setGhost] = useState<{ id: string; dx: number; dy: number } | null>(null);
-  const drag = useRef<{ id: string; pointer: number; x: number; y: number; worldX: number; worldY: number; zoom: number; started: boolean; item: DesignSection } | null>(null);
+  const [ghost, setGhost] = useState<{ id: string; kind: HandleKind; dx: number; dy: number } | null>(null);
+  const drag = useRef<SectionDrag | null>(null);
   const ignoreClick = useRef(false);
   const scale = containerTitleScaleForZoom(camera.zoom);
   const visualScale = camera.zoom * scale;
   const reset = () => { drag.current = null; setGhost(null); };
+  const cameraMatches = (d: SectionDrag) => d.worldX === camera.x && d.worldY === camera.y && d.zoom === camera.zoom;
+
+  const handlers = (id: string, item: DesignSection, kind: HandleKind): ComponentPropsWithoutRef<'button'> => ({
+    onPointerDown: e => {
+      e.stopPropagation();
+      if (e.button !== 0 || !e.isPrimary) return;
+      ignoreClick.current = false;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drag.current = { id, kind, pointer: e.pointerId, x: e.clientX, y: e.clientY, worldX: camera.x, worldY: camera.y, zoom: camera.zoom, started: false, item };
+    },
+    onPointerMove: e => {
+      const d = drag.current;
+      if (d?.id !== id || d.kind !== kind || d.pointer !== e.pointerId) return;
+      e.stopPropagation();
+      if (!cameraMatches(d)) { ignoreClick.current = true; reset(); return; }
+      const dx = e.clientX - d.x, dy = e.clientY - d.y;
+      if (!d.started && Math.hypot(dx, dy) < 4) return;
+      d.started = true;
+      ignoreClick.current = true;
+      setGhost({ id, kind, dx, dy });
+    },
+    onPointerUp: e => {
+      const d = drag.current;
+      if (d?.id !== id || d.kind !== kind || d.pointer !== e.pointerId) return;
+      e.stopPropagation();
+      reset();
+      if (!d.started) return;
+      const doc = useDocument.getState();
+      const view = useView.getState();
+      const entries = readDesignSections(doc.canvas.sections)?.items;
+      if (doc.readOnly || view.screen || view.tool !== 'select' || view.spacePan || !entries || entries[id] !== d.item ||
+        pageOf(doc.canvas, d.item) !== view.page || !cameraMatches(d)) return;
+      const dx = (e.clientX - d.x) / d.zoom, dy = (e.clientY - d.y) / d.zoom;
+      const w = clampedSize(item.w + dx), h = clampedSize(item.h + dy);
+      if ((!dx && !dy) || (kind === 'resize' && w === item.w && h === item.h)) return;
+      const next = editDesignSections(doc.canvas, kind === 'move' ? { kind, id, dx, dy } : { kind, id, w, h });
+      if (!next) {
+        toast.add({ title: kind === 'move' ? 'Could not move this section. Check if a member is locked.' : 'Could not resize this section.' });
+        return;
+      }
+      doc.updateCanvas(() => next, kind === 'move' ? 'Move section' : 'Resize section');
+    },
+    onPointerCancel: reset,
+    onLostPointerCapture: reset,
+    onDoubleClick: e => e.stopPropagation(),
+    onClick: e => {
+      e.stopPropagation();
+      if (ignoreClick.current && e.detail) { ignoreClick.current = false; return; }
+      open(id);
+    },
+  });
+
+  const overlapsBoard = (left: number, top: number, width: number, height: number): boolean => boardPaths.some(path => {
+    const b = canvas.boards[path];
+    return b && camera.x + b.x * camera.zoom < left + width && camera.x + (b.x + b.w) * camera.zoom > left &&
+      camera.y + b.y * camera.zoom < top + height && camera.y + (b.y + b.h) * camera.zoom > top;
+  });
+
   return (
     <div className="design-section-controls" style={theme}>
       {items.map(([id, item]) => {
@@ -62,62 +127,30 @@ export function SectionHandles({ items, boardPaths }: { items: readonly Item[]; 
         const left = camera.x + (item.x + 4 * scale) * camera.zoom;
         const bottom = camera.y + (item.y - gap + (anchor - 22) * (1 - scale)) * camera.zoom;
         const width = Math.min(item.w * camera.zoom - 8, Math.max(32, (item.title.length * 9 + 12) * visualScale));
-        // A later artboard overlapping the title keeps its own pointer area.
-        const blocked = boardPaths.some(path => {
-          const b = canvas.boards[path];
-          return b && camera.x + b.x * camera.zoom < left + width && camera.x + (b.x + b.w) * camera.zoom > left &&
-            camera.y + b.y * camera.zoom < bottom && camera.y + (b.y + b.h) * camera.zoom > bottom - 22 * visualScale;
-        });
-        if (blocked) return null;
-        return <button key={id} type="button" data-section-handle={id}
-          className="design-section-handle" aria-label={`Manage ${item.title}`} title={`Drag to move · Click to manage ${item.title}`}
-          style={{ left, top: bottom - 22 * visualScale, width, height: 22 * visualScale }}
-          onPointerDown={e => {
-            e.stopPropagation();
-            if (e.button !== 0 || !e.isPrimary) return;
-            ignoreClick.current = false;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            drag.current = { id, pointer: e.pointerId, x: e.clientX, y: e.clientY, worldX: camera.x, worldY: camera.y, zoom: camera.zoom, started: false, item };
-          }}
-          onPointerMove={e => {
-            const d = drag.current;
-            if (d?.id !== id || d.pointer !== e.pointerId) return;
-            e.stopPropagation();
-            if (d.worldX !== camera.x || d.worldY !== camera.y || d.zoom !== camera.zoom) { ignoreClick.current = true; reset(); return; }
-            const dx = e.clientX - d.x, dy = e.clientY - d.y;
-            if (!d.started && Math.hypot(dx, dy) < 4) return;
-            d.started = true;
-            ignoreClick.current = true;
-            setGhost({ id, dx, dy });
-          }}
-          onPointerUp={e => {
-            const d = drag.current;
-            if (d?.id !== id || d.pointer !== e.pointerId) return;
-            e.stopPropagation();
-            reset();
-            if (!d.started) return;
-            const doc = useDocument.getState();
-            const view = useView.getState();
-            const entries = readDesignSections(doc.canvas.sections)?.items;
-            if (doc.readOnly || view.screen || view.tool !== 'select' || view.spacePan || !entries || entries[id] !== d.item ||
-              pageOf(doc.canvas, d.item) !== view.page || d.worldX !== camera.x || d.worldY !== camera.y || d.zoom !== camera.zoom) return;
-            const dx = (e.clientX - d.x) / d.zoom, dy = (e.clientY - d.y) / d.zoom;
-            if (!dx && !dy) return;
-            const next = editDesignSections(doc.canvas, { kind: 'move', id, dx, dy });
-            if (!next) { toast.add({ title: 'Could not move this section. Check if a member is locked.' }); return; }
-            doc.updateCanvas(() => next, 'Move section');
-          }}
-          onPointerCancel={reset} onLostPointerCapture={reset}
-          onDoubleClick={e => e.stopPropagation()}
-          onClick={e => {
-            e.stopPropagation();
-            if (ignoreClick.current && e.detail) { ignoreClick.current = false; return; }
-            open(id);
-          }}
-        />;
+        const corner = 24;
+        const right = camera.x + (item.x + item.w) * camera.zoom;
+        const base = camera.y + (item.y + item.h) * camera.zoom;
+        const cornerLeft = right - corner / 2, cornerTop = base - corner / 2;
+        return <div key={id} className="design-section-control-group">
+          {!overlapsBoard(left, bottom - 22 * visualScale, width, 22 * visualScale) ? <button
+            type="button" data-section-handle={id} className="design-section-handle" aria-label={`Manage ${item.title}`}
+            title={`Drag to move · Click to manage ${item.title}`}
+            style={{ left, top: bottom - 22 * visualScale, width, height: 22 * visualScale }}
+            {...handlers(id, item, 'move')} /> : null}
+          {!overlapsBoard(cornerLeft, cornerTop, corner, corner) ? <button
+            type="button" data-section-handle={id} data-section-resize="" className="design-section-handle design-section-resize"
+            aria-label={`Resize ${item.title}`} title={`Drag to resize · Click for exact size`}
+            style={{ left: cornerLeft, top: cornerTop, width: corner, height: corner }}
+            {...handlers(id, item, 'resize')} /> : null}
+        </div>;
       })}
       {ghost && items.map(([id, item]) => id === ghost.id ? <div key={id} aria-hidden="true" className="design-section-ghost"
-        style={{ left: camera.x + item.x * camera.zoom + ghost.dx, top: camera.y + item.y * camera.zoom + ghost.dy, width: item.w * camera.zoom, height: item.h * camera.zoom }} /> : null)}
+        style={{
+          left: camera.x + item.x * camera.zoom + (ghost.kind === 'move' ? ghost.dx : 0),
+          top: camera.y + item.y * camera.zoom + (ghost.kind === 'move' ? ghost.dy : 0),
+          width: clampedSize(item.w + (ghost.kind === 'resize' ? ghost.dx / camera.zoom : 0)) * camera.zoom,
+          height: clampedSize(item.h + (ghost.kind === 'resize' ? ghost.dy / camera.zoom : 0)) * camera.zoom,
+        }} /> : null)}
     </div>
   );
 }

@@ -162,6 +162,16 @@ it('Design sections render on their own page without intercepting artboards', { 
       assert.ok(await edit.waitFor(`document.querySelector('[role=dialog] select')?.value === 'section-one'`));
       await edit.press('Escape');
       assert.ok(await edit.waitFor(`!document.querySelector('[role=dialog]')`));
+      const corner = `document.querySelector('[data-section-handle="section-one"][data-section-resize]')`;
+      const cornerCenter = await middleOf(edit, corner);
+      assert.ok(cornerCenter, 'A free corner exposes a resize handle');
+      await edit.dragMouse([cornerCenter.x, cornerCenter.y], [cornerCenter.x - 25, cornerCenter.y - 20]);
+      assert.ok(await until(() => index().sections.items['section-one'].w < 960 && index().sections.items['section-one'].h < 650, 10000));
+      assert.equal(index().sections.items['section-one'].x, -40);
+      assert.deepEqual(index().boards['Main.dc.html'], boardBefore, 'Resize does not move or scale members');
+      await undo();
+      assert.ok(await until(() => index().sections.items['section-one'].w === 960 && index().sections.items['section-one'].h === 650, 10000));
+
       assert.deepEqual(edit.problems, []);
     } finally { await edit.close(); }
 
