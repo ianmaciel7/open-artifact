@@ -246,7 +246,7 @@ describe('the words that ask before a move changes who can open it', () => {
 
 // ---------- the store ----------
 
-function siteStore(options: { artifacts?: PageArtifact[]; folders?: PageFolder[]; move?: FolderApi['move']; share?: boolean } = {}) {
+function siteStore(options: { artifacts?: PageArtifact[]; folders?: PageFolder[]; move?: FolderApi['move']; share?: boolean; storage?: PageHost['storage'] } = {}) {
   const artifacts = options.artifacts ?? [];
   const folderRecords = options.folders ?? [];
   const calls: unknown[][] = [];
@@ -291,6 +291,7 @@ function siteStore(options: { artifacts?: PageArtifact[]; folders?: PageFolder[]
     show: async () => ({ sessionGone: false }),
     copy: async () => {},
     visible: () => true,
+    storage: options.storage ?? null,
     ...(options.share ? { shareFolder: (folder: PageFolder) => void shared.push(folder.id) } : {}),
   };
   const store = createPageStore({ api, host, t, eventDelayMs: 0 });
@@ -299,6 +300,21 @@ function siteStore(options: { artifacts?: PageArtifact[]; folders?: PageFolder[]
 
 describe('the store on a site’s library', () => {
   const team = fold('fld_t000000000', 'Team', null, { role: 'owner', can: OWNER, shared: true });
+
+  it('remembers the filter reset after creating a folder without resetting the sort', async () => {
+    const values = new Map<string, string>();
+    const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => void values.set(key, value) };
+    const freshStore = () => siteStore({ folders: [team], storage }).store;
+    const first = freshStore();
+    first.getState().setFilters({ sort: 'name', sharing: 'shared', site: 'cloud', pinned: true });
+    assert.equal(freshStore().getState().filters.pinned, true);
+    assert.equal(await first.getState().createFolder('Team', null), null);
+    const saved = freshStore().getState().filters;
+    assert.equal(saved.pinned, false);
+    assert.equal(saved.sharing, 'any');
+    assert.equal(saved.site, null);
+    assert.equal(saved.sort, 'name');
+  });
 
   it('a move that changes who can open it: back where it was, and the dialog asks; Cancel moves nothing', async () => {
     const refusal = preview({ gains: { people: 2, link: false }, digest: 'first' });

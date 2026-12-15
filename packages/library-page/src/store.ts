@@ -754,11 +754,11 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           return createFailure(error, t, get().limits);
         }
         // The new folder shows where it was made: the search and the filters that could hide it go.
+        get().clearFilters();
         set({
           folders: [...get().folders.filter((f) => f.id !== made.id), made],
           folderDialog: null,
           query: '',
-          filters: { ...NO_FILTERS, sort: get().filters.sort },
         });
         get().showToast(t('folder.created', { name: folderLabel(made, t) }));
         if (then) await get().move(then, made.id, { quiet: true });
