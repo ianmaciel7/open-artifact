@@ -39,6 +39,12 @@
 
 import { MAX_HTML_STATE_CHARS } from './schema.ts';
 
+/** Host frame attributes for this runtime. Never add same-origin or navigation privileges. */
+export const EMBED_FRAME_ATTRIBUTES = Object.freeze({
+  sandbox: 'allow-scripts',
+  referrerPolicy: 'no-referrer',
+} as const);
+
 /** The Content Security Policy of every embed: inline code only, nothing from the network. */
 export const EMBED_CSP = [
   "default-src 'none'",
