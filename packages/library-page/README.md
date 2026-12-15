@@ -257,9 +257,10 @@ Every class starts with `oa-` (the page; `oa-set-` in the settings view) or `oau
 reaches nothing around the page.
 The layout and filters are kept under `open-artifacts.view` and `open-artifacts.filters.v1` in `PageHost.storage`;
 older local `open-artifacts.site-view` choices are restored when no saved filters exist. Search, open menus and
-dialogs are transient. Hosts with multiple identities should pass `scopedViewStorage(storage, scope)` with a stable,
-unique scope per identity (including a separate visitor scope), so a shared browser does not restore another account's
-preferences. The existing Clear filters action keeps the sort order; Reset view restores defaults.
+dialogs are transient. Restored types, projects and sites that the first loaded list does not hold are dropped from the
+filters. Hosts with multiple identities should pass `scopedViewStorage(storage, scope)` with a stable, unique scope per
+identity (including a separate visitor scope; `viewScope(userId)` gives `user:<id>` for a non-empty id and `visitor`
+otherwise), so a shared browser does not restore another account's preferences. The existing Clear filters action keeps the sort order; Reset view restores defaults.
 
 ## Test
 
