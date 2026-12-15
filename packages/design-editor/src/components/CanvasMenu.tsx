@@ -4,7 +4,7 @@
  */
 
 import { ContextMenu } from '@base-ui/react/context-menu';
-import { useMemo, useState, type ReactElement } from 'react';
+import { createContext, useContext, useMemo, useState, type ReactElement } from 'react';
 import { cn } from '@openartifactsai/ui';
 import { boardsOnPage, notesOnPage, pageOf, readDesignSections, unlockedObjects } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
@@ -41,21 +41,24 @@ import { describeElement } from '../lib/outline.ts';
 /** Why a piece's Rename is off. */
 const LOOSE_PIECE_RENAME = 'A loose piece shows no title on the canvas. Rename it in Layers.';
 
+const SectionMenuContext = createContext<(id: string) => void>(() => {});
+export const useOpenSectionSettings = () => useContext(SectionMenuContext);
+
 /** Wraps the canvas root, which becomes the menu's trigger. */
 export function CanvasMenu({ children }: { children: ReactElement<Record<string, unknown>> }) {
-  const [manageSections, setManageSections] = useState(false);
+  const [sectionTarget, setSectionTarget] = useState<string | null>(null);
   return (
-    <>
+    <SectionMenuContext.Provider value={setSectionTarget}>
     <ContextMenu.Root>
       <ContextMenu.Trigger render={children} />
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-[1000]">
-          <MenuPopup openSections={() => setManageSections(true)} />
+          <MenuPopup openSections={() => setSectionTarget('')} />
         </ContextMenu.Positioner>
       </ContextMenu.Portal>
     </ContextMenu.Root>
-    {manageSections ? <SectionSettings onClose={() => setManageSections(false)} /> : null}
-    </>
+    {sectionTarget !== null ? <SectionSettings sectionId={sectionTarget} onClose={() => setSectionTarget(null)} /> : null}
+    </SectionMenuContext.Provider>
   );
 }
 

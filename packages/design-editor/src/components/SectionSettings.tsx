@@ -10,13 +10,14 @@ const fields = [['x', 'X position'], ['y', 'Y position'], ['w', 'Width'], ['h', 
 const draftOf = (s: DesignSection) => ({ title: s.title, x: String(s.x), y: String(s.y), w: String(s.w), h: String(s.h) });
 
 /** Page-scoped controls outside the hit-test layers, so keyboard and pointer access work in both renderers. */
-export function SectionSettings({ onClose }: { onClose: () => void }) {
+export function SectionSettings({ sectionId, onClose }: { sectionId: string; onClose: () => void }) {
   const canvas = useDocument(s => s.canvas);
   const page = useView(s => s.page);
   const items = Object.entries(readDesignSections(canvas.sections)?.items ?? {}).filter(([, s]) => pageOf(canvas, s) === page);
-  const [id, setId] = useState(items[0]?.[0] ?? '');
-  const [original, setOriginal] = useState(items[0]?.[1]);
-  const [draft, setDraft] = useState(() => items[0] ? draftOf(items[0][1]) : { title: '', x: '', y: '', w: '', h: '' });
+  const initial = items.find(([key]) => key === sectionId) ?? items[0];
+  const [id, setId] = useState(initial?.[0] ?? '');
+  const [original, setOriginal] = useState(initial?.[1]);
+  const [draft, setDraft] = useState(() => initial ? draftOf(initial[1]) : { title: '', x: '', y: '', w: '', h: '' });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState('');
   const selected = items.find(([key]) => key === id)?.[1];

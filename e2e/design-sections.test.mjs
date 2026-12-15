@@ -4,7 +4,7 @@ import path from 'node:path';
 import { it } from 'node:test';
 import { createTypeServer } from '../packages/type-server/src/server.ts';
 import { findChrome, launch } from './lib/browser.mjs';
-import { buttonNamed, clickOn } from './lib/editor.mjs';
+import { buttonNamed, clickOn, middleOf } from './lib/editor.mjs';
 import { until } from './lib/http.mjs';
 import { copyFixture, repoRoot, tmpDir } from './lib/target.mjs';
 
@@ -146,6 +146,22 @@ it('Design sections render on their own page without intercepting artboards', { 
         index().boards['Main.dc.html'] && !index().boards['Main.dc.html'].section, 10000));
       await undo();
       assert.ok(await until(() => index().boards['Main.dc.html']?.section === 'section-one', 10000));
+      const handle = `document.querySelector('[data-section-handle="section-one"]')`;
+      const center = await middleOf(edit, handle);
+      assert.ok(center, 'Section title has a pointer handle');
+      await edit.dragMouse([center.x, center.y], [center.x + 40, center.y + 24]);
+      assert.ok(await until(() => index().sections.items['section-one'].x > -40 && index().boards['Main.dc.html'].x > boardBefore.x, 10000));
+      assert.notEqual(index().sections.items['section-one'].y, -40);
+      assert.equal(index().sections.items['section-one'].x + 40, index().boards['Main.dc.html'].x - boardBefore.x);
+      assert.ok(!(await edit.evaluate(`!!document.querySelector('[role=dialog]')`)), 'Dragging does not open the dialog');
+      await undo();
+      assert.ok(await until(() => index().sections.items['section-one'].x === -40 &&
+        index().boards['Main.dc.html'].x === boardBefore.x, 10000));
+      await edit.evaluate(`(${handle}).focus()`);
+      await edit.press('Enter');
+      assert.ok(await edit.waitFor(`document.querySelector('[role=dialog] select')?.value === 'section-one'`));
+      await edit.press('Escape');
+      assert.ok(await edit.waitFor(`!document.querySelector('[role=dialog]')`));
       assert.deepEqual(edit.problems, []);
     } finally { await edit.close(); }
 

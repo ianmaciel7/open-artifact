@@ -68,7 +68,7 @@ import { NoteView } from './NoteView.tsx';
 import { Overlay } from './Overlay.tsx';
 import { CommentCapture, CommentPins } from './comments/CommentPins.tsx';
 import { PresenceLayer } from './Presence.tsx';
-import { SectionBackdrop } from './SectionBackdrop.tsx';
+import { SectionBackdrop, SectionHandles } from './SectionBackdrop.tsx';
 import { CanvasMenu } from './CanvasMenu.tsx';
 import { setMenuPoint } from '../services/clipboard.ts';
 import { isLive, liveAll, startLive, useLive } from '../services/live.ts';
@@ -836,6 +836,7 @@ export function Canvas() {
   };
 
   const onPointerDownCapture = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.target instanceof Element && event.target.closest('[data-section-handle]')) return;
     if (startTouch(event)) return;
     const engine = activeEngine();
     if (!engine || event.target !== engine.canvas) return;
@@ -1671,6 +1672,7 @@ export function Canvas() {
       ) : (
         <DomWorld boards={boards} notes={notes} sections={sections} />
       )}
+      {!readOnly && tool === 'select' && !spacePan && sections.length ? <SectionHandles items={sections} boardPaths={boards} /> : null}
       <CommentCapture />
       <div className="pointer-events-none absolute inset-0 z-[3]">
         <Overlay boards={boards} engine={renderer === 'engine'} renamingBoard={renamingBoard} onRenameDone={() => useView.getState().setRenamingBoard(null)} />

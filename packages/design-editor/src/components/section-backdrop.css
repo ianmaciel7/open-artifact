@@ -49,3 +49,30 @@
   text-shadow: 0 0 2px var(--section-paper), 0 0 2px var(--section-paper), 0 0 4px var(--section-paper);
   transform-origin: -4px calc(100% + 6px);
 }
+
+.design-section-controls {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.design-section-handle {
+  pointer-events: auto;
+  position: absolute;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  cursor: grab;
+  touch-action: none;
+}
+.design-section-handle:active {
+  cursor: grabbing;
+}
+.design-section-handle:is(:hover, :focus-visible) {
+  outline: 1px solid var(--color-chrome-accent);
+  outline-offset: 1px;
+}
+.design-section-ghost {
+  position: absolute;
+  outline: 1px dashed var(--color-chrome-accent);
+}
