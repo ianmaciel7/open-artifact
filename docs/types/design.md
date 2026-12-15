@@ -119,3 +119,5 @@ The Design core can store versioned Section metadata in `project/canvas.json`; t
 ### Optional fidelity contract
 
 A Design project may include `project/fidelity-contract.json` (`id: "FID-003"`, versions 1–3, stages Blockframe/LoFi/MidFi/HiFi). The native check validates bounded literal evidence, region order, preview dimensions and declared dialog states. Set `enforceOnWrite: true` only after a clean check to reject invalid proposed file batches on the type-server publish and hosted Link/MCP file-write paths. Disable enforcement in a separate contract-only edit if necessary. This is a source-level gate, not visual approval or a runtime accessibility test. It does not execute project scripts, cover every editor-internal save route, or provide a cross-client transaction.
+
+Run `open-artifacts-type-server design-sections <dir>` to list section IDs, geometry, pages and member artboards as JSON without changing the canvas.

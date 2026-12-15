@@ -116,3 +116,5 @@ Design 核心可在 `project/canvas.json` 保存带版本的分区元数据；�
 ### 可选的保真度契约
 
 Design 项目可包含 `project/fidelity-contract.json`（`id: "FID-003"`，版本 1–3，阶段 Blockframe/LoFi/MidFi/HiFi）。原生检查验证有界的字面证据、区域顺序、预览尺寸和声明的对话框状态。检查通过后，设置 `enforceOnWrite: true` 可在类型服务器发布及托管 Link/MCP 文件写入时拒绝无效批次。需要关闭时，请单独修改契约。此检查只针对源文件，不代表视觉审批或运行时可访问性验证，不执行项目脚本，也不保证所有编辑器内部保存路径或跨客户端事务。
+
+运行 `open-artifacts-type-server design-sections <dir>`，以 JSON 列出分区 ID、几何信息、页面和成员画板，不会修改画布。

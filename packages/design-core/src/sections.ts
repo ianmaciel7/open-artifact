@@ -100,6 +100,24 @@ export function sectionsAfterDeletingPage(canvas: Canvas, page: string): Canvas 
   return { ...canvas, sections: { ...sections, items: Object.fromEntries(entries) } };
 }
 
+/** Read-only listing of section geometry and valid artboard membership. */
+export function listDesignSections(canvas: Canvas) {
+  const sections = readDesignSections(canvas.sections);
+  if (canvas.sections !== undefined && !sections) throw new Error('Unsupported or malformed Design sections.');
+  const members = new Map<string, string[]>();
+  for (const [path, board] of Object.entries(canvas.boards)) {
+    const id = sectionOfBoard(canvas, board);
+    if (!id) continue;
+    const list = members.get(id) ?? [];
+    list.push(path);
+    members.set(id, list);
+  }
+  return Object.entries(sections?.items ?? {}).map(([id, item]) => ({
+    id, title: item.title, page: pageOf(canvas, item), x: item.x, y: item.y, w: item.w, h: item.h,
+    artboards: members.get(id) ?? [],
+  }));
+}
+
 /** Returns all issues without changing the index. Shared by the CLI, MCP and editor. */
 export function checkDesignSections(canvas: Canvas): string[] {
   const problems: string[] = [];

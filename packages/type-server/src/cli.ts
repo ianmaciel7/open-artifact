@@ -41,6 +41,7 @@ import { daemonFromEnv, envPort, typeServerEnv } from './daemon.ts';
 import { mimeOf } from './http.ts';
 import { createTypeServer, detectType, type OpenResult } from './server.ts';
 import { ArtifactStore, writeAtomic } from './store.ts';
+import { listDesignSections, parseCanvas } from '@openartifactsai/design-core';
 import { groupUploadRecord, prepareSystemUpload } from './design-system-upload.ts';
 import { assetKey, generateSystemFiles, hasMarker, normalizeSystemIndex } from '@openartifactsai/design-system-core';
 import { TYPES, contentDirOf, isTypeName, type TypeName } from './types.ts';
@@ -265,6 +266,21 @@ async function cmdGenerate(args: Args): Promise<number> {
   }
   if (!changed) console.log('Generated files are up to date.');
   return 0;
+}
+
+async function cmdDesignSections(args: Args): Promise<void> {
+  const root = artifactRoot(args);
+  if (await typeOf(root, args) !== 'design') throw new UsageError('design-sections works on Design artifacts only.');
+  const source = await readFile(join(root, 'project/canvas.json'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+    throw new UsageError(`Cannot read project/canvas.json (${error.code ?? 'unknown error'}).`);
+  });
+  const { canvas, error } = parseCanvas(source);
+  if (error) throw new UsageError('project/canvas.json contains invalid JSON.');
+  try {
+    console.log(JSON.stringify({ sections: listDesignSections(canvas) }, null, 2));
+  } catch (error) {
+    throw new UsageError(error instanceof Error ? error.message : String(error));
+  }
 }
 
 async function cmdCheck(args: Args): Promise<number> {
@@ -689,6 +705,7 @@ const USAGE = `open-artifacts-type-server <command>
   history <dir> restore <n> [path…]
                                 Bring version n back (every file, or the paths given);
                                 the restore is a new version and open pages update.
+  design-sections <dir>       List Design sections, bounds, page IDs and member artboards as JSON.
   read-db <dir> [path] [--text] Print a db-backed artifact's documents (whiteboard, data): all paths,
                                 one collection (elements) or one document (board/meta);
                                 --text prints one document's text field as it is.
@@ -802,6 +819,9 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdContext(args);
       case 'history':
         return await cmdHistory(args.positional.slice(1), { json: args.flags.has('json'), all: args.flags.has('all') });
+      case 'design-sections':
+        await cmdDesignSections(args);
+        return 0;
       case 'read-db':
         return await cmdReadDb(args.positional.slice(1), { text: args.flags.has('text') });
       case 'write-db':

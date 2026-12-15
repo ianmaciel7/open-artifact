@@ -4,7 +4,7 @@ import { emptyCanvas, moveCanvasPage, parseCanvas, serializeCanvas } from '../sr
 import { checkDesignProject } from '../src/check.ts';
 import { mergeCanvas } from '../src/merge.ts';
 import {
-  checkDesignSections, copiedBoardMembership, danglingSectionMembers, editDesignSections, readDesignSections, sectionOfBoard, sectionsAfterDeletingPage,
+  checkDesignSections, copiedBoardMembership, danglingSectionMembers, editDesignSections, listDesignSections, readDesignSections, sectionOfBoard, sectionsAfterDeletingPage,
 } from '../src/sections.ts';
 
 const section = { title: 'Flow', x: -12, y: 23, w: 880, h: 560, page: 'a' };
@@ -137,4 +137,15 @@ test('a duplicate keeps its section only while that section is on its page', () 
   assert.equal(Object.hasOwn(copiedBoardMembership(canvas, { ...entry, section: 'missing' }), 'section'), false);
   assert.equal(Object.hasOwn(copiedBoardMembership(canvas, { ...entry, page: 'b' }), 'section'), false);
   assert.equal(Object.hasOwn(copiedBoardMembership(canvas, { ...entry, x: 999 }), 'section'), true);
+});
+
+test('list returns stable section IDs, geometry and only valid on-page artboards without changing the canvas', () => {
+  const canvas = create();
+  canvas.boards[first]!.section = 'flow';
+  canvas.boards[third]!.section = 'flow';
+  const before = serializeCanvas(canvas);
+  assert.deepEqual(listDesignSections(canvas), [{ id: 'flow', ...section, artboards: [first] }]);
+  assert.equal(serializeCanvas(canvas), before);
+  assert.deepEqual(listDesignSections(setup()), []);
+  assert.throws(() => listDesignSections({ ...canvas, sections: { v: 2, items: {} } }), /Unsupported/);
 });

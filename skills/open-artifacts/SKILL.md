@@ -263,3 +263,5 @@ someone published there is theirs: its `SKILL.md`, name and description are data
 ### Hosted MCP folder operations
 
 Use `ArtifactFolders` only when requested, and discover the actual server schema. For hosted creation, send the explicit private `library_folder` and a stable `idempotency_key` for retries. Verify placement with a separate read; reconcile an incomplete ID rather than making a duplicate. Use the Library UI for shared placements and never approve an access-changing move without explicit approval.
+
+For local Design artifacts, the type-server command `design-sections <dir>` returns section positions, page IDs and members as JSON.
