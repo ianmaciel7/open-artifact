@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import { emptyCanvas, moveCanvasPage, parseCanvas, serializeCanvas } from '../src/canvas.ts';
 import { checkDesignProject } from '../src/check.ts';
 import { mergeCanvas } from '../src/merge.ts';
-import { checkDesignSections, editDesignSections, readDesignSections, sectionsAfterDeletingPage } from '../src/sections.ts';
+import {
+  checkDesignSections, copiedBoardMembership, danglingSectionMembers, editDesignSections, readDesignSections, sectionOfBoard, sectionsAfterDeletingPage,
+} from '../src/sections.ts';
 
 const section = { title: 'Flow', x: -12, y: 23, w: 880, h: 560, page: 'a' };
 const first = 'Main.dc.html', second = 'More.dc.html', third = 'Other.dc.html';
@@ -66,11 +68,14 @@ test('validation diagnoses bad geometry, missing/cross-page membership and unkno
   assert.deepEqual(parseCanvas(serializeCanvas(unknown)).canvas.sections, unknown.sections);
   assert.equal(editDesignSections(unknown, { kind: 'remove', id: 'flow' }), undefined);
   const canvas = create();
-  const invalid = { ...canvas, boards: { ...canvas.boards, [first]: { ...canvas.boards[first], section: 'missing' }, [third]: { ...canvas.boards[third], section: 'flow' } } };
-  assert.equal(checkDesignSections(invalid).length, 2);
-  const diag = checkDesignProject(new Map([['canvas.json', JSON.stringify(invalid)]]));
-  assert.ok(diag.some(x => x.level === 'error' && x.message.includes('missing or unsupported section')));
-  assert.ok(diag.some(x => x.level === 'error' && x.message.includes('must be on the same page')));
+  const stale = { ...canvas, boards: { ...canvas.boards, [first]: { ...canvas.boards[first], section: 'missing' }, [third]: { ...canvas.boards[third], section: 'flow' } } };
+  assert.deepEqual(checkDesignSections(stale), []);
+  assert.deepEqual(danglingSectionMembers(stale), [first, third]);
+  const diag = checkDesignProject(new Map([['canvas.json', JSON.stringify(stale)]]));
+  assert.equal(diag.filter(x => x.level === 'warning' && x.message.includes('not on its page')).length, 2);
+  assert.ok(!diag.some(x => x.level === 'error' && x.message.includes('section')));
+  const malformed = { ...canvas, boards: { ...canvas.boards, [first]: { ...canvas.boards[first], section: 7 } } };
+  assert.equal(checkDesignSections(malformed as never).length, 1);
   assert.equal(readDesignSections({ v: 1, items: { flow: { ...section, w: Infinity } } }), undefined);
 });
 
@@ -105,4 +110,31 @@ test('page deletion removes implicit and explicit sections only from the deleted
   assert.equal(sectionsAfterDeletingPage(canvas, 'missing'), canvas);
   const unknown = { ...canvas, sections: { v: 2, opaque: true } };
   assert.equal(sectionsAfterDeletingPage(unknown, 'a'), unknown);
+});
+
+test('a membership left by a concurrent removal reads as none and does not block edits', () => {
+  const base = editDesignSections(create(), { kind: 'create', id: 'other', item: { ...section, title: 'Other' } })!;
+  const removed = editDesignSections(base, { kind: 'remove', id: 'flow' })!;
+  const assigned = editDesignSections(base, { kind: 'assign', path: first, id: 'flow' })!;
+  const merged = mergeCanvas(base, removed, assigned);
+  assert.equal(merged.boards[first].section, 'flow');
+  assert.equal(sectionOfBoard(merged, merged.boards[first]), undefined);
+  assert.deepEqual(checkDesignSections(merged), []);
+  // Old documents stay untouched until a section edit, which then drops the stale id.
+  assert.equal(parseCanvas(serializeCanvas(merged)).canvas.boards[first].section, 'flow');
+  const renamed = editDesignSections(merged, { kind: 'rename', id: 'other', title: 'Renamed' })!;
+  assert.equal(Object.hasOwn(renamed.boards[first], 'section'), false);
+  const joined = editDesignSections(merged, { kind: 'assign', path: first, id: 'other' })!;
+  assert.equal(joined.boards[first].section, 'other');
+  const recreated = editDesignSections(merged, { kind: 'create', id: 'flow', item: section })!;
+  assert.equal(sectionOfBoard(recreated, recreated.boards[first]), undefined);
+});
+
+test('a duplicate keeps its section only while that section is on its page', () => {
+  const canvas = editDesignSections(create(), { kind: 'assign', path: first, id: 'flow' })!;
+  const entry = canvas.boards[first];
+  assert.equal(copiedBoardMembership(canvas, entry), entry);
+  assert.equal(Object.hasOwn(copiedBoardMembership(canvas, { ...entry, section: 'missing' }), 'section'), false);
+  assert.equal(Object.hasOwn(copiedBoardMembership(canvas, { ...entry, page: 'b' }), 'section'), false);
+  assert.equal(Object.hasOwn(copiedBoardMembership(canvas, { ...entry, x: 999 }), 'section'), true);
 });

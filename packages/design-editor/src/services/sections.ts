@@ -1,4 +1,4 @@
-import { editDesignSections, pageOf, readDesignSections } from '@openartifactsai/design-core';
+import { editDesignSections, pageOf, readDesignSections, sectionOfBoard } from '@openartifactsai/design-core';
 import { toast } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
@@ -12,7 +12,7 @@ export function addCanvasSection(): void {
   if (selection.kind !== 'none' && (selection.kind !== 'objects' || selection.notes.length || !selection.boards.length)) return;
   const paths = selection.kind === 'objects' ? selection.boards : [];
   const members = paths.map(path => doc.canvas.boards[path]);
-  if (members.some(b => !b || b.locked || b.section || pageOf(doc.canvas, b) !== page)) {
+  if (members.some(b => !b || b.locked || sectionOfBoard(doc.canvas, b) || pageOf(doc.canvas, b) !== page)) {
     toast.add({ title: 'Select unlocked artboards without a section.' });
     return;
   }

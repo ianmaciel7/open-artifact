@@ -6,6 +6,7 @@
 import {
   addNoteCopies,
   anyLockedObject,
+  copiedBoardMembership,
   freshGroupId,
   freshId,
   groupItems,
@@ -208,7 +209,8 @@ function duplicateObjects(doc: ReturnType<typeof useDocument.getState>, boards: 
     const name = freeBoardName(path.replace(/\.dc\.html$/, '').replace(/^.*\//, ''), taken);
     taken.add(name);
     const at = by ? { x: Math.round(entry.x + by.dx), y: Math.round(entry.y + by.dy) } : { x: entry.x + entry.w + 80 };
-    useDocument.getState().createBoard(name, source, { ...withoutLock(entry), ...at });
+    // The copy stays on this page, so it keeps a section that is still there.
+    useDocument.getState().createBoard(name, source, { ...copiedBoardMembership(doc.canvas, withoutLock(entry)), ...at });
     newBoards.push(name);
   }
   let newNotes: string[] = [];

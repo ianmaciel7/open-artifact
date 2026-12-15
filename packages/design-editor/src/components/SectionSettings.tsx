@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { editDesignSections, MAX_SECTION_SIZE, MIN_SECTION_SIZE, pageOf, readDesignSections, type DesignSection } from '@openartifactsai/design-core';
+import { editDesignSections, MAX_SECTION_SIZE, MIN_SECTION_SIZE, pageOf, readDesignSections, sectionOfBoard, type DesignSection } from '@openartifactsai/design-core';
 import { Button, Dialog } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
@@ -117,7 +117,7 @@ export function AddSectionMembers({ boards, onClose }: { boards: readonly string
     let next = doc.canvas;
     for (const path of boards) {
       const board = next.boards[path];
-      const changed = board && !board.section ? editDesignSections(next, { kind: 'assign', id: target, path }) : undefined;
+      const changed = board && !sectionOfBoard(next, board) ? editDesignSections(next, { kind: 'assign', id: target, path }) : undefined;
       if (!changed) {
         setError('An artboard was locked, moved to another page, removed, or already belongs to a section. Nothing was changed.');
         return;

@@ -6,7 +6,7 @@
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { createContext, useContext, useMemo, useState, type ReactElement } from 'react';
 import { cn } from '@openartifactsai/ui';
-import { boardsOnPage, notesOnPage, pageOf, readDesignSections, unlockedObjects } from '@openartifactsai/design-core';
+import { boardsOnPage, notesOnPage, pageOf, readDesignSections, sectionOfBoard, unlockedObjects } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView, type Selection } from '../state/view.ts';
 import {
@@ -108,12 +108,13 @@ function MenuItems({ openSections, addToSection }: SectionActions) {
     return Object.values(readDesignSections(s.canvas.sections)?.items ?? {}).some(section => pageOf(s.canvas, section) === page);
   });
   const canManageSections = !readOnly && !onScreen && hasSections;
-  const boards = useDocument((s) => s.canvas.boards);
+  const canvas = useDocument((s) => s.canvas);
+  const boards = canvas.boards;
   const sectionBoards = selection.kind === 'objects' && !selection.notes.length ? selection.boards : [];
   const canMakeSection = !readOnly && !onScreen && (selection.kind === 'none' ||
-    sectionBoards.length > 0 && sectionBoards.every(path => boards[path] && !boards[path]!.locked && !boards[path]!.section));
+    sectionBoards.length > 0 && sectionBoards.every(path => boards[path] && !boards[path]!.locked && !sectionOfBoard(canvas, boards[path]!)));
   const canDetachSection = !readOnly && !onScreen && sectionBoards.length === 1 &&
-    Boolean(boards[sectionBoards[0]!]?.section && !boards[sectionBoards[0]!]?.locked);
+    Boolean(boards[sectionBoards[0]!] && sectionOfBoard(canvas, boards[sectionBoards[0]!]!) && !boards[sectionBoards[0]!]!.locked);
   const sectionActions = canMakeSection || canDetachSection || canManageSections ? (<>
     <ChromeMenuSeparator />
     {canMakeSection ? <ChromeMenuItem onSelect={addCanvasSection}>Create section</ChromeMenuItem> : null}

@@ -91,7 +91,7 @@ export function SectionHandles({ items, boardPaths }: { items: readonly Item[]; 
       const entries = readDesignSections(doc.canvas.sections)?.items;
       if (doc.readOnly || view.screen || view.tool !== 'select' || view.spacePan || !entries || entries[id] !== d.item ||
         pageOf(doc.canvas, d.item) !== view.page || !cameraMatches(d)) return;
-      const dx = (e.clientX - d.x) / d.zoom, dy = (e.clientY - d.y) / d.zoom;
+      const dx = Math.round((e.clientX - d.x) / d.zoom), dy = Math.round((e.clientY - d.y) / d.zoom);
       const w = clampedSize(item.w + dx), h = clampedSize(item.h + dy);
       if ((!dx && !dy) || (kind === 'resize' && w === item.w && h === item.h)) return;
       const next = editDesignSections(doc.canvas, kind === 'move' ? { kind, id, dx, dy } : { kind, id, w, h });

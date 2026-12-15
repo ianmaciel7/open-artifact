@@ -2,7 +2,7 @@
  * Native Design sections are index metadata, not artboards or Canvas notes.
  * Membership lives on the board so a board can belong to at most one section.
  */
-import { ID_PATTERN, pageOf, type Canvas } from './canvas.ts';
+import { ID_PATTERN, pageOf, type BoardEntry, type Canvas } from './canvas.ts';
 
 export const DESIGN_SECTIONS_VERSION = 1;
 export const MIN_SECTION_SIZE = 48;
@@ -46,6 +46,48 @@ export function readDesignSections(value: unknown): DesignSections | undefined {
   return value as unknown as DesignSections;
 }
 
+/**
+ * The section a board belongs to, or `undefined` when its `section` names no
+ * section on the board's page. Concurrent edits (one person removes a section
+ * while another assigns a board to it) can leave such a stale id behind; it
+ * means no membership rather than a broken document.
+ */
+export function sectionOfBoard(canvas: Canvas, board: { section?: unknown; page?: string }): string | undefined {
+  if (typeof board.section !== 'string') return undefined;
+  const sections = readDesignSections(canvas.sections);
+  const item = sections ? get(sections.items, board.section) : undefined;
+  return item && pageOf(canvas, item) === pageOf(canvas, board) ? board.section : undefined;
+}
+
+/** Boards whose string `section` names no section on their page. An
+ * unsupported section format is reported by the check instead. */
+export function danglingSectionMembers(canvas: Canvas): string[] {
+  if (canvas.sections !== undefined && !readDesignSections(canvas.sections)) return [];
+  return Object.entries(canvas.boards)
+    .filter(([, board]) => typeof board.section === 'string' && !sectionOfBoard(canvas, board))
+    .map(([path]) => path);
+}
+
+/** The canvas without stale memberships; the same object when there are none. */
+export function withoutDanglingSections(canvas: Canvas): Canvas {
+  const stale = danglingSectionMembers(canvas);
+  if (!stale.length) return canvas;
+  const boards = { ...canvas.boards };
+  for (const path of stale) {
+    const { section: _section, ...rest } = boards[path]!;
+    boards[path] = rest;
+  }
+  return { ...canvas, boards };
+}
+
+/** A copy of `entry` that stays on its page of `canvas` (a duplicate): it
+ * keeps its section only when that section exists there. */
+export function copiedBoardMembership<T extends BoardEntry>(canvas: Canvas, entry: T): T {
+  if (entry.section === undefined || sectionOfBoard(canvas, entry)) return entry;
+  const { section: _section, ...rest } = entry;
+  return rest as T;
+}
+
 /** Removes only the known section frames on a page being deleted. Other pages
  * and future section formats are preserved; callers remove the page's artboards
  * in the same transaction. Resolve implicit page membership before deleting it.
@@ -69,10 +111,11 @@ export function checkDesignSections(canvas: Canvas): string[] {
     }
   }
   for (const [path, board] of Object.entries(canvas.boards)) {
-    if (board.section === undefined) continue;
-    const item = typeof board.section === 'string' && sections ? get(sections.items, board.section) : undefined;
-    if (!item) problems.push(`Board "${path}" names a missing or unsupported section.`);
-    else if (pageOf(canvas, item) !== pageOf(canvas, board)) problems.push(`Board "${path}" and its section must be on the same page.`);
+    // A string naming no section on the board's page is a stale membership,
+    // read as none (see danglingSectionMembers); only a malformed value fails.
+    if (board.section !== undefined && (typeof board.section !== 'string' || !validId(board.section))) {
+      problems.push(`Board "${path}" has an invalid section id.`);
+    }
   }
   return problems;
 }
@@ -90,8 +133,10 @@ type SectionEdit =
   | { kind: 'remove'; id: string }
   | { kind: 'assign'; path: string; id: string | null };
 
-export function editDesignSections(canvas: Canvas, edit: SectionEdit): Canvas | undefined {
-  if (checkDesignSections(canvas).length) return undefined;
+export function editDesignSections(original: Canvas, edit: SectionEdit): Canvas | undefined {
+  if (checkDesignSections(original).length) return undefined;
+  // An edit also drops stale memberships, so a removed section's id can't come back to life.
+  const canvas = withoutDanglingSections(original);
   const current = readDesignSections(canvas.sections) ?? { v: 1, items: {} };
   const items = { ...current.items };
   const boards = { ...canvas.boards };
