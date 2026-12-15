@@ -260,6 +260,8 @@ export type ElementAuthor = 'agent';
 /** Fields every element may carry. */
 export interface ElementBase {
   id: ElementId;
+  /** Missing means the original legacy page. */
+  pageId?: string;
   /** Rotation in whole degrees, in (-180, 180]; only on rotatable types, never 0. */
   turn?: number;
   /** Locked elements cannot be moved, deleted, restyled or grouped. */

@@ -1,4 +1,4 @@
-import { ELEMENT_ID_PATTERN } from './schema.ts';
+import { arrowEndIds, ELEMENT_ID_PATTERN, isBoxElement, type BoardContent, type BoardElement } from './schema.ts';
 
 /** Optional metadata document. Existing boards do not need a rewritten snapshot. */
 export const BOARD_PAGES_PATH = 'board/pages';
@@ -71,4 +71,18 @@ export function moveBoardPage(record: BoardPagesRecord, id: string, afterId: str
   if (afterId !== null && index < 0) return record;
   pages.splice(index + 1, 0, page);
   return pages.every((p, i) => p === record.pages[i]) ? record : { ...record, pages };
+}
+
+
+/** Only missing ownership is legacy; references to unknown pages must not leak into the first page. */
+export function elementPageId(element: Pick<BoardElement, 'pageId'>): string {
+  return element.pageId ?? DEFAULT_BOARD_PAGE_ID;
+}
+
+/** Projects elements for page-aware clients without rewriting stored elements or other pages. */
+export function elementsForBoardPage(content: BoardContent, pageId: string): BoardElement[] {
+  if (!(content.pages ?? defaultBoardPages()).pages.some((page) => page.id === pageId)) return [];
+  const elements = content.elements.filter((element) => elementPageId(element) === pageId);
+  const boxes = new Set(elements.filter(isBoxElement).map((element) => element.id));
+  return elements.filter((element) => element.type !== 'arrow' || arrowEndIds(element).every((id) => boxes.has(id)));
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addBoardPage, DEFAULT_BOARD_PAGE_ID, MAX_BOARD_PAGES, moveBoardPage, readBoardPages, renameBoardPage } from '../src/pages.ts';
+import { addBoardPage, DEFAULT_BOARD_PAGE_ID, elementsForBoardPage, MAX_BOARD_PAGES, moveBoardPage, readBoardPages, renameBoardPage } from '../src/pages.ts';
 
 test('legacy boards have an independent virtual default and do not require a store rewrite', () => {
   const legacy = readBoardPages(undefined)!;
@@ -36,4 +36,25 @@ test('maximum page count and stable id uniqueness are enforced', () => {
   assert.equal(readBoardPages({ ...record, pages: [...record.pages, { id: 'overflow', title: 'Too many' }] }), null);
   const legacy = readBoardPages(undefined)!;
   assert.strictEqual(addBoardPage(legacy, DEFAULT_BOARD_PAGE_ID, 'Duplicate'), legacy);
+});
+
+import { composeBoard, decomposeBoard } from '../src/codec.ts';
+import { parseBoardContent } from '../src/normalize.ts';
+
+test('valid ownership round-trips; page projection preserves order and never exposes orphan content', () => {
+  const pages = addBoardPage(readBoardPages(undefined)!, 'review', 'Review');
+  const content = parseBoardContent({
+    pages,
+    elements: [
+      { id: 'legacy', type: 'note', x: 0, y: 0 },
+      { id: 'right', type: 'note', pageId: 'review', x: 0, y: 0 },
+      { id: 'orphan', type: 'note', pageId: 'missing', x: 0, y: 0 },
+      { id: 'right-two', type: 'note', pageId: 'review', x: 0, y: 0 },
+    ],
+  });
+  const roundtrip = parseBoardContent(composeBoard(decomposeBoard({ title: '', content })).content);
+  assert.deepEqual(elementsForBoardPage(roundtrip, DEFAULT_BOARD_PAGE_ID).map((e) => e.id), ['legacy']);
+  assert.deepEqual(elementsForBoardPage(roundtrip, 'review').map((e) => e.id), ['right', 'right-two']);
+  assert.deepEqual(elementsForBoardPage(roundtrip, 'missing'), []);
+  assert.equal(roundtrip.elements.find((e) => e.id === 'orphan')?.pageId, 'missing', 'do not delete or reassign orphan elements');
 });

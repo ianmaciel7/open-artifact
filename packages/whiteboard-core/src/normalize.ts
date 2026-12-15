@@ -475,6 +475,7 @@ export function normalizeElement(raw: unknown, takenIds: ReadonlySet<ElementId> 
     ...(turn !== 0 ? { turn } : {}),
     ...(input.locked === true ? { locked: true as const } : {}),
     ...normalizeElementGroups(input),
+    ...(typeof input.pageId === 'string' && ELEMENT_ID_PATTERN.test(input.pageId) ? { pageId: input.pageId } : {}),
   };
   return Object.keys(extras).length === 0 ? element : { ...element, ...extras };
 }
