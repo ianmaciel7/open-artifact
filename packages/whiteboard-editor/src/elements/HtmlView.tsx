@@ -41,6 +41,7 @@ import {
   embedRefusal,
   embedStopHint,
   EMBED_FOCUS_SETTLE_MS,
+  EMBED_FRAME_ATTRIBUTES,
   EMBED_HEARTBEAT_MS,
   EMBED_STOP_MESSAGES,
   isEmbedPortOffer,
@@ -385,9 +386,8 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
       ref={frame}
       className="wb-html-frame"
       title={title}
-      sandbox="allow-scripts"
+      {...EMBED_FRAME_ATTRIBUTES}
       srcDoc={srcdoc}
-      referrerPolicy="no-referrer"
       inert={silent}
       {...(silent ? { 'data-wb-silent': '' } : {})}
     />
