@@ -65,6 +65,8 @@ export interface BoardEntry {
   w: number;
   h: number;
   title?: string;
+  /** Opaque, path-independent selection link ID for an artboard. */
+  linkId?: string;
   /** Page id; none = the first page. */
   page?: string;
   /** `"fill"`: a page that fills the window in the focused view. */

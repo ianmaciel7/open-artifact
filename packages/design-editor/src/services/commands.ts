@@ -207,7 +207,8 @@ function duplicateObjects(doc: ReturnType<typeof useDocument.getState>, boards: 
     const name = freeBoardName(path.replace(/\.dc\.html$/, '').replace(/^.*\//, ''), taken);
     taken.add(name);
     const at = by ? { x: Math.round(entry.x + by.dx), y: Math.round(entry.y + by.dy) } : { x: entry.x + entry.w + 80 };
-    useDocument.getState().createBoard(name, source, { ...withoutLock(entry), ...at });
+    const { linkId: _linkId, ...copy } = withoutLock(entry);
+    useDocument.getState().createBoard(name, source, { ...copy, ...at });
     newBoards.push(name);
   }
   let newNotes: string[] = [];

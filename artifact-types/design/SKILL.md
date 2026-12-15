@@ -53,7 +53,7 @@ In the shell, a single note's context menu has **Copy link to selection** and **
 (`screens/Sign In.dc.html` → `screens-sign-in`). A name that fits two artboards opens nothing.
 Asked to send it to an app like Canva, to bring it into Figma, for the whole design as files, about blank space at
 the end of an exported page, or for a page at another screen width or a screenshot of it: the person does each from
-**Share → Export** in the shell. Read `reference/make-from-this.md` (What the person exports) before you answer.
+**Share → Export** in the shell. Read `reference/make-from-this.md` (What the person exports) before you answer. A single framed artboard also supports these actions, using a saved path-independent ID.
 
 ## The canvas's files: exact shapes
 

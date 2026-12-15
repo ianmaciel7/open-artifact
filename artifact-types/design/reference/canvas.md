@@ -79,7 +79,7 @@ Keyed by id (`[A-Za-z0-9_-]{1,40}`), as many as you need while the whole index s
 
 The editor's `#element=<id>` link (**Copy link to selection**; **Copy ID** copies the bare id) opens the note with that
 id. Keep a note's id when you change it. The editor gives a new note the lowest free id, so a deleted note's id, and
-links to it, can come back on another note.
+links to it, can come back on another note. A single framed artboard also supports these actions, using a saved path-independent ID.
 
 - `kind: "title1"` is a title over SEVERAL artboards, never over one (a frame's name strip already
   shows its `title` or file name): one bold 72 px line. Set `maxW` to its row's width (`maxH` if it is

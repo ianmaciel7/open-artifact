@@ -29,8 +29,8 @@ export function openPlaceInAddress(): boolean {
   return openPlace(location.hash, true);
 }
 
-/** Opens the note with the ID supplied by the Shell. Invalid or removed targets are ignored. */
-export function openLinkedNote(id: string): boolean {
+/** Opens a stable selection ID supplied by the Shell. Invalid or removed targets are ignored. */
+export function openLinkedSelection(id: string): boolean {
   return openPlace('#element=' + id, false);
 }
 

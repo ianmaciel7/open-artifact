@@ -291,7 +291,7 @@ function pasteObjects(payload: ObjectsPayload, at?: { x: number; y: number }): v
   }
   for (const { path, entry, source } of payload.boards) {
     const name = names.get(path)!;
-    const { page: _page, ...rest } = withoutLock(entry);
+    const { page: _page, linkId: _linkId, ...rest } = withoutLock(entry);
     useDocument.getState().createBoard(name, remapBoardReferences(source, path, names), { ...rest, x: entry.x + (shift?.x ?? 40), y: entry.y + (shift?.y ?? 40), ...(page ? { page } : {}) });
     boards.push(name);
   }

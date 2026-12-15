@@ -197,8 +197,21 @@ function MenuItems() {
   const loneBoard = selection.kind === 'objects' && selection.boards.length === 1 && selection.notes.length === 0 ? selection.boards[0]! : null;
   const noteId = selection.kind === 'objects' && selection.boards.length === 0 && selection.notes.length === 1 ? selection.notes[0]! : null;
   const validNote = (id: string) => placeFromHash('#element=' + id, useDocument.getState().canvas)?.kind === 'note';
-  const copyNoteId = async (id: string) => {
-    if (!validNote(id)) return;
+  const boardId = (path: string, create = false): string | null => {
+    const doc = useDocument.getState();
+    if (!Object.hasOwn(doc.canvas.boards, path)) return null;
+    const entry = doc.canvas.boards[path]!;
+    if (entry.frameless) return null;
+    if (typeof entry.linkId === 'string' && /^b_[0-9a-f]{32}$/.test(entry.linkId)) {
+      const target = placeFromHash('#element=' + entry.linkId, doc.canvas);
+      if (target?.kind === 'artboard' && target.path === path) return entry.linkId;
+    }
+    if (!create || doc.readOnly || doc.canvasError) return null;
+    const id = 'b_' + crypto.randomUUID().replaceAll('-', '');
+    doc.updateCanvas(canvas => ({ ...canvas, boards: { ...canvas.boards, [path]: { ...entry, linkId: id } } }), 'Assign artboard ID');
+    return useDocument.getState().canvas.boards[path]?.linkId === id ? id : null;
+  };
+  const copySelectionId = async (id: string) => {
     try {
       await writeClipboardText(id, session().shell);
       announce('ID copied');
@@ -221,7 +234,13 @@ function MenuItems() {
       {noteId !== null && validNote(noteId) ? (
         <>
           {shell?.artifactId ? <ChromeMenuItem onSelect={() => { if (validNote(noteId)) shell.copyElementLink(noteId); }}>Copy link to selection</ChromeMenuItem> : null}
-          <ChromeMenuItem onSelect={() => void copyNoteId(noteId)}>Copy ID</ChromeMenuItem>
+          <ChromeMenuItem onSelect={() => validNote(noteId) && void copySelectionId(noteId)}>Copy ID</ChromeMenuItem>
+        </>
+      ) : null}
+      {loneBoard && !loosePiece && ((!readOnly && !useDocument.getState().canvasError) || boardId(loneBoard)) ? (
+        <>
+          {shell?.artifactId ? <ChromeMenuItem onSelect={() => { const id = boardId(loneBoard, true); if (id) shell.copyElementLink(id); }}>Copy link to selection</ChromeMenuItem> : null}
+          <ChromeMenuItem onSelect={() => { const id = boardId(loneBoard, true); if (id) void copySelectionId(id); }}>Copy ID</ChromeMenuItem>
         </>
       ) : null}
       {paste}
