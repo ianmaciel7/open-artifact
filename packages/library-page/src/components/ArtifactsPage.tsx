@@ -98,10 +98,12 @@ function ChoiceItem({ label, on, count, onPick }: { label: string; on: boolean; 
   );
 }
 
-function FilterMenu({ anchor, filters, setFilters, types, counts, projects, sites, t, onClose, onFolderFromProject }: {
+function FilterMenu({ anchor, filters, setFilters, canResetView, resetView, types, counts, projects, sites, t, onClose, onFolderFromProject }: {
   anchor: HTMLElement;
   filters: Filters;
   setFilters(next: Filters): void;
+  canResetView: boolean;
+  resetView(): void;
   types: readonly { id: string; title: string }[];
   counts: Map<string, number>;
   /** The projects the library has artifacts of; empty: no project menu. */
@@ -215,6 +217,11 @@ function FilterMenu({ anchor, filters, setFilters, types, counts, projects, site
         {isFiltered(filters) && (
           <button type="button" className="oa-menu-item" role="menuitem" onClick={() => setFilters({ ...NO_FILTERS, sort: filters.sort })}>
             <span className="oa-menu-label">{t('filter.clear')}</span>
+          </button>
+        )}
+        {canResetView && (
+          <button type="button" className="oa-menu-item" role="menuitem" onClick={resetView}>
+            <span className="oa-menu-label">{t('filter.resetView')}</span>
           </button>
         )}
         {oneProject !== null && onFolderFromProject && (
@@ -1529,6 +1536,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           anchor={popup.anchor}
           filters={filters}
           setFilters={(next) => setFilters(next)}
+          canResetView={filters.sort !== NO_FILTERS.sort || layout !== 'grid'}
+          resetView={() => { setFilters(NO_FILTERS); setLayout('grid'); }}
           types={filterTypes}
           counts={counts}
           projects={projects}

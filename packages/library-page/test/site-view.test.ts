@@ -5,7 +5,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { PageApi } from '../src/api.ts';
-import { NO_FILTERS } from '../src/filters.ts';
+import { NO_FILTERS, type Filters } from '../src/filters.ts';
+import { scopedViewStorage } from '../src/view-preferences.ts';
 import { en, fill, type Translate } from '../src/i18n.ts';
 import { createPageStore, type PageHost } from '../src/store.ts';
 
@@ -64,17 +65,65 @@ describe('the library’s site view', () => {
     page.getState().setFilters({ pinned: true });
     assert.equal(store(storage).getState().filters.site, 'cloud');
     page.getState().setFilters({ sharing: 'any', site: null });
-    assert.deepEqual(store(storage).getState().filters, NO_FILTERS);
-    storage.setItem('open-artifacts.site-view', 'cloud');
+    assert.deepEqual(store(storage).getState().filters, { ...NO_FILTERS, pinned: true });
+    page.getState().setFilters({ sharing: 'shared', site: 'cloud' });
     store(storage).getState().clearFilters();
     assert.deepEqual(store(storage).getState().filters, NO_FILTERS);
+  });
+
+  it('reconstructs the store with all view preferences, but not transient search or menu state', async () => {
+    const storage = memoryStorage();
+    const first = store(storage);
+    const filters: Filters = {
+      sort: 'name', types: ['docs', 'page'], projects: ['/work/project', ''],
+      date: 'week', sharing: 'shared', site: 'cloud', pinned: true,
+    };
+    first.getState().setFilters(filters);
+    first.getState().setLayout('list');
+    first.getState().openFolder('folder');
+    await first.getState().reload();
+    assert.deepEqual(first.getState().filters, filters);
+    first.getState().setQuery('temporary');
+    first.getState().setMenuFor('artifact');
+    const next = store(storage);
+    assert.deepEqual(next.getState().filters, filters);
+    assert.equal(next.getState().layout, 'list');
+    assert.equal(next.getState().query, '');
+    assert.equal(next.getState().menuFor, null);
+    next.getState().clearFilters();
+    assert.deepEqual(store(storage).getState().filters, { ...NO_FILTERS, sort: 'name' });
+    next.getState().setFilters(NO_FILTERS);
+    next.getState().setLayout('grid');
+    assert.deepEqual(store(storage).getState().filters, NO_FILTERS);
+    assert.equal(store(storage).getState().layout, 'grid');
+  });
+
+  it('separates saved preferences for two site accounts and a signed-out visitor', () => {
+    const storage = memoryStorage();
+    storage.setItem('open-artifacts.site-view', 'legacy');
+    storage.setItem('open-artifacts.view', 'list');
+    const alice = () => store(scopedViewStorage(storage, 'user:alice'));
+    const bob = () => store(scopedViewStorage(storage, 'user:bob'));
+    const visitor = () => store(scopedViewStorage(storage, 'visitor'));
+    alice().getState().setFilters({ sort: 'name', projects: ['/private/alice'] });
+    alice().getState().setLayout('list');
+    assert.deepEqual(bob().getState().filters, NO_FILTERS);
+    assert.equal(bob().getState().layout, 'grid');
+    assert.deepEqual(visitor().getState().filters, NO_FILTERS);
+    bob().getState().setFilters({ pinned: true });
+    assert.deepEqual(alice().getState().filters, { ...NO_FILTERS, sort: 'name', projects: ['/private/alice'] });
+    assert.equal(alice().getState().layout, 'list');
+    assert.equal(bob().getState().filters.pinned, true);
   });
 
   it('storage that refuses leaves the choice to this visit', () => {
     const broken = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
     const page = store(broken);
     assert.deepEqual(page.getState().filters, NO_FILTERS);
-    page.getState().setFilters({ sharing: 'shared', site: 'cloud' });
+    page.getState().setFilters({ sharing: 'shared', site: 'cloud', sort: 'name' });
+    page.getState().setLayout('list');
     assert.equal(page.getState().filters.site, 'cloud');
+    assert.equal(page.getState().filters.sort, 'name');
+    assert.equal(page.getState().layout, 'list');
   });
 });
