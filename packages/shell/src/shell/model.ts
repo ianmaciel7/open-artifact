@@ -454,7 +454,7 @@ export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<
     if (boot.type === 'sheets') at.hash = sheetPageFragment(shell.hash);
     if (boot.type === 'whiteboard' && ELEMENT_FRAGMENT.test(shell.hash)) at.hash = shell.hash;
     if (boot.type === 'design') {
-      const hash = DESIGN_PLACE_FRAGMENT.test(shell.hash) ? shell.hash : designPageFragment(shell.hash);
+      const hash = (DESIGN_PLACE_FRAGMENT.test(shell.hash) || ELEMENT_FRAGMENT.test(shell.hash)) ? shell.hash : designPageFragment(shell.hash);
       if (hash) at.hash = hash;
     }
     if (boot.type === 'design' || boot.type === 'slides') {

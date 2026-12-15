@@ -26,13 +26,22 @@ export function pageInAddress(): string | null {
  * and the artboard selected (or playing) and in view. Returns whether it did.
  */
 export function openPlaceInAddress(): boolean {
+  return openPlace(location.hash, true);
+}
+
+/** Opens a stable note ID supplied by the Shell. Invalid or removed targets are ignored. */
+export function openLinkedNote(id: string): boolean {
+  return openPlace('#element=' + id, false);
+}
+
+function openPlace(hash: string, replaceAddress: boolean): boolean {
   const { canvas } = useDocument.getState();
-  const place = placeFromHash(location.hash, canvas);
+  const place = placeFromHash(hash, canvas);
   if (!place) return false;
   const view = useView.getState();
   const page = place.kind === 'page' ? place.page : pageOf(canvas, place.kind === 'note' ? canvas.notes[place.id]! : canvas.boards[place.path]!);
   try {
-    history.replaceState(history.state, '', `${location.pathname}${location.search}${hashForPage('', page)}`);
+    if (replaceAddress) history.replaceState(history.state, '', `${location.pathname}${location.search}${hashForPage('', page)}`);
   } catch {
     // Sandboxed frames may refuse history changes.
   }

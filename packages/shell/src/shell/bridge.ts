@@ -65,6 +65,7 @@ let frame: HTMLIFrameElement | null = null;
 let pageOrigin = location.origin;
 // An async editor can attach its message listener after the iframe's load event.
 let helloOnFirstReport = false;
+let linkedDesignPage: string | null | undefined;
 /** The frame's current document fired `load`. */
 let loaded = false;
 /** The frame's current document sent a `chrome_report` (it can come before `load`). */
@@ -384,7 +385,7 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       }
       break;
     case 'copy_element_link':
-      if (store.boot?.type === 'whiteboard' && typeof message.id === 'string' && ELEMENT_FRAGMENT.test('#element=' + message.id)) {
+      if ((store.boot?.type === 'whiteboard' || store.boot?.type === 'design') && typeof message.id === 'string' && ELEMENT_FRAGMENT.test('#element=' + message.id)) {
         void copyGivenLink('#element=' + message.id);
       }
       break;
@@ -404,7 +405,9 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
     case 'design_page':
       if (store.boot?.type === 'design' && (message.page === null || typeof message.page === 'string')) {
         const hash = message.page ? '#' + new URLSearchParams({ page: message.page }).toString() : '';
-        if (location.hash !== hash) history.replaceState(history.state, '', location.pathname + location.search + hash);
+        const preserveLink = ELEMENT_FRAGMENT.test(location.hash) && (linkedDesignPage === undefined || linkedDesignPage === message.page);
+        linkedDesignPage = message.page;
+        if (location.hash !== hash && !preserveLink) history.replaceState(history.state, '', location.pathname + location.search + hash);
       }
       break;
     case 'doc_place':
@@ -558,6 +561,7 @@ function onBeforeUnload(event: BeforeUnloadEvent): void {
 
 /** Starts both protocols. Call once the boot is known; returns a function that stops them. */
 export function startBridge(): () => void {
+  linkedDesignPage = undefined;
   const followPage = (): void => {
     if (useShell.getState().boot?.type === 'docs' && location.hash) command({ cmd: 'goto_doc', hash: location.hash });
     if (useShell.getState().boot?.type === 'sheets') {
@@ -565,7 +569,14 @@ export function startBridge(): () => void {
       if (page) command({ cmd: 'goto_sheet', page });
     }
     if (useShell.getState().boot?.type === 'slides' && SLIDE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_slide', hash: location.hash });
-    if (useShell.getState().boot?.type === 'whiteboard' && ELEMENT_FRAGMENT.test(location.hash)) command({ cmd: 'goto_element', id: location.hash.slice('#element='.length) });
+    const type = useShell.getState().boot?.type;
+    if (type === 'design' || type === 'whiteboard') {
+      const target = gotoCommand(type, location.hash);
+      if (target) {
+        if (type === 'design') linkedDesignPage = undefined;
+        command(target);
+      }
+    }
   };
   window.addEventListener('hashchange', followPage);
   window.addEventListener('message', onMessage);

@@ -15,6 +15,7 @@ import { exportBusy, pageArtboards, pageOfBoard, pngOptions, runJob } from './ex
 import { useComments, canComment } from './comments.ts';
 import { session } from './session.ts';
 import { collabChromeReport, handleCollabCommand, subscribeCollab } from './collab.ts';
+import { openLinkedNote } from './page-link.ts';
 import { leadMember } from '../lib/selection.ts';
 
 /** A page action the artifact menu lists. */
@@ -115,6 +116,10 @@ export function startShellBridge(): void {
   shell.onFilesChanged(() => true);
   shell.onCommand((command) => {
     if (handleCollabCommand(command)) return;
+    if (command.cmd === 'goto_element') {
+      openLinkedNote(command.id);
+      return;
+    }
     if (command.cmd === 'action' && command.id === TOOLBAR_ACTION) {
       const view = useView.getState();
       view.setToolbarTop(!view.toolbarTop);

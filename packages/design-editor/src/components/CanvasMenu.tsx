@@ -29,6 +29,9 @@ import { canCaptureSelection, canCopyAs, copyAs } from '../services/capture.ts';
 import { armScale } from '../services/scale.ts';
 import { swapSelectionPaint } from '../services/paint.ts';
 import { copyProperties, copyPropertiesRefusal, pasteProperties, pastePropertiesRefusal } from '../services/properties.ts';
+import { announce, writeClipboardText } from '@openartifactsai/editor-kit';
+import { placeFromHash } from '../lib/place-link.ts';
+import { session } from '../services/session.ts';
 import { StackingItems } from './StackingItems.tsx';
 import { ChromeMenuItem, ChromeMenuSeparator, menuFit, POPUP } from '@openartifactsai/editor-kit/react';
 import { groupSelection, ungroupSelection } from '../services/structure.ts';
@@ -192,6 +195,18 @@ function MenuItems() {
   const blocked = readOnly || Boolean(lockedWhy);
   // One artboard: its title can be renamed in place. A piece has no title on the canvas: the layers list renames it.
   const loneBoard = selection.kind === 'objects' && selection.boards.length === 1 && selection.notes.length === 0 ? selection.boards[0]! : null;
+  const noteId = selection.kind === 'objects' && selection.boards.length === 0 && selection.notes.length === 1 ? selection.notes[0]! : null;
+  const validNote = (id: string) => placeFromHash('#element=' + id, useDocument.getState().canvas)?.kind === 'note';
+  const copyNoteId = async (id: string) => {
+    if (!validNote(id)) return;
+    try {
+      await writeClipboardText(id, session().shell);
+      announce('ID copied');
+    } catch {
+      announce('Could not copy ID');
+    }
+  };
+  const shell = session().shell;
   const loosePiece = loneBoard !== null && Boolean(useDocument.getState().canvas.boards[loneBoard]?.frameless);
   return (
     <>
@@ -201,6 +216,12 @@ function MenuItems() {
       <ChromeMenuItem shortcut="⌘C" onSelect={() => copyToSystem(false)}>
         Copy
       </ChromeMenuItem>
+      {noteId !== null && validNote(noteId) ? (
+        <>
+          {shell?.artifactId ? <ChromeMenuItem onSelect={() => { if (validNote(noteId)) shell.copyElementLink(noteId); }}>Copy link to selection</ChromeMenuItem> : null}
+          <ChromeMenuItem onSelect={() => void copyNoteId(noteId)}>Copy ID</ChromeMenuItem>
+        </>
+      ) : null}
       {paste}
       <ChromeMenuItem shortcut="⌘D" disabled={readOnly} onSelect={duplicateSelection}>
         Duplicate

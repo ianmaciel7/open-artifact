@@ -50,6 +50,7 @@
 - **Live updates**: Files your agent writes appear on the canvas in place. If the connection drops, what changed meanwhile is merged once it is back, without moving the canvas or losing the selection or an Ask draft.
 - **Fix errors**: An artboard that fails to run shows a notice underneath it with **Ask agent to fix**, and **N errors** at the top right lists every artboard with errors on the page and asks the agent to fix them all. Close a notice with **×**; the warning mark it leaves next to the artboard's name brings it back. If the agent can't be reached, the list keeps the request for you to copy into its conversation.
 - **Deep links**: Append `#artboard-<name>`, `#play-<name>`, or `#page-<id>` to the artifact URL to jump straight to a board or page. `#play-<name>` opens an interactive artboard as a screen of Prototype view, and runs any other on the canvas.
+  Append `#element=<note-id>` for an individual canvas note. In the Shell, the note context menu can copy the selection link or the stable ID. The link does not grant access.
 - **Export**: Use **Share → Export** for PNG, JPEG, PDF, Figma-ready HTML, or the entire project as a ZIP.
 
 ### Bring a design over from claude.ai

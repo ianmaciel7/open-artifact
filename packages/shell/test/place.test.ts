@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { pageAddress } from '../src/shell/model.ts';
 import { gotoCommand, placeOf } from '../src/shell/place.ts';
 
 describe('the place the host is told about', () => {
@@ -24,6 +25,14 @@ describe('the place the host is told about', () => {
     assert.deepEqual(gotoCommand('sheets', '#page=Budget'), { cmd: 'goto_sheet', page: 'Budget' });
     assert.deepEqual(gotoCommand('sheets', '#sheet-s2'), { cmd: 'goto_sheet', page: 's2' });
     assert.deepEqual(gotoCommand('whiteboard', '#element=e12'), { cmd: 'goto_element', id: 'e12' });
+  });
+
+  it('carries Design note links from the canonical address into the frame and live navigation', () => {
+    const shell = 'https://site.example/a/design#element=Note_42';
+    const frame = pageAddress({ page: 'https://content.example/render', id: 'art_test', type: 'design' }, shell);
+    assert.equal(new URL(frame!).hash, '#element=Note_42');
+    assert.deepEqual(gotoCommand('design', '#element=Note_42'), { cmd: 'goto_element', id: 'Note_42' });
+    assert.equal(gotoCommand('design', '#element=a&b'), null);
   });
 
   it('turns down a place that is not one of this type', () => {
