@@ -30,7 +30,7 @@ import { canCaptureSelection, canCopyAs, copyAs } from '../services/capture.ts';
 import { armScale } from '../services/scale.ts';
 import { swapSelectionPaint } from '../services/paint.ts';
 import { copyProperties, copyPropertiesRefusal, pasteProperties, pastePropertiesRefusal } from '../services/properties.ts';
-import { SectionSettings } from './SectionSettings.tsx';
+import { AddSectionMembers, SectionSettings } from './SectionSettings.tsx';
 import { StackingItems } from './StackingItems.tsx';
 import { ChromeMenuItem, ChromeMenuSeparator, menuFit, POPUP } from '@openartifactsai/editor-kit/react';
 import { groupSelection, ungroupSelection } from '../services/structure.ts';
@@ -47,29 +47,32 @@ export const useOpenSectionSettings = () => useContext(SectionMenuContext);
 /** Wraps the canvas root, which becomes the menu's trigger. */
 export function CanvasMenu({ children }: { children: ReactElement<Record<string, unknown>> }) {
   const [sectionTarget, setSectionTarget] = useState<string | null>(null);
+  const [addingBoards, setAddingBoards] = useState<readonly string[] | null>(null);
   return (
     <SectionMenuContext.Provider value={setSectionTarget}>
     <ContextMenu.Root>
       <ContextMenu.Trigger render={children} />
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-[1000]">
-          <MenuPopup openSections={() => setSectionTarget('')} />
+          <MenuPopup openSections={() => setSectionTarget('')} addToSection={setAddingBoards} />
         </ContextMenu.Positioner>
       </ContextMenu.Portal>
     </ContextMenu.Root>
     {sectionTarget !== null ? <SectionSettings sectionId={sectionTarget} onClose={() => setSectionTarget(null)} /> : null}
+    {addingBoards ? <AddSectionMembers boards={addingBoards} onClose={() => setAddingBoards(null)} /> : null}
     </SectionMenuContext.Provider>
   );
 }
 
-function MenuPopup({ openSections }: { openSections: () => void }) {
+type SectionActions = { openSections: () => void; addToSection: (paths: readonly string[]) => void };
+function MenuPopup({ openSections, addToSection }: SectionActions) {
   const selection = useView((s) => s.selection);
   // Read when it opens: the layer names come from the artboard file.
   const sources = useDocument((s) => s.boards);
   const title = useMemo(() => menuTitle(selection), [selection, sources]);
   return (
     <ContextMenu.Popup className={cn(POPUP, 'min-w-[220px]')} style={menuFit()} aria-label={title}>
-      <MenuItems openSections={openSections} />
+      <MenuItems openSections={openSections} addToSection={addToSection} />
     </ContextMenu.Popup>
   );
 }
@@ -85,7 +88,7 @@ export function menuTitle(selection: Selection): string {
   return selection.kind === 'none' ? 'Canvas actions' : 'Object actions';
 }
 
-function MenuItems({ openSections }: { openSections: () => void }) {
+function MenuItems({ openSections, addToSection }: SectionActions) {
   const selection = useView((s) => s.selection);
   const readOnly = useDocument((s) => s.readOnly);
   const elements = selection.kind === 'elements' && selection.items.length > 0;
@@ -114,6 +117,7 @@ function MenuItems({ openSections }: { openSections: () => void }) {
   const sectionActions = canMakeSection || canDetachSection || canManageSections ? (<>
     <ChromeMenuSeparator />
     {canMakeSection ? <ChromeMenuItem onSelect={addCanvasSection}>Create section</ChromeMenuItem> : null}
+    {canManageSections && canMakeSection && sectionBoards.length ? <ChromeMenuItem onSelect={() => addToSection(sectionBoards)}>Add to section…</ChromeMenuItem> : null}
     {canManageSections ? <ChromeMenuItem onSelect={openSections}>Manage sections…</ChromeMenuItem> : null}
     {canDetachSection ? <ChromeMenuItem onSelect={removeCanvasSectionMembership}>Remove from section</ChromeMenuItem> : null}
   </>) : null;

@@ -139,7 +139,7 @@ An export an agent makes (`export`, a snapshot) is not a page's: it goes where t
 - [Motion](types/motion.md) — Deterministic HTML/CSS/JS animated films with score, voiceover, by-hand editing, MP4/GIF export
 - [Page](types/page.md) — A free HTML page the agent writes, with the runtime capabilities it declares (database, uploads, comments, live messages, a model, connector tools)
 
-Design displays native section frames behind artboards on their own canvas page. The canvas context menu can create and manage sections or detach artboards. Drag a section title to move its frame and members, or drag the corner to resize just the frame.
+Design displays native section frames behind artboards on their own canvas page. The canvas context menu can create and manage sections or attach and detach artboards. Drag a section title to move its frame and members, or drag the corner to resize just the frame.
 
 ### Optional fidelity contract
 

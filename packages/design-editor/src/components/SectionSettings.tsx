@@ -97,3 +97,51 @@ export function SectionSettings({ sectionId, onClose }: { sectionId: string; onC
     {error ? <p className="mt-3 text-[13px]" role="alert">{error}</p> : null}
   </Dialog>;
 }
+
+/** Adds the chosen boards without relocating or replacing any existing member. */
+export function AddSectionMembers({ boards, onClose }: { boards: readonly string[]; onClose: () => void }) {
+  const canvas = useDocument(s => s.canvas);
+  const page = useView(s => s.page);
+  const items = Object.entries(readDesignSections(canvas.sections)?.items ?? {}).filter(([, s]) => pageOf(canvas, s) === page);
+  const [target, setTarget] = useState('');
+  const [error, setError] = useState('');
+  const add = () => {
+    const doc = useDocument.getState();
+    const view = useView.getState();
+    const sections = readDesignSections(doc.canvas.sections)?.items;
+    const candidate = sections && Object.hasOwn(sections, target) ? sections[target] : undefined;
+    if (doc.readOnly || view.screen || !candidate || pageOf(doc.canvas, candidate) !== view.page || !boards.length) {
+      setError('This section is no longer available.');
+      return;
+    }
+    let next = doc.canvas;
+    for (const path of boards) {
+      const board = next.boards[path];
+      const changed = board && !board.section ? editDesignSections(next, { kind: 'assign', id: target, path }) : undefined;
+      if (!changed) {
+        setError('An artboard was locked, moved to another page, removed, or already belongs to a section. Nothing was changed.');
+        return;
+      }
+      next = changed;
+    }
+    doc.updateCanvas(() => next, 'Add artboards to section');
+    onClose();
+  };
+  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}
+    title="Add to section"
+    description={`Add ${boards.length} selected ${boards.length === 1 ? 'artboard' : 'artboards'} to a section on this page without moving them.`}
+    finalFocus={() => document.querySelector<HTMLElement>('[data-canvas-surface]')}
+    footer={<>
+      <Button onClick={onClose}>Cancel</Button>
+      <Button variant="primary" disabled={!items.some(([id]) => id === target)} onClick={add}>Add</Button>
+    </>}>
+    <label className="block">Section
+      <select className={fieldClass} value={items.some(([id]) => id === target) ? target : ''}
+        onChange={e => { setTarget(e.target.value); setError(''); }}>
+        <option value="" disabled>Select a section</option>
+        {items.map(([id, item]) => <option key={id} value={id}>{item.title} ({item.x}, {item.y})</option>)}
+      </select>
+    </label>
+    {error ? <p className="mt-3 text-[13px]" role="alert">{error}</p> : null}
+  </Dialog>;
+}

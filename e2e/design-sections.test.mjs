@@ -171,6 +171,31 @@ it('Design sections render on their own page without intercepting artboards', { 
       assert.deepEqual(index().boards['Main.dc.html'], boardBefore, 'Resize does not move or scale members');
       await undo();
       assert.ok(await until(() => index().sections.items['section-one'].w === 960 && index().sections.items['section-one'].h === 650, 10000));
+      const artboardTitle = `document.querySelector('[data-board-title="Main.dc.html"]')`;
+      const boardMenu = async () => {
+        const center = await middleOf(edit, artboardTitle);
+        assert.ok(center, 'Artboard title can open its native context menu');
+        await edit.rightClick(center.x, center.y);
+      };
+      await boardMenu();
+      await clickOn(edit, buttonNamed('Remove from section'));
+      assert.ok(await until(() => !index().boards['Main.dc.html'].section, 10000));
+      const detached = index().boards['Main.dc.html'];
+      await boardMenu();
+      await clickOn(edit, buttonNamed('Add to section…'));
+      const sectionSelect = `document.querySelector('[role=dialog] select')`;
+      assert.ok(await edit.waitFor(`!!(${sectionSelect})`));
+      assert.deepEqual(await edit.evaluate(`[...(${sectionSelect}).options].map(o => o.value)`), ['', 'section-one']);
+      await edit.evaluate(`(${sectionSelect}).focus()`);
+      await edit.press('ArrowDown');
+      await clickOn(edit, buttonNamed('Add'));
+      assert.ok(await until(() => index().boards['Main.dc.html']?.section === 'section-one', 10000));
+      assert.deepEqual(index().boards['Main.dc.html'], { ...detached, section: 'section-one' });
+      await undo();
+      assert.ok(await until(() => !index().boards['Main.dc.html'].section, 10000));
+      await undo();
+      assert.ok(await until(() => index().boards['Main.dc.html']?.section === 'section-one', 10000));
+
 
       assert.deepEqual(edit.problems, []);
     } finally { await edit.close(); }
