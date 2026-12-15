@@ -20,6 +20,7 @@ import { placeImages } from './services/images.ts';
 import { placeVideos } from './services/videos.ts';
 import { Canvas } from './components/Canvas.tsx';
 import { FocusedView } from './components/FocusedView.tsx';
+import { PrototypeToolbar } from './components/PrototypeToolbar.tsx';
 import { ScreenFill } from './components/ScreenFill.tsx';
 import { screenFills, startPrototype } from './services/prototype.ts';
 import { EndCard, FootToolbar, StartCard } from './components/Toolbar.tsx';
@@ -196,9 +197,11 @@ export function App() {
           {mode === 'focused' && focused ? <FocusedView path={focused} /> : fills && screen ? <ScreenFill path={screen} /> : <Canvas />}
           {mode === 'canvas' ? (
             <TipGroup>
-              <div data-focus-region="top" className="pointer-events-none absolute left-3 top-3 flex max-w-[calc(100%-24px)] gap-2">
-                <StartCard compact={toolbarTop} />
-              </div>
+              {screen ? <PrototypeToolbar compact={toolbarTop} /> : (
+                <div data-focus-region="top" className="pointer-events-none absolute left-3 top-3 flex max-w-[calc(100%-24px)] gap-2">
+                  <StartCard compact={toolbarTop} />
+                </div>
+              )}
               <div data-focus-region="top" className="pointer-events-none absolute right-3 top-3 flex gap-2">
                 <CollabCard />
                 <EndCard />
