@@ -5,12 +5,14 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { findChrome, launch } from './lib/browser.mjs';
 import { cli } from './lib/cli.mjs';
+import { until } from './lib/http.mjs';
 import { browserOff, install, removeTmp, skipFor, tmpDir, typePath } from './lib/target.mjs';
 
 const skip = process.env.VITE_WHITEBOARD_PAGE_PREVIEW !== '1' || browserOff || !findChrome() || skipFor('whiteboard');
 test('experimental Whiteboard picker switches the real canvas without exposing write tools', { skip, timeout: 90000 }, async () => {
   const { dir } = install(typePath('whiteboard'));
-  const run = cli(dir, { HOME: tmpDir('page-preview-home'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('page-preview-server') });
+  const home = tmpDir('page-preview-home');
+  const run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('page-preview-server') });
   const root = tmpDir('page-preview-board');
   let browser;
   function record(file, value) {
@@ -25,6 +27,8 @@ test('experimental Whiteboard picker switches the real canvas without exposing w
     record('elements/review', { type: 'note', x: 0, y: 0, text: 'Review element', pageId: 'review' });
     const { url } = await run.json(['open', root, '--type', 'whiteboard', '--json']);
     browser = await launch({ width: 1000, height: 700 });
+    const downloads = tmpDir('browser-downloads');
+    await browser.downloadsTo(downloads);
     const regular = await browser.load(url, { ready: "document.querySelector('#wb-legacy')" });
     assert.equal(await regular.evaluate("!!document.querySelector('#wb-review') && !document.querySelector('select')"), true);
     await regular.close();
@@ -46,6 +50,21 @@ test('experimental Whiteboard picker switches the real canvas without exposing w
     const saved = JSON.parse(fs.readFileSync(path.join(root, 'db/elements/review.json'), 'utf8'));
     assert.equal(saved.pageId, 'review');
     assert.equal(saved.text, 'Review element');
+    const exportButton = "[...document.querySelectorAll('button')].find((button) => button.textContent === 'Export this page (JSON)')";
+    assert.ok(await preview.waitFor(exportButton + '?.disabled === false'), 'native download permission is available');
+    await preview.evaluate(exportButton + '.click()');
+    const filename = 'Review - Two pages.json';
+    const candidates = [path.join(downloads, filename), path.join(home, 'Downloads', filename)];
+    await until(() => candidates.some((item) => fs.existsSync(item)), 20000);
+    const exported = candidates.find((item) => fs.existsSync(item));
+    assert.ok(exported, 'the scoped JSON reached the download destination');
+    const file = JSON.parse(fs.readFileSync(exported, 'utf8'));
+    assert.equal(file.format, 'open-artifacts-whiteboard');
+    assert.equal(file.title, 'Review - Two pages');
+    assert.deepEqual(file.items.map((element) => element.id), ['review']);
+    assert.equal(file.outline, 'Review element');
+    assert.ok(!JSON.stringify(file).includes('Legacy element'));
+    assert.ok(!('url' in file) && !('pageId' in file.items[0]));
   } finally {
     await browser?.close();
     await run.run(['stop', root]).catch(() => {});

@@ -30,6 +30,7 @@ import { NextItemOffer } from './selection/NextItemOffer.tsx';
 import { SelectionOverlay } from './selection/SelectionOverlay.tsx';
 import { useBoardRecovery, showBoardMedia } from './services/load-recovery.ts';
 import { pagePreviewEnabled, resolvePreviewPageId, selectPreviewPage, usePagePreview } from './services/page-preview.ts';
+import { canExportPagePreview, exportPagePreview } from './services/page-preview-export.ts';
 import { startBoard } from './services/boot.ts';
 import { waitForViewportReady } from './services/reveal.ts';
 import { setBoardRevealed, useBoard } from './state/board.ts';
@@ -169,6 +170,20 @@ export function App() {
 function ReadOnlyPagePreview() {
   const pages = useBoard((state) => state.board.content.pages?.pages);
   const pageId = usePagePreview((state) => state.pageId);
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState('');
+  const exportPage = async () => {
+    setExporting(true);
+    setExportStatus('');
+    try {
+      await exportPagePreview();
+      setExportStatus('Page exported.');
+    } catch (error) {
+      setExportStatus(error instanceof Error ? error.message : 'Page export failed.');
+    } finally {
+      setExporting(false);
+    }
+  };
   return <div className="wb-root">
     <BoardSurface elements={<ElementsLayer />} />
     <div style={{ position: 'absolute', top: 12, left: 12, zIndex: 10 }} className="rounded-md border bg-background p-2 text-foreground">
@@ -176,6 +191,9 @@ function ReadOnlyPagePreview() {
         onChange={(event) => selectPreviewPage(pages, event.currentTarget.value)}>
         {pages?.map((page) => <option key={page.id} value={page.id}>{page.title}</option>)}
       </select></label>
+      {canExportPagePreview() && <button type="button" disabled={exporting || !pages?.length} className="ml-2 rounded border px-2"
+        onClick={() => void exportPage()}>Export this page (JSON)</button>}
+      {exportStatus && <div role="status">{exportStatus}</div>}
     </div>
   </div>;
 }

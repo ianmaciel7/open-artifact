@@ -60,7 +60,7 @@ export async function startSession(shell?: ShellConnection | null): Promise<Sess
   if (!db) throw new Error('This page could not reach its board. Open it again from your agent.');
   if (pagePreviewEnabled) return slot.set({
     db, assets, viewer, peerId: viewer.id, shell: connected.shell,
-    comments: null, agent: null, room: null, downloads: null, history: null,
+    comments: null, agent: null, room: null, downloads: abilities.canSaveToHost ? downloads : null, history: null,
     ...roleAbilities('viewer'),
   });
   const peerId = (await room?.self().catch(() => null)) ?? viewer.id;
