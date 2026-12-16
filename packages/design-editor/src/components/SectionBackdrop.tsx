@@ -18,7 +18,7 @@ const theme = Object.fromEntries((['light', 'dark'] as const).flatMap(scheme => 
 ])) as CSSProperties;
 
 /** A section is a backdrop, never an invisible overlay over its artboards. */
-export function SectionBackdrop({ items }: { items: readonly Item[] }) {
+export function SectionBackdrop({ items, hoveredId }: { items: readonly Item[]; hoveredId: string | null }) {
   const { x, y, zoom } = useLiveCamera();
   const scale = containerTitleScaleForZoom(zoom);
   return (
@@ -29,7 +29,7 @@ export function SectionBackdrop({ items }: { items: readonly Item[] }) {
             <path d={shapePathData('frame', item.w, item.h)} />
           </svg>
           {hasRoomForContainerTitle(item, zoom) ? (
-            <div className="design-section-title" dir="auto" style={{
+            <div className="design-section-title" data-hovered={hoveredId === id || undefined} dir="auto" style={{
               scale: String(scale),
               maxWidth: Math.max(0, item.w / scale - 8),
               ...(zoom < 1 ? { bottom: `calc(100% + ${containerTitleScaledGap + CONTAINER_TITLE_GAP_SCALED}px)`, transformOrigin: '-4px calc(100% + 2px)' } : {}),
@@ -49,7 +49,7 @@ type SectionDrag = {
 const clampedSize = (value: number) => Math.min(MAX_SECTION_SIZE, Math.max(MIN_SECTION_SIZE, value));
 
 /** Only title and corner controls have a hit area. Keep the frame interior transparent. */
-export function SectionHandles({ items, boardPaths }: { items: readonly Item[]; boardPaths: readonly string[] }) {
+export function SectionHandles({ items, boardPaths, onTitleHover }: { items: readonly Item[]; boardPaths: readonly string[]; onTitleHover: (id: string | null) => void }) {
   const camera = useLiveCamera();
   const canvas = useDocument(s => s.canvas);
   const open = useOpenSectionSettings();
@@ -136,6 +136,8 @@ export function SectionHandles({ items, boardPaths }: { items: readonly Item[]; 
             type="button" data-section-handle={id} className="design-section-handle" aria-label={`Manage ${item.title}`}
             title={`Drag to move · Click to manage ${item.title}`}
             style={{ left, top: bottom - 22 * visualScale, width, height: 22 * visualScale }}
+            onPointerEnter={e => { if (e.pointerType !== 'touch') onTitleHover(id); }}
+            onPointerLeave={() => onTitleHover(null)}
             {...handlers(id, item, 'move')} /> : null}
           {!overlapsBoard(cornerLeft, cornerTop, corner, corner) ? <button
             type="button" data-section-handle={id} data-section-resize="" className="design-section-handle design-section-resize"

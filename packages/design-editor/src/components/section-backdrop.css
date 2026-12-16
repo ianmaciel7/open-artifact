@@ -8,6 +8,7 @@
   --section-line: var(--section-line-light);
   --section-ink: var(--section-ink-light);
   --section-paper: var(--section-paper-light);
+  --section-hover-ink: #184f95; /* Whiteboard section accent */
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .design-section-backdrop {
@@ -15,6 +16,7 @@
     --section-line: var(--section-line-dark);
     --section-ink: var(--section-ink-dark);
     --section-paper: var(--section-paper-dark);
+    --section-hover-ink: #8ab4f8;
   }
 }
 :root[data-theme="dark"] .design-section-backdrop {
@@ -22,6 +24,7 @@
   --section-line: var(--section-line-dark);
   --section-ink: var(--section-ink-dark);
   --section-paper: var(--section-paper-dark);
+  --section-hover-ink: #8ab4f8;
 }
 .design-section-frame {
   position: absolute;
@@ -50,6 +53,14 @@
   transform-origin: -4px calc(100% + 6px);
 }
 
+.design-section-title[data-hovered] {
+  color: var(--section-hover-ink);
+  transition: color .12s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .design-section-title[data-hovered] { transition: none; }
+}
+
 .design-section-controls {
   position: absolute;
   inset: 0;
@@ -68,7 +79,8 @@
 .design-section-handle:active {
   cursor: grabbing;
 }
-.design-section-handle:is(:hover, :focus-visible) {
+.design-section-handle:focus-visible,
+.design-section-resize:hover {
   outline: 1px solid var(--color-chrome-accent);
   outline-offset: 1px;
 }

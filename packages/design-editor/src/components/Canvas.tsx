@@ -494,6 +494,7 @@ export function Canvas() {
   const touchTap = useRef<{ hit: Hit; target: HTMLElement; x: number; y: number } | null>(null);
   /** The element last pressed: pointer capture retargets the later click events to the root. */
   const pressed = useRef<HTMLElement | null>(null);
+  const [hoveredSection, setHoveredSection] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<Rect | null>(null);
   const [draft, setDraft] = useState<DraftShape | null>(null);
   const [dropLine, setDropLine] = useState<FlowDrop | null>(null);
@@ -1664,15 +1665,15 @@ export function Canvas() {
     >
       {renderer === 'engine' ? (
         <>
-          {sections.length ? <SectionBackdrop items={sections} /> : null}
+          {sections.length ? <SectionBackdrop items={sections} hoveredId={hoveredSection} /> : null}
           <LiveBoards boards={boards} />
           <canvas ref={engineCanvas} data-canvas-engine="" className="absolute inset-0 z-[1] size-full" />
           <NoteText notes={notes} />
         </>
       ) : (
-        <DomWorld boards={boards} notes={notes} sections={sections} />
+        <DomWorld boards={boards} notes={notes} sections={sections} hoveredSection={hoveredSection} />
       )}
-      {!readOnly && tool === 'select' && !spacePan && sections.length ? <SectionHandles items={sections} boardPaths={boards} /> : null}
+      {!readOnly && tool === 'select' && !spacePan && sections.length ? <SectionHandles items={sections} boardPaths={boards} onTitleHover={setHoveredSection} /> : null}
       <CommentCapture />
       <div className="pointer-events-none absolute inset-0 z-[3]">
         <Overlay boards={boards} engine={renderer === 'engine'} renamingBoard={renamingBoard} onRenameDone={() => useView.getState().setRenamingBoard(null)} />
@@ -1715,7 +1716,7 @@ function playTarget(path: string): void {
 }
 
 /** The DOM canvas (`?open_artifacts_engine=off`, or no WebGL2): the grid, artboards and notes in one camera-transformed layer. */
-function DomWorld({ boards, notes, sections }: { boards: string[]; notes: string[]; sections: [string, DesignSection][] }) {
+function DomWorld({ boards, notes, sections, hoveredSection }: { boards: string[]; notes: string[]; sections: [string, DesignSection][]; hoveredSection: string | null }) {
   const camera = useView((s) => s.camera);
   const playing = useView(s => s.playing);
   const textEdit = useView((s) => s.textEdit);
@@ -1736,7 +1737,7 @@ function DomWorld({ boards, notes, sections }: { boards: string[]; notes: string
           display: camera.zoom < 0.3 ? 'none' : undefined,
         }}
       />
-      {sections.length ? <SectionBackdrop items={sections} /> : null}
+      {sections.length ? <SectionBackdrop items={sections} hoveredId={hoveredSection} /> : null}
       <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})` }}>
         {boards.map((path) => {
           const entry = canvas.boards[path]!;
