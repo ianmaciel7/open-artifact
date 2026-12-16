@@ -52,6 +52,7 @@ export function noteBounds(note: CanvasNote): Rect {
     const minY = Math.min(...ys);
     return { x: note.x + minX, y: note.y + minY, w: Math.max(1, Math.max(...xs) - minX), h: Math.max(1, Math.max(...ys) - minY) };
   }
+  if (note.kind === 'html') return { x: note.x, y: note.y, w: note.w ?? 360, h: note.h ?? 160 };
   if (note.kind === 'link') return { x: note.x, y: note.y, w: note.w ?? 640, h: note.h ?? 112 };
   const w = note.w ?? (note.kind === 'title1' ? Math.min(note.maxW ?? 1200, 480) : 240);
   const h = note.h ?? (note.kind === 'title1' ? noteFontSize(note.size, note.kind) * 1.3 * textLines(note.text) : 80);

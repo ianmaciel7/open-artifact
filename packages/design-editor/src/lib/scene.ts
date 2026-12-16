@@ -167,7 +167,7 @@ export function noteRect(note: CanvasNote, measured?: { w: number; h: number }):
     case 'oval':
       return { x: note.x, y: note.y, w: note.w ?? 160, h: note.h ?? 100 };
     case 'html':
-      return { x: note.x, y: note.y, w: note.w ?? 360, h: note.h ?? 160 };
+      return noteBounds(note);
     case 'link':
       return { x: note.x, y: note.y, w: note.w ?? 640, h: measured?.h ?? note.h ?? 112 };
     case 'title1': {

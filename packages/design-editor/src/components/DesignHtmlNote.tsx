@@ -6,6 +6,7 @@ import {
   EMBED_STOP_MESSAGES, isEmbedPortOffer, isEmbedSaveMessage, prepareEmbedFrame,
   readEmbedPortMessage, type EmbedStopReason, type PreparedEmbedFrame,
 } from '@openartifactsai/whiteboard-core/embed-runtime';
+import { noteBounds } from '../lib/notes.ts';
 import { useDocument } from '../state/document.ts';
 
 type Frame = Extract<PreparedEmbedFrame, { srcDoc: string }>;
@@ -18,9 +19,10 @@ export function DesignHtmlNote({ id, note, position }: { id: string; note: Canva
   const [open, setOpen] = useState(false);
   const title = useId();
   const opener = useRef<HTMLButtonElement>(null);
+  const { w, h } = noteBounds(note);
   return (
     <div data-note={id} data-note-look="dom" className="absolute flex flex-col items-center justify-center gap-2 rounded-lg border bg-white text-black"
-      style={{ ...position, width: note.w ?? 360, height: note.h ?? 160 }}>
+      style={{ ...position, width: w, height: h }}>
       <strong className="truncate px-2">{note.title || 'HTML embed'}</strong>
       <button ref={opener} type="button" className={control} onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setOpen(true); }}>
         Open HTML embed

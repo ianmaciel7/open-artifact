@@ -24,7 +24,7 @@ test('Design HTML notes run only on demand and persist explicitly applied state'
     const canvas = JSON.parse(await fs.readFile(indexFile, 'utf8'));
     canvas.notes ??= {};
     canvas.notes.sample = { x: 40, y: 40, w: 360, h: 160, kind: 'html',
-      html: '<p>Example</p><script>boardEmbed.save({example: 1});</script>' };
+      html: '<p>Example</p><script>boardEmbed.save({example: (boardEmbed.load()?.example ?? 0) + 1});</script>' };
     await fs.writeFile(indexFile, JSON.stringify(canvas));
     await server.listen(0, '127.0.0.1');
     const opened = await server.open({ root, type: 'design' });
@@ -54,6 +54,14 @@ test('Design HTML notes run only on demand and persist explicitly applied state'
     assert.equal(JSON.parse(await fs.readFile(indexFile, 'utf8')).notes.sample.htmlState, '{"example":1}');
     const reloaded = await browser.load(new URL("index.html", opened.url).href, { ready: note, ignore: [/favicon\.ico/] });
     assert.equal(await reloaded.evaluate(`Boolean(${preview})`), false);
+    await reloaded.evaluate(`${note}.click()`);
+    assert.ok(await reloaded.waitFor(`Boolean(${button('Run preview')})`));
+    await reloaded.evaluate(`${button('Run preview')}.click()`);
+    assert.ok(await reloaded.waitFor(`${button('Apply changes')}?.disabled === false`), 'reopened preview reads saved state and stages its next value');
+    await reloaded.evaluate(`${button('Apply changes')}.click()`);
+    for (let i = 0; i < 20 && JSON.parse(await fs.readFile(indexFile, 'utf8')).notes.sample.htmlState !== '{"example":2}'; i++)
+      await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(JSON.parse(await fs.readFile(indexFile, 'utf8')).notes.sample.htmlState, '{"example":2}');
   } finally {
     await browser?.close();
     await server.stop();
