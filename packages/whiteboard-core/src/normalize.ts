@@ -489,7 +489,7 @@ export function tryNormalizeElement(raw: unknown): BoardElement | undefined {
  * duplicates get derived ids), arrows whose attached ends are missing or not
  * boxes are dropped, and the timer, inks and claims are normalized.
  */
-export function parseBoardContent(raw: unknown): BoardContent {
+export function parseBoardContent(raw: unknown, experimentalPageMembership = false): BoardContent {
   const content = (typeof raw === 'object' && raw !== null ? raw : {}) as Loose;
   const elements: BoardElement[] = [];
   const takenIds = new Set<ElementId>();
@@ -499,7 +499,8 @@ export function parseBoardContent(raw: unknown): BoardContent {
       const element = normalizeElement(rawElement, takenIds);
       if (element !== undefined) {
         takenIds.add(element.id);
-        elements.push(element);
+        const pageId = experimentalPageMembership ? (rawElement as Loose).pageId : undefined;
+        elements.push(typeof pageId === 'string' && ELEMENT_ID_PATTERN.test(pageId) ? { ...element, pageId } : element);
       }
     }
   }

@@ -149,14 +149,21 @@ function reuseUnchanged(previous: DocumentMap | undefined, path: string, data: D
  * (its unchanged values are reused, its timer, inks and claims are kept when
  * the board does not carry them); `carry` puts dangling order ids back.
  */
-export function decomposeBoard(board: Board, previous?: DocumentMap, carry?: OrderCarry): Map<string, DocumentValue> {
+export function decomposeBoard(board: Board, previous?: DocumentMap, carry?: OrderCarry, experimentalPageMembership = false): Map<string, DocumentValue> {
   const documents = new Map<string, DocumentValue>();
   const order: ElementId[] = [];
   for (const element of board.content.elements) {
     const path = elementPath(element.id);
     if (documents.has(path)) continue;
     order.push(element.id);
-    documents.set(path, reuseUnchanged(previous, path, toStoredElement(element) as DocumentValue));
+    const stored = toStoredElement(element);
+    const prior = previous?.get(path)?.pageId;
+    const proposed = experimentalPageMembership ? element.pageId : undefined;
+    const pageId = typeof proposed === 'string' && ELEMENT_ID_PATTERN.test(proposed) ? proposed : prior;
+    const storedValue = stored.pageId === pageId ? stored : pageId === undefined
+      ? (({ pageId: _omitted, ...rest }) => rest)(stored)
+      : { ...stored, pageId };
+    documents.set(path, reuseUnchanged(previous, path, storedValue as DocumentValue));
   }
   const version = previous?.get(BOARD_META_PATH)?.v;
   const meta = createBoardMetaRecord(board.title, applyOrderCarry(order, carry), typeof version === 'number' && version > 1 ? version : 1);

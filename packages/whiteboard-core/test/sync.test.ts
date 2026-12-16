@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { applyJsonMergePatch } from '../src/json.ts';
-import { addBoardPage, BOARD_PAGES_PATH, defaultBoardPages } from '../src/pages.ts';
+import { addBoardPage, BOARD_PAGES_PATH, changeBoardPageElements, DEFAULT_BOARD_PAGE_ID, defaultBoardPages, elementsForBoardPage } from '../src/pages.ts';
 import type { Board, BoardContent, NoteElement } from '../src/schema.ts';
 import {
   ACKNOWLEDGED_WRITE_GRACE_MS,
@@ -143,7 +143,7 @@ const withText = (content: BoardContent, id: string, text: string): BoardContent
   elements: content.elements.map((element) => (element.id === id && element.type === 'note' ? { ...element, text } : element)),
 });
 
-async function open(docs = seedDocs(note('n1', 'a')), options: { readOnly?: boolean } = {}) {
+async function open(docs = seedDocs(note('n1', 'a')), options: { readOnly?: boolean; experimentalPageMembership?: boolean } = {}) {
   const transport = new FakeTransport(docs);
   const timers = new FakeTimers();
   const doc = createLiveBoardDocument({ transport, timers, ...options });
@@ -623,5 +623,30 @@ describe('stickers on hosts', () => {
     await timers.advance(5000);
     assert.equal(stickerX(doc), 400);
     assert.equal(transport.docs.get('elements/s1')?.x, 100);
+  });
+});
+
+describe('experimental live page membership', () => {
+  it('persists a scoped creation and preserves it through a legacy editor edit and reload', async () => {
+    const pages = addBoardPage(defaultBoardPages(), 'review', 'Review');
+    const seed = { ...seedDocs(note('n1', 'legacy')), [BOARD_PAGES_PATH]: { ...pages } };
+    const editing = await open(seed, { experimentalPageMembership: true });
+    editing.doc.updateContent((content) => changeBoardPageElements(content, 'review', (elements) => [...elements, note('n2', 'review')]));
+    await editing.timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    assert.equal(editing.transport.docs.get('elements/n2')?.pageId, 'review');
+    assert.equal(editing.transport.docs.get('elements/n1')?.pageId, undefined);
+
+    const legacy = await open(Object.fromEntries(editing.transport.docs));
+    assert.equal(legacy.doc.content().elements.find((element) => element.id === 'n2')?.pageId, undefined);
+    legacy.doc.updateContent((content) => withText(content, 'n2', 'updated by legacy editor'));
+    await legacy.timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    assert.equal(legacy.transport.docs.get('elements/n2')?.pageId, 'review');
+
+    const reloaded = await open(Object.fromEntries(legacy.transport.docs), { experimentalPageMembership: true, readOnly: true });
+    assert.deepEqual(elementsForBoardPage(reloaded.doc.content(), DEFAULT_BOARD_PAGE_ID).map((element) => element.id), ['n1']);
+    assert.deepEqual(elementsForBoardPage(reloaded.doc.content(), 'review').map((element) => element.id), ['n2']);
+    assert.equal(textOf(reloaded.doc, 'n2'), 'updated by legacy editor');
+    assert.equal(reloaded.doc.updateContent((content) => withText(content, 'n2', 'refused')), false);
+    assert.equal(reloaded.transport.writes().length, 0);
   });
 });
