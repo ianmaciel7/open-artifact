@@ -116,7 +116,7 @@ export interface McpHost {
 }
 
 export async function makeMcpHost(
-  options: { env?: Record<string, string>; waitCapMs?: number; registrationRate?: { limit: number; windowMs: number }; eventHeartbeat?: { minMs: number; maxMs: number; defaultMs: number } } = {},
+  options: { env?: Record<string, string>; waitCapMs?: number; waitPollMs?: number; registrationRate?: { limit: number; windowMs: number }; eventHeartbeat?: { minMs: number; maxMs: number; defaultMs: number } } = {},
 ): Promise<McpHost> {
   const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-mcp-'));
   const dataDir = join(dir, 'data');
@@ -229,6 +229,7 @@ export async function makeMcpHost(
     config: mcp,
     services,
     ...(options.waitCapMs ? { waitCapMs: options.waitCapMs } : {}),
+    ...(options.waitPollMs ? { waitPollMs: options.waitPollMs } : {}),
     ...(options.registrationRate ? { registrationRate: options.registrationRate } : {}),
     ...(options.eventHeartbeat ? { eventHeartbeat: options.eventHeartbeat } : {}),
   });

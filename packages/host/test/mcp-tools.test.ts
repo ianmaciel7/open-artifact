@@ -876,6 +876,24 @@ describe('MCP tools', () => {
   });
 });
 
+test('a wait reads the outbox again every waitPollMs when no event says a wake came', async () => {
+  const host = await makeMcpHost({ waitCapMs: 3000, waitPollMs: 100 });
+  try {
+    const a = await host.person('Ada');
+    const token = (await host.connect(a.cookie)).access_token;
+    const row = await host.artifact(a.user, undefined, { title: 'Polled' });
+    const started = Date.now();
+    const pending = host.tool(token, 'ArtifactComments', { action: 'wait' });
+    // Queued elsewhere (another instance): no `outbox` event reaches this one.
+    setTimeout(() => void host.catalog.appendOutbox({ artifactId: row.id, toUser: a.user.id, kind: 'wake', payload: { requests: [{ id: 'r1', text: 'Polled in' }] } }), 50);
+    const woke = await pending;
+    assert.match(String((woke.messages as string[])[0]), /Polled in/);
+    assert.ok(Date.now() - started < 1500, `found after ${Date.now() - started} ms: the 100 ms poll, not the 2 s default`);
+  } finally {
+    await host.close();
+  }
+});
+
 test('OA_TEST_SNAPSHOT_TTL_SECONDS only shortens a snapshot address, within 1 to 300 seconds', async () => {
   const config = parseConfig({ OA_APP_ORIGIN: 'https://app.example', OA_SIGNING_KEYS: 's'.repeat(40) });
   assert.equal(parseMcpConfig({}, config).snapshotTtlSeconds, undefined);
