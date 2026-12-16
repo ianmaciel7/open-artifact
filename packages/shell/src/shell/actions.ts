@@ -424,7 +424,7 @@ let shareRead: Promise<boolean> | null = null;
 /** Loads the sharing state, or changes it first when `change` is given. Resolves `false` when that failed. */
 export function refreshShare(change?: Omit<ShareRequest, 'id'>): Promise<boolean> {
   if (change) return readShare(change);
-  // The panel polls every 4 s: while a read is still out, the next one shares it instead of piling up.
+  // The panel polls (`sharePollMs`): while a read is still out, the next one shares it instead of piling up.
   shareRead ??= readShare().finally(() => (shareRead = null));
   return shareRead;
 }
@@ -1171,6 +1171,8 @@ export function startEvents(): () => void {
         if (useShell.getState().webShare.status) void refreshWebShare();
         // The Share tab's site cards, while they show.
         if (useShell.getState().shareOpen && useShell.getState().sharing.view) void refreshShares();
+        // A site's own Share panel, while open: its access changed (here, in another tab, by someone else).
+        if (isCloud(boot) && useShell.getState().shareOpen) void refreshShare();
         // A static entry's files changed: the page applies them itself or the frame loads again.
         if (event.paths?.length && boot.pageKind === 'static') filesChanged(event.paths);
         break;
