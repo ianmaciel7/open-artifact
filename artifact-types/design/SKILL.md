@@ -281,3 +281,7 @@ from the command line, or to keep it in git: `reference/cli.md`.
 | `reference/cli.md` | working standalone; `delete-asset`, `ds-sync`, `archive`, `show` (a place brought into view); history, undo, sharing from the command line, git |
 
 Optional fidelity contract: if `project/fidelity-contract.json` exists, include its literal structural requirements in the native check. With `enforceOnWrite: true`, supported file-publish paths reject invalid proposed batches. Read `reference/cli.md` for scope and limitations. Never execute arbitrary project scripts to enforce this gate.
+
+### Local HTML embeds
+
+On an empty canvas, open the context menu and select **Add HTML embed**. This is a canvas object, not an artboard or a web URL. **Open HTML embed** lets you edit local source, run it in an isolated preview, and apply source and optional JSON state to the canvas. Changes are explicit and undoable. Escape exits the preview before closing the dialog. The object does not execute on the canvas or flatten into an artboard; exported artboards do not include it. Network resources, nested frames and external websites are unsupported.

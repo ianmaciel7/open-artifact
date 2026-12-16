@@ -1,3 +1,4 @@
+import { checkHtmlNote } from './html-note.ts';
 /**
  * Whole-project checks of a Design artifact: `canvas.json` against the
  * files, then every artboard file. Paths are relative to `project/`.
@@ -134,7 +135,7 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
   }
 
   // Notes.
-  const supportedNoteKinds = new Set(['title1', 'sticky', 'rect', 'oval', 'pen', 'line', 'arrow', 'image', 'link']);
+  const supportedNoteKinds = new Set(['title1', 'sticky', 'rect', 'oval', 'pen', 'line', 'arrow', 'image', 'link', 'html']);
   const noteIds = Object.keys(notes);
   for (const id of noteIds) {
     const note = notes[id];
@@ -147,6 +148,10 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
       add('canvas.json', 'warning', `Note "${id}" has unsupported kind ${JSON.stringify(note.kind)}. Design notes do not provide native Sections.`);
     }
     if ((!note.kind || note.kind === 'sticky' || note.kind === 'title1') && typeof note.text !== 'string') add('canvas.json', 'error', `Note "${id}" needs text.`);
+    if (note.kind === 'html') {
+      const error = checkHtmlNote(note);
+      if (error) add('canvas.json', 'error', `HTML embed ${id}: ${error}`);
+    }
     if (note.kind === 'link' && (typeof note.href !== 'string' || !note.href.trim())) add('canvas.json', 'error', `Link card "${id}" needs an href.`);
     if (note.page !== undefined && !pageIds.has(String(note.page))) add('canvas.json', 'error', `Note "${id}" names unknown page "${String(note.page)}".`);
     if (note.kind === 'title1' && noteFontSize(note.size, 'title1') >= 72 && typeof note.text === 'string') {

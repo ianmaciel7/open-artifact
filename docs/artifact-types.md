@@ -143,3 +143,7 @@ An export an agent makes (`export`, a snapshot) is not a page's: it goes where t
 ### Optional fidelity contract
 
 A Design project may include `project/fidelity-contract.json` (`id: "FID-003"`, versions 1–3, stages Blockframe/LoFi/MidFi/HiFi). The native check validates bounded literal evidence, region order, preview dimensions and declared dialog states. Set `enforceOnWrite: true` only after a clean check to reject invalid proposed file batches on the type-server publish and hosted Link/MCP file-write paths. Disable enforcement in a separate contract-only edit if necessary. This is a source-level gate, not visual approval or a runtime accessibility test. It does not execute project scripts, cover every editor-internal save route, or provide a cross-client transaction.
+
+### Local HTML embeds
+
+On an empty canvas, open the context menu and select **Add HTML embed**. This is a canvas object, not an artboard or a web URL. **Open HTML embed** lets you edit local source, run it in an isolated preview, and apply source and optional JSON state to the canvas. Changes are explicit and undoable. Escape exits the preview before closing the dialog. The object does not execute on the canvas or flatten into an artboard; exported artboards do not include it. Network resources, nested frames and external websites are unsupported.

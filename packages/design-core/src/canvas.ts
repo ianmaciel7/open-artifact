@@ -85,7 +85,7 @@ export interface BoardEntry {
 }
 
 /** Note kinds. No kind = a sticky. */
-export type NoteKind = 'title1' | 'sticky' | 'rect' | 'oval' | 'pen' | 'line' | 'arrow' | 'image' | 'link';
+export type NoteKind = 'title1' | 'sticky' | 'rect' | 'oval' | 'pen' | 'line' | 'arrow' | 'image' | 'link' | 'html';
 
 /** Named note colors. */
 export const NOTE_COLORS = ['gray', 'red', 'orange', 'green', 'teal', 'blue', 'purple', 'pink'] as const;
@@ -149,6 +149,9 @@ export interface CanvasNote {
   videoSound?: 'on';
   /** Video notes: `"custom"`, the cover is one the user set rather than a frame of the video. */
   videoCover?: 'custom';
+  /** HTML notes: local source and optional explicitly saved JSON state. */
+  html?: string;
+  htmlState?: string;
   /** Link notes: the target. */
   href?: string;
   /** Groups this note belongs to, innermost first (see `note-groups.ts`). */

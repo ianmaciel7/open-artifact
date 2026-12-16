@@ -14,3 +14,5 @@ export * from './view-context.ts';
 export * from './check.ts';
 
 export * from './fidelity.ts';
+
+export { checkHtmlNote } from './html-note.ts';

@@ -168,3 +168,7 @@ not on the canvas, a `launch` that names nothing, a
 `locked` on a board or note that is not `true` or `false`, and installed
 systems without `tokens.json`. A note's `css` that is not an object, or a key
 in it a note drops, is a warning: `Note "<id>" css "<key>" is ignored: …`.
+
+### Local HTML embeds
+
+On an empty canvas, open the context menu and select **Add HTML embed**. This is a canvas object, not an artboard or a web URL. **Open HTML embed** lets you edit local source, run it in an isolated preview, and apply source and optional JSON state to the canvas. Changes are explicit and undoable. Escape exits the preview before closing the dialog. The object does not execute on the canvas or flatten into an artboard; exported artboards do not include it. Network resources, nested frames and external websites are unsupported.

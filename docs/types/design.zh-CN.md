@@ -110,3 +110,7 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./landing   # 放
 ### 可选的保真度契约
 
 Design 项目可包含 `project/fidelity-contract.json`（`id: "FID-003"`，版本 1–3，阶段 Blockframe/LoFi/MidFi/HiFi）。原生检查验证有界的字面证据、区域顺序、预览尺寸和声明的对话框状态。检查通过后，设置 `enforceOnWrite: true` 可在类型服务器发布及托管 Link/MCP 文件写入时拒绝无效批次。需要关闭时，请单独修改契约。此检查只针对源文件，不代表视觉审批或运行时可访问性验证，不执行项目脚本，也不保证所有编辑器内部保存路径或跨客户端事务。
+
+### 本地 HTML 嵌入
+
+在画布空白处打开上下文菜单，选择 **Add HTML embed**。这是画布对象，不是画板或网页网址。选择 **Open HTML embed**，即可编辑本地源码、在隔离预览中运行，并将源码和可选的 JSON 状态应用到画布。修改需要主动应用，也可以撤销。按 Esc 先退出预览，再关闭对话框。嵌入不会在画布上自动运行，不会转换为画板元素，也不会包含在画板导出中。不支持网络资源、嵌套框架或外部网站。

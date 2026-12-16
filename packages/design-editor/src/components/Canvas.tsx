@@ -1799,7 +1799,7 @@ function LiveBoard({ path, entry, interactive, playing }: { path: string; entry:
  * look the engine can't draw (note-look.ts).
  */
 const hasText = (note: CanvasNote): boolean =>
-  note.kind === 'title1' || note.kind === 'link' || ((!note.kind || note.kind === 'sticky' || note.kind === 'rect' || note.kind === 'oval') && Boolean(note.text)) || drawnInDom(note);
+  note.kind === 'title1' || note.kind === 'link' || note.kind === 'html' || ((!note.kind || note.kind === 'sticky' || note.kind === 'rect' || note.kind === 'oval') && Boolean(note.text)) || drawnInDom(note);
 
 /** A note body only the DOM draws. */
 const drawnInDom = (note: CanvasNote): boolean => (note.kind === 'image' && !imageLook(note).engine) || ((note.kind === 'rect' || note.kind === 'oval') && shapeLook(note).engine === null);

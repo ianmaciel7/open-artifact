@@ -9,6 +9,7 @@
     "dev": "vite"
   },
   "dependencies": {
+    "@openartifactsai/whiteboard-core": "0.26.2",
     "@openartifactsai/canvas-engine": "0.26.2",
     "@openartifactsai/dc": "0.26.2",
     "@openartifactsai/design-core": "0.26.2",

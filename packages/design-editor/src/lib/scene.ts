@@ -166,6 +166,8 @@ export function noteRect(note: CanvasNote, measured?: { w: number; h: number }):
     case 'rect':
     case 'oval':
       return { x: note.x, y: note.y, w: note.w ?? 160, h: note.h ?? 100 };
+    case 'html':
+      return { x: note.x, y: note.y, w: note.w ?? 360, h: note.h ?? 160 };
     case 'link':
       return { x: note.x, y: note.y, w: note.w ?? 640, h: measured?.h ?? note.h ?? 112 };
     case 'title1': {
@@ -220,6 +222,7 @@ export function noteItem(id: string, note: CanvasNote, look: NoteLook): CanvasIt
       // An unfilled oval still takes clicks inside (a path is hit by its fill): a fill too faint to see.
       return { ...base, kind: 'path', d, fill: (fill & 0xff) === 0 ? '#00000001' : fill, ...paint };
     }
+    case 'html':
     case 'link':
       return { ...base, kind: 'rect', fill: '#ffffff', stroke: 'rgba(0,0,0,0.1)', strokeWidth: 1, radius: 8, shadow: { color: 'rgba(0,0,0,0.06)', blur: 3, dy: 1 } };
     case 'title1':

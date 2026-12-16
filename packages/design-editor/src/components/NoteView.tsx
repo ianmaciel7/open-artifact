@@ -7,6 +7,7 @@
  */
 
 import { imageLook, NOTE_BORDER_WIDTH, noteOpacity, reactStyle, shapeLook, shapeRadius } from '../lib/note-look.ts';
+import { DesignHtmlNote } from './DesignHtmlNote.tsx';
 import { NotePicture } from './NotePicture.tsx';
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { CanvasNote } from '@openartifactsai/design-core';
@@ -266,6 +267,8 @@ export const NoteView = memo(function NoteView({ id, note, bare = false }: NoteV
       </div>
     );
   }
+
+  if (note.kind === 'html') return <DesignHtmlNote id={id} note={note} position={position} />;
 
   if (note.kind === 'link') {
     return (

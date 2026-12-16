@@ -10,6 +10,8 @@ import { boardsOnPage, notesOnPage, unlockedObjects } from '@openartifactsai/des
 import { useDocument } from '../state/document.ts';
 import { useView, type Selection } from '../state/view.ts';
 import {
+  addNote,
+  viewportCenter,
   deleteSelection,
   detachSelection,
   detachSelectionRefusal,
@@ -163,6 +165,9 @@ function MenuItems() {
   if (!elements && !objects) {
     return (
       <>
+        <ChromeMenuItem disabled={readOnly} onSelect={() => addNote('html', viewportCenter(), { w: 360, h: 160, html: '<button type="button">Example</button>' })}>
+          Add HTML embed
+        </ChromeMenuItem>
         {paste}
         <ChromeMenuItem shortcut="⌘A" onSelect={selectAll}>
           Select all
