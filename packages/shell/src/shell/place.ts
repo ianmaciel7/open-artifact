@@ -4,7 +4,7 @@
  */
 
 import { DOC_FRAGMENT, ELEMENT_FRAGMENT, SLIDE_FRAGMENT, type ChromeCommand, type PageToShell, type ShellBoot } from '@openartifactsai/protocol';
-import { sheetPageFragment } from './model.ts';
+import { designPageFragment, sheetPageFragment } from './model.ts';
 
 /** The fragment a page message reports as its place, or null when it reports none. */
 export function placeOf(type: ShellBoot['type'], message: PageToShell): string | null {
@@ -31,4 +31,13 @@ export function gotoCommand(type: ShellBoot['type'], hash: unknown): ChromeComma
     return page ? { cmd: 'goto_sheet', page } : null;
   }
   return null;
+}
+
+/** The permitted place of an artifact that can accompany a canonical share URL. */
+export function shareFragment(type: ShellBoot['type'] | undefined, fragment: string): string {
+  if (type === 'docs' && DOC_FRAGMENT.test(fragment)) return fragment;
+  if (type === 'sheets') return sheetPageFragment(fragment);
+  if ((type === 'design' || type === 'whiteboard') && ELEMENT_FRAGMENT.test(fragment)) return fragment;
+  if (type === 'design') return designPageFragment(fragment);
+  return type === 'slides' && SLIDE_FRAGMENT.test(fragment) ? fragment : '';
 }

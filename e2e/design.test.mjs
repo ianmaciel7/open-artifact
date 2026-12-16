@@ -742,6 +742,62 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally { await shell.close(); }
     });
 
+    it('copies the persisted authored element ID and link through the Shell', T, async () => {
+      const id = 'e_4c3d36eab1ef4b0eb723f15fe425b2c5';
+      const { url } = await ctx.openNew('authored-element-link', (_ctx, root) => {
+        copyFixture('design', root);
+        const file = path.join(root, BOARD);
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('<h1 ', `<h1 data-oa-selection-id="${id}" `));
+      });
+      const browser = await ctx.browser();
+      const linkUrl = new URL(url);
+      linkUrl.searchParams.set('open_artifacts_engine', 'off');
+
+      const copy = async label => {
+        const shell = await browser.load(linkUrl.href, { ready: `document.querySelector('iframe[data-board="Main.dc.html"]')`, ignore: [/favicon\.ico/] });
+        try {
+          const clipboardOrigins = new Set((await shell.evaluateAll('location.origin')).filter(origin => /^https?:/.test(origin)));
+          for (const origin of clipboardOrigins) {
+            await shell.cdp('Browser.grantPermissions', { origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+          }
+          const point = (await shell.evaluateAll(`(() => {
+
+            const board = document.querySelector('iframe[data-board="Main.dc.html"]');
+            const surface = document.querySelector('[data-canvas-surface]');
+            if (!board || !surface) return null;
+            const r = board.getBoundingClientRect();
+            const target = board.contentDocument?.querySelector('h1');
+            const box = target?.getBoundingClientRect();
+            const zoom = r.width / board.offsetWidth;
+            let x = box ? r.left + (box.left + Math.min(box.width / 2, 150)) * zoom : r.left + r.width * .24;
+            let y = box ? r.top + (box.top + box.height / 2) * zoom : r.top + r.height * .17;
+            for (let w = window; w !== w.top && w.frameElement; w = w.parent) {
+              const f = w.frameElement.getBoundingClientRect();
+              x += f.left;
+              y += f.top;
+            }
+            return [x, y];
+          })()`)).find(Array.isArray);
+          assert.ok(point, 'found the linked element on the canvas');
+          const [x, y] = point;
+          await shell.click(x, y);
+          await shell.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'right', buttons: 2, clickCount: 1 });
+          await shell.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'right', clickCount: 1 });
+          const row = `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
+          assert.ok(await shell.waitFor(row, 5000), 'the context menu offers ' + label);
+          await shell.evaluateAll(`(${row})?.click()`);
+          const predicate = label === 'Copy ID' ? `text === '${id}'` : `text.endsWith('#element=${id}') && /^https?:/.test(text)`;
+          assert.ok(await until(() => shell.evaluate(`navigator.clipboard.readText().then(text => ${predicate}, () => false)`).catch(() => false), 8000), label + ' updates the actual clipboard');
+          const copied = await shell.evaluate('navigator.clipboard.readText()');
+          assert.deepEqual(shell.problems, []);
+          return copied;
+        } finally { await shell.close(); }
+      };
+      assert.equal(await copy('Copy ID'), id);
+      const link = await copy('Copy link to selection');
+      assert.equal(new URL(link).hash, '#element=' + id);
+    });
+
     it('guest links open the global comment controls with the guest role', T, async () => {
       const root = tmpDir('design-guest-frame');
       copyFixture('design', root);

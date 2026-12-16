@@ -3,7 +3,7 @@
  * their results written to the store and failures shown as toasts.
  */
 
-import { DOC_FRAGMENT, SLIDE_FRAGMENT, artifactIdOf, type ArtifactRequest, type ArtifactView, type FrameDeniedReason, type GrantAskEvent, type HostDestination, type ShareView, type ShareRequest, type ShellBoot, type WebShareStatusView } from '@openartifactsai/protocol';
+import { artifactIdOf, type ArtifactRequest, type ArtifactView, type FrameDeniedReason, type GrantAskEvent, type HostDestination, type ShareView, type ShareRequest, type ShellBoot, type WebShareStatusView } from '@openartifactsai/protocol';
 import { errorToast, toast } from '@openartifactsai/ui';
 import { ApiError, answerOf, api, errorText, subscribeLibraryEvents } from '../lib/api.ts';
 import { copyText, fileNameOf } from '../lib/format.ts';
@@ -16,7 +16,6 @@ import {
   appendSent,
   askOpensByItself,
   deliveryOf,
-  designPageFragment,
   destinationRequest,
   devBoot,
   finishedBoot,
@@ -27,7 +26,6 @@ import {
   takenSent,
   type SentMessage,
   problemBoot,
-  sheetPageFragment,
 } from './model.ts';
 import { applyCloudChange, cloudSentLine, isCloud, mayExport, roleOf } from '../lib/cloud.ts';
 import { checkHostAddress, checkName, connectFailure, publishFailure, publishedOf, unpublishFailure, type Failure, type Said } from '../lib/publish.ts';
@@ -39,6 +37,7 @@ import { filesChanged, openExternal, renameInPage, toHost } from './bridge.ts';
 import { hostPickThumbnail, hostRename } from './details-host.ts';
 import { useShell, type WebShareState } from './store.ts';
 import { onSampleUsed } from './usage-actions.ts';
+import { shareFragment } from './place.ts';
 import { refreshShares, showSnapshotProgress } from './share-actions.ts';
 import { models as modelRoutes, modelsServed, onSiteModelEvent, siteModels, siteModelsLoaded } from '../lib/models-backend.ts';
 
@@ -52,18 +51,11 @@ const bootOf = (): ShellBoot => {
   return boot;
 };
 
-function shareFragment(boot: ShellBoot | null, fragment: string): string {
-  if (boot?.type === 'docs' && DOC_FRAGMENT.test(fragment)) return fragment;
-  if (boot?.type === 'sheets') return sheetPageFragment(fragment);
-  if (boot?.type === 'design') return designPageFragment(fragment);
-  return boot?.type === 'slides' && SLIDE_FRAGMENT.test(fragment) ? fragment : '';
-}
-
 /** The Shell's own address for this artifact. */
 export function shellLink(fragment = location.hash): string {
   const boot = bootOf();
   const base = boot.typeServer ? boot.typeServer.invite ?? location.origin + location.pathname : `${location.origin}/a/${encodeURIComponent(boot.id)}`;
-  return base + shareFragment(boot, fragment);
+  return base + shareFragment(boot.type, fragment);
 }
 
 /** Records a load phase (`window.__OPEN_ARTIFACTS_VITALS__`). */
@@ -464,7 +456,7 @@ let copiedTimer: ReturnType<typeof setTimeout> | null = null;
  */
 export async function copyShareLink(which: string, url: string, fragment = location.hash): Promise<boolean> {
   const store = useShell.getState();
-  const page = which === 'page' ? '' : shareFragment(store.boot, fragment);
+  const page = which === 'page' ? '' : shareFragment(store.boot?.type, fragment);
   await copyText(url + page);
   store.patchShare({ copied: which });
   if (copiedTimer) clearTimeout(copiedTimer);
