@@ -164,9 +164,37 @@ interface Table {
   length: number;
 }
 
+/** Honor OpenType OS/2 embedding flags for single-face raw SFNT fonts. Other containers retain existing behavior. */
+export function sfntCaptureEmbedding(font: Uint8Array): 'blocked' | 'whole' | 'default' {
+  const r = new Reader(font);
+  if (r.length < 4 || ![0x00010000, 0x74727565, 0x4f54544f].includes(r.u32(0))) return 'default';
+  try {
+    const count = r.u16(4);
+    r.check(12, count * 16);
+    let os2: number | undefined;
+    for (let i = 0; i < count; i++) {
+      const at = 12 + 16 * i;
+      if (r.tag(at) !== 'OS/2') continue;
+      const offset = r.u32(at + 8);
+      const length = r.u32(at + 12);
+      if (os2 !== undefined || length < 10 || offset < 12 + count * 16) return 'blocked';
+      r.check(offset, length);
+      os2 = offset;
+    }
+    if (os2 === undefined) return 'default';
+    const fsType = r.u16(os2 + 8);
+    // Preview/print is acceptable for this transient image capture; a contradictory restricted bit fails closed.
+    if (fsType & 0x0202) return 'blocked';
+    return fsType & 0x0100 ? 'whole' : 'default';
+  } catch {
+    return 'blocked';
+  }
+}
+
 /** The font with the outlines of unused bulk glyphs removed, or null when it is left whole. */
 export function subsetFont(font: Uint8Array, used: ReadonlySet<number>, options: SubsetOptions = {}): Uint8Array<ArrayBuffer> | null {
   try {
+    if (sfntCaptureEmbedding(font) !== 'default') return null;
     return subset(new Reader(font), used, options.minBulkGlyphs ?? 512, options.minSaving ?? 0.2);
   } catch {
     return null;
