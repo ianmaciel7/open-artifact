@@ -87,7 +87,7 @@ body,
 body {
   background: var(--t-bg, var(--dec-ground));
   color: var(--dec-fg);
-  font-family: var(--font-sans);
+  font-family: var(--font-sans-roboto);
   -webkit-font-smoothing: antialiased;
 }
 

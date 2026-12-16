@@ -111,7 +111,7 @@ body,
 body {
   background: var(--vid-ground);
   color: var(--vid-fg);
-  font-family: var(--font-sans);
+  font-family: var(--font-sans-roboto);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }

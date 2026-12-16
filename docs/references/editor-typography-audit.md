@@ -65,6 +65,10 @@ Use only synthetic fixtures and record artifact type, editor surface (chrome or 
 
 For each selected element, record `fontFamily`, `fontSize`, `fontWeight`, `lineHeight` and `letterSpacing` from `getComputedStyle(element)` alongside its dimensions. A CSS family list is not necessarily the face that rendered a glyph; record the browser's rendered-font report when available, including fallback glyphs. Keep the candidate and baseline captures paired and label missing evidence explicitly.
 
-Scope note: the candidate shared sans stack adds Roboto after Segoe UI. This preserves the original Data/Motion fallback order but adds a fallback choice to other consumers of the shared token. Include those consumers in the unavailable-Inter comparison before considering the change visually equivalent. Sheets keeps its separate language fallback and density tokens; don't interpret its overrides as drift.
+Scope note: shared `--font-sans` now keeps its baseline fallback order; `--font-sans-roboto` preserves the pre-existing Roboto choice for Data and Motion only. Docs and Whiteboard retain their own existing stacks. Sheets keeps its language fallback and density tokens; don't interpret these overrides as drift.
+
+### Verified on 2026-12-16
+
+Chromium 158.0.8127.0, offline, baseline `4f6321b` vs this candidate: **40** matching before/after synthetic rendered comparisons (eight editor CSS entry points plus frame and collaboration comment styles, light/dark, 390/1440 CSS pixels). The fixtures used the actual compiled stylesheets and reported CSS family list, size, weight, line-height, tracking, and element width/height on the fixture container, control and monospace sample. The text included Portuguese accents, CJK and emoji. The measured control weights were 435 in the seven shared editors and frame comments, 500 in Sheets, and 450 with the collaboration comment stylesheet. These fixtures do not mount production editor components, test actual glyph fonts, simulate browser zoom, verify exports, or establish Claude parity.
 
 **Status:** source inventory, two initial chrome family substitutions and shared control-weight token; no complete visual audit, picker rollout, export validation, or issue closure.
