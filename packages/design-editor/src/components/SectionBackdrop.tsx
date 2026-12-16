@@ -55,6 +55,33 @@ export function SectionHandles({ items, boardPaths, onTitleHover }: { items: rea
   const open = useOpenSectionSettings();
   const [ghost, setGhost] = useState<{ id: string; kind: HandleKind; dx: number; dy: number } | null>(null);
   const drag = useRef<SectionDrag | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [titleEdit, setTitleEdit] = useState<{ id: string; original: string } | null>(null);
+  const activeTitleEdit = useRef<typeof titleEdit>(null);
+
+  function beginTitleEdit(id: string, title: string) {
+    setSelected(id);
+    onTitleHover(null);
+    const edit = { id, original: title };
+    activeTitleEdit.current = edit;
+    setTitleEdit(edit);
+  }
+
+  function endTitleEdit(value: string, save: boolean) {
+    const draft = activeTitleEdit.current;
+    if (!draft) return;
+    activeTitleEdit.current = null;
+    setTitleEdit(null);
+    const title = value.trim();
+    if (!save || !title || title === draft.original) return;
+    const doc = useDocument.getState();
+    const view = useView.getState();
+    const current = readDesignSections(doc.canvas.sections)?.items[draft.id];
+    if (doc.readOnly || view.screen || view.tool !== 'select' || view.spacePan || !current ||
+      pageOf(doc.canvas, current) !== view.page || current.title !== draft.original) return;
+    const next = editDesignSections(doc.canvas, { kind: 'rename', id: draft.id, title });
+    if (next) doc.updateCanvas(() => next, 'Rename section');
+  }
   const ignoreClick = useRef(false);
   const scale = containerTitleScaleForZoom(camera.zoom);
   const visualScale = camera.zoom * scale;
@@ -103,11 +130,16 @@ export function SectionHandles({ items, boardPaths, onTitleHover }: { items: rea
     },
     onPointerCancel: reset,
     onLostPointerCapture: reset,
-    onDoubleClick: e => e.stopPropagation(),
+    onDoubleClick: e => {
+      e.stopPropagation();
+      if (kind === 'move' && !ignoreClick.current) beginTitleEdit(id, item.title);
+    },
     onClick: e => {
       e.stopPropagation();
       if (ignoreClick.current && e.detail) { ignoreClick.current = false; return; }
-      open(id);
+      if (kind === 'resize') open(id);
+      else if (!e.detail) beginTitleEdit(id, item.title);
+      else { setSelected(id); onTitleHover(null); }
     },
   });
 
@@ -132,13 +164,31 @@ export function SectionHandles({ items, boardPaths, onTitleHover }: { items: rea
         const base = camera.y + (item.y + item.h) * camera.zoom;
         const cornerLeft = right - corner / 2, cornerTop = base - corner / 2;
         return <div key={id} className="design-section-control-group">
-          {!overlapsBoard(left, bottom - 22 * visualScale, width, 22 * visualScale) ? <button
-            type="button" data-section-handle={id} className="design-section-handle" aria-label={`Manage ${item.title}`}
-            title={`Drag to move · Click to manage ${item.title}`}
-            style={{ left, top: bottom - 22 * visualScale, width, height: 22 * visualScale }}
-            onPointerEnter={e => { if (e.pointerType !== 'touch') onTitleHover(id); }}
-            onPointerLeave={() => onTitleHover(null)}
-            {...handlers(id, item, 'move')} /> : null}
+          {!overlapsBoard(left, bottom - 22 * visualScale, width, 22 * visualScale) ?
+            titleEdit?.id === id ? <input
+              key={`section-title-${id}`} className="design-section-title-input" data-section-title-input={id}
+              aria-label="Section title" dir="auto" maxLength={200} defaultValue={titleEdit.original}
+              style={{ left, top: bottom - 22 * visualScale, width: Math.min(item.w * camera.zoom - 8, Math.max(width, 160)),
+                height: 22 * visualScale, fontSize: 16 * visualScale }}
+              ref={input => { if (input && input !== document.activeElement) { input.focus(); input.select(); } }}
+              onPointerDown={e => e.stopPropagation()}
+              onDoubleClick={e => e.stopPropagation()}
+              onBlur={e => endTitleEdit(e.currentTarget.value, true)}
+              onKeyDown={e => {
+                e.stopPropagation();
+                if (e.nativeEvent.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+                e.preventDefault();
+                endTitleEdit(e.currentTarget.value, e.key === 'Enter');
+                queueMicrotask(() => document.querySelector<HTMLButtonElement>(`[data-section-handle="${CSS.escape(id)}"]:not([data-section-resize])`)?.focus());
+              }} /> : <button
+              type="button" data-section-handle={id} className="design-section-handle" aria-label={`Rename ${item.title}`}
+              aria-pressed={selected === id}
+              title={`Drag to move · Double-click to rename ${item.title}`}
+              style={{ left, top: bottom - 22 * visualScale, width, height: 22 * visualScale }}
+              onPointerEnter={e => { if (e.pointerType !== 'touch' && selected !== id) onTitleHover(id); }}
+              onPointerLeave={() => onTitleHover(null)}
+              onBlur={() => setSelected(current => current === id ? null : current)}
+              {...handlers(id, item, 'move')} /> : null}
           {!overlapsBoard(cornerLeft, cornerTop, corner, corner) ? <button
             type="button" data-section-handle={id} data-section-resize="" className="design-section-handle design-section-resize"
             aria-label={`Resize ${item.title}`} title={`Drag to resize · Click for exact size`}

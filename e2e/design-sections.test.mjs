@@ -157,11 +157,24 @@ it('Design sections render on their own page without intercepting artboards', { 
       await undo();
       assert.ok(await until(() => index().sections.items['section-one'].x === -40 &&
         index().boards['Main.dc.html'].x === boardBefore.x, 10000));
+      const titleInput = '[data-section-title-input="section-one"]';
+      await clickOn(edit, handle);
+      assert.ok(await edit.evaluate(`(${handle}).getAttribute('aria-pressed') === 'true' && !document.querySelector('[role=dialog]')`));
+      await edit.press('Enter');
+      assert.ok(await edit.waitFor(`document.activeElement === document.querySelector('${titleInput}')`));
+      await edit.evaluate(`document.querySelector('${titleInput}').value = 'Canceled title'`);
+      await edit.press('Escape');
+      assert.ok(await edit.waitFor(`!document.querySelector('${titleInput}')`));
+      assert.equal(index().sections.items['section-one'].title, 'First section');
       await edit.evaluate(`(${handle}).focus()`);
       await edit.press('Enter');
-      assert.ok(await edit.waitFor(`document.querySelector('[role=dialog] select')?.value === 'section-one'`));
-      await edit.press('Escape');
-      assert.ok(await edit.waitFor(`!document.querySelector('[role=dialog]')`));
+      assert.ok(await edit.waitFor(`document.activeElement === document.querySelector('${titleInput}')`));
+      await edit.evaluate(`document.querySelector('${titleInput}').value = 'Inline title'`);
+      await edit.press('Enter');
+      assert.ok(await until(() => index().sections.items['section-one'].title === 'Inline title', 10000));
+      assert.deepEqual(index().boards['Main.dc.html'], boardBefore);
+      await undo();
+      assert.ok(await until(() => index().sections.items['section-one'].title === 'First section', 10000));
       const corner = `document.querySelector('[data-section-handle="section-one"][data-section-resize]')`;
       const cornerCenter = await middleOf(edit, corner);
       assert.ok(cornerCenter, 'A free corner exposes a resize handle');
