@@ -34,8 +34,10 @@
  *   each room that asked about presence, to work its pages' roles out again ({@link SiteHubOptions.refreshRoom}).
  * - A registry of rooms running a published type's artifact (`POST /types/watch`, dropped by `/presence/forget`): when
  *   a type's row changes (a new version, delisted, removed), `POST /types/changed` calls each room of that type
- *   (`type-changed`, {@link SiteHubOptions.notifyType}) so its open pages move to the new version at once. In memory
- *   too: a hub evicted forgets it, and the rooms fall back to their own check (`site-types.ts`).
+ *   (`type-changed`, {@link SiteHubOptions.notifyType}) so its open pages move to the new version at once. Kept in the
+ *   hub's own SQLite ({@link TYPE_ROOMS_TABLE}) when it has storage, so an evicted hub still knows them: a room has no
+ *   periodic check of its own (a timer would keep it from hibernating). A room asleep when it is called resumes its
+ *   sockets first, so its pages move too.
  *
  * - A registry of live rooms (`POST /rooms/live`, dropped by `/presence/forget` and by a refresh that finds no
  *   connection left), kept in the hub's own SQLite: the rooms with an event connection open. An access change of many
@@ -110,6 +112,8 @@ export const REFRESH_TIMEOUT_MS = 10_000;
 /** The hub's tables: the live rooms, and the refreshes still to make. */
 export const LIVE_ROOMS_TABLE = 'oa_live_rooms';
 export const REFRESH_QUEUE_TABLE = 'oa_refresh_queue';
+/** The hub's table of rooms running a published type's artifact (room → type), kept across evictions. */
+export const TYPE_ROOMS_TABLE = 'oa_type_rooms';
 /** The hub's tables for webhook delivery: the users whose subscriptions a run is wanted for (`*`: everyone), and when it is due. */
 export const WEBHOOK_USERS_TABLE = 'oa_webhook_users';
 export const HUB_DUE_TABLE = 'oa_hub_due';
@@ -361,6 +365,11 @@ export class SiteHub {
 
   /** Room `room` runs an artifact of the published type `type`: it is told when that type changes. */
   watchType(room: string, type: string): void {
+    const sql = this.#sql;
+    if (sql) {
+      sql.exec(`INSERT INTO ${TYPE_ROOMS_TABLE} (room, type) VALUES (?, ?) ON CONFLICT (room) DO UPDATE SET type = excluded.type`, room, type);
+      return;
+    }
     if (this.#roomType.get(room) === type) return;
     this.#unwatchType(room);
     this.#roomType.set(room, type);
@@ -371,6 +380,7 @@ export class SiteHub {
   }
 
   #unwatchType(room: string): void {
+    this.#sql?.exec(`DELETE FROM ${TYPE_ROOMS_TABLE} WHERE room = ?`, room);
     const type = this.#roomType.get(room);
     if (type === undefined) return;
     this.#roomType.delete(room);
@@ -382,7 +392,8 @@ export class SiteHub {
   /** Tells every room running an artifact of `type` that its row changed; how many were told. One failing stops none. */
   async typeChanged(type: string): Promise<number> {
     const notify = this.#options.notifyType;
-    const rooms = [...(this.#typeRooms.get(type) ?? [])];
+    const sql = this.#sql;
+    const rooms = sql ? sql.exec<{ room: string }>(`SELECT room FROM ${TYPE_ROOMS_TABLE} WHERE type = ?`, type).toArray().map((row) => row.room) : [...(this.#typeRooms.get(type) ?? [])];
     if (!notify) return 0;
     await Promise.allSettled(
       rooms.map((room) => notify(room, type).catch((error: unknown) => this.#options.log?.(`hub: telling ${room} that ${type} changed failed: ${error instanceof Error ? error.message : String(error)}`))),
@@ -416,6 +427,8 @@ export class SiteHub {
       storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${REFRESH_QUEUE_TABLE} (room TEXT PRIMARY KEY, due INTEGER NOT NULL, attempts INTEGER NOT NULL) WITHOUT ROWID`);
       storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${WEBHOOK_USERS_TABLE} (user TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID`);
       storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${HUB_DUE_TABLE} (name TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID`);
+      storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${TYPE_ROOMS_TABLE} (room TEXT PRIMARY KEY, type TEXT NOT NULL) WITHOUT ROWID`);
+      storage.sql.exec(`CREATE INDEX IF NOT EXISTS ${TYPE_ROOMS_TABLE}_type ON ${TYPE_ROOMS_TABLE} (type)`);
       this.#tablesMade = true;
     }
     return storage.sql;
@@ -633,7 +646,7 @@ export class SiteHub {
       watchingRooms: this.#roomUser.size,
       notified: this.#notified,
       awakeRooms: this.#awake.size,
-      typeRooms: this.#roomType.size,
+      typeRooms: this.#sql ? Number(this.#sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${TYPE_ROOMS_TABLE}`).toArray()[0]?.n ?? 0) : this.#roomType.size,
       liveRooms: this.#sql ? Number(this.#sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${LIVE_ROOMS_TABLE}`).toArray()[0]?.n ?? 0) : this.#liveMemory.size,
       queuedRefreshes: this.#sql ? Number(this.#sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${REFRESH_QUEUE_TABLE}`).toArray()[0]?.n ?? 0) : 0,
       webhooksDue: ((at) => (at === undefined ? null : Number(at)))(this.#sql?.exec<{ at: number }>(`SELECT at FROM ${HUB_DUE_TABLE} WHERE name = 'webhooks'`).toArray()[0]?.at),
