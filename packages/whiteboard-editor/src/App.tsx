@@ -29,6 +29,7 @@ import { FindBar } from './find/FindBar.tsx';
 import { NextItemOffer } from './selection/NextItemOffer.tsx';
 import { SelectionOverlay } from './selection/SelectionOverlay.tsx';
 import { useBoardRecovery, showBoardMedia } from './services/load-recovery.ts';
+import { pagePreviewEnabled, usePagePreview } from './services/page-preview.ts';
 import { startBoard } from './services/boot.ts';
 import { waitForViewportReady } from './services/reveal.ts';
 import { setBoardRevealed, useBoard } from './state/board.ts';
@@ -118,6 +119,7 @@ export function App() {
     );
   }
 
+  if (pagePreviewEnabled) return <ReadOnlyPagePreview />;
   const ready = phase.kind === 'ready';
   return (
     <div className="wb-root">
@@ -160,4 +162,20 @@ export function App() {
       )}
     </div>
   );
+}
+
+
+/** Dedicated preview surface: no element context menu, collaboration, history or edit tools. */
+function ReadOnlyPagePreview() {
+  const pages = useBoard((state) => state.board.content.pages?.pages);
+  const pageId = usePagePreview((state) => state.pageId);
+  return <div className="wb-root">
+    <BoardSurface elements={<ElementsLayer />} />
+    <div style={{ position: 'absolute', top: 12, left: 12, zIndex: 10 }} className="rounded-md border bg-background p-2 text-foreground">
+      <label>Page (read-only preview) <select className="bg-background" value={pages?.some((page) => page.id === pageId) ? pageId : pages?.[0]?.id}
+        onChange={(event) => usePagePreview.setState({ pageId: event.currentTarget.value })}>
+        {pages?.map((page) => <option key={page.id} value={page.id}>{page.title}</option>)}
+      </select></label>
+    </div>
+  </div>;
 }

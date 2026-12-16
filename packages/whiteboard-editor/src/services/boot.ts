@@ -38,6 +38,8 @@ import { startTurnedAnchors } from './turned-anchor.ts';
 import { startVersionHistory } from './version-history.ts';
 import { keepCameraRemembered, restoreCamera } from './viewport.ts';
 
+import { pagePreviewEnabled } from './page-preview.ts';
+
 let shell: ShellConnection | null | undefined;
 
 /**
@@ -106,6 +108,11 @@ function startServices(stops: Array<() => void>, cameraKey: string, ownView: boo
   stops.push(useBoard.subscribe((state, previous) => {
     if (state.revealed !== previous.revealed) setShellReport({ ready: state.revealed });
   }));
+  if (pagePreviewEnabled) {
+    stops.push(startSync({ announce }));
+    stops.push(startAutoFit({ ownView: false }));
+    return;
+  }
   stops.push(startShell());
   stops.push(watchAgent());
   stops.push(startSync({ announce }));

@@ -60,6 +60,7 @@ import { isGestureKey } from '../tools/gesture.ts';
 import { askedRecently, useAgent } from './agent.ts';
 import { installUndoHandler, redo, undo } from './commands.ts';
 import { session } from './session.ts';
+import { pagePreviewEnabled, projectPagePreview, usePagePreview } from './page-preview.ts';
 import { onShellCommand, setShellReport, useShellDraws } from './shell.ts';
 import { boardScope } from './storage-scope.ts';
 import { setLayerHistory } from './drawing-layers.ts';
@@ -229,7 +230,8 @@ export function startSync(options: SyncOptions = {}): () => void {
   const doc = createLiveBoardDocument({
     transport,
     cache: savedCopyCache(),
-    readOnly: !canEdit,
+    readOnly: !canEdit || pagePreviewEnabled,
+    experimentalPageMembership: pagePreviewEnabled,
     measures: currentMeasures,
     initial: useBoard.getState().board,
     formatTime: (epochMs) => new Date(epochMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
@@ -376,7 +378,8 @@ export function startSync(options: SyncOptions = {}): () => void {
   let lastNotice = 0;
   const publish = (): void => {
     const snapshot = doc.getSnapshot();
-    setBoardSnapshot(shown(), {
+    const board = shown();
+    setBoardSnapshot(pagePreviewEnabled ? projectPagePreview(board, usePagePreview.getState().pageId) : board, {
       status: storeStatus(snapshot),
       refusal: snapshot.refusal ?? null,
       pending: snapshot.pending,
@@ -413,7 +416,9 @@ export function startSync(options: SyncOptions = {}): () => void {
     publish();
   }));
 
+  if (pagePreviewEnabled) stops.push(usePagePreview.subscribe(publish));
   setBoardSink((next, previous, change) => {
+    if (pagePreviewEnabled) return;
     if (next.title !== previous.title) doc.setTitle(next.title);
     if (next.content !== previous.content) {
       if (change.history === false) doc.setContent(next.content);

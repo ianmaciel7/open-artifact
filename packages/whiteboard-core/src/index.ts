@@ -81,3 +81,5 @@ export * from './view-context.ts';
 export * from './clipboard.ts';
 export * from './board-file.ts';
 export * from './check.ts';
+
+export { DEFAULT_BOARD_PAGE_ID, elementsForBoardPage } from './pages.ts';
