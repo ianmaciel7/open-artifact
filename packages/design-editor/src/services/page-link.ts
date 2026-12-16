@@ -9,6 +9,8 @@ import { pageOf } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { hashForPage, pageFromHash, syncPageHistory } from '@openartifactsai/editor-kit';
+import { findAuthoredLink } from '../lib/authored-links.ts';
+import { templateOf } from './agent.ts';
 import { placeFromHash } from '../lib/place-link.ts';
 import { pendingFit, zoomToBoards, zoomToNote } from './viewport.ts';
 import { openScreen } from './prototype.ts';
@@ -34,8 +36,30 @@ export function openLinkedSelection(id: string): boolean {
   return openPlace('#element=' + id, false);
 }
 
+/** Resolve against exactly one persisted authored marker in the live document. */
+export function authoredSelection(id: string) {
+  if (!/^e_[0-9a-f]{32}$/.test(id)) return null;
+  const { canvas, boards } = useDocument.getState();
+  if (Object.hasOwn(canvas.notes, id) || Object.values(canvas.boards).some((entry) => entry.linkId === id)) return null;
+  return findAuthoredLink(id, Object.keys(canvas.boards).flatMap((board) => {
+    const source = boards[board]?.source;
+    return source ? [[board, templateOf(source)] as const] : [];
+  }));
+}
+
 function openPlace(hash: string, replaceAddress: boolean): boolean {
   const { canvas } = useDocument.getState();
+  const authoredId = /^#element=(e_[0-9a-f]{32})$/.exec(hash)?.[1];
+  const authored = authoredId ? authoredSelection(authoredId) : null;
+  if (authored) {
+    const view = useView.getState();
+    if (view.mode !== 'canvas') view.focus(null);
+    view.setPage(pageOf(canvas, canvas.boards[authored.board]!));
+    view.select({ kind: 'elements', board: authored.board, items: [authored.item] });
+    if (pendingFit.current) pendingFit.boards = [authored.board];
+    else zoomToBoards([authored.board]);
+    return true;
+  }
   const place = placeFromHash(hash, canvas);
   if (!place) return false;
   const view = useView.getState();

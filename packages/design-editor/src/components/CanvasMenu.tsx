@@ -30,6 +30,8 @@ import { armScale } from '../services/scale.ts';
 import { swapSelectionPaint } from '../services/paint.ts';
 import { copyProperties, copyPropertiesRefusal, pasteProperties, pastePropertiesRefusal } from '../services/properties.ts';
 import { announce, writeClipboardText } from '@openartifactsai/editor-kit';
+import { authoredLinkId } from '../lib/authored-links.ts';
+import { authoredSelection } from '../services/page-link.ts';
 import { placeFromHash } from '../lib/place-link.ts';
 import { session } from '../services/session.ts';
 import { StackingItems } from './StackingItems.tsx';
@@ -221,6 +223,17 @@ function MenuItems() {
       toast.add({ title: 'Couldn’t copy the ID' });
     }
   };
+  const elementId = (): string | null => {
+    const active = useView.getState().selection;
+    if (active.kind !== 'elements' || active.items.length !== 1 || active.items[0]!.instance !== 0) return null;
+    const item = active.items[0]!;
+    const source = useDocument.getState().boards[active.board]?.source;
+    const element = source ? resolveElement(templateOf(source), item.tid, item.path) : null;
+    const id = element && authoredLinkId(element);
+    const found = id && authoredSelection(id);
+    return found && found.board === active.board && found.item.tid === item.tid ? id : null;
+  };
+  const hasElementId = selection.kind === 'elements' && Boolean(elementId());
   const shell = session().shell;
   const loosePiece = loneBoard !== null && Boolean(useDocument.getState().canvas.boards[loneBoard]?.frameless);
   return (
@@ -231,6 +244,12 @@ function MenuItems() {
       <ChromeMenuItem shortcut="⌘C" onSelect={() => copyToSystem(false)}>
         Copy
       </ChromeMenuItem>
+      {hasElementId ? (
+        <>
+          {shell?.artifactId ? <ChromeMenuItem onSelect={() => { const id = elementId(); if (id) shell.copyElementLink(id); }}>Copy link to selection</ChromeMenuItem> : null}
+          <ChromeMenuItem onSelect={() => { const id = elementId(); if (id) void copySelectionId(id); }}>Copy ID</ChromeMenuItem>
+        </>
+      ) : null}
       {noteId !== null && validNote(noteId) ? (
         <>
           {shell?.artifactId ? <ChromeMenuItem onSelect={() => { if (validNote(noteId)) shell.copyElementLink(noteId); }}>Copy link to selection</ChromeMenuItem> : null}

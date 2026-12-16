@@ -1,0 +1,30 @@
+import { attributeValue, elementPath, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
+import type { ElementSelection } from './selection.ts';
+
+/** An explicitly authored identity; unlike a DOM id, it has no CSS or accessibility meaning. */
+export const AUTHORED_LINK_ATTRIBUTE = 'data-oa-selection-id';
+const ID = /^e_[0-9a-f]{32}$/;
+const NON_STATIC = new Set(['sc-for', 'sc-if', 'dc-import', 'x-import', 'helmet', 'script', 'style', 'template', 'defs']);
+
+export function authoredLinkId(element: HtmlElement): string | null {
+  const id = attributeValue(element, AUTHORED_LINK_ATTRIBUTE);
+  if (!id || !ID.test(id)) return null;
+  for (let at: HtmlElement | null = element; at; at = at.parent) {
+    if (NON_STATIC.has(at.tag)) return null;
+  }
+  return id;
+}
+
+/** Resolve identity against current sources, never against a saved tree path. Duplicate markers fail closed. */
+export function findAuthoredLink(id: string, boards: Iterable<readonly [string, TemplateModel]>): { board: string; item: ElementSelection } | null {
+  if (!ID.test(id)) return null;
+  let match: { board: string; item: ElementSelection } | null = null;
+  for (const [board, model] of boards) {
+    for (const [tid, element] of model.elements.entries()) {
+      if (attributeValue(element, AUTHORED_LINK_ATTRIBUTE) !== id) continue;
+      if (match || authoredLinkId(element) !== id) return null;
+      match = { board, item: { tid, path: elementPath(model, element), instance: 0 } };
+    }
+  }
+  return match;
+}

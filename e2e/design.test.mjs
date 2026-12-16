@@ -725,6 +725,23 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally { await shell.close(); }
     });
 
+    it('selects an explicitly identified authored element through the Shell', T, async () => {
+      const id = 'e_4c3d36eab1ef4b0eb723f15fe425b2c5';
+      const { url } = await ctx.openNew('authored-element-link', (_ctx, root) => {
+        copyFixture('design', root);
+        const file = path.join(root, BOARD);
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('<h1 ', `<h1 data-oa-selection-id="${id}" `));
+      });
+      const selected = `document.querySelector('[data-selection-bar]') && document.querySelector('iframe[data-board="Main.dc.html"]')`;
+      const browser = await ctx.browser();
+      const shell = await browser.load(url + '#element=' + id, { ready: selected, ignore: [/favicon\.ico/] });
+      try {
+        assert.ok(await shell.waitFor(selected), 'opened with an authored element selected');
+        assert.ok(await shell.waitFor(`window === top && location.hash === '#element=${id}'`));
+        assert.deepEqual(shell.problems, []);
+      } finally { await shell.close(); }
+    });
+
     it('guest links open the global comment controls with the guest role', T, async () => {
       const root = tmpDir('design-guest-frame');
       copyFixture('design', root);

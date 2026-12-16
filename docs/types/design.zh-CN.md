@@ -51,6 +51,7 @@
 - **修复报错**：画板运行出错时，下方会出现提示条，点 **Ask agent to fix** 交给 Agent 修；右上角的 **N errors** 列出本页所有出错的画板，可以一次让 Agent 全部修好。用 **×** 关掉提示条后，画板名旁会留一个警告标记，点它就能把提示条找回来。Agent 连不上时，请求会留在这个列表里，供你复制到它的对话中。
 - **直达链接**：在 URL 后附加 `#artboard-<name>`、`#play-<name>` 或 `#page-<id>` 直接定位到指定画板或页面。`#play-<name>` 会把可交互画板作为 Prototype 视图的一屏打开，其他画板则在画布上原地运行。
   使用 `#element=<note-id>` 直达单个画布便笺。在 Shell 中，便笺的右键菜单提供 **Copy link to selection** 和 **Copy ID**。新建和复制的便笺都会获得新的不透明 ID；删除便笺不会让旧链接跳转到新便笺。链接不会授予访问权限。 单个带框画板也支持相同操作；编辑者首次复制链接或 ID 时会保存独立于文件名的 ID，画板副本可获取自己的 ID。
+- **画板内部元素**：普通且不重复的 HTML 元素可声明 `data-oa-selection-id="e_<32 lowercase hex digits>"`。该 ID 在整个作品的模板中必须唯一。右键菜单可复制 ID 和直达链接；不存在、重复、有条件或循环的目标不会打开。
 - **导出**：打开 **Share → Export** 导出 PNG、JPEG、PDF、Figma 采集 HTML 或打包整个项目的 ZIP。
 
 ### 把 claude.ai 上的设计搬过来
