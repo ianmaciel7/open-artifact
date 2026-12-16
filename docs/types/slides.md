@@ -14,6 +14,7 @@
 - **Speaker notes, builds & transitions**: Add per-slide speaker notes (`<aside>`), step-by-step element builds, and slide transitions.
 - **Presenter mode** supports full screen, this window, or a separate presentation window, with keyboard navigation and optional speaker notes.
 - **Design System integration**: Install a [Design System](design-system.md) artifact so its brand colors, text styles, and font files appear in the editor pickers and slides stay on-brand.
+- **Font menu**: The curated Slides families stay the same. Search ignores accents and a failed preview stylesheet can retry when you reopen the menu.
 - **Custom fonts & media**: Load Google Fonts or uploaded font files (`.woff2`, `.woff`, `.ttf`, `.otf`), plus uploaded images and video clips (`.mp4`/`.webm`).
 - **Polygon clipping** supports arbitrary polygons on panels and photos with px, percentage and mixed `calc()` coordinates. Simple panels and photos export as editable PowerPoint shapes and pictures.
 - **Collaboration & history**: Pin comments directly onto slides, send threads back to your agent, and browse/restore version history. When a collaborator or agent is available, the **People here** card beside **Download** opens the follow menu.
