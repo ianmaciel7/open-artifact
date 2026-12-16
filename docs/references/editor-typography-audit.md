@@ -52,4 +52,19 @@ git ls-tree -r --name-only HEAD packages | grep -E 'font|typography|theme\.css'
 
 For the visual acceptance gate, create synthetic fixtures (no private artifacts), capture every editor's normal/hover/focus menu and inspector in light/dark at 100% and 200% zoom, record computed family/size/weight/line-height/tracking and document content separately. Repeat in the current authenticated Claude interface when available. Mark an inaccessible editor or undisclosed catalogue as not verifiable; do not substitute invented values. Export each supported fixture and compare against an approved baseline. Store screenshots only after checking they contain no private data.
 
+## Browser evidence protocol
+
+Use only synthetic fixtures and record artifact type, editor surface (chrome or authored content), browser/OS, language, theme, zoom, state, tested commit and font-load outcome. Compare the same fixture at the baseline and candidate revisions. Test the platform's zoom command for 200% rather than CSS `zoom`; record viewport and device-pixel ratio separately.
+
+| Case | Controls and fixtures | Pass criteria |
+|---|---|---|
+| Default and fallback | Toolbar, menu, inspector and comment; await `document.fonts.ready` then repeat with web fonts unavailable in the QA run | Intended shared or local stack, no accidental face change outside the scope; Portuguese accents, mixed CJK and emoji remain readable |
+| Density and zoom | Standard and compact controls; 100% and 200%, light and dark; include narrow available width and long labels | No newly clipped or obscured text, overlap, loss of actions, or unintended wrap; compare measured geometry consistently |
+| Keyboard | Tab into controls, open menu, move selection, Escape and restore focus | Visible focus, readable labels and unchanged access to all actions |
+| Authored content | Explicitly chosen face, mixed emphasis, spreadsheet and rich-text examples | Stored family/weight references remain identical; sample export separately rather than infer it from chrome |
+
+For each selected element, record `fontFamily`, `fontSize`, `fontWeight`, `lineHeight` and `letterSpacing` from `getComputedStyle(element)` alongside its dimensions. A CSS family list is not necessarily the face that rendered a glyph; record the browser's rendered-font report when available, including fallback glyphs. Keep the candidate and baseline captures paired and label missing evidence explicitly.
+
+Scope note: the candidate shared sans stack adds Roboto after Segoe UI. This preserves the original Data/Motion fallback order but adds a fallback choice to other consumers of the shared token. Include those consumers in the unavailable-Inter comparison before considering the change visually equivalent. Sheets keeps its separate language fallback and density tokens; don't interpret its overrides as drift.
+
 **Status:** source inventory, two initial chrome family substitutions and shared control-weight token; no complete visual audit, picker rollout, export validation, or issue closure.
