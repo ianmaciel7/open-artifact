@@ -1377,7 +1377,8 @@ and back on the site is restored in its folder; one gone from the site goes to t
 sent, becomes local only (the owner is told). An artifact nobody changed is asked on the site at most every
 `OPEN_ARTIFACTS_LINK_HOST_CHECK_MS` (1 h: the event stream says what changed); the 30 s rescan reads only the folder.
 A Link's list (`link.artifacts`) reads the owner's artifacts by the owner index, and a stream's outbox queries read
-the partial index `outbox_pending` (messages not yet acknowledged), not every message ever sent. A host whose D1 daily quota is spent
+the partial index `outbox_pending` (messages not yet acknowledged), not every message ever sent; the hourly upkeep's
+list of trash past its time (`listTrashedBefore`) reads the partial index `artifacts_trashed`, not every artifact. A host whose D1 daily quota is spent
 answers 503 `quota_exceeded` with `Retry-After` (`packages/host/src/core/quota.ts`, `http.ts`); `LinkClient` then refuses
 its own writes to that host without a request until `writesPausedUntil`, reads still go, and syncs, the offline copy and
 the event stream wait for it (with up to two minutes of jitter) instead of backing off every minute; `RemoteErrorCode`
