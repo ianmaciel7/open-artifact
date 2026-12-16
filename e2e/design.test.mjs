@@ -703,6 +703,28 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally { await unknown.close(); }
     });
 
+    it('opens a canonical stable note link through the Shell after a reload', T, async () => {
+      const noteId = 'n_3d4fdd5d011f430fb94aa05217e5acb9';
+      const { url } = await ctx.openNew('stable-note-link', (_ctx, root) => {
+        copyFixture('design', root);
+        const index = canvasOf(root);
+        index.pages = [{ id: 'first', name: 'First page' }, { id: 'review', name: 'Review page' }];
+        index.notes = { [noteId]: { kind: 'sticky', text: 'Linked note', x: 200, y: 100, w: 180, h: 120, page: 'review' } };
+        fs.writeFileSync(path.join(root, 'project/canvas.json'), JSON.stringify(index));
+      });
+      const browser = await ctx.browser();
+      const linked = url + '#element=' + noteId;
+      const selected = `document.querySelector('[aria-label="Note actions"]') && document.querySelector('[data-note="${noteId}"]')`;
+      const shell = await browser.load(linked, { ready: selected, ignore: [/favicon\.ico/] });
+      try {
+        assert.ok(await shell.waitFor(selected), 'opened and selected the linked note');
+        assert.ok(await shell.waitFor(`window === top && location.hash === '#element=${noteId}'`), 'kept the stable URL');
+        await shell.cdp('Page.reload', { ignoreCache: true });
+        assert.ok(await shell.waitFor(selected), 'restored the same note selection after reloading');
+        assert.deepEqual(shell.problems, []);
+      } finally { await shell.close(); }
+    });
+
     it('guest links open the global comment controls with the guest role', T, async () => {
       const root = tmpDir('design-guest-frame');
       copyFixture('design', root);

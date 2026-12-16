@@ -1964,7 +1964,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
 
     it('copies the exact persisted ID and native link of a single selected Whiteboard object', async () => {
-      const p = await fresh();
+      let p = await fresh();
       const menuRow = label => `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
       try {
         await p.cdp('Browser.grantPermissions', { origin: await p.evaluate('location.origin'), permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
@@ -1975,12 +1975,22 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await clickOn(p, menuRow('Copy ID'), 'Copy ID');
         assert.ok(await p.waitFor("document.body.innerText.includes('ID copied')", 3000));
         assert.equal(await p.evaluate('navigator.clipboard.readText()'), 'other');
+        // Clipboard reads can change document focus in headless Chrome; exercise the link action in a fresh tab.
+        await p.close();
+        p = await fresh();
+        await p.cdp('Browser.grantPermissions', { origin: await p.evaluate('location.origin'), permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+        await selectOnly(p, 'other');
         await key(p, { key: 'F10', code: 'F10', keyCode: 121, mods: 8 });
         await clickOn(p, menuRow('Copy link to selection'), 'Copy link to selection');
-        assert.ok(await p.waitFor("document.body.innerText.includes('Link copied')", 3000));
+        assert.ok(await p.waitFor("navigator.clipboard.readText().then(text => text.endsWith('#element=other'), () => false)", 4000));
         const link = await p.evaluate('navigator.clipboard.readText()');
         assert.equal(new URL(link).hash, '#element=other');
         assert.deepEqual(p.problems, []);
+        const reopened = await browser.load(link, { ready });
+        try {
+          assert.equal(await reopened.evaluate('location.hash'), '#element=other');
+          assert.ok(await reopened.waitFor(byId('other')));
+        } finally { await reopened.close(); }
       } finally { await p.close(); }
     });
 
