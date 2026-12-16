@@ -8,6 +8,7 @@ import {
   anyLockedObject,
   freshGroupId,
   freshId,
+  freshNoteId,
   groupItems,
   groupRefusalMessage,
   isLockedObject,
@@ -1246,7 +1247,7 @@ export function addNote(kind: CanvasNote['kind'] | undefined, at: { x: number; y
   const doc = useDocument.getState();
   if (doc.readOnly) return null;
   const view = useView.getState();
-  const id = freshId('n', Object.keys(doc.canvas.notes));
+  const id = freshNoteId(Object.keys(doc.canvas.notes));
   let note: CanvasNote = { x: Math.round(at.x), y: Math.round(at.y), text: '', ...extra };
   if (kind && kind !== 'sticky') note.kind = kind;
   if (kind === 'title1') Object.assign(note, { maxW: 1200, size: 24, bold: false }, extra);

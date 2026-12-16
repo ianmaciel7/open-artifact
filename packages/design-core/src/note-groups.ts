@@ -13,7 +13,7 @@
  * `groups` lists of the notes they touch. Every function here is pure.
  */
 
-import { freshId, MAX_NOTE_GROUPS, pageOf, type Canvas, type CanvasNote } from './canvas.ts';
+import { freshId, freshNoteId, MAX_NOTE_GROUPS, pageOf, type Canvas, type CanvasNote } from './canvas.ts';
 
 /** A note as the group functions see it. */
 export interface GroupedItem {
@@ -276,7 +276,7 @@ export function addNoteCopies(canvas: Canvas, sources: readonly CanvasNote[], pl
   const notes = { ...canvas.notes };
   const ids: string[] = [];
   sources.forEach((source, at) => {
-    const id = freshId(idPrefix, Object.keys(notes));
+    const id = freshNoteId(Object.keys(notes), idPrefix);
     notes[id] = withNoteGroups(place(source), groups.get(String(at)));
     ids.push(id);
   });

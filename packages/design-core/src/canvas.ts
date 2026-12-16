@@ -445,6 +445,16 @@ export function moveCanvasPage(canvas: Canvas, pageId: string, afterId: string |
   return { ...canvas, pages, boards: pin(canvas.boards), notes: pin(canvas.notes) };
 }
 
+/** Opaque note identity: new notes must not reuse a deleted note’s link. */
+export function freshNoteId(taken: Iterable<string>, prefix = 'n'): string {
+  const used = new Set(taken);
+  const label = /^[A-Za-z0-9_-]{1,7}$/.test(prefix) ? prefix : 'n';
+  for (;;) {
+    const id = `${label}_${globalThis.crypto.randomUUID().replaceAll('-', '')}`;
+    if (!used.has(id)) return id;
+  }
+}
+
 /** A fresh id not used by `taken`. */
 export function freshId(prefix: string, taken: Iterable<string>): string {
   const used = new Set(taken);
