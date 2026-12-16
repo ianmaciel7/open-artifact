@@ -20,7 +20,7 @@ test('experimental Whiteboard picker switches the real canvas without exposing w
   }
   try {
     record('board/meta', { v: 1, title: 'Two pages', order: ['legacy', 'review'] });
-    record('board/pages', { v: 1, pages: [{ id: 'page-1', title: 'Page 1' }, { id: 'review', title: 'Review' }] });
+    record('board/pages', { v: 1, pages: [{ id: 'review', title: 'Review' }, { id: 'page-1', title: 'Page 1' }] });
     record('elements/legacy', { type: 'note', x: 0, y: 0, text: 'Legacy element' });
     record('elements/review', { type: 'note', x: 0, y: 0, text: 'Review element', pageId: 'review' });
     const { url } = await run.json(['open', root, '--type', 'whiteboard', '--json']);
@@ -30,10 +30,17 @@ test('experimental Whiteboard picker switches the real canvas without exposing w
     await regular.close();
     const entry = new URL(url);
     entry.searchParams.set('open_artifacts_page_preview', '1');
+    entry.searchParams.set('open_artifacts_page', 'unknown');
     const preview = await browser.load(entry.href, { ready: "document.querySelector('select option[value=review]') && document.querySelector('#wb-legacy')" });
+    assert.equal(await preview.evaluate("document.querySelector('select').value"), 'page-1', 'unknown fallback is independent of order');
     assert.equal(await preview.evaluate("!document.querySelector('#wb-review') && !document.querySelector('[aria-label=\"Board tools\"]')"), true);
     await preview.evaluate("const select = document.querySelector('select'); select.value = 'review'; select.dispatchEvent(new Event('change', { bubbles: true }));");
     assert.ok(await preview.waitFor("document.querySelector('#wb-review') && !document.querySelector('#wb-legacy')", 10000));
+    assert.equal(await preview.evaluate("new URL(location.href).searchParams.get('open_artifacts_page')"), 'review');
+    entry.searchParams.set('open_artifacts_page', 'review');
+    const direct = await browser.load(entry.href, { ready: "document.querySelector('#wb-review')" });
+    assert.equal(await direct.evaluate("!document.querySelector('#wb-legacy') && document.querySelector('select').value === 'review'"), true);
+    await direct.close();
     await preview.evaluate("document.querySelector('#wb-review').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));");
     assert.equal(await preview.evaluate("!!document.querySelector('[contenteditable=true]')"), false);
     const saved = JSON.parse(fs.readFileSync(path.join(root, 'db/elements/review.json'), 'utf8'));

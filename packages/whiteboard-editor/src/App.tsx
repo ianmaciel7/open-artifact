@@ -29,7 +29,7 @@ import { FindBar } from './find/FindBar.tsx';
 import { NextItemOffer } from './selection/NextItemOffer.tsx';
 import { SelectionOverlay } from './selection/SelectionOverlay.tsx';
 import { useBoardRecovery, showBoardMedia } from './services/load-recovery.ts';
-import { pagePreviewEnabled, usePagePreview } from './services/page-preview.ts';
+import { pagePreviewEnabled, resolvePreviewPageId, selectPreviewPage, usePagePreview } from './services/page-preview.ts';
 import { startBoard } from './services/boot.ts';
 import { waitForViewportReady } from './services/reveal.ts';
 import { setBoardRevealed, useBoard } from './state/board.ts';
@@ -172,8 +172,8 @@ function ReadOnlyPagePreview() {
   return <div className="wb-root">
     <BoardSurface elements={<ElementsLayer />} />
     <div style={{ position: 'absolute', top: 12, left: 12, zIndex: 10 }} className="rounded-md border bg-background p-2 text-foreground">
-      <label>Page (read-only preview) <select className="bg-background" value={pages?.some((page) => page.id === pageId) ? pageId : pages?.[0]?.id}
-        onChange={(event) => usePagePreview.setState({ pageId: event.currentTarget.value })}>
+      <label>Page (read-only preview) <select className="bg-background" value={resolvePreviewPageId(pages, pageId)}
+        onChange={(event) => selectPreviewPage(pages, event.currentTarget.value)}>
         {pages?.map((page) => <option key={page.id} value={page.id}>{page.title}</option>)}
       </select></label>
     </div>
