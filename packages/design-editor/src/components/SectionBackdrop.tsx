@@ -1,6 +1,6 @@
 import { useRef, useState, type CSSProperties, type ComponentPropsWithoutRef } from 'react';
 import { editDesignSections, MAX_SECTION_SIZE, MIN_SECTION_SIZE, pageOf, readDesignSections, type DesignSection } from '@openartifactsai/design-core';
-import { toast } from '@openartifactsai/ui';
+import { isComposingKey, toast } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { useOpenSectionSettings } from './CanvasMenu.tsx';
@@ -176,7 +176,7 @@ export function SectionHandles({ items, boardPaths, onTitleHover }: { items: rea
               onBlur={e => endTitleEdit(e.currentTarget.value, true)}
               onKeyDown={e => {
                 e.stopPropagation();
-                if (e.nativeEvent.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+                if (isComposingKey(e.nativeEvent) || (e.key !== 'Enter' && e.key !== 'Escape')) return;
                 e.preventDefault();
                 endTitleEdit(e.currentTarget.value, e.key === 'Enter');
                 queueMicrotask(() => document.querySelector<HTMLButtonElement>(`[data-section-handle="${CSS.escape(id)}"]:not([data-section-resize])`)?.focus());
