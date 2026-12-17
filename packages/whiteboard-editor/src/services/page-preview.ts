@@ -4,7 +4,8 @@ import { DEFAULT_BOARD_PAGE_ID, elementsForBoardPage, type Board, type BoardCont
 import { create } from 'zustand';
 
 /** Requires a dedicated build and an explicit per-load opt-in. Never changes a host permission. */
-export const pagePreviewEnabled = import.meta.env.VITE_WHITEBOARD_PAGE_PREVIEW === '1'
+export const pagePreviewEnabled = import.meta.env?.VITE_WHITEBOARD_PAGE_PREVIEW === '1'
+  && typeof window !== 'undefined'
   && new URLSearchParams(window.location.search).get('open_artifacts_page_preview') === '1';
 
 const PAGE_PARAM = 'open_artifacts_page';
