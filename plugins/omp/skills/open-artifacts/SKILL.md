@@ -3,7 +3,7 @@ name: open-artifacts
 description: Make an Open Artifacts (a slide deck, a design canvas, a whiteboard, a data dashboard, a doc, a short animated motion piece, …) as a folder of files that opens as a live local page where the person views, edits, comments and exports, with their comments coming back to you. Use when the person types `/open-artifacts <type> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo, notes or other writing to keep, share or comment on; a short animated video, an explainer, a promo, motion graphics or a GIF; a widget or mini game - or asks to keep or share a diagram you drew. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type> <what to make>
 generated-by: open-artifacts 0.26.2
-etag: 5418c7b0b1d51697
+etag: 438953e7bd5d4fa5
 ---
 
 # Make an artifact: `/open-artifacts <type> <what to make>`
@@ -245,6 +245,10 @@ Those are commands of the `open-artifacts` command line: when you cannot run it,
 ### Hosted MCP folder operations
 
 Use `ArtifactFolders` only when requested, and discover the actual server schema. For hosted creation, send the explicit private `library_folder` and a stable `idempotency_key` for retries. Verify placement with a separate read; reconcile an incomplete ID rather than making a duplicate. Use the Library UI for shared placements and never approve an access-changing move without explicit approval.
+
+### Hosted MCP large writes
+
+On a site, the owner of an artifact can write a large generated set of files without sending them inline: put them in a `.tar.gz` (plain files and folders, paths from the artifact root) on a release of a public GitHub repository and call the `Artifact` tool's `publish` with `url` and `package: {url, sha256}` with the release download link and the file's SHA-256, plus inline `files` (`null` deletes) and `if_match` in the same call when needed.
 
 ## Installed types
 
