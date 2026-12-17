@@ -79,6 +79,7 @@ import type { McpScope } from './metadata.ts';
 import type { McpServices, McpTypeAction, McpTypeInfo } from './services.ts';
 import { McpStore } from './store.ts';
 import { artifactUploadFileTool, attachmentPath, fetchAttachment } from './file-attachments.ts';
+import { fetchPackage, MAX_PACKAGE_FILES, packageArg, unpackPackage } from './package-import.ts';
 
 /** The author MCP writes are reported as (`artifact-touched`), so a linked daemon hears them. */
 export const MCP_AUTHOR = 'mcp';
@@ -142,7 +143,8 @@ const REPLY_TOO_LONG_FIX = 'Answer in one or two lines; put details in the artif
 const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'about', 'make', 'want', 'need', 'some', 'our', 'your', 'new', 'can', 'its', 'are']);
 
 /** Hosted clients do not share the daemon's filesystem. This overrides local type upload recipes. */
-const HOST_UPLOAD_NOTE = 'Hosted file transfer: never call the local upload action or pass a client filesystem path (including /mnt/data). For a ChatGPT attachment to a restricted design you own, use ArtifactUploadFile with the actual file input and normalized filename. For other binary files, use Artifact publish with files: {"project/<name>": {content: "<actual base64 bytes>", encoding: "base64"}} for design support files, or the appropriate writable path for the type. Preserve the filename and bytes; verify the returned SHA-256. Do not invent base64, send a filesystem path as content, or write reserved _blobs paths. If your client cannot supply the actual bytes to the tool, tell the person and use their authenticated editor upload instead, where available. These hosted instructions override local upload commands in type skills and references.';
+const PACKAGE_DESCRIPTION = 'publish with url, owner only: write the files of a .tar.gz attached to a GitHub release of a public repository (https://github.com/<owner>/<repo>/releases/download/<tag>/<name>.tar.gz), with the SHA-256 of that file. Paths inside are relative to the artifact root, plain files and folders only, at most 1000 files, 32 MiB packed and 64 MiB unpacked. Written in one batch with files (for deletions) and if_match. For large generated artifacts you cannot send inline.';
+const HOST_UPLOAD_NOTE = 'Hosted file transfer: never call the local upload action or pass a client filesystem path (including /mnt/data). For a ChatGPT attachment to a restricted design you own, use ArtifactUploadFile with the actual file input and normalized filename. For other binary files, use Artifact publish with files: {"project/<name>": {content: "<actual base64 bytes>", encoding: "base64"}} for design support files, or the appropriate writable path for the type. Preserve the filename and bytes; verify the returned SHA-256. Do not invent base64, send a filesystem path as content, or write reserved _blobs paths. For many or large generated files, put them in a .tar.gz on a GitHub release of a public repository and use Artifact publish with url and package: {url, sha256} (owner only). If your client cannot supply the actual bytes to the tool, tell the person and use their authenticated editor upload instead, where available. These hosted instructions override local upload commands in type skills and references.';
 
 /** What a remote agent is told on top of the always-on prompt. */
 export const REMOTE_NOTE = [
@@ -326,7 +328,7 @@ export interface HostToolsOptions {
 }
 
 type Access = CachedAccess & { artifact: ArtifactRow };
-type HostedArtifactArgs = Omit<ArtifactArgs, 'action'> & { action?: ArtifactArgs['action'] | 'copy' | 'move' | 'rename' | 'restore' | 'pin' | 'unpin'; copy_key?: string; from_folder?: string; trashed?: boolean; idempotency_key?: string };
+type HostedArtifactArgs = Omit<ArtifactArgs, 'action'> & { action?: ArtifactArgs['action'] | 'copy' | 'move' | 'rename' | 'restore' | 'pin' | 'unpin'; copy_key?: string; from_folder?: string; trashed?: boolean; idempotency_key?: string; package?: unknown };
 
 /** Parses `limit` and `cursor` for an `Artifact.read` file listing. */
 function readPage(args: Pick<ArtifactArgs, 'limit' | 'cursor'>): { offset: number; limit: number } {
@@ -380,7 +382,7 @@ export class HostTools {
       const properties = d.inputSchema.properties;
       return {
         ...d,
-        description: d.description + '\n- move {url, library_folder, from_folder}: move your artifact between private folders; use top for the library root. rename {url, title}: change the library title. restore {url}: restore your trashed artifact. pin/unpin {url}: change your own pin. list {trashed: true}: list your trash.' + (copy ? '\n- copy {url, library_folder?, title?, copy_key}: copy a static Page you own on this host. Reuse the operation key only for the same request. The destination must be private; omitted means library root. Runtime state, permissions, comments and history are not copied.' : ''),
+        description: d.description + '\n- move {url, library_folder, from_folder}: move your artifact between private folders; use top for the library root. rename {url, title}: change the library title. restore {url}: restore your trashed artifact. pin/unpin {url}: change your own pin. list {trashed: true}: list your trash.\n- publish {url, package: {url, sha256}, files?, if_match?}: the owner writes the files of a .tar.gz on a GitHub release, for a large generated artifact you cannot send inline.' + (copy ? '\n- copy {url, library_folder?, title?, copy_key}: copy a static Page you own on this host. Reuse the operation key only for the same request. The destination must be private; omitted means library root. Runtime state, permissions, comments and history are not copied.' : ''),
         inputSchema: {
           ...d.inputSchema,
           properties: {
@@ -390,6 +392,7 @@ export class HostTools {
             from_folder: { type: 'string', description: 'move: expected current folder ID, or top. Required to avoid moving from an unexpected location.' },
             trashed: { type: 'boolean', description: 'list: true to list your own trashed artifacts instead of live ones.' },
             idempotency_key: { type: 'string', description: 'Hosted creation only: stable request key reused on retries of the same request.' },
+            package: { type: 'object', properties: { url: { type: 'string' }, sha256: { type: 'string' } }, required: ['url', 'sha256'], additionalProperties: false, description: PACKAGE_DESCRIPTION },
             ...(copy ? { copy_key: { type: 'string', description: 'copy: a unique 8–128 character operation key; reuse it only for the same request.' } } : {}),
           },
         },
@@ -524,7 +527,7 @@ export class HostTools {
     const allowed: Record<string, string[]> = {
       quickstart: ['intent', 'query', 'type', 'title', 'related'],
       list: ['scope', 'type', 'query', 'limit', 'cursor', 'trashed'],
-      publish: args.url ? ['url', 'files', 'if_match', 'check', 'capabilities', 'file_path', 'asset'] : ['type_url', 'title', 'library_folder', 'folder', 'location', 'open', 'capabilities', 'idempotency_key'],
+      publish: args.url ? ['url', 'files', 'if_match', 'check', 'capabilities', 'file_path', 'asset', 'package'] : ['type_url', 'title', 'library_folder', 'folder', 'location', 'open', 'capabilities', 'idempotency_key'],
       read: args.url ? ['url', 'path', 'paths', 'limit', 'cursor'] : ['type_url', 'path'],
       open: ['url', 'panel'], call: ['url', 'name', 'args'], share: ['url', 'lan', 'links', 'cloud'], delete: ['url'],
       copy: ['url', 'library_folder', 'title', 'copy_key'], move: ['url', 'library_folder', 'from_folder'], rename: ['url', 'title'], restore: ['url'], pin: ['url'], unpin: ['url'],
@@ -1180,9 +1183,12 @@ export class HostTools {
     return this.#write({ url: artifactUrl(artifact.id), files: { [path]: { content: toBase64(bytes), encoding: 'base64' } }, if_match: { [path]: null } });
   }
 
-  async #write(args: ArtifactArgs): Promise<ToolCallResult> {
-    // A page's capabilities are its owner's to change: an editor writes its files, never what it may reach.
-    const { artifact } = await this.#reach(args.url, args.capabilities === undefined ? 'editor' : 'owner', 'artifacts.write', args.capabilities === undefined ? 'change it' : "change a page's capabilities");
+  async #write(args: ArtifactArgs & { package?: unknown }): Promise<ToolCallResult> {
+    // A page's capabilities are its owner's to change: an editor writes its files, never what it may reach. A package
+    // makes the site download something on the caller's word, so it is its owner's too.
+    const owner = args.capabilities !== undefined || args.package !== undefined;
+    const pkg = args.package === undefined ? undefined : packageArg(args.package);
+    const { artifact } = await this.#reach(args.url, owner ? 'owner' : 'editor', 'artifacts.write', args.package !== undefined ? 'write a package into it' : args.capabilities === undefined ? 'change it' : "change a page's capabilities");
     const id = artifact.id;
     if (args.file_path !== undefined || args.asset !== undefined) {
       throw invalid(
@@ -1191,12 +1197,12 @@ export class HostTools {
       );
     }
     const capabilities = this.#capabilitiesArg(args.capabilities, artifact.type);
-    if (capabilities && args.files === undefined) {
+    if (capabilities && args.files === undefined && pkg === undefined) {
       if (args.if_match !== undefined || args.check !== undefined) throw invalid('if_match and check require files.');
       await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR);
       return { url: artifactUrl(id), view_url: this.#viewUrl(id), capabilities };
     }
-    const given = args.files as unknown;
+    const given = (args.files === undefined && pkg ? {} : args.files) as unknown;
     if (!given || typeof given !== 'object') {
       const got = given === undefined ? '' : ` (got ${given === null ? 'null' : typeof given})`;
       throw invalid(`publish with url needs files: {"rel/path": "text" | {content, encoding} | null}${got}.`);
@@ -1207,6 +1213,14 @@ export class HostTools {
       if ('problem' in listed) throw invalid(listed.problem, PUBLISH_FILES_FIX);
       entries = listed.entries;
     } else entries = Object.entries(given as Record<string, unknown>);
+    if (pkg) {
+      // Downloaded and checked before anything is written; its files join the inline ones in the same single batch.
+      const packaged = await unpackPackage(await fetchPackage(pkg, this.#s.cimd));
+      const named = new Set(entries.map(([rel]) => checkedPath(rel)));
+      for (const [rel] of packaged) if (named.has(checkedPath(rel))) throw invalid(`${rel} is both in files and in the package.`);
+      entries = [...entries, ...packaged];
+      if (entries.length > MAX_PACKAGE_FILES) throw httpError('too_large', `At most ${MAX_PACKAGE_FILES} files in one publish.`);
+    }
     if (!entries.length) throw invalid('files is empty.');
     const plan = entries.map(([rel, value]) => {
       const clean = checkedPath(rel);
@@ -1218,6 +1232,7 @@ export class HostTools {
       }
       if (/(^|\/)(\.artifact[^/]*|\.sharing\.json|_blobs)(\/|$)/.test(clean)) throw httpError('bad_path', `${rel} is the artifact's own bookkeeping.`);
       if (value === null) return { clean, bytes: null as Uint8Array | null };
+      if (value instanceof Uint8Array) return { clean, bytes: value };
       const content = typeof value === 'string' ? value : isRecord(value) ? value.content : undefined;
       if (typeof content !== 'string') throw invalid(`${rel}: give text, or {content, encoding: "base64"}.`);
       if (isRecord(value) && value.encoding !== undefined && value.encoding !== 'base64') throw invalid(rel + ': unsupported encoding; use base64 or plain text.');
