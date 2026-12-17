@@ -127,6 +127,7 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
 - **大作品文件清单分页**：`Artifact {action: "read", url}`（以及带 `path` 读取文件夹）每页最多返回 400 个文件，并附带 `total_files`。还有更多文件时会返回 `next_cursor`，传入 `cursor`（及可选 `limit`，上限 400）即可继续翻页。
 - **带上版本校验（`if_match` / revision）**：
   - `Artifact {action: "publish", url, files, if_match}`：传入上次读取得到的各文件 `sha256`。
+  - 在托管服务器（站点的 MCP）上，没有写进 `if_match` 的文件，只会覆盖你这个连接上次在那里读取或写入的版本；它从未见过的文件必须还不存在。这样多个 Agent 可以同时处理同一个作品，而不会互相覆盖。`"*"` 表示不管当前内容如何都替换，只在确实需要时使用。只要有一个文件被拒绝，这一批就什么都没写。
   - `ArtifactData` 对已有文档执行 `set` / `delete` 时传入 `if_match: "<sha256>"`。
   - `sheets` / `docs` 执行 `update` 时传入当前版本号（`base` / `ifRev`）。
   - 遇到冲突（`conflict`）时，重新读取最新版本、合并修改后再写。冲突结果里的 `executionStatus: "not_executed"` 表示什么都没写。

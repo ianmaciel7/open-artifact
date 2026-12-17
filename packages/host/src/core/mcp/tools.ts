@@ -1116,8 +1116,9 @@ export class HostTools {
     await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: id, action: 'artifact.create', detail: { type: typeId, via: 'mcp', ...(published ? { typeUid: published.row.uid, version: published.row.version } : {}) } });
     this.#s.events.emit('artifact-changed', { id, author: MCP_AUTHOR });
     if (capabilities) await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR);
-    // What this connection made is one it touched: feedback on it reaches the connection as events.
-    if (this.#config.events) await this.#store.saw(this.#agent.id, id, (await this.#changes(id)).etags);
+    // What this connection made is one it touched: feedback on it reaches the connection as events, and its first
+    // publish may write over the files the type scaffolded (it has seen them).
+    await this.#store.saw(this.#agent.id, id, (await this.#changes(id)).etags);
     if (key !== undefined) await driver.run('UPDATE mcp_creations SET completed = 1 WHERE user_id = ? AND request_key = ?', [owner, key]);
     const check = type.actions.some((a) => a.name === 'check');
     return {
@@ -1229,30 +1230,42 @@ export class HostTools {
       return { clean, bytes: new TextEncoder().encode(content) };
     });
     const expectations = new Map<string, string | null>();
+    const forced = new Set<string>();
     if (args.if_match !== undefined) {
       if (!isRecord(args.if_match)) throw invalid('if_match: {"rel/path": sha256 | null | "*"}.');
       for (const [rel, expected] of Object.entries(args.if_match)) {
-        if (expected === '*') continue;
+        if (expected === '*') {
+          forced.add(checkedPath(rel));
+          continue;
+        }
         if (expected !== null && (typeof expected !== 'string' || !/^[0-9a-f]{64}$/i.test(expected))) throw invalid(`if_match ${rel}: the sha256 read returned, null (the file must not exist) or "*".`);
         expectations.set(checkedPath(rel), expected === null ? null : expected.toLowerCase());
       }
-      const conflicts: string[] = [];
-      for (const [path, expected] of expectations) {
-        const current = (await this.#s.files.read(id, path))?.etag ?? null;
-        if (current !== expected) conflicts.push(path);
+    }
+    // Several agents (and people) may work on one artifact at once. A file this connection did not name in if_match is
+    // written only over the version it last saw (its last read or write of the artifact): never blindly over another
+    // writer's change. A file it never saw must not exist yet. "*" writes over whatever is there, on purpose.
+    const implicit = new Set<string>();
+    const unguarded = plan.filter(({ clean }) => !expectations.has(clean) && !forced.has(clean));
+    if (unguarded.length) {
+      const seen = (await this.#store.seen(this.#agent.id, id)) ?? {};
+      for (const { clean } of unguarded) {
+        expectations.set(clean, Object.hasOwn(seen, clean) ? seen[clean]! : null);
+        implicit.add(clean);
       }
-      if (conflicts.length) return this.#conflict(id, conflicts);
     }
     const writes: LinkWrite[] = plan.map(({ clean, bytes }) => ({
       path: clean,
       content: bytes === null ? null : toBase64(bytes),
       ...(expectations.has(clean) ? { if_match: expectations.get(clean) ?? null } : {}),
     }));
-    const results = await this.#s.files.write(id, writes, MCP_AUTHOR);
+    // All or nothing: the checks and the writes run together in the artifact's own queue, so no other writer lands
+    // between them and a refused batch leaves no half of itself behind.
+    const results = await this.#s.files.write(id, writes, MCP_AUTHOR, { atomic: true });
     const raced = results.filter((r) => 'conflict' in r).map((r) => r.path);
+    if (raced.length) return this.#conflict(id, raced, raced.filter((path) => implicit.has(path)));
     const written: Array<{ path: string; bytes?: number; sha256?: string; deleted?: boolean }> = [];
     for (const { clean, bytes } of plan) {
-      if (raced.includes(clean)) continue;
       written.push(bytes === null ? { path: clean, deleted: true } : { path: clean, bytes: bytes.byteLength, sha256: await sha256Hex(bytes) });
     }
     const paths = written.map((w) => w.path);
@@ -1265,11 +1278,6 @@ export class HostTools {
     }
     const { etags, changed } = await this.#changes(id, new Set(paths));
     await this.#store.saw(this.#agent.id, id, etags);
-    if (raced.length) {
-      const conflict = await this.#conflict(id, raced);
-      if (written.length) return { ...conflict, error: { code: 'conflict', message: 'Some files were written before a concurrent change. Re-read the artifact; do not replay the whole batch blindly.' }, written, partial: true };
-      return { ...conflict, written };
-    }
     if (capabilities) {
       try { await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR); }
       catch (error) { return { url: artifactUrl(id), view_url: this.#viewUrl(id), error: { code: 'partial_write', message: 'Files were written but capabilities were not confirmed. Read before retrying.', }, cause: errorBody(error), written, partial: true }; }
@@ -1292,7 +1300,8 @@ export class HostTools {
     return result;
   }
 
-  async #conflict(id: string, paths: string[]): Promise<ToolCallResult> {
+  /** Nothing was written: the files that changed, as they are now. `unread`: those checked against this connection's last sight. */
+  async #conflict(id: string, paths: string[], unread: string[] = []): Promise<ToolCallResult> {
     const current: Record<string, unknown> = {};
     for (const path of paths) {
       try {
@@ -1305,9 +1314,11 @@ export class HostTools {
     return {
       error: {
         code: 'conflict',
-        message: `${n === 1 ? 'A file' : `${n} files`} changed since you read ${n === 1 ? 'it' : 'them'}: nothing was written.`,
-        fix: 'Merge your change into the current version in current, then write again with its sha256 as if_match.',
+        message: `${n === 1 ? 'A file' : `${n} files`} changed since you read ${n === 1 ? 'it' : 'them'}: nothing was written.`
+          + (unread.length ? ' Another agent or a person may be working on this artifact: a file is written only over the version you last read, unless if_match says otherwise.' : ''),
+        fix: 'Merge your change into the current version in current, then write again with its sha256 as if_match. Use "*" in if_match only to replace a file on purpose, whatever it holds now.',
       },
+      ...(unread.length ? { checked_against_last_read: unread } : {}),
       url: artifactUrl(id),
       current,
     };

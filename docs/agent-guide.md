@@ -132,6 +132,7 @@ Users actively edit artifacts in the live browser page between turns. Always gua
 - **Large file lists**: `Artifact {action: "read", url}` (and folder reads with `path`) returns up to 400 files per page with `total_files`. When more files remain, it returns `next_cursor`; pass `cursor` (and optional `limit`, up to 400) to page through the rest.
 - **Pass `if_match`**:
   - On `Artifact {action: "publish", url, files, if_match}`: pass each file's `sha256` from your last read.
+  - On a hosted server (a site's MCP), a file you leave out of `if_match` is written only over the version your connection last read or wrote there; a file it never saw must not exist yet. Several agents can work on one artifact this way without overwriting each other. `"*"` replaces a file whatever it holds, on purpose only. One refused file means nothing in the batch was written.
   - On `ArtifactData` `set` / `delete` of an existing doc: pass `if_match: "<sha256>"`.
   - On `sheets` / `docs` `update`: pass the current revision (`base` / `ifRev`).
   - If a write returns a conflict, re-read the current state, merge your change, and retry. `executionStatus: "not_executed"` on it means nothing was written.
