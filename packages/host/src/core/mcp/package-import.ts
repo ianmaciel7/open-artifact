@@ -1,5 +1,5 @@
 /**
- * `Artifact {action: "publish", url, package: {url, sha256}}` on a hosted site: the files of a gzip tar that the agent
+ * the hosted `Artifact` publish with `url` and `package: {url, sha256}`: the files of a gzip tar that the agent
  * put on a GitHub release, written in the same single batch as inline `files`. An agent cannot send megabytes of a
  * generated artifact through its own output, and the Link stays refused in agent sessions; this lets the site fetch
  * the bytes itself, once, while the agent pins exactly which bytes with their SHA-256.
