@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { checkHtmlNote, type CanvasNote } from '@openartifactsai/design-core';
+import { checkHtmlNote, htmlPosterSource, MAX_HTML_POSTER_BYTES, type CanvasNote } from '@openartifactsai/design-core';
 import {
   createFloodGuard, createHeartbeat, createKeyboardGuard, EMBED_HEARTBEAT_MS,
   EMBED_STOP_MESSAGES, isEmbedPortOffer, isEmbedSaveMessage, prepareEmbedFrame,
@@ -11,7 +11,24 @@ import { useDocument } from '../state/document.ts';
 
 type Frame = Extract<PreparedEmbedFrame, { srcDoc: string }>;
 const control = 'pointer-events-auto rounded border px-3 py-1 disabled:opacity-50';
-type Saved = Pick<CanvasNote, 'html' | 'htmlState'>;
+type Saved = Pick<CanvasNote, 'html' | 'htmlState' | 'htmlPoster'>;
+
+async function readPoster(file: File): Promise<string> {
+  const invalid = 'Choose a static PNG up to 512 KiB and 2048 × 2048.';
+  if (file.size > MAX_HTML_POSTER_BYTES) throw new Error(invalid);
+  const url = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error(invalid));
+    reader.onerror = reader.onabort = () => reject(new Error(invalid));
+    reader.readAsDataURL(file);
+  });
+  const poster = htmlPosterSource(url);
+  if (!poster) throw new Error(invalid);
+  const image = new Image();
+  image.src = poster;
+  try { await image.decode(); } catch { throw new Error('This PNG could not be read.'); }
+  return poster;
+}
 
 /** A canvas object only runs in a user-opened modal, never on the canvas, in captures, or in Play. */
 export function DesignHtmlNote({ id, note, position }: { id: string; note: CanvasNote; position: CSSProperties }) {
@@ -20,14 +37,16 @@ export function DesignHtmlNote({ id, note, position }: { id: string; note: Canva
   const title = useId();
   const opener = useRef<HTMLButtonElement>(null);
   const { w, h } = noteBounds(note);
+  const poster = useMemo(() => htmlPosterSource(note.htmlPoster), [note.htmlPoster]);
   return (
-    <div data-note={id} data-note-look="dom" className="absolute flex flex-col items-center justify-center gap-2 rounded-lg border bg-white text-black"
+    <div data-note={id} data-note-look="dom" className="absolute flex flex-col items-center justify-center gap-2 overflow-hidden rounded-lg border bg-white text-black"
       style={{ ...position, width: w, height: h }}>
-      <strong className="truncate px-2">{note.title || 'HTML embed'}</strong>
-      <button ref={opener} type="button" className={control} onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setOpen(true); }}>
+      {poster && <img src={poster} alt="" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full object-contain" />}
+      <strong className="relative max-w-full truncate rounded bg-white px-2">{note.title || 'HTML embed'}</strong>
+      <button ref={opener} type="button" className={control + ' relative bg-white'} onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setOpen(true); }}>
         Open HTML embed
       </button>
-      {open && createPortal(<EmbedDialog id={id} title={title} initial={{ html: note.html, htmlState: note.htmlState }} readOnly={readOnly}
+      {open && createPortal(<EmbedDialog id={id} title={title} initial={{ html: note.html, htmlState: note.htmlState, htmlPoster: note.htmlPoster }} readOnly={readOnly}
         onClose={() => { setOpen(false); opener.current?.focus(); }} />, document.body)}
     </div>
   );
@@ -39,6 +58,8 @@ function EmbedDialog({ id, initial, title, readOnly, onClose }: { id: string; in
   const [base, setBase] = useState(initial);
   const [source, setSource] = useState(initial.html ?? '');
   const [savedState, setSavedState] = useState(initial.htmlState);
+  const [poster, setPoster] = useState(initial.htmlPoster);
+  const [reading, setReading] = useState(false);
   const [run, setRun] = useState<Frame>();
   const [status, setStatus] = useState('');
   useLayoutEffect(() => {
@@ -47,19 +68,21 @@ function EmbedDialog({ id, initial, title, readOnly, onClose }: { id: string; in
     return () => { if (node.open) node.close(); };
   }, []);
   function save() {
-    const error = checkHtmlNote({ html: source, htmlState: savedState });
+    const error = checkHtmlNote({ html: source, htmlState: savedState, htmlPoster: poster });
     if (error) { setStatus(error); return; }
     let committed = false;
     useDocument.getState().updateCanvas(canvas => {
       const note = canvas.notes[id];
-      if (note?.kind !== 'html' || note.html !== base.html || note.htmlState !== base.htmlState) return canvas;
+      if (note?.kind !== 'html' || note.html !== base.html || note.htmlState !== base.htmlState || note.htmlPoster !== base.htmlPoster) return canvas;
       committed = true;
       const next = { ...note, html: source };
       if (savedState === undefined) delete next.htmlState;
       else next.htmlState = savedState;
+      if (poster === undefined) delete next.htmlPoster;
+      else next.htmlPoster = poster;
       return { ...canvas, notes: { ...canvas.notes, [id]: next } };
     }, 'Edit HTML embed');
-    if (committed) setBase({ html: source, htmlState: savedState });
+    if (committed) setBase({ html: source, htmlState: savedState, htmlPoster: poster });
     setStatus(committed ? 'Embed changes applied to the canvas.' : 'The embed changed elsewhere or is read-only. Reopen it before saving.');
   }
   function start() {
@@ -79,10 +102,27 @@ function EmbedDialog({ id, initial, title, readOnly, onClose }: { id: string; in
       <textarea className="mt-1 block w-full rounded border p-2 font-mono" rows={6} value={source} readOnly={readOnly}
         onChange={e => { setSource(e.currentTarget.value); setSavedState(undefined); setRun(undefined); }} />
     </label>
+    {!readOnly && <div className="my-3">
+      <label className="block">Static PNG preview
+        <input type="file" accept="image/png,.png" className="mt-1 block max-w-full" disabled={reading}
+          onChange={async e => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = '';
+            if (!file) return;
+            setReading(true);
+            setStatus('');
+            try { setPoster(await readPoster(file)); }
+            catch (error) { setStatus(error instanceof Error ? error.message : 'This PNG could not be read.'); }
+            finally { setReading(false); }
+          }} />
+      </label>
+      <p className="my-1 text-sm">Optional manual image, shown on the canvas and in Figma page HTML. It does not update when the source runs.</p>
+      {poster && <button type="button" className={control} onClick={() => setPoster(undefined)} disabled={reading}>Remove PNG preview</button>}
+    </div>}
     <p className="my-2 text-sm">Runs only here and cannot load files from the network. Escape exits the preview.</p>
     <div className="flex flex-wrap gap-2">
       <button ref={runButton} type="button" className={control} onClick={run ? exitPreview : start}>{run ? 'Stop preview' : 'Run preview'}</button>
-      {!readOnly && <button type="button" className={control} onClick={save} disabled={source === base.html && savedState === base.htmlState}>Apply changes</button>}
+      {!readOnly && <button type="button" className={control} onClick={save} disabled={reading || (source === base.html && savedState === base.htmlState && poster === base.htmlPoster)}>Apply changes</button>}
       <button type="button" className={control} onClick={onClose}>Close</button>
     </div>
     <p role="status" className="my-2 text-sm">{status}</p>

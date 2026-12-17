@@ -15,4 +15,4 @@ export * from './check.ts';
 
 export * from './fidelity.ts';
 
-export { checkHtmlNote } from './html-note.ts';
+export { checkHtmlNote, htmlPosterSource, MAX_HTML_POSTER_BYTES } from './html-note.ts';

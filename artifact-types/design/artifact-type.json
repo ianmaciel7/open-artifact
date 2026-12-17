@@ -2,7 +2,7 @@
   "slug": "design",
   "name": "Design",
   "title": "Design (canvas)",
-  "description": "Designs as local files: a canvas of live HTML artboards (screens, components, prototypes) with notes and pages, arranged, edited in place and tweaked in a local page. Area comments follow their location and describe the elements they cover. Can preview isolated local HTML objects and install a design system for its tokens and components.",
+  "description": "Designs as local files: a canvas of live HTML artboards (screens, components, prototypes) with notes and pages, arranged, edited in place and tweaked in a local page. Area comments follow their location and describe the elements they cover. Can preview isolated local HTML objects with optional static PNG previews and install a design system for its tokens and components.",
   "summary": "A canvas of live HTML artboards: screens, pages, components and prototypes.",
   "artifactTitle": "Untitled design",
   "category": "Design",
