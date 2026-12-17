@@ -383,6 +383,14 @@ describe('type server', () => {
     const latest = JSON.parse((await cli('design-sections', folder)).stdout) as { sha256: string };
     const renamed = JSON.parse((await cli('design-section-rename', folder, 'first', 'Final title', latest.sha256)).stdout) as { sha256: string };
     assert.equal(renamed.sha256, sha256(await readFile(canvasPath)));
+    const beforeResize = JSON.parse(await readFile(canvasPath, 'utf8'));
+    await assert.rejects(cli('design-section-resize', folder, 'first', '12', '120', renamed.sha256), /invalid canvas or values/);
+    assert.equal(sha256(await readFile(canvasPath)), renamed.sha256, 'Invalid dimensions cannot write');
+    const resized = JSON.parse((await cli('design-section-resize', folder, 'first', '240', '180', renamed.sha256)).stdout) as { sha256: string };
+    assert.equal(resized.sha256, sha256(await readFile(canvasPath)));
+    Object.assign(beforeResize.sections.items.first, { w: 240, h: 180 });
+    assert.deepEqual(JSON.parse(await readFile(canvasPath, 'utf8')), beforeResize, 'Resize adjusts only the frame geometry');
+    await assert.rejects(cli('design-section-resize', folder, 'first', '220', '180', renamed.sha256), /Canvas changed/);
   });
 
   it('carries what the agent asks to show to the open pages, once per request', async () => {

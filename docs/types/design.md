@@ -123,3 +123,5 @@ A Design project may include `project/fidelity-contract.json` (`id: "FID-003"`, 
 Run `open-artifacts-type-server design-sections <dir>` to list section IDs, geometry, pages and member artboards as JSON without changing the canvas.
 
 To rename a section in a Design opened in the **local** type server, run `open-artifacts-type-server design-section-rename <dir> <id> <title> <sha256>`. Copy the revision from `design-sections <dir>`; reread the file after a conflict. This command does not write a closed folder or a hosted artifact.
+
+To resize only the frame without moving or scaling any member artboard, run `open-artifacts-type-server design-section-resize <dir> <id> <width> <height> <sha256>`. The same local-server and revision requirements apply.

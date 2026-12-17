@@ -120,3 +120,5 @@ Design 项目可包含 `project/fidelity-contract.json`（`id: "FID-003"`，版�
 运行 `open-artifacts-type-server design-sections <dir>`，以 JSON 列出分区 ID、几何信息、页面和成员画板，不会修改画布。
 
 如需重命名已在**本地**类型服务器中打开的 Design 作品的分区，请运行 `open-artifacts-type-server design-section-rename <dir> <id> <title> <sha256>`。修订值来自 `design-sections <dir>`；如发生冲突，请重新读取。此命令不会修改未打开的文件夹或托管作品。
+
+若只需调整分区边框大小而不移动或缩放任何成员画板，请运行 `open-artifacts-type-server design-section-resize <dir> <id> <width> <height> <sha256>`。本地服务器和修订值要求相同。

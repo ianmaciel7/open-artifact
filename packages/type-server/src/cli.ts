@@ -283,18 +283,22 @@ async function cmdDesignSections(args: Args): Promise<void> {
   }
 }
 
-async function cmdDesignSectionRename(args: Args): Promise<void> {
-  const [dir, id, title, expectedSha] = args.positional.slice(1);
-  if (!dir || !id || !title || !expectedSha || args.positional.length !== 5 || args.flags.size) {
-    throw new UsageError('design-section-rename <dir> <id> <title> <sha256>; read the SHA-256 with design-sections first.');
+async function cmdDesignSectionEdit(args: Args, kind: 'rename' | 'resize'): Promise<void> {
+  const [dir, id, first, second, third] = args.positional.slice(1);
+  const expectedSha = kind === 'rename' ? second : third;
+  const dimensions = kind === 'resize' ? { w: Number(first), h: Number(second) } : null;
+  if (!dir || !id || !first || !expectedSha || args.positional.length !== (kind === 'rename' ? 5 : 6) || args.flags.size ||
+    (dimensions && (!Number.isFinite(dimensions.w) || !Number.isFinite(dimensions.h)))) {
+    const values = kind === 'rename' ? '<title>' : '<width> <height>';
+    throw new UsageError(`design-section-${kind} <dir> <id> ${values} <sha256>; read the SHA-256 with design-sections first.`);
   }
   const root = artifactRoot(args);
   const record = await liveServer();
-  if (!record) throw new UsageError('Open the Design in the local type server before renaming a section.');
+  if (!record) throw new UsageError('Open the Design in the local type server before editing a section.');
   const { artifacts } = await openArtifacts<{ artifacts: { id: string; root: string }[] }>(record, 'list');
   const open = artifacts.find(artifact => artifact.root === root);
-  if (!open) throw new UsageError('Open this Design in the local type server before renaming a section.');
-  const result = await openArtifacts(record, 'actions/design-section-rename', { id: open.id, root, args: { id, title, expectedSha } });
+  if (!open) throw new UsageError('Open this Design in the local type server before editing a section.');
+  const result = await openArtifacts(record, `actions/design-section-${kind}`, { id: open.id, root, args: { id, ...(dimensions ?? { title: first }), expectedSha } });
   console.log(JSON.stringify(result, null, 2));
 }
 
@@ -722,6 +726,7 @@ const USAGE = `open-artifacts-type-server <command>
                                 the restore is a new version and open pages update.
   design-sections <dir>       List Design sections, bounds, pages, members and the canvas SHA-256.
   design-section-rename <dir> <id> <title> <sha256>  Rename a section in a currently open local Design.
+  design-section-resize <dir> <id> <width> <height> <sha256>  Resize only the frame in an open local Design.
   read-db <dir> [path] [--text] Print a db-backed artifact's documents (whiteboard, data): all paths,
                                 one collection (elements) or one document (board/meta);
                                 --text prints one document's text field as it is.
@@ -836,7 +841,10 @@ export async function main(argv: string[]): Promise<number> {
       case 'history':
         return await cmdHistory(args.positional.slice(1), { json: args.flags.has('json'), all: args.flags.has('all') });
       case 'design-section-rename':
-        await cmdDesignSectionRename(args);
+        await cmdDesignSectionEdit(args, 'rename');
+        return 0;
+      case 'design-section-resize':
+        await cmdDesignSectionEdit(args, 'resize');
         return 0;
       case 'design-sections':
         await cmdDesignSections(args);
