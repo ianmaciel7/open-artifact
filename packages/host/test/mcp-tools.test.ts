@@ -570,6 +570,28 @@ describe('MCP tools', () => {
     }
   });
 
+  it('copies a Design System with its type and a new catalog identity', async () => {
+    const source = await host.artifact(ada, undefined, { type: 'design-system', title: 'Source system' });
+    host.services.copyPage = async ({ source: sourceId, id, title, type }) => {
+      assert.equal(sourceId, source.id);
+      assert.equal(type, 'design-system');
+      await host.services.create({ id, type, title });
+      return { files: 1, bytes: 128 };
+    };
+    host.services.removeArtifact = async () => undefined;
+    try {
+      const copied = await host.tool(adaToken, 'Artifact', { action: 'copy', url: `open-artifacts://artifact/${source.id}`, copy_key: 'design-system-1' });
+      assert.ok(!copied.error, JSON.stringify(copied));
+      const id = idOf(copied.url);
+      assert.notEqual(id, source.id);
+      assert.equal((await host.catalog.getArtifact(id))?.type, 'design-system');
+      assert.equal((await host.catalog.getArtifact(source.id))?.title, 'Source system');
+    } finally {
+      delete host.services.copyPage;
+      delete host.services.removeArtifact;
+    }
+  });
+
   it('manages owned artifacts through hosted MCP without copying or changing their identity', async () => {
     const row = await host.artifact(ada, undefined, { title: 'Management fixture' });
     const url = `open-artifacts://artifact/${row.id}`;

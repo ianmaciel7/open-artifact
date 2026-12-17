@@ -40,6 +40,7 @@
  * too: a page's actions are the frame core's, writes are handed to its open pages, its connections are counted with
  * the type server's, and its page-host index ({@link PAGE_HOSTS_TABLE}) is dropped with the rest by `destroy`.
  */
+import { isHostedFileCopyType } from '@openartifactsai/protocol';
 import { Buffer } from 'node:buffer';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -379,16 +380,16 @@ export class ArtifactRoom {
   private copyingPage = false;
 
   /**
-   * Copy a static Page into an unpublished object, one file at a time over internal room calls.
+   * Copy a file-backed artifact into an unpublished object, one file at a time over internal room calls.
    * The caller checks ownership and destination access. No ZIP buffer, comments, history, grants
    * or runtime permissions travel. Refuse persisted stores rather than silently losing data.
    */
   async copyPageFrom(id: string, title: string, source: {
     manifest(): Promise<Record<string, LinkFile>>;
     readFile(path: string): Promise<{ bytes: Uint8Array; etag: string } | null>;
-  }): Promise<{ files: number; bytes: number }> {
+  }, type: string = PAGE_TYPE): Promise<{ files: number; bytes: number }> {
     if (this.copyingPage) throw roomError('conflict', 'A copy is already in progress for this destination.', 409);
-    if (!this.host.pages) throw roomError('unsupported', 'This host does not run Page artifacts.');
+    if (!isHostedFileCopyType(type) || (type === PAGE_TYPE && !this.host.pages)) throw roomError('unsupported', 'This host does not offer file-backed copying for this type.');
     this.copyingPage = true;
     let seeded = false;
     const digest = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
@@ -402,24 +403,28 @@ export class ArtifactRoom {
       const before = await source.manifest();
       const entries = portable(before);
       const marker = await source.readFile('.artifact.json');
-      if (!marker || marker.etag !== before['.artifact.json']?.etag || JSON.parse(new TextDecoder().decode(marker.bytes)).type !== PAGE_TYPE) {
-        throw roomError('conflict', 'The source is no longer a stable Page artifact.', 409);
+      if (!marker || marker.etag !== before['.artifact.json']?.etag || JSON.parse(new TextDecoder().decode(marker.bytes)).type !== type) {
+        throw roomError('conflict', 'The source is no longer a stable artifact of the expected type.', 409);
       }
-      if (!entries.some(([path]) => path === 'index.html')) throw roomError('invalid_argument', 'The Page has no index.html.');
+      if (type === PAGE_TYPE && !entries.some(([path]) => path === 'index.html')) throw roomError('invalid_argument', 'The Page has no index.html.');
       const bytes = entries.reduce((sum, [, file]) => sum + file.size, 0);
       if (entries.length > 500 || bytes > 128 * 1024 * 1024 || entries.some(([, f]) => f.size > 16 * 1024 * 1024)) {
-        throw roomError('too_large', 'Page copy supports at most 500 files, 128 MiB total and 16 MiB per file.', 413);
+        throw roomError('too_large', 'Artifact copy supports at most 500 files, 128 MiB total and 16 MiB per file.', 413);
       }
       for (const [path] of entries) {
         const lower = path.toLowerCase();
         if (['db', 'doc', 'sheet', '_blobs'].some((prefix) => lower === prefix || lower.startsWith(prefix + '/'))) {
-          throw roomError('unsupported', 'This Page has persisted state or managed assets that require a type-specific copy.');
+          throw roomError('unsupported', 'This artifact has persisted state or managed assets that require a type-specific copy.');
         }
         const problem = linkWriteRefusal(path);
         if (problem) throw roomError('invalid_argument', `${path} ${problem}.`);
       }
       const files = async function* (): AsyncGenerator<[string, Uint8Array | string]> {
-        for (const entry of Object.entries(pageScaffold(id, title))) yield entry;
+        const scaffold = type === PAGE_TYPE ? pageScaffold(id, title) : {
+          '.artifact.json': `${JSON.stringify({ type, id, title, release: null }, null, 2)}
+`,
+        };
+        for (const entry of Object.entries(scaffold)) yield entry;
         for (const [path, expected] of entries) {
           const file = await source.readFile(path);
           if (!file || file.etag !== expected.etag || file.bytes.byteLength !== expected.size || digest(file.bytes) !== expected.etag) {

@@ -45,7 +45,7 @@ test('web copy exposes its capability only on a page host; owner-only copy is pr
     const { cookie, user } = await app.person('Ada');
     const other = await app.person('Bob');
     const source = await app.artifact(user, { type: 'page', title: 'Source' });
-    const board = await app.artifact(user, { type: 'whiteboard' });
+    const docs = await app.artifact(user, { type: 'docs' });
     const privateFolder = await app.catalog.createFolder({ name: 'Template', parentId: null, createdBy: user.id });
     const foreign = await app.catalog.createFolder({ name: 'Foreign', parentId: null, createdBy: other.user.id });
     const capability = await app.fetch('/api/open-artifacts.artifacts.creatable', { cookie });
@@ -55,7 +55,7 @@ test('web copy exposes its capability only on a page host; owner-only copy is pr
     assert.equal((await app.fetch(route, { body })).status, 401);
     assert.equal((await app.fetch(route, { cookie, origin: 'https://other.test', body })).status, 403);
     assert.equal((await app.fetch(route, { cookie: other.cookie, body })).status, 404);
-    assert.equal((await app.fetch(route, { cookie, body: { ...body, id: board.id } })).status, 400);
+    assert.equal((await app.fetch(route, { cookie, body: { ...body, id: docs.id } })).status, 400);
     assert.equal((await app.fetch(route, { cookie, body: { ...body, folderId: foreign.id } })).status, 404);
     assert.equal(app.created.length, 0);
     const answer = await app.fetch(route, { cookie, body });
@@ -74,5 +74,11 @@ test('web copy exposes its capability only on a page host; owner-only copy is pr
     const row = await app.catalog.getArtifact(copy.id);
     assert.equal(row?.generalAccess, 'restricted');
     assert.equal((await app.catalog.getArtifact(source.id))?.title, 'Source');
+    const system = await app.artifact(user, { type: 'design-system', title: 'Source system' });
+    const systemCopy = await app.fetch(route, { cookie, body: { ...body, id: system.id, title: 'System copy' } });
+    assert.equal(systemCopy.status, 200, await systemCopy.clone().text());
+    const typed = await systemCopy.json() as { id: string };
+    assert.equal((await app.catalog.getArtifact(typed.id))?.type, 'design-system');
+    assert.deepEqual(app.created[1]!.body, { source: system.id, title: 'System copy', type: 'design-system' });
   } finally { await app.close(); }
 });
