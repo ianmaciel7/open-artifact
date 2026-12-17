@@ -17,6 +17,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { MAX_TEXT_CHARS, type NoteElement } from '@openartifactsai/whiteboard-core';
 import { VideoShrinkNotice } from '@openartifactsai/editor-kit/video-shrink/notice';
 import { EmptyState } from '@openartifactsai/ui';
 import { LoaderCircle, TriangleAlert } from 'lucide-react';
@@ -30,6 +31,7 @@ import { NextItemOffer } from './selection/NextItemOffer.tsx';
 import { SelectionOverlay } from './selection/SelectionOverlay.tsx';
 import { useBoardRecovery, showBoardMedia } from './services/load-recovery.ts';
 import { pagePreviewEnabled, resolvePreviewPageId, selectPreviewPage, usePagePreview } from './services/page-preview.ts';
+import { canEditPreviewNote, savePreviewNote } from './services/page-preview-edit.ts';
 import { canExportPagePreview, exportPagePreview } from './services/page-preview-export.ts';
 import { startBoard } from './services/boot.ts';
 import { waitForViewportReady } from './services/reveal.ts';
@@ -168,7 +170,11 @@ export function App() {
 
 /** Dedicated preview surface: no element context menu, collaboration, history or edit tools. */
 function ReadOnlyPagePreview() {
-  const pages = useBoard((state) => state.board.content.pages?.pages);
+  const content = useBoard((state) => state.board.content);
+  const pages = content.pages?.pages;
+  const [noteId, setNoteId] = useState('');
+  const notes = content.elements.filter((element): element is NoteElement => element.type === 'note' && !element.locked);
+  const note = notes.find((item) => item.id === noteId) ?? notes[0];
   const pageId = usePagePreview((state) => state.pageId);
   const [exporting, setExporting] = useState(false);
   const [exportStatus, setExportStatus] = useState('');
@@ -187,13 +193,43 @@ function ReadOnlyPagePreview() {
   return <div className="wb-root">
     <BoardSurface elements={<ElementsLayer />} />
     <div style={{ position: 'absolute', top: 12, left: 12, zIndex: 10 }} className="rounded-md border bg-background p-2 text-foreground">
-      <label>Page (read-only preview) <select className="bg-background" value={resolvePreviewPageId(pages, pageId)}
+      <label>{canEditPreviewNote() ? 'Page (limited editing preview)' : 'Page (read-only preview)'} <select className="bg-background" value={resolvePreviewPageId(pages, pageId)}
         onChange={(event) => selectPreviewPage(pages, event.currentTarget.value)}>
         {pages?.map((page) => <option key={page.id} value={page.id}>{page.title}</option>)}
       </select></label>
       {canExportPagePreview() && <button type="button" disabled={exporting || !pages?.length} className="ml-2 rounded border px-2"
         onClick={() => void exportPage()}>Export this page (JSON)</button>}
       {exportStatus && <div role="status">{exportStatus}</div>}
+      {canEditPreviewNote() && note && <div className="mt-2">
+        <label>Note on this page <select value={note.id} onChange={(event) => setNoteId(event.currentTarget.value)}>
+          {notes.map((item) => <option key={item.id} value={item.id}>{item.text.trim().slice(0, 40) || item.id}</option>)}
+        </select></label>
+        <PreviewNoteForm key={note.id} note={note} />
+      </div>}
     </div>
   </div>;
+}
+
+
+/** Deliberately exposes one scoped operation, not the normal writable canvas. */
+function PreviewNoteForm({ note }: { note: NoteElement }) {
+  const [base, setBase] = useState(note.text);
+  const [draft, setDraft] = useState(note.text);
+  const [message, setMessage] = useState('');
+  const [saving, setSaving] = useState(false);
+  return <form onSubmit={async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    if (await savePreviewNote(note.id, base, draft)) {
+      setBase(draft);
+      setMessage('Note saved.');
+    } else setMessage('Note changed elsewhere or the write was refused. Reload the note before retrying.');
+    setSaving(false);
+  }}>
+    <label>Note text <textarea maxLength={MAX_TEXT_CHARS} value={draft} onChange={(event) => setDraft(event.currentTarget.value)} /></label>
+    <button type="submit" disabled={saving || base === draft || base !== note.text}>Save note</button>
+    {base !== note.text && <button type="button" onClick={() => { setBase(note.text); setDraft(note.text); setMessage(''); }}>Reload note</button>}
+    {message && <div role="status">{message}</div>}
+  </form>;
 }

@@ -8,6 +8,9 @@ export const pagePreviewEnabled = import.meta.env?.VITE_WHITEBOARD_PAGE_PREVIEW 
   && typeof window !== 'undefined'
   && new URLSearchParams(window.location.search).get('open_artifacts_page_preview') === '1';
 
+export const pagePreviewEditRequested = pagePreviewEnabled
+  && new URLSearchParams(window.location.search).get('open_artifacts_page_edit') === '1';
+
 const PAGE_PARAM = 'open_artifacts_page';
 const initialPage = pagePreviewEnabled ? new URLSearchParams(window.location.search).get(PAGE_PARAM) : null;
 export const usePagePreview = create<{ pageId: string }>(() => ({ pageId: initialPage ?? DEFAULT_BOARD_PAGE_ID }));

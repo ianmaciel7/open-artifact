@@ -97,6 +97,8 @@ export interface LiveBoardOptions {
   parseContent?: (raw: unknown) => BoardContent;
   /** Test/preview opt-in only. Stock editor and import/clipboard paths stay unchanged. */
   experimentalPageMembership?: boolean;
+  /** A limited preview must never schedule unrelated maintenance writes. */
+  skipStickerMaintenance?: boolean;
   /** The page's measured sizes, so stickers find their hosts as drawn. */
   measures?: () => ElementMeasures | undefined;
 }
@@ -169,7 +171,7 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
     }, delay);
   };
   const unsubscribe = store.subscribe((change) => {
-    if (!change.remote || !store.canEdit()) return;
+    if (options.skipStickerMaintenance || !change.remote || !store.canEdit()) return;
     firstRemoteAt ??= timers.now();
     // A steady stream of remote edits must not postpone the write forever.
     if (timers.now() - firstRemoteAt <= 5 * STICKER_FOLLOW_WRITE_DELAY_MS) scheduleStickerWrite();

@@ -65,6 +65,37 @@ test('experimental Whiteboard picker switches the real canvas without exposing w
     assert.equal(file.outline, 'Review element');
     assert.ok(!JSON.stringify(file).includes('Legacy element'));
     assert.ok(!('url' in file) && !('pageId' in file.items[0]));
+    assert.equal(await preview.evaluate("!!document.querySelector('textarea')"), false, 'the read-only preview has no note editor');
+    const legacyPath = path.join(root, 'db/elements/legacy.json');
+    const legacyBefore = fs.readFileSync(legacyPath, 'utf8');
+    entry.searchParams.set('open_artifacts_page_edit', '1');
+    const editing = await browser.load(entry.href, { ready: "document.querySelector('textarea') && document.querySelector('#wb-review')" });
+    assert.equal(await editing.evaluate("document.querySelector('textarea').value"), 'Review element');
+    const stale = await browser.load(entry.href, { ready: "document.querySelector('textarea') && document.querySelector('#wb-review')" });
+    const draft = (text) => `(() => {
+      const field = document.querySelector('textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(text)});
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`;
+    await stale.evaluate(draft('Stale concurrent draft'));
+    await editing.evaluate(draft('Edited on Review'));
+    const saveButton = "[...document.querySelectorAll('button')].find((button) => button.textContent === 'Save note')";
+    assert.ok(await editing.waitFor(saveButton + '?.disabled === false'));
+    await editing.evaluate(saveButton + '.click()');
+    const reviewPath = path.join(root, 'db/elements/review.json');
+    assert.ok(await until(() => JSON.parse(fs.readFileSync(reviewPath, 'utf8')).text === 'Edited on Review', 15000));
+    assert.equal(JSON.parse(fs.readFileSync(reviewPath, 'utf8')).pageId, 'review');
+    assert.equal(fs.readFileSync(legacyPath, 'utf8'), legacyBefore);
+    assert.ok(await stale.waitFor(saveButton + '?.disabled === true'));
+    assert.equal(await stale.evaluate("document.querySelector('textarea').value"), 'Stale concurrent draft');
+    assert.ok(await stale.waitFor("document.body.innerText.includes('Reload note')"));
+    await stale.close();
+    await editing.close();
+    entry.searchParams.delete('open_artifacts_page_edit');
+    const verified = await browser.load(entry.href, { ready: "document.querySelector('#wb-review')?.textContent.includes('Edited on Review')" });
+    assert.equal(await verified.evaluate("!document.querySelector('#wb-legacy') && !document.querySelector('textarea')"), true);
+    await verified.close();
+
   } finally {
     await browser?.close();
     await run.run(['stop', root]).catch(() => {});

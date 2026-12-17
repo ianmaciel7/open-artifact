@@ -153,7 +153,7 @@ interface AgentAnswer {
  * snapshot is in. Returns a function that flushes and stops.
  */
 export function startSync(options: SyncOptions = {}): () => void {
-  const { db, canEdit } = session();
+  const { db, canEdit, canEditPreview } = session();
   const announce = options.announce ?? (() => {});
   const stops: Array<() => void> = [];
 
@@ -230,7 +230,8 @@ export function startSync(options: SyncOptions = {}): () => void {
   const doc = createLiveBoardDocument({
     transport,
     cache: savedCopyCache(),
-    readOnly: !canEdit || pagePreviewEnabled,
+    readOnly: pagePreviewEnabled ? !canEditPreview : !canEdit,
+    skipStickerMaintenance: pagePreviewEnabled,
     experimentalPageMembership: pagePreviewEnabled,
     measures: currentMeasures,
     initial: useBoard.getState().board,
