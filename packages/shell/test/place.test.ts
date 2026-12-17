@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { pageAddress } from '../src/shell/model.ts';
-import { gotoCommand, placeOf, shareFragment } from '../src/shell/place.ts';
+import { gotoCommand, placeOf, selectionLink, shareFragment } from '../src/shell/place.ts';
 
 describe('the place the host is told about', () => {
   it('takes the place a page reports for its own type', () => {
@@ -56,4 +56,15 @@ it('keeps only validated canvas selection fragments on shared links', () => {
   }
   assert.equal(shareFragment('design', '#page=Review&session=private'), '#page=Review');
   assert.equal(shareFragment('slides', '#element=' + id), '');
+});
+
+it('copies a canonical selection reference without reusing invites or query parameters', () => {
+  const hash = '#element=e_4c3d36eab1ef4b0eb723f15fe425b2c5';
+  assert.equal(selectionLink({ type: 'design', id: 'art_example' }, new URL('https://app.example/s/invite?session=example'), hash),
+    'https://app.example/a/art_example' + hash);
+  const guest = { type: 'whiteboard', id: 'art_example', typeServer: { role: 'viewer', invite: 'http://local.example/s/invite' } } as const;
+  assert.equal(selectionLink(guest, new URL('http://local.example/whiteboard/example/?session=example#page=default'), hash),
+    'http://local.example/whiteboard/example/' + hash);
+  assert.equal(selectionLink(guest, new URL('http://local.example/s/invite'), hash), null);
+  assert.equal(selectionLink(guest, new URL('http://local.example/whiteboard/example/'), hash + '&session=example'), null);
 });

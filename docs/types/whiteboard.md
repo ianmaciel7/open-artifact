@@ -63,4 +63,4 @@ Or start with no agent: on the home page, click the **Whiteboard** tile under **
 
 For full element schemas, drawing craft, and ideation guidance, read [artifact-types/whiteboard/SKILL.md](../../artifact-types/whiteboard/SKILL.md) and `artifact-types/whiteboard/reference/`.
 
-A single selected item also has **Copy ID** in the same menu; it copies the persistent `db/elements/<id>.json` key as plain text, not the title. Neither action changes the board. Group or layer selections do not expose an ambiguous ID.
+A single selected item also has **Copy ID** in the same menu; it copies the persistent `db/elements/<id>.json` key as plain text, not the title. Neither action changes the board or its sharing settings. A copied selection link uses the current deployment origin and requires existing access; it is not an invitation. Group or layer selections do not expose an ambiguous ID.

@@ -6,7 +6,7 @@
 import { artifactIdOf, type ArtifactRequest, type ArtifactView, type FrameDeniedReason, type GrantAskEvent, type HostDestination, type ShareView, type ShareRequest, type ShellBoot, type WebShareStatusView } from '@openartifactsai/protocol';
 import { errorToast, toast } from '@openartifactsai/ui';
 import { ApiError, answerOf, api, errorText, subscribeLibraryEvents } from '../lib/api.ts';
-import { copyText, fileNameOf } from '../lib/format.ts';
+import { copyText, fileNameOf, tryCopyText } from '../lib/format.ts';
 import { t, type MessageKey } from '../lib/i18n.ts';
 import { thumbnailProblem, wordsProblem } from '../lib/thumbnail-picture.ts';
 import {
@@ -37,7 +37,7 @@ import { filesChanged, openExternal, renameInPage, toHost } from './bridge.ts';
 import { hostPickThumbnail, hostRename } from './details-host.ts';
 import { useShell, type WebShareState } from './store.ts';
 import { onSampleUsed } from './usage-actions.ts';
-import { shareFragment } from './place.ts';
+import { selectionLink, shareFragment } from './place.ts';
 import { refreshShares, showSnapshotProgress } from './share-actions.ts';
 import { models as modelRoutes, modelsServed, onSiteModelEvent, siteModels, siteModelsLoaded } from '../lib/models-backend.ts';
 
@@ -371,6 +371,12 @@ export async function sendToDestination(destination: HostDestination, agent: str
 export async function copyShellLink(fragment?: string): Promise<void> {
   await copyText(shellLink(fragment));
   notify(t('linkCopied'));
+}
+
+/** Copies a canvas reference without loading sharing settings or opening access. */
+export async function copySelectionLink(fragment: string): Promise<void> {
+  const url = selectionLink(bootOf(), new URL(location.href), fragment);
+  notify(t(url && await tryCopyText(url) ? 'linkCopied' : 'selectionLinkCopyFailed'));
 }
 
 /**

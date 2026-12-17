@@ -17,7 +17,7 @@ A board is a folder, `<root>`. Its content is the documents under `<root>/db/`: 
 people change back into the same documents, and shows what you write as soon as you write it. `SKILL.md`,
 `reference/` and `scripts/` are the type's own files: leave them as they are.
 
-The context menu for a single element offers **Copy link to selection** and **Copy ID** beside Copy. The latter is the exact persistent element key from `db/elements/<id>.json`, not its title; use it to resolve a precise reference without guessing.
+The context menu for a single element offers **Copy link to selection** and **Copy ID** beside Copy. The latter is the exact persistent element key from `db/elements/<id>.json`, not its title; use it to resolve a precise reference without guessing. A copied selection link requires existing access.
 
 This file holds what every board needs. The rest is in `reference/`, one file per kind of work (The references, at
 the end): read a file when you reach the work it names, and not before.

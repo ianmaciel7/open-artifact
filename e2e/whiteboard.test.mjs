@@ -1989,6 +1989,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         const reopened = await browser.load(link, { ready });
         try {
           assert.equal(await reopened.evaluate('location.hash'), '#element=other');
+          assert.ok(await reopened.waitFor(`document.querySelector('[data-wb-jump-flash="other"]')`), 'the copied link highlights the requested item');
           assert.ok(await reopened.waitFor(byId('other')));
         } finally { await reopened.close(); }
       } finally { await p.close(); }

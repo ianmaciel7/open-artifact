@@ -35,7 +35,7 @@
  * read as `openArtifacts` (`legacy-wire.ts`).
  */
 
-import { copyGivenLink, frameDenied } from './actions.ts';
+import { copyGivenLink, copySelectionLink, frameDenied } from './actions.ts';
 import { DOC_FRAGMENT, ELEMENT_FRAGMENT, HOST_PROTOCOL, SLIDE_FRAGMENT, pinHostTheme } from '@openartifactsai/protocol';
 import type { ChromeCommand, ChromeExportItem, ChromeExportState, ChromeRenameState, PageToShell, ShellToHost, ShellToPage } from '@openartifactsai/protocol';
 import { CHROME_DRAWS, CHROME_READY_TIMEOUT_MS, adoptLegacyEnvelope, isShellMessage, withLegacyEnvelope } from '@openartifactsai/protocol';
@@ -386,7 +386,7 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       break;
     case 'copy_element_link':
       if ((store.boot?.type === 'whiteboard' || store.boot?.type === 'design') && typeof message.id === 'string' && ELEMENT_FRAGMENT.test('#element=' + message.id)) {
-        void copyGivenLink('#element=' + message.id);
+        void copySelectionLink('#element=' + message.id);
       }
       break;
     case 'copy_sheet_link':

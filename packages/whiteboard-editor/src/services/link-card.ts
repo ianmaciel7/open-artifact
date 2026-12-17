@@ -296,12 +296,12 @@ export function tabOutOfLinkCard(from: Element, backwards: boolean): boolean {
   return true;
 }
 
-/** Copies `text` (or, in the Shell, has the Shell copy the link it gives out to element `id`); says so, or that it failed. */
+/** Copies `text` (or, in the Shell, has the Shell copy the access-neutral reference to element `id`); says so, or that it failed. */
 async function copyLink(text: string, element: ElementId | undefined, toast: boolean): Promise<boolean> {
   const shell = maybeSession()?.shell;
   try {
     if (element !== undefined && shell?.artifactId) {
-      // The Shell copies the link it gives out for this board (an invite link when it is shared) and says so.
+      // The Shell copies the element reference without changing who may access the board.
       shell.copyElementLink(element);
       return true;
     }

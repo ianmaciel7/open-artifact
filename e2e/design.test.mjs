@@ -732,11 +732,11 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         const file = path.join(root, BOARD);
         fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('<h1 ', `<h1 data-oa-selection-id="${id}" `));
       });
-      const selected = `document.querySelector('[data-selection-bar]') && document.querySelector('iframe[data-board="Main.dc.html"]')`;
+      const selected = `document.querySelector('[data-element-selection]')`;
       const browser = await ctx.browser();
-      const shell = await browser.load(url + '#element=' + id, { ready: selected, ignore: [/favicon\.ico/] });
+      const shell = await browser.load(url + '#element=' + id, { ready: "document.querySelector('[data-canvas-surface]')", ignore: [/favicon\.ico/] });
       try {
-        assert.ok(await shell.waitFor(selected), 'opened with an authored element selected');
+        assert.ok(await shell.waitFor(selected, 10000), 'opened with an authored element highlighted');
         assert.ok(await shell.waitFor(`window === top && location.hash === '#element=${id}'`));
         assert.deepEqual(shell.problems, []);
       } finally { await shell.close(); }
@@ -785,17 +785,47 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
           await shell.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'right', clickCount: 1 });
           const row = `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
           assert.ok(await shell.waitFor(row, 5000), 'the context menu offers ' + label);
-          await shell.evaluateAll(`(${row})?.click()`);
+          const button = (await shell.evaluateAll(`(() => {
+            const r = (${row})?.getBoundingClientRect();
+            if (!r?.width) return null;
+            let x = r.left + r.width / 2, y = r.top + r.height / 2;
+            for (let w = window; w !== w.top && w.frameElement; w = w.parent) {
+              const f = w.frameElement.getBoundingClientRect();
+              x += f.left;
+              y += f.top;
+            }
+            return [x, y];
+          })()`)).find(Array.isArray);
+          assert.ok(button, label + ' has a rendered hit target');
+          await shell.click(...button);
           const predicate = label === 'Copy ID' ? `text === '${id}'` : `text.endsWith('#element=${id}') && /^https?:/.test(text)`;
           assert.ok(await until(() => shell.evaluate(`navigator.clipboard.readText().then(text => ${predicate}, () => false)`).catch(() => false), 8000), label + ' updates the actual clipboard');
           const copied = await shell.evaluate('navigator.clipboard.readText()');
           assert.deepEqual(shell.problems, []);
+          if (label === 'Copy link to selection') {
+            await shell.press('Escape');
+            const selected = "document.querySelector('[data-selection-bar]')";
+            assert.ok(await until(async () => !(await shell.evaluateAll(selected)).some(Boolean), 5000), 'deselected before navigating');
+            const nav = await shell.cdp('Page.navigate', { url: copied });
+            assert.equal(nav.errorText, undefined);
+            assert.ok(await shell.waitFor(`window === top && location.href === ${JSON.stringify(copied)}`), 'opened the exact clipboard URL');
+            assert.ok(await shell.waitFor(selected, 10000), 'reselected in the same tab after full navigation');
+            // Simulate following the same copied link again while the canvas is already running.
+            await shell.press('Escape');
+            assert.ok(await until(async () => !(await shell.evaluateAll(selected)).some(Boolean), 5000), 'deselected after opening');
+            await shell.evaluate("history.replaceState(history.state, '', '#')");
+            const sameDocument = await shell.cdp('Page.navigate', { url: copied });
+            assert.equal(sameDocument.errorText, undefined);
+            assert.equal(sameDocument.loaderId, undefined, 'fragment navigation did not reload the Shell');
+            assert.ok(await shell.waitFor(selected, 10000), 'reselected after a fragment-only navigation');
+            assert.deepEqual(shell.problems, []);
+          }
           return copied;
         } finally { await shell.close(); }
       };
       assert.equal(await copy('Copy ID'), id);
       const link = await copy('Copy link to selection');
-      assert.equal(new URL(link).hash, '#element=' + id);
+      assert.equal(link, url + '#element=' + id);
     });
 
     it('guest links open the global comment controls with the guest role', T, async () => {

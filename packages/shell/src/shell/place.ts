@@ -41,3 +41,13 @@ export function shareFragment(type: ShellBoot['type'] | undefined, fragment: str
   if (type === 'design') return designPageFragment(fragment);
   return type === 'slides' && SLIDE_FRAGMENT.test(fragment) ? fragment : '';
 }
+
+/** A reference, not an invitation: never mint a share grant or reuse its URL. */
+export function selectionLink(boot: Pick<ShellBoot, 'type' | 'id' | 'typeServer'>, address: URL, fragment: string): string | null {
+  if ((boot.type !== 'design' && boot.type !== 'whiteboard') || !ELEMENT_FRAGMENT.test(fragment)) return null;
+  const pathname = boot.typeServer ? address.pathname : `/a/${encodeURIComponent(boot.id)}`;
+  // An actual type-server canvas path already needs the normal owner/guest access.
+  // Never paste a share form or guest invite path instead of that protected URL.
+  if (boot.typeServer && !new RegExp(`^/${boot.type}/[^/]+/$`).test(pathname)) return null;
+  return address.origin + pathname + fragment;
+}
