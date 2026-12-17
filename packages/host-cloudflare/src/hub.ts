@@ -367,7 +367,7 @@ export class SiteHub {
   watchType(room: string, type: string): void {
     const sql = this.#sql;
     if (sql) {
-      sql.exec(`INSERT INTO ${TYPE_ROOMS_TABLE} (room, type) VALUES (?, ?) ON CONFLICT (room) DO UPDATE SET type = excluded.type`, room, type);
+      sql.exec(`INSERT INTO ${TYPE_ROOMS_TABLE} (room, type) VALUES (?, ?) ON CONFLICT (room) DO UPDATE SET type = excluded.type WHERE ${TYPE_ROOMS_TABLE}.type <> excluded.type`, room, type);
       return;
     }
     if (this.#roomType.get(room) === type) return;
