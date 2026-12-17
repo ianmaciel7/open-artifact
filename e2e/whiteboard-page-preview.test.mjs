@@ -90,10 +90,25 @@ test('experimental Whiteboard picker switches the real canvas without exposing w
     assert.equal(await stale.evaluate("document.querySelector('textarea').value"), 'Stale concurrent draft');
     assert.ok(await stale.waitFor("document.body.innerText.includes('Reload note')"));
     await stale.close();
+    const reviewBeforeRename = fs.readFileSync(reviewPath, 'utf8');
+    await editing.evaluate(`(() => {
+      const field = document.querySelector('input[maxlength="120"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Review renamed');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    const renameButton = "[...document.querySelectorAll('button')].find((button) => button.textContent === 'Rename page')";
+    assert.ok(await editing.waitFor(renameButton + '?.disabled === false'));
+    await editing.evaluate(renameButton + '.click()');
+    const manifestPath = path.join(root, 'db/board/pages.json');
+    assert.ok(await until(() => JSON.parse(fs.readFileSync(manifestPath, 'utf8')).pages[0].title === 'Review renamed', 15000));
+    assert.deepEqual(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).pages, [{ id: 'review', title: 'Review renamed' }, { id: 'page-1', title: 'Page 1' }]);
+    assert.equal(fs.readFileSync(reviewPath, 'utf8'), reviewBeforeRename);
+    assert.equal(fs.readFileSync(legacyPath, 'utf8'), legacyBefore);
     await editing.close();
     entry.searchParams.delete('open_artifacts_page_edit');
     const verified = await browser.load(entry.href, { ready: "document.querySelector('#wb-review')?.textContent.includes('Edited on Review')" });
     assert.equal(await verified.evaluate("!document.querySelector('#wb-legacy') && !document.querySelector('textarea')"), true);
+    assert.equal(await verified.evaluate("document.querySelector('select option[value=review]').textContent"), 'Review renamed');
     await verified.close();
 
   } finally {

@@ -1,4 +1,4 @@
-import { DEFAULT_BOARD_PAGE_ID, documentSha256, elementPath, elementsForBoardPage, MAX_TEXT_CHARS } from '@openartifactsai/whiteboard-core';
+import { BOARD_PAGES_PATH, readBoardPages, renameBoardPage, DEFAULT_BOARD_PAGE_ID, documentSha256, elementPath, elementsForBoardPage, MAX_TEXT_CHARS } from '@openartifactsai/whiteboard-core';
 import { pagePreviewEditRequested, resolvePreviewPageId, usePagePreview } from './page-preview.ts';
 import { maybeSession } from './session.ts';
 import { liveBoard } from './sync.ts';
@@ -23,6 +23,32 @@ export async function savePreviewNote(id: string, expected: string, text: string
     if (raw.type !== 'note' || raw.locked === true || (raw.text ?? '') !== expected) return false;
     if ((raw.pageId ?? DEFAULT_BOARD_PAGE_ID) !== page) return false;
     await doc.writeNow([{ op: 'update', path, patch: { text, words: null }, ifMatch: documentSha256(raw) }]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+
+/** Changes only the chosen page title; no element writes or implicit legacy migration. */
+export async function renamePreviewPage(id: string, expected: string, title: string): Promise<boolean> {
+  const doc = liveBoard();
+  const session = maybeSession();
+  if (!doc || !session || !canEditPreviewNote()) return false;
+  const isActive = () => liveBoard() === doc
+    && resolvePreviewPageId(doc.content().pages?.pages, usePagePreview.getState().pageId) === id;
+  if (!isActive()) return false;
+  try {
+    const raw = await session.db.get(BOARD_PAGES_PATH);
+    if (!raw || !Array.isArray(raw.pages) || !canEditPreviewNote() || !isActive()) return false;
+    const pages = readBoardPages(raw);
+    if (!pages || pages.pages.find((page) => page.id === id)?.title !== expected) return false;
+    const next = renameBoardPage(pages, id, title);
+    if (next === pages) return false;
+    // Preserve extension fields and untouched entries verbatim rather than serializing the normalized read model.
+    const nextTitle = next.pages.find((page) => page.id === id)!.title;
+    const patch = raw.pages.map((page) => page.id === id ? { ...page, title: nextTitle } : page);
+    await doc.writeNow([{ op: 'update', path: BOARD_PAGES_PATH, patch: { pages: patch }, ifMatch: documentSha256(raw) }]);
     return true;
   } catch {
     return false;
