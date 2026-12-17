@@ -164,28 +164,59 @@ interface Table {
   length: number;
 }
 
-/** Honor OpenType OS/2 embedding flags for single-face raw SFNT fonts. Other containers retain existing behavior. */
-export function sfntCaptureEmbedding(font: Uint8Array): 'blocked' | 'whole' | 'default' {
+type CaptureEmbedding = 'blocked' | 'whole' | 'default';
+
+/** Read one table directory. In a TTC, table offsets are still absolute. */
+function faceCaptureEmbedding(r: Reader, start: number, minTableOffset: number, tableBudget: { left: number }): CaptureEmbedding {
+  if (![0x00010000, 0x74727565, 0x4f54544f].includes(r.u32(start))) return 'blocked';
+  const count = r.u16(start + 4);
+  const first = start + 12;
+  const end = first + count * 16;
+  if (count > tableBudget.left) return 'blocked';
+  tableBudget.left -= count;
+  r.check(first, count * 16);
+  let os2: number | undefined;
+  for (let at = first; at < end; at += 16) {
+    if (r.tag(at) !== 'OS/2') continue;
+    const offset = r.u32(at + 8);
+    const length = r.u32(at + 12);
+    if (os2 !== undefined || length < 10 || offset < minTableOffset || (offset < end && offset + length > start)) return 'blocked';
+    r.check(offset, length);
+    os2 = offset;
+  }
+  if (os2 === undefined) return 'default';
+  const fsType = r.u16(os2 + 8);
+  // Preview/print is acceptable for this transient image capture; a contradictory restricted bit fails closed.
+  if (fsType & 0x0202) return 'blocked';
+  return fsType & 0x0100 ? 'whole' : 'default';
+}
+
+/** Honor OpenType OS/2 flags for raw single-face fonts and collections. Compressed containers retain existing behavior. */
+export function sfntCaptureEmbedding(font: Uint8Array): CaptureEmbedding {
   const r = new Reader(font);
-  if (r.length < 4 || ![0x00010000, 0x74727565, 0x4f54544f].includes(r.u32(0))) return 'default';
+  if (r.length < 4) return 'default';
+  const signature = r.u32(0);
   try {
-    const count = r.u16(4);
-    r.check(12, count * 16);
-    let os2: number | undefined;
-    for (let i = 0; i < count; i++) {
-      const at = 12 + 16 * i;
-      if (r.tag(at) !== 'OS/2') continue;
-      const offset = r.u32(at + 8);
-      const length = r.u32(at + 12);
-      if (os2 !== undefined || length < 10 || offset < 12 + count * 16) return 'blocked';
-      r.check(offset, length);
-      os2 = offset;
+    const tableBudget = { left: 65535 };
+    if ([0x00010000, 0x74727565, 0x4f54544f].includes(signature)) {
+      return faceCaptureEmbedding(r, 0, 12, tableBudget);
     }
-    if (os2 === undefined) return 'default';
-    const fsType = r.u16(os2 + 8);
-    // Preview/print is acceptable for this transient image capture; a contradictory restricted bit fails closed.
-    if (fsType & 0x0202) return 'blocked';
-    return fsType & 0x0100 ? 'whole' : 'default';
+    if (signature !== 0x74746366) return 'default';
+    const version = r.u32(4);
+    if (version !== 0x00010000 && version !== 0x00020000) return 'blocked';
+    const count = r.u32(8);
+    if (!count || count > 1024) return 'blocked';
+    const headerEnd = 12 + count * 4 + (version === 0x00020000 ? 12 : 0);
+    r.check(0, headerEnd);
+    const seen = new Set<number>();
+    for (let i = 0; i < count; i++) {
+      const at = r.u32(12 + i * 4);
+      if (at < headerEnd || seen.has(at)) return 'blocked';
+      seen.add(at);
+      if (faceCaptureEmbedding(r, at, headerEnd, tableBudget) === 'blocked') return 'blocked';
+    }
+    // The capture stores the whole collection, so any restricted face blocks the entire file.
+    return 'whole';
   } catch {
     return 'blocked';
   }
