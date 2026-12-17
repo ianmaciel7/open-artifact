@@ -41,7 +41,7 @@ import { ChangelogFooter, ChangelogView, closeChangelog, useChangelog, VersionBa
 import { UpdatePanel } from '../updates.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
 import { Dialog } from './Dialog.tsx';
-import { Menu, SubMenu } from './Menu.tsx';
+import { contextMenuAnchor, Menu, SubMenu, type MenuPoint } from './Menu.tsx';
 import { AccessBadge, DragPill, FolderCard, FolderDeleteDialog, FolderDescribeDialog, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
 import { FolderSharingDialog } from './FolderSharing.tsx';
 import { FolderStrips } from './FolderStrips.tsx';
@@ -261,6 +261,7 @@ export interface CardAction {
 
 function ActionsMenu({
   anchor,
+  point,
   artifact,
   t,
   onClose,
@@ -271,6 +272,7 @@ function ActionsMenu({
   inFolder,
 }: {
   anchor: HTMLElement;
+  point?: MenuPoint;
   artifact: PageArtifact;
   t: Translate;
   onClose(): void;
@@ -299,6 +301,7 @@ function ActionsMenu({
   return (
     <Menu
       anchor={anchor}
+      point={point}
       label={t('action.more')}
       onClose={onClose}
       onKey={(key) => {
@@ -599,7 +602,7 @@ interface ItemProps {
   onOpen(artifact: PageArtifact): void;
   onPin(artifact: PageArtifact): void;
   menuOpen: boolean;
-  onMenu(artifact: PageArtifact, button: HTMLElement): void;
+  onMenu(artifact: PageArtifact, button: HTMLElement, point?: MenuPoint): void;
   /** The folder it is in, said before the time (in a search with the host's folders). */
   place?: string;
   /** With the host's folders: what lets it be dragged onto a folder. */
@@ -654,7 +657,7 @@ function MoreButton({ artifact, t, menuOpen, onMenu, extra }: Pick<ItemProps, 'a
 function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark }: ItemProps) {
   const busy = opening === artifact.id;
   return (
-    <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} style={typeStyle(artifact.type)} {...dragOf(artifact, drag)}>
+    <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} style={typeStyle(artifact.type)} {...dragOf(artifact, drag)} onContextMenu={(event) => onMenu(artifact, ...contextMenuAnchor(event))}>
       <button type="button" className="oa-card" disabled={opening !== null} aria-busy={busy} title={hint(artifact, conversation)} onClick={() => onOpen(artifact)} data-type={artifact.type}>
         <span className="oa-preview-wrap" style={{ display: 'block', position: 'relative', width: '100%' }}>
           <Preview artifact={artifact} />
@@ -691,7 +694,7 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
 function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark }: ItemProps) {
   const busy = opening === artifact.id;
   return (
-    <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} style={typeStyle(artifact.type)} {...dragOf(artifact, drag)}>
+    <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} style={typeStyle(artifact.type)} {...dragOf(artifact, drag)} onContextMenu={(event) => onMenu(artifact, ...contextMenuAnchor(event))}>
       <button type="button" className="oa-row" disabled={opening !== null} aria-busy={busy} title={hint(artifact, conversation)} onClick={() => onOpen(artifact)} data-type={artifact.type}>
         <span className="oa-glyph">{busy ? <span className="oa-spinner" /> : <TypeIcon type={artifact.type} />}</span>
         <span className="oa-name">{artifact.title}</span>
@@ -748,8 +751,8 @@ function SharedMarks({ artifact, t }: { artifact: PageArtifact; t: Translate }) 
 type Popup =
   | { kind: 'filter'; anchor: HTMLElement }
   | { kind: 'create'; anchor: HTMLElement }
-  | { kind: 'actions'; anchor: HTMLElement; id: string }
-  | { kind: 'folder'; anchor: HTMLElement; id: string };
+  | { kind: 'actions'; anchor: HTMLElement; id: string; point?: MenuPoint }
+  | { kind: 'folder'; anchor: HTMLElement; id: string; point?: MenuPoint };
 
 /** How long the pointer rests on a tile before its card shows, and how long the card stays once the pointer has left. */
 const PEEK_SHOW_MS = 350;
@@ -1105,13 +1108,13 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     onOpen: (a) => void open(a),
     onPin: (a) => void pin(a, !a.pinned),
     menuOpen: popup?.kind === 'actions' && popup.id === artifact.id,
-    onMenu: (a, anchor) => setPopup((p) => (p?.kind === 'actions' && p.id === a.id ? null : { kind: 'actions', anchor, id: a.id })),
+    onMenu: (a, anchor, point) => setPopup((p) => (!point && p?.kind === 'actions' && p.id === a.id ? null : { kind: 'actions', anchor, point, id: a.id })),
     ...(hasFolders ? { drag } : {}),
     mark: markOf(artifact),
   });
 
-  const onFolderMenu = (folder: PageFolder, anchor: HTMLElement) =>
-    setPopup((p) => (p?.kind === 'folder' && p.id === folder.id && p.anchor === anchor ? null : { kind: 'folder', anchor, id: folder.id }));
+  const onFolderMenu = (folder: PageFolder, anchor: HTMLElement, point?: MenuPoint) =>
+    setPopup((p) => (!point && p?.kind === 'folder' && p.id === folder.id && p.anchor === anchor ? null : { kind: 'folder', anchor, point, id: folder.id }));
   /** A folder's card or row; `listed`: where (says whose it is, when someone else's); `place`: the folder it is in, said in a search. */
   const folderItem = (folder: PageFolder, at: string, listed: ListedIn, place?: string) => {
     const status = folderStatus(folder, listed, t);
@@ -1576,6 +1579,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       {popup?.kind === 'actions' && actionsFor && (
         <ActionsMenu
           anchor={popup.anchor}
+          point={popup.point}
           artifact={actionsFor}
           t={t}
           onClose={closePopup}
@@ -1659,6 +1663,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       {popup?.kind === 'folder' && folderFor && (
         <FolderMenu
           anchor={popup.anchor}
+          point={popup.point}
           folder={folderFor}
           t={t}
           pinToSidebar={pinToSidebar}

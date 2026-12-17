@@ -591,6 +591,34 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
   const menuItems = page => page.evaluate("[...document.querySelectorAll('.oa-menu > [role^=menuitem], .oa-menu > .oa-menu-row > [role^=menuitem]')].map(e => e.dataset.act ?? e.querySelector('.oa-menu-label')?.textContent ?? e.textContent.trim())");
   const site = page => page.evaluate('window.site');
 
+  it('right-click reuses the More menu for folders and artifacts in grid and list', T, async () => {
+    const page = await load();
+    try {
+      for (const layout of ['grid', 'list']) {
+        if (layout === 'list') await clickOn(page, '.oa-tool[aria-label="List view"]');
+        for (const item of [card(VIEWED), card(NOTES), folderCard(GRACE), folderCard(MINE)]) {
+          const row = `.oa-${layout} ${item}`;
+          const more = `${row} button[aria-haspopup="menu"]`;
+          await page.hover(...await middle(page, row));
+          await clickOn(page, more);
+          assert.ok(await page.waitFor(`!!${q('.oa-menu')}`, 5000));
+          const expected = await menuItems(page);
+          await closeMenu(page);
+          const [x, y] = await middle(page, `${row} .oa-${layout === 'grid' ? 'card' : 'row'}`);
+          await page.rightClick(x, y);
+          assert.ok(await page.waitFor(`!!${q('.oa-menu')}`, 5000));
+          assert.deepEqual(await menuItems(page), expected);
+          assert.equal(await page.evaluate(`!!parseFloat(${q('.oa-menu')}.style.left)`), true, 'positioned from pointer, not button');
+          await closeMenu(page);
+          assert.equal(await page.evaluate(`document.activeElement === ${q(more)}`), true);
+        }
+      }
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('(s1) a viewer’s artifact and folder: no Rename, Move to or Delete, and no drag', T, async () => {
     const page = await load();
     try {

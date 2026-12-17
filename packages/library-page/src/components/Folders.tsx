@@ -24,7 +24,7 @@ import { usePage } from '../store.ts';
 import { since } from '../time.ts';
 import { Dialog } from './Dialog.tsx';
 import { sourceName } from '../folder-sharing.ts';
-import { ITEMS, Menu, SubMenu } from './Menu.tsx';
+import { contextMenuAnchor, ITEMS, Menu, SubMenu, type MenuPoint } from './Menu.tsx';
 
 /**
  * A folder's mark: a filled folder. By default it fills the 36px box an artifact's glyph takes (a card's, a row's);
@@ -245,7 +245,7 @@ export interface FolderItemProps {
   t: Translate;
   menuOpen: boolean;
   onOpen(folder: PageFolder): void;
-  onMenu(folder: PageFolder, anchor: HTMLElement): void;
+  onMenu(folder: PageFolder, anchor: HTMLElement, point?: MenuPoint): void;
   drag: MoveDrag;
 }
 
@@ -299,10 +299,7 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
       data-menu={menuOpen}
       {...(folder.can.includes('move') ? drag.source({ kind: 'folder', id: folder.id }) : {})}
       {...drag.target(folder.id)}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onMenu(folder, event.currentTarget.querySelector<HTMLElement>('.oa-act') ?? event.currentTarget);
-      }}
+      onContextMenu={(event) => onMenu(folder, ...contextMenuAnchor(event))}
     >
       <button type="button" className="oa-card oa-folder-card" aria-label={folderAria(folder, place, t)} onClick={() => onOpen(folder)}>
         <span className="oa-folder-cells" aria-hidden="true">
@@ -338,10 +335,7 @@ export function FolderRow(props: FolderItemProps) {
       data-menu={menuOpen}
       {...(folder.can.includes('move') ? drag.source({ kind: 'folder', id: folder.id }) : {})}
       {...drag.target(folder.id)}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onMenu(folder, event.currentTarget.querySelector<HTMLElement>('.oa-act-more') ?? event.currentTarget);
-      }}
+      onContextMenu={(event) => onMenu(folder, ...contextMenuAnchor(event))}
     >
       <button type="button" className="oa-row" aria-label={folderAria(folder, place, t)} onClick={() => onOpen(folder)}>
         <FolderMark />
@@ -393,8 +387,9 @@ export type FolderAct = 'pin' | 'rename' | 'describe' | 'move' | 'share' | 'copy
  * artifacts (a folder of a project or a session, on this computer), delete. What the folder's `can` does not allow is
  * left out ({@link folderActs}); pinning is the person's own, always there.
  */
-export function FolderMenu({ anchor, folder, t, pinToSidebar, links, share, local = false, onClose, act, onFollow }: {
+export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, share, local = false, onClose, act, onFollow }: {
   anchor: HTMLElement;
+  point?: MenuPoint;
   folder: PageFolder;
   t: Translate;
   pinToSidebar: boolean;
@@ -426,7 +421,7 @@ export function FolderMenu({ anchor, folder, t, pinToSidebar, links, share, loca
     </button>
   );
   return (
-    <Menu anchor={anchor} label={t('folder.moreOptions', { name: folderLabel(folder, t) })} onClose={onClose}>
+    <Menu anchor={anchor} point={point} label={t('folder.moreOptions', { name: folderLabel(folder, t) })} onClose={onClose}>
       {item('pin', ICON.pin, t(pin))}
       {acts.rename && item('rename', ICON.rename, t('action.rename'), { dialog: true })}
       {acts.rename && item('describe', ICON.info, t('fs.describe'), { dialog: true })}
@@ -480,7 +475,7 @@ export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu }: {
   drag: MoveDrag;
   menuOpen: boolean;
   onGo(id: string | null): void;
-  onMenu(folder: PageFolder, anchor: HTMLElement): void;
+  onMenu(folder: PageFolder, anchor: HTMLElement, point?: MenuPoint): void;
 }) {
   const nav = useRef<HTMLElement>(null);
   const [folded, setFolded] = useState(false);
