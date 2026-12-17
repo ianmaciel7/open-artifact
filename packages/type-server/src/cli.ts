@@ -28,7 +28,7 @@
 // First: the variables' names from before 0.23 count, before any module below reads one.
 import './legacy-env.ts';
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, openSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -277,10 +277,25 @@ async function cmdDesignSections(args: Args): Promise<void> {
   const { canvas, error } = parseCanvas(source);
   if (error) throw new UsageError('project/canvas.json contains invalid JSON.');
   try {
-    console.log(JSON.stringify({ sections: listDesignSections(canvas) }, null, 2));
+    console.log(JSON.stringify({ sha256: createHash('sha256').update(source).digest('hex'), sections: listDesignSections(canvas) }, null, 2));
   } catch (error) {
     throw new UsageError(error instanceof Error ? error.message : String(error));
   }
+}
+
+async function cmdDesignSectionRename(args: Args): Promise<void> {
+  const [dir, id, title, expectedSha] = args.positional.slice(1);
+  if (!dir || !id || !title || !expectedSha || args.positional.length !== 5 || args.flags.size) {
+    throw new UsageError('design-section-rename <dir> <id> <title> <sha256>; read the SHA-256 with design-sections first.');
+  }
+  const root = artifactRoot(args);
+  const record = await liveServer();
+  if (!record) throw new UsageError('Open the Design in the local type server before renaming a section.');
+  const { artifacts } = await openArtifacts<{ artifacts: { id: string; root: string }[] }>(record, 'list');
+  const open = artifacts.find(artifact => artifact.root === root);
+  if (!open) throw new UsageError('Open this Design in the local type server before renaming a section.');
+  const result = await openArtifacts(record, 'actions/design-section-rename', { id: open.id, root, args: { id, title, expectedSha } });
+  console.log(JSON.stringify(result, null, 2));
 }
 
 async function cmdCheck(args: Args): Promise<number> {
@@ -705,7 +720,8 @@ const USAGE = `open-artifacts-type-server <command>
   history <dir> restore <n> [path…]
                                 Bring version n back (every file, or the paths given);
                                 the restore is a new version and open pages update.
-  design-sections <dir>       List Design sections, bounds, page IDs and member artboards as JSON.
+  design-sections <dir>       List Design sections, bounds, pages, members and the canvas SHA-256.
+  design-section-rename <dir> <id> <title> <sha256>  Rename a section in a currently open local Design.
   read-db <dir> [path] [--text] Print a db-backed artifact's documents (whiteboard, data): all paths,
                                 one collection (elements) or one document (board/meta);
                                 --text prints one document's text field as it is.
@@ -819,6 +835,9 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdContext(args);
       case 'history':
         return await cmdHistory(args.positional.slice(1), { json: args.flags.has('json'), all: args.flags.has('all') });
+      case 'design-section-rename':
+        await cmdDesignSectionRename(args);
+        return 0;
       case 'design-sections':
         await cmdDesignSections(args);
         return 0;

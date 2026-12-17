@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import type { IncomingHttpHeaders } from 'node:http';
 import { mkdtemp, mkdir, readFile, rename, stat, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -344,6 +347,42 @@ describe('type server', () => {
     const body = (await res.json()) as { url: string; page_url: string };
     assert.equal(body.page_url, page);
     assert.equal(new URL(body.url).searchParams.get('open_artifacts_shell'), 'http://shell.localhost:4700');
+  });
+
+  it('renames a section through the authorized local CLI without overwriting newer revisions', async () => {
+    const folder = join(dir, 'Sections');
+    const opened = await server.open({ root: folder, type: 'design' });
+    const canvasPath = join(folder, 'project', 'canvas.json');
+    const seed = JSON.parse(await readFile(canvasPath, 'utf8'));
+    seed.extra = { retained: true };
+    seed.sections = { v: 1, items: { first: { title: 'Initial title', x: 0, y: 0, w: 120, h: 120, future: 'kept' } } };
+    await writeFile(canvasPath, JSON.stringify(seed));
+    const state = join(dir, 'section-cli-state');
+    await mkdir(state);
+    await writeFile(join(state, 'server.json'), JSON.stringify({ pid: process.pid, url: new URL(opened.url).origin, secret, version: 1 }));
+    const cli = (...args: string[]) => promisify(execFile)(process.execPath, [fileURLToPath(new URL('../src/cli.ts', import.meta.url)), ...args], {
+      env: { ...process.env, OPEN_ARTIFACTS_TYPE_SERVER_HOME: state },
+    });
+    const read = JSON.parse((await cli('design-sections', folder)).stdout) as { sha256: string };
+    const call = (title: string, token?: string): Promise<Response> =>
+      fetch(new URL('/__open-artifacts/actions/design-section-rename', opened.url), {
+        method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ id: opened.id, root: folder, args: { id: 'first', title, expectedSha: read.sha256 } }),
+      });
+    assert.equal((await call('Unauthorized')).status, 401);
+    const writes = await Promise.all([
+      cli('design-section-rename', folder, 'first', 'CLI title', read.sha256).then(() => 200, () => 409),
+      call('Concurrent title', secret).then(response => response.status),
+    ]);
+    assert.deepEqual([...writes].sort(), [200, 409]);
+    const changed = JSON.parse(await readFile(canvasPath, 'utf8'));
+    assert.equal(changed.sections.items.first.title, writes[0] === 200 ? 'CLI title' : 'Concurrent title');
+    seed.sections.items.first.title = changed.sections.items.first.title;
+    assert.deepEqual(changed, seed, 'No notes, artboard, or unknown fields changed');
+    await assert.rejects(cli('design-section-rename', folder, 'first', 'Stale', read.sha256), /Canvas changed/);
+    const latest = JSON.parse((await cli('design-sections', folder)).stdout) as { sha256: string };
+    const renamed = JSON.parse((await cli('design-section-rename', folder, 'first', 'Final title', latest.sha256)).stdout) as { sha256: string };
+    assert.equal(renamed.sha256, sha256(await readFile(canvasPath)));
   });
 
   it('carries what the agent asks to show to the open pages, once per request', async () => {
