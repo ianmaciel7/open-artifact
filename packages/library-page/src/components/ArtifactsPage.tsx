@@ -254,6 +254,8 @@ export interface CardAction {
   id: string;
   label: string;
   icon?: string;
+  /** Group this action beside Copy link; the default is the existing host actions group. */
+  placement?: 'after-copy-link';
   /** Optional per-artifact availability for a host's action. */
   visible?(artifact: PageArtifact): boolean;
   run(artifact: PageArtifact): void;
@@ -298,6 +300,12 @@ function ActionsMenu({
       <kbd className="oa-menu-key">{key}</kbd>
     </button>
   );
+  const hostActions = (byLink: boolean) => extra.filter((action) => (action.placement === 'after-copy-link') === byLink && action.visible?.(artifact) !== false).map((action) => (
+        <button key={action.id} type="button" className="oa-menu-item" role="menuitem" data-action={action.id} onMouseEnter={() => setOpen(null)} onClick={() => onExtra?.(action)}>
+          <Icon d={action.icon ?? ''} />
+          <span className="oa-menu-label">{action.label}</span>
+        </button>
+      ));
   return (
     <Menu
       anchor={anchor}
@@ -314,6 +322,7 @@ function ActionsMenu({
       {item('pin', ICON.pin, t(artifact.pinned ? 'action.unpin' : 'action.pin'), 'P')}
       {acts.rename && item('rename', ICON.rename, t('action.rename'), 'R')}
       {item('copy', ICON.link, t('action.copy'), 'C')}
+      {hostActions(true)}
       {item('share', ICON.share, t('action.share'), 'S')}
       {move &&
         acts.move &&
@@ -340,12 +349,7 @@ function ActionsMenu({
           <span className="oa-menu-label">{share.label}</span>
         </button>
       ))}
-      {extra.filter((action) => action.visible?.(artifact) !== false).map((action) => (
-        <button key={action.id} type="button" className="oa-menu-item" role="menuitem" data-action={action.id} onMouseEnter={() => setOpen(null)} onClick={() => onExtra?.(action)}>
-          <Icon d={action.icon ?? ''} />
-          <span className="oa-menu-label">{action.label}</span>
-        </button>
-      ))}
+      {hostActions(false)}
       {acts.delete && <div className="oa-menu-rule" role="separator" />}
       {acts.delete && (
         <button type="button" className="oa-menu-item" role="menuitem" data-danger="true" onMouseEnter={() => setOpen(null)} onClick={() => act('delete')}>
