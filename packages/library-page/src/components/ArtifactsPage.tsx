@@ -248,7 +248,7 @@ function FilterMenu({ anchor, filters, setFilters, canResetView, resetView, type
   );
 }
 
-type Act = 'pin' | 'rename' | 'copy' | 'share' | 'delete';
+type Act = 'pin' | 'rename' | 'copy' | 'duplicate' | 'copyArtifact' | 'share' | 'delete';
 
 /** A host's own item in a card's "More" menu (after Share): its words, an optional icon (a 16×16 path), and what it does. */
 export interface CardAction {
@@ -259,7 +259,7 @@ export interface CardAction {
   placement?: 'after-copy-link';
   /** Optional per-artifact availability for a host's action. */
   visible?(artifact: PageArtifact): boolean;
-  run(artifact: PageArtifact): void;
+  run(artifact: PageArtifact, anchor: HTMLElement): void;
 }
 
 function ActionsMenu({
@@ -271,6 +271,8 @@ function ActionsMenu({
   act,
   extra = [],
   onExtra,
+  canDuplicate = false,
+  canCopyArtifact = false,
   move,
   inFolder,
 }: {
@@ -282,6 +284,10 @@ function ActionsMenu({
   act: (what: Act) => void;
   extra?: readonly CardAction[];
   onExtra?: (action: CardAction) => void;
+  /** Native duplicate item right after Copy link (when host has api.duplicate, owner, and no host duplicate action). */
+  canDuplicate?: boolean;
+  /** Copy artifact to internal clipboard for pasting into a folder or root. */
+  canCopyArtifact?: boolean;
   /** Move to, with the host's folders: a panel beside the menu, or a dialog on a narrow page. */
   move?: { narrow: boolean; panel: ReactNode; openDialog(): void };
   /**
@@ -294,11 +300,20 @@ function ActionsMenu({
   // What the person's role does not allow is left out, and so are its keys (a site's library; on this computer's own
   // every artifact is the person's).
   const acts = artifactActs(artifact);
-  const item = (what: Exclude<Act, 'delete'>, icon: ReactNode | string, label: string, key: string) => (
-    <button type="button" className="oa-menu-item" role="menuitem" aria-keyshortcuts={key} onMouseEnter={() => setOpen(null)} onClick={() => act(what)}>
+  const item = (what: Exclude<Act, 'delete'>, icon: ReactNode | string, label: string, key?: string, opts?: { testId?: string; actionId?: string }) => (
+    <button
+      type="button"
+      className="oa-menu-item"
+      role="menuitem"
+      {...(key ? { 'aria-keyshortcuts': key } : {})}
+      {...(opts?.actionId ? { 'data-action': opts.actionId } : {})}
+      {...(opts?.testId ? { 'data-testid': opts.testId } : {})}
+      onMouseEnter={() => setOpen(null)}
+      onClick={() => act(what)}
+    >
       <Icon d={icon} />
       <span className="oa-menu-label">{label}</span>
-      <kbd className="oa-menu-key">{key}</kbd>
+      {key && <kbd className="oa-menu-key">{key}</kbd>}
     </button>
   );
   const hostActions = (byLink: boolean) => extra.filter((action) => (action.placement === 'after-copy-link') === byLink && action.visible?.(artifact) !== false).map((action) => (
@@ -314,8 +329,8 @@ function ActionsMenu({
       label={t('action.more')}
       onClose={onClose}
       onKey={(key) => {
-        const what = ({ p: 'pin', r: 'rename', c: 'copy', s: 'share' } as const)[key];
-        if (what === undefined || (what === 'rename' && !acts.rename)) return false;
+        const what = ({ p: 'pin', r: 'rename', c: 'copy', d: 'duplicate', s: 'share' } as const)[key];
+        if (what === undefined || (what === 'rename' && !acts.rename) || (what === 'duplicate' && !canDuplicate)) return false;
         act(what);
         return true;
       }}
@@ -323,6 +338,8 @@ function ActionsMenu({
       {item('pin', ICON.pin, t(artifact.pinned ? 'action.unpin' : 'action.pin'), 'P')}
       {acts.rename && item('rename', ICON.rename, t('action.rename'), 'R')}
       {item('copy', ICON.link, t('action.copy'), 'C')}
+      {canDuplicate && item('duplicate', ICON.duplicate, t('action.duplicate'), 'D', { actionId: 'duplicate', testId: 'action-duplicate' })}
+      {canCopyArtifact && item('copyArtifact', ICON.copyArtifact, t('action.copyArtifact'), undefined, { actionId: 'copy-artifact', testId: 'action-copy-artifact' })}
       {hostActions(true)}
       {item('share', ICON.share, t('action.share'), 'S')}
       {move &&
@@ -1141,6 +1158,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const selectionAnchor = usePage((s) => s.selectionAnchor);
   const bulkDialog = usePage((s) => s.bulkDialog);
   const bulkBusy = usePage((s) => s.bulkBusy);
+  const copiedArtifact = usePage((s) => s.copiedArtifact);
   const toast = usePage((s) => s.toast);
   const index = useMemo(() => folderIndex(folders), [folders]);
   const current = folderAt === null ? undefined : index.byId.get(folderAt);
@@ -1156,11 +1174,24 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     if (scroller.current) scroller.current.scrollTop = 0;
   }, [inSettings, folderAt]);
   const {
-    reload, watchEvents, watchThumbnails, setFilters, setQuery, setLayout, openDialog, closeDialog, open, create, pin, rename, copyLink, share, remove,
+    reload, watchEvents, watchThumbnails, setFilters, setQuery, setLayout, openDialog, closeDialog, open, create, pin, rename, copyLink, duplicate, copyArtifact, pasteArtifact, share, remove,
     openFolder, openFolderDialog, closeFolderDialog, createFolder, renameFolder, pinFolder, removeFolder, move, copyFolderLink, shareFolder, confirmMove, cancelMove,
     describeFolder, setFolderHome, setFolderFollow, setExcluded, folderFromProject,
     setSelected, clearSelection, toggleSelected, selectRange, selectAllVisible, openBulkDialog, closeBulkDialog, bulkPin, bulkMove, bulkRemove,
   } = usePage((s) => s);
+  const hasNativeDuplicate = typeof api.duplicate === 'function';
+  const hostDuplicateAction = cardActions?.find((action) => action.id === 'duplicate');
+  const canDuplicateArtifact = useCallback(
+    (artifact: PageArtifact) => hasNativeDuplicate && (artifact.role ?? 'owner') === 'owner' && hostDuplicateAction === undefined,
+    [hasNativeDuplicate, hostDuplicateAction],
+  );
+  const canCopyArtifactFor = useCallback(
+    (artifact: PageArtifact) =>
+      hasNativeDuplicate &&
+      (artifact.role ?? 'owner') === 'owner' &&
+      (hostDuplicateAction === undefined || hostDuplicateAction.visible?.(artifact) !== false),
+    [hasNativeDuplicate, hostDuplicateAction],
+  );
   // The card of the tile the pointer rests on, and the timer that shows or hides it.
   const [peek, setPeek] = useState<{ id: string; anchor: HTMLElement } | null>(null);
   const peekTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -1183,10 +1214,13 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const importAnchor = useRef<HTMLElement | null>(null);
   const searchBox = useRef<HTMLInputElement>(null);
   const pageRef = useRef<HTMLElement>(null);
+  const pasteTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pasteHandledRef = useRef(false);
   const now = useNow();
   const changelogOpen = useChangelog().open;
   // A link pasted or dropped on the library opens the import dialog; not over the settings view or another dialog.
   const linkLands = canImport && !inSettings && dialog === null && importDialog === null && !changelogOpen;
+  const pasteLands = hasNativeDuplicate && copiedArtifact !== null && !inSettings && status === 'ready' && popup === null && dialog === null && folderDialog === null && importDialog === null && bulkDialog === null && moveConfirm === null && !changelogOpen;
 
   const [marqueeBox, setMarqueeBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const marqueeRef = useRef<{
@@ -1210,6 +1244,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
 
   useEffect(() => () => {
     marqueeRef.current?.cleanup();
+    clearTimeout(pasteTimerRef.current);
   }, []);
 
   useEffect(() => {
@@ -1228,18 +1263,48 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   }, [importDialog]);
   useEffect(() => watchThumbnails(), [watchThumbnails]);
   useEffect(() => {
-    if (!linkLands) return;
+    if (!linkLands && !pasteLands) return;
     const paste = (event: ClipboardEvent) => {
       if (event.defaultPrevented || isEditableTarget(event.target) || !onPage(pageRef.current, event.target) || modalOpen()) return;
-      const link = sharedLinkIn(event.clipboardData?.getData('text/plain'));
-      if (link === null) return;
-      event.preventDefault();
-      setPopup(null);
-      openImport(link);
+      const link = linkLands ? sharedLinkIn(event.clipboardData?.getData('text/plain')) : null;
+      if (link !== null) {
+        pasteHandledRef.current = true;
+        clearTimeout(pasteTimerRef.current);
+        event.preventDefault();
+        setPopup(null);
+        openImport(link);
+        return;
+      }
+      if (pasteLands) {
+        pasteHandledRef.current = true;
+        clearTimeout(pasteTimerRef.current);
+        event.preventDefault();
+        void pasteArtifact(inFolder ? folderAt : null);
+      }
     };
     document.addEventListener('paste', paste);
     return () => document.removeEventListener('paste', paste);
-  }, [linkLands, openImport]);
+  }, [linkLands, pasteLands, openImport, pasteArtifact, inFolder, folderAt]);
+
+  useEffect(() => {
+    if (!hasNativeDuplicate || inSettings || status !== 'ready') return;
+    const copy = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || popup !== null || dialog !== null || folderDialog !== null || importDialog !== null || bulkDialog !== null || moveConfirm !== null || changelogOpen || modalOpen()) return;
+      if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().length > 0) return;
+      if (!onPage(pageRef.current, document.activeElement) && !onPage(pageRef.current, event.target)) return;
+      const active = document.activeElement instanceof Element ? document.activeElement : null;
+      const artifactId = active?.closest<HTMLElement>('.oa-item[data-artifact]')?.dataset.artifact;
+      if (!artifactId) return;
+      const artifact = artifacts.find((a) => a.id === artifactId);
+      if (!artifact || !canCopyArtifactFor(artifact)) return;
+      event.preventDefault();
+      copyArtifact(artifact);
+    };
+    document.addEventListener('copy', copy);
+    return () => document.removeEventListener('copy', copy);
+  }, [hasNativeDuplicate, inSettings, status, popup, dialog, folderDialog, importDialog, bulkDialog, moveConfirm, changelogOpen, artifacts, canCopyArtifactFor, copyArtifact]);
 
   useEffect(() => {
     if (searching) searchBox.current?.focus();
@@ -1358,19 +1423,49 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     [selectedFoldersList, selectedArtifactsList, hasFolders, localFolders, folders],
   );
 
-  // Keyboard shortcuts: Ctrl/Cmd+A selects all visible items; Escape clears selection outside dialogs/menus/marquee.
+  // Keyboard shortcuts: Ctrl/Cmd+A selects all visible items; Ctrl/Cmd+C copies focused artifact; Ctrl/Cmd+V pastes; Escape clears selection.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (composing(event) || inSettings || status !== 'ready') return;
       if (popup !== null || dialog !== null || folderDialog !== null || importDialog !== null || bulkDialog !== null || moveConfirm !== null || changelogOpen || modalOpen()) return;
       if (marqueeRef.current?.active) return;
 
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a') {
-        if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
-        if (!onPage(pageRef.current, document.activeElement) && !onPage(pageRef.current, event.target)) return;
-        event.preventDefault();
-        selectAllVisible(orderedKeys);
-        return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+        const key = event.key.toLowerCase();
+        if (key === 'a') {
+          if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
+          if (!onPage(pageRef.current, document.activeElement) && !onPage(pageRef.current, event.target)) return;
+          event.preventDefault();
+          selectAllVisible(orderedKeys);
+          return;
+        }
+        if (key === 'c' && hasNativeDuplicate) {
+          if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
+          const sel = window.getSelection();
+          if (sel && !sel.isCollapsed && sel.toString().length > 0) return;
+          if (!onPage(pageRef.current, document.activeElement) && !onPage(pageRef.current, event.target)) return;
+          const active = document.activeElement instanceof Element ? document.activeElement : null;
+          const artifactId = active?.closest<HTMLElement>('.oa-item[data-artifact]')?.dataset.artifact;
+          if (!artifactId) return;
+          const artifact = artifacts.find((a) => a.id === artifactId);
+          if (!artifact || !canCopyArtifactFor(artifact)) return;
+          event.preventDefault();
+          copyArtifact(artifact);
+          return;
+        }
+        if (key === 'v' && hasNativeDuplicate && copiedArtifact !== null) {
+          if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
+          if (!onPage(pageRef.current, document.activeElement) && !onPage(pageRef.current, event.target)) return;
+          pasteHandledRef.current = false;
+          clearTimeout(pasteTimerRef.current);
+          const targetFolder = inFolder ? folderAt : null;
+          pasteTimerRef.current = setTimeout(() => {
+            if (pasteHandledRef.current) return;
+            if (inSettings || status !== 'ready' || modalOpen()) return;
+            void pasteArtifact(targetFolder);
+          }, 25);
+          return;
+        }
       }
 
       if (event.key === 'Escape' && !event.defaultPrevented && peek === null && selected.length > 0) {
@@ -1382,7 +1477,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [inSettings, status, popup, dialog, folderDialog, importDialog, bulkDialog, moveConfirm, changelogOpen, peek, selected.length, orderedKeys, selectAllVisible, clearSelection]);
+  }, [inSettings, status, popup, dialog, folderDialog, importDialog, bulkDialog, moveConfirm, changelogOpen, peek, selected.length, orderedKeys, selectAllVisible, clearSelection, hasNativeDuplicate, artifacts, canCopyArtifactFor, copyArtifact, copiedArtifact, inFolder, folderAt, pasteArtifact]);
 
   const times = useMemo(() => (hasFolders ? folderTimes(folders, artifacts, filters.sort, index) : new Map<string, string>()), [hasFolders, folders, artifacts, filters.sort, index]);
   const pill = useRef<HTMLDivElement>(null);
@@ -1516,6 +1611,11 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
             <FolderMark size={28} />
             <h2>{t('folder.empty', { name: folderName })}</h2>
             {emptyBody !== null && <p>{t(emptyBody)}</p>}
+            {copiedArtifact !== null && hasNativeDuplicate && (here === null || here.addArtifact) && (
+              <button type="button" className="oa-retry" data-testid="folder-empty-paste" onClick={() => void pasteArtifact(folderAt)}>
+                {t('action.pasteHere', { title: copiedArtifact.title })}
+              </button>
+            )}
           </div>
         );
       }
@@ -1524,6 +1624,11 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           <ArtifactsIcon size={28} />
           <h2>{t('empty.title')}</h2>
           <p>{t('empty.body')}</p>
+          {copiedArtifact !== null && hasNativeDuplicate && (
+            <button type="button" className="oa-retry" data-testid="folder-empty-paste" onClick={() => void pasteArtifact(null)}>
+              {t('action.pasteHere', { title: copiedArtifact.title })}
+            </button>
+          )}
         </div>
       );
     }
@@ -2167,6 +2272,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           t={t}
           onClose={closePopup}
           extra={cardActions}
+          canDuplicate={canDuplicateArtifact(actionsFor)}
+          canCopyArtifact={canCopyArtifactFor(actionsFor)}
           {...(inFolderActs(actionsFor) ? { inFolder: inFolderActs(actionsFor)! } : {})}
           {...(hasFolders
             ? {
@@ -2197,17 +2304,25 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
               }
             : {})}
           onExtra={(action) => {
+            const anchor = popup.anchor;
             setPopup(null);
-            action.run(actionsFor);
+            action.run(actionsFor, anchor);
           }}
           act={(what) => {
+            const anchor = popup.anchor;
             setPopup(null);
             if (what === 'pin') void pin(actionsFor, !actionsFor.pinned);
             else if (what === 'copy') void copyLink(actionsFor);
-            else if (what === 'share') void share(actionsFor);
+            else if (what === 'duplicate') {
+              anchor.focus({ preventScroll: true });
+              void duplicate(actionsFor);
+            } else if (what === 'copyArtifact') {
+              anchor.focus({ preventScroll: true });
+              copyArtifact(actionsFor);
+            } else if (what === 'share') void share(actionsFor);
             else {
               // The menu's item goes with the menu: the keyboard returns to the button that opened it.
-              dialogAnchor.current = popup.anchor;
+              dialogAnchor.current = anchor;
               openDialog({ kind: what, id: actionsFor.id });
             }
           }}
@@ -2253,14 +2368,23 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           links={folderLinks}
           share={folderShare}
           local={localFolders}
+          pasteLabel={
+            copiedArtifact !== null && hasNativeDuplicate && folderFor.can.includes('add_artifact')
+              ? t('action.pasteHere', { title: copiedArtifact.title })
+              : null
+          }
           onFollow={(follow) => void setFolderFollow(folderFor, follow)}
           onClose={closePopup}
           act={(what: FolderAct) => {
+            const anchor = popup.anchor;
             setPopup(null);
-            dialogAnchor.current = popup.anchor;
+            dialogAnchor.current = anchor;
             if (what === 'pin') void pinFolder(folderFor, !folderFor.pinned);
             else if (what === 'copy') void copyFolderLink(folderFor);
-            else if (what === 'share') shareFolder(folderFor);
+            else if (what === 'paste') {
+              anchor.focus({ preventScroll: true });
+              void pasteArtifact(folderFor.id);
+            } else if (what === 'share') shareFolder(folderFor);
             else if (what === 'rename') openFolderDialog({ kind: 'rename', id: folderFor.id });
             else if (what === 'describe') openFolderDialog({ kind: 'describe', id: folderFor.id });
             else if (what === 'move') openFolderDialog({ kind: 'move', what: { kind: 'folder', id: folderFor.id } });

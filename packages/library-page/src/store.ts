@@ -121,6 +121,13 @@ export interface MoveConfirmState {
   quiet: boolean;
 }
 
+/** An artifact copied to the library's internal clipboard for pasting into a folder or root. */
+export interface CopiedArtifact {
+  id: string;
+  title: string;
+  type: string;
+}
+
 /** What the store holds. */
 export interface PageState {
   status: LoadStatus;
@@ -186,6 +193,8 @@ export interface PageState {
   bulkDialog: { kind: 'move' | 'delete'; subjects: SelectionSubject[] } | null;
   /** Whether a bulk action is currently running. */
   bulkBusy: boolean;
+  /** An artifact copied with Copy artifact / Ctrl+C for pasting into a folder or root. */
+  copiedArtifact: CopiedArtifact | null;
 }
 
 /** What the store does. */
@@ -211,6 +220,12 @@ export interface PageActions {
   pin(artifact: PageArtifact, pinned: boolean): Promise<void>;
   rename(artifact: PageArtifact, title: string): Promise<void>;
   copyLink(artifact: PageArtifact): Promise<void>;
+  /** Duplicates an owned artifact into its current folder via `PageApi.duplicate`. */
+  duplicate(artifact: PageArtifact): Promise<PageArtifact | null>;
+  /** Stores an artifact in the library's internal clipboard for pasting. */
+  copyArtifact(artifact: PageArtifact): void;
+  /** Pastes the copied artifact into `targetFolderId` (null: library root) via `PageApi.duplicate`. */
+  pasteArtifact(targetFolderId: string | null): Promise<PageArtifact | null>;
   remove(artifact: PageArtifact): Promise<void>;
   undo(trash: string): Promise<void>;
   /** Follow the library's events; the returned function stops. */
@@ -583,6 +598,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       selectionAnchor: null,
       bulkDialog: null,
       bulkBusy: false,
+      copiedArtifact: null,
 
       reload() {
         if (loading) return loading;
@@ -618,6 +634,10 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
                   selectionAnchor: anchor && nextSelected.includes(anchor) ? anchor : (nextSelected[0] ?? null),
                 });
               }
+            }
+            const copied = get().copiedArtifact;
+            if (copied !== null && !artifacts.some((a) => a.id === copied.id)) {
+              set({ copiedArtifact: null });
             }
             if (checkSavedFilters) {
               checkSavedFilters = false;
@@ -729,6 +749,54 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         }
       },
 
+      async duplicate(artifact) {
+        if (typeof api.duplicate !== 'function' || (artifact.role ?? 'owner') !== 'owner') return null;
+        try {
+          const copy = await api.duplicate(artifact.id);
+          await get().reload();
+          get().showToast(t('toast.duplicated', { title: copy.title || artifact.title }));
+          return copy;
+        } catch (error) {
+          failed(error);
+          return null;
+        }
+      },
+
+      copyArtifact(artifact) {
+        if (typeof api.duplicate !== 'function' || (artifact.role ?? 'owner') !== 'owner') return;
+        set({ copiedArtifact: { id: artifact.id, title: artifact.title, type: artifact.type } });
+        get().showToast(t('toast.artifactCopied', { title: artifact.title }));
+      },
+
+      async pasteArtifact(targetFolderId) {
+        const copied = get().copiedArtifact;
+        if (copied === null || typeof api.duplicate !== 'function') return null;
+        const source = get().artifacts.find((a) => a.id === copied.id);
+        if (source && (source.role ?? 'owner') !== 'owner') return null;
+        if (targetFolderId !== null) {
+          const dest = get().folders.find((f) => f.id === targetFolderId);
+          if (!dest || !dest.can.includes('add_artifact')) {
+            get().showToast(t('paste.cannotHere'), 'error');
+            return null;
+          }
+        }
+        try {
+          const pasted = await api.duplicate(copied.id, { folderId: targetFolderId });
+          await get().reload();
+          const title = pasted.title || copied.title;
+          if (targetFolderId === null) {
+            get().showToast(t('toast.pasted', { title }));
+          } else {
+            const folder = folderLabel(get().folders.find((f) => f.id === targetFolderId), t);
+            get().showToast(t('toast.pastedTo', { title, folder }));
+          }
+          return pasted;
+        } catch (error) {
+          failed(error);
+          return null;
+        }
+      },
+
       async remove(artifact) {
         if (!artifactActs(artifact).delete) return;
         try {
@@ -740,6 +808,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
             dialog: null,
             selected: nextSelected,
             ...(get().selectionAnchor === key ? { selectionAnchor: nextSelected[0] ?? null } : {}),
+            ...(get().copiedArtifact?.id === artifact.id ? { copiedArtifact: null } : {}),
           });
           get().showToast(t(path ? 'toast.removed' : 'toast.deleted', { title: artifact.title }), 'info', trash);
         } catch (error) {
@@ -1279,7 +1348,14 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
               }
             }
           }
-          set({ bulkDialog: null, selected: [], selectionAnchor: null });
+          const copied = get().copiedArtifact;
+          const copiedDeleted = copied !== null && artifacts.some((a) => a.id === copied.id) && !get().artifacts.some((a) => a.id === copied.id);
+          set({
+            bulkDialog: null,
+            selected: [],
+            selectionAnchor: null,
+            ...(copiedDeleted ? { copiedArtifact: null } : {}),
+          });
           if (firstError !== null) {
             get().showToast(t('bulk.partialFailed', { message: (firstError as Error)?.message ?? String(firstError) }), 'error');
           } else if (deleted > 0) {

@@ -7,10 +7,12 @@
 import {
   ArtifactsPage,
   createPageStore,
+  Dialog,
   EMPTY_SESSIONS,
   en,
   EnvProvider,
   fill,
+  ICON,
   injectStyles,
   PAGE_CSS,
   RouteError,
@@ -23,6 +25,7 @@ import {
   type PageHost,
   type Translate,
 } from '@openartifactsai/library-page';
+import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { TOKEN_CSS } from '../../../packages/shell/src/home/library/tokens.ts';
 
@@ -159,15 +162,51 @@ const store = createPageStore({ api, host, t });
 const env: PageEnv = { t, api, sessions: EMPTY_SESSIONS };
 const theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 document.documentElement.dataset.theme = theme;
+const duplicateDialog = new URLSearchParams(location.search).has('duplicate-dialog');
 injectStyles('library-site/page.css', TOKEN_CSS + PAGE_CSS);
-createRoot(document.getElementById('root')!).render(
-  <EnvProvider env={env}>
-    <StoreProvider store={store}>
-      <ArtifactsPage canCreate theme={theme} createSession={false} cardActions={duplicateMenu ? [{
-        id: 'duplicate', label: 'Duplicate…', icon: 'M8 8h12v12H8z M4 16V4h12', placement: 'after-copy-link',
-        visible: (item) => item.type === 'page' && item.role === 'owner',
-        run: (item) => { site.duplicates.push(item.id); },
-      }] : undefined} />
-    </StoreProvider>
-  </EnvProvider>,
-);
+
+function SiteFixture() {
+  const [dup, setDup] = useState<{ item: PageArtifact; anchor: HTMLElement } | null>(null);
+  return (
+    <EnvProvider env={env}>
+      <StoreProvider store={store}>
+        <ArtifactsPage
+          canCreate
+          theme={theme}
+          createSession={false}
+          cardActions={duplicateMenu ? [{
+            id: 'duplicate',
+            label: 'Duplicate…',
+            icon: ICON.duplicate,
+            placement: 'after-copy-link',
+            visible: (item) => item.type === 'page' && item.role === 'owner',
+            run: (item, anchor) => {
+              site.duplicates.push(item.id);
+              if (duplicateDialog) setDup({ item, anchor });
+            },
+          }] : undefined}
+        />
+        {dup ? (
+          <Dialog
+            testId="duplicate-artifact"
+            label="Duplicate"
+            returnFocus={dup.anchor}
+            onClose={() => setDup(null)}
+          >
+            <div className="oa-dialog">
+              <h2>Duplicate</h2>
+              <p className="oa-dialog-note">Duplicate {dup.item.title}</p>
+              <div className="oa-dialog-actions">
+                <button type="button" className="oa-btn" data-testid="dialog-cancel" onClick={() => setDup(null)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </Dialog>
+        ) : null}
+      </StoreProvider>
+    </EnvProvider>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(<SiteFixture />);

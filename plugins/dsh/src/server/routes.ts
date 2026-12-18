@@ -210,6 +210,15 @@ export function registerRoutes(routes: RouteRegistry, options: RouteOptions = {}
     return json(pageView(await api<ArtifactView>(LIBRARY_ROUTES.restore, { body: { id: param(request, 'trash') } })));
   });
 
+  route(PATHS.duplicate, ['POST'], async (request) => {
+    const input = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+    const id = param(request, 'id') || (typeof input.id === 'string' ? input.id : '');
+    const payload: { id: string; name?: string; folderId?: string | null } = { id };
+    if (typeof input.name === 'string') payload.name = input.name;
+    if (input.folderId === null || typeof input.folderId === 'string') payload.folderId = input.folderId;
+    return json(pageView(await api<ArtifactView>(LIBRARY_ROUTES.duplicate, { body: payload })), 201);
+  });
+
   // Import from link: the link alone goes on, and the daemon checks it. Its `notes` (what the copy left out) come back.
   route(PATHS.importLink, ['POST'], async (request) => {
     const input = (await request.json().catch(() => null)) as { url?: unknown } | null;

@@ -11,6 +11,7 @@
 import {
   ArtifactsPage,
   Dialog,
+  ICON,
   type PageArtifact,
   createPageStore,
   EMPTY_SESSIONS,
@@ -300,7 +301,7 @@ const copyWords = locale === 'zh-CN'
   ? { action: '复制作品…', title: '复制作品', name: '名称', destination: '目标文件夹', root: '作品库根目录', note: '仅复制静态内容，不复制历史记录、评论、运行时数据或权限。原作品保持不变。', submit: '复制', cancel: '取消', busy: '正在复制并验证内容…', done: '已复制作品' }
   : { action: 'Duplicate…', title: 'Duplicate artifact', name: 'Name', destination: 'Destination folder', root: 'Library root', note: 'Copies static content only. History, comments, runtime state and permissions are not copied. The original stays unchanged.', submit: 'Duplicate', cancel: 'Cancel', busy: 'Copying and verifying content…', done: 'Artifact duplicated' };
 
-function DuplicateDialog({ artifact, onClose }: { artifact: PageArtifact; onClose(): void }) {
+function DuplicateDialog({ artifact, returnFocus, onClose }: { artifact: PageArtifact; returnFocus: HTMLElement | null; onClose(): void }) {
   const folders = usePage((state) => state.folders);
   const privateFolders = folders.filter((folder) => folder.role === 'owner' && !folder.shared);
   const [title, setTitle] = useState(() => `${artifact.title.slice(0, 193)} (Copy)`);
@@ -341,7 +342,7 @@ function DuplicateDialog({ artifact, onClose }: { artifact: PageArtifact; onClos
     }
   };
   return (
-    <Dialog label={copyWords.title} onClose={close} testId="duplicate-artifact">
+    <Dialog label={copyWords.title} onClose={close} returnFocus={returnFocus} testId="duplicate-artifact">
       <form aria-busy={busy} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <h2>{copyWords.title}</h2>
         <div className="oa-site-copy-fields">
@@ -369,7 +370,7 @@ function DuplicateDialog({ artifact, onClose }: { artifact: PageArtifact; onClos
 export function SiteHome() {
   const theme = useTheme();
   const [copySupport, setCopySupport] = useState<SiteCopySupport>('none');
-  const [duplicate, setDuplicate] = useState<PageArtifact | null>(null);
+  const [duplicate, setDuplicate] = useState<{ artifact: PageArtifact; anchor: HTMLElement } | null>(null);
   useEffect(() => {
     if (!signedIn) return;
     let active = true;
@@ -386,14 +387,14 @@ export function SiteHome() {
               createSession={false}
               theme={theme}
               headingTools={<HeadingTools />}
-              {...(copySupport !== 'none' ? { cardActions: [{ id: 'duplicate', placement: 'after-copy-link', label: copyWords.action, icon: 'M8 8h12v12H8z M4 16V4h12', visible: (artifact: PageArtifact) => canDuplicateSiteArtifact(artifact, copySupport), run: setDuplicate }] } : {})}
+              {...(copySupport !== 'none' ? { cardActions: [{ id: 'duplicate', placement: 'after-copy-link', label: copyWords.action, icon: ICON.duplicate, visible: (artifact: PageArtifact) => canDuplicateSiteArtifact(artifact, copySupport), run: (artifact: PageArtifact, anchor: HTMLElement) => setDuplicate({ artifact, anchor }) }] } : {})}
               {...(sections.length ? { settingsSections: siteSettingsSections(sections) } : {})}
             />
           </DropZone>
           <UploadStatus />
           <SiteLinks />
           {signedIn && <PurgeDialog />}
-          {duplicate && <DuplicateDialog key={duplicate.id} artifact={duplicate} onClose={() => setDuplicate(null)} />}
+          {duplicate && <DuplicateDialog key={duplicate.artifact.id} artifact={duplicate.artifact} returnFocus={duplicate.anchor} onClose={() => setDuplicate(null)} />}
         </StoreProvider>
       </EnvProvider>
       {signedIn && <FolderShareDialog />}

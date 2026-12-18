@@ -66,6 +66,12 @@ export const httpApi: PageApi = {
   update: (id, patch) => call<PageArtifact>(PATHS.update, { id }, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) }),
   remove: (id) => call<DeleteAnswer>(PATHS.delete, { id }),
   restore: (trash) => call<PageArtifact>(PATHS.restore, { trash }),
+  duplicate: (id, options) =>
+    post<PageArtifact>(PATHS.duplicate, {
+      id,
+      ...(options?.title !== undefined ? { name: options.title } : {}),
+      ...(options?.folderId !== undefined ? { folderId: options.folderId } : {}),
+    }),
   // The copy, with the daemon's `notes` when it left something out (the route passes them on).
   importLink: (link) => call<ImportedArtifact>(PATHS.importLink, {}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: link }) }),
   async saveThumbnail(id, version, jpeg) {

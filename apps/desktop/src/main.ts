@@ -59,6 +59,7 @@ import { installDirOf, InstalledApps } from './installed-apps.ts';
 import { adoptLegacyPartitions, adoptLegacyUserData, legacyInstallDirOf, useSafeStorageName } from './legacy.ts';
 import {
   createArg,
+  duplicateOptionsArg,
   etagArg,
   folderCreateArg,
   folderDeleteArg,
@@ -1089,6 +1090,7 @@ async function start() {
     return out;
   });
   answer('library:restore', (trash) => library.restore(trash));
+  answer('library:duplicate', (id, options) => library.duplicate(idArg(id), duplicateOptionsArg(options)));
   // A copy of an artifact shared to the web, where the daemon puts new ones; the page opens it as a card opens one.
   answer('library:import-link', (url) => library.importLink(linkArg(url)));
   answer('library:create', async (request) => {

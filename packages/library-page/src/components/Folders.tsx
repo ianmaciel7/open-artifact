@@ -440,15 +440,15 @@ function FolderMoreButton({ folder, t, menuOpen, onMenu, extra }: { folder: Page
 
 // ---------- the folder's menu ----------
 
-export type FolderAct = 'pin' | 'rename' | 'describe' | 'move' | 'share' | 'copy' | 'delete';
+export type FolderAct = 'pin' | 'rename' | 'describe' | 'move' | 'share' | 'copy' | 'paste' | 'delete';
 
 /**
  * A folder's menu: pin, rename, its description, move, share (the host's dialog, or the
- * folder's sharing on this computer), copy its link (when the host has one), what it does with its source's new
+ * folder's sharing on this computer), copy its link (when the host has one), paste a copied artifact, what it does with its source's new
  * artifacts (a folder of a project or a session, on this computer), delete. What the folder's `can` does not allow is
  * left out ({@link folderActs}); pinning is the person's own, always there.
  */
-export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, share, local = false, onClose, act, onFollow }: {
+export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, share, local = false, pasteLabel, onClose, act, onFollow }: {
   anchor: HTMLElement;
   point?: MenuPoint;
   folder: PageFolder;
@@ -459,6 +459,8 @@ export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, shar
   share: boolean;
   /** This computer's library: a folder of a source says what it does with its new artifacts. (A description is anyone's who may rename it.) */
   local?: boolean;
+  /** Non-empty label for Paste when an artifact is copied and the folder accepts artifacts. */
+  pasteLabel?: string | null;
   onClose(): void;
   act(what: FolderAct): void;
   onFollow?(follow: FolderFollow): void;
@@ -467,12 +469,13 @@ export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, shar
   const [open, setOpen] = useState<string | null>(null);
   const follow = folder.follow ?? 'suggest';
   const pin = folder.pinned ? (pinToSidebar ? 'folder.unpinSidebar' : 'action.unpin') : pinToSidebar ? 'folder.pinSidebar' : 'action.pin';
-  const item = (what: FolderAct, icon: ReactNode | string, label: string, opts: { dialog?: boolean; danger?: boolean } = {}) => (
+  const item = (what: FolderAct, icon: ReactNode | string, label: string, opts: { dialog?: boolean; danger?: boolean; testId?: string } = {}) => (
     <button
       type="button"
       className="oa-menu-item"
       role="menuitem"
       data-act={what}
+      {...(opts.testId ? { 'data-testid': opts.testId } : {})}
       {...(opts.dialog ? { 'aria-haspopup': 'dialog' as const } : {})}
       {...(opts.danger ? { 'data-danger': 'true' } : {})}
       onClick={() => act(what)}
@@ -489,6 +492,7 @@ export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, shar
       {acts.move && item('move', ICON.moveTo, t('folder.moveToDialog'), { dialog: true })}
       {acts.share && item('share', ICON.share, local ? t('fs.openSharing') : t('action.share'), { dialog: true })}
       {acts.copy && item('copy', ICON.link, t('action.copy'))}
+      {pasteLabel && acts.addArtifact && item('paste', ICON.paste, pasteLabel, { testId: 'folder-paste' })}
       {local && folder.source && onFollow && acts.rename && (
         <SubMenu id="follow" label={t('fs.follow', { source: sourceName(folder.source, t) })} value={t(`fs.follow.${follow}`)} open={open} setOpen={setOpen} icon={ICON.refresh} testId="folder-follow" panelClass="oa-fs-follow-menu">
           {FOLDER_FOLLOWS.map((choice) => (

@@ -249,6 +249,39 @@ describe('routes', () => {
     assert.deepEqual(JSON.parse(seen[1]!.body.toString()), { id: 'trash-1' });
   });
 
+  it('duplicates an artifact with optional name and folderId and returns pageView with 201', async () => {
+    answers['/api/open-artifacts.artifacts.duplicate'] = (s) => {
+      const sent = JSON.parse(s.body.toString()) as { id: string; name?: string; folderId?: string | null };
+      return {
+        status: 201,
+        json: artifact('a1-copy', {
+          title: sent.name ?? 'Copy of Artifact a1',
+          folderId: sent.folderId ?? null,
+        }),
+      };
+    };
+    const { call } = routesWith(TOKEN);
+    const response = await call(PATHS.duplicate, {
+      method: 'POST',
+      query: { id: 'a1' },
+      body: JSON.stringify({ name: 'Custom Copy', folderId: 'fld_aaaaaaaaaa' }),
+    });
+    assert.equal(response.status, 201);
+    const body = (await response.json()) as { id: string; title: string; folderId: string | null };
+    assert.equal(body.id, 'a1-copy');
+    assert.equal(body.title, 'Custom Copy');
+    assert.equal(body.folderId, 'fld_aaaaaaaaaa');
+    assert.deepEqual(JSON.parse(seen[0]!.body.toString()), { id: 'a1', name: 'Custom Copy', folderId: 'fld_aaaaaaaaaa' });
+
+    const toRoot = await call(PATHS.duplicate, {
+      method: 'POST',
+      query: { id: 'a1' },
+      body: JSON.stringify({ folderId: null }),
+    });
+    assert.equal(toRoot.status, 201);
+    assert.deepEqual(JSON.parse(seen[1]!.body.toString()), { id: 'a1', folderId: null });
+  });
+
   it('saves a thumbnail as JPEG bytes and answers with its version', async () => {
     answers['/api/open-artifacts.artifacts.thumbnail'] = (s) =>
       s.method === 'POST' ? { json: { thumbnail: `/api/open-artifacts.artifacts.thumbnail?id=${s.query.id}&v=${s.query.v}` } } : { status: 404, json: {} };
