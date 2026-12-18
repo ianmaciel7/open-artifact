@@ -54,6 +54,7 @@ import { toast } from '@openartifactsai/ui';
 import { detachMarkup, detachRefusal, instanceProps } from '../lib/detach.ts';
 import { freeBoardName, newBoardSource } from '../lib/frame.ts';
 import { importTargets, instanceWordsMessage, instanceWordsSource, textEditOptions } from '../lib/text-edit.ts';
+import { sourceForArtboardCopy } from '../lib/authored-links.ts';
 import { isElementLocked, LOCKED_MESSAGE, lockVerdict, withoutLocks } from '../lib/locks.ts';
 import type { Address, BoardOp } from '../lib/ops.ts';
 import { flipTransform } from '../lib/transform.ts';
@@ -209,7 +210,7 @@ function duplicateObjects(doc: ReturnType<typeof useDocument.getState>, boards: 
     taken.add(name);
     const at = by ? { x: Math.round(entry.x + by.dx), y: Math.round(entry.y + by.dy) } : { x: entry.x + entry.w + 80 };
     const { linkId: _linkId, ...copy } = withoutLock(entry);
-    useDocument.getState().createBoard(name, source, { ...copy, ...at });
+    useDocument.getState().createBoard(name, sourceForArtboardCopy(source), { ...copy, ...at });
     newBoards.push(name);
   }
   let newNotes: string[] = [];

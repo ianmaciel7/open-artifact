@@ -1,4 +1,4 @@
-import { applySplices, attributeValue, elementPath, parseTemplate, setAttribute, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
+import { applySplices, attributeValue, elementPath, parseDcDocument, parseTemplate, replaceTemplate, setAttribute, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
 import type { ElementSelection } from './selection.ts';
 
 /** An explicitly authored identity; unlike a DOM id, it has no CSS or accessibility meaning. */
@@ -35,4 +35,13 @@ export function withoutAuthoredLinkIds(html: string): string {
   const model = parseTemplate(html);
   const edits = model.elements.flatMap((element) => setAttribute(model, element, AUTHORED_LINK_ATTRIBUTE, null));
   return edits.length ? applySplices(html, edits) : html;
+}
+
+/** A copied artboard gets no authored identities from its source template. */
+export function sourceForArtboardCopy(source: string): string {
+  if (!source.toLowerCase().includes(AUTHORED_LINK_ATTRIBUTE)) return source;
+  const doc = parseDcDocument(source);
+  if (!doc.template) return source;
+  const template = withoutAuthoredLinkIds(doc.template.text);
+  return template === doc.template.text ? source : replaceTemplate(doc, template);
 }

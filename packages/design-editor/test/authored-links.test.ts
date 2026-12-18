@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { parseTemplate } from '@openartifactsai/dc';
-import { authoredLinkId, findAuthoredLink } from '../src/lib/authored-links.ts';
+import { parseDcDocument, parseTemplate } from '@openartifactsai/dc';
+import { authoredLinkId, findAuthoredLink, sourceForArtboardCopy } from '../src/lib/authored-links.ts';
 
 const id = 'e_4c3d36eab1ef4b0eb723f15fe425b2c5';
 const part = `<button id="existing" data-oa-selection-id="${id}">Continue</button>`;
@@ -23,4 +23,13 @@ it('refuses duplicated, scripted, conditional, loop and malformed targets', () =
     assert.equal(findAuthoredLink(id, [['a', parseTemplate(`<${tag}>${part}</${tag}>`)]]), null);
   }
   assert.equal(findAuthoredLink('constructor', [['a', one]]), null);
+});
+
+it('preserves the original descendant link when duplicating the entire artboard', () => {
+  const original = `<!doctype html><html><head><title>Template</title></head><body><x-dc><main>${part}</main></x-dc><script>const marker = "data-oa-selection-id";</script></body></html>`;
+  const copy = sourceForArtboardCopy(original);
+  assert.equal(copy, original.replace(` data-oa-selection-id="${id}"`, ''));
+  const parseBoard = (source: string) => parseTemplate(parseDcDocument(source).template!.text);
+  assert.deepEqual(findAuthoredLink(id, [['Copy.dc.html', parseBoard(copy)], ['Main.dc.html', parseBoard(original)]])?.board, 'Main.dc.html');
+  assert.equal(sourceForArtboardCopy(copy), copy);
 });
