@@ -4,9 +4,9 @@
  */
 
 import { ContextMenu } from '@base-ui/react/context-menu';
-import { useMemo, type ReactElement } from 'react';
+import { createContext, useContext, useMemo, useState, type ReactElement } from 'react';
 import { cn } from '@openartifactsai/ui';
-import { boardsOnPage, notesOnPage, unlockedObjects } from '@openartifactsai/design-core';
+import { boardsOnPage, notesOnPage, pageOf, readDesignSections, sectionOfBoard, unlockedObjects } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView, type Selection } from '../state/view.ts';
 import {
@@ -23,12 +23,14 @@ import {
   wrapSelection,
 } from '../services/commands.ts';
 import { canPasteHere, copyToSystem, menuPasteRefusal, pasteFromSystem, pasteHere, pasteIntoLocked } from '../services/clipboard.ts';
+import { addCanvasSection, removeCanvasSectionMembership } from '../services/sections.ts';
 import { toggleSelectionLock, useDeleteLockedWhy, useSelectionLock } from '../services/locks.ts';
 import { LOCKED_REASON, UNLOCKABLE_REASON } from '../lib/locks.ts';
 import { canCaptureSelection, canCopyAs, copyAs } from '../services/capture.ts';
 import { armScale } from '../services/scale.ts';
 import { swapSelectionPaint } from '../services/paint.ts';
 import { copyProperties, copyPropertiesRefusal, pasteProperties, pastePropertiesRefusal } from '../services/properties.ts';
+import { AddSectionMembers, SectionSettings } from './SectionSettings.tsx';
 import { StackingItems } from './StackingItems.tsx';
 import { ChromeMenuItem, ChromeMenuSeparator, menuFit, POPUP } from '@openartifactsai/editor-kit/react';
 import { groupSelection, ungroupSelection } from '../services/structure.ts';
@@ -39,28 +41,38 @@ import { describeElement } from '../lib/outline.ts';
 /** Why a piece's Rename is off. */
 const LOOSE_PIECE_RENAME = 'A loose piece shows no title on the canvas. Rename it in Layers.';
 
+const SectionMenuContext = createContext<(id: string) => void>(() => {});
+export const useOpenSectionSettings = () => useContext(SectionMenuContext);
+
 /** Wraps the canvas root, which becomes the menu's trigger. */
 export function CanvasMenu({ children }: { children: ReactElement<Record<string, unknown>> }) {
+  const [sectionTarget, setSectionTarget] = useState<string | null>(null);
+  const [addingBoards, setAddingBoards] = useState<readonly string[] | null>(null);
   return (
+    <SectionMenuContext.Provider value={setSectionTarget}>
     <ContextMenu.Root>
       <ContextMenu.Trigger render={children} />
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-[1000]">
-          <MenuPopup />
+          <MenuPopup openSections={() => setSectionTarget('')} addToSection={setAddingBoards} />
         </ContextMenu.Positioner>
       </ContextMenu.Portal>
     </ContextMenu.Root>
+    {sectionTarget !== null ? <SectionSettings sectionId={sectionTarget} onClose={() => setSectionTarget(null)} /> : null}
+    {addingBoards ? <AddSectionMembers boards={addingBoards} onClose={() => setAddingBoards(null)} /> : null}
+    </SectionMenuContext.Provider>
   );
 }
 
-function MenuPopup() {
+type SectionActions = { openSections: () => void; addToSection: (paths: readonly string[]) => void };
+function MenuPopup({ openSections, addToSection }: SectionActions) {
   const selection = useView((s) => s.selection);
   // Read when it opens: the layer names come from the artboard file.
   const sources = useDocument((s) => s.boards);
   const title = useMemo(() => menuTitle(selection), [selection, sources]);
   return (
     <ContextMenu.Popup className={cn(POPUP, 'min-w-[220px]')} style={menuFit()} aria-label={title}>
-      <MenuItems />
+      <MenuItems openSections={openSections} addToSection={addToSection} />
     </ContextMenu.Popup>
   );
 }
@@ -76,7 +88,7 @@ export function menuTitle(selection: Selection): string {
   return selection.kind === 'none' ? 'Canvas actions' : 'Object actions';
 }
 
-function MenuItems() {
+function MenuItems({ openSections, addToSection }: SectionActions) {
   const selection = useView((s) => s.selection);
   const readOnly = useDocument((s) => s.readOnly);
   const elements = selection.kind === 'elements' && selection.items.length > 0;
@@ -90,6 +102,26 @@ function MenuItems() {
   const pasteLocked = pasteIntoLocked();
   const pasteOff = pasteLocked ? LOCKED_REASON : menuPasteRefusal();
   const mixed = selection.kind === 'mixed';
+  const onScreen = useView((s) => Boolean(s.screen));
+  const page = useView(s => s.page);
+  const hasSections = useDocument(s => {
+    return Object.values(readDesignSections(s.canvas.sections)?.items ?? {}).some(section => pageOf(s.canvas, section) === page);
+  });
+  const canManageSections = !readOnly && !onScreen && hasSections;
+  const canvas = useDocument((s) => s.canvas);
+  const boards = canvas.boards;
+  const sectionBoards = selection.kind === 'objects' && !selection.notes.length ? selection.boards : [];
+  const canMakeSection = !readOnly && !onScreen && (selection.kind === 'none' ||
+    sectionBoards.length > 0 && sectionBoards.every(path => boards[path] && !boards[path]!.locked && !sectionOfBoard(canvas, boards[path]!)));
+  const canDetachSection = !readOnly && !onScreen && sectionBoards.length === 1 &&
+    Boolean(boards[sectionBoards[0]!] && sectionOfBoard(canvas, boards[sectionBoards[0]!]!) && !boards[sectionBoards[0]!]!.locked);
+  const sectionActions = canMakeSection || canDetachSection || canManageSections ? (<>
+    <ChromeMenuSeparator />
+    {canMakeSection ? <ChromeMenuItem onSelect={addCanvasSection}>Create section</ChromeMenuItem> : null}
+    {canManageSections && canMakeSection && sectionBoards.length ? <ChromeMenuItem onSelect={() => addToSection(sectionBoards)}>Add to section…</ChromeMenuItem> : null}
+    {canManageSections ? <ChromeMenuItem onSelect={openSections}>Manage sections…</ChromeMenuItem> : null}
+    {canDetachSection ? <ChromeMenuItem onSelect={removeCanvasSectionMembership}>Remove from section</ChromeMenuItem> : null}
+  </>) : null;
 
   const selectAll = () => {
     if (elements) {
@@ -167,6 +199,7 @@ function MenuItems() {
         <ChromeMenuItem shortcut="⌘A" onSelect={selectAll}>
           Select all
         </ChromeMenuItem>
+        {sectionActions}
       </>
     );
   }
@@ -202,6 +235,7 @@ function MenuItems() {
         Copy
       </ChromeMenuItem>
       {paste}
+      {sectionActions}
       <ChromeMenuItem shortcut="⌘D" disabled={readOnly} onSelect={duplicateSelection}>
         Duplicate
       </ChromeMenuItem>

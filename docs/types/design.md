@@ -19,6 +19,8 @@
   - **PDF** (fixed frames or paginated print flow)
   - **HTML** — Standalone web page, **Figma capture HTML** (open in Chrome and capture with Figma's Chrome extension), or **Entire project (.zip)** (every project file with `canvas.json`, uploads, runtime, index, and README; hidden dot-files stay out, a large project is split into numbered zips, and the README lists anything left out). The one-file HTML embeds stylesheets an artboard pulls in with `@import`, and a full-window page exported with a lot of empty frame below its content gets a notice saying how much.
 
+Design renders saved native section frames on their own page, behind artboards, using Whiteboard’s neutral section appearance. Right-click blank canvas to **Create section**, or select unlocked artboards without a section and use the same command to group them. Right-click selected unlocked, unassigned artboards and choose **Add to section…** to add them to an existing section on this page without moving them. Right-click a single member and choose **Remove from section** to detach it without moving or deleting it. In the selection tool, drag a visible section title to move its frame and member artboards together, or click it to select and outline the entire frame without blocking its artboards. Double-click the title to rename it inline. Drag the lower-right corner to resize only the frame; the artboards stay as they are. Choose **Manage sections…** in the canvas menu to rename, position, resize or remove a section on the current page. Moving also moves the members, and is blocked if one is locked. Removing the frame leaves the artboards in place. Each saved change can be undone. Reordering pages leaves sections on their original page. Deleting a page also deletes its section frames and can be undone in one step. Existing section-title notes are unchanged.
+
 ## How to use (for users)
 
 ### Create a design canvas
@@ -112,6 +114,16 @@ When `check` reports installed token drift, the copied `tokens.json` and generat
 
 In the Design editor, the font menu lists the fonts the design already uses, then common fonts that render on this computer. A web font counts once it has finished loading.
 
+### Sections: storage contract
+
+The Design core can store versioned Section metadata in `project/canvas.json`; the editor renders the frames and provides creation and detachment. A section is `sections: {"v":1,"items":{"flow":{"title":"Flow","x":0,"y":0,"w":960,"h":640}}}`. A board joins via its optional `section: "flow"` field. Sections and their members must be on the same page; a `section` that names no section on the board's page is read as no membership (the check warns, and the next section edit drops it). Pasted artboards start outside any section; a duplicate stays in its section. There is no automatic migration from notes or background artboards.
+
 ### Optional fidelity contract
 
 A Design project may include `project/fidelity-contract.json` (`id: "FID-003"`, versions 1–3, stages Blockframe/LoFi/MidFi/HiFi). The native check validates bounded literal evidence, region order, preview dimensions and declared dialog states. Set `enforceOnWrite: true` only after a clean check to reject invalid proposed file batches on the type-server publish and hosted Link/MCP file-write paths. Disable enforcement in a separate contract-only edit if necessary. This is a source-level gate, not visual approval or a runtime accessibility test. It does not execute project scripts, cover every editor-internal save route, or provide a cross-client transaction.
+
+Run `open-artifacts-type-server design-sections <dir>` to list section IDs, geometry, pages and member artboards as JSON without changing the canvas.
+
+To rename a section in a Design opened in the **local** type server, run `open-artifacts-type-server design-section-rename <dir> <id> <title> <sha256>`. Copy the revision from `design-sections <dir>`; reread the file after a conflict. This command does not write a closed folder or a hosted artifact.
+
+To resize only the frame without moving or scaling any member artboard, run `open-artifacts-type-server design-section-resize <dir> <id> <width> <height> <sha256>`. The same local-server and revision requirements apply.

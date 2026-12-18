@@ -291,7 +291,8 @@ function pasteObjects(payload: ObjectsPayload, at?: { x: number; y: number }): v
   }
   for (const { path, entry, source } of payload.boards) {
     const name = names.get(path)!;
-    const { page: _page, ...rest } = withoutLock(entry);
+    // A paste may land on another page or document, so it leaves its section.
+    const { page: _page, section: _section, ...rest } = withoutLock(entry);
     useDocument.getState().createBoard(name, remapBoardReferences(source, path, names), { ...rest, x: entry.x + (shift?.x ?? 40), y: entry.y + (shift?.y ?? 40), ...(page ? { page } : {}) });
     boards.push(name);
   }

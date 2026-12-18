@@ -79,6 +79,7 @@ import { acceptWebSocket } from '@openartifactsai/server-sdk/ws';
 import { reportTouch } from './daemon.ts';
 import { downloadName, saveDownload } from './downloads.ts';
 import { HttpError, IMMUTABLE, isFramedNavigation, isHashedName, isLocalHost, mimeOf, readBody, readJson, send, sendBytes, sendError, sendFrameDenied, sendJson } from './http.ts';
+import { editDesignSections, parseCanvas, readDesignSections } from '@openartifactsai/design-core';
 import { ArtifactStore, MAX_BATCH_FILES, PROJECT_DIR, sha256, writeAtomic } from './store.ts';
 import { TYPES, contentDirOf, historyTracksOf, isTypeName, type TypeName } from './types.ts';
 import { motionUploadNext, motionUploadProblem } from './motion.ts';
@@ -1985,6 +1986,46 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     return sendJson(res, 200, { shows: open.shown.current() ?? null, pages: open.clients.size });
   };
 
+  /** A local, authenticated agent rename, serialized with the editor's writes. */
+  const runDesignSectionEdit = async (kind: 'rename' | 'resize', body: Partial<ActionRequest>, res: ServerResponse): Promise<void> => {
+    if (hosting) throw unsupported('Local Design section rename');
+    const { open, type } = await callTargetOf(body);
+    if (type !== 'design' || !hosted.has(type)) throw new HttpError(404, 'unknown_action', 'Not a Design artifact.');
+    if (!open) throw new HttpError(409, 'not_open', 'Open this Design in the local type server before editing a section.');
+    hold(open, res);
+    const { id, title, w, h, expectedSha } = body.args ?? {};
+    if (typeof id !== 'string' || typeof expectedSha !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha)) {
+      throw new HttpError(400, 'invalid_argument', 'Section ID and the canvas SHA-256 are required.');
+    }
+    const edit = kind === 'rename' && typeof title === 'string' ? { kind, id, title } as const
+      : kind === 'resize' && typeof w === 'number' && typeof h === 'number' ? { kind, id, w, h } as const : null;
+    if (!edit) throw new HttpError(400, 'invalid_argument', 'A title or numeric frame dimensions are required.');
+    const path = 'project/canvas.json';
+    const { hashes, revision } = await open.run(async () => {
+      requireAuthorized(open);
+      const source = await open.store.read(path);
+      if (source.sha256 !== expectedSha) throw new HttpError(409, 'conflict', 'Canvas changed. Read sections again before retrying.');
+      const text = source.bytes.toString('utf8');
+      const { canvas, error } = parseCanvas(text);
+      const next = !error && editDesignSections(canvas, edit);
+      const updated = next && readDesignSections(next.sections)?.items[id];
+      if (!updated) throw new HttpError(400, 'invalid_argument', 'Unknown section, invalid canvas or values, or section unchanged.');
+      // Preserve unknown fields and never rewrite boards, notes or future section fields.
+      const raw = JSON.parse(text) as { sections: { items: Record<string, { title: string; w: number; h: number }> } };
+      const item = raw.sections.items[id]!;
+      if (edit.kind === 'rename') item.title = updated.title;
+      else { item.w = updated.w; item.h = updated.h; }
+      const hashes = await open.store.publish({ [path]: { content: `${JSON.stringify(raw, null, 2)}\n`, ifMatch: expectedSha } });
+      const file = await open.store.hashOf(path);
+      if (file) open.listing[path] = file;
+      await open.history?.recordFiles(Object.keys(hashes), personOf(viewer));
+      return { hashes, revision: hashes[path] };
+    });
+    emit(open, 'files', { changes: hashes, author: 'owner' });
+    void reportTouch(daemon, open.id, 'owner', [path]);
+    return sendJson(res, 200, { id, sha256: revision });
+  };
+
   /** `POST /__open-artifacts/actions/<name> {id, root, args}`: the agent's `call`. */
   const runAction = async (name: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = await readJson<Partial<ActionRequest>>(req, 64 * 1024 * 1024);
@@ -1997,6 +2038,8 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       return runSheetAction(name as SheetCall['name'], body, res);
     }
     if (name === 'show') return runShow(body, res);
+    if (name === 'design-section-rename') return runDesignSectionEdit('rename', body, res);
+    if (name === 'design-section-resize') return runDesignSectionEdit('resize', body, res);
     const motionAction = MOTION_ACTIONS.some((action) => action.name === name);
     if (!motionAction && !SERVER_ACTIONS.some((action) => action.name === name)) throw new HttpError(404, 'unknown_action', `No action ${name}.`);
     const opened = typeof body.id === 'string' ? byId.get(body.id) : undefined;

@@ -1,0 +1,143 @@
+.design-section-backdrop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  transform-origin: top left;
+  --section-fill: var(--section-fill-light);
+  --section-line: var(--section-line-light);
+  --section-ink: var(--section-ink-light);
+  --section-paper: var(--section-paper-light);
+  --section-hover-ink: #184f95; /* Whiteboard section accent */
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .design-section-backdrop {
+    --section-fill: var(--section-fill-dark);
+    --section-line: var(--section-line-dark);
+    --section-ink: var(--section-ink-dark);
+    --section-paper: var(--section-paper-dark);
+    --section-hover-ink: #8ab4f8;
+  }
+}
+:root[data-theme="dark"] .design-section-backdrop {
+  --section-fill: var(--section-fill-dark);
+  --section-line: var(--section-line-dark);
+  --section-ink: var(--section-ink-dark);
+  --section-paper: var(--section-paper-dark);
+  --section-hover-ink: #8ab4f8;
+}
+.design-section-frame {
+  position: absolute;
+}
+.design-section-frame svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.design-section-frame path {
+  fill: var(--section-fill);
+  stroke: var(--section-line);
+  stroke-width: 1.25;
+}
+.design-section-title {
+  position: absolute;
+  left: 4px;
+  bottom: calc(100% + 6px);
+  height: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--section-ink);
+  font: 400 16px/22px Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  text-shadow: 0 0 2px var(--section-paper), 0 0 2px var(--section-paper), 0 0 4px var(--section-paper);
+  transform-origin: -4px calc(100% + 6px);
+}
+
+.design-section-title[data-hovered] {
+  color: var(--section-hover-ink);
+  transition: color .12s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .design-section-title[data-hovered] { transition: none; }
+}
+
+.design-section-controls {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  --section-hover-ink: #184f95;
+  --section-selection: #2563eb;
+  --section-paper: var(--section-paper-light);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .design-section-controls {
+    --section-hover-ink: #8ab4f8;
+    --section-selection: #60a5fa;
+    --section-paper: var(--section-paper-dark);
+  }
+}
+:root[data-theme="dark"] .design-section-controls {
+  --section-hover-ink: #8ab4f8;
+  --section-selection: #60a5fa;
+  --section-paper: var(--section-paper-dark);
+}
+.design-section-handle {
+  pointer-events: auto;
+  position: absolute;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  cursor: grab;
+  touch-action: none;
+}
+.design-section-handle:active {
+  cursor: grabbing;
+}
+.design-section-handle:focus-visible,
+.design-section-handle[aria-pressed='true'],
+.design-section-resize:hover {
+  outline: 1px solid var(--color-chrome-accent);
+  outline-offset: 1px;
+}
+.design-section-ghost {
+  position: absolute;
+  outline: 1px dashed var(--color-chrome-accent);
+}
+
+.design-section-resize,
+.design-section-resize:active {
+  cursor: nwse-resize;
+}
+.design-section-resize::after {
+  content: '';
+  display: block;
+  width: 8px;
+  height: 8px;
+  margin: auto;
+  border-right: 2px solid var(--color-chrome-accent);
+  border-bottom: 2px solid var(--color-chrome-accent);
+  opacity: .55;
+}
+.design-section-control-group:is(:hover, :focus-within) .design-section-resize::after {
+  opacity: 1;
+}
+
+.design-section-title-input {
+  position: absolute;
+  pointer-events: auto;
+  color: var(--section-hover-ink);
+  background: var(--section-paper);
+  padding: 0 3px;
+  border: 1px solid var(--color-chrome-accent);
+  border-radius: 3px;
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Match the Whiteboard selection frame while leaving its interior and artboards interactive. */
+.design-section-selected-frame {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1.5px var(--section-selection);
+}

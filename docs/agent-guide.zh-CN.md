@@ -257,3 +257,5 @@ PNG，或者重画；数据看板按它的数据来源重做成一个 `data` 作
 ### 站点 MCP 文件夹操作
 
 仅在用户要求时使用 `ArtifactFolders` 列出、读取、创建、重命名、移动或删除空文件夹。移动到根目录明确传入 `to: null`。更改访问权限的移动需要用户确认预览。创建作品使用 `library_folder` 和稳定的 `idempotency_key`，重试时复用同一键；完成后独立读取确认实际位置，未完成的创建应核对原 ID，避免重复创建。
+
+对于本地 Design 文件夹，`open-artifacts-type-server design-sections <dir>` 会以 JSON 列出分区边界、页面和成员画板。
