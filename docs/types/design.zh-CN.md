@@ -107,6 +107,8 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./landing   # 放
 
 当 `check` 报告已安装的设计令牌不一致时，表示副本中的 `tokens.json` 和生成的 `tokens.css` 不匹配。请检查来源并同时更新两个文件。此警告不会修改文件，也不验证组件变体或实际渲染样式。
 
+在 Design 编辑器里，字体菜单先列出设计中已用到的字体，再列出本机能正常显示的常用字体。网页字体加载完成后才会算作可用。
+
 ### 可选的保真度契约
 
 Design 项目可包含 `project/fidelity-contract.json`（`id: "FID-003"`，版本 1–3，阶段 Blockframe/LoFi/MidFi/HiFi）。原生检查验证有界的字面证据、区域顺序、预览尺寸和声明的对话框状态。检查通过后，设置 `enforceOnWrite: true` 可在类型服务器发布及托管 Link/MCP 文件写入时拒绝无效批次。需要关闭时，请单独修改契约。此检查只针对源文件，不代表视觉审批或运行时可访问性验证，不执行项目脚本，也不保证所有编辑器内部保存路径或跨客户端事务。

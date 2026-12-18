@@ -72,24 +72,25 @@ export function decodeFontCatalog(file: GoogleFontCatalogFile): GoogleFont[] {
   });
 }
 
-let catalogPromise: Promise<GoogleFont[]> | null = null;
-
-/**
- * The Google Fonts catalog, loaded once on first use (the JSON is a separate
- * chunk, about 64 KB, 15 KB gzipped).
- */
-export function loadGoogleFontCatalog(): Promise<GoogleFont[]> {
-  // Bundlers (Vite) serve JSON as a JS module and the browser then rejects
-  // a `type: 'json'` attribute; Node needs it. Try the plain import first.
-  catalogPromise ??= import('./data/google-fonts.json')
-    .catch(() => import('./data/google-fonts.json', { with: { type: 'json' } }))
-    .then((module) => decodeFontCatalog((module as { default: GoogleFontCatalogFile }).default))
-    .catch((error: unknown) => {
-      catalogPromise = null;
+/** Share an in-flight catalog request and cache only successful results. */
+export function createRetryableFontCatalogLoader(fetchCatalog: () => Promise<GoogleFont[]>): () => Promise<GoogleFont[]> {
+  let pending: Promise<GoogleFont[]> | null = null;
+  return () => {
+    pending ??= Promise.resolve().then(fetchCatalog).catch((error: unknown) => {
+      pending = null;
       throw error;
     });
-  return catalogPromise;
+    return pending;
+  };
 }
+
+/** The Google Fonts catalog is loaded on demand as a separate chunk. */
+export const loadGoogleFontCatalog = createRetryableFontCatalogLoader(() => {
+  // Bundlers serve JSON as a JS module; Node needs the JSON import attribute.
+  return import('./data/google-fonts.json')
+    .catch(() => import('./data/google-fonts.json', { with: { type: 'json' } }))
+    .then((module) => decodeFontCatalog((module as { default: GoogleFontCatalogFile }).default));
+});
 
 /* --------------------------------- search --------------------------------- */
 
@@ -271,14 +272,25 @@ export function fontRenders(family: string, measure: (font: string) => number): 
 }
 
 const availability = new Map<string, boolean>();
-let measureContext: CanvasRenderingContext2D | null | undefined;
+let measureContext: CanvasRenderingContext2D | null = null;
+let measureDocument: Document | undefined;
+const invalidateAvailability = (): void => { availability.clear(); };
 
-/** {@link fontRenders} measured on a canvas, cached per family. False outside a browser. */
+/** Measure the current document's faces; loading a face can invalidate an earlier miss. */
 export function isFontAvailable(family: string): boolean {
   const key = family.trim().toLowerCase();
+  if (typeof document === 'undefined') return GENERIC_FAMILIES.has(key);
+  if (measureDocument !== document) {
+    measureDocument?.fonts?.removeEventListener('loadingdone', invalidateAvailability);
+    measureDocument?.fonts?.removeEventListener('loadingerror', invalidateAvailability);
+    measureDocument = document;
+    invalidateAvailability();
+    measureContext = document.createElement('canvas').getContext('2d');
+    document.fonts?.addEventListener('loadingdone', invalidateAvailability);
+    document.fonts?.addEventListener('loadingerror', invalidateAvailability);
+  }
   const hit = availability.get(key);
   if (hit !== undefined) return hit;
-  if (measureContext === undefined) measureContext = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
   const ctx = measureContext;
   if (!ctx) return GENERIC_FAMILIES.has(key);
   const available = fontRenders(family, (font) => {
@@ -311,21 +323,37 @@ export function detectInstalledFonts(candidates: readonly string[] = COMMON_SYST
 /* -------------------------------- previews -------------------------------- */
 
 const previewFamilies = new Set<string>();
-const previewLinks = new Set<string>();
+const stylesheetLinks = new WeakMap<Document, Set<string>>();
+
+/** Deduplicate a pending or loaded preview per document, but let a failed request be retried. */
+export function ensureFontStylesheet(doc: Document, href: string, previewFamily?: string): void {
+  let links = stylesheetLinks.get(doc);
+  if (!links) {
+    links = new Set();
+    stylesheetLinks.set(doc, links);
+  }
+  const key = JSON.stringify([href, previewFamily ?? null]);
+  if (links.has(key)) return;
+
+  const link = doc.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = href;
+  if (previewFamily !== undefined) link.dataset.fontPreview = previewFamily;
+  links.add(key);
+  link.addEventListener('error', () => {
+    links.delete(key);
+    link.remove();
+  }, { once: true });
+  doc.head.appendChild(link);
+}
 
 /**
  * Loads just the glyphs of `family`'s own name (a few KB) so a picker row
- * can show the name in its face. Adds one `<link>` per family, once.
+ * can show the name in its face. Adds one active `<link>` per family.
  */
 export function ensureFontPreview(family: string, font?: GoogleFont): void {
   if (typeof document === 'undefined') return;
   const href = googleFontStylesheetUrl(family, { weights: font?.weights.includes(400) ? [400] : font ? [font.weights[0]!] : [400], text: family, display: 'block' }, font);
-  if (previewLinks.has(href)) return;
-  previewLinks.add(href);
   previewFamilies.add(family.toLowerCase());
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = href;
-  link.dataset.fontPreview = family;
-  document.head.appendChild(link);
+  ensureFontStylesheet(document, href, family);
 }
