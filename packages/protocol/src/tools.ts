@@ -420,7 +420,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
       type: 'object',
       additionalProperties: true,
       description:
-        'publish with url: {"rel/path": sha256 | null | "*"}. Write only while the file still has the sha256 you read, does not exist (null), or anyway ("*"). One mismatch writes nothing and returns the current versions.',
+        'publish with url: {"rel/path": sha256 | null | "*"}. Write only while the file still has the sha256 you read, does not exist (null), or anyway ("*"). One mismatch writes nothing and returns the current versions. On a hosted server, a file you leave out is written only over the version you last read or wrote there (one you never saw must not exist yet), so other agents\' changes are never overwritten blindly.',
     },
     check: { type: 'boolean', description: "publish with url: run the type's check action after writing; its result comes back as check." },
     capabilities: {

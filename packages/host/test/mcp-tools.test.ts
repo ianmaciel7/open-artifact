@@ -52,6 +52,7 @@ describe('MCP tools', () => {
   let bo: UserRecord;
   let adaToken: string;
   let boToken: string;
+  let adaCookie: string;
 
   before(async () => {
     host = await makeMcpHost({ waitCapMs: 300 });
@@ -59,6 +60,7 @@ describe('MCP tools', () => {
     const b = await host.person('Bo');
     ada = a.user;
     bo = b.user;
+    adaCookie = a.cookie;
     adaToken = (await host.connect(a.cookie)).access_token;
     boToken = (await host.connect(b.cookie)).access_token;
   });
@@ -465,6 +467,7 @@ describe('MCP tools', () => {
     }
     assert.equal(await file('notes.txt'), 'keep');
     assert.equal(await file('undefined'), null);
+    await host.tool(adaToken, 'Artifact', { action: 'read', url });
     const ok = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: [{ path: 'index.html', content: 'two' }, { path: 'notes.txt', content: null }] });
     assert.ok(!ok.error, JSON.stringify(ok.error));
     assert.equal(await file('index.html'), 'two');
@@ -482,6 +485,52 @@ describe('MCP tools', () => {
     assert.ok(!ok.error);
     const exists = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'index.html': 'three' }, if_match: { 'index.html': null } });
     assert.equal((exists.error as { code: string }).code, 'conflict');
+  });
+
+  // 2026-12-16: several agents on one artifact wrote over each other's files (a publish without if_match was blind).
+  it('writes a file only over the version this connection last saw, all or nothing, unless if_match says "*"', async () => {
+    const row = await host.artifact(ada, { 'index.html': 'one', 'notes.txt': 'n1' });
+    const url = `open-artifacts://artifact/${row.id}`;
+    const file = (rel: string) => readFile(join(host.dataDir, 'artifacts', row.id, rel), 'utf8').catch(() => null);
+    const other = (await host.connect(adaCookie)).access_token;
+
+    // Never read: an existing file is not written over, a new one is.
+    const unread = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'index.html': 'mine', 'new.txt': 'x' } });
+    assert.equal((unread.error as { code: string }).code, 'conflict');
+    assert.deepEqual(unread.checked_against_last_read, ['index.html']);
+    assert.equal(((unread.current as Record<string, { content: string }>)['index.html']).content, 'one');
+    assert.equal(await file('index.html'), 'one');
+    assert.equal(await file('new.txt'), null, 'nothing of a refused batch is written');
+
+    // Both agents read; the other writes; the first one's write over the old version is refused, whole.
+    await host.tool(adaToken, 'Artifact', { action: 'read', url });
+    await host.tool(other, 'Artifact', { action: 'read', url });
+    const theirs = await host.tool(other, 'Artifact', { action: 'publish', url, files: { 'index.html': 'theirs' } });
+    assert.ok(!theirs.error, JSON.stringify(theirs.error));
+    const stale = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'index.html': 'mine', 'notes.txt': 'n2' } });
+    assert.equal((stale.error as { code: string }).code, 'conflict');
+    assert.deepEqual(stale.checked_against_last_read, ['index.html']);
+    assert.equal(await file('index.html'), 'theirs');
+    assert.equal(await file('notes.txt'), 'n1', 'the untouched file of the refused batch is not written either');
+
+    // After merging into the current version (its sha256 as if_match), the write goes through.
+    const merged = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'index.html': 'theirs+mine', 'notes.txt': 'n2' }, if_match: { 'index.html': sha('theirs') } });
+    assert.ok(!merged.error, JSON.stringify(merged.error));
+    assert.equal(await file('index.html'), 'theirs+mine');
+    assert.equal(await file('notes.txt'), 'n2');
+
+    // The other agent's next write is checked against what it last saw; "*" replaces on purpose.
+    const behind = await host.tool(other, 'Artifact', { action: 'publish', url, files: { 'index.html': 'again' } });
+    assert.equal((behind.error as { code: string }).code, 'conflict');
+    const forced = await host.tool(other, 'Artifact', { action: 'publish', url, files: { 'index.html': 'again' }, if_match: { 'index.html': '*' } });
+    assert.ok(!forced.error, JSON.stringify(forced.error));
+    assert.equal(await file('index.html'), 'again');
+
+    // One stale if_match in a batch refuses the whole batch.
+    const batch = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'notes.txt': 'n3', 'index.html': 'x' }, if_match: { 'notes.txt': sha('n2'), 'index.html': sha('theirs+mine') } });
+    assert.equal((batch.error as { code: string }).code, 'conflict');
+    assert.equal(batch.written, undefined);
+    assert.equal(await file('notes.txt'), 'n2');
   });
 
   it('refuses doc/ and sheet/ writes with a fix, and the artifact\'s bookkeeping', async () => {
