@@ -74,7 +74,7 @@ import { TOUCH_LONG_PRESS_MS, movedPastTouchSlop } from '../tools/touch.ts';
 import { ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, ChromeSubmenu, POPUP } from './chrome.tsx';
 import { LayerRows } from './LayerBar.tsx';
 import { useCoarsePointer } from './hooks.ts';
-import { copyElementLink, openLink } from '../services/link-card.ts';
+import { copyElementId, copyElementLink, openLink } from '../services/link-card.ts';
 import { linkAction, selectionLinks } from './selection-links.ts';
 import { severalLinksMessage } from '../lib/link-card.ts';
 
@@ -201,6 +201,7 @@ function listenForMenu(root: HTMLElement): () => void {
 type ItemCommand =
   | 'open-link'
   | 'copy-element-link'
+  | 'copy-element-id'
   | 'rename'
   | 'lock'
   | TableCellCommand
@@ -318,9 +319,12 @@ function runItemCommand(command: ItemCommand, cell: MenuCell | null, board: Poin
     case 'open-link':
       if (link !== undefined) openLink(link);
       return;
-    case 'copy-element-link': {
-      const ids = useSelection.getState().ids;
-      if (ids.length === 1) void copyElementLink(ids[0]!);
+    case 'copy-element-link':
+    case 'copy-element-id': {
+      const { ids, layer } = useSelection.getState();
+      if (layer !== null || ids.length !== 1 || !useBoard.getState().byId.has(ids[0]!)) return;
+      if (command === 'copy-element-link') void copyElementLink(ids[0]!);
+      else void copyElementId(ids[0]!);
       return;
     }
     case 'rename': {
@@ -510,7 +514,6 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
     );
   }
   if (section) first.push(item('rename', section.text.trim() === '' ? 'Add a title' : 'Rename'));
-  if (selected.length === 1) first.push(item('copy-element-link', 'Copy link to item'));
   const groups: ReactNode[][] = cell
     ? [
         first,
@@ -542,6 +545,7 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
     [
       item('cut', 'Cut', keyLabel('X', { mod: true })),
       item('copy', 'Copy', keyLabel('C', { mod: true })),
+      ...(selected.length === 1 && picked === undefined ? [item('copy-element-link', 'Copy link to selection'), item('copy-element-id', 'Copy ID')] : []),
       item('paste', 'Paste', keyLabel('V', { mod: true })),
       item('duplicate', 'Duplicate', keyLabel('D', { mod: true })),
     ],

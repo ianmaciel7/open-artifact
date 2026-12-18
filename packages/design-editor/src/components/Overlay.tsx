@@ -367,7 +367,7 @@ function SelectionOverlay({ engine }: { engine: boolean }) {
       ))}
       <HoverLink link={hoverLink} />
       {elementBoxesOnScreen.map((box, index) => (
-        <div key={`s${index}`} className={cn('absolute border-2', textEdit ? 'border-accent/40' : 'border-accent')} style={box} />
+        <div key={`s${index}`} data-element-selection="" className={cn('absolute border-2', textEdit ? 'border-accent/40' : 'border-accent')} style={box} />
       ))}
       {engine
         ? null

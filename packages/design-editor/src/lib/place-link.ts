@@ -10,13 +10,15 @@ import type { CanvasPage } from '@openartifactsai/design-core';
 /** Where a link points. */
 export type Place =
   | { kind: 'page'; page: string }
+  | { kind: 'note'; id: string }
   | { kind: 'artboard'; path: string }
   | { kind: 'play'; path: string };
 
 /** What a link is matched against. */
 export interface PlaceIndex {
   pages: readonly CanvasPage[];
-  boards: Readonly<Record<string, unknown>>;
+  boards: Readonly<Record<string, { linkId?: unknown; frameless?: boolean }>>;
+  notes?: Readonly<Record<string, unknown>>;
 }
 
 /** The readable name of an artboard path or a page id. */
@@ -53,6 +55,18 @@ function boardBySlug(index: PlaceIndex, slugs: readonly string[]): string | null
 
 /** The place a location hash names, or `null` (not such a link, nothing there, or more than one). */
 export function placeFromHash(hash: string, index: PlaceIndex): Place | null {
+  // Stable selection IDs are opaque and case-sensitive. Ambiguity fails closed.
+  const note = /^#element=(?!\.{1,40}$)([A-Za-z0-9_.~:@+-]{1,40})$/.exec(hash);
+  if (note) {
+    const id = note[1]!;
+    const hasNote = Boolean(index.notes && Object.hasOwn(index.notes, id));
+    const paths = /^b_[0-9a-f]{32}$/.test(id)
+      ? Object.entries(index.boards).filter(([, board]) => !board.frameless && board.linkId === id).map(([path]) => path)
+      : [];
+    if (paths.length > 1 || (hasNote && paths.length > 0)) return null;
+    if (hasNote) return { kind: 'note', id };
+    return paths.length ? { kind: 'artboard', path: paths[0]! } : null;
+  }
   const match = /^#(page|artboard|play)-(.+)$/.exec(hash);
   if (!match) return null;
   let written: string;

@@ -17,6 +17,7 @@ import {
   restackNotes,
   stepNotes,
   freshGroupId,
+  freshNoteId,
   addNoteCopies,
   type CanvasNote,
   type GroupedItem,
@@ -243,4 +244,16 @@ describe('stepNotes', () => {
     assert.equal(stepNotes(canvas, ['a'], 'backward'), canvas);
     assert.equal(stepNotes(canvas, ['zz'], 'forward'), canvas);
   });
+});
+
+it('does not redirect a retired note link to a new note or a pasted copy', () => {
+  const source: CanvasNote = { kind: 'sticky', x: 0, y: 0, text: 'Original' };
+  const canvas = normalizeCanvas({ boards: {}, notes: {} });
+  const retired = 'n1';
+  const fresh = freshNoteId([]);
+  const { ids, canvas: copied } = addNoteCopies(canvas, [source], n => n);
+  assert.match(fresh, /^n_[0-9a-f]{32}$/);
+  assert.match(ids[0]!, /^n_[0-9a-f]{32}$/);
+  assert.notEqual(ids[0], fresh);
+  assert.equal(Object.hasOwn(copied.notes, retired), false);
 });

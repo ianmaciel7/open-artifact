@@ -5,7 +5,7 @@
 
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { createContext, useContext, useMemo, useState, type ReactElement } from 'react';
-import { cn } from '@openartifactsai/ui';
+import { cn, toast } from '@openartifactsai/ui';
 import { boardsOnPage, notesOnPage, pageOf, readDesignSections, sectionOfBoard, unlockedObjects } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView, type Selection } from '../state/view.ts';
@@ -30,6 +30,11 @@ import { canCaptureSelection, canCopyAs, copyAs } from '../services/capture.ts';
 import { armScale } from '../services/scale.ts';
 import { swapSelectionPaint } from '../services/paint.ts';
 import { copyProperties, copyPropertiesRefusal, pasteProperties, pastePropertiesRefusal } from '../services/properties.ts';
+import { announce, writeClipboardText } from '@openartifactsai/editor-kit';
+import { authoredLinkId } from '../lib/authored-links.ts';
+import { authoredSelection } from '../services/page-link.ts';
+import { placeFromHash } from '../lib/place-link.ts';
+import { session } from '../services/session.ts';
 import { AddSectionMembers, SectionSettings } from './SectionSettings.tsx';
 import { StackingItems } from './StackingItems.tsx';
 import { ChromeMenuItem, ChromeMenuSeparator, menuFit, POPUP } from '@openartifactsai/editor-kit/react';
@@ -225,6 +230,44 @@ function MenuItems({ openSections, addToSection }: SectionActions) {
   const blocked = readOnly || Boolean(lockedWhy);
   // One artboard: its title can be renamed in place. A piece has no title on the canvas: the layers list renames it.
   const loneBoard = selection.kind === 'objects' && selection.boards.length === 1 && selection.notes.length === 0 ? selection.boards[0]! : null;
+  const noteId = selection.kind === 'objects' && selection.boards.length === 0 && selection.notes.length === 1 ? selection.notes[0]! : null;
+  const validNote = (id: string) => placeFromHash('#element=' + id, useDocument.getState().canvas)?.kind === 'note';
+  const boardId = (path: string, create = false): string | null => {
+    const doc = useDocument.getState();
+    if (!Object.hasOwn(doc.canvas.boards, path)) return null;
+    const entry = doc.canvas.boards[path]!;
+    if (entry.frameless) return null;
+    if (typeof entry.linkId === 'string' && /^b_[0-9a-f]{32}$/.test(entry.linkId)) {
+      const target = placeFromHash('#element=' + entry.linkId, doc.canvas);
+      if (target?.kind === 'artboard' && target.path === path) return entry.linkId;
+    }
+    if (!create || doc.readOnly || doc.canvasError) return null;
+    const id = 'b_' + crypto.randomUUID().replaceAll('-', '');
+    doc.updateCanvas(canvas => ({ ...canvas, boards: { ...canvas.boards, [path]: { ...entry, linkId: id } } }), 'Assign artboard ID');
+    return useDocument.getState().canvas.boards[path]?.linkId === id ? id : null;
+  };
+  const copySelectionId = async (id: string) => {
+    try {
+      await writeClipboardText(id, session().shell);
+      announce('ID copied');
+      toast.add({ title: 'Copied the ID' });
+    } catch {
+      announce('Could not copy ID');
+      toast.add({ title: 'Couldn’t copy the ID' });
+    }
+  };
+  const elementId = (): string | null => {
+    const active = useView.getState().selection;
+    if (active.kind !== 'elements' || active.items.length !== 1 || active.items[0]!.instance !== 0) return null;
+    const item = active.items[0]!;
+    const source = useDocument.getState().boards[active.board]?.source;
+    const element = source ? resolveElement(templateOf(source), item.tid, item.path) : null;
+    const id = element && authoredLinkId(element);
+    const found = id && authoredSelection(id);
+    return found && found.board === active.board && found.item.tid === item.tid ? id : null;
+  };
+  const hasElementId = selection.kind === 'elements' && Boolean(elementId());
+  const shell = session().shell;
   const loosePiece = loneBoard !== null && Boolean(useDocument.getState().canvas.boards[loneBoard]?.frameless);
   return (
     <>
@@ -234,6 +277,24 @@ function MenuItems({ openSections, addToSection }: SectionActions) {
       <ChromeMenuItem shortcut="⌘C" onSelect={() => copyToSystem(false)}>
         Copy
       </ChromeMenuItem>
+      {hasElementId ? (
+        <>
+          {shell?.artifactId ? <ChromeMenuItem onSelect={() => { const id = elementId(); if (id) shell.copyElementLink(id); }}>Copy link to selection</ChromeMenuItem> : null}
+          <ChromeMenuItem onSelect={() => { const id = elementId(); if (id) void copySelectionId(id); }}>Copy ID</ChromeMenuItem>
+        </>
+      ) : null}
+      {noteId !== null && validNote(noteId) ? (
+        <>
+          {shell?.artifactId ? <ChromeMenuItem onSelect={() => { if (validNote(noteId)) shell.copyElementLink(noteId); }}>Copy link to selection</ChromeMenuItem> : null}
+          <ChromeMenuItem onSelect={() => validNote(noteId) && void copySelectionId(noteId)}>Copy ID</ChromeMenuItem>
+        </>
+      ) : null}
+      {loneBoard && !loosePiece && ((!readOnly && !useDocument.getState().canvasError) || boardId(loneBoard)) ? (
+        <>
+          {shell?.artifactId ? <ChromeMenuItem onSelect={() => { const id = boardId(loneBoard, true); if (id) shell.copyElementLink(id); }}>Copy link to selection</ChromeMenuItem> : null}
+          <ChromeMenuItem onSelect={() => { const id = boardId(loneBoard, true); if (id) void copySelectionId(id); }}>Copy ID</ChromeMenuItem>
+        </>
+      ) : null}
       {paste}
       {sectionActions}
       <ChromeMenuItem shortcut="⌘D" disabled={readOnly} onSelect={duplicateSelection}>

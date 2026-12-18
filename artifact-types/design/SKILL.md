@@ -46,12 +46,14 @@ Read `<root>/project/canvas.json`: none, or `boards` empty: if just made, see Cr
 Tell the person what happens on the canvas, never the mechanism.
 When your reply mentions an artboard or a canvas page, give its link: the editor's `url` followed by `#artboard-<name>` (the
 artboard selected and in view), `#play-<name>` (running: an interactive artboard as a screen of Prototype view, any other
-on the canvas) or `#page-<id>` (a page id from the index).
+on the canvas) or `#page-<id>` (a page id from the index). A note's link is `#element=<id>`, its key under `notes`
+(the note selected and in view); new notes and duplicates receive fresh opaque IDs.
+In the shell, a single note's context menu has **Copy link to selection** and **Copy ID**. A copied selection link does not invite anyone or change access.
 `<name>` is its path under `project/` without `.dc.html`, in lower case, each run of other characters one `-`
 (`screens/Sign In.dc.html` → `screens-sign-in`). A name that fits two artboards opens nothing.
 Asked to send it to an app like Canva, to bring it into Figma, for the whole design as files, about blank space at
 the end of an exported page, or for a page at another screen width or a screenshot of it: the person does each from
-**Share → Export** in the shell. Read `reference/make-from-this.md` (What the person exports) before you answer.
+**Share → Export** in the shell. Read `reference/make-from-this.md` (What the person exports) before you answer. A single framed artboard also supports these actions, using a saved path-independent ID.
 
 ## The canvas's files: exact shapes
 
@@ -272,7 +274,7 @@ from the command line, or to keep it in git: `reference/cli.md`.
 | Read | Before |
 |---|---|
 | `reference/format.md` | a first artboard; repeats, branches, events, child components, prototype links |
-| `reference/canvas.md` | more of the index: notes, pages, pieces, guides |
+| `reference/canvas.md` | more of the index: notes, pages, pieces, guides, sections |
 | `reference/craft.md` | a design call the person pushes back on; landing pages, variations, phone prototypes; a Gemini model |
 | `reference/questions.md` | asking before you build |
 | `reference/design-systems.md` | a design system: reading it, installing it, mounting its components |
@@ -284,8 +286,6 @@ from the command line, or to keep it in git: `reference/cli.md`.
 | `reference/make-from-this.md` | FIRST for an artifact (deck, document, another width) made FROM this canvas: it is not delivered until its link card is on the canvas. Also what the person exports |
 | `reference/cli.md` | working standalone; `delete-asset`, `ds-sync`, `archive`, `show` (a place brought into view); history, undo, sharing from the command line, git |
 
-Native Section metadata is described in `reference/canvas.md`. Native section frames read from versioned `sections` metadata render behind artboards on their own page. The editor can create a section from blank canvas or selected unlocked, unassigned artboards and attach artboards to an existing section or detach a single artboard via the existing context menu. Use **Manage sections…** in the canvas context menu to rename, move, resize or remove a section; removing the frame does not delete its artboards. Drag a visible section title to move the frame and its members, or drag the lower-right corner to resize just the frame. Do not convert existing `title1` notes.
+Native sections (`sections` metadata, editor menu/drag/**Manage sections…**, `design-sections <dir>`): read `reference/canvas.md`; never convert existing `title1` notes.
 
 Optional fidelity contract: if `project/fidelity-contract.json` exists, include its literal structural requirements in the native check. With `enforceOnWrite: true`, supported file-publish paths reject invalid proposed batches. Read `reference/cli.md` for scope and limitations. Never execute arbitrary project scripts to enforce this gate.
-
-Use the local type-server command `design-sections <dir>` to inspect section membership and bounds as JSON without writing files.

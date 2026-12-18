@@ -67,8 +67,14 @@ export function formatKind(label: string): FormatKind {
 
 /** Copies text, falling back to a hidden textarea where the async clipboard is refused. */
 export async function copyText(text: string): Promise<void> {
+  await tryCopyText(text);
+}
+
+/** Same clipboard strategies, but only reports success when one actually succeeds. */
+export async function tryCopyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
+    return true;
   } catch {
     const area = document.createElement('textarea');
     area.value = text;
@@ -76,8 +82,13 @@ export async function copyText(text: string): Promise<void> {
     area.style.opacity = '0';
     document.body.append(area);
     area.select();
-    document.execCommand('copy');
-    area.remove();
+    try {
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      area.remove();
+    }
   }
 }
 

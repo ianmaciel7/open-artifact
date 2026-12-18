@@ -49,6 +49,7 @@ import {
   type TemplateModel,
 } from '@openartifactsai/dc';
 import { knownWords } from './text-edit.ts';
+import { withoutAuthoredLinkIds } from './authored-links.ts';
 import { lockSplices, withoutLocks } from './locks.ts';
 import { pageFillSplices, type PageFillEdit } from './page-fill.ts';
 
@@ -298,7 +299,7 @@ export function applyOp(source: string, op: BoardOp): OpResult | null {
       case 'duplicate': {
         const elements = resolveAll(model, op.targets);
         if (!elements) return null;
-        splices = duplicateElements(model, elements).map((splice) => ({ ...splice, text: withoutLocks(splice.text) }));
+        splices = duplicateElements(model, elements).map((splice) => ({ ...splice, text: withoutAuthoredLinkIds(withoutLocks(splice.text)) }));
         break;
       }
       case 'lock': {

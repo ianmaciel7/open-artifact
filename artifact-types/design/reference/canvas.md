@@ -77,6 +77,9 @@ note) becomes part of that artboard and its file goes away.
 
 Keyed by id (`[A-Za-z0-9_-]{1,40}`), as many as you need while the whole index stays under 1 MiB. Every note has `x` and `y`. Stickies and titles also have `text`.
 
+The editor's `#element=<id>` link (**Copy link to selection**; **Copy ID** copies the bare id) opens the note with that
+id. Keep a note's id when you change it. The editor gives new and duplicated notes fresh opaque IDs, so it does not reuse a deleted note's ID. A single framed artboard also supports these actions, using a saved path-independent ID.
+
 - `kind: "title1"` is a title over SEVERAL artboards, never over one (a frame's name strip already
   shows its `title` or file name): one bold 72 px line. Set `maxW` to its row's width (`maxH` if it is
   tight): longer text shrinks to fit. Put it at least 223 px above its row, clear of the name strips,

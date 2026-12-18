@@ -66,6 +66,8 @@ export interface BoardEntry {
   w: number;
   h: number;
   title?: string;
+  /** Opaque, path-independent selection link ID for an artboard. */
+  linkId?: string;
   /** Page id; none = the first page. */
   page?: string;
   /** `"fill"`: a page that fills the window in the focused view. */
@@ -449,6 +451,16 @@ export function moveCanvasPage(canvas: Canvas, pageId: string, afterId: string |
     ...canvas, pages, boards: pin(canvas.boards), notes: pin(canvas.notes),
     ...(sections && items !== sections.items ? { sections: { ...sections, items } } : {}),
   };
+}
+
+/** Opaque note identity: new notes must not reuse a deleted note’s link. */
+export function freshNoteId(taken: Iterable<string>, prefix = 'n'): string {
+  const used = new Set(taken);
+  const label = /^[A-Za-z0-9_-]{1,7}$/.test(prefix) ? prefix : 'n';
+  for (;;) {
+    const id = `${label}_${globalThis.crypto.randomUUID().replaceAll('-', '')}`;
+    if (!used.has(id)) return id;
+  }
 }
 
 /** A fresh id not used by `taken`. */

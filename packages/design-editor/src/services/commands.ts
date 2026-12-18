@@ -9,6 +9,7 @@ import {
   copiedBoardMembership,
   freshGroupId,
   freshId,
+  freshNoteId,
   groupItems,
   groupRefusalMessage,
   isLockedObject,
@@ -55,6 +56,7 @@ import { toast } from '@openartifactsai/ui';
 import { detachMarkup, detachRefusal, instanceProps } from '../lib/detach.ts';
 import { freeBoardName, newBoardSource } from '../lib/frame.ts';
 import { importTargets, instanceWordsMessage, instanceWordsSource, textEditOptions } from '../lib/text-edit.ts';
+import { sourceForArtboardCopy } from '../lib/authored-links.ts';
 import { isElementLocked, LOCKED_MESSAGE, lockVerdict, withoutLocks } from '../lib/locks.ts';
 import type { Address, BoardOp } from '../lib/ops.ts';
 import { flipTransform } from '../lib/transform.ts';
@@ -210,7 +212,8 @@ function duplicateObjects(doc: ReturnType<typeof useDocument.getState>, boards: 
     taken.add(name);
     const at = by ? { x: Math.round(entry.x + by.dx), y: Math.round(entry.y + by.dy) } : { x: entry.x + entry.w + 80 };
     // The copy stays on this page, so it keeps a section that is still there.
-    useDocument.getState().createBoard(name, source, { ...copiedBoardMembership(doc.canvas, withoutLock(entry)), ...at });
+    const { linkId: _linkId, ...copy } = withoutLock(entry);
+    useDocument.getState().createBoard(name, sourceForArtboardCopy(source), { ...copiedBoardMembership(doc.canvas, copy), ...at });
     newBoards.push(name);
   }
   let newNotes: string[] = [];
@@ -1248,7 +1251,7 @@ export function addNote(kind: CanvasNote['kind'] | undefined, at: { x: number; y
   const doc = useDocument.getState();
   if (doc.readOnly) return null;
   const view = useView.getState();
-  const id = freshId('n', Object.keys(doc.canvas.notes));
+  const id = freshNoteId(Object.keys(doc.canvas.notes));
   let note: CanvasNote = { x: Math.round(at.x), y: Math.round(at.y), text: '', ...extra };
   if (kind && kind !== 'sticky') note.kind = kind;
   if (kind === 'title1') Object.assign(note, { maxW: 1200, size: 24, bold: false }, extra);

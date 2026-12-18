@@ -11,6 +11,7 @@ import { noteHtml } from '../lib/note-html.ts';
 import { arrangeLayers, boundsOf, dropPoint, layerPatch, staysInPlace, styledMarkup, type Layer } from '../lib/paste-layers.ts';
 import { writeBackPatch } from '../lib/layout-write-back.ts';
 import { withoutLocks } from '../lib/locks.ts';
+import { withoutAuthoredLinkIds } from '../lib/authored-links.ts';
 import type { Address, BoardOp } from '../lib/ops.ts';
 import { useDocument } from '../state/document.ts';
 import { useView, type ElementSelection } from '../state/view.ts';
@@ -202,7 +203,7 @@ export function pasteAsLayers(payload: ClipboardPayload, board: string, place: L
     if (!markup) return { kind: 'fallback' };
   }
   const target = place.container ? { tid: place.model.tidOf.get(place.container)!, path: elementPath(place.model, place.container) } : null;
-  const insert: BoardOp = { kind: 'insert', target, position: 'last-child', html: markup.html, helmet: markup.helmet };
+  const insert: BoardOp = { kind: 'insert', target, position: 'last-child', html: withoutAuthoredLinkIds(markup.html), helmet: markup.helmet };
   // Positioning the container and inserting the layers are one step: when
   // the insert is refused, changes nothing or throws, the container's new
   // `position` is taken back too, so "nothing changed" stays true.
