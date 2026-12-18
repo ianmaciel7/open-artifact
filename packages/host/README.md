@@ -508,8 +508,11 @@ There are four ways to get an artifact onto the host:
 - **Import on the server:** `node packages/host/src/node/main.ts import <folder|zip> [--owner <email>]`. In Docker
   (**not run here**), first copy the zip into the volume:
   `docker compose cp my.zip host:/data/my.zip && docker compose exec host node packages/host/src/node/main.ts import /data/my.zip`.
-- **Upload:** `POST /api/open-artifacts.artifacts.import` takes a `.zip` of up to 100 MiB from a signed-in person. The
-  home page's Upload button (or dropping a `.zip` on the page) uses it.
+- **Upload:** From the library root choose **Upload** or drop a native artifact ZIP (from its Export tab's **Whole
+  folder (.zip)**). To import into a private folder you own, open that folder first and choose **Upload here**, or
+  drop the ZIP there. The UI shows upload progress and waits for the host to check the archive before opening it.
+  The self-hosted Node server accepts up to 100 MiB; a Cloudflare deployment may advertise a lower limit. This upload
+  does not convert an arbitrary project ZIP or accept TAR.GZ.
 - **Link a computer's daemon and publish** (next section).
 - **Create one over remote MCP.**
 

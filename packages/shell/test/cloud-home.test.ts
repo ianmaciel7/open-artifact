@@ -24,6 +24,7 @@ import {
   uploadFailure,
   uploadPercent,
   uploadStep,
+  uploadTarget,
   type UploadState,
 } from '../src/home/upload.ts';
 
@@ -93,11 +94,23 @@ describe('an upload', () => {
     });
     assert.deepEqual(uploadFailure({ status: 415, code: 'invalid_argument', message: 'Send it as application/zip.' }), { key: 'uploadNotZip' });
     assert.deepEqual(uploadFailure({ status: 400, code: 'not_artifact', message: "The archive is not an artifact: it holds no known type's marker file." }), { key: 'uploadNotArtifact' });
-    assert.deepEqual(uploadFailure({ status: 400, code: 'invalid_archive', message: 'This file is not a zip.' }), { key: 'uploadNotArtifact' });
+    assert.deepEqual(uploadFailure({ status: 400, code: 'invalid_archive', message: 'This file is not a zip.' }), { key: 'uploadInvalidArchive' });
     assert.deepEqual(uploadFailure({ status: 400, code: 'unsupported', message: 'The motion type is not installed on this host.' }), { key: 'uploadTypeMissing', vars: { type: 'motion' } });
     assert.deepEqual(uploadFailure({ status: 409, code: 'exists', message: 'x exists already.' }), { key: 'uploadConflict' });
     assert.deepEqual(uploadFailure({ status: 500, code: 'error', message: 'Boom.' }), { key: 'uploadFailed', vars: { error: 'Boom.' } });
     assert.deepEqual(uploadFailure({ status: 502, code: 'error', message: '' }), { key: 'uploadFailed', vars: { error: 'HTTP 502' } });
+  });
+
+  it('uses the selected folder only if the host supports folder uploads', () => {
+    const url = '/api/open-artifacts.artifacts.import';
+    assert.deepEqual(uploadTarget(url, null, false), { url });
+    assert.deepEqual(uploadTarget(url, 'f/a&b', false), { said: { key: 'uploadFolderUnsupported' } });
+    assert.deepEqual(uploadTarget(url, 'f/a&b', true), { url: `${url}?folderId=f%2Fa%26b` });
+    assert.equal(importedId('{"id":"art_1","folderId":"fld_1"}', 'fld_1'), 'art_1');
+    assert.equal(importedId('{"id":"art_1","folderId":null}', 'fld_1'), null);
+    assert.equal(importedId('{"id":"art_1","folderId":"fld_2"}', 'fld_1'), null);
+    assert.equal(importedId('{"id":"art_1"}', 'fld_1'), null);
+    assert.deepEqual(uploadFailure({ status: 404, code: 'not_found', message: 'Folder not found.' }), { key: 'uploadFolderUnavailable' });
   });
 
   it("reads the host's answer: the new id, or its {code, message} (a proxy's page counts as no message)", () => {
@@ -129,6 +142,8 @@ describe('an upload', () => {
   it('reads the upload limit from the home boot', () => {
     const home = { user: null, appOrigin: 'https://oa.example', signInUrl: '/in', signOutUrl: '/out' };
     assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 33554432 } } }), { cloud: { ...home, limits: { importBytes: 33554432 } } });
+    assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 33554432, importToFolder: true } } }), { cloud: { ...home, limits: { importBytes: 33554432, importToFolder: true } } });
+    assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 33554432, importToFolder: 'true' } } }), { cloud: { ...home, limits: { importBytes: 33554432 } } });
     assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 'big' } } }), { cloud: home });
     assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 0 } } }), { cloud: home });
     assert.deepEqual(homeBootOf({ cloud: { ...home, limits: null } }), { cloud: home });

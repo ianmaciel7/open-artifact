@@ -298,27 +298,44 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     if (type !== ARCHIVE_CONTENT_TYPE && type !== 'application/x-zip-compressed') {
       throw httpError('invalid_argument', 'Send the artifact archive (the Shell\'s "Download .zip") as Content-Type: application/zip.', { status: 415 });
     }
+    const query = new URL(request.url).searchParams;
+    const folderId = query.get('folderId');
+    if (folderId !== null) {
+      if (!folderId || query.getAll('folderId').length !== 1) throw invalid('Choose one library folder or omit folderId for the library root.');
+      const target = await folderRoleOf(ctx, auth.principal, folderId);
+      if (!target.folder || !target.role) throw httpError('not_found', 'No such library folder.', { status: 404 });
+      if (target.folder.ownerUser !== person.id || target.facts.folders.some((f) => f.generalAccess !== 'restricted') || target.facts.grants.length) {
+        throw refused('Choose a private library folder you own.');
+      }
+    }
+    const expected = request.headers.get('x-open-artifacts-sha256');
+    if (expected !== null && !/^[0-9a-f]{64}$/i.test(expected)) throw invalid('X-Open-Artifacts-SHA256 must be the archive SHA-256 (64 hexadecimal characters).');
     const bytes = await readBody(request, ctx.importMaxBytes ?? IMPORT_MAX_BYTES);
     if (bytes.byteLength === 0) throw invalid('The archive is empty.');
+    const digest = expected === null ? null : await sha256Hex(bytes);
+    if (expected !== null && digest !== expected.toLowerCase()) throw invalid('The ZIP does not match its SHA-256. Nothing was imported.');
     await guards.import(ctx, auth.principal, { type: null, bytes: bytes.byteLength, via: 'library' });
     const id = newArtifactId(ctx.now());
     const imported = await ctx.importArchive(id, bytes);
-    if (!ctx.typeInfo(imported.type)) throw httpError('unsupported', `The ${imported.type} type is not installed on this host.`, { status: 400 });
     const title = imported.title.trim().slice(0, MAX_TITLE) || 'Untitled';
-    if (ctx.plugins) {
-      // Now the type is known: a guard may still refuse it, and the unpacked folder goes with the refusal.
-      try {
-        await guards.create(ctx, auth.principal, { type: imported.type, title, via: 'import' });
-      } catch (error) {
-        await Promise.resolve(ctx.removeArtifact?.(id)).catch(() => undefined);
-        throw error;
-      }
+    let row: ArtifactRow;
+    try {
+      if (!ctx.typeInfo(imported.type)) throw httpError('unsupported', `The ${imported.type} type is not installed on this host.`, { status: 400 });
+      await guards.create(ctx, auth.principal, { type: imported.type, title, via: 'import' });
+      // Placement and publication are one catalog write. Recheck the destination's privacy
+      // and ownership there, in case the folder changed while the archive was unpacking.
+      row = await ctx.catalog.createArtifact({ id, type: imported.type, title, ownerUser: person.id, privateFolderId: folderId });
+    } catch (error) {
+      // Never remove a published artifact if a catalog outcome was uncertain.
+      await (async () => {
+        if (ctx.removeArtifact && !(await ctx.catalog.getArtifact(id))) await ctx.removeArtifact(id);
+      })().catch((cleanup) => ctx.log(`library: could not remove unpublished import ${id}: ${String(cleanup)}`));
+      throw error;
     }
-    const row = await ctx.catalog.createArtifact({ id, type: imported.type, title, ownerUser: person.id });
-    await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, artifactId: id, action: 'artifact.import', detail: { type: imported.type, bytes: bytes.byteLength } });
+    await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, artifactId: id, action: 'artifact.import', detail: { type: imported.type, bytes: bytes.byteLength, folderId, ...(digest ? { sha256: digest } : {}) } });
     ctx.events.emit('artifact-changed', { id });
     emitEvent(ctx, 'artifact.created', { ...eventBase(row, auth.principal), via: 'import' });
-    return json(await artifactViewFor(ctx, row, 'owner', person), { status: 201 });
+    return json(await artifactViewFor(ctx, row, 'owner', person), { status: 201, ...(digest ? { headers: { 'x-open-artifacts-sha256': digest } } : {}) });
   });
 
   router.post('/api/open-artifacts.artifacts.ask', async (request, ctx) => {

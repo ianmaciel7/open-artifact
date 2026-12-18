@@ -10,7 +10,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, request, type IncomingHttpHeaders, type IncomingMessage } from 'node:http';
@@ -199,11 +199,21 @@ describe('host end to end (P1)', () => {
     await writeZip(await archiveEntries(SAMPLE), async (chunk) => {
       chunks.push(chunk);
     });
-    const imported = await at('POST', '/api/open-artifacts.artifacts.import', owner, new Uint8Array(Buffer.concat(chunks)), { 'content-type': 'application/zip' });
+    const [uploader] = await host.catalog.listUsers();
+    assert.ok(uploader);
+    const target = await host.catalog.createFolder({ name: 'Verified ZIP import', createdBy: uploader.id });
+    const archive = new Uint8Array(Buffer.concat(chunks));
+    const digest = createHash('sha256').update(archive).digest('hex');
+    const imported = await at('POST', `/api/open-artifacts.artifacts.import?folderId=${target.id}`, owner, archive, {
+      'content-type': 'application/zip', 'x-open-artifacts-sha256': digest,
+    });
+    assert.equal(imported.headers['x-open-artifacts-sha256'], digest);
     assert.equal(imported.status, 201, imported.body);
     const view = json<ArtifactView>(imported);
     assert.equal(view.type, 'whiteboard');
     assert.equal(view.role, 'owner');
+    assert.equal(view.folderId, target.id);
+    assert.equal(await host.catalog.artifactFolderId(view.id), target.id);
     // The title is where the type keeps it (its manifest's `titleFrom`), not the zip's folder name.
     assert.equal(view.title, 'Whiteboard element test');
     const id = view.id;

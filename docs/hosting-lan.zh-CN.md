@@ -343,6 +343,8 @@ curl -s -b jar -H 'Origin: http://192.168.1.20:4900' -H 'content-type: applicati
   --data-binary @team-board.zip http://192.168.1.20:4900/api/open-artifacts.artifacts.import
 ```
 
+**导入 API 选项：**传入 `?folderId=fld_…`，可将新作品直接放入你拥有的私有作品库文件夹。如果文件夹无法访问、已共享或在导入期间发生变化，请求会失败，不会改存到作品库顶层。不传此参数则导入到顶层。如需校验 ZIP 原始字节，请在 `X-Open-Artifacts-SHA256` 请求头中传入 64 位十六进制 SHA-256；服务器在解包前校验，并用同名响应头返回已验证的摘要。此端点不会对重试请求去重。
+
 **预期：**一个 JSON 回答，开头是 `{"id":"art_…","url":"http://192.168.1.20:4900/a/art_…","title":…`。zip 里必须是一个只装
 文件的文件夹：对文件夹里的内容直接 `zip -r` 会被拒绝，提示 `".artifact.json" is at the top of the zip; an artifact
 archive holds one folder.`；带文件夹条目的会被拒绝，提示 `"team-board/" is a folder entry …`；在文件夹的上一级运行

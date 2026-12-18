@@ -189,6 +189,74 @@ describe('app origin rules', () => {
       assert.equal((await upload(sam.cookie, JSON.stringify({ type: 'design' }), 'application/x-zip-compressed')).status, 201);
     });
 
+    it('imports a digest-checked archive directly into an owned private folder', async () => {
+      const root = await app.catalog.createFolder({ name: 'Import root', createdBy: sam.user.id });
+      const folder = await app.catalog.createFolder({ name: 'Destination', parentId: root.id, createdBy: sam.user.id });
+      const body = JSON.stringify({ type: 'design', title: 'Filed archive' });
+      const sha256 = createHash('sha256').update(body).digest('hex');
+      const response = await app.fetch(`/api/open-artifacts.artifacts.import?folderId=${folder.id}`, {
+        cookie: sam.cookie, body, headers: { 'content-type': 'application/zip', 'x-open-artifacts-sha256': sha256.toUpperCase() },
+      });
+      assert.equal(response.status, 201);
+      assert.equal(response.headers.get('x-open-artifacts-sha256'), sha256);
+      const view = (await response.json()) as ArtifactView;
+      assert.equal(view.folderId, folder.id);
+      assert.equal(view.shared, false);
+      assert.equal(await app.catalog.artifactFolderId(view.id), folder.id);
+      assert.match(await (await app.fetch('/', { cookie: sam.cookie })).text(), /"importToFolder":true/);
+    });
+
+    it('refuses digest mismatches and nonprivate destinations without filing an artifact', async () => {
+      const other = await app.catalog.createFolder({ name: 'Other importer', createdBy: ada.user.id });
+      const shared = await app.catalog.createFolder({ name: 'Shared parent', createdBy: sam.user.id });
+      const leaf = await app.catalog.createFolder({ name: 'Nested under shared', parentId: shared.id, createdBy: sam.user.id });
+      await app.catalog.upsertFolderGrant({ folderId: shared.id, subjectKind: 'user', subject: ada.user.id, role: 'viewer', createdBy: sam.user.id });
+      const before = await app.catalog.countOwnedArtifacts(sam.user.id);
+      const body = JSON.stringify({ type: 'design', title: 'Refused archive' });
+      const route = '/api/open-artifacts.artifacts.import';
+      const post = (query = '', digest?: string) => app.fetch(route + query, {
+        cookie: sam.cookie, body, headers: { 'content-type': 'application/zip', ...(digest ? { 'x-open-artifacts-sha256': digest } : {}) },
+      });
+      assert.equal((await post('', 'invalid digest')).status, 400);
+      const wrong = await post('', '0'.repeat(64));
+      assert.equal(wrong.status, 400);
+      assert.match(await wrong.text(), /does not match its SHA-256/);
+      assert.equal((await post('?folderId=')).status, 400);
+      assert.equal((await post('?folderId=fld_missing')).status, 404);
+      assert.equal((await post(`?folderId=${other.id}`)).status, 404);
+      assert.equal((await post(`?folderId=${leaf.id}`)).status, 403);
+      assert.equal(await app.catalog.countOwnedArtifacts(sam.user.id), before);
+    });
+
+    it('cleans up a staged archive when the destination loses privacy during import', async () => {
+      const staged: string[] = [];
+      const removed: string[] = [];
+      let shareDuringImport: (() => Promise<unknown>) | undefined;
+      const isolated = await makeApp({
+        importArchive: async (id) => {
+          staged.push(id);
+          await shareDuringImport?.();
+          return { type: 'design', title: 'Staged archive' };
+        },
+      });
+      try {
+        const uploader = await isolated.person('Uploader');
+        const viewer = await isolated.person('Viewer');
+        const folder = await isolated.catalog.createFolder({ name: 'Changes during import', createdBy: uploader.user.id });
+        shareDuringImport = () => isolated.catalog.upsertFolderGrant({ folderId: folder.id, subjectKind: 'user', subject: viewer.user.id, role: 'viewer', createdBy: uploader.user.id });
+        isolated.ctx.removeArtifact = async (id) => { removed.push(id); };
+        const response = await isolated.fetch(`/api/open-artifacts.artifacts.import?folderId=${folder.id}`, {
+          cookie: uploader.cookie, body: 'test archive', headers: { 'content-type': 'application/zip' },
+        });
+        assert.equal(response.status, 409);
+        assert.equal(staged.length, 1);
+        assert.deepEqual(removed, staged);
+        assert.equal(await isolated.catalog.countOwnedArtifacts(uploader.user.id), 0);
+      } finally {
+        await isolated.close();
+      }
+    });
+
     it('refuses: no person, the wrong type, nothing, not an artifact, a type this host lacks, too big', async () => {
       const guestOnly = `${guestCookie(app.config, board.id).name}=whatever`;
       const before = (await app.catalog.listArtifactsFor({ id: sam.user.id, email: null, emailVerified: false })).length;

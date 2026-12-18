@@ -138,12 +138,14 @@ export function uploadFailure(failure: UploadFailure): Said {
     // Another limit (files in the zip, one file's size): the host's own words say which.
     return message ? { key: 'uploadTooLargeSaid', vars: { error: message } } : { key: 'uploadTooLarge' };
   }
+  if (status === 404) return { key: 'uploadFolderUnavailable' };
   if (status === 415) return { key: 'uploadNotZip' };
   if (status === 409) return { key: 'uploadConflict' };
   if (status === 400) {
     // The site does not have the artifact's type (the host says "The <type> type is not installed on this host.").
     const type = /The (\S+) type is not installed/.exec(message)?.[1];
     if (code === 'unsupported' || type) return type ? { key: 'uploadTypeMissing', vars: { type } } : { key: 'uploadFailed', vars: { error: message } };
+    if (code === 'invalid_archive') return { key: 'uploadInvalidArchive' };
     return { key: 'uploadNotArtifact' };
   }
   if (status === 429) return { key: 'uploadBusy' };
@@ -167,11 +169,23 @@ export function failureOfAnswer(status: number, body: string): UploadFailure {
   return { status, code, message };
 }
 
-/** The new artifact's id from an import's 201 answer, or `null` when the answer is not one. */
-export function importedId(body: string): string | null {
+/**
+ * A destination is the open folder (root when none is open). Old hosts ignore unknown query parameters,
+ * so never send a folder import to a host that has not advertised placement support.
+ */
+export function uploadTarget(url: string, folderId: string | null, importToFolder: boolean): { url: string } | { said: Said } {
+  if (folderId === null) return { url };
+  if (!importToFolder) return { said: { key: 'uploadFolderUnsupported' } };
+  return { url: `${url}?${new URLSearchParams({ folderId })}` };
+}
+
+/** The new artifact's id; when a folder was explicit, only accept a response confirming that destination. */
+export function importedId(body: string, expectedFolder?: string): string | null {
   try {
     const value: unknown = JSON.parse(body);
-    const id = value && typeof value === 'object' ? (value as { id?: unknown }).id : undefined;
+    if (!value || typeof value !== 'object') return null;
+    const { id, folderId } = value as { id?: unknown; folderId?: unknown };
+    if (expectedFolder !== undefined && folderId !== expectedFolder) return null;
     return typeof id === 'string' && id ? id : null;
   } catch {
     return null;

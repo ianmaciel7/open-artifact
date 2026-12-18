@@ -164,11 +164,12 @@ export function sitePeople(people: HostConfig['sharePeople']): Pick<ShellCloud, 
 
 /** The home page's boot (`returnTo`: where signing in comes back to; a type's page passes its own path). */
 export function homeBoot(ctx: AppCtx, principal: Principal, returnTo = '/'): HomeBoot {
+  const limits = { importBytes: ctx.importMaxBytes ?? IMPORT_MAX_BYTES, importToFolder: true };
   return {
     cloud: {
       ...cloudAccount(ctx, principal, returnTo),
       ...(ctx.trashDays !== undefined ? { trashDays: ctx.trashDays } : {}),
-      limits: { importBytes: ctx.importMaxBytes ?? IMPORT_MAX_BYTES },
+      limits,
       ...(ctx.siteTypes ? { siteTypes: true } : {}),
     },
   };

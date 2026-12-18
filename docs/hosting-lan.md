@@ -365,6 +365,8 @@ curl -s -b jar -H 'Origin: http://192.168.1.20:4900' -H 'content-type: applicati
   --data-binary @team-board.zip http://192.168.1.20:4900/api/open-artifacts.artifacts.import
 ```
 
+**Import API options:** pass `?folderId=fld_…` to put the new artifact directly in a private library folder you own. If the folder is inaccessible, shared, or changes during import, the request fails without falling back to the library root. Omit it for the root. To verify the exact ZIP bytes, send the 64-character hexadecimal SHA-256 in `X-Open-Artifacts-SHA256`. The server checks it before unpacking and returns the verified digest in the same response header. This endpoint does not deduplicate retries.
+
 **Expect:** a JSON answer starting `{"id":"art_…","url":"http://192.168.1.20:4900/a/art_…","title":…`. A zip must hold
 one folder with files only: one made with `zip -r` of the folder's contents is refused with `".artifact.json" is at
 the top of the zip; an artifact archive holds one folder.`, and one with folder entries with `"team-board/" is a

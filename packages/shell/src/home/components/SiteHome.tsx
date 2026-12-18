@@ -150,11 +150,12 @@ export function startSiteLibrary(): () => void {
 function UploadTool() {
   const input = useRef<HTMLInputElement>(null);
   const busy = useHome((state) => uploadBusy(state.upload));
+  const folderId = usePage((state) => state.folder);
   return (
     <>
       <button type="button" className="oa-tool" data-label="true" disabled={busy} title={t('uploadHint')} onClick={() => input.current?.click()}>
         <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
-        <span className="oa-tool-text">{t('upload')}</span>
+        <span className="oa-tool-text">{t(folderId ? 'uploadHere' : 'upload')}</span>
       </button>
       <input
         ref={input}
@@ -166,7 +167,7 @@ function UploadTool() {
           const files = [...(event.target.files ?? [])];
           // The same file can be picked again after a failure.
           event.target.value = '';
-          uploadFiles(files);
+          uploadFiles(files, folderId);
         }}
       />
     </>
@@ -235,6 +236,7 @@ function DropZone({ children }: { children: ReactNode }) {
   const [over, setOver] = useState(false);
   const depth = useRef(0);
   const inSettings = usePage((s) => s.settings !== null) && sections.length > 0;
+  const folderId = usePage((state) => state.folder);
   const files = (event: DragEvent): boolean => signedIn && !inSettings && dragHasFiles([...event.dataTransfer.types]);
   return (
     <div
@@ -261,7 +263,7 @@ function DropZone({ children }: { children: ReactNode }) {
         event.preventDefault();
         depth.current = 0;
         setOver(false);
-        uploadFiles([...event.dataTransfer.files]);
+        uploadFiles([...event.dataTransfer.files], folderId);
       }}
     >
       {children}
@@ -269,7 +271,7 @@ function DropZone({ children }: { children: ReactNode }) {
         <div className="oa-site-drop">
           <span>
             <Upload size={16} aria-hidden="true" />
-            {t('uploadDrop')}
+            {t(folderId ? 'uploadDropHere' : 'uploadDrop')}
           </span>
         </div>
       )}
