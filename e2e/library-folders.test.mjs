@@ -123,7 +123,9 @@ describe('library folders on the home page', { skip: skip() }, () => {
       assert.equal(wrote.error, undefined, JSON.stringify(wrote.error));
       ids[key] = idOf(made.url);
     }
-    ctx.browser = await launch({ width: 1280, height: 860 });
+    // Native drag from a card to the heading requires both endpoints in one viewport.
+    // Scrolling the second endpoint into view would otherwise move the measured source.
+    ctx.browser = await launch({ width: 1280, height: 1440 });
 
     // A thumbnail for each page, as the Shell's capture sends one (a 1200×630 JPEG), so a folder's card shows them.
     const blank = await ctx.browser.load('about:blank', { settle: 0 });
