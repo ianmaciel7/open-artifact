@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { type DiskDoc, docFromDisk } from '@openartifactsai/docs-core';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import type { DocCallAnswer, DocFrame, DocSessionResponse, DocTabResponse } from '@openartifactsai/runtime/doc-api';
@@ -181,8 +182,15 @@ describe('docs on the type server', () => {
     assert.equal((replayed as { replayed?: boolean }).replayed, true);
     assert.equal(texts((await post<DocTabResponse>('_api/doc/read', { tab: file.id })).doc as unknown as DiskDoc)[1], 'Goals for the quarter. Go!');
 
-    // Page B's stream closed, which let its session go: it takes a new one.
-    const b2 = await post<DocSessionResponse>('_api/doc/session', { client: 'page-b' });
+    // Client-side cancellation can resolve before the server has released the session.
+    // Wait for the replacement rather than submitting an edit with the closing session.
+    const deadline = Date.now() + 4000;
+    let b2 = await post<DocSessionResponse>('_api/doc/session', { client: 'page-b' });
+    while (b2.sess === b.sess && Date.now() < deadline) {
+      await delay(20);
+      b2 = await post<DocSessionResponse>('_api/doc/session', { client: 'page-b' });
+    }
+    assert.ok(b2.sess && b2.sess !== b.sess, 'Page B received a new session after server-side disconnect');
     const gone = await post<DocCallAnswer>('_api/doc/call', {
       client: 'page-b',
       sess: b2.sess,
