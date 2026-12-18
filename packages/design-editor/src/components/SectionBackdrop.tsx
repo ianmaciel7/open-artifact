@@ -164,6 +164,11 @@ export function SectionHandles({ items, boardPaths, onTitleHover }: { items: rea
         const base = camera.y + (item.y + item.h) * camera.zoom;
         const cornerLeft = right - corner / 2, cornerTop = base - corner / 2;
         return <div key={id} className="design-section-control-group">
+          {selected === id ? <svg className="design-section-selected-frame" data-selected-section-frame={id}
+            aria-hidden="true" width={item.w * camera.zoom} height={item.h * camera.zoom}
+            viewBox={`0 0 ${item.w} ${item.h}`} style={{ left: camera.x + item.x * camera.zoom, top: camera.y + item.y * camera.zoom }}>
+            <path d={shapePathData('frame', item.w, item.h)} vectorEffect="non-scaling-stroke" />
+          </svg> : null}
           {!overlapsBoard(left, bottom - 22 * visualScale, width, 22 * visualScale) ?
             titleEdit?.id === id ? <input
               key={`section-title-${id}`} className="design-section-title-input" data-section-title-input={id}

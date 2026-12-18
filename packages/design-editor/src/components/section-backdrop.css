@@ -130,3 +130,15 @@
   border-radius: 3px;
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
 }
+
+/* Selection outlines the entire section without blocking any artboard hit targets. */
+.design-section-selected-frame {
+  position: absolute;
+  pointer-events: none;
+  overflow: visible;
+}
+.design-section-selected-frame path {
+  fill: none;
+  stroke: var(--color-chrome-accent);
+  stroke-width: 1.5;
+}

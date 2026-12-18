@@ -160,6 +160,19 @@ it('Design sections render on their own page without intercepting artboards', { 
       const titleInput = '[data-section-title-input="section-one"]';
       await clickOn(edit, handle);
       assert.ok(await edit.evaluate(`(${handle}).getAttribute('aria-pressed') === 'true' && !document.querySelector('[role=dialog]')`));
+      const selectedFrame = '[data-selected-section-frame="section-one"]';
+      assert.ok(await edit.waitFor(`!!document.querySelector('${selectedFrame}')`));
+      assert.deepEqual(await edit.evaluate(`(() => {
+        const outline = document.querySelector('${selectedFrame}');
+        const frame = document.querySelector('${first}');
+        const a = outline.getBoundingClientRect(), b = frame.getBoundingClientRect();
+        return [getComputedStyle(outline).pointerEvents, getComputedStyle(outline.querySelector('path')).fill,
+          Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1];
+      })()`), ['none', 'none', true]);
+      assert.deepEqual(index().boards['Main.dc.html'], boardBefore);
+      await edit.evaluate(`document.querySelector('[data-canvas-surface]').focus()`);
+      assert.ok(await edit.waitFor(`!document.querySelector('${selectedFrame}')`));
+      await clickOn(edit, handle);
       await edit.press('Enter');
       assert.ok(await edit.waitFor(`document.activeElement === document.querySelector('${titleInput}')`));
       await edit.evaluate(`document.querySelector('${titleInput}').value = 'Canceled title'`);
