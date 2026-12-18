@@ -155,6 +155,7 @@ export function App() {
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <Nav />
         <main
+          data-ds-content
           onScroll={trackSection}
           ref={main}
           className="min-w-0 flex-1 overflow-y-auto"
@@ -172,9 +173,9 @@ export function App() {
           style={commenting ? ({ '--comment-cursor': COMMENT_CURSOR } as CSSProperties) : undefined}
         >
           <div className="ds-pages mx-auto max-w-[1040px] px-4 pb-32 pt-5 lg:px-10">
-            {section === 'files' && <Files />}
+            {section === 'files' && <div data-system-section="files" tabIndex={-1}><Files /></div>}
             {(section !== 'files' || intake) && sections.map((id) => (
-              <div key={id} hidden={section === 'files'} data-system-section={id} id={`ds-page-${id}`} className="ds-sheet mb-5 scroll-mt-5 rounded-xl border border-line bg-surface p-5 lg:p-8">
+              <div key={id} hidden={section === 'files'} tabIndex={-1} data-system-section={id} id={`ds-page-${id}`} className="ds-sheet mb-5 scroll-mt-5 rounded-xl border border-line bg-surface p-5 lg:p-8">
                 {id === 'overview' && (empty || intake) ? <Welcome setIntake={setIntake} intakeDrop={intakeDrop} /> : <Section id={id} />}
               </div>
             ))}

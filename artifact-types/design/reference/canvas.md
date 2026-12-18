@@ -77,6 +77,9 @@ note) becomes part of that artboard and its file goes away.
 
 Keyed by id (`[A-Za-z0-9_-]{1,40}`), as many as you need while the whole index stays under 1 MiB. Every note has `x` and `y`. Stickies and titles also have `text`.
 
+The editor's `#element=<id>` link (**Copy link to selection**; **Copy ID** copies the bare id) opens the note with that
+id. Keep a note's id when you change it. The editor gives new and duplicated notes fresh opaque IDs, so it does not reuse a deleted note's ID. A single framed artboard also supports these actions, using a saved path-independent ID.
+
 - `kind: "title1"` is a title over SEVERAL artboards, never over one (a frame's name strip already
   shows its `title` or file name): one bold 72 px line. Set `maxW` to its row's width (`maxH` if it is
   tight): longer text shrinks to fit. Put it at least 223 px above its row, clear of the name strips,
@@ -172,3 +175,9 @@ in it a note drops, is a warning: `Note "<id>" css "<key>" is ignored: …`.
 ### Local HTML embeds
 
 On an empty canvas, open the context menu and select **Add HTML embed**. This is a canvas object, not an artboard or a web URL. **Open HTML embed** lets you edit local source, run it in an isolated preview, and apply source and optional JSON state to the canvas. Changes are explicit and undoable. Escape exits the preview before closing the dialog. The object does not execute on the canvas or flatten into an artboard. To show an image without running the source, choose an optional **Static PNG preview** (up to 512 KiB and 2048 × 2048, no animation), then apply the changes. It appears on the canvas and in the Figma page HTML; it does not update automatically. Without it, the Figma page HTML retains an inert placeholder. Neither option includes the source or state. Individual artboard and raster exports are unchanged. The project ZIP keeps the original canvas record. Network resources, nested frames and external websites are unsupported.
+
+### Native section metadata (v1)
+
+`sections` is optional: `{"v":1,"items":{"id":{"title":"Section","x":0,"y":0,"w":960,"h":640,"page":"optional-page-id"}}}`. Membership is a single optional `section` id on each board. Membership must resolve on the same page, including the usual first-page default. A `section` that names no section on the board's page (for example after a concurrent removal) counts as no membership: the check warns, and the next section edit drops it. Pasted artboards leave their section; a duplicate keeps it only while that section is on its page. Bounds are finite; sizes are 48–100,000 canvas pixels. Up to 256 sections, each with a nonblank title up to 200 characters. Removing a section removes its membership metadata, not the artboards. A group move is one atomic edit and refuses a locked member. Omitted or unrecognized formats are not rewritten. The Design editor offers creation, adding artboards to existing sections, detachment and **Manage sections…** (rename, position, resize and remove) in the canvas context menu. Dragging a visible title moves the group in one undo step; click the title to open settings. Drag the lower-right corner to resize the frame without moving or scaling its artboards. Changes saved together are one undo step. Reordering pages preserves the effective page of sections without an explicit page ID. Deleting a page removes that page’s section frames together with its artboards and notes in one undo step. Do not use `notes.kind="section"`.
+
+The local type-server command `design-sections <dir>` lists section IDs, bounds, page IDs and artboard paths as JSON without writing files.

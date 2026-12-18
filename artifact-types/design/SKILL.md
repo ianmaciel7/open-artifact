@@ -46,12 +46,14 @@ Read `<root>/project/canvas.json`: none, or `boards` empty: if just made, see Cr
 Tell the person what happens on the canvas, never the mechanism.
 When your reply mentions an artboard or a canvas page, give its link: the editor's `url` followed by `#artboard-<name>` (the
 artboard selected and in view), `#play-<name>` (running: an interactive artboard as a screen of Prototype view, any other
-on the canvas) or `#page-<id>` (a page id from the index).
+on the canvas) or `#page-<id>` (a page id from the index). A note's link is `#element=<id>`, its key under `notes`
+(the note selected and in view); new notes and duplicates receive fresh opaque IDs.
+In the shell, a single note's context menu has **Copy link to selection** and **Copy ID**. A copied selection link does not invite anyone or change access.
 `<name>` is its path under `project/` without `.dc.html`, in lower case, each run of other characters one `-`
 (`screens/Sign In.dc.html` → `screens-sign-in`). A name that fits two artboards opens nothing.
 Asked to send it to an app like Canva, to bring it into Figma, for the whole design as files, about blank space at
 the end of an exported page, or for a page at another screen width or a screenshot of it: the person does each from
-**Share → Export** in the shell. Read `reference/make-from-this.md` (What the person exports) before you answer.
+**Share → Export** in the shell. Read `reference/make-from-this.md` (What the person exports) before you answer. A single framed artboard also supports these actions, using a saved path-independent ID.
 
 ## The canvas's files: exact shapes
 
@@ -111,6 +113,10 @@ Work in ONE folder, `<root>` (make it first), each file at its canvas path under
    interactive, commit to one nameable look and state assumptions in a line. If you can ask the person, nothing has
    been asked yet, and the brief leaves two or more decisions open that would change the result, read
    `reference/questions.md` first. Never end on a question nobody can answer: decide and build.
+   If the person selects more than one design system, consult every selected system and ask in the same round
+   which one to follow where they overlap, unless their brief already says. Apply that choice only to the affected
+   styles or components. If no answer is available, continue the non-overlapping work, leave disputed choices
+   unresolved, and note them at handover. Never infer precedence from list, install or stylesheet order.
 2. The system's README names a bundle global (`window.<Ns>`)? MOUNT its real components, never look-alikes: read
    `reference/design-systems.md` now. Everything else stays artboard markup: mount an `x-import` only for an
    existing or shared component, never for your own content.
@@ -268,7 +274,7 @@ from the command line, or to keep it in git: `reference/cli.md`.
 | Read | Before |
 |---|---|
 | `reference/format.md` | a first artboard; repeats, branches, events, child components, prototype links |
-| `reference/canvas.md` | more of the index: notes, pages, pieces, guides |
+| `reference/canvas.md` | more of the index: notes, pages, pieces, guides, sections |
 | `reference/craft.md` | a design call the person pushes back on; landing pages, variations, phone prototypes; a Gemini model |
 | `reference/questions.md` | asking before you build |
 | `reference/design-systems.md` | a design system: reading it, installing it, mounting its components |
@@ -280,8 +286,8 @@ from the command line, or to keep it in git: `reference/cli.md`.
 | `reference/make-from-this.md` | FIRST for an artifact (deck, document, another width) made FROM this canvas: it is not delivered until its link card is on the canvas. Also what the person exports |
 | `reference/cli.md` | working standalone; `delete-asset`, `ds-sync`, `archive`, `show` (a place brought into view); history, undo, sharing from the command line, git |
 
+Native sections (`sections` metadata, editor menu/drag/**Manage sections…**, `design-sections <dir>`): read `reference/canvas.md`; never convert existing `title1` notes.
+
 Optional fidelity contract: if `project/fidelity-contract.json` exists, include its literal structural requirements in the native check. With `enforceOnWrite: true`, supported file-publish paths reject invalid proposed batches. Read `reference/cli.md` for scope and limitations. Never execute arbitrary project scripts to enforce this gate.
 
-### Local HTML embeds
-
-On an empty canvas, open the context menu and select **Add HTML embed**. This is a canvas object, not an artboard or a web URL. **Open HTML embed** lets you edit local source, run it in an isolated preview, and apply source and optional JSON state to the canvas. Changes are explicit and undoable. Escape exits the preview before closing the dialog. The object does not execute on the canvas or flatten into an artboard. To show an image without running the source, choose an optional **Static PNG preview** (up to 512 KiB and 2048 × 2048, no animation), then apply the changes. It appears on the canvas and in the Figma page HTML; it does not update automatically. Without it, the Figma page HTML retains an inert placeholder. Neither option includes the source or state. Individual artboard and raster exports are unchanged. The project ZIP keeps the original canvas record. Network resources, nested frames and external websites are unsupported.
+Local HTML embeds (`kind: "html"`, **Add HTML embed** / **Open HTML embed**): isolated local preview with explicit apply/undo, optional JSON state, and optional **Static PNG preview** (`htmlPoster`, ≤512 KiB, 2048×2048, shown on canvas and Figma page HTML instead of an inert placeholder); never executes on canvas or flattens into artboards. Full contract: `reference/canvas.md`.

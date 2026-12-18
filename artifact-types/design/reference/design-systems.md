@@ -97,12 +97,12 @@ An open canvas takes the new files in at once.
 
 ## First: where a design system keeps itself
 
-Read `<its root>/project/README.md`, never its page, and `<its root>/project/tokens.json` in one message; a file
-that isn't found doesn't exist. Everything the README names is under `<its root>/project/` (`project/api/…`,
-`project/tokens.json`); an upload it names by id is `<its root>/_blobs/<id>.<ext>`. Apart from `tokens.json`, don't
-go looking for files it doesn't name, and when you got only part of it, read the rest (its Consuming section sits at
-the end). No README: say so, never guess; a new system may have tokens and no README yet: its `project/tokens.json`
-alone is then what you read and install.
+Read `<its root>/project/README.md` first, not its page. If you got only part of it, read the rest: its Consuming section
+is at the end. Use that section and `project/api/README.md` to identify the reference cards the task needs. Read only
+those cards, in one parallel batch. Everything the README names is under `<its root>/project/`; an upload it names by
+id is `<its root>/_blobs/<id>.<ext>`. Read `project/tokens.json` when the task needs raw token data or needs to install
+tokens, not merely to consult a component's usage. No README: say so, never guess; a new system may have tokens and
+no README yet, in which case `project/tokens.json` alone is what you read and install.
 
 ## Mounting a design system's components
 

@@ -8,7 +8,7 @@
 import { create } from 'zustand';
 import { escapeAttribute } from '@openartifactsai/dc';
 import { toast } from '@openartifactsai/ui';
-import { freshId, isLockedObject, type CanvasNote } from '@openartifactsai/design-core';
+import { freshNoteId, isLockedObject, type CanvasNote } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { session } from './session.ts';
@@ -328,7 +328,7 @@ function putVideos(done: readonly UploadedVideo[], at: { x: number; y: number },
   const used = new Set(Object.keys(current.canvas.notes));
   const notes: Record<string, CanvasNote> = {};
   done.forEach((video, i) => {
-    const id = freshId('n', used);
+    const id = freshNoteId(used);
     used.add(id);
     ids.push(id);
     notes[id] = { kind: 'image', x: places[i]!.x, y: places[i]!.y, w: sizes[i]!.w, h: sizes[i]!.h, src: video.src, video: video.video, alt: video.alt, ...(page ? { page } : {}) };

@@ -97,13 +97,16 @@ read, never run.
    guideline docs → further `*.md` sections; a component's doc →
    `components/<Comp>/README.md` (first sentence = summary; when to use,
    what the consumer supplies, its props from the types).
-7. **Components — inventory, then one honest route.** List the
-   entry's exported components (name · stories · doc); contexts,
-   providers and hooks get no card. Asked to import a library, or a
-   system from one, the user wants its components: take every exported
-   one unless they name fewer. Asking which is optional; an unanswered
-   question means all of them, never none. Then take one route and say
-   which:
+7. **Components — inventory, selection, then one honest route.** List
+   the entry's exported components (name · stories · doc); contexts,
+   providers and hooks get no card. Ask which to include unless the
+   person already named them or explicitly chose all. No answer leaves
+   the selection pending: proceed with non-component material only and
+   keep any existing component files unchanged. Choosing components is
+   not approval to run the source repository's install or build.
+   This follows [Claude Academy's documented GitHub sync flow](https://academy.claude.com/tutorials/create-a-design-system-with-claude#sync-from-github):
+   inventory, component selection, then separate approval for the build.
+   For the chosen components, take one route and say which:
    - **Published** (a shell, and the package is on npm: its version at
      the ref, else the newest published one; say which): install it with
      its peer dependencies and esbuild into a scratch folder outside

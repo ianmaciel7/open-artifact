@@ -123,7 +123,9 @@ describe('library folders on the home page', { skip: skip() }, () => {
       assert.equal(wrote.error, undefined, JSON.stringify(wrote.error));
       ids[key] = idOf(made.url);
     }
-    ctx.browser = await launch({ width: 1280, height: 860 });
+    // Native drag from a card to the heading requires both endpoints in one viewport.
+    // Scrolling the second endpoint into view would otherwise move the measured source.
+    ctx.browser = await launch({ width: 1280, height: 1440 });
 
     // A thumbnail for each page, as the Shell's capture sends one (a 1200×630 JPEG), so a folder's card shows them.
     const blank = await ctx.browser.load('about:blank', { settle: 0 });
@@ -508,6 +510,257 @@ describe('library folders on the home page', { skip: skip() }, () => {
       await page.close();
     }
   });
+
+  const MOD = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+  const MOD_FLAG = process.platform === 'darwin' ? 4 : 2;
+  const mouseDown = async (page, x, y, modifiers = 0) => {
+    await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
+    await page.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, modifiers });
+  };
+  const mouseMove = async (page, x, y, modifiers = 0) => {
+    await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'left', buttons: 1, modifiers });
+  };
+  const mouseUp = async (page, x, y, modifiers = 0) => {
+    await page.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, modifiers });
+  };
+  const selectedIds = page => page.evaluate("[...document.querySelectorAll('[data-selected=\"true\"]')].map(e => e.dataset.artifact ?? e.dataset.folderCard)");
+
+  it('(l) marquee selection: partial intersection, drag-back-out, 6+ cards, reverse drag, Escape cancel, and autoscroll', T, async () => {
+    const pack = await api('folders.create', { name: 'Marquee Pack', parentId: null });
+    ids.pack = (pack.folder ?? pack).id;
+    const sub = await api('folders.create', { name: 'Subpack', parentId: ids.pack });
+    ids.subpack = (sub.folder ?? sub).id;
+    ids.packItems = [];
+    const caller = { session: 'maker-1', workspace: ctx.workspace };
+    for (let i = 1; i <= 7; i++) {
+      const title = `Pack ${i}`;
+      const made = await ctx.host.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title, open: 'never' }, caller);
+      assert.equal(made.error, undefined, JSON.stringify(made.error));
+      const id = idOf(made.url);
+      await api('folders.move', { kind: 'artifact', id, to: ids.pack, from: null });
+      ids.packItems.push(id);
+    }
+
+    const page = await loadFolder(ids.pack);
+    try {
+      assert.ok(await page.waitFor(`document.querySelectorAll('[data-artifact], [data-folder-card]').length === 8`, 10000), '8 items rendered');
+      await sameHeight(page);
+
+      const geom = await page.evaluate(`(() => {
+        const scroller = document.querySelector('.oa-scroll').getBoundingClientRect();
+        const grid = document.querySelector('.oa-grid').getBoundingClientRect();
+        const items = [...document.querySelectorAll('.oa-grid .oa-item')].map(el => {
+          const r = el.getBoundingClientRect();
+          return { id: el.dataset.artifact ?? el.dataset.folderCard, left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+        });
+        return { scroller: { left: scroller.left, top: scroller.top, right: scroller.right, bottom: scroller.bottom, width: scroller.width, height: scroller.height }, grid: { left: grid.left, top: grid.top, right: grid.right, bottom: grid.bottom }, items };
+      })()`);
+
+      // Partial intersection of first 2 cards, then drag back to only intersect card 0.
+      const startX = Math.max(geom.scroller.left + 4, geom.grid.left - 14);
+      const startY = geom.items[0].top + 20;
+      await mouseDown(page, startX, startY);
+      await mouseMove(page, geom.items[0].left + 20, geom.items[0].top + 35);
+      await mouseMove(page, geom.items[1].left + 24, geom.items[1].top + 48);
+      assert.ok(await page.waitFor(`!!${q('[data-testid=marquee-box]')}`, 3000), 'marquee box shows');
+      assert.equal(await page.evaluate(`${q('.oa-page')}.dataset.marquee`), 'true');
+      assert.equal((await selectedIds(page)).length, 2, 'first 2 items selected on partial intersection');
+      assert.equal(await page.evaluate(`${q('[data-testid=bulk-count]')}?.textContent`), '2 selected');
+
+      // Drag back out of card 1 before pointerup: card 1 reverts to unselected.
+      await mouseMove(page, geom.items[0].left + 20, geom.items[0].top + 35);
+      assert.ok(await page.waitFor(`document.querySelectorAll('[data-selected="true"]').length === 1`, 3000), 'card 1 deselects when dragged back out');
+      await mouseUp(page, geom.items[0].left + 20, geom.items[0].top + 35);
+      assert.ok(await page.waitFor(`!${q('[data-testid=marquee-box]')}`, 3000), 'marquee box clears on pointerup');
+      assert.equal((await selectedIds(page)).length, 1, 'selection stays after pointerup');
+      assert.equal(await page.evaluate('location.hash'), `#folder/${ids.pack}`, 'no accidental card open');
+
+      // Select 6+ cards (all 8 items) in one marquee drag.
+      const last = geom.items[geom.items.length - 1];
+      await mouseDown(page, startX, geom.items[0].top - 8);
+      await mouseMove(page, geom.items[0].left + 20, geom.items[0].top + 20);
+      await mouseMove(page, geom.grid.right + 10, last.bottom + 8);
+      assert.ok(await page.waitFor(`document.querySelectorAll('[data-selected="true"]').length >= 6`, 3000), 'selects 6+ cards');
+      await mouseUp(page, geom.grid.right + 10, last.bottom + 8);
+      assert.equal((await selectedIds(page)).length, 8, 'all 8 items selected');
+
+      // Plain click on empty space clears selection.
+      await page.click(startX, startY);
+      assert.ok(await page.waitFor(`document.querySelectorAll('[data-selected="true"]').length === 0`, 3000), 'empty click clears selection');
+
+      // Reverse drag (bottom-right to top-left).
+      await mouseDown(page, geom.grid.right + 10, last.bottom + 8);
+      await mouseMove(page, geom.grid.right - 20, last.bottom - 20);
+      await mouseMove(page, startX, startY);
+      assert.ok(await page.waitFor(`document.querySelectorAll('[data-selected="true"]').length >= 6`, 3000), 'reverse drag selects cards');
+      await mouseUp(page, startX, startY);
+
+      // Escape cancels active marquee and restores pre-drag selection.
+      await page.click(startX, startY);
+      const firstCardMid = await middle(page, `${folderCard(ids.subpack)} .oa-card`);
+      await page.click(firstCardMid[0], firstCardMid[1], MOD);
+      assert.deepEqual(await selectedIds(page), [ids.subpack]);
+      await mouseDown(page, startX, geom.items[1].top + 20);
+      await mouseMove(page, geom.items[2].left + 30, geom.items[2].top + 40);
+      assert.ok(await page.waitFor(`!!${q('[data-testid=marquee-box]')}`, 3000));
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`!${q('[data-testid=marquee-box]')}`, 3000), 'Escape removes marquee box');
+      assert.deepEqual(await selectedIds(page), [ids.subpack], 'Escape restores previous selection');
+      await mouseUp(page, geom.items[2].left + 30, geom.items[2].top + 40);
+
+      // Edge autoscroll in a shorter viewport.
+      await page.click(startX, startY);
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 480, deviceScaleFactor: 1, mobile: false });
+      await sleep(200);
+      const scrollMetrics = await page.evaluate(`(() => {
+        const scroller = document.querySelector('.oa-scroll');
+        scroller.scrollTop = 0;
+        const r = scroller.getBoundingClientRect();
+        const g = document.querySelector('.oa-grid').getBoundingClientRect();
+        return { scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight, r: { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, g: { left: g.left, top: g.top, right: g.right } };
+      })()`);
+      assert.ok(scrollMetrics.scrollHeight > scrollMetrics.clientHeight, 'scroller overflows vertically');
+      const autoStartX = Math.max(scrollMetrics.r.left + 4, scrollMetrics.g.left - 14);
+      const autoStartY = scrollMetrics.g.top + 16;
+      await mouseDown(page, autoStartX, autoStartY);
+      await mouseMove(page, autoStartX + 30, autoStartY + 30);
+      await mouseMove(page, scrollMetrics.g.right - 20, scrollMetrics.r.bottom - 10);
+      assert.ok(await page.waitFor(`document.querySelector('.oa-scroll').scrollTop > 40`, 3000), 'autoscrolls down near bottom edge');
+      await mouseUp(page, scrollMetrics.g.right - 20, scrollMetrics.r.bottom - 10);
+      const afterAuto = await selectedIds(page);
+      assert.ok(afterAuto.includes(ids.packItems[0]) && afterAuto.length >= 4, `autoscroll marquee selected items: ${JSON.stringify(afterAuto)}`);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('(m) multi-selection shortcuts, list view, dark theme, and bulk Pin / Move / Delete', T, async () => {
+    const page = await loadFolder(ids.pack);
+    try {
+      const order = await page.evaluate("[...document.querySelectorAll('.oa-grid .oa-item')].map(e => e.dataset.artifact ?? e.dataset.folderCard)");
+      assert.equal(order.length, 8);
+      const itemSel = id => (id === ids.subpack ? folderCard(id) : card(id));
+
+      // Ctrl/Cmd+click toggles without opening; Shift+click selects visual range.
+      const p0 = await middle(page, `${itemSel(order[0])} .oa-card`);
+      await page.click(p0[0], p0[1], MOD);
+      assert.deepEqual(await selectedIds(page), [order[0]]);
+      assert.equal(await page.evaluate('location.hash'), `#folder/${ids.pack}`);
+
+      const p3 = await middle(page, `${itemSel(order[3])} .oa-card`);
+      await page.click(p3[0], p3[1], { shift: true });
+      assert.deepEqual(await selectedIds(page), order.slice(0, 4));
+      assert.equal(await page.evaluate(`${q('[data-testid=bulk-count]')}.textContent`), '4 selected');
+
+      // Ctrl/Cmd+click removes one from selection.
+      const p1 = await middle(page, `${itemSel(order[1])} .oa-card`);
+      await page.click(p1[0], p1[1], MOD);
+      assert.equal((await selectedIds(page)).length, 3);
+
+      // Ctrl/Cmd+A selects all visible items; Escape clears selection.
+      await page.press('a', MOD);
+      assert.equal((await selectedIds(page)).length, 8, 'Ctrl/Cmd+A selects all 8 items');
+      await page.press('Escape');
+      assert.equal((await selectedIds(page)).length, 0, 'Escape clears selection');
+
+      // Ctrl/Cmd+A inside search input selects input text instead of cards.
+      await clickOn(page, '.oa-tools .oa-tool[aria-label^="Search"]');
+      assert.ok(await page.waitFor(`document.activeElement === ${q('.oa-search input')}`, 5000));
+      await page.type('Pack 1');
+      await selectAll(page);
+      const inputSel = await page.evaluate(`(() => { const i = ${q('.oa-search input')}; return { start: i.selectionStart, end: i.selectionEnd, len: i.value.length }; })()`);
+      assert.deepEqual(inputSel, { start: 0, end: 6, len: 6 }, 'Ctrl/Cmd+A in search selects input text');
+      assert.equal((await selectedIds(page)).length, 0, 'cards remain unselected');
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`document.querySelectorAll('.oa-grid .oa-item').length === 8`, 5000));
+
+      // Ctrl/Cmd+marquee XOR-toggles hit items against base selection.
+      const p0Again = await middle(page, `${itemSel(order[0])} .oa-card`);
+      await page.click(p0Again[0], p0Again[1], MOD);
+      const boxInfo = await page.evaluate(`(() => {
+        const scroller = document.querySelector('.oa-scroll').getBoundingClientRect();
+        const grid = document.querySelector('.oa-grid').getBoundingClientRect();
+        const r0 = document.querySelector('.oa-grid .oa-item:nth-child(1)').getBoundingClientRect();
+        const r1 = document.querySelector('.oa-grid .oa-item:nth-child(2)').getBoundingClientRect();
+        return { startX: Math.max(scroller.left + 4, grid.left - 14), y: r0.top + 24, toX: r1.left + 24, toY: r1.top + 40 };
+      })()`);
+      await mouseDown(page, boxInfo.startX, boxInfo.y, MOD_FLAG);
+      await mouseMove(page, boxInfo.toX, boxInfo.toY, MOD_FLAG);
+      await mouseUp(page, boxInfo.toX, boxInfo.toY, MOD_FLAG);
+      assert.deepEqual(await selectedIds(page), [order[1]], 'Ctrl/Cmd+marquee XORs item 0 off and item 1 on');
+
+      // Navigating into a folder clears selection.
+      await clickOn(page, `${folderCard(ids.subpack)} .oa-card`);
+      assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'Subpack'`, 10000));
+      assert.equal((await selectedIds(page)).length, 0, 'folder navigation clears selection');
+      assert.equal(await page.evaluate(`!!${q('[data-testid=bulk-selection-bar]')}`), false);
+      await page.evaluate('history.back()');
+      assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'Marquee Pack'`, 10000));
+
+      // List view selection + dark theme visual/style checks + sameRows.
+      await clickOn(page, '.oa-tool[aria-label="List view"]');
+      assert.ok(await page.waitFor(`!!${q('.oa-list [data-folder-card]')}`, 5000));
+      await clickOn(page, `${folderCard(ids.subpack)} .oa-sel-btn`);
+      await clickOn(page, `${card(ids.packItems[0])} .oa-sel-btn`);
+      assert.equal((await selectedIds(page)).length, 2);
+      await sameRows(page);
+
+      await page.colorScheme('dark');
+      assert.ok(await page.waitFor(`${q('.oa-page')}?.dataset.theme === 'dark'`, 5000));
+      const darkStyle = await page.evaluate(`(() => {
+        const bar = getComputedStyle(${q('[data-testid=bulk-selection-bar]')});
+        const row = getComputedStyle(${q(`.oa-list ${card(ids.packItems[0])}`)});
+        return { barBg: bar.backgroundColor, rowShadow: row.boxShadow };
+      })()`);
+      assert.notEqual(darkStyle.rowShadow, 'none', 'selected row has inset highlight in dark mode');
+      await sameRows(page);
+
+      // Bulk Pin & Unpin on mixed folder + artifact.
+      await clickOn(page, '[data-testid=bulk-pin]');
+      assert.ok(await until(async () => {
+        const f = (await folders()).find(x => x.id === ids.subpack);
+        const a = await api(`artifact?id=${encodeURIComponent(ids.packItems[0])}`);
+        return f?.pinned === true && a.pinned === true;
+      }, 10000), 'both folder and artifact pinned via bulk action');
+      assert.ok(await page.waitFor(`(() => { const b = ${q('[data-testid=bulk-pin]')}; return Boolean(b && !b.disabled && b.textContent.includes('Unpin')); })()`, 5000));
+      await clickOn(page, '[data-testid=bulk-pin]');
+      assert.ok(await until(async () => {
+        const f = (await folders()).find(x => x.id === ids.subpack);
+        const a = await api(`artifact?id=${encodeURIComponent(ids.packItems[0])}`);
+        return f?.pinned === false && a.pinned === false;
+      }, 10000), 'both unpinned via bulk action');
+
+      // Switch back to Grid & light theme, clear selection, test Bulk Move.
+      await page.colorScheme('light');
+      await clickOn(page, '.oa-tool[aria-label="Grid view"]');
+      assert.ok(await page.waitFor(`(() => { const b = ${q('[data-testid=bulk-clear]')}; return Boolean(b && !b.disabled); })()`, 5000));
+      await clickOn(page, '[data-testid=bulk-clear]');
+      assert.equal((await selectedIds(page)).length, 0);
+
+      const moveTargets = [ids.packItems[1], ids.packItems[2]];
+      for (const id of moveTargets) await clickOn(page, `${card(id)} .oa-sel-btn`);
+      await clickOn(page, '[data-testid=bulk-move]');
+      assert.ok(await page.waitFor(`!!${q(MOVE_DIALOG)}`, 5000));
+      await clickOn(page, `${MOVE_DIALOG} .oa-move-option[data-folder-id="${ids.subpack}"]`);
+      await clickOn(page, `${MOVE_DIALOG} button[type=submit]`);
+      assert.ok(await page.waitFor(`!${q(MOVE_DIALOG)} && !${q(card(moveTargets[0]))} && !${q(card(moveTargets[1]))}`, 10000), 'moved artifacts leave Marquee Pack');
+      assert.equal(await filedIn(moveTargets[0]), ids.subpack);
+      assert.equal(await filedIn(moveTargets[1]), ids.subpack);
+
+      // Bulk Delete two artifacts.
+      const delTargets = [ids.packItems[3], ids.packItems[4]];
+      for (const id of delTargets) await clickOn(page, `${card(id)} .oa-sel-btn`);
+      await clickOn(page, '[data-testid=bulk-delete]');
+      assert.ok(await page.waitFor(`!!${q('[data-testid=bulk-delete-dialog]')}`, 5000));
+      await clickOn(page, '[data-testid=bulk-delete-confirm]');
+      assert.ok(await page.waitFor(`!${q('[data-testid=bulk-delete-dialog]')} && !${q(card(delTargets[0]))} && !${q(card(delTargets[1]))}`, 10000), 'deleted artifacts removed from view');
+      assert.equal((await selectedIds(page)).length, 0);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -555,7 +808,7 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
     const http = await import('node:http');
     ctx.server = http.createServer((req, res) => {
       if (req.url === '/main.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(js);
-      if (req.url === '/') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      if (req.url === '/' || req.url === '/?duplicate-menu') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
       res.writeHead(404).end();
     });
     await new Promise(done => ctx.server.listen(0, '127.0.0.1', done));
@@ -590,6 +843,115 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
   /** The menu's items: an artifact's by their words, a folder's by `data-act`. */
   const menuItems = page => page.evaluate("[...document.querySelectorAll('.oa-menu > [role^=menuitem], .oa-menu > .oa-menu-row > [role^=menuitem]')].map(e => e.dataset.act ?? e.querySelector('.oa-menu-label')?.textContent ?? e.textContent.trim())");
   const site = page => page.evaluate('window.site');
+
+  it('right-click reuses the More menu for folders and artifacts in grid and list', T, async () => {
+    const page = await load();
+    try {
+      for (const layout of ['grid', 'list']) {
+        if (layout === 'list') await clickOn(page, '.oa-tool[aria-label="List view"]');
+        for (const item of [card(VIEWED), card(NOTES), folderCard(GRACE), folderCard(MINE)]) {
+          const row = `.oa-${layout} ${item}`;
+          const more = `${row} button[aria-haspopup="menu"]`;
+          await page.hover(...await middle(page, row));
+          await clickOn(page, more);
+          assert.ok(await page.waitFor(`!!${q('.oa-menu')}`, 5000));
+          const expected = await menuItems(page);
+          await closeMenu(page);
+          const [x, y] = await middle(page, `${row} .oa-${layout === 'grid' ? 'card' : 'row'}`);
+          await page.rightClick(x, y);
+          assert.ok(await page.waitFor(`!!${q('.oa-menu')}`, 5000));
+          assert.deepEqual(await menuItems(page), expected);
+          assert.equal(await page.evaluate(`!!parseFloat(${q('.oa-menu')}.style.left)`), true, 'positioned from pointer, not button');
+          await closeMenu(page);
+          assert.equal(await page.evaluate(`document.activeElement === ${q(more)}`), true);
+        }
+      }
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('opens the focused item context menu with Shift+F10 and returns focus on Escape', T, async () => {
+    const page = await load();
+    try {
+      for (const layout of ['grid', 'list']) {
+        if (layout === 'list') await clickOn(page, '.oa-tool[aria-label="List view"]');
+        for (const row of [card(NOTES), folderCard(MINE)]) {
+          const trigger = `${row} .oa-${layout === 'grid' ? 'card' : 'row'}`;
+          const more = `${row} button[aria-haspopup="menu"]`;
+          await page.evaluate(`${q(trigger)}.focus()`);
+          assert.equal(await page.evaluate(`document.activeElement === ${q(trigger)}`), true);
+          for (const type of ['rawKeyDown', 'keyUp']) {
+            await page.cdp('Input.dispatchKeyEvent', { type, key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+          }
+          assert.ok(await page.waitFor("document.activeElement?.closest('.oa-menu')", 5000), `Shift+F10 focuses a menu item in ${layout}: ${row}`);
+          await closeMenu(page);
+          assert.equal(await page.evaluate(`document.activeElement === ${q(more)}`), true);
+        }
+      }
+      assert.deepEqual(page.problems, []);
+    } finally { await page.close(); }
+  });
+
+  it('clamps a context menu at the right edge and leaves search editing native', T, async () => {
+    const page = await load();
+    try {
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 640, height: 580, deviceScaleFactor: 1, mobile: false });
+      await page.colorScheme('dark');
+      await page.cdp('Page.reload', { ignoreCache: true });
+      assert.ok(await page.waitFor("document.querySelector('.oa-page')?.dataset.theme === 'dark'", 5000), 'the compact list uses the dark theme');
+      await clickOn(page, '.oa-tool[aria-label="List view"]');
+      const row = `.oa-list ${card(NOTES)}`;
+      await middle(page, row);
+      const [x, y] = await page.evaluate(`(() => { const r = ${q(`${row} .oa-row`)}.getBoundingClientRect(); return [Math.min(innerWidth - 3, r.right - 3), r.top + r.height / 2]; })()`);
+      await page.rightClick(x, y);
+      assert.ok(await page.waitFor("document.activeElement?.closest('.oa-menu')", 5000));
+      const bounds = await page.evaluate(`(() => { const r = ${q('.oa-menu')}.getBoundingClientRect(); return { right: r.right, bottom: r.bottom, width: r.width, vw: innerWidth, vh: innerHeight }; })()`);
+      assert.ok(x + bounds.width > bounds.vw, 'the click requires horizontal clamping');
+      assert.ok(bounds.right <= bounds.vw - 7 && bounds.bottom <= bounds.vh - 7, JSON.stringify(bounds));
+      await closeMenu(page);
+      await clickOn(page, '.oa-tools .oa-tool[aria-label="Search artifacts"]');
+      const input = '.oa-search input';
+      await page.evaluate(`window.lastEditingContextMenu = null; document.addEventListener('contextmenu', e => { window.lastEditingContextMenu = { input: e.target === ${q(input)}, cancelled: e.defaultPrevented, trusted: e.isTrusted }; }, {once:true})`);
+      await page.rightClick(...await middle(page, input));
+      assert.ok(await page.waitFor('window.lastEditingContextMenu !== null', 5000));
+      assert.deepEqual(await page.evaluate('window.lastEditingContextMenu'), { input: true, cancelled: false, trusted: true });
+      assert.equal(await page.evaluate("!!document.querySelector('.oa-menu')"), false);
+      assert.deepEqual(page.problems, []);
+    } finally { await page.close(); }
+  });
+
+  it('puts the hosted Duplicate action right after Copy link from both menu triggers', T, async () => {
+    const page = await ctx.browser.load(new URL('?duplicate-menu', ctx.url).href, { ready: SITE_HOME, ignore: IGNORE });
+    const owned = card('art_pageowner1');
+    try {
+      await moreOf(page, owned);
+      const moreRows = await menuItems(page);
+      const copyIndex = moreRows.indexOf('Copy link');
+      assert.ok(copyIndex >= 0, 'Copy link is available');
+      assert.equal(moreRows[copyIndex + 1], 'Duplicate…');
+      await closeMenu(page);
+
+      await page.rightClick(...await middle(page, `${owned} .oa-card`));
+      assert.ok(await page.waitFor(`!!${q('.oa-menu')}`, 5000));
+      assert.deepEqual(await menuItems(page), moreRows);
+      const duplicate = "[...document.querySelectorAll('.oa-menu [role=menuitem]')].find(e => e.textContent.trim() === 'Duplicate…')";
+      await page.evaluate(`${duplicate}.focus()`);
+      await page.press('Enter');
+      assert.ok(await page.waitFor("window.site.duplicates.length === 1 && !document.querySelector('.oa-menu')", 5000));
+      assert.deepEqual((await site(page)).duplicates, ['art_pageowner1']);
+
+      for (const item of [card('art_pageview01'), card(NOTES)]) {
+        await moreOf(page, item);
+        assert.ok(!(await menuItems(page)).includes('Duplicate…'), 'only an owned Page can be duplicated');
+        await closeMenu(page);
+      }
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
 
   it('(s1) a viewer’s artifact and folder: no Rename, Move to or Delete, and no drag', T, async () => {
     const page = await load();
@@ -728,6 +1090,58 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
       assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'Read only'`, 10000));
       const tools = await page.evaluate(`({ share: !!${q('[data-testid=folder-share]')}, newButton: !!${q(NEW)}, empty: ${q('[data-testid=folder-empty]')}?.textContent ?? null })`);
       assert.deepEqual(tools, { share: true, newButton: false, empty: 'Nothing in Read only yet' }, JSON.stringify(tools));
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('(s5) mixed-permission bulk selection gates Move/Delete and confirms bulk move into shared folder', T, async () => {
+    const MOD = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const page = await load();
+    try {
+      const barState = () =>
+        page.evaluate(`({
+          count: ${q('[data-testid=bulk-count]')}?.textContent ?? null,
+          pin: !!${q('[data-testid=bulk-pin]')},
+          move: !!${q('[data-testid=bulk-move]')},
+          del: !!${q('[data-testid=bulk-delete]')},
+        })`);
+
+      // Select two owned artifacts: Pin, Move to..., Delete are all available.
+      for (const id of [NOTES, DECK]) {
+        const [x, y] = await middle(page, `${card(id)} .oa-card`);
+        await page.click(x, y, MOD);
+      }
+      assert.deepEqual(await barState(), { count: '2 selected', pin: true, move: true, del: true });
+
+      // Add a viewer artifact: Move and Delete hide; Pin stays.
+      const [vx, vy] = await middle(page, `${card(VIEWED)} .oa-card`);
+      await page.click(vx, vy, MOD);
+      assert.deepEqual(await barState(), { count: '3 selected', pin: true, move: false, del: false });
+
+      // Unselect the viewer artifact: Move and Delete return.
+      await page.click(vx, vy, MOD);
+      assert.deepEqual(await barState(), { count: '2 selected', pin: true, move: true, del: true });
+
+      // Bulk move both owned artifacts into shared folder TEAM (confirms each move).
+      await clickOn(page, '[data-testid=bulk-move]');
+      assert.ok(await page.waitFor(`!!${q(MOVE_DIALOG)}`, 5000));
+      await clickOn(page, `${MOVE_DIALOG} .oa-move-option[data-folder-id="${TEAM}"]`);
+      await clickOn(page, `${MOVE_DIALOG} button[type=submit]`);
+
+      assert.ok(await page.waitFor(`!!${q(CONFIRM)}`, 5000), 'first item asks confirmation');
+      await clickOn(page, `${CONFIRM} [data-primary]`);
+      assert.ok(await page.waitFor(`!!${q(CONFIRM)}`, 5000), 'second item asks confirmation');
+      await clickOn(page, `${CONFIRM} [data-primary]`);
+      assert.ok(await page.waitFor(`!${q(CONFIRM)} && !${q(card(NOTES))} && !${q(card(DECK))}`, 5000), 'both artifacts moved into Team');
+      assert.equal(await page.evaluate(`!!${q('[data-testid=bulk-selection-bar]')}`), false);
+      assert.deepEqual((await site(page)).moves, [
+        [{ kind: 'artifact', id: NOTES }, TEAM, null, null],
+        [{ kind: 'artifact', id: NOTES }, TEAM, null, 'digest-1'],
+        [{ kind: 'artifact', id: DECK }, TEAM, null, null],
+        [{ kind: 'artifact', id: DECK }, TEAM, null, 'digest-1'],
+      ]);
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();

@@ -10,6 +10,7 @@ import { familyTitle } from '@openartifactsai/design-system-core';
 import { cn, isComposingKey } from '@openartifactsai/ui';
 import { useModel, type SystemModel } from '../state/model.ts';
 import { anchorId, useView, type Focus, type SectionId } from '../state/view.ts';
+import { focusSection } from './keys.ts';
 import { MOD } from '@openartifactsai/editor-kit';
 
 interface NavItem {
@@ -113,9 +114,9 @@ export function Nav() {
   const close = () => setExpanded(false);
 
   return (
-    <nav aria-label="Sections" className="relative z-20 flex shrink-0 flex-col border-b border-line bg-surface md:w-60 md:border-r md:border-b-0">
+    <nav data-ds-nav aria-label="Sections" className="relative z-20 flex shrink-0 flex-col border-b border-line bg-surface md:w-60 md:border-r md:border-b-0">
       <div className="flex items-center">
-        <button className="ml-2 rounded border border-line px-2 py-1 text-sm md:hidden" aria-controls={listId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>Sections</button>
+        <button data-ds-nav-toggle className="ml-2 rounded border border-line px-2 py-1 text-sm md:hidden" aria-controls={listId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>Sections</button>
         <div className="relative flex-1 p-2">
         <Search className="pointer-events-none absolute left-4 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" />
         <input
@@ -189,7 +190,12 @@ export function Nav() {
               <li key={item.id}>
                 <button
                   type="button"
-                  onClick={() => { go(item.id); close(); }}
+                  onClick={(event) => {
+                    go(item.id);
+                    close();
+                    // Keyboard and assistive activation move into the selected section.
+                    if (event.detail === 0) requestAnimationFrame(() => focusSection(item.id));
+                  }}
                   aria-current={section === item.id ? 'page' : undefined}
                   className={cn(
                     'flex h-8 w-full items-center gap-2 rounded-md px-2 text-[13px] text-fg-muted hover:bg-hover hover:text-fg',

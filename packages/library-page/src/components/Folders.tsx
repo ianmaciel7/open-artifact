@@ -11,7 +11,7 @@
  * have Move to.
  */
 import { FOLDER_DESCRIPTION_MAX, FOLDER_FOLLOWS, folderName, type FolderFollow, type FolderLimits } from '@openartifactsai/protocol';
-import { type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FolderMovePreview } from '@openartifactsai/protocol';
 import { accessWords, folderActs, previewWords, type FolderAccess } from '../access.ts';
 import { usePageEnv } from '../env.tsx';
@@ -20,11 +20,12 @@ import type { Translate } from '../i18n.ts';
 import { PAGE_MOVE_TYPE } from '../import-link.ts';
 import type { PageArtifact, PageFolder } from '../library/routes.ts';
 import { Icon, ICON, TypeIcon, typeStyle } from '../look.tsx';
+import { bulkMoveOptions, type SelectionSubject } from '../selection.ts';
 import { usePage } from '../store.ts';
 import { since } from '../time.ts';
 import { Dialog } from './Dialog.tsx';
 import { sourceName } from '../folder-sharing.ts';
-import { ITEMS, Menu, SubMenu } from './Menu.tsx';
+import { contextMenuAnchor, ITEMS, Menu, SubMenu, type MenuPoint } from './Menu.tsx';
 
 /**
  * A folder's mark: a filled folder. By default it fills the 36px box an artifact's glyph takes (a card's, a row's);
@@ -146,7 +147,7 @@ export function useMoveDrag({ folders, artifacts, limits, pill, onMove }: {
         ...(faded ? { 'data-faded': 'true' } : {}),
         onDragStart(event: ReactDragEvent<HTMLElement>) {
           // A drag that starts in a field, or on a button of the card's own, is not this one.
-          if ((event.target as HTMLElement).closest?.('input, textarea, .oa-actions, .oa-row-tools')) return;
+          if ((event.target as HTMLElement).closest?.('input, textarea, .oa-actions, .oa-row-tools, .oa-sel-btn')) return;
           const token = Math.random().toString(36).slice(2);
           const data = event.dataTransfer;
           data.clearData();
@@ -245,8 +246,11 @@ export interface FolderItemProps {
   t: Translate;
   menuOpen: boolean;
   onOpen(folder: PageFolder): void;
-  onMenu(folder: PageFolder, anchor: HTMLElement): void;
+  onMenu(folder: PageFolder, anchor: HTMLElement, point?: MenuPoint): void;
   drag: MoveDrag;
+  selected?: boolean;
+  onSelect?(event: ReactMouseEvent<HTMLElement>): void;
+  onToggleSelect?(): void;
 }
 
 function folderMeta({ at, place, status, now, t }: Pick<FolderItemProps, 'at' | 'place' | 'status' | 'now' | 't'>): string {
@@ -290,21 +294,32 @@ const folderAria = (folder: PageFolder, place: string | undefined, t: Translate)
   place ? t('folder.labelIn', { name: folderLabel(folder, t), place }) : t('folder.label', { name: folderLabel(folder, t) });
 
 export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
-  const { folder, place, t, menuOpen, onOpen, onMenu, drag, cells } = props;
+  const { folder, place, t, menuOpen, onOpen, onMenu, drag, cells, selected = false, onSelect, onToggleSelect } = props;
   const name = folderLabel(folder, t);
   return (
     <li
       className="oa-item"
       data-folder-card={folder.id}
       data-menu={menuOpen}
+      data-selected={selected ? 'true' : undefined}
+      aria-selected={selected ? 'true' : undefined}
       {...(folder.can.includes('move') ? drag.source({ kind: 'folder', id: folder.id }) : {})}
       {...drag.target(folder.id)}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onMenu(folder, event.currentTarget.querySelector<HTMLElement>('.oa-act') ?? event.currentTarget);
-      }}
+      onContextMenu={(event) => onMenu(folder, ...contextMenuAnchor(event))}
     >
-      <button type="button" className="oa-card oa-folder-card" aria-label={folderAria(folder, place, t)} onClick={() => onOpen(folder)}>
+      <button
+        type="button"
+        className="oa-card oa-folder-card"
+        aria-label={folderAria(folder, place, t)}
+        onClick={(event) => {
+          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
+            event.preventDefault();
+            onSelect(event);
+            return;
+          }
+          onOpen(folder);
+        }}
+      >
         <span className="oa-folder-cells" aria-hidden="true">
           {cells.map((cell, i) => (
             <CellPicture key={i} cell={cell} />
@@ -321,6 +336,20 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
           </span>
         </span>
       </button>
+      {onToggleSelect && (
+        <button
+          type="button"
+          className="oa-sel-btn"
+          aria-label={t('select.item', { name })}
+          aria-pressed={selected}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleSelect();
+          }}
+        >
+          <Icon d={ICON.tick} size={12} />
+        </button>
+      )}
       <div className="oa-actions">
         <FolderMoreButton folder={folder} t={t} menuOpen={menuOpen} onMenu={onMenu} />
         {folder.pinned && <FolderPinned t={t} />}
@@ -330,28 +359,54 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
 }
 
 export function FolderRow(props: FolderItemProps) {
-  const { folder, place, t, menuOpen, onOpen, onMenu, drag } = props;
+  const { folder, place, t, menuOpen, onOpen, onMenu, drag, selected = false, onSelect, onToggleSelect } = props;
+  const name = folderLabel(folder, t);
   return (
     <li
       className="oa-item"
       data-folder-card={folder.id}
       data-menu={menuOpen}
+      data-selected={selected ? 'true' : undefined}
+      aria-selected={selected ? 'true' : undefined}
       {...(folder.can.includes('move') ? drag.source({ kind: 'folder', id: folder.id }) : {})}
       {...drag.target(folder.id)}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onMenu(folder, event.currentTarget.querySelector<HTMLElement>('.oa-act-more') ?? event.currentTarget);
-      }}
+      onContextMenu={(event) => onMenu(folder, ...contextMenuAnchor(event))}
     >
-      <button type="button" className="oa-row" aria-label={folderAria(folder, place, t)} onClick={() => onOpen(folder)}>
+      <button
+        type="button"
+        className="oa-row"
+        aria-label={folderAria(folder, place, t)}
+        onClick={(event) => {
+          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
+            event.preventDefault();
+            onSelect(event);
+            return;
+          }
+          onOpen(folder);
+        }}
+      >
         <FolderMark />
-        <span className="oa-name">{folderLabel(folder, t)}</span>
+        <span className="oa-name">{name}</span>
         <span className="oa-meta">
           {folderMeta(props)}
           <AccessMark access={props.access} status={props.status} t={t} />
         </span>
       </button>
       <div className="oa-row-tools">
+        {onToggleSelect && (
+          <button
+            type="button"
+            className="oa-sel-btn"
+            aria-label={t('select.item', { name })}
+            aria-pressed={selected}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleSelect();
+            }}
+          >
+            <Icon d={ICON.tick} size={12} />
+          </button>
+        )}
         {folder.pinned && <FolderPinned t={t} />}
         <FolderMoreButton folder={folder} t={t} menuOpen={menuOpen} onMenu={onMenu} extra="oa-act-more" />
       </div>
@@ -393,8 +448,9 @@ export type FolderAct = 'pin' | 'rename' | 'describe' | 'move' | 'share' | 'copy
  * artifacts (a folder of a project or a session, on this computer), delete. What the folder's `can` does not allow is
  * left out ({@link folderActs}); pinning is the person's own, always there.
  */
-export function FolderMenu({ anchor, folder, t, pinToSidebar, links, share, local = false, onClose, act, onFollow }: {
+export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, share, local = false, onClose, act, onFollow }: {
   anchor: HTMLElement;
+  point?: MenuPoint;
   folder: PageFolder;
   t: Translate;
   pinToSidebar: boolean;
@@ -426,7 +482,7 @@ export function FolderMenu({ anchor, folder, t, pinToSidebar, links, share, loca
     </button>
   );
   return (
-    <Menu anchor={anchor} label={t('folder.moreOptions', { name: folderLabel(folder, t) })} onClose={onClose}>
+    <Menu anchor={anchor} point={point} label={t('folder.moreOptions', { name: folderLabel(folder, t) })} onClose={onClose}>
       {item('pin', ICON.pin, t(pin))}
       {acts.rename && item('rename', ICON.rename, t('action.rename'), { dialog: true })}
       {acts.rename && item('describe', ICON.info, t('fs.describe'), { dialog: true })}
@@ -480,7 +536,7 @@ export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu }: {
   drag: MoveDrag;
   menuOpen: boolean;
   onGo(id: string | null): void;
-  onMenu(folder: PageFolder, anchor: HTMLElement): void;
+  onMenu(folder: PageFolder, anchor: HTMLElement, point?: MenuPoint): void;
 }) {
   const nav = useRef<HTMLElement>(null);
   const [folded, setFolded] = useState(false);
@@ -697,10 +753,23 @@ export function MovePanel({ what, t, onMove, onNew }: { what: MoveSubject; t: Tr
   );
 }
 
-/** Move to as a dialog: a folder's Move to…, and an artifact's on a narrow page. */
-export function MoveDialog({ what, t, returnFocus, onClose, onMove }: { what: MoveSubject; t: Translate; returnFocus: HTMLElement | null; onClose(): void; onMove(to: string | null): void }) {
-  const folders = usePage((s) => s.folders);
-  const artifacts = usePage((s) => s.artifacts);
+function MovePickerDialog({
+  title,
+  subtitle,
+  optionsForQuery,
+  t,
+  returnFocus,
+  onClose,
+  onMove,
+}: {
+  title: string;
+  subtitle: string;
+  optionsForQuery(query: string): MoveOption[];
+  t: Translate;
+  returnFocus: HTMLElement | null;
+  onClose(): void;
+  onMove(to: string | null): void;
+}) {
   const limits = usePage((s) => s.limits);
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState<string | null | undefined>(undefined);
@@ -708,14 +777,7 @@ export function MoveDialog({ what, t, returnFocus, onClose, onMove }: { what: Mo
   const [error, setError] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
-  const locale = t('time.locale');
-  const options = useMemo(() => moveOptions(what, folders, artifacts, limits, { query, noFolder: t('folder.noFolder'), locale }), [what, folders, artifacts, limits, query, t, locale]);
-  const index = folderIndex(folders);
-  const name = what.kind === 'folder' ? folderLabel(index.byId.get(what.id), t) : (artifacts.find((a) => a.id === what.id)?.title ?? '');
-  const now = what.kind === 'folder' ? index.parentOf(what.id) : (() => {
-    const artifact = artifacts.find((a) => a.id === what.id);
-    return artifact ? index.folderOf(artifact) : null;
-  })();
+  const options = optionsForQuery(query);
   const searching = query.trim() !== '';
   const reason = (option: MoveOption) => (option.refusal === null ? '' : refusalWords(option.refusal, t, limits, option.id === null));
   const choose = (option: MoveOption) => {
@@ -725,7 +787,7 @@ export function MoveDialog({ what, t, returnFocus, onClose, onMove }: { what: Mo
   };
   const optionId = (i: number) => `${id}-o${i}`;
   return (
-    <Dialog label={t('folder.moveTitle', { name })} onClose={onClose} returnFocus={returnFocus} testId="folder-move-dialog">
+    <Dialog label={title} onClose={onClose} returnFocus={returnFocus} testId="folder-move-dialog">
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -737,8 +799,8 @@ export function MoveDialog({ what, t, returnFocus, onClose, onMove }: { what: Mo
           onMove(chosen);
         }}
       >
-        <h2>{t('folder.moveTitle', { name })}</h2>
-        <p>{now === null ? t('folder.nowTop') : t('folder.nowIn', { name: folderLabel(index.byId.get(now), t) })}</p>
+        <h2>{title}</h2>
+        <p>{subtitle}</p>
         <label className="oa-field-label" htmlFor={`${id}-input`}>
           {t('folder.moveTo')}
         </label>
@@ -822,6 +884,59 @@ export function MoveDialog({ what, t, returnFocus, onClose, onMove }: { what: Mo
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/** Move to as a dialog: a folder's Move to…, and an artifact's on a narrow page. */
+export function MoveDialog({ what, t, returnFocus, onClose, onMove }: { what: MoveSubject; t: Translate; returnFocus: HTMLElement | null; onClose(): void; onMove(to: string | null): void }) {
+  const folders = usePage((s) => s.folders);
+  const artifacts = usePage((s) => s.artifacts);
+  const limits = usePage((s) => s.limits);
+  const locale = t('time.locale');
+  const index = folderIndex(folders);
+  const name = what.kind === 'folder' ? folderLabel(index.byId.get(what.id), t) : (artifacts.find((a) => a.id === what.id)?.title ?? '');
+  const now = what.kind === 'folder' ? index.parentOf(what.id) : (() => {
+    const artifact = artifacts.find((a) => a.id === what.id);
+    return artifact ? index.folderOf(artifact) : null;
+  })();
+  const optionsForQuery = useCallback(
+    (query: string) => moveOptions(what, folders, artifacts, limits, { query, noFolder: t('folder.noFolder'), locale }),
+    [what, folders, artifacts, limits, t, locale],
+  );
+  return (
+    <MovePickerDialog
+      title={t('folder.moveTitle', { name })}
+      subtitle={now === null ? t('folder.nowTop') : t('folder.nowIn', { name: folderLabel(index.byId.get(now), t) })}
+      optionsForQuery={optionsForQuery}
+      t={t}
+      returnFocus={returnFocus}
+      onClose={onClose}
+      onMove={onMove}
+    />
+  );
+}
+
+/** Bulk Move to… dialog for multi-item selection. */
+export function BulkMoveDialog({ subjects, t, returnFocus, onClose, onMove }: { subjects: readonly SelectionSubject[]; t: Translate; returnFocus: HTMLElement | null; onClose(): void; onMove(to: string | null): void }) {
+  const folders = usePage((s) => s.folders);
+  const artifacts = usePage((s) => s.artifacts);
+  const limits = usePage((s) => s.limits);
+  const locale = t('time.locale');
+  const count = String(subjects.length);
+  const optionsForQuery = useCallback(
+    (query: string) => bulkMoveOptions(subjects, folders, artifacts, limits, { query, noFolder: t('folder.noFolder'), locale }),
+    [subjects, folders, artifacts, limits, t, locale],
+  );
+  return (
+    <MovePickerDialog
+      title={t(subjects.length === 1 ? 'bulk.moveTitleOne' : 'bulk.moveTitle', { count })}
+      subtitle={t(subjects.length === 1 ? 'bulk.moveSubtitleOne' : 'bulk.moveSubtitle', { count })}
+      optionsForQuery={optionsForQuery}
+      t={t}
+      returnFocus={returnFocus}
+      onClose={onClose}
+      onMove={onMove}
+    />
   );
 }
 

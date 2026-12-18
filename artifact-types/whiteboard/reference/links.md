@@ -18,5 +18,5 @@ element's words and kind as they are now, and clicking it takes the view there; 
 `[label](#element=<id>)` do the same. Use them for an index, a "see also" or a path through a large board, never for
 something already in view next to it. `open-artifacts://artifact/<id>#element=<eid>` points at an element of another
 board. When you remove an element, fix or remove the links to it: `open-artifacts check` warns about a link to an
-element that is not on the board. A board's `view_url` with `#element=<id>` opens the page at that element: give
+element that is not on the board. Copy link to selection does not create an invitation. A board's `view_url` with `#element=<id>` opens the page at that element: give
 that when you point the person at one thing on a big board.

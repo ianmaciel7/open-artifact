@@ -24,11 +24,12 @@ import { artifactActs, folderActs } from './access.ts';
 import type { PageApi, PendingWindow } from './api.ts';
 import { availableFilters, isFiltered, NO_FILTERS, projectName, siteLabel, type Filters } from './filters.ts';
 import { readFilters, readLayout, rememberFilters, rememberLayout, validFilters } from './view-preferences.ts';
-import { newerProgress } from './folder-sharing.ts';
+import { deleteBlocked, newerProgress } from './folder-sharing.ts';
 import { createFailure, deleteFailure, folderHolds, folderIndex, folderLabel, moveFailure, NAME_PROBLEMS, placeOf, refusalOf, refusalWords, renameFailure, type MoveSubject } from './folders.ts';
 import type { Translate } from './i18n.ts';
 import { importFailure, sharedLinkIn } from './import-link.ts';
 import { errorCode, errorPreview, type ImportedArtifact, type OpenAnswer, type PageArtifact, type PageFolder, type TypeTile } from './library/routes.ts';
+import { pruneSelection, rangeSelection, selectionKey, toggleSelection, type SelectionSubject } from './selection.ts';
 
 /** Where the list stands. */
 export type LoadStatus = 'loading' | 'ready' | 'error';
@@ -177,6 +178,14 @@ export interface PageState {
   shareProgress: Record<string, Record<string, FolderShareProgress>>;
   /** Sends asked from the page and under way, by `<folder id> <site>`. */
   sending: Record<string, true>;
+  /** Selected item keys (`artifact:<id>` or `folder:<id>`). */
+  selected: string[];
+  /** Anchor item key for Shift+click range selection. */
+  selectionAnchor: string | null;
+  /** A bulk move or bulk delete dialog, while open. */
+  bulkDialog: { kind: 'move' | 'delete'; subjects: SelectionSubject[] } | null;
+  /** Whether a bulk action is currently running. */
+  bulkBusy: boolean;
 }
 
 /** What the store does. */
@@ -280,6 +289,21 @@ export interface PageActions {
   copyFolderLink(folder: PageFolder): Promise<void>;
   /** Opens the host's share dialog for a folder ({@link PageHost.shareFolder}). */
   shareFolder(folder: PageFolder): void;
+  /** Replaces the current selection (`anchor` defaults to keeping the existing anchor if still selected). */
+  setSelected(keys: readonly string[], anchor?: string | null): void;
+  /** Clears the selection and anchor. */
+  clearSelection(): void;
+  /** Toggles one item in the selection and updates the anchor. */
+  toggleSelected(key: string): void;
+  /** Selects a visual range along `orderedKeys` from `selectionAnchor` to `targetKey`. */
+  selectRange(orderedKeys: readonly string[], targetKey: string, additive?: boolean): void;
+  /** Selects every key in `orderedKeys`. */
+  selectAllVisible(orderedKeys: readonly string[]): void;
+  openBulkDialog(dialog: { kind: 'move' | 'delete'; subjects: SelectionSubject[] }): void;
+  closeBulkDialog(): void;
+  bulkPin(subjects: readonly SelectionSubject[], pinned: boolean): Promise<void>;
+  bulkMove(subjects: readonly SelectionSubject[], to: string | null): Promise<void>;
+  bulkRemove(subjects: readonly SelectionSubject[]): Promise<void>;
 }
 
 /** The store's whole shape. */
@@ -352,6 +376,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
   /** The filters came from storage and nobody has changed them yet: the first list drops the choices it lacks. */
   let checkSavedFilters = isFiltered(savedFilters);
   let sayTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingBulkMove: { remaining: SelectionSubject[]; to: string | null; moved: number } | null = null;
 
   return createStore<PageStore>()((set, get) => {
     const patch = (id: string, change: Partial<PageArtifact>) =>
@@ -387,7 +412,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         seen.add(up);
         up = old.get(up)?.parentId ?? null;
       }
-      set({ folder: up !== null && now.some((f) => f.id === up) ? up : null });
+      set({ folder: up !== null && now.some((f) => f.id === up) ? up : null, selected: [], selectionAnchor: null });
     };
 
     /** Shows what moves at `folderId` (null: the top level). */
@@ -399,9 +424,9 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
      * Sends a move, the page showing it done at once and back where it was when it fails. A site's library that wants
      * the person to agree first (or again, the preview having changed) opens the dialog that asks (`moveConfirm`).
      */
-    const send = async (move: Pick<MoveConfirmState, 'what' | 'to' | 'from' | 'title' | 'quiet'>, confirm?: string, publish?: boolean): Promise<boolean> => {
+    const send = async (move: Pick<MoveConfirmState, 'what' | 'to' | 'from' | 'title' | 'quiet'>, confirm?: string, publish?: boolean): Promise<'ok' | 'confirm' | 'error'> => {
       const folders = api.folders;
-      if (!folders) return false;
+      if (!folders) return 'error';
       const { what, to, from, title, quiet } = move;
       const { limits } = get();
       const name = (id: string | null) => folderLabel(get().folders.find((f) => f.id === id), t);
@@ -415,17 +440,66 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         const preview = errorPreview(error);
         if ((code === 'move_preview_required' || code === 'move_preview_stale') && preview !== undefined) {
           set({ moveConfirm: { what, to, from, title, quiet, preview, stale: confirm !== undefined, busy: false } });
-          return false;
+          return 'confirm';
         }
         set({ moveConfirm: null });
         get().showToast(moveFailure(error, t, title, limits), 'error');
         if (code === 'moved_elsewhere' || code === 'not_found') void get().reload();
-        return false;
+        return 'error';
       }
       set({ moveConfirm: null });
       say(to === null ? t('folder.saidOut', { what: title, from: name(from) }) : t('folder.saidTo', { what: title, to: name(to) }));
       if (!quiet) get().showToast(to === null ? t('folder.movedOut', { from: name(from) }) : t('folder.movedTo', { to: name(to) }));
-      return true;
+      return 'ok';
+    };
+
+    const runBulkMove = async (subjects: readonly SelectionSubject[], to: string | null, initialMoved = 0): Promise<void> => {
+      const foldersApi = api.folders;
+      if (!foldersApi) return;
+      let moved = initialMoved;
+      set({ bulkBusy: true });
+      for (let i = 0; i < subjects.length; i++) {
+        const what = subjects[i]!;
+        const { artifacts, folders, limits } = get();
+        const artifact = what.kind === 'artifact' ? artifacts.find((a) => a.id === what.id) : undefined;
+        const folder = what.kind === 'folder' ? folders.find((f) => f.id === what.id) : undefined;
+        if (!artifact && !folder) continue;
+        if ((artifact && !artifactActs(artifact).move) || (folder && !folder.can.includes('move'))) continue;
+        const from = placeOf(what, folders, artifacts);
+        const refusal = refusalOf(what, to, folders, artifacts, limits);
+        if (refusal === 'here') continue;
+        if (refusal !== null) {
+          pendingBulkMove = null;
+          set({ bulkBusy: false });
+          get().showToast(refusalWords(refusal, t, limits, to === null), 'error');
+          void get().reload();
+          return;
+        }
+        const title = what.kind === 'artifact' ? (artifact?.title ?? '') : folderLabel(folder, t);
+        const outcome = await send({ what, to, from, title, quiet: true });
+        if (outcome === 'confirm') {
+          pendingBulkMove = { remaining: subjects.slice(i + 1), to, moved };
+          return;
+        }
+        if (outcome === 'error') {
+          pendingBulkMove = null;
+          set({ bulkBusy: false });
+          void get().reload();
+          return;
+        }
+        moved++;
+      }
+      pendingBulkMove = null;
+      set({ selected: [], selectionAnchor: null, bulkBusy: false });
+      if (moved > 0) {
+        const targetName = to === null ? '' : folderLabel(get().folders.find((f) => f.id === to), t);
+        get().showToast(
+          to === null
+            ? t(moved === 1 ? 'bulk.movedOutOne' : 'bulk.movedOut', { count: String(moved) })
+            : t(moved === 1 ? 'bulk.movedToOne' : 'bulk.movedTo', { count: String(moved), to: targetName }),
+        );
+        void get().reload();
+      }
     };
 
     /** One of the folder routes of this computer's library (`FolderApi.call`). */
@@ -505,6 +579,10 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       localFolders: typeof api.folders?.call === 'function',
       shareProgress: {},
       sending: {},
+      selected: [],
+      selectionAnchor: null,
+      bulkDialog: null,
+      bulkBusy: false,
 
       reload() {
         if (loading) return loading;
@@ -525,6 +603,21 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
               const before = get().folders;
               set({ status: 'ready', artifacts, types, error: '', ...(folders ? { folders: folders.folders, limits: folders.limits, foldersRead: true } : {}) });
               if (folders) keepFolderOnScreen(before);
+            }
+            const validKeys = new Set<string>([
+              ...get().artifacts.map((a) => selectionKey({ kind: 'artifact', id: a.id })),
+              ...get().folders.map((f) => selectionKey({ kind: 'folder', id: f.id })),
+            ]);
+            const prevSelected = get().selected;
+            if (prevSelected.length > 0) {
+              const nextSelected = pruneSelection(prevSelected, validKeys);
+              if (nextSelected.length !== prevSelected.length) {
+                const anchor = get().selectionAnchor;
+                set({
+                  selected: nextSelected,
+                  selectionAnchor: anchor && nextSelected.includes(anchor) ? anchor : (nextSelected[0] ?? null),
+                });
+              }
             }
             if (checkSavedFilters) {
               checkSavedFilters = false;
@@ -640,7 +733,14 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         if (!artifactActs(artifact).delete) return;
         try {
           const { trash, path } = await api.remove(artifact.id);
-          set({ artifacts: get().artifacts.filter((a) => a.id !== artifact.id), dialog: null });
+          const key = selectionKey({ kind: 'artifact', id: artifact.id });
+          const nextSelected = get().selected.filter((k) => k !== key);
+          set({
+            artifacts: get().artifacts.filter((a) => a.id !== artifact.id),
+            dialog: null,
+            selected: nextSelected,
+            ...(get().selectionAnchor === key ? { selectionAnchor: nextSelected[0] ?? null } : {}),
+          });
           get().showToast(t(path ? 'toast.removed' : 'toast.deleted', { title: artifact.title }), 'info', trash);
         } catch (error) {
           failed(error);
@@ -681,7 +781,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         };
       },
 
-      openSettings: (section) => set({ settings: section ?? '', menuFor: null, dialog: null, importDialog: null }),
+      openSettings: (section) => set({ settings: section ?? '', menuFor: null, dialog: null, importDialog: null, bulkDialog: null, selected: [], selectionAnchor: null }),
       closeSettings: () => set({ settings: null }),
 
       openImport(link) {
@@ -748,9 +848,10 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
 
       openFolder(id) {
         if (id === get().folder) return;
-        set({ folder: id, query: '', menuFor: null, dialog: null, folderDialog: null });
+        pendingBulkMove = null;
+        set({ folder: id, query: '', menuFor: null, dialog: null, folderDialog: null, bulkDialog: null, bulkBusy: false, selected: [], selectionAnchor: null });
       },
-      openFolderDialog: (folderDialog) => set({ folderDialog, menuFor: null, dialog: null }),
+      openFolderDialog: (folderDialog) => set({ folderDialog, menuFor: null, dialog: null, bulkDialog: null }),
       closeFolderDialog: () => set({ folderDialog: null }),
 
       async createFolder(raw, parentId, then) {
@@ -829,11 +930,16 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           return get().showToast(deleteFailure(error, t, folderLabel(folder, t)), 'error');
         }
         // What it held is in its parent now.
+        const key = selectionKey({ kind: 'folder', id: folder.id });
+        const folderChanged = get().folder === folder.id;
+        const nextSelected = folderChanged ? [] : get().selected.filter((k) => k !== key);
         set({
           folderDialog: null,
           folders: get().folders.filter((f) => f.id !== folder.id).map((f) => (f.parentId === folder.id ? { ...f, parentId: parent } : f)),
           artifacts: get().artifacts.map((a) => (a.folderId === folder.id ? { ...a, folderId: parent } : a)),
-          ...(get().folder === folder.id ? { folder: parent } : {}),
+          ...(folderChanged ? { folder: parent } : {}),
+          selected: nextSelected,
+          ...(folderChanged || get().selectionAnchor === key ? { selectionAnchor: nextSelected[0] ?? null } : {}),
         });
         get().showToast(t('folder.deleted', { name: folderLabel(folder, t) }));
         void get().reload();
@@ -856,16 +962,39 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           return false;
         }
         const title = what.kind === 'artifact' ? (artifact?.title ?? '') : folderLabel(folder, t);
-        return send({ what, to, from, title, quiet: options?.quiet === true });
+        return (await send({ what, to, from, title, quiet: options?.quiet === true })) === 'ok';
       },
 
       async confirmMove(publish) {
         const waiting = get().moveConfirm;
         if (waiting === null || waiting.busy) return;
         set({ moveConfirm: { ...waiting, busy: true } });
-        await send(waiting, waiting.preview.digest, publish);
+        const outcome = await send(waiting, waiting.preview.digest, publish);
+        if (outcome === 'ok' && pendingBulkMove !== null) {
+          const pending = pendingBulkMove;
+          pendingBulkMove = null;
+          await runBulkMove(pending.remaining, pending.to, pending.moved + 1);
+        } else if (outcome === 'error') {
+          pendingBulkMove = null;
+          set({ bulkBusy: false });
+        }
       },
-      cancelMove: () => set({ moveConfirm: null }),
+      cancelMove() {
+        const pending = pendingBulkMove;
+        pendingBulkMove = null;
+        set({ moveConfirm: null, bulkBusy: false });
+        if (pending && pending.moved > 0) {
+          set({ selected: [], selectionAnchor: null });
+          const to = pending.to;
+          const targetName = to === null ? '' : folderLabel(get().folders.find((f) => f.id === to), t);
+          get().showToast(
+            to === null
+              ? t(pending.moved === 1 ? 'bulk.movedOutOne' : 'bulk.movedOut', { count: String(pending.moved) })
+              : t(pending.moved === 1 ? 'bulk.movedToOne' : 'bulk.movedTo', { count: String(pending.moved), to: targetName }),
+          );
+          void get().reload();
+        }
+      },
 
       shareFolder(folder) {
         if (!folderActs(folder, { share: get().folderShare, links: false }).share) return;
@@ -993,6 +1122,173 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           controller.abort(new Error('the page closed'));
           if (watching === controller) watching = null;
         };
+      },
+
+      setSelected(keys, anchor) {
+        const next = [...new Set(keys)];
+        const currentAnchor = get().selectionAnchor;
+        const nextAnchor =
+          anchor !== undefined
+            ? anchor
+            : next.length === 0
+              ? null
+              : currentAnchor && next.includes(currentAnchor)
+                ? currentAnchor
+                : (next[0] ?? null);
+        set({ selected: next, selectionAnchor: nextAnchor });
+      },
+
+      clearSelection() {
+        if (get().selected.length === 0 && get().selectionAnchor === null) return;
+        set({ selected: [], selectionAnchor: null });
+      },
+
+      toggleSelected(key) {
+        const next = toggleSelection(get().selected, key);
+        set({
+          selected: next,
+          selectionAnchor: next.length === 0 ? null : next.includes(key) ? key : (get().selectionAnchor && next.includes(get().selectionAnchor!) ? get().selectionAnchor : (next[0] ?? null)),
+        });
+      },
+
+      selectRange(orderedKeys, targetKey, additive = false) {
+        const anchor = get().selectionAnchor;
+        const next = rangeSelection(orderedKeys, anchor, targetKey, additive, get().selected);
+        const nextAnchor =
+          next.length === 0
+            ? null
+            : anchor !== null && orderedKeys.includes(anchor)
+              ? anchor
+              : targetKey;
+        set({ selected: next, selectionAnchor: nextAnchor });
+      },
+
+      selectAllVisible(orderedKeys) {
+        const next = [...new Set(orderedKeys)];
+        set({ selected: next, selectionAnchor: next[0] ?? null });
+      },
+
+      openBulkDialog: (bulkDialog) => set({ bulkDialog, menuFor: null, dialog: null, folderDialog: null }),
+      closeBulkDialog: () => set({ bulkDialog: null }),
+
+      async bulkPin(subjects, pinned) {
+        if (get().bulkBusy || subjects.length === 0) return;
+        const artifactIds = new Set<string>();
+        const folderIds = new Set<string>();
+        for (const subject of subjects) {
+          if (subject.kind === 'artifact') artifactIds.add(subject.id);
+          else folderIds.add(subject.id);
+        }
+        const artifacts = get().artifacts.filter((a) => artifactIds.has(a.id));
+        const folders = api.folders ? get().folders.filter((f) => folderIds.has(f.id)) : [];
+        const total = artifacts.length + folders.length;
+        if (total === 0) return;
+
+        set({
+          bulkBusy: true,
+          artifacts: get().artifacts.map((a) => (artifactIds.has(a.id) ? { ...a, pinned } : a)),
+          folders: get().folders.map((f) => (folderIds.has(f.id) ? { ...f, pinned } : f)),
+        });
+
+        try {
+          const ops: Promise<unknown>[] = [
+            ...artifacts.map((a) => api.update(a.id, { pinned })),
+            ...folders.map((f) => api.folders!.update(f.id, { pinned })),
+          ];
+          const results = await Promise.allSettled(ops);
+          const rejected = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+          if (rejected) {
+            get().showToast(t('bulk.partialFailed', { message: (rejected.reason as Error)?.message ?? String(rejected.reason) }), 'error');
+          } else {
+            get().showToast(
+              pinned
+                ? t(total === 1 ? 'bulk.pinnedOne' : 'bulk.pinned', { count: String(total) })
+                : t(total === 1 ? 'bulk.unpinnedOne' : 'bulk.unpinned', { count: String(total) }),
+            );
+          }
+          await get().reload();
+        } finally {
+          set({ bulkBusy: false });
+        }
+      },
+
+      async bulkMove(subjects, to) {
+        if (!api.folders || get().bulkBusy || subjects.length === 0) return;
+        set({ bulkDialog: null });
+        await runBulkMove(subjects, to, 0);
+      },
+
+      async bulkRemove(subjects) {
+        if (get().bulkBusy || subjects.length === 0) return;
+        const { artifacts: allArtifacts, folders: allFolders, localFolders } = get();
+        const index = folderIndex(allFolders);
+        const artifacts = subjects
+          .filter((s) => s.kind === 'artifact')
+          .map((s) => allArtifacts.find((a) => a.id === s.id))
+          .filter((a): a is PageArtifact => a !== undefined && artifactActs(a).delete);
+        const folders = subjects
+          .filter((s) => s.kind === 'folder')
+          .map((s) => allFolders.find((f) => f.id === s.id))
+          .filter(
+            (f): f is PageFolder =>
+              f !== undefined && folderActs(f, { share: false, links: false }).delete && !(localFolders && deleteBlocked(allFolders, f.id)),
+          )
+          .sort((a, b) => index.path(b.id).length - index.path(a.id).length);
+
+        if (artifacts.length === 0 && folders.length === 0) {
+          set({ bulkDialog: null });
+          return;
+        }
+
+        set({ bulkBusy: true });
+        let deleted = 0;
+        let firstError: unknown = null;
+        try {
+          for (const artifact of artifacts) {
+            try {
+              await api.remove(artifact.id);
+              deleted++;
+              set({ artifacts: get().artifacts.filter((a) => a.id !== artifact.id) });
+            } catch (error) {
+              if (firstError === null) firstError = error;
+            }
+          }
+          if (api.folders) {
+            for (const folder of folders) {
+              const parent = folderIndex(get().folders).parentOf(folder.id);
+              const full = folderHolds(folder.id, get().folders, get().artifacts);
+              try {
+                try {
+                  await api.folders.remove(folder.id, { etag: folder.etag, ...(full ? { contents: 'up' as const } : {}) });
+                } catch (error) {
+                  if (errorCode(error) === 'folder_not_empty') {
+                    await api.folders.remove(folder.id, { etag: folder.etag, contents: 'up' });
+                  } else {
+                    throw error;
+                  }
+                }
+                deleted++;
+                const folderChanged = get().folder === folder.id;
+                set({
+                  folders: get().folders.filter((f) => f.id !== folder.id).map((f) => (f.parentId === folder.id ? { ...f, parentId: parent } : f)),
+                  artifacts: get().artifacts.map((a) => (a.folderId === folder.id ? { ...a, folderId: parent } : a)),
+                  ...(folderChanged ? { folder: parent } : {}),
+                });
+              } catch (error) {
+                if (firstError === null) firstError = error;
+              }
+            }
+          }
+          set({ bulkDialog: null, selected: [], selectionAnchor: null });
+          if (firstError !== null) {
+            get().showToast(t('bulk.partialFailed', { message: (firstError as Error)?.message ?? String(firstError) }), 'error');
+          } else if (deleted > 0) {
+            get().showToast(t(deleted === 1 ? 'bulk.deletedOne' : 'bulk.deleted', { count: String(deleted) }));
+          }
+          await get().reload();
+        } finally {
+          set({ bulkBusy: false });
+        }
       },
     };
   });

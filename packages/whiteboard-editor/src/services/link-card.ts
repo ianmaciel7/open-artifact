@@ -296,12 +296,12 @@ export function tabOutOfLinkCard(from: Element, backwards: boolean): boolean {
   return true;
 }
 
-/** Copies `text` (or, in the Shell, has the Shell copy the link it gives out to element `id`); says so, or that it failed. */
+/** Copies `text` (or, in the Shell, has the Shell copy the access-neutral reference to element `id`); says so, or that it failed. */
 async function copyLink(text: string, element: ElementId | undefined, toast: boolean): Promise<boolean> {
   const shell = maybeSession()?.shell;
   try {
     if (element !== undefined && shell?.artifactId) {
-      // The Shell copies the link it gives out for this board (an invite link when it is shared) and says so.
+      // The Shell copies the element reference without changing who may access the board.
       shell.copyElementLink(element);
       return true;
     }
@@ -326,6 +326,22 @@ export async function copyLinkAddress(): Promise<boolean> {
 /** Copies a link that opens this board at element `id` (Copy link to item). Resolves to whether it copied. */
 export async function copyElementLink(id: ElementId): Promise<boolean> {
   return copyLink(elementPageUrl(id), id, true);
+}
+
+/** Copies the persisted element key as plain text, never its title or URL. */
+export async function copyElementId(id: ElementId): Promise<boolean> {
+  if (!useBoard.getState().byId.has(id)) return false;
+  try {
+    await writeClipboardText(id, maybeSession()?.shell);
+    announce('ID copied');
+    notify('ID copied');
+    return true;
+  } catch {
+    const message = "The ID couldn't be copied. Try again.";
+    announce(message);
+    notify(message);
+    return false;
+  }
 }
 
 /** Opens the card's link (focus goes back to the text it was typed in, if any). */

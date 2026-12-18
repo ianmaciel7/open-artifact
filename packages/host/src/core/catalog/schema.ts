@@ -492,6 +492,14 @@ export const MIGRATIONS: readonly Migration[] = [
     // index holds only those, so a stream that connects reads the few waiting rows, not every message ever sent.
     statements: ['CREATE INDEX outbox_pending ON outbox (to_user, id) WHERE acked_at IS NULL'],
   },
+  {
+    version: 20,
+    name: 'artifacts-trashed',
+    // The hourly upkeep lists trashed artifacts past their time (`listTrashedBefore`): without this it reads every
+    // artifact, every hour. The index holds only trashed rows, so it costs a write only when one is trashed, restored
+    // or deleted, never when a live artifact changes.
+    statements: ['CREATE INDEX artifacts_trashed ON artifacts (trashed_at, id) WHERE trashed_at IS NOT NULL'],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

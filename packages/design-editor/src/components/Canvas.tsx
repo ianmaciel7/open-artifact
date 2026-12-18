@@ -30,6 +30,8 @@ import {
   MAX_BOARD_SIZE,
   MIN_BOARD_SIZE,
   pageOf,
+  readDesignSections,
+  type DesignSection,
   unlockedObjects,
   type BoardEntry,
   type Canvas as CanvasModel,
@@ -56,7 +58,7 @@ import { boardDrawTargets, drawInBoard, drawPenInBoard, drawsInside, editingInsi
 import type { PlaceTool } from '../lib/board-draw.ts';
 import { session } from '../services/session.ts';
 import { templateOf, useAgent } from '../services/agent.ts';
-import { pendingFit, viewportSize, visibleRect, zoomAt, zoomToBoards, zoomToFit } from '../services/viewport.ts';
+import { pendingFit, viewportSize, visibleRect, zoomAt, zoomToBoards, zoomToFit, zoomToNote } from '../services/viewport.ts';
 import { followScreenLink, shownBoards, shownNotes } from '../services/prototype.ts';
 import { shownOnCanvas } from '../lib/prototype-screens.ts';
 import { dashArray, noteBounds, noteFontSize } from '../lib/notes.ts';
@@ -66,6 +68,7 @@ import { NoteView } from './NoteView.tsx';
 import { Overlay } from './Overlay.tsx';
 import { CommentCapture, CommentPins } from './comments/CommentPins.tsx';
 import { PresenceLayer } from './Presence.tsx';
+import { SectionBackdrop, SectionHandles } from './SectionBackdrop.tsx';
 import { CanvasMenu } from './CanvasMenu.tsx';
 import { setMenuPoint } from '../services/clipboard.ts';
 import { isLive, liveAll, startLive, useLive } from '../services/live.ts';
@@ -491,6 +494,7 @@ export function Canvas() {
   const touchTap = useRef<{ hit: Hit; target: HTMLElement; x: number; y: number } | null>(null);
   /** The element last pressed: pointer capture retargets the later click events to the root. */
   const pressed = useRef<HTMLElement | null>(null);
+  const [hoveredSection, setHoveredSection] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<Rect | null>(null);
   const [draft, setDraft] = useState<DraftShape | null>(null);
   const [dropLine, setDropLine] = useState<FlowDrop | null>(null);
@@ -578,6 +582,8 @@ export function Canvas() {
 
   // In Prototype view, the screen alone.
   const { boards, notes } = useMemo(() => shownOnCanvas(canvas, page, screen), [canvas, page, screen]);
+  const sections = useMemo(() => screen ? [] : Object.entries(readDesignSections(canvas.sections)?.items ?? {})
+    .filter(([, item]) => pageOf(canvas, item) === page), [canvas, page, screen]);
 
   // Track the viewport size for camera math.
   useLayoutEffect(() => {
@@ -593,9 +599,11 @@ export function Canvas() {
     viewportSize.height = element.clientHeight;
     if (pendingFit.current && element.clientWidth > 0) {
       pendingFit.current = false;
-      if (pendingFit.boards) zoomToBoards(pendingFit.boards);
+      if (pendingFit.note) zoomToNote(pendingFit.note);
+      else if (pendingFit.boards) zoomToBoards(pendingFit.boards);
       else zoomToFit();
       pendingFit.boards = null;
+      delete pendingFit.note;
     }
     return () => observer.disconnect();
   }, []);
@@ -831,6 +839,7 @@ export function Canvas() {
   };
 
   const onPointerDownCapture = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.target instanceof Element && event.target.closest('[data-section-handle]')) return;
     if (startTouch(event)) return;
     const engine = activeEngine();
     if (!engine || event.target !== engine.canvas) return;
@@ -1658,13 +1667,15 @@ export function Canvas() {
     >
       {renderer === 'engine' ? (
         <>
+          {sections.length ? <SectionBackdrop items={sections} hoveredId={hoveredSection} /> : null}
           <LiveBoards boards={boards} />
           <canvas ref={engineCanvas} data-canvas-engine="" className="absolute inset-0 z-[1] size-full" />
           <NoteText notes={notes} />
         </>
       ) : (
-        <DomWorld boards={boards} notes={notes} />
+        <DomWorld boards={boards} notes={notes} sections={sections} hoveredSection={hoveredSection} />
       )}
+      {!readOnly && tool === 'select' && !spacePan && sections.length ? <SectionHandles items={sections} boardPaths={boards} onTitleHover={setHoveredSection} /> : null}
       <CommentCapture />
       <div className="pointer-events-none absolute inset-0 z-[3]">
         <Overlay boards={boards} engine={renderer === 'engine'} renamingBoard={renamingBoard} onRenameDone={() => useView.getState().setRenamingBoard(null)} />
@@ -1683,7 +1694,7 @@ export function Canvas() {
         <NoteCropOverlay />
         <UploadBoxes />
       </div>
-      {boards.length === 0 && notes.length === 0 ? (
+      {boards.length === 0 && notes.length === 0 && sections.length === 0 ? (
         <div className="pointer-events-none absolute inset-0 z-[3] flex items-center justify-center text-[13px] text-fg-subtle">
           {agentStatus.busy ? `${agentStatus.name} is working…` : readOnly ? 'This page is empty.' : 'Press B and drag to add an artboard, or ask your agent to design something.'}
         </div>
@@ -1707,7 +1718,7 @@ function playTarget(path: string): void {
 }
 
 /** The DOM canvas (`?open_artifacts_engine=off`, or no WebGL2): the grid, artboards and notes in one camera-transformed layer. */
-function DomWorld({ boards, notes }: { boards: string[]; notes: string[] }) {
+function DomWorld({ boards, notes, sections, hoveredSection }: { boards: string[]; notes: string[]; sections: [string, DesignSection][]; hoveredSection: string | null }) {
   const camera = useView((s) => s.camera);
   const playing = useView(s => s.playing);
   const textEdit = useView((s) => s.textEdit);
@@ -1728,6 +1739,7 @@ function DomWorld({ boards, notes }: { boards: string[]; notes: string[] }) {
           display: camera.zoom < 0.3 ? 'none' : undefined,
         }}
       />
+      {sections.length ? <SectionBackdrop items={sections} hoveredId={hoveredSection} /> : null}
       <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})` }}>
         {boards.map((path) => {
           const entry = canvas.boards[path]!;

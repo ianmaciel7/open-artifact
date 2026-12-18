@@ -28,7 +28,7 @@
 // First: the variables' names from before 0.23 count, before any module below reads one.
 import './legacy-env.ts';
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, openSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -41,6 +41,7 @@ import { daemonFromEnv, envPort, typeServerEnv } from './daemon.ts';
 import { mimeOf } from './http.ts';
 import { createTypeServer, detectType, type OpenResult } from './server.ts';
 import { ArtifactStore, writeAtomic } from './store.ts';
+import { listDesignSections, parseCanvas } from '@openartifactsai/design-core';
 import { groupUploadRecord, prepareSystemUpload } from './design-system-upload.ts';
 import { assetKey, generateSystemFiles, hasMarker, normalizeSystemIndex } from '@openartifactsai/design-system-core';
 import { TYPES, contentDirOf, isTypeName, type TypeName } from './types.ts';
@@ -265,6 +266,40 @@ async function cmdGenerate(args: Args): Promise<number> {
   }
   if (!changed) console.log('Generated files are up to date.');
   return 0;
+}
+
+async function cmdDesignSections(args: Args): Promise<void> {
+  const root = artifactRoot(args);
+  if (await typeOf(root, args) !== 'design') throw new UsageError('design-sections works on Design artifacts only.');
+  const source = await readFile(join(root, 'project/canvas.json'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+    throw new UsageError(`Cannot read project/canvas.json (${error.code ?? 'unknown error'}).`);
+  });
+  const { canvas, error } = parseCanvas(source);
+  if (error) throw new UsageError('project/canvas.json contains invalid JSON.');
+  try {
+    console.log(JSON.stringify({ sha256: createHash('sha256').update(source).digest('hex'), sections: listDesignSections(canvas) }, null, 2));
+  } catch (error) {
+    throw new UsageError(error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function cmdDesignSectionEdit(args: Args, kind: 'rename' | 'resize'): Promise<void> {
+  const [dir, id, first, second, third] = args.positional.slice(1);
+  const expectedSha = kind === 'rename' ? second : third;
+  const dimensions = kind === 'resize' ? { w: Number(first), h: Number(second) } : null;
+  if (!dir || !id || !first || !expectedSha || args.positional.length !== (kind === 'rename' ? 5 : 6) || args.flags.size ||
+    (dimensions && (!Number.isFinite(dimensions.w) || !Number.isFinite(dimensions.h)))) {
+    const values = kind === 'rename' ? '<title>' : '<width> <height>';
+    throw new UsageError(`design-section-${kind} <dir> <id> ${values} <sha256>; read the SHA-256 with design-sections first.`);
+  }
+  const root = artifactRoot(args);
+  const record = await liveServer();
+  if (!record) throw new UsageError('Open the Design in the local type server before editing a section.');
+  const { artifacts } = await openArtifacts<{ artifacts: { id: string; root: string }[] }>(record, 'list');
+  const open = artifacts.find(artifact => artifact.root === root);
+  if (!open) throw new UsageError('Open this Design in the local type server before editing a section.');
+  const result = await openArtifacts(record, `actions/design-section-${kind}`, { id: open.id, root, args: { id, ...(dimensions ?? { title: first }), expectedSha } });
+  console.log(JSON.stringify(result, null, 2));
 }
 
 async function cmdCheck(args: Args): Promise<number> {
@@ -689,6 +724,9 @@ const USAGE = `open-artifacts-type-server <command>
   history <dir> restore <n> [path…]
                                 Bring version n back (every file, or the paths given);
                                 the restore is a new version and open pages update.
+  design-sections <dir>       List Design sections, bounds, pages, members and the canvas SHA-256.
+  design-section-rename <dir> <id> <title> <sha256>  Rename a section in a currently open local Design.
+  design-section-resize <dir> <id> <width> <height> <sha256>  Resize only the frame in an open local Design.
   read-db <dir> [path] [--text] Print a db-backed artifact's documents (whiteboard, data): all paths,
                                 one collection (elements) or one document (board/meta);
                                 --text prints one document's text field as it is.
@@ -802,6 +840,15 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdContext(args);
       case 'history':
         return await cmdHistory(args.positional.slice(1), { json: args.flags.has('json'), all: args.flags.has('all') });
+      case 'design-section-rename':
+        await cmdDesignSectionEdit(args, 'rename');
+        return 0;
+      case 'design-section-resize':
+        await cmdDesignSectionEdit(args, 'resize');
+        return 0;
+      case 'design-sections':
+        await cmdDesignSections(args);
+        return 0;
       case 'read-db':
         return await cmdReadDb(args.positional.slice(1), { text: args.flags.has('text') });
       case 'write-db':

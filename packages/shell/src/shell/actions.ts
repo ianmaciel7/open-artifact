@@ -3,10 +3,10 @@
  * their results written to the store and failures shown as toasts.
  */
 
-import { DOC_FRAGMENT, SLIDE_FRAGMENT, artifactIdOf, type ArtifactRequest, type ArtifactView, type FrameDeniedReason, type GrantAskEvent, type HostDestination, type ShareView, type ShareRequest, type ShellBoot, type WebShareStatusView } from '@openartifactsai/protocol';
+import { artifactIdOf, type ArtifactRequest, type ArtifactView, type FrameDeniedReason, type GrantAskEvent, type HostDestination, type ShareView, type ShareRequest, type ShellBoot, type WebShareStatusView } from '@openartifactsai/protocol';
 import { errorToast, toast } from '@openartifactsai/ui';
 import { ApiError, answerOf, api, errorText, subscribeLibraryEvents } from '../lib/api.ts';
-import { copyText, fileNameOf } from '../lib/format.ts';
+import { copyText, fileNameOf, tryCopyText } from '../lib/format.ts';
 import { t, type MessageKey } from '../lib/i18n.ts';
 import { thumbnailProblem, wordsProblem } from '../lib/thumbnail-picture.ts';
 import {
@@ -16,7 +16,6 @@ import {
   appendSent,
   askOpensByItself,
   deliveryOf,
-  designPageFragment,
   destinationRequest,
   devBoot,
   finishedBoot,
@@ -27,7 +26,6 @@ import {
   takenSent,
   type SentMessage,
   problemBoot,
-  sheetPageFragment,
 } from './model.ts';
 import { applyCloudChange, cloudSentLine, isCloud, mayExport, roleOf } from '../lib/cloud.ts';
 import { checkHostAddress, checkName, connectFailure, publishFailure, publishedOf, unpublishFailure, type Failure, type Said } from '../lib/publish.ts';
@@ -39,6 +37,7 @@ import { filesChanged, openExternal, renameInPage, toHost } from './bridge.ts';
 import { hostPickThumbnail, hostRename } from './details-host.ts';
 import { useShell, type WebShareState } from './store.ts';
 import { onSampleUsed } from './usage-actions.ts';
+import { selectionLink, shareFragment } from './place.ts';
 import { refreshShares, showSnapshotProgress } from './share-actions.ts';
 import { models as modelRoutes, modelsServed, onSiteModelEvent, siteModels, siteModelsLoaded } from '../lib/models-backend.ts';
 
@@ -52,18 +51,11 @@ const bootOf = (): ShellBoot => {
   return boot;
 };
 
-function shareFragment(boot: ShellBoot | null, fragment: string): string {
-  if (boot?.type === 'docs' && DOC_FRAGMENT.test(fragment)) return fragment;
-  if (boot?.type === 'sheets') return sheetPageFragment(fragment);
-  if (boot?.type === 'design') return designPageFragment(fragment);
-  return boot?.type === 'slides' && SLIDE_FRAGMENT.test(fragment) ? fragment : '';
-}
-
 /** The Shell's own address for this artifact. */
 export function shellLink(fragment = location.hash): string {
   const boot = bootOf();
   const base = boot.typeServer ? boot.typeServer.invite ?? location.origin + location.pathname : `${location.origin}/a/${encodeURIComponent(boot.id)}`;
-  return base + shareFragment(boot, fragment);
+  return base + shareFragment(boot.type, fragment);
 }
 
 /** Records a load phase (`window.__OPEN_ARTIFACTS_VITALS__`). */
@@ -381,6 +373,12 @@ export async function copyShellLink(fragment?: string): Promise<void> {
   notify(t('linkCopied'));
 }
 
+/** Copies a canvas reference without loading sharing settings or opening access. */
+export async function copySelectionLink(fragment: string): Promise<void> {
+  const url = selectionLink(bootOf(), new URL(location.href), fragment);
+  notify(t(url && await tryCopyText(url) ? 'linkCopied' : 'selectionLinkCopyFailed'));
+}
+
 /**
  * Copy link (the title menu's, a slide's, a sheet's): the link the Export tab copies, so it opens for someone else,
  * with `fragment` (the page's own place, the address bar's by default). For the owner of an artifact that shares,
@@ -424,7 +422,7 @@ let shareRead: Promise<boolean> | null = null;
 /** Loads the sharing state, or changes it first when `change` is given. Resolves `false` when that failed. */
 export function refreshShare(change?: Omit<ShareRequest, 'id'>): Promise<boolean> {
   if (change) return readShare(change);
-  // The panel polls every 4 s: while a read is still out, the next one shares it instead of piling up.
+  // The panel polls (`sharePollMs`): while a read is still out, the next one shares it instead of piling up.
   shareRead ??= readShare().finally(() => (shareRead = null));
   return shareRead;
 }
@@ -464,7 +462,7 @@ let copiedTimer: ReturnType<typeof setTimeout> | null = null;
  */
 export async function copyShareLink(which: string, url: string, fragment = location.hash): Promise<boolean> {
   const store = useShell.getState();
-  const page = which === 'page' ? '' : shareFragment(store.boot, fragment);
+  const page = which === 'page' ? '' : shareFragment(store.boot?.type, fragment);
   await copyText(url + page);
   store.patchShare({ copied: which });
   if (copiedTimer) clearTimeout(copiedTimer);
@@ -1171,6 +1169,8 @@ export function startEvents(): () => void {
         if (useShell.getState().webShare.status) void refreshWebShare();
         // The Share tab's site cards, while they show.
         if (useShell.getState().shareOpen && useShell.getState().sharing.view) void refreshShares();
+        // A site's own Share panel, while open: its access changed (here, in another tab, by someone else).
+        if (isCloud(boot) && useShell.getState().shareOpen) void refreshShare();
         // A static entry's files changed: the page applies them itself or the frame loads again.
         if (event.paths?.length && boot.pageKind === 'static') filesChanged(event.paths);
         break;

@@ -1,23 +1,28 @@
 # Hosted release validation
 
-This runbook supplements the existing guarded Cloudflare deployment. It does not change infrastructure or grant deployment access.
+This runbook supplements the existing Cloudflare deployment. It does not change infrastructure or grant deployment access.
 
 ## Preflight
 
 - Validate the exact candidate commit. Run the Hosted release validation workflow on the pull request, check both npm audit jobs, and inspect Linux and Windows test logs for failures and skips.
 - The Cloudflare test dependencies must be installed before the workspace test suite, otherwise the local D1 catalog integration is skipped. Chrome must be available for rendering/printing tests. Windows-specific tests require a Windows runner. The plugin-assembly skip requires its own documented build prerequisites; do not treat skipped tests as passed.
-- Investigate advisory dependency chains separately for the workspace and the standalone deploy/cloudflare package. Apply minimal compatible patches and regenerate lockfiles with npm. Do not use npm audit fix --force or change the deployment guard to obtain a green build.
+- Investigate advisory dependency chains separately for the workspace and the standalone deploy/cloudflare package. Apply minimal compatible patches and regenerate lockfiles with npm. Do not use npm audit fix --force, or skip or weaken tests, to obtain a green build.
 
-## Approval and publication
+## Automatic publication
 
-1. Review the candidate commit, test results, and advisories.
-2. In the existing Worker's Deployments view, verify the approved current version has 100% of traffic and no other publication is running.
-3. In the existing Workers Builds configuration, set only the EXPECTED_ACTIVE_VERSION argument of deploy-existing.mjs to that reviewed version ID. Preserve every other parameter.
-4. Start the approved build. The script must continue to reject unexpected production changes before uploading and before activating the new version, and check the existing bindings.
-5. Verify the active version and commit against the successful build. Validate the authenticated library UI before marking the release accepted.
-6. Record the newly active version as the baseline for the next explicit approval. Do not automatically accept whichever version is currently active: that would remove the approval boundary.
+Workers Builds runs `deploy-existing.mjs` on each push to the production branch. The script can activate a validated commit without a manual dashboard approval. It:
 
-The validation workflow uses standard hosted GitHub runners without Cloudflare secrets or production access. It never publishes a Worker. Future automation should obtain an explicit approval tied to the candidate commit and approved predecessor version, serialize deployments, and verify activation; it must not replace the pinned predecessor with an unreviewed live value.
+1. Reads the version that is live when it starts. It refuses while a gradual or split deployment is running.
+2. Checks the existing bindings (D1, Durable Objects, secrets, origins) and refuses if they differ.
+3. Waits for successful Linux and Windows push workflows on the exact main commit. Pull request jobs, other commits and skipped jobs do not satisfy this gate. The check is read-only; if both results are not available within 12 minutes, activation stops.
+4. Runs a dry run, uploads the version, checks that the upload kept every binding, and refuses if another version went live meanwhile.
+5. Activates the version at 100% and logs the commit and the version it replaced.
+
+The optional fifth argument is a legacy compatibility input, not an approval gate. The final deployed-version read reduces the chance of overlap but is not an atomic lock; keep releases serialized and do not run manual and automated activations at the same time.
+
+After a release, verify the active version and commit against the build log, and validate the authenticated library UI. To undo a bad release, roll back to the previous version (the build log names it) from the Worker's Deployments view or with `wrangler rollback`.
+
+The validation workflow uses standard hosted GitHub runners without Cloudflare secrets or production access. It never publishes a Worker.
 
 ## Browser acceptance (owner account)
 

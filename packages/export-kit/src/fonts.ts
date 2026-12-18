@@ -22,19 +22,21 @@ export function parseUnicodeRange(value: string | undefined): [number, number][]
   if (!value) return null;
   const ranges: [number, number][] = [];
   for (const part of value.split(',')) {
-    const text = part.trim().replace(/^u\+/i, '');
-    if (!text) continue;
-    if (text.includes('?')) {
-      ranges.push([parseInt(text.replace(/\?/g, '0'), 16), parseInt(text.replace(/\?/g, 'f'), 16)]);
-    } else if (text.includes('-')) {
-      const [from, to] = text.split('-');
-      ranges.push([parseInt(from!, 16), parseInt(to!, 16)]);
-    } else {
-      const point = parseInt(text, 16);
-      ranges.push([point, point]);
-    }
+    const text = part.trim();
+    const explicit = /^u\+([0-9a-f]{1,6})(?:-([0-9a-f]{1,6}))?$/i.exec(text);
+    const wildcard = /^u\+([0-9a-f]*\?+)$/i.exec(text)?.[1];
+    let from: number;
+    let to: number;
+    if (explicit) {
+      from = parseInt(explicit[1]!, 16);
+      to = parseInt(explicit[2] ?? explicit[1]!, 16);
+    } else if (wildcard && wildcard.length <= 6) {
+      from = parseInt(wildcard.replace(/\?/g, '0'), 16);
+      to = parseInt(wildcard.replace(/\?/g, 'f'), 16);
+    } else continue;
+    if (from <= to && to <= 0x10ffff) ranges.push([from, to]);
   }
-  return ranges.filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b));
+  return ranges;
 }
 
 /** True when any of the code points falls in the ranges (always, for null ranges). */

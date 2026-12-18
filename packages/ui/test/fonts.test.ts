@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  createRetryableFontCatalogLoader,
   decodeFontCatalog,
+  ensureFontStylesheet,
   findGoogleFont,
   fontFamilyCss,
   fontMatchScore,
   fontRenders,
+  isFontAvailable,
   googleFontStylesheetUrl,
   loadGoogleFontCatalog,
   normalizeFontName,
@@ -14,7 +17,48 @@ import {
 } from '../src/fonts.ts';
 import { evaluateNumberInput, formatNumber, stepDecimals } from '../src/numbers.ts';
 
+it('retries a failed font preview without duplicating pending links or sharing across documents', () => {
+  class FakeLink extends EventTarget {
+    dataset: Record<string, string> = {};
+    removed = false;
+    remove() { this.removed = true; }
+  }
+  const fakeDocument = () => {
+    const added: FakeLink[] = [];
+    const doc = { createElement: () => new FakeLink(), head: { appendChild: (link: FakeLink) => added.push(link) } };
+    return { doc: doc as unknown as Document, added };
+  };
+  const a = fakeDocument();
+  const b = fakeDocument();
+  for (const target of [a, a, b]) ensureFontStylesheet(target.doc, '/preview.css', 'Example');
+  assert.equal(a.added.length, 1);
+  assert.equal(b.added.length, 1);
+  assert.equal(a.added[0]?.dataset.fontPreview, 'Example');
+  a.added[0]?.dispatchEvent(new Event('error'));
+  assert.equal(a.added[0]?.removed, true);
+  ensureFontStylesheet(a.doc, '/preview.css', 'Example');
+  ensureFontStylesheet(a.doc, '/preview.css', 'Example');
+  assert.equal(a.added.length, 2);
+  assert.equal(b.added.length, 1);
+});
+
 describe('font catalog', () => {
+  it('shares in-flight loading and retries only after a failed catalog request', async () => {
+    let requests = 0;
+    const load = createRetryableFontCatalogLoader(async () => {
+      if (++requests === 1) throw new Error('catalog unavailable');
+      return [];
+    });
+    const first = load();
+    assert.equal(load(), first);
+    await assert.rejects(first, /catalog unavailable/);
+    const retry = load();
+    assert.notEqual(retry, first);
+    assert.deepEqual(await retry, []);
+    assert.equal(load(), retry);
+    assert.equal(requests, 2);
+  });
+
   it('loads and decodes the bundled catalog', async () => {
     const catalog = await loadGoogleFontCatalog();
     assert.ok(catalog.length > 1500, `only ${catalog.length} families`);
@@ -142,5 +186,37 @@ describe('number input', () => {
     assert.equal(stepDecimals(1e-7), 7);
     assert.equal(formatNumber(1.005, 1), '1');
     assert.equal(formatNumber(-0.0001, 2), '0');
+  });
+});
+
+describe('font availability after asynchronous loading', () => {
+  it('rechecks a cached miss after a font loads, and invalidates on loading errors', () => {
+    const old = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    const fonts = new EventTarget();
+    let loaded = false;
+    const ctx = {
+      font: '',
+      measureText() {
+        return { width: loaded && this.font.includes('"Late Face"') ? 550 : this.font.includes('monospace') ? 600 : 500 };
+      },
+    };
+    try {
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: { fonts, createElement: () => ({ getContext: () => ctx }) },
+      });
+      assert.equal(isFontAvailable('Late Face'), false);
+      loaded = true;
+      assert.equal(isFontAvailable('Late Face'), false, 'the previous result is cached until the load event');
+      fonts.dispatchEvent(new Event('loadingdone'));
+      assert.equal(isFontAvailable('Late Face'), true);
+      loaded = false;
+      fonts.dispatchEvent(new Event('loadingerror'));
+      assert.equal(isFontAvailable('Late Face'), false);
+      assert.equal(isFontAvailable('serif'), true);
+    } finally {
+      if (old) Object.defineProperty(globalThis, 'document', old);
+      else Reflect.deleteProperty(globalThis, 'document');
+    }
   });
 });
