@@ -49,6 +49,7 @@ import { announce } from './announce.ts';
 import { settledInsert } from './insert-place.ts';
 import { layerPasteBoard, pasteAsLayers, type LayerPlace } from './paste-into.ts';
 import { boundsOf } from '../lib/paste-layers.ts';
+import { sourceForArtboardCopy, withoutAuthoredLinkIds } from '../lib/authored-links.ts';
 
 export { clipboardData, payloadFromHtml, type ClipboardPayload };
 
@@ -132,9 +133,10 @@ export function elementsPayload(board: string, model: TemplateModel, elements: H
 /** The markup to paste into an artboard: the source in its own artboard, else what renders the same there. */
 function markupFor(payload: ElementsPayload, board: string, html = payload.html): { html: string; helmet?: string } {
   const same = payload.board === board && (payload.from ?? here()) === here();
-  if (same) return { html: html.join('\n') };
+  // A clipboard payload can be pasted repeatedly, even after Cut. Never transfer its link identity.
+  if (same) return { html: withoutAuthoredLinkIds(html.join('\n')) };
   return {
-    html: html.map((markup, index) => payload.rendered?.[index] ?? markup).join('\n'),
+    html: withoutAuthoredLinkIds(html.map((markup, index) => payload.rendered?.[index] ?? markup).join('\n')),
     helmet: helmetFor(payload.css, frameOf(board)?.contentDocument),
   };
 }
@@ -292,7 +294,7 @@ function pasteObjects(payload: ObjectsPayload, at?: { x: number; y: number }): v
   for (const { path, entry, source } of payload.boards) {
     const name = names.get(path)!;
     const { page: _page, linkId: _linkId, ...rest } = withoutLock(entry);
-    useDocument.getState().createBoard(name, remapBoardReferences(source, path, names), { ...rest, x: entry.x + (shift?.x ?? 40), y: entry.y + (shift?.y ?? 40), ...(page ? { page } : {}) });
+    useDocument.getState().createBoard(name, sourceForArtboardCopy(remapBoardReferences(source, path, names)), { ...rest, x: entry.x + (shift?.x ?? 40), y: entry.y + (shift?.y ?? 40), ...(page ? { page } : {}) });
     boards.push(name);
   }
   let notes: string[] = [];
@@ -397,7 +399,7 @@ export function pastePayload(payload: ClipboardPayload, menuBoard: string | null
 /** Markup for pasted plain text: sanitized HTML when it is markup, else paragraphs. */
 export function textMarkup(text: string): string {
   if (looksLikeHtml(text)) {
-    const html = sanitizeHtml(text);
+    const html = withoutAuthoredLinkIds(sanitizeHtml(text));
     if (html) {
       // Inline-only markup gets a paragraph of its own.
       const tops = elementChildren(parseTemplate(html).nodes);
