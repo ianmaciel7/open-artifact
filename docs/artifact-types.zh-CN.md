@@ -97,3 +97,11 @@ Open Artifacts 只凭确定的迹象判断「另一台设备」：运行它的�
 - [Docs（协作文档）](types/docs.zh-CN.md) — 多标签页活文档、智能芯片、修订建议、Mermaid 图表、Word/PDF 导入导出
 - [Motion（短动画）](types/motion.zh-CN.md) — 按时间渲染的 HTML/CSS/JS 动画短片、合成配乐、旁白字幕、手动微调、MP4/GIF 导出
 - [Page（自由页面）](types/page.zh-CN.md) — Agent 自己写的 HTML 页面，按声明开放运行时能力（数据库、上传、评论、实时消息、模型、连接器工具）
+
+设计画布会在各自页面的画板后方显示原生分区框。可通过画布右键菜单创建和管理分区，或关联与解除画板的分区。拖动分区标题可移动分区框及其画板，拖动右下角只会调整分区框大小。
+
+### 可选的保真度契约
+
+Design 项目可包含 `project/fidelity-contract.json`（`id: "FID-003"`，版本 1–3，阶段 Blockframe/LoFi/MidFi/HiFi）。原生检查验证有界的字面证据、区域顺序、预览尺寸和声明的对话框状态。检查通过后，设置 `enforceOnWrite: true` 可在类型服务器发布及托管 Link/MCP 文件写入时拒绝无效批次。需要关闭时，请单独修改契约。此检查只针对源文件，不代表视觉审批或运行时可访问性验证，不执行项目脚本，也不保证所有编辑器内部保存路径或跨客户端事务。
+
+可使用只读的类型服务器命令 `design-sections` 列出本地 Design 作品的分区。

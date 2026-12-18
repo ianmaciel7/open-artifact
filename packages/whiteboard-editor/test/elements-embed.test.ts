@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import { MAX_HTML_STATE_CHARS } from '@openartifactsai/whiteboard-core';
 import {
   EMBED_CSP,
+  EMBED_FRAME_ATTRIBUTES,
   EMBED_OWN_WRITES,
   EMBED_SAVES_PER_WRITE,
   buildEmbedSrcdoc,
@@ -36,6 +37,11 @@ function manualClock(): SaverClock & { run(): void } {
 }
 
 describe('embed sandbox', () => {
+  it('exposes only the shared opaque-origin iframe attributes', () => {
+    assert.deepEqual(EMBED_FRAME_ATTRIBUTES, { sandbox: 'allow-scripts', referrerPolicy: 'no-referrer' });
+    assert.equal(Object.isFrozen(EMBED_FRAME_ATTRIBUTES), true);
+  });
+
   it('builds a srcdoc with the policy first and the page doctype removed', () => {
     const doc = buildEmbedSrcdoc('<!DOCTYPE html><title>Hi</title><p>x</p>', '{"n":1}');
     assert.ok(doc.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy"'));

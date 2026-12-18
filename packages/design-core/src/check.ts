@@ -15,9 +15,12 @@ import {
   MAX_PAGES,
   MIN_BOARD_SIZE,
   noteFontSize,
+  normalizeCanvas,
 } from './canvas.ts';
+import { checkFidelityContract } from './fidelity.ts';
 import { droppedNoteCss } from './note-css.ts';
 import { droppedNoteMedia } from './note-media.ts';
+import { checkDesignSections, danglingSectionMembers } from './sections.ts';
 
 /** A finding tied to a file. */
 export interface ProjectDiagnostic extends Diagnostic {
@@ -110,6 +113,14 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
     if (typeof path !== 'string' || !boards[path]) add('canvas.json', 'error', `"order" lists ${JSON.stringify(path)}, which has no board entry.`);
   }
   if (new Set(order).size !== order.length) add('canvas.json', 'error', '"order" lists a board twice.');
+
+  if (raw.sections !== undefined || Object.values(boards).some(entry => entry?.section !== undefined)) {
+    const normalized = normalizeCanvas(raw);
+    for (const message of checkDesignSections(normalized)) add('canvas.json', 'error', message);
+    for (const path of danglingSectionMembers(normalized)) {
+      add('canvas.json', 'warning', `Board "${path}" names a section that is not on its page; it is treated as not in a section.`);
+    }
+  }
 
   // Every artboard file outside ds/ must be on the canvas.
   for (const path of paths) {
@@ -253,5 +264,6 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
       }
     }
   }
+  out.push(...checkFidelityContract(files));
   return out;
 }

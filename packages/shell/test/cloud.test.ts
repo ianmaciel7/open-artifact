@@ -11,6 +11,9 @@ import {
   homeBootOf,
   isCloud,
   isCloudShared,
+  SHARE_POLL_MS,
+  SITE_SHARE_POLL_MS,
+  sharePollMs,
   mayAsk,
   mayComment,
   mayEdit,
@@ -237,5 +240,15 @@ describe("the Ask pane on a cloud host", () => {
   it('has every word in English and Chinese', () => {
     const keys = ['askCloudOnline', 'askCloudOffline', 'askCloudMcp', 'askCloudNone', 'askCloudNoneOther', 'sentCloudDelivered', 'sentCloudOffline', 'sentCloudMcp', 'sentCloudNone', 'viaWaitingAgent', 'statusConnected', 'statusNoAgent'] as const;
     for (const key of keys) assert.notEqual(translate('zh-CN', key, { agent: 'A' }), translate('en', key, { agent: 'A' }), key);
+  });
+});
+
+describe('the Share panel polls a site less often', () => {
+  it('every 15 s on a site, every 4 s elsewhere', () => {
+    assert.equal(sharePollMs({ cloud: { site: 'x' } }), SITE_SHARE_POLL_MS);
+    assert.equal(SITE_SHARE_POLL_MS, 15_000);
+    assert.equal(sharePollMs({}), SHARE_POLL_MS);
+    assert.equal(sharePollMs(null), SHARE_POLL_MS);
+    assert.equal(SHARE_POLL_MS, 4_000);
   });
 });

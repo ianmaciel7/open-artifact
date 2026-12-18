@@ -27,6 +27,7 @@
  * `wait` still takes it.
  */
 
+import { isHostedFileCopyType } from '@openartifactsai/protocol';
 import {
   agentPrompt,
   capabilitiesProblem,
@@ -79,13 +80,14 @@ import type { McpScope } from './metadata.ts';
 import type { McpServices, McpTypeAction, McpTypeInfo } from './services.ts';
 import { McpStore } from './store.ts';
 import { artifactUploadFileTool, attachmentPath, fetchAttachment } from './file-attachments.ts';
+import { fetchPackage, MAX_PACKAGE_FILES, packageArg, unpackPackage } from './package-import.ts';
 
 /** The author MCP writes are reported as (`artifact-touched`), so a linked daemon hears them. */
 export const MCP_AUTHOR = 'mcp';
 /** The longest an `ArtifactComments wait` holds a request: short enough for serverless platforms' request limits. */
 export const MCP_WAIT_CAP_MS = 25_000;
-/** How often a waiting call looks at the outbox again (another instance may have queued the wake). */
-const WAIT_POLL_MS = 2000;
+/** How often a waiting call looks at the outbox again (another instance may have queued the wake), by default. */
+export const MCP_WAIT_POLL_MS = 2000;
 
 const MAX_READ = 256 * 1024;
 const MAX_READ_TOTAL = 1024 * 1024;
@@ -142,7 +144,8 @@ const REPLY_TOO_LONG_FIX = 'Answer in one or two lines; put details in the artif
 const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'about', 'make', 'want', 'need', 'some', 'our', 'your', 'new', 'can', 'its', 'are']);
 
 /** Hosted clients do not share the daemon's filesystem. This overrides local type upload recipes. */
-const HOST_UPLOAD_NOTE = 'Hosted file transfer: never call the local upload action or pass a client filesystem path (including /mnt/data). For a ChatGPT attachment to a restricted design you own, use ArtifactUploadFile with the actual file input and normalized filename. For other binary files, use Artifact publish with files: {"project/<name>": {content: "<actual base64 bytes>", encoding: "base64"}} for design support files, or the appropriate writable path for the type. Preserve the filename and bytes; verify the returned SHA-256. Do not invent base64, send a filesystem path as content, or write reserved _blobs paths. If your client cannot supply the actual bytes to the tool, tell the person and use their authenticated editor upload instead, where available. These hosted instructions override local upload commands in type skills and references.';
+const PACKAGE_DESCRIPTION = 'publish with url, owner only: write the files of a .tar.gz attached to a GitHub release of a public repository (https://github.com/<owner>/<repo>/releases/download/<tag>/<name>.tar.gz), with the SHA-256 of that file. Paths inside are relative to the artifact root, plain files and folders only, at most 1000 files, 32 MiB packed and 64 MiB unpacked. Written in one batch with files (for deletions) and if_match. For large generated artifacts you cannot send inline.';
+const HOST_UPLOAD_NOTE = 'Hosted file transfer: never call the local upload action or pass a client filesystem path (including /mnt/data). For a ChatGPT attachment to a restricted design you own, use ArtifactUploadFile with the actual file input and normalized filename. For other binary files, use Artifact publish with files: {"project/<name>": {content: "<actual base64 bytes>", encoding: "base64"}} for design support files, or the appropriate writable path for the type. Preserve the filename and bytes; verify the returned SHA-256. Do not invent base64, send a filesystem path as content, or write reserved _blobs paths. For many or large generated files, put them in a .tar.gz on a GitHub release of a public repository and use Artifact publish with url and package: {url, sha256} (owner only). If your client cannot supply the actual bytes to the tool, tell the person and use their authenticated editor upload instead, where available. These hosted instructions override local upload commands in type skills and references.';
 
 /** What a remote agent is told on top of the always-on prompt. */
 export const REMOTE_NOTE = [
@@ -323,10 +326,12 @@ export interface HostToolsOptions {
   agent: AgentPrincipal;
   /** The longest `wait`; default and maximum {@link MCP_WAIT_CAP_MS}. */
   waitCapMs?: number;
+  /** How often a `wait` reads the outbox again when no event says a wake came, ms; default {@link MCP_WAIT_POLL_MS}. */
+  waitPollMs?: number;
 }
 
 type Access = CachedAccess & { artifact: ArtifactRow };
-type HostedArtifactArgs = Omit<ArtifactArgs, 'action'> & { action?: ArtifactArgs['action'] | 'copy' | 'move' | 'rename' | 'restore' | 'pin' | 'unpin'; copy_key?: string; from_folder?: string; trashed?: boolean; idempotency_key?: string };
+type HostedArtifactArgs = Omit<ArtifactArgs, 'action'> & { action?: ArtifactArgs['action'] | 'copy' | 'move' | 'rename' | 'restore' | 'pin' | 'unpin'; copy_key?: string; from_folder?: string; trashed?: boolean; idempotency_key?: string; package?: unknown };
 
 /** Parses `limit` and `cursor` for an `Artifact.read` file listing. */
 function readPage(args: Pick<ArtifactArgs, 'limit' | 'cursor'>): { offset: number; limit: number } {
@@ -362,6 +367,7 @@ export class HostTools {
   readonly #published = new Map<string, PublishedType>();
   readonly #store: McpStore;
   readonly #waitCap: number;
+  readonly #waitPoll: number;
 
   constructor(options: HostToolsOptions) {
     this.#ctx = options.ctx;
@@ -370,6 +376,8 @@ export class HostTools {
     this.#agent = options.agent;
     this.#store = new McpStore(options.ctx.catalog, options.ctx.now);
     this.#waitCap = Math.min(options.waitCapMs ?? MCP_WAIT_CAP_MS, MCP_WAIT_CAP_MS);
+    const poll = options.waitPollMs;
+    this.#waitPoll = poll !== undefined && Number.isFinite(poll) && poll > 0 ? poll : MCP_WAIT_POLL_MS;
   }
 
   /** `tools/list`: the agent tools and ShowArtifact. */
@@ -380,7 +388,7 @@ export class HostTools {
       const properties = d.inputSchema.properties;
       return {
         ...d,
-        description: d.description + '\n- move {url, library_folder, from_folder}: move your artifact between private folders; use top for the library root. rename {url, title}: change the library title. restore {url}: restore your trashed artifact. pin/unpin {url}: change your own pin. list {trashed: true}: list your trash.' + (copy ? '\n- copy {url, library_folder?, title?, copy_key}: copy a static Page you own on this host. Reuse the operation key only for the same request. The destination must be private; omitted means library root. Runtime state, permissions, comments and history are not copied.' : ''),
+        description: d.description + '\n- move {url, library_folder, from_folder}: move your artifact between private folders; use top for the library root. rename {url, title}: change the library title. restore {url}: restore your trashed artifact. pin/unpin {url}: change your own pin. list {trashed: true}: list your trash.\n- publish {url, package: {url, sha256}, files?, if_match?}: the owner writes the files of a .tar.gz on a GitHub release, for a large generated artifact you cannot send inline.' + (copy ? '\n- copy {url, library_folder?, title?, copy_key}: copy a supported file-backed artifact you own on this host. Reuse the operation key only for the same request. The destination must be private; omitted means library root. Runtime state, permissions, comments and history are not copied.' : ''),
         inputSchema: {
           ...d.inputSchema,
           properties: {
@@ -390,6 +398,7 @@ export class HostTools {
             from_folder: { type: 'string', description: 'move: expected current folder ID, or top. Required to avoid moving from an unexpected location.' },
             trashed: { type: 'boolean', description: 'list: true to list your own trashed artifacts instead of live ones.' },
             idempotency_key: { type: 'string', description: 'Hosted creation only: stable request key reused on retries of the same request.' },
+            package: { type: 'object', properties: { url: { type: 'string' }, sha256: { type: 'string' } }, required: ['url', 'sha256'], additionalProperties: false, description: PACKAGE_DESCRIPTION },
             ...(copy ? { copy_key: { type: 'string', description: 'copy: a unique 8–128 character operation key; reuse it only for the same request.' } } : {}),
           },
         },
@@ -524,7 +533,7 @@ export class HostTools {
     const allowed: Record<string, string[]> = {
       quickstart: ['intent', 'query', 'type', 'title', 'related'],
       list: ['scope', 'type', 'query', 'limit', 'cursor', 'trashed'],
-      publish: args.url ? ['url', 'files', 'if_match', 'check', 'capabilities', 'file_path', 'asset'] : ['type_url', 'title', 'library_folder', 'folder', 'location', 'open', 'capabilities', 'idempotency_key'],
+      publish: args.url ? ['url', 'files', 'if_match', 'check', 'capabilities', 'file_path', 'asset', 'package'] : ['type_url', 'title', 'library_folder', 'folder', 'location', 'open', 'capabilities', 'idempotency_key'],
       read: args.url ? ['url', 'path', 'paths', 'limit', 'cursor'] : ['type_url', 'path'],
       open: ['url', 'panel'], call: ['url', 'name', 'args'], share: ['url', 'lan', 'links', 'cloud'], delete: ['url'],
       copy: ['url', 'library_folder', 'title', 'copy_key'], move: ['url', 'library_folder', 'from_folder'], rename: ['url', 'title'], restore: ['url'], pin: ['url'], unpin: ['url'],
@@ -1028,34 +1037,34 @@ export class HostTools {
   }
 
   async #copyPage(args: HostedArtifactArgs): Promise<ToolCallResult> {
-    if (!this.#s.copyPage || !this.#s.removeArtifact) throw httpError('unsupported', 'Hosted static Page copy is not offered here.');
+    if (!this.#s.copyPage || !this.#s.removeArtifact) throw httpError('unsupported', 'Hosted artifact copy is not offered here.');
     const { artifact } = await this.#reach(args.url, 'owner', 'artifacts.read', 'copy it');
     this.#scope('artifacts.write', 'make a copy');
-    if (artifact.ownerUser !== this.#agent.user.id) throw httpError('not_granted', 'Only the actual owner can copy a Page here.');
-    if (artifact.type !== 'page') throw httpError('unsupported', 'Hosted copy currently supports static Page artifacts only.');
+    if (artifact.ownerUser !== this.#agent.user.id) throw httpError('not_granted', 'Only the actual owner can copy an artifact here.');
+    if (!isHostedFileCopyType(artifact.type)) throw httpError('unsupported', 'This type does not offer hosted file-backed copy.');
     if (typeof args.copy_key !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(args.copy_key)) throw invalid('copy_key: an 8–128 character operation key (letters, digits, underscore or hyphen).');
     if (args.title !== undefined && (typeof args.title !== 'string' || !args.title.trim())) throw invalid('title must be nonempty text.');
     const title = (args.title?.trim() || `${artifact.title} (Copy)`).slice(0, 200);
     const folderId = await this.#privateLibraryFolder(args.library_folder);
-    const keyHash = await sha256Hex(JSON.stringify(['hosted-page-copy-v1', this.#agent.user.id, artifact.id, args.copy_key, title, folderId]));
+    const keyHash = await sha256Hex(JSON.stringify([artifact.type === 'page' ? 'hosted-page-copy-v1' : 'hosted-native-copy-v1', this.#agent.user.id, artifact.id, args.copy_key, title, folderId]));
     const id = artifact.id.slice(0, 13) + keyHash.slice(0, 16);
     if (id === artifact.id) throw httpError('conflict', 'Copy identity collided. Choose another copy_key.');
     const catalog = this.#ctx.catalog;
     const existing = await catalog.getArtifact(id);
     if (existing) {
-      if (existing.ownerUser !== this.#agent.user.id || existing.type !== 'page' || existing.trashedAt !== null) throw httpError('conflict', 'The copy identity is already in use.');
+      if (existing.ownerUser !== this.#agent.user.id || existing.type !== artifact.type || existing.trashedAt !== null) throw httpError('conflict', 'The copy identity is already in use.');
       return { url: artifactUrl(id), view_url: this.#viewUrl(id), copied: true, reused: true, library_folder: await catalog.artifactFolderId(id) };
     }
     await guards.export(this.#ctx, this.#agent, artifact, { format: 'zip' });
-    await guards.create(this.#ctx, this.#agent, { type: 'page', title, via: 'mcp' });
-    const result = await this.#s.copyPage({ source: artifact.id, id, title });
+    await guards.create(this.#ctx, this.#agent, { type: artifact.type, title, via: 'mcp' });
+    const result = await this.#s.copyPage({ source: artifact.id, id, title, type: artifact.type });
     let row: ArtifactRow;
     try {
       const current = await this.#reach(args.url, 'owner', 'artifacts.read', 'finish copying it');
       if (current.artifact.ownerUser !== artifact.ownerUser || current.artifact.grantsVersion !== artifact.grantsVersion) {
         throw httpError('conflict', 'The source access changed while copying.', { status: 409 });
       }
-      row = await catalog.createArtifact({ id, type: 'page', title, ownerUser: this.#agent.user.id, privateFolderId: folderId });
+      row = await catalog.createArtifact({ id, type: artifact.type, title, ownerUser: this.#agent.user.id, privateFolderId: folderId });
     } catch (error) {
       if (!(await catalog.getArtifact(id))) {
         await this.#s.removeArtifact(id).catch((cleanup) => this.#ctx.log(`mcp: could not remove unpublished copy ${id}: ${String(cleanup)}`));
@@ -1065,7 +1074,7 @@ export class HostTools {
     await catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: id, action: 'artifact.copy', detail: { source: artifact.id, folderId, ...result } });
     emitEvent(this.#ctx, 'artifact.created', { ...eventBase(row, this.#agent), via: 'mcp' });
     this.#s.events.emit('artifact-changed', { id, author: MCP_AUTHOR });
-    return { url: artifactUrl(id), view_url: this.#viewUrl(id), copied: true, library_folder: folderId, ...result, note: 'Static content verified. Runtime permissions and state, history and comments are not copied.' };
+    return { url: artifactUrl(id), view_url: this.#viewUrl(id), copied: true, library_folder: folderId, ...result, note: 'File content verified. Runtime permissions and state, history and comments are not copied.' };
   }
 
   async #create(args: ArtifactArgs & { idempotency_key?: string }): Promise<ToolCallResult> {
@@ -1116,8 +1125,9 @@ export class HostTools {
     await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: id, action: 'artifact.create', detail: { type: typeId, via: 'mcp', ...(published ? { typeUid: published.row.uid, version: published.row.version } : {}) } });
     this.#s.events.emit('artifact-changed', { id, author: MCP_AUTHOR });
     if (capabilities) await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR);
-    // What this connection made is one it touched: feedback on it reaches the connection as events.
-    if (this.#config.events) await this.#store.saw(this.#agent.id, id, (await this.#changes(id)).etags);
+    // What this connection made is one it touched: feedback on it reaches the connection as events, and its first
+    // publish may write over the files the type scaffolded (it has seen them).
+    await this.#store.saw(this.#agent.id, id, (await this.#changes(id)).etags);
     if (key !== undefined) await driver.run('UPDATE mcp_creations SET completed = 1 WHERE user_id = ? AND request_key = ?', [owner, key]);
     const check = type.actions.some((a) => a.name === 'check');
     return {
@@ -1180,9 +1190,12 @@ export class HostTools {
     return this.#write({ url: artifactUrl(artifact.id), files: { [path]: { content: toBase64(bytes), encoding: 'base64' } }, if_match: { [path]: null } });
   }
 
-  async #write(args: ArtifactArgs): Promise<ToolCallResult> {
-    // A page's capabilities are its owner's to change: an editor writes its files, never what it may reach.
-    const { artifact } = await this.#reach(args.url, args.capabilities === undefined ? 'editor' : 'owner', 'artifacts.write', args.capabilities === undefined ? 'change it' : "change a page's capabilities");
+  async #write(args: ArtifactArgs & { package?: unknown }): Promise<ToolCallResult> {
+    // A page's capabilities are its owner's to change: an editor writes its files, never what it may reach. A package
+    // makes the site download something on the caller's word, so it is its owner's too.
+    const owner = args.capabilities !== undefined || args.package !== undefined;
+    const pkg = args.package === undefined ? undefined : packageArg(args.package);
+    const { artifact } = await this.#reach(args.url, owner ? 'owner' : 'editor', 'artifacts.write', args.package !== undefined ? 'write a package into it' : args.capabilities === undefined ? 'change it' : "change a page's capabilities");
     const id = artifact.id;
     if (args.file_path !== undefined || args.asset !== undefined) {
       throw invalid(
@@ -1191,12 +1204,12 @@ export class HostTools {
       );
     }
     const capabilities = this.#capabilitiesArg(args.capabilities, artifact.type);
-    if (capabilities && args.files === undefined) {
+    if (capabilities && args.files === undefined && pkg === undefined) {
       if (args.if_match !== undefined || args.check !== undefined) throw invalid('if_match and check require files.');
       await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR);
       return { url: artifactUrl(id), view_url: this.#viewUrl(id), capabilities };
     }
-    const given = args.files as unknown;
+    const given = (args.files === undefined && pkg ? {} : args.files) as unknown;
     if (!given || typeof given !== 'object') {
       const got = given === undefined ? '' : ` (got ${given === null ? 'null' : typeof given})`;
       throw invalid(`publish with url needs files: {"rel/path": "text" | {content, encoding} | null}${got}.`);
@@ -1207,6 +1220,14 @@ export class HostTools {
       if ('problem' in listed) throw invalid(listed.problem, PUBLISH_FILES_FIX);
       entries = listed.entries;
     } else entries = Object.entries(given as Record<string, unknown>);
+    if (pkg) {
+      // Downloaded and checked before anything is written; its files join the inline ones in the same single batch.
+      const packaged = await unpackPackage(await fetchPackage(pkg, this.#s.cimd));
+      const named = new Set(entries.map(([rel]) => checkedPath(rel)));
+      for (const [rel] of packaged) if (named.has(checkedPath(rel))) throw invalid(`${rel} is both in files and in the package.`);
+      entries = [...entries, ...packaged];
+      if (entries.length > MAX_PACKAGE_FILES) throw httpError('too_large', `At most ${MAX_PACKAGE_FILES} files in one publish.`);
+    }
     if (!entries.length) throw invalid('files is empty.');
     const plan = entries.map(([rel, value]) => {
       const clean = checkedPath(rel);
@@ -1218,6 +1239,7 @@ export class HostTools {
       }
       if (/(^|\/)(\.artifact[^/]*|\.sharing\.json|_blobs)(\/|$)/.test(clean)) throw httpError('bad_path', `${rel} is the artifact's own bookkeeping.`);
       if (value === null) return { clean, bytes: null as Uint8Array | null };
+      if (value instanceof Uint8Array) return { clean, bytes: value };
       const content = typeof value === 'string' ? value : isRecord(value) ? value.content : undefined;
       if (typeof content !== 'string') throw invalid(`${rel}: give text, or {content, encoding: "base64"}.`);
       if (isRecord(value) && value.encoding !== undefined && value.encoding !== 'base64') throw invalid(rel + ': unsupported encoding; use base64 or plain text.');
@@ -1229,30 +1251,42 @@ export class HostTools {
       return { clean, bytes: new TextEncoder().encode(content) };
     });
     const expectations = new Map<string, string | null>();
+    const forced = new Set<string>();
     if (args.if_match !== undefined) {
       if (!isRecord(args.if_match)) throw invalid('if_match: {"rel/path": sha256 | null | "*"}.');
       for (const [rel, expected] of Object.entries(args.if_match)) {
-        if (expected === '*') continue;
+        if (expected === '*') {
+          forced.add(checkedPath(rel));
+          continue;
+        }
         if (expected !== null && (typeof expected !== 'string' || !/^[0-9a-f]{64}$/i.test(expected))) throw invalid(`if_match ${rel}: the sha256 read returned, null (the file must not exist) or "*".`);
         expectations.set(checkedPath(rel), expected === null ? null : expected.toLowerCase());
       }
-      const conflicts: string[] = [];
-      for (const [path, expected] of expectations) {
-        const current = (await this.#s.files.read(id, path))?.etag ?? null;
-        if (current !== expected) conflicts.push(path);
+    }
+    // Several agents (and people) may work on one artifact at once. A file this connection did not name in if_match is
+    // written only over the version it last saw (its last read or write of the artifact): never blindly over another
+    // writer's change. A file it never saw must not exist yet. "*" writes over whatever is there, on purpose.
+    const implicit = new Set<string>();
+    const unguarded = plan.filter(({ clean }) => !expectations.has(clean) && !forced.has(clean));
+    if (unguarded.length) {
+      const seen = (await this.#store.seen(this.#agent.id, id)) ?? {};
+      for (const { clean } of unguarded) {
+        expectations.set(clean, Object.hasOwn(seen, clean) ? seen[clean]! : null);
+        implicit.add(clean);
       }
-      if (conflicts.length) return this.#conflict(id, conflicts);
     }
     const writes: LinkWrite[] = plan.map(({ clean, bytes }) => ({
       path: clean,
       content: bytes === null ? null : toBase64(bytes),
       ...(expectations.has(clean) ? { if_match: expectations.get(clean) ?? null } : {}),
     }));
-    const results = await this.#s.files.write(id, writes, MCP_AUTHOR);
+    // All or nothing: the checks and the writes run together in the artifact's own queue, so no other writer lands
+    // between them and a refused batch leaves no half of itself behind.
+    const results = await this.#s.files.write(id, writes, MCP_AUTHOR, { atomic: true });
     const raced = results.filter((r) => 'conflict' in r).map((r) => r.path);
+    if (raced.length) return this.#conflict(id, raced, raced.filter((path) => implicit.has(path)));
     const written: Array<{ path: string; bytes?: number; sha256?: string; deleted?: boolean }> = [];
     for (const { clean, bytes } of plan) {
-      if (raced.includes(clean)) continue;
       written.push(bytes === null ? { path: clean, deleted: true } : { path: clean, bytes: bytes.byteLength, sha256: await sha256Hex(bytes) });
     }
     const paths = written.map((w) => w.path);
@@ -1265,11 +1299,6 @@ export class HostTools {
     }
     const { etags, changed } = await this.#changes(id, new Set(paths));
     await this.#store.saw(this.#agent.id, id, etags);
-    if (raced.length) {
-      const conflict = await this.#conflict(id, raced);
-      if (written.length) return { ...conflict, error: { code: 'conflict', message: 'Some files were written before a concurrent change. Re-read the artifact; do not replay the whole batch blindly.' }, written, partial: true };
-      return { ...conflict, written };
-    }
     if (capabilities) {
       try { await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR); }
       catch (error) { return { url: artifactUrl(id), view_url: this.#viewUrl(id), error: { code: 'partial_write', message: 'Files were written but capabilities were not confirmed. Read before retrying.', }, cause: errorBody(error), written, partial: true }; }
@@ -1292,7 +1321,8 @@ export class HostTools {
     return result;
   }
 
-  async #conflict(id: string, paths: string[]): Promise<ToolCallResult> {
+  /** Nothing was written: the files that changed, as they are now. `unread`: those checked against this connection's last sight. */
+  async #conflict(id: string, paths: string[], unread: string[] = []): Promise<ToolCallResult> {
     const current: Record<string, unknown> = {};
     for (const path of paths) {
       try {
@@ -1305,9 +1335,11 @@ export class HostTools {
     return {
       error: {
         code: 'conflict',
-        message: `${n === 1 ? 'A file' : `${n} files`} changed since you read ${n === 1 ? 'it' : 'them'}: nothing was written.`,
-        fix: 'Merge your change into the current version in current, then write again with its sha256 as if_match.',
+        message: `${n === 1 ? 'A file' : `${n} files`} changed since you read ${n === 1 ? 'it' : 'them'}: nothing was written.`
+          + (unread.length ? ' Another agent or a person may be working on this artifact: a file is written only over the version you last read, unless if_match says otherwise.' : ''),
+        fix: 'Merge your change into the current version in current, then write again with its sha256 as if_match. Use "*" in if_match only to replace a file on purpose, whatever it holds now.',
       },
+      ...(unread.length ? { checked_against_last_read: unread } : {}),
       url: artifactUrl(id),
       current,
     };
@@ -1643,7 +1675,7 @@ export class HostTools {
         return { messages: [], timedOut: true, note: `Nothing arrived within ${Math.round(budget / 1000)} s (the longest a wait lasts here). Call wait again to keep listening.` };
       }
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(done, Math.min(left, WAIT_POLL_MS));
+        const timer = setTimeout(done, Math.min(left, this.#waitPoll));
         const off = this.#s.events.on('outbox', ({ userId }) => {
           if (userId === me) done();
         });

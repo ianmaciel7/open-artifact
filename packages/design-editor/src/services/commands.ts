@@ -6,6 +6,7 @@
 import {
   addNoteCopies,
   anyLockedObject,
+  copiedBoardMembership,
   freshGroupId,
   freshId,
   freshNoteId,
@@ -22,6 +23,7 @@ import {
   restackBoards,
   restackNotes,
   selectionHasGroup,
+  sectionsAfterDeletingPage,
   stepNotes,
   unlockedObjects,
   withoutLock,
@@ -209,8 +211,9 @@ function duplicateObjects(doc: ReturnType<typeof useDocument.getState>, boards: 
     const name = freeBoardName(path.replace(/\.dc\.html$/, '').replace(/^.*\//, ''), taken);
     taken.add(name);
     const at = by ? { x: Math.round(entry.x + by.dx), y: Math.round(entry.y + by.dy) } : { x: entry.x + entry.w + 80 };
+    // The copy stays on this page, so it keeps a section that is still there.
     const { linkId: _linkId, ...copy } = withoutLock(entry);
-    useDocument.getState().createBoard(name, sourceForArtboardCopy(source), { ...copy, ...at });
+    useDocument.getState().createBoard(name, sourceForArtboardCopy(source), { ...copiedBoardMembership(doc.canvas, copy), ...at });
     newBoards.push(name);
   }
   let newNotes: string[] = [];
@@ -1333,21 +1336,21 @@ export function stepPage(id: string, direction: -1 | 1): boolean {
   return moved;
 }
 
-/** Deletes a page with its artboards and notes (undoable). */
+/** Deletes a page with its artboards, notes and section frames in one undo step. */
 export function deletePage(id: string): void {
   const doc = useDocument.getState();
   const { canvas } = doc;
-  if (canvas.pages.length <= 1) return;
-  const first = canvas.pages[0]!.id;
-  const onPage = (item: { page?: string }) => (item.page ?? first) === id;
+  if (doc.readOnly || canvas.pages.length <= 1 || !canvas.pages.some(page => page.id === id)) return;
+  const onPage = (item: { page?: string }) => pageOf(canvas, item) === id;
   const boards = Object.entries(canvas.boards).filter(([, e]) => onPage(e)).map(([p]) => p);
-  doc.updateCanvas((c) => {
-    const notes = Object.fromEntries(Object.entries(c.notes).filter(([, n]) => !onPage(n)));
-    const pages = c.pages.filter((p) => p.id !== id);
-    // Items on the old first page move to the new first page implicitly.
-    return { ...c, pages, notes };
+  doc.transact(() => {
+    doc.updateCanvas((c) => ({
+      ...sectionsAfterDeletingPage(c, id),
+      notes: Object.fromEntries(Object.entries(c.notes).filter(([, n]) => !onPage(n))),
+      pages: c.pages.filter((p) => p.id !== id),
+    }));
+    if (boards.length) useDocument.getState().deleteBoards(boards);
   });
-  if (boards.length) doc.deleteBoards(boards);
   useView.getState().setPage(useDocument.getState().canvas.pages[0]?.id ?? null);
 }
 

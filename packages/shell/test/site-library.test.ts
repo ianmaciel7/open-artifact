@@ -12,7 +12,7 @@ import type { ArtifactView, FolderMovePreview, FolderShareView, HomeToHost, Libr
 import { folderOfPath, pathFolderAddress, pathOfFolder, syncFolderAddress, type FolderStore } from '../src/home/folder-address.ts';
 import { hashFolderAddress } from '../src/home/library/page.ts';
 import type { HomeHost } from '../src/home/host.ts';
-import { siteApi, siteArtifact, siteCanCopyPages, siteCopyPage, siteHost, siteSections, siteSettings, siteWords, type SiteHostEnv, type SiteModelRoutes } from '../src/home/site-library.ts';
+import { siteApi, siteArtifact, siteCopySupport, canDuplicateSiteArtifact, siteCopyPage, siteHost, siteSections, siteSettings, siteWords, type SiteHostEnv, type SiteModelRoutes } from '../src/home/site-library.ts';
 import {
   applyFolderShareChange,
   FOLDER_ACCESS,
@@ -62,13 +62,29 @@ const FOLDER = { id: 'fld_aaaaaaaaaa', name: 'Design', parentId: null, path: [],
 const PREVIEW: FolderMovePreview = { gains: { people: 1, link: false }, loses: { people: 0, link: false }, from: null, to: 'Design', digest: 'd1' };
 
 describe('site library: routes', () => {
+  it('offers Duplicate for supported hosted types without leaking it to legacy hosts or non-owners', async () => {
+    const supported = await siteCopySupport(fakeFetch({
+      'artifacts.creatable': { types: [], copyPages: true, copyPortableArtifacts: true },
+    }).fetcher);
+    assert.equal(supported, 'portable');
+    for (const type of ['page', 'design', 'design-system', 'slides', 'whiteboard', 'data', 'motion']) {
+      assert.equal(canDuplicateSiteArtifact({ type, role: 'owner' }, supported), true, type);
+      assert.equal(canDuplicateSiteArtifact({ type, role: 'editor' }, supported), false, type);
+      assert.equal(canDuplicateSiteArtifact({ type, role: 'owner' }, 'page'), type === 'page', type);
+      assert.equal(canDuplicateSiteArtifact({ type, role: 'owner' }, 'none'), false, type);
+    }
+    for (const type of ['docs', 'sheets', 'custom-type']) {
+      assert.equal(canDuplicateSiteArtifact({ type, role: 'owner' }, supported), false, type);
+    }
+  });
+
   it('discovers Page copy support and sends the exact idempotent browser request', async () => {
     const { fetcher, calls } = fakeFetch({
       'artifacts.creatable': { types: [], copyPages: true },
       'artifacts.copy': { ...ARTIFACT, id: 'art_copy', type: 'page', title: 'Copy', role: 'owner' },
     });
-    assert.equal(await siteCanCopyPages(fetcher), true);
-    assert.equal(await siteCanCopyPages(fakeFetch({}).fetcher), false);
+    assert.equal(await siteCopySupport(fetcher), 'page');
+    assert.equal(await siteCopySupport(fakeFetch({}).fetcher), 'none');
     const input = { id: 'art_1', title: 'Copy', folderId: FOLDER.id, copyKey: 'web-copy-test-01' };
     const copy = await siteCopyPage(input, fetcher);
     assert.equal(copy.id, 'art_copy');

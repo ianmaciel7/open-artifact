@@ -11,6 +11,7 @@
  */
 
 import { cleanNoteCss, type NoteCss } from './note-css.ts';
+import { readDesignSections } from './sections.ts';
 import { cleanNoteMedia, type NoteCrop } from './note-media.ts';
 
 /** Current index version. */
@@ -83,6 +84,8 @@ export interface BoardEntry {
   radius?: number;
   /** Locked on the canvas: it can't be moved, resized or deleted until unlocked. Unlocking removes the key. */
   locked?: boolean;
+  /** Explicit membership in a native Design section on the same page. */
+  section?: string;
   [key: string]: unknown;
 }
 
@@ -442,7 +445,12 @@ export function moveCanvasPage(canvas: Canvas, pageId: string, afterId: string |
     }
     return changed ? out : items;
   };
-  return { ...canvas, pages, boards: pin(canvas.boards), notes: pin(canvas.notes) };
+  const sections = readDesignSections(canvas.sections);
+  const items = sections ? pin(sections.items) : undefined;
+  return {
+    ...canvas, pages, boards: pin(canvas.boards), notes: pin(canvas.notes),
+    ...(sections && items !== sections.items ? { sections: { ...sections, items } } : {}),
+  };
 }
 
 /** Opaque note identity: new notes must not reuse a deleted note’s link. */

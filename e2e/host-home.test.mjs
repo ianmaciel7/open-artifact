@@ -433,6 +433,14 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     await home.press('Escape');
     assert.ok(await home.waitFor("!document.querySelector('.oa-menu')", 5000), 'the filter menu did not close');
 
+    // A hard reload reconstructs the store instead of merely updating its mounted state.
+    const hardReload = async (ready) => {
+      await home.evaluate('window.__oaBeforeRefresh = true');
+      await home.cdp('Page.reload', { ignoreCache: true });
+      assert.ok(await home.waitFor(`!window.__oaBeforeRefresh && (${ready})`, 20000), 'view preferences were lost after reload');
+    };
+    await hardReload(`${card(retro)} && !${card(plan)} && ${FILTER}?.dataset.active === 'true'`);
+
     // 3. A search that leaves nothing says so; "Clear filters" and clearing the search bring every card back.
     await clickOn(home, "document.querySelector('.oa-tools .oa-tool[aria-label=\"Search artifacts\"]')", 'Search');
     await home.type('ops');
@@ -440,6 +448,30 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     await clickOn(home, byText('Clear filters'), 'Clear filters');
     await clickOn(home, "document.querySelector('.oa-search button[aria-label=\"Clear search\"]')", 'Clear search');
     assert.ok(await home.waitFor(`${card(plan)} && ${card(retro)} && ${SEARCH}.value === '' && ${FILTER}.dataset.active === 'false'`, 5000), 'the search and filters were not cleared');
+
+    // Sort by Name and list layout are both restored after F5 / a cache-bypassing refresh.
+    assert.equal(await update({ id: retro, pinned: false }), 200);
+    await clickOn(home, FILTER, 'Sort and filter');
+    await clickOn(home, byText('Sort by'), 'Sort by');
+    const NAME = "[...document.querySelectorAll('.oa-submenu [role=menuitemradio]')].find(e => e.textContent.trim() === 'Name')";
+    await clickOn(home, NAME, 'Name');
+    assert.equal(await home.evaluate(`${NAME}.getAttribute('aria-checked')`), 'true');
+    await home.press('Escape');
+    // Escape first closes the submenu; close the surrounding menu as well, if needed.
+    if (await home.evaluate("!!document.querySelector('.oa-menu')")) await home.press('Escape');
+    const layoutButton = label => `document.querySelector('.oa-tool[aria-label="${label}"]')`;
+    if (await home.evaluate(`!!${layoutButton('List view')}`)) await clickOn(home, layoutButton('List view'), 'List view');
+    const ordered = `[...document.querySelectorAll('[data-artifact]')].map(e => e.dataset.artifact).indexOf('${plan}') < [...document.querySelectorAll('[data-artifact]')].map(e => e.dataset.artifact).indexOf('${retro}')`;
+    await hardReload(`${card(plan)} && ${card(retro)} && ${ordered} && !!${layoutButton('Grid view')}`);
+    await clickOn(home, FILTER, 'Sort and filter');
+    await clickOn(home, byText('Sort by'), 'Sort by');
+    assert.equal(await home.evaluate(`${NAME}.getAttribute('aria-checked')`), 'true');
+    await clickOn(home, byText('Reset view'), 'Reset view');
+    await hardReload(`${card(plan)} && ${card(retro)} && !!${layoutButton('List view')} && ${FILTER}?.dataset.active === 'false'`);
+    await clickOn(home, FILTER, 'Sort and filter');
+    await clickOn(home, byText('Sort by'), 'Sort by');
+    const LAST_OPENED = "[...document.querySelectorAll('.oa-submenu [role=menuitemradio]')].find(e => e.textContent.trim() === 'Last opened')";
+    assert.equal(await home.evaluate(`${LAST_OPENED}.getAttribute('aria-checked')`), 'true');
     assert.deepEqual(home.problems, []);
     await home.close();
   });

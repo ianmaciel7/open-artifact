@@ -74,3 +74,4 @@ export * from './type-package.ts';
 export * from './stream.ts';
 export * from './pending.ts';
 export * from './legacy-wire.ts';
+export * from './hosted-copy.ts';

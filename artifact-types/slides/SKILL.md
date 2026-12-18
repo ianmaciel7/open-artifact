@@ -116,6 +116,10 @@ Never commit, push or open a PR unless asked.
    `reference/questions.md`). Say what you assumed in one line. No source material? Write concrete draft text, with
    bracketed placeholders like `[€__]` for figures or names the person did not give, listed in your reply. Never invent
    a statistic, a quote or a customer. Never stop on a question nobody is there to answer: decide and build.
+   If the person selects more than one design system, consult every selected system and ask in the same round
+   which one to follow where they overlap, unless their brief already says. Apply that choice only to the affected
+   styles or components. If no answer is available, continue the non-overlapping work, leave disputed choices
+   unresolved, and note them at handover. Never infer precedence from list, install or stylesheet order.
 2. Every image, clip or font FILE you were given or read: `open-artifacts upload <root> <file>…` prints one line per
    file, the url first (`/_blob/<id>`, then its type, size and name) → that url goes VERBATIM in `<img src>`,
    `data-video` or a face's `src`. Formats, sizes, a design system's files and what to write when a file can't be

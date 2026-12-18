@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { addBulkCodePoints, COUNTER_IDEOGRAPHS, isBulkCodePoint, subsetFont, type SubsetOptions } from '../src/font-subset.ts';
+import { addBulkCodePoints, COUNTER_IDEOGRAPHS, isBulkCodePoint, sfntCaptureEmbedding, subsetFont, type SubsetOptions } from '../src/font-subset.ts';
 
 // Small TrueType fonts assembled here, table by table, so each rule of the subsetter can be seen at work.
 
@@ -320,6 +320,48 @@ describe('font subsets', () => {
     const fewer = subsetFont(out, new Set<number>(), { minBulkGlyphs: 4, minSaving: 0 })!;
     assertValid(fewer, out);
     assert.equal(outlines(fewer)[han(3)]!.length, 0);
+  });
+
+  it('honors restricted embedding, bitmap-only and no-subsetting OS/2 permissions', () => {
+    const spec = baseSpec();
+    const used = new Set([HAN]);
+    const fontWith = (flags: number, version?: number) => buildFont({
+      ...spec, version, extra: { 'OS/2': [...u16(4, 0, 400, 5, flags), ...new Array<number>(86).fill(0)] },
+    });
+    for (const flags of [0, 4, 8]) assert.ok(subsetFont(fontWith(flags), used, LOOSE));
+    assert.equal(sfntCaptureEmbedding(fontWith(0x104)), 'whole');
+    assert.equal(subsetFont(fontWith(0x104), used, LOOSE), null);
+    for (const flags of [2, 0x200, 0x208]) {
+      assert.equal(sfntCaptureEmbedding(fontWith(flags)), 'blocked');
+      assert.equal(subsetFont(fontWith(flags), used, LOOSE), null);
+    }
+    assert.equal(sfntCaptureEmbedding(fontWith(2, 0x4f54544f)), 'blocked');
+    assert.equal(sfntCaptureEmbedding(fontWith(2, 0x774f4632)), 'default');
+    assert.equal(sfntCaptureEmbedding(buildFont({ ...spec, extra: { 'OS/2': [0, 0] } })), 'blocked');
+  });
+
+  it('checks every face before capturing an OpenType collection as a whole', () => {
+    const collection = (flags: number[], version = 0x00010000): Uint8Array => {
+      const faces = flags.map((flag) => sfnt({ 'OS/2': u16(4, 0, 400, 5, flag) }));
+      const headerEnd = 12 + faces.length * 4 + (version === 0x00020000 ? 12 : 0);
+      const bytes = new Uint8Array(headerEnd + faces.reduce((sum, face) => sum + face.length, 0));
+      const view = new DataView(bytes.buffer);
+      bytes.set([...tagBytes('ttcf'), ...u32(version, faces.length)]);
+      let pos = headerEnd;
+      for (const [i, face] of faces.entries()) {
+        view.setUint32(12 + i * 4, pos);
+        bytes.set(face, pos);
+        const local = new DataView(face.buffer, face.byteOffset, face.byteLength);
+        view.setUint32(pos + 20, pos + local.getUint32(20));
+        pos += face.length;
+      }
+      return bytes;
+    };
+    assert.equal(sfntCaptureEmbedding(collection([0, 4, 0x108])), 'whole');
+    assert.equal(sfntCaptureEmbedding(collection([0, 2])), 'blocked');
+    assert.equal(sfntCaptureEmbedding(collection([0x200, 8])), 'blocked');
+    assert.equal(sfntCaptureEmbedding(collection([8, 4], 0x00020000)), 'whole');
+    assert.equal(sfntCaptureEmbedding(collection([8, 4]).subarray(0, 19)), 'blocked');
   });
 
   it('leaves fonts it does not fully understand whole', () => {

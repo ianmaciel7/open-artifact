@@ -40,6 +40,8 @@ Windows 上的 CLI 模型调用需要已安装的 .NET Framework 4 编译器。�
 
 托管 MCP 还提供 `ArtifactUploadFile`，用于将 ChatGPT 附件上传到登录用户自己拥有的受限 Design 作品。请通过工具的文件输入传入实际附件，不要传入本地路径。此工具只向 Design 作品添加文件，不会发布或更改作品类型。
 
+对于无法内联发送的大型生成作品（数百个文件、数 MB 的构建库），作品所有者的 Agent 可以把文件打包为 `.tar.gz`（仅普通文件和文件夹，路径相对于作品根目录），附加到公开 GitHub 仓库的 Release 上，然后调用 the `Artifact` tool's `publish` with `url` and `package: {url, sha256}`，传入 Release 下载链接（`https://github.com/<owner>/<repo>/releases/download/<tag>/<name>.tar.gz`）和该文件的 SHA-256。站点只下载一次，仅跟随 GitHub 到其资源主机的重定向；SHA-256 不符、包含链接或其他条目、超过 1000 个文件、压缩后超过 32 MiB 或解压后超过 64 MiB 都会被拒绝；文件与同一调用中的内联 `files`（`null` 表示删除）和 `if_match` 一起作为一个批次写入。只有作品所有者可以这样做。
+
 ### B. 命令行回退（未接入 MCP 的任意 Agent）
 
 Skill 目录自带 daemon 与 CLI 入口（`<skill>/scripts/open-artifacts.mjs`）。参数与 MCP 工具完全一致，以单个 shell 引号包裹的 JSON 传入，结果以 JSON 输出到 stdout：
@@ -127,6 +129,7 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
 - **大作品文件清单分页**：`Artifact {action: "read", url}`（以及带 `path` 读取文件夹）每页最多返回 400 个文件，并附带 `total_files`。还有更多文件时会返回 `next_cursor`，传入 `cursor`（及可选 `limit`，上限 400）即可继续翻页。
 - **带上版本校验（`if_match` / revision）**：
   - `Artifact {action: "publish", url, files, if_match}`：传入上次读取得到的各文件 `sha256`。
+  - 在托管服务器（站点的 MCP）上，没有写进 `if_match` 的文件，只会覆盖你这个连接上次在那里读取或写入的版本；它从未见过的文件必须还不存在。这样多个 Agent 可以同时处理同一个作品，而不会互相覆盖。`"*"` 表示不管当前内容如何都替换，只在确实需要时使用。只要有一个文件被拒绝，这一批就什么都没写。
   - `ArtifactData` 对已有文档执行 `set` / `delete` 时传入 `if_match: "<sha256>"`。
   - `sheets` / `docs` 执行 `update` 时传入当前版本号（`base` / `ifRev`）。
   - 遇到冲突（`conflict`）时，重新读取最新版本、合并修改后再写。冲突结果里的 `executionStatus: "not_executed"` 表示什么都没写。
@@ -254,3 +257,5 @@ PNG，或者重画；数据看板按它的数据来源重做成一个 `data` 作
 ### 站点 MCP 文件夹操作
 
 仅在用户要求时使用 `ArtifactFolders` 列出、读取、创建、重命名、移动或删除空文件夹。移动到根目录明确传入 `to: null`。更改访问权限的移动需要用户确认预览。创建作品使用 `library_folder` 和稳定的 `idempotency_key`，重试时复用同一键；完成后独立读取确认实际位置，未完成的创建应核对原 ID，避免重复创建。
+
+对于本地 Design 文件夹，`open-artifacts-type-server design-sections <dir>` 会以 JSON 列出分区边界、页面和成员画板。

@@ -22,7 +22,8 @@ import {
 } from '@openartifactsai/protocol';
 import { artifactActs, folderActs } from './access.ts';
 import type { PageApi, PendingWindow } from './api.ts';
-import { NO_FILTERS, projectName, siteLabel, type Filters } from './filters.ts';
+import { availableFilters, isFiltered, NO_FILTERS, projectName, siteLabel, type Filters } from './filters.ts';
+import { readFilters, readLayout, rememberFilters, rememberLayout, validFilters } from './view-preferences.ts';
 import { newerProgress } from './folder-sharing.ts';
 import { createFailure, deleteFailure, folderHolds, folderIndex, folderLabel, moveFailure, NAME_PROBLEMS, placeOf, refusalOf, refusalWords, renameFailure, type MoveSubject } from './folders.ts';
 import type { Translate } from './i18n.ts';
@@ -311,7 +312,7 @@ export interface PageHost {
   capture?: (url: string, type: string, signal: AbortSignal) => Promise<Uint8Array>;
   /** The page is on screen (a hidden window draws nothing to take a picture of). */
   visible(): boolean;
-  /** Where the layout choice is kept between visits. */
+  /** Where library view preferences are kept between visits (scope to the current identity on multi-user hosts). */
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
 }
 
@@ -324,8 +325,6 @@ export interface PageStoreOptions {
   eventDelayMs?: number;
 }
 
-const LAYOUT_KEY = 'open-artifacts.view';
-
 /** A URL with one search parameter set; the URL as it is when it does not parse. */
 function withParam(url: string, name: string, value: string): string {
   try {
@@ -334,40 +333,6 @@ function withParam(url: string, name: string, value: string): string {
     return at.href;
   } catch {
     return url;
-  }
-}
-
-/**
- * Where the site the list was last narrowed to is kept ("Shared on <site>"), so the library opens on it again: a person
- * who keeps only what is on one site (its offline copy) sees just that each time, and the rest is a click away.
- */
-const SITE_VIEW_KEY = 'open-artifacts.site-view';
-
-/** The filters the page opens with: none, or the site kept by {@link rememberSiteView}. */
-function readFilters(storage: PageHost['storage']): Filters {
-  try {
-    const site = storage?.getItem(SITE_VIEW_KEY);
-    return site ? { ...NO_FILTERS, sharing: 'shared', site } : NO_FILTERS;
-  } catch {
-    return NO_FILTERS;
-  }
-}
-
-/** Keeps the site the person narrowed the list to, or forgets it when they show every artifact again. */
-function rememberSiteView(storage: PageHost['storage'], filters: Filters): void {
-  try {
-    if (filters.sharing === 'shared' && filters.site) storage?.setItem(SITE_VIEW_KEY, filters.site);
-    else if (storage?.getItem(SITE_VIEW_KEY)) storage.setItem(SITE_VIEW_KEY, '');
-  } catch {
-    // Storage refused: the choice lasts this visit.
-  }
-}
-
-function readLayout(storage: PageHost['storage']): Layout {
-  try {
-    return storage?.getItem(LAYOUT_KEY) === 'list' ? 'list' : 'grid';
-  } catch {
-    return 'grid';
   }
 }
 
@@ -383,6 +348,9 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
   let copying = '';
   /** The folders could not be read last time (the notice says so once, not on every reload). */
   let foldersFailed = false;
+  const savedFilters = readFilters(host.storage);
+  /** The filters came from storage and nobody has changed them yet: the first list drops the choices it lacks. */
+  let checkSavedFilters = isFiltered(savedFilters);
   let sayTimer: ReturnType<typeof setTimeout> | undefined;
 
   return createStore<PageStore>()((set, get) => {
@@ -514,7 +482,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       error: '',
       opening: null,
       toast: null,
-      filters: readFilters(host.storage),
+      filters: savedFilters,
       query: '',
       layout: readLayout(host.storage),
       menuFor: null,
@@ -558,6 +526,13 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
               set({ status: 'ready', artifacts, types, error: '', ...(folders ? { folders: folders.folders, limits: folders.limits, foldersRead: true } : {}) });
               if (folders) keepFolderOnScreen(before);
             }
+            if (checkSavedFilters) {
+              checkSavedFilters = false;
+              // A remembered type, project or site the library no longer holds would filter unseen: it goes (storage
+              // keeps it until the person next changes the filters).
+              const filters = availableFilters(get().filters, artifacts);
+              if (filters !== get().filters) set({ filters });
+            }
             pump();
           } catch (error) {
             set({ status: 'error', error: (error as Error).message });
@@ -569,23 +544,19 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       },
 
       setFilters(change) {
-        const filters = { ...get().filters, ...change };
+        checkSavedFilters = false;
+        const filters = validFilters({ ...get().filters, ...change });
         set({ filters });
-        if ('sharing' in change || 'site' in change) rememberSiteView(host.storage, filters);
+        rememberFilters(host.storage, filters);
       },
       clearFilters() {
-        set({ filters: { ...NO_FILTERS, sort: get().filters.sort } });
-        rememberSiteView(host.storage, NO_FILTERS);
+        get().setFilters({ ...NO_FILTERS, sort: get().filters.sort });
       },
       setQuery: (query) => set({ query }),
       focusSearch: () => set({ searchFocus: get().searchFocus + 1 }),
       setLayout(layout) {
         set({ layout });
-        try {
-          host.storage?.setItem(LAYOUT_KEY, layout);
-        } catch {
-          // Storage refused: the choice lasts this visit.
-        }
+        rememberLayout(host.storage, layout);
       },
       setMenuFor: (menuFor) => set({ menuFor }),
       openDialog: (dialog) => set({ dialog, menuFor: null }),
@@ -794,11 +765,11 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           return createFailure(error, t, get().limits);
         }
         // The new folder shows where it was made: the search and the filters that could hide it go.
+        get().clearFilters();
         set({
           folders: [...get().folders.filter((f) => f.id !== made.id), made],
           folderDialog: null,
           query: '',
-          filters: { ...NO_FILTERS, sort: get().filters.sort },
         });
         get().showToast(t('folder.created', { name: folderLabel(made, t) }));
         if (then) await get().move(then, made.id, { quiet: true });
@@ -987,7 +958,8 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           return;
         }
         // The project's filter goes with it: the folder's page lists what it holds.
-        set({ folders: [...get().folders.filter((f) => f.id !== made.id), made], filters: { ...NO_FILTERS, sort: get().filters.sort }, query: '' });
+        get().clearFilters();
+        set({ folders: [...get().folders.filter((f) => f.id !== made.id), made], query: '' });
         await get().reload();
         get().openFolder(made.id);
         get().showToast(t('fs.fromProjectDone', { project: projectName(project), name: folderLabel(made, t) }));

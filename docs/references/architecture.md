@@ -435,6 +435,7 @@ at a file that exists in this repository.
     (`packages/daemon/src/share-copy.ts`), or of a design canvas, a slide deck, a design system or a page shared on
     claude.ai from its link (`packages/daemon/src/claude-artifact.ts`); `packages/daemon/src/import-link.ts` tells the two apart (see
     [Sharing to the web](#sharing-to-the-web-webshare)). The hosted MCP (`packages/host`) answers it `unsupported`. Cloudflare-hosted MCP additionally advertises `copy` for owned static Pages: a private destination is seeded from its source room one file at a time, validated against the source manifest, then published in the catalog. Runtime state, permissions, comments and history are not cloned.
+    The hosted MCP's `publish {url}` also takes `package: {url, sha256}` (owner only, `packages/host/src/core/mcp/package-import.ts`): a `.tar.gz` on a GitHub release, downloaded once through the same `cimd` fetch and address checks as `ArtifactUploadFile` (GitHub release links and GitHub's asset hosts only, manual redirects, bounded size and time), checked against the SHA-256, unpacked (plain files and folders) and written with the call's inline `files` and `if_match` in the single `files.write` batch an inline publish makes. Nothing is stored besides the files: no binding, queue or cache.
     `read {type_url}` returns a type's instructions (its `SKILL.md` body: the part every artifact needs), and
     `read {type_url, path: "reference/<file>"}` one of the reference files those instructions name, on the daemon
     and on the hosted MCP alike; only the type's `reference/` folder is read that way (see
@@ -457,7 +458,10 @@ at a file that exists in this repository.
   header `{epoch, floor}`, cursor `<epoch>:<seq>`, 500 entries / 14 days); `Tools.call(..., {feedback: false})` for a
   client that declares the extension. The stdio bridge opts in with `--events` / `OPEN_ARTIFACTS_EVENTS=1` and relays
   streams, reopening them with the last cursor. Host (`OA_MCP_EVENTS`, `core/mcp/config.ts`): `core/mcp/events.ts`
-  (`HostFeedbackEvents`: one agent token with `comments`, wakes on artifacts in its `mcp_seen`; a claim marks outbox
+  (`HostFeedbackEvents`: one agent token with `comments`, wakes on artifacts in its `mcp_seen` (the manifest each token
+  last read or wrote, which is also the implicit `if_match` of a hosted publish: a file left out of `if_match` is
+  written only over the etag the token last saw, and the write is all or nothing, `ArtifactFiles.write` with
+  `atomic`, checked in the artifact's write queue); a claim marks outbox
   rows delivered and acked with `events_token`/`events_seq`, migration 16, and those rows are the replay log; cursor
   `<seq>.<id>`, `eventId` `fb_<outbox id>`), `core/mcp/webhooks.ts` (`McpWebhooks`: subscriptions and deliveries in
   `mcp_event_subscriptions`/`mcp_event_deliveries` and `outbox.events_pending`, migration 17; reserve, then a 2xx
@@ -1377,7 +1381,8 @@ and back on the site is restored in its folder; one gone from the site goes to t
 sent, becomes local only (the owner is told). An artifact nobody changed is asked on the site at most every
 `OPEN_ARTIFACTS_LINK_HOST_CHECK_MS` (1 h: the event stream says what changed); the 30 s rescan reads only the folder.
 A Link's list (`link.artifacts`) reads the owner's artifacts by the owner index, and a stream's outbox queries read
-the partial index `outbox_pending` (messages not yet acknowledged), not every message ever sent. A host whose D1 daily quota is spent
+the partial index `outbox_pending` (messages not yet acknowledged), not every message ever sent; the hourly upkeep's
+list of trash past its time (`listTrashedBefore`) reads the partial index `artifacts_trashed`, not every artifact. A host whose D1 daily quota is spent
 answers 503 `quota_exceeded` with `Retry-After` (`packages/host/src/core/quota.ts`, `http.ts`); `LinkClient` then refuses
 its own writes to that host without a request until `writesPausedUntil`, reads still go, and syncs, the offline copy and
 the event stream wait for it (with up to two minutes of jitter) instead of backing off every minute; `RemoteErrorCode`
@@ -1591,3 +1596,5 @@ storage is keyed by that id (the whiteboard keeps its camera, saved copy, load m
 Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
 
 The Linux Check workflow offers a manual `visual_audit` input for Chromium checks on synthetic Design fixtures. The runner uses a local type server, not a deployment or a signed-in browser.
+
+The local type-server `design-sections` command reads the Design canvas index and derives membership through Design core without writing files.

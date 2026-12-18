@@ -53,8 +53,8 @@
  *
  * How a change reaches a room. The row of a type is read again at most every {@link ROW_MAX_AGE_MS} by a room, and
  * at once when the hub says the type changed (`type-changed`, sent by {@link SiteTypeServices.activated} and
- * `removed` to every room that registered an open artifact of it). A room with an open core of a published type also
- * checks the row every {@link ROOM_CHECK_MS} while it has pages connected, in case the hub forgot it (evicted).
+ * `removed` to every room that registered an open artifact of it; the hub keeps that list in its own SQLite, so an
+ * evicted hub still has it). A room runs no periodic check: a timer would keep it from hibernating.
  */
 
 import { Buffer } from 'node:buffer';
@@ -83,8 +83,6 @@ export const READ_BATCH = 4;
 export const ROOM_CHUNK_BYTES = 1024 * 1024;
 /** How long a room keeps a type's row before reading it again, ms. */
 export const ROW_MAX_AGE_MS = 2_000;
-/** How often a room with pages of a published type open checks its row (the hub may have forgotten it), ms. */
-export const ROOM_CHECK_MS = 30_000;
 /** The object's tables of copied type files. */
 export const ROOM_TYPE_VERSIONS_TABLE = 'oa_type_versions';
 export const ROOM_TYPE_FILES_TABLE = 'oa_type_files';

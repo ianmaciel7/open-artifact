@@ -29,7 +29,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { boardsOnPage } from '@openartifactsai/design-core';
+import { boardsOnPage, pageOf, readDesignSections } from '@openartifactsai/design-core';
 import { Button, CommitInput, ConfirmDialog, Dialog, cn, isComposingKey } from '@openartifactsai/ui';
 import { useDocument, type SaveState } from '../state/document.ts';
 import { PEN_WEIGHTS, useView, type PenStyle, type Tool } from '../state/view.ts';
@@ -54,12 +54,14 @@ import { openScreen, screenFills, setCanvasView, setScreenFit, useScreens } from
 /* ================================ top left ================================ */
 
 /** Top-left card: the page switcher and the view switch. The title lives in the page switcher's menu. */
-export function StartCard({ compact = false }: { compact?: boolean }) {
+export function StartCard({ compact = false, before, after }: { compact?: boolean; before?: ReactNode; after?: ReactNode }) {
   const screen = useView((s) => s.screen?.file ?? null);
   return (
     <Card className="h-9 px-1 py-px">
+      {before}
       {screen === null ? <PagePill /> : <ScreenPill file={screen} />}
       <ViewControl />
+      {after}
       {compact && <><ChromeDivider /><FootToolbar compact /></>}
     </Card>
   );
@@ -120,8 +122,8 @@ function ScreenPill({ file }: { file: string }) {
       className="max-h-[min(30rem,60vh)] min-w-60 max-w-[28rem] overflow-y-auto"
       tip={{ label: 'Choose a screen' }}
       trigger={
-        <ChromeButton data-focus-landing="" className="pr-2" aria-label={`Screen: ${title}. Choose a screen`}>
-          <span className="max-w-[min(20rem,clamp(10rem,50cqw-11rem,20rem))] truncate">{title}</span>
+        <ChromeButton data-focus-landing="" className="min-w-0 shrink pr-2" aria-label={`Screen: ${title}. Choose a screen`}>
+          <span className="min-w-0 max-w-[min(20rem,clamp(10rem,50cqw-11rem,20rem))] truncate">{title}</span>
           <ChevronDown className="-mx-0.5 size-3 text-chrome-muted" strokeWidth={2} />
         </ChromeButton>
       }
@@ -159,9 +161,9 @@ function PagePill() {
   const drag = usePageRowDrag(pages.map((p) => p.id), !readOnly && pages.length > 1, open);
 
   const remove = (id: string): void => {
-    const first = canvas.pages[0]?.id;
-    const hasContent =
-      Object.values(canvas.boards).some((e) => (e.page ?? first) === id) || Object.values(canvas.notes).some((n) => (n.page ?? first) === id);
+    const onPage = (item: { page?: string }) => pageOf(canvas, item) === id;
+    const hasContent = Object.values(canvas.boards).some(onPage) || Object.values(canvas.notes).some(onPage) ||
+      Object.values(readDesignSections(canvas.sections)?.items ?? {}).some(onPage);
     if (hasContent) {
       // Kept apart from the id so the title holds while the dialog closes.
       setDeleteName(list.find((p) => p.id === id)?.name ?? '');
@@ -180,7 +182,7 @@ function PagePill() {
                 {list.length > 1 ? (
                   <span className="min-w-[18px] rounded-full bg-chrome-hover px-1.5 text-[11px] leading-[18px] tabular-nums text-chrome-muted">{list.length}</span>
                 ) : null}
-                <span className="max-w-[min(20rem,clamp(10rem,50cqw-11rem,20rem))] truncate">{current.name}</span>
+                <span className="min-w-0 max-w-[min(20rem,clamp(10rem,50cqw-11rem,20rem))] truncate">{current.name}</span>
                 <ChevronDown className="-mx-0.5 size-3 text-chrome-muted" strokeWidth={2} />
               </ChromeButton>
             }
@@ -300,7 +302,7 @@ function PagePill() {
         open={confirmDelete !== null}
         onOpenChange={(next) => !next && setConfirmDelete(null)}
         title={`Delete page “${deleteName}”?`}
-        description="Its artboards and notes are deleted too. You can undo this."
+        description="Its artboards, notes and sections are deleted too. You can undo this."
         confirmLabel="Delete"
         danger
         guardEarlyPress

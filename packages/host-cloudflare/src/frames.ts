@@ -31,9 +31,10 @@
  *   a content-hashed path, fetched once per isolate before a core is made ({@link assetFrameClient}). The types
  *   published to the site are the second source (`site-types.ts`): copied into the object's SQLite, read from there.
  * - A published type's new version: the core is told when the hub says the type changed ({@link
- *   RoomFrames.typeChanged}), on a request after the room's short memo of the row ran out, and every `ROOM_CHECK_MS`
- *   while pages are connected; its open pages reload (`FrameCore.typeChanged`), with the new version's CSP. A type
- *   gone from the site closes the core (its connections end); a delisted one keeps running.
+ *   RoomFrames.typeChanged}; the hub keeps which rooms run which type in its own storage), and on a request after the
+ *   room's short memo of the row ran out. No timer checks it: one would keep the object from hibernating while pages
+ *   are connected. Its open pages reload (`FrameCore.typeChanged`), with the new version's CSP. A type gone from the
+ *   site closes the core (its connections end); a delisted one keeps running.
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -47,7 +48,7 @@ import type { FrameClientFiles, FrameEnv, FrameFile, FrameLevel, FramePerson, Fr
 import type { TypeApiLike } from '@openartifactsai/type-server';
 import type { HostedSocket, WebSocketPairFactory } from './bridge/ws.ts';
 import { ATTACHMENT_VERSION, urlFits, RESUME_FAILED_CODE, type RoomSocket, type RoomSockets, type SocketAttachment } from './sockets.ts';
-import { ROOM_CHECK_MS, type CatalogFrameTypes } from './site-types.ts';
+import type { CatalogFrameTypes } from './site-types.ts';
 
 /** The type a page artifact names in its `.artifact.json`. */
 export const PAGE_TYPE = 'page';
@@ -474,7 +475,6 @@ export class RoomFrames {
   /** The open core's environment and type (a published type's new version changes its policy). */
   #env: FrameEnv | null = null;
   #type: { id: string; published: boolean } | null = null;
-  #checkTimer: ReturnType<typeof setInterval> | null = null;
   #opening: Promise<SiteFrameCore> | null = null;
   #title = '';
   readonly #connections = new Set<Connection>();
@@ -746,11 +746,8 @@ export class RoomFrames {
         this.#env = env;
         this.#type = { id: placed.artifact.type, published: type.published === true };
         if (type.published) {
+          // The hub tells this room when the type's row changes (it keeps the room in its storage).
           this.#o.pages.watchType?.(this.#o.id, placed.artifact.type);
-          // In case the hub forgot this room (evicted): the row is read again while pages are connected.
-          this.#checkTimer = setInterval(() => {
-            if (this.#connections.size > 0) this.#recheck(true).catch((error: unknown) => this.#o.log(`type check: ${error instanceof Error ? error.message : String(error)}`));
-          }, ROOM_CHECK_MS);
         }
         return core;
       } finally {
@@ -968,8 +965,6 @@ export class RoomFrames {
       this.#commentsBy.clear();
       for (const author of authors) this.#o.typeApi.touch(this.#o.id, { author, paths: ['comments.json'] }).catch(() => undefined);
     }
-    if (this.#checkTimer) clearInterval(this.#checkTimer);
-    this.#checkTimer = null;
     for (const c of [...this.#connections]) c.end();
     this.#connections.clear();
     const core = this.#core;

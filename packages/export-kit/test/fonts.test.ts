@@ -16,6 +16,13 @@ describe('font stylesheets', () => {
     assert.ok(!rangeCovers([[0x4e00, 0x9fff]], new Set([0x41])));
   });
 
+  it('keeps the Portuguese Latin range and ignores malformed Unicode selectors', () => {
+    const ranges = parseUnicodeRange('u+0000-00FF, U+1F6??, U+00E3junk, U+00?-01FF, U+110000, U+FF-00, U+1000000');
+    assert.deepEqual(ranges, [[0, 0xff], [0x1f600, 0x1f6ff]]);
+    for (const char of 'Ação, êxito e órgão') assert.ok(rangeCovers(ranges, [char.codePointAt(0)!]));
+    assert.deepEqual(parseUnicodeRange('U+110000, U+00E3junk, U+F?F, U+11????'), []);
+  });
+
   it('splits stylesheets into faces', () => {
     const css = '/* latin */\n@font-face { font-family: "A"; src: url(a.woff2); unicode-range: U+0000-00FF; }\n@font-face{font-family:"A";src:url(b.woff2)}';
     const blocks = fontFaceBlocks(css);

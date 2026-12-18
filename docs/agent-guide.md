@@ -41,6 +41,8 @@ Hosted MCP exposes `ArtifactFolders`: `list`, `read` (`folder_id`), `create` (`n
 
 Hosted MCP also advertises `ArtifactUploadFile` for ChatGPT attachments in restricted Design artifacts owned by the signed-in user. Pass the actual attachment through the tool’s file input, not a local path. This tool adds a file to a Design artifact; it does not publish or modify artifact types.
 
+For a large generated artifact that cannot be sent inline (hundreds of files, megabytes of built libraries), the owner's agent can put the files in a `.tar.gz` (plain files and folders, paths relative to the artifact root), attach it to a release of a public GitHub repository, and call the `Artifact` tool's `publish` with `url` and `package: {url, sha256}` with the release download link (`https://github.com/<owner>/<repo>/releases/download/<tag>/<name>.tar.gz`) and the SHA-256 of that file. The site downloads it once, follows GitHub's redirects only to GitHub's asset hosts, refuses a different SHA-256, links or other entries, more than 1000 files, 32 MiB packed or 64 MiB unpacked, and writes the files in one batch with any inline `files` (`null` deletes) and `if_match` of the same call. Only the artifact's owner can do this.
+
 ### B. CLI fallback (any agent without MCP tools)
 
 The skill folder bundles the daemon and CLI entrypoint (`<skill>/scripts/open-artifacts.mjs`). Pass the exact same JSON payload as one shell-quoted argument; JSON is printed to stdout:
@@ -132,6 +134,7 @@ Users actively edit artifacts in the live browser page between turns. Always gua
 - **Large file lists**: `Artifact {action: "read", url}` (and folder reads with `path`) returns up to 400 files per page with `total_files`. When more files remain, it returns `next_cursor`; pass `cursor` (and optional `limit`, up to 400) to page through the rest.
 - **Pass `if_match`**:
   - On `Artifact {action: "publish", url, files, if_match}`: pass each file's `sha256` from your last read.
+  - On a hosted server (a site's MCP), a file you leave out of `if_match` is written only over the version your connection last read or wrote there; a file it never saw must not exist yet. Several agents can work on one artifact this way without overwriting each other. `"*"` replaces a file whatever it holds, on purpose only. One refused file means nothing in the batch was written.
   - On `ArtifactData` `set` / `delete` of an existing doc: pass `if_match: "<sha256>"`.
   - On `sheets` / `docs` `update`: pass the current revision (`base` / `ifRev`).
   - If a write returns a conflict, re-read the current state, merge your change, and retry. `executionStatus: "not_executed"` on it means nothing was written.
@@ -269,3 +272,5 @@ come along ([Design](types/design.md#bring-a-design-over-from-claudeai),
 ### Hosted MCP folder operations
 
 Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
+
+For a local Design folder, `open-artifacts-type-server design-sections <dir>` lists section bounds, pages and member artboards as JSON.
