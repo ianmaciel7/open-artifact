@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@openartifactsai/whiteboard-core": "0.26.2",
     "@openartifactsai/dc": "0.26.2"
   },
   "license": "Apache-2.0"

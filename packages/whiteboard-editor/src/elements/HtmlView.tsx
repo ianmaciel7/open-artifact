@@ -30,7 +30,7 @@ import { useSelection } from '../state/selection.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { editTextActionLabel } from './describe.ts';
 import {
-  buildEmbedSrcdoc,
+  prepareEmbedFrame,
   canRunEmbedAgain,
   createFloodGuard,
   createHeartbeat,
@@ -38,10 +38,8 @@ import {
   createStateSaver,
   type EmbedStateWrite,
   embedKeyboardStopMessage,
-  embedRefusal,
   embedStopHint,
   EMBED_FOCUS_SETTLE_MS,
-  EMBED_FRAME_ATTRIBUTES,
   EMBED_HEARTBEAT_MS,
   EMBED_STOP_MESSAGES,
   isEmbedPortOffer,
@@ -149,11 +147,12 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
   const { id, html } = element;
   const stopped = useEmbedStops((state) => embedStopFor(state.stops, id, html));
   const [silent, setSilent] = useState(false);
-  const refusal = embedRefusal(html);
   // The state at the time the HTML (re)loads; later changes are posted to the frame.
   const stateRef = useRef(element.state);
   // A stop ending (run again) reloads the frame with the state as it is then.
-  const srcdoc = useMemo(() => buildEmbedSrcdoc(html, stateRef.current), [html, stopped]);
+  const prepared = useMemo(() => prepareEmbedFrame(html, stateRef.current), [html, stopped]);
+  const refusal = 'refusal' in prepared ? prepared.refusal : undefined;
+  const srcdoc = 'srcDoc' in prepared ? prepared.srcDoc : undefined;
 
   // A layout effect, so the listeners are in place before the frame's bootstrap can post its port.
   useLayoutEffect(() => {
@@ -380,14 +379,14 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
     frame.current?.contentWindow?.postMessage(message, '*');
   }, [element.state, id]);
 
-  if (refusal !== undefined || stopped !== undefined) return <StoppedEmbed id={id} reason={stopped} refusal={refusal} />;
+  if ('refusal' in prepared || stopped !== undefined) return <StoppedEmbed id={id} reason={stopped} refusal={refusal} />;
   return (
     <iframe
       ref={frame}
       className="wb-html-frame"
       title={title}
-      {...EMBED_FRAME_ATTRIBUTES}
-      srcDoc={srcdoc}
+      {...prepared.attributes}
+      srcDoc={prepared.srcDoc}
       inert={silent}
       {...(silent ? { 'data-wb-silent': '' } : {})}
     />
