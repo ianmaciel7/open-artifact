@@ -1,4 +1,4 @@
-import { BOARD_PAGES_PATH, readBoardPages, renameBoardPage, DEFAULT_BOARD_PAGE_ID, documentSha256, elementPath, elementsForBoardPage, MAX_TEXT_CHARS } from '@openartifactsai/whiteboard-core';
+import { BOARD_PAGES_PATH, readBoardPages, renameBoardPage, reorderRawBoardPages, DEFAULT_BOARD_PAGE_ID, documentSha256, elementPath, elementsForBoardPage, MAX_TEXT_CHARS } from '@openartifactsai/whiteboard-core';
 import { pagePreviewEditRequested, resolvePreviewPageId, usePagePreview } from './page-preview.ts';
 import { maybeSession } from './session.ts';
 import { liveBoard } from './sync.ts';
@@ -52,6 +52,25 @@ export async function renamePreviewPage(id: string, expected: string, title: str
         ? { ...page, title: nextTitle }
         : page);
     await doc.writeNow([{ op: 'update', path: BOARD_PAGES_PATH, patch: { pages: patch }, ifMatch: documentSha256(raw) }]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Updates only the order of existing raw records, conditional on the current host bytes. */
+export async function reorderPreviewPage(id: string, expected: readonly string[], step: -1 | 1): Promise<boolean> {
+  const doc = liveBoard();
+  const session = maybeSession();
+  const isActive = () => doc && liveBoard() === doc && canEditPreviewNote()
+    && resolvePreviewPageId(doc.content().pages?.pages, usePagePreview.getState().pageId) === id;
+  if (!doc || !session || !isActive()) return false;
+  try {
+    const raw = await session.db.get(BOARD_PAGES_PATH);
+    if (!raw || !Array.isArray(raw.pages) || !isActive()) return false;
+    const pages = reorderRawBoardPages({ v: raw.v, pages: raw.pages }, expected, id, step);
+    if (!pages) return false;
+    await doc.writeNow([{ op: 'update', path: BOARD_PAGES_PATH, patch: { pages }, ifMatch: documentSha256(raw) }]);
     return true;
   } catch {
     return false;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addBoardPage, changeBoardPageElements, DEFAULT_BOARD_PAGE_ID, elementPageId, elementsForBoardPage, MAX_BOARD_PAGES, moveBoardPage, readBoardPages, renameBoardPage } from '../src/pages.ts';
+import { addBoardPage, changeBoardPageElements, DEFAULT_BOARD_PAGE_ID, elementPageId, elementsForBoardPage, MAX_BOARD_PAGES, moveBoardPage, readBoardPages, renameBoardPage, reorderRawBoardPages } from '../src/pages.ts';
 
 test('legacy boards have an independent virtual default and do not require a store rewrite', () => {
   const legacy = readBoardPages(undefined)!;
@@ -97,4 +97,18 @@ test('scoped edits preserve inactive elements, prevent id collisions and keep le
   const cleared = changeBoardPageElements(next, 'review', () => []);
   assert.deepEqual(cleared.elements, [legacy]);
   assert.equal('pageId' in cleared.elements[0]!, false);
+});
+
+test('reorder preserves raw page records and refuses stale orders and edges', () => {
+  const first = { id: DEFAULT_BOARD_PAGE_ID, title: 'Page 1', custom: { value: 7 } };
+  const second = { id: 'review', title: 'Review', next: true };
+  const raw = { v: 1, pages: [first, second] };
+  const order = [first.id, second.id];
+  const moved = reorderRawBoardPages(raw, order, second.id, -1);
+  assert.strictEqual(moved?.[0], second);
+  assert.strictEqual(moved?.[1], first);
+  assert.deepEqual(raw.pages, [first, second]);
+  assert.equal(reorderRawBoardPages(raw, [...order].reverse(), second.id, -1), null);
+  assert.equal(reorderRawBoardPages(raw, order, second.id, 1), null);
+  assert.equal(reorderRawBoardPages({ ...raw, v: 2 }, order, second.id, -1), null);
 });

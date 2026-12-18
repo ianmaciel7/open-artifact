@@ -31,7 +31,7 @@ import { NextItemOffer } from './selection/NextItemOffer.tsx';
 import { SelectionOverlay } from './selection/SelectionOverlay.tsx';
 import { useBoardRecovery, showBoardMedia } from './services/load-recovery.ts';
 import { pagePreviewEnabled, resolvePreviewPageId, selectPreviewPage, usePagePreview } from './services/page-preview.ts';
-import { canEditPreviewNote, renamePreviewPage, savePreviewNote } from './services/page-preview-edit.ts';
+import { canEditPreviewNote, renamePreviewPage, reorderPreviewPage, savePreviewNote } from './services/page-preview-edit.ts';
 import { canExportPagePreview, exportPagePreview } from './services/page-preview-export.ts';
 import { startBoard } from './services/boot.ts';
 import { waitForViewportReady } from './services/reveal.ts';
@@ -201,7 +201,7 @@ function ReadOnlyPagePreview() {
       {canExportPagePreview() && <button type="button" disabled={exporting || !pages?.length} className="ml-2 rounded border px-2"
         onClick={() => void exportPage()}>Export this page (JSON)</button>}
       {exportStatus && <div role="status">{exportStatus}</div>}
-      {canEditPreviewNote() && activePage && <PreviewPageRename key={activePage.id} page={activePage} />}
+      {canEditPreviewNote() && activePage && pages && <div key={activePage.id}><PreviewPageRename page={activePage} /><PreviewPageOrder page={activePage} pages={pages} /></div>}
       {canEditPreviewNote() && note && <div className="mt-2">
         <label>Note on this page <select value={note.id} onChange={(event) => setNoteId(event.currentTarget.value)}>
           {notes.map((item) => <option key={item.id} value={item.id}>{item.text.trim().slice(0, 40) || item.id}</option>)}
@@ -259,4 +259,22 @@ function PreviewPageRename({ page }: { page: BoardPage }) {
     {base !== page.title && <button type="button" onClick={() => { setBase(page.title); setDraft(page.title); setMessage(''); }}>Reload page name</button>}
     {message && <div role="status">{message}</div>}
   </form>;
+}
+
+function PreviewPageOrder({ page, pages }: { page: BoardPage; pages: readonly BoardPage[] }) {
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const index = pages.findIndex(({ id }) => id === page.id);
+  const move = async (step: -1 | 1) => {
+    if (saving) return;
+    setSaving(true);
+    const moved = await reorderPreviewPage(page.id, pages.map(({ id }) => id), step);
+    setMessage(moved ? 'Page moved.' : 'Page move refused. Check the current order before retrying.');
+    setSaving(false);
+  };
+  return <div aria-label="Page order" role="group">
+    <button type="button" disabled={saving || index <= 0} onClick={() => void move(-1)}>Move page earlier</button>
+    <button type="button" disabled={saving || index < 0 || index >= pages.length - 1} onClick={() => void move(1)}>Move page later</button>
+    {message && <div role="status">{message}</div>}
+  </div>;
 }

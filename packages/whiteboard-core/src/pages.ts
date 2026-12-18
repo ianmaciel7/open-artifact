@@ -73,6 +73,18 @@ export function moveBoardPage(record: BoardPagesRecord, id: string, afterId: str
   return pages.every((p, i) => p === record.pages[i]) ? record : { ...record, pages };
 }
 
+/** Move one step from the witnessed order, retaining each raw record and its extension fields. */
+export function reorderRawBoardPages<T>(raw: { v: unknown; pages: T[] }, expected: readonly string[], id: string, step: -1 | 1): T[] | null {
+  const pages = readBoardPages(raw);
+  if (!pages || expected.length !== pages.pages.length || !pages.pages.every((page, i) => page.id === expected[i])) return null;
+  const index = expected.indexOf(id);
+  const target = index + step;
+  if (index < 0 || target < 0 || target >= expected.length) return null;
+  const next = raw.pages.slice();
+  [next[index], next[target]] = [next[target]!, next[index]!];
+  return next;
+}
+
 
 /**
  * The page an element is shown on: its `pageId` when that names one of the board's pages, else the default page (a

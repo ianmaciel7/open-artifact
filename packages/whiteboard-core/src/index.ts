@@ -82,4 +82,4 @@ export * from './clipboard.ts';
 export * from './board-file.ts';
 export * from './check.ts';
 
-export { BOARD_PAGES_PATH, DEFAULT_BOARD_PAGE_ID, elementsForBoardPage, MAX_BOARD_PAGE_TITLE_LENGTH, readBoardPages, renameBoardPage, type BoardPage } from './pages.ts';
+export { BOARD_PAGES_PATH, DEFAULT_BOARD_PAGE_ID, elementsForBoardPage, MAX_BOARD_PAGE_TITLE_LENGTH, readBoardPages, renameBoardPage, reorderRawBoardPages, type BoardPage } from './pages.ts';

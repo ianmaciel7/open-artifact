@@ -104,11 +104,22 @@ test('experimental Whiteboard picker switches the real canvas without exposing w
     assert.deepEqual(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).pages, [{ id: 'review', title: 'Review renamed' }, { id: 'page-1', title: 'Page 1' }]);
     assert.equal(fs.readFileSync(reviewPath, 'utf8'), reviewBeforeRename);
     assert.equal(fs.readFileSync(legacyPath, 'utf8'), legacyBefore);
+    const laterButton = "[...document.querySelectorAll('button')].find((button) => button.textContent === 'Move page later')";
+    assert.ok(await editing.waitFor(laterButton + '?.disabled === false'));
+    await editing.evaluate(laterButton + '.click()');
+    const expectedOrder = [{ id: 'page-1', title: 'Page 1' }, { id: 'review', title: 'Review renamed' }];
+    await until(() => JSON.parse(fs.readFileSync(manifestPath, 'utf8')).pages[0].id === 'page-1', 15000);
+    assert.deepEqual(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).pages, expectedOrder);
+    assert.ok(await editing.waitFor(laterButton + '?.disabled === true'));
+    assert.equal(await editing.evaluate("document.querySelector('select').value"), 'review');
+    assert.equal(fs.readFileSync(reviewPath, 'utf8'), reviewBeforeRename);
+    assert.equal(fs.readFileSync(legacyPath, 'utf8'), legacyBefore);
     await editing.close();
     entry.searchParams.delete('open_artifacts_page_edit');
     const verified = await browser.load(entry.href, { ready: "document.querySelector('#wb-review')?.textContent.includes('Edited on Review')" });
     assert.equal(await verified.evaluate("!document.querySelector('#wb-legacy') && !document.querySelector('textarea')"), true);
     assert.equal(await verified.evaluate("document.querySelector('select option[value=review]').textContent"), 'Review renamed');
+    assert.deepEqual(await verified.evaluate("[...document.querySelector('select').options].map(option => option.value)"), ['page-1', 'review']);
     await verified.close();
 
   } finally {
