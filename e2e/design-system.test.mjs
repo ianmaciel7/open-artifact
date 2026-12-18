@@ -307,6 +307,25 @@ editorSuite({
       }
     });
 
+    it('explains a missing local preview library in the component gallery', T, async () => {
+      const { root, url } = await ctx.openNew('missing-preview-library');
+      const index = indexOf(root);
+      index.libraries = [{ name: 'fixture-library', version: '1.0.0', file: 'components/lib/missing.js' }];
+      fs.writeFileSync(path.join(root, 'project', 'design-system.json'), JSON.stringify(index), 'utf8');
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      try {
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Components'))`, 'Components');
+        const preview = `document.querySelector('iframe[title="Button preview"]')`;
+        const message = 'Could not load preview dependency: component library';
+        assert.ok(await page.waitFor(`${preview}?.parentElement?.textContent.includes(${JSON.stringify(message)})`, 10000),
+          'the preview did not explain the missing dependency');
+        assert.ok(await page.evaluate(`${preview}?.parentElement?.textContent.includes('Ask agent to fix')`));
+        assert.equal(await page.evaluate(`${preview}?.parentElement?.textContent.includes('missing.js')`), false);
+      } finally {
+        await page.close();
+      }
+    });
+
     it('creates from selected brand files after the asset record is saved', T, async () => {
       const root = path.join(tmpDir('ds-intake'), 'Brand intake');
       fs.mkdirSync(root);
@@ -718,6 +737,30 @@ editorSuite({
       } finally {
         await page.close();
       }
+    });
+
+    it('moves focus between a chosen section and navigation with the keyboard', T, async () => {
+      const { url } = await ctx.openNew('section-focus-shortcut');
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      const colors = `[...document.querySelectorAll('[data-ds-nav] button')].find(b => b.textContent.startsWith('Colors'))`;
+      const chosen = `document.activeElement?.getAttribute('data-system-section') === 'colors'`;
+      const back = `document.activeElement === ${colors}`;
+      try {
+        await page.evaluate(`(${colors}).focus()`);
+        await page.press('Enter');
+        assert.ok(await page.waitFor(chosen), 'Enter focuses the chosen section');
+        const meta = await page.evaluate(`/Mac/.test(navigator.platform)`);
+        const f6 = { key: 'F6', code: 'F6', windowsVirtualKeyCode: 117, modifiers: meta ? 4 : 2 };
+        const jump = async () => {
+          await page.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...f6 });
+          await page.cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...f6 });
+        };
+        await jump();
+        assert.ok(await page.waitFor(back), 'F6 returns to the current navigation item');
+        await jump();
+        assert.ok(await page.waitFor(chosen), 'F6 moves back to the selected section');
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
     });
 
     it('a component preview cannot take focus from the page before it is used', T, async () => {

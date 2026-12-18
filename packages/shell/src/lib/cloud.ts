@@ -37,6 +37,20 @@ export const HOME_BOOT_GLOBAL = '__OPEN_ARTIFACTS_HOME__';
 /** The placeholder in the home page's `index.html` the host replaces with a {@link HomeBoot} as JSON. */
 export const HOME_BOOT_PLACEHOLDER = '/*__OPEN_ARTIFACTS_HOME__*/null';
 
+/** How often the Share panel reads the sharing again while open, ms (a daemon's or a type server's own Shell). */
+export const SHARE_POLL_MS = 4_000;
+/**
+ * The same on a site's own Shell, ms: each read is a request to the site (and its database). An access change made
+ * anywhere reaches the panel at once through the site's event stream (`artifacts/changed`), so this only catches
+ * what no event announces.
+ */
+export const SITE_SHARE_POLL_MS = 15_000;
+
+/** How often the Share panel polls the sharing of `boot`'s artifact, ms. */
+export function sharePollMs(boot: { cloud?: unknown } | null | undefined): number {
+  return isCloud(boot) ? SITE_SHARE_POLL_MS : SHARE_POLL_MS;
+}
+
 /** A boot (the Shell's or the home page's) that a cloud host served. */
 export function isCloud<B extends { cloud?: unknown }>(boot: B | null | undefined): boot is B & { cloud: NonNullable<B['cloud']> } {
   return !!boot?.cloud;

@@ -1,11 +1,12 @@
 // Release a validated build to an already provisioned Worker. No new resources, secrets, routes or triggers.
 // Runs from Workers Builds on each push to the production branch. It activates the commit only after the
-// repository's GitHub Actions checks for it (or for the pull request it was merged from) have passed.
+// repository's required GitHub Actions push checks for the exact commit have passed.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { releaseCheckState } from './release-checks.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 // The fifth argument is optional and no longer a gate: older build settings still pass a version ID there.
@@ -33,7 +34,7 @@ async function activeVersion() {
   return current[0].version_id;
 }
 // The version live when this run started. Activation refuses if anything else was deployed meanwhile,
-// so two runs (or a manual deployment) cannot silently overwrite each other.
+// This comparison reduces races but is not an atomic activation lock.
 const baseline = await activeVersion();
 if (uuid.test(legacyPin ?? '') && legacyPin !== baseline) console.log('Note: the version ID passed in the build settings (' + legacyPin + ') is not the live one (' + baseline + '); it is no longer required.');
 async function assertActiveVersion() {
@@ -56,20 +57,13 @@ function repository() {
 }
 async function assertTestsPassed(sha) {
   const repo = repository();
-  // A squash or merge commit's own checks start with the push; the pull request's head already finished them.
-  const pulls = await github('/repos/' + repo + '/commits/' + sha + '/pulls');
-  const merged = pulls.find(pull => pull.merged_at && pull.merge_commit_sha === sha);
-  const target = merged?.head?.sha ?? sha;
   const deadline = Date.now() + 12 * 60 * 1000;
   for (;;) {
-    const runs = (await github('/repos/' + repo + '/commits/' + target + '/check-runs?per_page=100')).check_runs.filter(run => run.app?.slug === 'github-actions');
-    const failed = runs.filter(run => run.status === 'completed' && !['success', 'skipped', 'neutral'].includes(run.conclusion));
-    if (failed.length) throw new Error('Tests did not pass for ' + target + ': ' + failed.map(run => run.name + ' ' + run.conclusion).join(', ') + '; nothing will be activated.');
-    if (runs.length && runs.every(run => run.status === 'completed')) {
-      console.log('Tests passed for ' + target + (merged ? ' (pull request #' + merged.number + ')' : '') + ': ' + runs.map(run => run.name).join(', '));
+    if (await releaseCheckState(github, repo, sha)) {
+      console.log('Required Linux and Windows push checks passed for ' + sha + '.');
       return;
     }
-    if (Date.now() > deadline) throw new Error('Tests for ' + target + ' did not finish in time; nothing will be activated.');
+    if (Date.now() > deadline) throw new Error('Required checks for ' + sha + ' did not finish in time; nothing will be activated.');
     await sleep(30000);
   }
 }

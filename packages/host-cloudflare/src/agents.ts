@@ -75,10 +75,16 @@ export const CLOUDFLARE_MCP_MAX_BODY_BYTES = 32 * 1024 * 1024;
 /**
  * The longest `ArtifactComments wait`: the core's 25 s. A Worker may wait on a client for as long as it stays
  * connected (no wall-clock limit while the client is there; the CPU spent waiting is near nothing), and the call
- * polls the outbox every 2 s, so a wait costs at most 13 small D1 reads. 25 s stays under the 30 s or 60 s request
- * timeouts that proxies and MCP clients put on one call.
+ * polls the outbox every {@link CLOUDFLARE_MCP_WAIT_POLL_MS}, so a wait costs at most 6 small D1 reads. 25 s stays
+ * under the 30 s or 60 s request timeouts that proxies and MCP clients put on one call.
  */
 export const CLOUDFLARE_MCP_WAIT_CAP_MS = 25_000;
+/**
+ * How often a `wait` reads the outbox here, ms. A wake is queued by an artifact's object or another Worker
+ * invocation, whose `outbox` event this one does not hear, so the poll is how a wait learns of it: a comment reaches a
+ * waiting agent within about 5 s (the Node host, which hears its own events, keeps 2 s).
+ */
+export const CLOUDFLARE_MCP_WAIT_POLL_MS = 5_000;
 
 /**
  * The Link route names served per request (all but the device sign-in's, and the events stream the hub serves), with
@@ -134,7 +140,7 @@ export function roomFiles(site: Pick<AgentSite, 'room'>): ArtifactFiles {
   return {
     manifest: (id) => site.room(id).manifest(),
     read: (id, path) => site.room(id).readFile(path),
-    write: (id, writes, author) => site.room(id).writeFiles(writes, author),
+    write: (id, writes, author, options) => site.room(id).writeFiles(writes, author, options),
   };
 }
 
@@ -324,7 +330,7 @@ export function mcpDispatch(site: AgentSite, env: Record<string, string | undefi
     // name), read fresh for each MCP call (one query), not for the discovery and OAuth routes. Listing and making
     // artifacts read the catalog themselves (`McpServices.siteTypes`).
     if (site.pages && request.method === 'POST' && new URL(request.url).pathname === MCP_PATH) await site.publishedTypes?.(true);
-    const handler = mcpHandler({ config, services: cloudflareMcpServices(site, ctx, types, options.fetch), waitCapMs: CLOUDFLARE_MCP_WAIT_CAP_MS });
+    const handler = mcpHandler({ config, services: cloudflareMcpServices(site, ctx, types, options.fetch), waitCapMs: CLOUDFLARE_MCP_WAIT_CAP_MS, waitPollMs: CLOUDFLARE_MCP_WAIT_POLL_MS });
     if (request.method === 'POST') request = cappedRequest(request, CLOUDFLARE_MCP_MAX_BODY_BYTES);
     return handler(request, ctx);
   };

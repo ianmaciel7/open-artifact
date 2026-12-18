@@ -590,9 +590,9 @@ export class ArtifactRoom {
   }
 
   /** Writes and deletes files with the Link's checks (`ArtifactFiles.write`). */
-  async writeFiles(writes: LinkWrite[], author: string): Promise<LinkWriteResult[]> {
+  async writeFiles(writes: LinkWrite[], author: string, options?: { atomic?: boolean }): Promise<LinkWriteResult[]> {
     await this.boot();
-    return this.artifactFiles().write(this.requireId(), writes, author);
+    return this.artifactFiles().write(this.requireId(), writes, author, options);
   }
 
   /** Runs an action of the type server (`/__open-artifacts/actions/<name>`), or a page's frame action; its JSON answer. */

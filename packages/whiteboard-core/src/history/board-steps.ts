@@ -6,6 +6,7 @@
  */
 
 import { canonicalValuesEqual } from '../json.ts';
+import { defaultBoardPages, elementPageId, readBoardPages, type BoardPagesRecord } from '../pages.ts';
 import type { BoardContent, BoardElement, ContainerElement, ElementId } from '../schema.ts';
 import { applyBoardDiff, diffBoardContents, diffChangesSeveral, diffFitsBoardLimit, type BoardDiff, type DiffDirection } from './board-diff.ts';
 import type { HistoryStep } from './command-history.ts';
@@ -164,5 +165,41 @@ export function commitGroupMembershipChange(
     onChanged?.(new Set(groupsAfter.keys()));
   };
   history.seed({ label, do: step(groupsBefore, groupsAfter), undo: step(groupsAfter, groupsBefore) });
+  return true;
+}
+
+/**
+ * Records one guarded manifest edit. A collaborator's later manifest changes and
+ * elements added to a page prevent undo from deleting or hiding their work.
+ */
+export function commitBoardPageChange(
+  doc: StepDocument,
+  history: StepHistory,
+  label: string,
+  recipe: (current: BoardPagesRecord) => BoardPagesRecord,
+): boolean {
+  const manifest = (): BoardPagesRecord => doc.content().pages ?? defaultBoardPages();
+  const before = manifest();
+  const after = readBoardPages(recipe(structuredClone(before)));
+  if (after === null || canonicalValuesEqual(before, after)) return false;
+  const allowed = (expected: BoardPagesRecord, target: BoardPagesRecord): boolean => {
+    if (!canonicalValuesEqual(manifest(), expected)) return false;
+    const ids = new Set(target.pages.map((page) => page.id));
+    const removed = new Set(expected.pages.filter((page) => !ids.has(page.id)).map((page) => page.id));
+    return !doc.content().elements.some((element) => removed.has(elementPageId(element, expected)));
+  };
+  const apply = (expected: BoardPagesRecord, target: BoardPagesRecord): boolean => {
+    if (!allowed(expected, target)) return false;
+    doc.setContent({ ...doc.content(), pages: target });
+    return canonicalValuesEqual(manifest(), target);
+  };
+  if (!apply(before, after)) return false;
+  history.seed({
+    label,
+    undo: () => void apply(after, before),
+    do: () => void apply(before, after),
+    canUndo: () => allowed(after, before),
+    canDo: () => allowed(before, after),
+  });
   return true;
 }

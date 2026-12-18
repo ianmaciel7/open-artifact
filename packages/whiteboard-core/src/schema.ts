@@ -12,6 +12,8 @@
  * theme colors, so a board reads the same in light and dark themes.
  */
 
+import type { BoardPagesRecord } from './pages.ts';
+
 /* -------------------------------------------------------------------------- */
 /* Limits                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -258,6 +260,11 @@ export type ElementAuthor = 'agent';
 /** Fields every element may carry. */
 export interface ElementBase {
   id: ElementId;
+  /**
+   * The board page the element belongs to; missing means the default page. Reserved: `normalizeElement` does not
+   * accept or persist it yet, until the editor assigns elements to pages.
+   */
+  pageId?: string;
   /** Rotation in whole degrees, in (-180, 180]; only on rotatable types, never 0. */
   turn?: number;
   /** Locked elements cannot be moved, deleted, restyled or grouped. */
@@ -576,6 +583,8 @@ export interface ClaimedArea {
 /** The board's content, in drawing order (back to front). */
 export interface BoardContent {
   elements: BoardElement[];
+  /** Missing on legacy boards; the first page is then virtual. */
+  pages?: BoardPagesRecord;
   timer?: TimerFields;
   inks?: BoardInk[];
   claimed?: ClaimedArea[];

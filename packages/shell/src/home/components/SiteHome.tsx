@@ -303,7 +303,7 @@ const copyWords = locale === 'zh-CN'
 function DuplicateDialog({ artifact, onClose }: { artifact: PageArtifact; onClose(): void }) {
   const folders = usePage((state) => state.folders);
   const privateFolders = folders.filter((folder) => folder.role === 'owner' && !folder.shared);
-  const [title, setTitle] = useState(() => `${artifact.title} (Copy)`.slice(0, 200));
+  const [title, setTitle] = useState(() => `${artifact.title.slice(0, 193)} (Copy)`);
   const [folderId, setFolderId] = useState(() => privateFolders.some((folder) => folder.id === artifact.folderId) ? artifact.folderId ?? '' : '');
   const [copyKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
@@ -386,7 +386,7 @@ export function SiteHome() {
               createSession={false}
               theme={theme}
               headingTools={<HeadingTools />}
-              {...(copySupport !== 'none' ? { cardActions: [{ id: 'duplicate', label: copyWords.action, icon: 'M8 8h12v12H8z M4 16V4h12', visible: (artifact: PageArtifact) => canDuplicateSiteArtifact(artifact, copySupport), run: setDuplicate }] } : {})}
+              {...(copySupport !== 'none' ? { cardActions: [{ id: 'duplicate', placement: 'after-copy-link', label: copyWords.action, icon: 'M8 8h12v12H8z M4 16V4h12', visible: (artifact: PageArtifact) => canDuplicateSiteArtifact(artifact, copySupport), run: setDuplicate }] } : {})}
               {...(sections.length ? { settingsSections: siteSettingsSections(sections) } : {})}
             />
           </DropZone>
