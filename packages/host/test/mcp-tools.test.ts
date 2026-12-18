@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { after, before, describe, it, test } from 'node:test';
 import { parseConfig } from '../src/core/config.ts';
 import { parseMcpConfig } from '../src/core/mcp/config.ts';
@@ -19,6 +20,31 @@ import { makeMcpHost, type McpHost } from './mcp-fixture.ts';
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
 const idOf = (url: unknown): string => String(url).replace('open-artifacts://artifact/', '');
+
+
+/** A ustar archive of `[name, content, type?]` entries, gzip'd. */
+function tarGz(entries: Array<[string, string | Buffer, string?]>): Buffer {
+  const blocks: Buffer[] = [];
+  for (const [name, content, type = '0'] of entries) {
+    const body = typeof content === 'string' ? Buffer.from(content) : content;
+    const header = Buffer.alloc(512);
+    header.write(name, 0, 100);
+    header.write('0000644\0', 100);
+    header.write('0000000\0', 108);
+    header.write('0000000\0', 116);
+    header.write(body.length.toString(8).padStart(11, '0') + '\0', 124);
+    header.write('00000000000\0', 136);
+    header.write('        ', 148);
+    header.write(type, 156);
+    header.write('ustar\0' + '00', 257);
+    let sum = 0;
+    for (const b of header) sum += b;
+    header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+    blocks.push(header, body, Buffer.alloc((512 - (body.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks));
+}
 
 describe('MCP tools', () => {
   let host: McpHost;
@@ -77,6 +103,55 @@ describe('MCP tools', () => {
     const conflict = await host.tool(adaToken, 'ArtifactUploadFile', input);
     assert.equal((conflict.error as { code: string }).code, 'conflict');
     assert.equal(await readFile(join(host.dataDir, 'artifacts', artifact.id, path), 'utf8'), 'different');
+  });
+
+  it('writes a package from a GitHub release in one batch, owner only, pinned by its SHA-256', async (t) => {
+    const artifact = await host.artifact(ada, { 'project/old.txt': 'old', 'project/keep.txt': 'keep' }, { type: 'design' });
+    const url = 'open-artifacts://artifact/' + artifact.id;
+    const gz = tarGz([['./project/', '', '5'], ['./project/a.txt', 'alpha'], ['project/lib/b.js', 'window.b = 1;\n'.repeat(300)]]);
+    const digest = createHash('sha256').update(gz).digest('hex');
+    const release = 'https://github.com/someone/somewhere/releases/download/ds-1/ds.tar.gz';
+    const asset = 'https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sp=r&sig=x';
+    const fetched: string[] = [];
+    let body: Buffer = gz;
+    t.mock.method(host.services.cimd, 'fetch', async (input: string, init: RequestInit) => {
+      fetched.push(input);
+      assert.equal(init.redirect, 'manual');
+      assert.equal(init.credentials, 'omit');
+      if (input === release) return new Response(null, { status: 302, headers: { location: asset } });
+      if (input === asset) return new Response(new Uint8Array(body), { headers: { 'content-length': String(body.length) } });
+      return new Response(null, { status: 302, headers: { location: 'https://evil.example/x.tar.gz' } });
+    });
+    const input = { action: 'publish', url, package: { url: release, sha256: digest }, files: { 'project/old.txt': null }, if_match: { 'project/old.txt': sha('old') } };
+    // Someone who is not the owner, a non-release link and a wrong digest are refused before anything is written.
+    assert.ok((await host.tool(boToken, 'Artifact', input)).error);
+    for (const bad of ['https://example.com/someone/somewhere/releases/download/ds-1/ds.tar.gz', 'http://github.com/someone/somewhere/releases/download/ds-1/ds.tar.gz', 'https://github.com/someone/somewhere/archive/main.tar.gz', release + '?x=1']) {
+      assert.ok((await host.tool(adaToken, 'Artifact', { ...input, package: { url: bad, sha256: digest } })).error, bad);
+    }
+    assert.equal(fetched.length, 0);
+    const mismatch = await host.tool(adaToken, 'Artifact', { ...input, package: { url: release, sha256: '0'.repeat(64) } });
+    assert.match(String((mismatch.error as { message: string }).message), /SHA-256/);
+    assert.equal(await readFile(join(host.dataDir, 'artifacts', artifact.id, 'project/old.txt'), 'utf8'), 'old');
+    // A redirect away from GitHub's asset hosts is refused.
+    const away = await host.tool(adaToken, 'Artifact', { ...input, package: { url: release.replace('ds-1', 'ds-2'), sha256: digest } });
+    assert.match(String((away.error as { message: string }).message), /redirected/);
+    const written = await host.tool(adaToken, 'Artifact', input);
+    assert.equal(written.error, undefined, JSON.stringify(written));
+    const paths = (written.written as Array<{ path: string }>).map((w) => w.path).sort();
+    assert.deepEqual(paths, ['project/a.txt', 'project/lib/b.js', 'project/old.txt']);
+    assert.equal(await readFile(join(host.dataDir, 'artifacts', artifact.id, 'project/a.txt'), 'utf8'), 'alpha');
+    assert.equal(await readFile(join(host.dataDir, 'artifacts', artifact.id, 'project/keep.txt'), 'utf8'), 'keep');
+    await assert.rejects(readFile(join(host.dataDir, 'artifacts', artifact.id, 'project/old.txt')));
+    // Links and other non-file entries, and a path given both inline and in the package, are refused.
+    body = tarGz([['project/link', '', '2']]);
+    const link = await host.tool(adaToken, 'Artifact', { action: 'publish', url, package: { url: release, sha256: createHash('sha256').update(body).digest('hex') } });
+    assert.match(String((link.error as { message: string }).message), /plain files/);
+    body = tarGz([['project/a.txt', 'again']]);
+    const twice = await host.tool(adaToken, 'Artifact', { action: 'publish', url, package: { url: release, sha256: createHash('sha256').update(body).digest('hex') }, files: { 'project/a.txt': 'inline' } });
+    assert.match(String((twice.error as { message: string }).message), /both in files and in the package/);
+    body = tarGz([['.artifact.json', '{}']]);
+    const bookkeeping = await host.tool(adaToken, 'Artifact', { action: 'publish', url, package: { url: release, sha256: createHash('sha256').update(body).digest('hex') } });
+    assert.ok(bookkeeping.error);
   });
 
   it('creates an artifact, writes files, reads them back, and reports the person\'s edits', async () => {

@@ -41,6 +41,8 @@ Hosted MCP exposes `ArtifactFolders`: `list`, `read` (`folder_id`), `create` (`n
 
 Hosted MCP also advertises `ArtifactUploadFile` for ChatGPT attachments in restricted Design artifacts owned by the signed-in user. Pass the actual attachment through the tool’s file input, not a local path. This tool adds a file to a Design artifact; it does not publish or modify artifact types.
 
+For a large generated artifact that cannot be sent inline (hundreds of files, megabytes of built libraries), the owner's agent can put the files in a `.tar.gz` (plain files and folders, paths relative to the artifact root), attach it to a release of a public GitHub repository, and call the `Artifact` tool's `publish` with `url` and `package: {url, sha256}` with the release download link (`https://github.com/<owner>/<repo>/releases/download/<tag>/<name>.tar.gz`) and the SHA-256 of that file. The site downloads it once, follows GitHub's redirects only to GitHub's asset hosts, refuses a different SHA-256, links or other entries, more than 1000 files, 32 MiB packed or 64 MiB unpacked, and writes the files in one batch with any inline `files` (`null` deletes) and `if_match` of the same call. Only the artifact's owner can do this.
+
 ### B. CLI fallback (any agent without MCP tools)
 
 The skill folder bundles the daemon and CLI entrypoint (`<skill>/scripts/open-artifacts.mjs`). Pass the exact same JSON payload as one shell-quoted argument; JSON is printed to stdout:

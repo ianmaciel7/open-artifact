@@ -40,6 +40,8 @@ Windows 上的 CLI 模型调用需要已安装的 .NET Framework 4 编译器。�
 
 托管 MCP 还提供 `ArtifactUploadFile`，用于将 ChatGPT 附件上传到登录用户自己拥有的受限 Design 作品。请通过工具的文件输入传入实际附件，不要传入本地路径。此工具只向 Design 作品添加文件，不会发布或更改作品类型。
 
+对于无法内联发送的大型生成作品（数百个文件、数 MB 的构建库），作品所有者的 Agent 可以把文件打包为 `.tar.gz`（仅普通文件和文件夹，路径相对于作品根目录），附加到公开 GitHub 仓库的 Release 上，然后调用 the `Artifact` tool's `publish` with `url` and `package: {url, sha256}`，传入 Release 下载链接（`https://github.com/<owner>/<repo>/releases/download/<tag>/<name>.tar.gz`）和该文件的 SHA-256。站点只下载一次，仅跟随 GitHub 到其资源主机的重定向；SHA-256 不符、包含链接或其他条目、超过 1000 个文件、压缩后超过 32 MiB 或解压后超过 64 MiB 都会被拒绝；文件与同一调用中的内联 `files`（`null` 表示删除）和 `if_match` 一起作为一个批次写入。只有作品所有者可以这样做。
+
 ### B. 命令行回退（未接入 MCP 的任意 Agent）
 
 Skill 目录自带 daemon 与 CLI 入口（`<skill>/scripts/open-artifacts.mjs`）。参数与 MCP 工具完全一致，以单个 shell 引号包裹的 JSON 传入，结果以 JSON 输出到 stdout：
