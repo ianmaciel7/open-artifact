@@ -43,6 +43,8 @@ export interface FakeOptions {
   pluginFetch?: typeof fetch;
   /** The frame build: with one, the site runs pages (and so published types), as a deployed Worker does. */
   frames?: FrameBuild;
+  /** Optional hook called when the Worker destroys an artifact's room. */
+  removeArtifact?: AppServices['removeArtifact'];
 }
 
 async function fakeImport(_id: string, bytes: Uint8Array): Promise<{ type: string; title: string }> {
@@ -124,6 +126,7 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
               case 'connected':
                 return Response.json(online.get(id) ?? []);
               case 'destroy':
+                await options.removeArtifact?.(id);
                 return Response.json({ ok: true });
               case 'copy-page':
                 created.push({ id, body: (await request.json()) as Record<string, unknown> });

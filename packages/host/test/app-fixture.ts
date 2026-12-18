@@ -77,6 +77,8 @@ export interface FakeOptions {
   plugins?: Array<{ plugin: unknown; config?: Record<string, unknown>; use?: string; enabled?: boolean; timeoutMs?: number; cacheSeconds?: number }>;
   /** `fetch` as the plugins' `ctx.fetch` sees it. */
   pluginFetch?: typeof fetch;
+  /** Optional removal hook for tests verifying staged-import cleanup. */
+  removeArtifact?: AppServices['removeArtifact'];
 }
 
 /** The default import stub (see {@link FakeOptions.importArchive}). */
@@ -150,6 +152,7 @@ export async function makeApp(options: FakeOptions = {}): Promise<TestApp> {
       return new Response(method === 'HEAD' ? null : 'PK-fake', { headers });
     },
     importArchive: options.importArchive ?? fakeImport,
+    ...(options.removeArtifact ? { removeArtifact: options.removeArtifact } : {}),
     shellHtml: async () => SHELL_HTML,
     homeHtml: async () => HOME_HTML,
     connected: (id) => online.get(id) ?? [],

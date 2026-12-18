@@ -238,13 +238,15 @@ describe('app origin rules', () => {
           await shareDuringImport?.();
           return { type: 'design', title: 'Staged archive' };
         },
+        removeArtifact: async (id) => {
+          removed.push(id);
+        },
       });
       try {
         const uploader = await isolated.person('Uploader');
         const viewer = await isolated.person('Viewer');
         const folder = await isolated.catalog.createFolder({ name: 'Changes during import', createdBy: uploader.user.id });
         shareDuringImport = () => isolated.catalog.upsertFolderGrant({ folderId: folder.id, subjectKind: 'user', subject: viewer.user.id, role: 'viewer', createdBy: uploader.user.id });
-        isolated.ctx.removeArtifact = async (id) => { removed.push(id); };
         const response = await isolated.fetch(`/api/open-artifacts.artifacts.import?folderId=${folder.id}`, {
           cookie: uploader.cookie, body: 'test archive', headers: { 'content-type': 'application/zip' },
         });
