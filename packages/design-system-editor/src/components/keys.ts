@@ -1,7 +1,7 @@
 /** Keyboard shortcuts of the page. */
 
 import { isApplePlatform, isTextField } from '@openartifactsai/editor-kit';
-import { shortcutLetter } from '@openartifactsai/ui';
+import { isComposingKey, shortcutLetter } from '@openartifactsai/ui';
 import { useFiles } from '../state/files.ts';
 import { useView } from '../state/view.ts';
 import { flush } from '../services/sync.ts';
@@ -22,7 +22,7 @@ export function focusSection(section: string): boolean {
 export function installKeyboard(): () => void {
   const onKey = (event: KeyboardEvent): void => {
     const mod = IS_MAC ? event.metaKey : event.ctrlKey;
-    if (!event.defaultPrevented && !event.isComposing && mod && !event.altKey && !event.shiftKey && event.key === 'F6') {
+    if (!event.defaultPrevented && !isComposingKey(event) && mod && !event.altKey && !event.shiftKey && event.key === 'F6') {
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest('[role="dialog"]')) return;
       if (target?.closest('[data-ds-nav]')) {
