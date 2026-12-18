@@ -123,7 +123,9 @@ describe('library folders on the home page', { skip: skip() }, () => {
       assert.equal(wrote.error, undefined, JSON.stringify(wrote.error));
       ids[key] = idOf(made.url);
     }
-    ctx.browser = await launch({ width: 1280, height: 860 });
+    // Native drag from a card to the heading requires both endpoints in one viewport.
+    // Scrolling the second endpoint into view would otherwise move the measured source.
+    ctx.browser = await launch({ width: 1280, height: 1440 });
 
     // A thumbnail for each page, as the Shell's capture sends one (a 1200×630 JPEG), so a folder's card shows them.
     const blank = await ctx.browser.load('about:blank', { settle: 0 });
@@ -555,7 +557,7 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
     const http = await import('node:http');
     ctx.server = http.createServer((req, res) => {
       if (req.url === '/main.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(js);
-      if (req.url === '/') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      if (req.url === '/' || req.url === '/?duplicate-menu') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
       res.writeHead(404).end();
     });
     await new Promise(done => ctx.server.listen(0, '127.0.0.1', done));
@@ -590,6 +592,115 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
   /** The menu's items: an artifact's by their words, a folder's by `data-act`. */
   const menuItems = page => page.evaluate("[...document.querySelectorAll('.oa-menu > [role^=menuitem], .oa-menu > .oa-menu-row > [role^=menuitem]')].map(e => e.dataset.act ?? e.querySelector('.oa-menu-label')?.textContent ?? e.textContent.trim())");
   const site = page => page.evaluate('window.site');
+
+  it('right-click reuses the More menu for folders and artifacts in grid and list', T, async () => {
+    const page = await load();
+    try {
+      for (const layout of ['grid', 'list']) {
+        if (layout === 'list') await clickOn(page, '.oa-tool[aria-label="List view"]');
+        for (const item of [card(VIEWED), card(NOTES), folderCard(GRACE), folderCard(MINE)]) {
+          const row = `.oa-${layout} ${item}`;
+          const more = `${row} button[aria-haspopup="menu"]`;
+          await page.hover(...await middle(page, row));
+          await clickOn(page, more);
+          assert.ok(await page.waitFor(`!!${q('.oa-menu')}`, 5000));
+          const expected = await menuItems(page);
+          await closeMenu(page);
+          const [x, y] = await middle(page, `${row} .oa-${layout === 'grid' ? 'card' : 'row'}`);
+          await page.rightClick(x, y);
+          assert.ok(await page.waitFor(`!!${q('.oa-menu')}`, 5000));
+          assert.deepEqual(await menuItems(page), expected);
+          assert.equal(await page.evaluate(`!!parseFloat(${q('.oa-menu')}.style.left)`), true, 'positioned from pointer, not button');
+          await closeMenu(page);
+          assert.equal(await page.evaluate(`document.activeElement === ${q(more)}`), true);
+        }
+      }
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('opens the focused item context menu with Shift+F10 and returns focus on Escape', T, async () => {
+    const page = await load();
+    try {
+      for (const layout of ['grid', 'list']) {
+        if (layout === 'list') await clickOn(page, '.oa-tool[aria-label="List view"]');
+        for (const row of [card(NOTES), folderCard(MINE)]) {
+          const trigger = `${row} .oa-${layout === 'grid' ? 'card' : 'row'}`;
+          const more = `${row} button[aria-haspopup="menu"]`;
+          await page.evaluate(`${q(trigger)}.focus()`);
+          assert.equal(await page.evaluate(`document.activeElement === ${q(trigger)}`), true);
+          for (const type of ['rawKeyDown', 'keyUp']) {
+            await page.cdp('Input.dispatchKeyEvent', { type, key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+          }
+          assert.ok(await page.waitFor("document.activeElement?.closest('.oa-menu')", 5000), `Shift+F10 focuses a menu item in ${layout}: ${row}`);
+          await closeMenu(page);
+          assert.equal(await page.evaluate(`document.activeElement === ${q(more)}`), true);
+        }
+      }
+      assert.deepEqual(page.problems, []);
+    } finally { await page.close(); }
+  });
+
+  it('clamps a context menu at the right edge and leaves search editing native', T, async () => {
+    const page = await load();
+    try {
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 640, height: 580, deviceScaleFactor: 1, mobile: false });
+      await page.colorScheme('dark');
+      await page.cdp('Page.reload', { ignoreCache: true });
+      assert.ok(await page.waitFor("document.querySelector('.oa-page')?.dataset.theme === 'dark'", 5000), 'the compact list uses the dark theme');
+      await clickOn(page, '.oa-tool[aria-label="List view"]');
+      const row = `.oa-list ${card(NOTES)}`;
+      await middle(page, row);
+      const [x, y] = await page.evaluate(`(() => { const r = ${q(`${row} .oa-row`)}.getBoundingClientRect(); return [Math.min(innerWidth - 3, r.right - 3), r.top + r.height / 2]; })()`);
+      await page.rightClick(x, y);
+      assert.ok(await page.waitFor("document.activeElement?.closest('.oa-menu')", 5000));
+      const bounds = await page.evaluate(`(() => { const r = ${q('.oa-menu')}.getBoundingClientRect(); return { right: r.right, bottom: r.bottom, width: r.width, vw: innerWidth, vh: innerHeight }; })()`);
+      assert.ok(x + bounds.width > bounds.vw, 'the click requires horizontal clamping');
+      assert.ok(bounds.right <= bounds.vw - 7 && bounds.bottom <= bounds.vh - 7, JSON.stringify(bounds));
+      await closeMenu(page);
+      await clickOn(page, '.oa-tools .oa-tool[aria-label="Search artifacts"]');
+      const input = '.oa-search input';
+      await page.evaluate(`window.lastEditingContextMenu = null; document.addEventListener('contextmenu', e => { window.lastEditingContextMenu = { input: e.target === ${q(input)}, cancelled: e.defaultPrevented, trusted: e.isTrusted }; }, {once:true})`);
+      await page.rightClick(...await middle(page, input));
+      assert.ok(await page.waitFor('window.lastEditingContextMenu !== null', 5000));
+      assert.deepEqual(await page.evaluate('window.lastEditingContextMenu'), { input: true, cancelled: false, trusted: true });
+      assert.equal(await page.evaluate("!!document.querySelector('.oa-menu')"), false);
+      assert.deepEqual(page.problems, []);
+    } finally { await page.close(); }
+  });
+
+  it('puts the hosted Duplicate action right after Copy link from both menu triggers', T, async () => {
+    const page = await ctx.browser.load(new URL('?duplicate-menu', ctx.url).href, { ready: SITE_HOME, ignore: IGNORE });
+    const owned = card('art_pageowner1');
+    try {
+      await moreOf(page, owned);
+      const moreRows = await menuItems(page);
+      const copyIndex = moreRows.indexOf('Copy link');
+      assert.ok(copyIndex >= 0, 'Copy link is available');
+      assert.equal(moreRows[copyIndex + 1], 'Duplicate…');
+      await closeMenu(page);
+
+      await page.rightClick(...await middle(page, `${owned} .oa-card`));
+      assert.ok(await page.waitFor(`!!${q('.oa-menu')}`, 5000));
+      assert.deepEqual(await menuItems(page), moreRows);
+      const duplicate = "[...document.querySelectorAll('.oa-menu [role=menuitem]')].find(e => e.textContent.trim() === 'Duplicate…')";
+      await page.evaluate(`${duplicate}.focus()`);
+      await page.press('Enter');
+      assert.ok(await page.waitFor("window.site.duplicates.length === 1 && !document.querySelector('.oa-menu')", 5000));
+      assert.deepEqual((await site(page)).duplicates, ['art_pageowner1']);
+
+      for (const item of [card('art_pageview01'), card(NOTES)]) {
+        await moreOf(page, item);
+        assert.ok(!(await menuItems(page)).includes('Duplicate…'), 'only an owned Page can be duplicated');
+        await closeMenu(page);
+      }
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
 
   it('(s1) a viewer’s artifact and folder: no Rename, Move to or Delete, and no drag', T, async () => {
     const page = await load();

@@ -111,6 +111,10 @@ Work in ONE folder, `<root>` (make it first), each file at its canvas path under
    interactive, commit to one nameable look and state assumptions in a line. If you can ask the person, nothing has
    been asked yet, and the brief leaves two or more decisions open that would change the result, read
    `reference/questions.md` first. Never end on a question nobody can answer: decide and build.
+   If the person selects more than one design system, consult every selected system and ask in the same round
+   which one to follow where they overlap, unless their brief already says. Apply that choice only to the affected
+   styles or components. If no answer is available, continue the non-overlapping work, leave disputed choices
+   unresolved, and note them at handover. Never infer precedence from list, install or stylesheet order.
 2. The system's README names a bundle global (`window.<Ns>`)? MOUNT its real components, never look-alikes: read
    `reference/design-systems.md` now. Everything else stays artboard markup: mount an `x-import` only for an
    existing or shared component, never for your own content.

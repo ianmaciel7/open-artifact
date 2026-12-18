@@ -35,7 +35,7 @@ import { uploadFiles } from '../actions.ts';
 import { pathFolderAddress, syncFolderAddress } from '../folder-address.ts';
 import { homeBoot, toHost } from '../host.ts';
 import { browserAddress, syncSettingsHash, libraryCall } from '../library/page.ts';
-import { siteApi, siteCanCopyPages, siteCopyPage, siteHost, siteSections, siteSettings, siteSettingsHash, siteWords } from '../site-library.ts';
+import { canDuplicateSiteArtifact, siteApi, siteCopySupport, siteCopyPage, type SiteCopySupport, siteHost, siteSections, siteSettings, siteSettingsHash, siteWords } from '../site-library.ts';
 import { useHome } from '../store.ts';
 import { dragHasFiles, uploadBusy, uploadPercent } from '../upload.ts';
 import { FolderShareDialog } from './FolderShareDialog.tsx';
@@ -303,7 +303,7 @@ const copyWords = locale === 'zh-CN'
 function DuplicateDialog({ artifact, onClose }: { artifact: PageArtifact; onClose(): void }) {
   const folders = usePage((state) => state.folders);
   const privateFolders = folders.filter((folder) => folder.role === 'owner' && !folder.shared);
-  const [title, setTitle] = useState(() => `${artifact.title} (Copy)`.slice(0, 200));
+  const [title, setTitle] = useState(() => `${artifact.title.slice(0, 193)} (Copy)`);
   const [folderId, setFolderId] = useState(() => privateFolders.some((folder) => folder.id === artifact.folderId) ? artifact.folderId ?? '' : '');
   const [copyKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
@@ -368,12 +368,12 @@ function DuplicateDialog({ artifact, onClose }: { artifact: PageArtifact; onClos
 /** The home page. */
 export function SiteHome() {
   const theme = useTheme();
-  const [canCopy, setCanCopy] = useState(false);
+  const [copySupport, setCopySupport] = useState<SiteCopySupport>('none');
   const [duplicate, setDuplicate] = useState<PageArtifact | null>(null);
   useEffect(() => {
     if (!signedIn) return;
     let active = true;
-    void siteCanCopyPages().then((supported) => { if (active) setCanCopy(supported); }).catch(() => undefined);
+    void siteCopySupport().then((supported) => { if (active) setCopySupport(supported); }).catch(() => undefined);
     return () => { active = false; };
   }, []);
   return (
@@ -386,7 +386,7 @@ export function SiteHome() {
               createSession={false}
               theme={theme}
               headingTools={<HeadingTools />}
-              {...(canCopy ? { cardActions: [{ id: 'duplicate', label: copyWords.action, icon: 'M8 8h12v12H8z M4 16V4h12', visible: (artifact: PageArtifact) => artifact.type === 'page' && artifact.role === 'owner', run: setDuplicate }] } : {})}
+              {...(copySupport !== 'none' ? { cardActions: [{ id: 'duplicate', placement: 'after-copy-link', label: copyWords.action, icon: 'M8 8h12v12H8z M4 16V4h12', visible: (artifact: PageArtifact) => canDuplicateSiteArtifact(artifact, copySupport), run: setDuplicate }] } : {})}
               {...(sections.length ? { settingsSections: siteSettingsSections(sections) } : {})}
             />
           </DropZone>

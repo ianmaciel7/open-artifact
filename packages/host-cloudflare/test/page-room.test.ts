@@ -459,6 +459,25 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal((await at(page, host, `/_f/${after}/app.js`)).body, '/* poll 2 */');
   });
 
+  it('copies a file-backed Design System with an independent typed marker', async () => {
+    const original = await catalog.createArtifact({ type: 'design-system', title: 'System source', ownerUser: ada.id });
+    const destination = await catalog.createArtifact({ type: 'design-system', title: 'System copy', ownerUser: ada.id });
+    const { room: from } = await objectOf(original);
+    const { room: to } = await objectOf(destination);
+    await from.create(original);
+    const sourceMarker = (await from.readFile('.artifact.json'))!;
+    const sourceManifest = await from.manifest();
+    assert.ok(sourceManifest['project/design-system.json']);
+    const result = await to.copyPageFrom(destination.id, destination.title, from, 'design-system');
+    const copied = await to.manifest();
+    assert.equal(result.files, Object.keys(sourceManifest).length - 1);
+    assert.deepEqual(copied['project/design-system.json'], sourceManifest['project/design-system.json']);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode((await to.readFile('.artifact.json'))!.bytes)), {
+      type: 'design-system', id: destination.id, title: destination.title, release: null,
+    });
+    assert.deepEqual((await from.readFile('.artifact.json'))!.bytes, sourceMarker.bytes);
+  });
+
   it('copies Page text and binary content without copying history, comments or capabilities', async () => {
     const original = await catalog.createArtifact({ type: 'page', title: 'Copy source', ownerUser: ada.id });
     const destination = await catalog.createArtifact({ type: 'page', title: 'Copy destination', ownerUser: ada.id });

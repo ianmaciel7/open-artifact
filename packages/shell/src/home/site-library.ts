@@ -11,7 +11,7 @@
 import type { PageApi, PageHost, SettingsApi } from '@openartifactsai/library-page';
 import { deleteAnswer, folderList, pageView, typeTiles, RouteError, type PageArtifact, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
 import { en, zh, fill, type Key } from '@openartifactsai/library-page/words';
-import { LIBRARY_ROUTES, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent, type TypeView } from '@openartifactsai/protocol';
+import { isHostedFileCopyType, LIBRARY_ROUTES, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent, type TypeView } from '@openartifactsai/protocol';
 import type { MessageKey } from '../lib/i18n.ts';
 import type { ModelsApi } from '../lib/models-backend.ts';
 import type { HomeHost } from './host.ts';
@@ -109,9 +109,17 @@ export function siteApi(options: SiteApiOptions): PageApi {
   };
 }
 
-/** A host advertises the server-side Page copy capability rather than exposing a nonfunctional menu. */
-export async function siteCanCopyPages(fetcher: typeof fetch = fetch): Promise<boolean> {
-  return (await libraryCall<{ copyPages?: boolean }>(fetcher, 'artifacts.creatable')).copyPages === true;
+export type SiteCopySupport = 'none' | 'page' | 'portable';
+
+/** Older hosts expose only Page copy. Missing support hides the action. */
+export async function siteCopySupport(fetcher: typeof fetch = fetch): Promise<SiteCopySupport> {
+  const support = await libraryCall<{ copyPages?: boolean; copyPortableArtifacts?: boolean }>(fetcher, 'artifacts.creatable');
+  return support.copyPortableArtifacts === true ? 'portable' : support.copyPages === true ? 'page' : 'none';
+}
+
+export function canDuplicateSiteArtifact(artifact: Pick<PageArtifact, 'type' | 'role'>, support: SiteCopySupport): boolean {
+  if (artifact.role !== 'owner') return false;
+  return support === 'portable' ? isHostedFileCopyType(artifact.type) : support === 'page' && artifact.type === 'page';
 }
 
 /** Server-side content duplication; the request key is stable for retries of the same dialog. */

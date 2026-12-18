@@ -145,10 +145,10 @@ a second one.
    MUST: every system you make includes `project/README.md` (no tokens? the README is the system): every reader
    starts there. Either way, end with the cover (`reference/cover.md`): the last file before the index.
    From a design tool follow `reference/from-design-tool.md`, from a code repository `reference/from-code.md` (the
-   target is this system). Asked to import a component library, or a system from one, the person wants its
-   components: take every exported one (contexts, providers and hooks get no card) unless they name fewer. Asking
-   which is optional; an unanswered question means all of them, never none. `reference/from-code.md` says how each
-   gets a LIVE preview (Published, then Built) and when a preview stays static.
+   target is this system). For a code repository, list exported components (not contexts, providers or hooks) and
+   confirm which to include unless the person already named them or explicitly chose all. An unanswered question
+   leaves component selection pending, not approved. Selection does not authorize installing or building the source
+   repository. `reference/from-code.md` says how selected components get a LIVE preview and when a preview stays static.
 2. Write every file at its path, `<root>/project/<its path>`; never paste base64 or file bodies into the
    conversation. Copy each image (SVG too), video and PDF to `project/assets/<Group>/` and each font to
    `project/fonts/` with `cp` (or `open-artifacts upload --group` it and put its record in the index's

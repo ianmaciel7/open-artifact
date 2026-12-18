@@ -3,7 +3,7 @@
  * read and change the board's content and title.
  */
 
-import { BOARD_RECORD_CODEC, type OrderCarry } from '../codec.ts';
+import { decomposeBoard, BOARD_RECORD_CODEC, type OrderCarry } from '../codec.ts';
 import { persistedElementByDerived } from '../derived.ts';
 import type { ElementMeasures } from '../geometry.ts';
 import { canonicalValuesEqual } from '../json.ts';
@@ -42,12 +42,14 @@ export function shareUnchangedContent(previous: BoardContent, next: BoardContent
     return kept;
   });
   const share = <V>(a: V | undefined, b: V | undefined): V | undefined => (a === b || (a !== undefined && b !== undefined && canonicalValuesEqual(a, b)) ? a : b);
+  const pages = share(previous.pages, next.pages);
   const timer = share(previous.timer, next.timer);
   const inks = share(previous.inks, next.inks);
   const claimed = share(previous.claimed, next.claimed);
-  if (sameElements && timer === previous.timer && inks === previous.inks && claimed === previous.claimed) return previous;
+  if (sameElements && pages === previous.pages && timer === previous.timer && inks === previous.inks && claimed === previous.claimed) return previous;
   return {
     elements: sameElements ? previous.elements : elements,
+    ...(pages !== undefined ? { pages } : {}),
     ...(timer !== undefined ? { timer } : {}),
     ...(inks !== undefined ? { inks } : {}),
     ...(claimed !== undefined ? { claimed } : {}),
@@ -65,11 +67,11 @@ export function shareUnchangedBoard(previous: Board, next: Board): Board {
  * composed content (the editor may add steps, such as moving stickers with
  * their hosts).
  */
-export function createBoardLiveCodec(parseContent: (raw: unknown) => BoardContent = parseBoardContent): LiveCodec<Board, OrderCarry> {
+export function createBoardLiveCodec(parseContent: (raw: unknown) => BoardContent = parseBoardContent, experimentalPageMembership = false): LiveCodec<Board, OrderCarry> {
   return {
     collections: BOARD_RECORD_CODEC.collections,
     metaPath: BOARD_RECORD_CODEC.metaPath,
-    decompose: (board, previous, carry) => BOARD_RECORD_CODEC.decompose(board, previous, carry),
+    decompose: (board, previous, carry) => decomposeBoard(board, previous, carry, experimentalPageMembership),
     compose(documents) {
       const composed = BOARD_RECORD_CODEC.compose(documents);
       return { value: { title: composed.title, content: parseContent(composed.content) }, carry: composed.carry };
@@ -93,6 +95,10 @@ export interface LiveBoardOptions {
   initial?: Board;
   /** Normalizes composed content (default: `parseBoardContent`); stickers then follow their hosts. */
   parseContent?: (raw: unknown) => BoardContent;
+  /** Test/preview opt-in only. Stock editor and import/clipboard paths stay unchanged. */
+  experimentalPageMembership?: boolean;
+  /** A limited preview must never schedule unrelated maintenance writes. */
+  skipStickerMaintenance?: boolean;
   /** The page's measured sizes, so stickers find their hosts as drawn. */
   measures?: () => ElementMeasures | undefined;
 }
@@ -125,7 +131,8 @@ function withElements(content: BoardContent, elements: readonly BoardElement[]):
  * refresh the stickers' host records.
  */
 export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDocument {
-  const parse = options.parseContent ?? parseBoardContent;
+  const membership = options.experimentalPageMembership === true && options.parseContent === undefined;
+  const parse = options.parseContent ?? ((raw: unknown) => parseBoardContent(raw, membership));
   const measures = options.measures ?? (() => undefined);
   const timers = options.timers ?? SYSTEM_TIMERS;
   const store = createLiveStore<Board>({
@@ -133,7 +140,7 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
     codec: createBoardLiveCodec((raw) => {
       const parsed = parse(raw);
       return withElements(parsed, followStickerHosts(parsed.elements, measures()));
-    }),
+    }, membership),
     initial: options.initial ?? EMPTY_BOARD,
     ...(options.cache !== undefined ? { cache: options.cache } : {}),
     ...(options.readOnly !== undefined ? { readOnly: options.readOnly } : {}),
@@ -164,7 +171,7 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
     }, delay);
   };
   const unsubscribe = store.subscribe((change) => {
-    if (!change.remote || !store.canEdit()) return;
+    if (options.skipStickerMaintenance || !change.remote || !store.canEdit()) return;
     firstRemoteAt ??= timers.now();
     // A steady stream of remote edits must not postpone the write forever.
     if (timers.now() - firstRemoteAt <= 5 * STICKER_FOLLOW_WRITE_DELAY_MS) scheduleStickerWrite();

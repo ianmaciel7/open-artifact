@@ -568,8 +568,8 @@ Not measured on a bill. From Cloudflare's pricing pages as read on 2026-11-22 (U
   its last page closes (`OA_ROOM_IDLE_CLOSE_MS`, default 60000). **What keeps a room awake:** an open tab of that
   artifact, and nothing else; and most tabs not even that: a page's WebSocket is hibernatable, so an object whose pages
   are all idle leaves memory after about 10 seconds and is not billed for duration while they stay connected
-  ([Open pages and access changes](#open-pages-and-access-changes)). The one poll: while an artifact of a published type has pages open, its object reads
-  that type's catalog row from D1 every 30 seconds ([Published types](#published-types)), one D1 query each time. **What keeps the site hub awake:** any open Shell tab, and every
+  ([Open pages and access changes](#open-pages-and-access-changes)); an artifact of a published type too: its object
+  runs no periodic check of its type ([Published types](#published-types)). **What keeps the site hub awake:** any open Shell tab, and every
   connected computer (it holds the computer's event stream). A computer left on and connected keeps the hub in memory
   all the time.
 - **D1:** rows read and written. Local counts: the home page 3 queries, the artifact list 10 queries whatever its
@@ -590,7 +590,8 @@ the sleep can no longer be taken back on the server. A page's address longer tha
 (414).
 
 These keep an object in memory, as before: an open event stream (the fallback when a WebSocket cannot be used), an open
-spreadsheet (its clock ticks every minute), and an artifact of a published type (it checks its type every 30 seconds).
+spreadsheet (its clock ticks every minute). An artifact of a published type no longer does: the site hub tells its
+object when the type changes.
 
 **Access changes reach open pages within seconds.** When a share, a link or a grant changes (an artifact's, or a
 library folder's, which reaches everything in it however many artifacts that is; a folder moved or deleted and an
@@ -760,10 +761,10 @@ artifact, and an agent on the site's MCP is told that the type's text is its pub
 - **How fast a new version reaches open pages.** The publish tells the site hub, the hub tells each artifact object
   that has the type open, and the object copies the new version, sets the new Content-Security-Policy and has its open
   pages load the frame again (the data stays). Under `wrangler dev` an open page showed the new version about 0.1 s
-  after `types publish` returned. If the hub has left memory since the object registered (it then forgets which
-  objects run which type), an object with open pages still checks the catalog row every 30 seconds, and any request to
-  it more than 2 seconds after the last check checks again: **at worst about 30 seconds**, plus the copy. A new page
-  opened elsewhere sees a new version within 5 seconds (how long a Worker isolate keeps a type's row).
+  after `types publish` returned. The hub keeps which objects run which type in its own storage, so it still knows
+  them after it left memory; an object that was asleep is woken by the hub's call and its pages move too. Any request
+  to an object more than 2 seconds after its last check also checks the catalog row again. A new page opened elsewhere
+  sees a new version within 5 seconds (how long a Worker isolate keeps a type's row).
 - **Delisted and removed.** `types unpublish` of a type that artifacts use delists it: their objects keep running it,
   open pages are not reloaded, and a new artifact of it is refused. Unpublishing a type no artifact uses removes it:
   an object that still had it open closes it (its pages' connections end), nothing of it opens again, and its D1 rows

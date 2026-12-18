@@ -80,8 +80,17 @@ const artifacts: PageArtifact[] = [
   artifact('art_inplans001', 'Timeline', 'sheets', { role: 'editor', folderId: 'fld_ada0000001', openedAt: at(3) }),
 ];
 
+// Only the duplicate-menu scenario needs hosted Page cards or the hosted action.
+const duplicateMenu = new URLSearchParams(location.search).has('duplicate-menu');
+if (duplicateMenu) {
+  artifacts.push(
+    artifact('art_pageowner1', 'My page', 'page', { openedAt: at(7) }),
+    artifact('art_pageview01', 'Shared page', 'page', { role: 'viewer', openedAt: at(6) }),
+  );
+}
+
 /** What the page asked of the routes and the host. */
-const site = { moves: [] as unknown[][], shares: [] as string[], copied: [] as string[] };
+const site = { moves: [] as unknown[][], shares: [] as string[], copied: [] as string[], duplicates: [] as string[] };
 (window as unknown as { site: typeof site }).site = site;
 
 const shared = (id: string | null) => id !== null && folders.some((f) => f.id === id && f.shared);
@@ -154,7 +163,11 @@ injectStyles('library-site/page.css', TOKEN_CSS + PAGE_CSS);
 createRoot(document.getElementById('root')!).render(
   <EnvProvider env={env}>
     <StoreProvider store={store}>
-      <ArtifactsPage canCreate theme={theme} createSession={false} />
+      <ArtifactsPage canCreate theme={theme} createSession={false} cardActions={duplicateMenu ? [{
+        id: 'duplicate', label: 'Duplicate…', icon: 'M8 8h12v12H8z M4 16V4h12', placement: 'after-copy-link',
+        visible: (item) => item.type === 'page' && item.role === 'owner',
+        run: (item) => { site.duplicates.push(item.id); },
+      }] : undefined} />
     </StoreProvider>
   </EnvProvider>,
 );

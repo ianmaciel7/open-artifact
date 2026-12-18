@@ -33,6 +33,7 @@ import {
   GENERIC_CHOICES,
   googleFace,
   GOOGLE_FONTS,
+  matchesFontMenuQuery,
   googleFont,
   loadMenuFonts,
   parseVariantKey,
@@ -329,7 +330,7 @@ function FontRow({ target, resolved, isSlide }: { target: Target; resolved: Reso
   }, [deckFaces, shared.value, shared.mixed, isSlide, room]);
 
   const q = query.trim().toLowerCase();
-  const shown = q ? choices.filter((c) => c.label.toLowerCase().includes(q)) : choices;
+  const shown = q ? choices.filter((c) => matchesFontMenuQuery(c.label, q)) : choices;
   const selected = choices.find((c) => c.key === current);
   const rendered = resolved?.family && !/^(?:system-ui|-apple-system|blinkmacsystemfont)$/i.test(resolved.family) ? resolved.family : 'System font';
   const label = shared.mixed ? 'Mixed' : current ? (selected?.label ?? firstFamily(shared.value) ?? '') : resolved ? rendered : isSlide ? 'System font' : 'Style default';

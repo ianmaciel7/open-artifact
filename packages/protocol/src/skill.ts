@@ -322,8 +322,10 @@ const LATER_ITEMS = [
   \`changed\`, \`read\` lists the files they touched in \`changed_files\`, and \`notes\` say so: read those files again
   before writing. When you write through the tools, pass the \`sha256\` you read as \`if_match\`
   (\`Artifact {action: "publish", url, files, if_match}\`; \`ArtifactData\` \`set\` and \`delete\` of an existing document
-  need it). On a \`conflict\`, merge your change into \`current\` and write again; \`executionStatus: "not_executed"\` on
-  it means nothing was written.`,
+  need it). On a hosted server, a file you leave out of \`if_match\` is written only over the version you last read or
+  wrote there, so read before you write: other agents may be working on the same artifact. On a \`conflict\`, merge your
+  change into \`current\` and write again (\`"*"\` replaces a file whatever it holds, on purpose only);
+  \`executionStatus: "not_executed"\` on it means nothing was written.`,
   `Some apps keep you to your workspace: there a folder or a file path outside it (an action's \`file\` or \`out\`,
   ArtifactData's \`file_path\` or \`out_file\`) answers \`not_granted\`. Use a path inside the workspace instead.`,
   `To share it, \`Artifact {action: "open", url, panel: "share"}\` opens its Share panel for the person; to export

@@ -9,6 +9,7 @@
  * the sync engine relies on to recognize its own writes coming back.
  */
 
+import { readBoardPages } from './pages.ts';
 import {
   ARROW_HEAD_KINDS,
   ARROW_HEAD_MODES,
@@ -488,7 +489,7 @@ export function tryNormalizeElement(raw: unknown): BoardElement | undefined {
  * duplicates get derived ids), arrows whose attached ends are missing or not
  * boxes are dropped, and the timer, inks and claims are normalized.
  */
-export function parseBoardContent(raw: unknown): BoardContent {
+export function parseBoardContent(raw: unknown, experimentalPageMembership = false): BoardContent {
   const content = (typeof raw === 'object' && raw !== null ? raw : {}) as Loose;
   const elements: BoardElement[] = [];
   const takenIds = new Set<ElementId>();
@@ -498,12 +499,15 @@ export function parseBoardContent(raw: unknown): BoardContent {
       const element = normalizeElement(rawElement, takenIds);
       if (element !== undefined) {
         takenIds.add(element.id);
-        elements.push(element);
+        const pageId = experimentalPageMembership ? (rawElement as Loose).pageId : undefined;
+        elements.push(typeof pageId === 'string' && ELEMENT_ID_PATTERN.test(pageId) ? { ...element, pageId } : element);
       }
     }
   }
+  const pages = content.pages === undefined ? null : readBoardPages(content.pages);
   const boxIds = new Set(elements.filter(isBoxElement).map((element) => element.id));
   return {
+    ...(pages !== null ? { pages } : {}),
     elements: elements.filter((element) => element.type !== 'arrow' || arrowEndIds(element).every((id) => boxIds.has(id))),
     ...(typeof content.timer === 'object' && content.timer !== null ? { timer: normalizeTimerFields(content.timer as Loose) } : {}),
     ...(Array.isArray(content.inks) ? { inks: normalizeBoardInks(content.inks) } : {}),

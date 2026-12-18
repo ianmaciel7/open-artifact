@@ -112,6 +112,8 @@ For full `.dc.html` syntax, layout, shader, and print references, read [artifact
 
 When `check` reports installed token drift, the copied `tokens.json` and generated `tokens.css` disagree. Review the source and refresh the pair together. This warning does not change the files or assess component variants or rendered style.
 
+In the Design editor, the font menu lists the fonts the design already uses, then common fonts that render on this computer. A web font counts once it has finished loading.
+
 ### Sections: storage contract
 
 The Design core can store versioned Section metadata in `project/canvas.json`; the editor renders the frames and provides creation and detachment. A section is `sections: {"v":1,"items":{"flow":{"title":"Flow","x":0,"y":0,"w":960,"h":640}}}`. A board joins via its optional `section: "flow"` field. Sections and their members must be on the same page; a `section` that names no section on the board's page is read as no membership (the check warns, and the next section edit drops it). Pasted artboards start outside any section; a duplicate stays in its section. There is no automatic migration from notes or background artboards.

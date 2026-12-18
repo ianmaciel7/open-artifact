@@ -17,6 +17,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { MAX_BOARD_PAGES, MAX_BOARD_PAGE_TITLE_LENGTH, MAX_TEXT_CHARS, type BoardPage, type NoteElement } from '@openartifactsai/whiteboard-core';
 import { VideoShrinkNotice } from '@openartifactsai/editor-kit/video-shrink/notice';
 import { EmptyState } from '@openartifactsai/ui';
 import { LoaderCircle, TriangleAlert } from 'lucide-react';
@@ -29,6 +30,9 @@ import { FindBar } from './find/FindBar.tsx';
 import { NextItemOffer } from './selection/NextItemOffer.tsx';
 import { SelectionOverlay } from './selection/SelectionOverlay.tsx';
 import { useBoardRecovery, showBoardMedia } from './services/load-recovery.ts';
+import { pagePreviewEnabled, resolvePreviewPageId, selectPreviewPage, usePagePreview } from './services/page-preview.ts';
+import { canEditPreviewNote, createPreviewPage, renamePreviewPage, reorderPreviewPage, savePreviewNote } from './services/page-preview-edit.ts';
+import { canExportPagePreview, exportPagePreview } from './services/page-preview-export.ts';
 import { startBoard } from './services/boot.ts';
 import { waitForViewportReady } from './services/reveal.ts';
 import { setBoardRevealed, useBoard } from './state/board.ts';
@@ -118,6 +122,7 @@ export function App() {
     );
   }
 
+  if (pagePreviewEnabled) return <ReadOnlyPagePreview />;
   const ready = phase.kind === 'ready';
   return (
     <div className="wb-root">
@@ -160,4 +165,138 @@ export function App() {
       )}
     </div>
   );
+}
+
+
+/** Dedicated preview surface: no element context menu, collaboration, history or edit tools. */
+function ReadOnlyPagePreview() {
+  const content = useBoard((state) => state.board.content);
+  const pages = content.pages?.pages;
+  const [noteId, setNoteId] = useState('');
+  const notes = content.elements.filter((element): element is NoteElement => element.type === 'note' && !element.locked);
+  const note = notes.find((item) => item.id === noteId) ?? notes[0];
+  const pageId = usePagePreview((state) => state.pageId);
+  const activePage = pages?.find((page) => page.id === resolvePreviewPageId(pages, pageId));
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState('');
+  const exportPage = async () => {
+    setExporting(true);
+    setExportStatus('');
+    try {
+      await exportPagePreview();
+      setExportStatus('Page exported.');
+    } catch (error) {
+      setExportStatus(error instanceof Error ? error.message : 'Page export failed.');
+    } finally {
+      setExporting(false);
+    }
+  };
+  return <div className="wb-root">
+    <BoardSurface elements={<ElementsLayer />} />
+    <div style={{ position: 'absolute', top: 12, left: 12, zIndex: 10 }} className="rounded-md border bg-background p-2 text-foreground">
+      <label>{canEditPreviewNote() ? 'Page (limited editing preview)' : 'Page (read-only preview)'} <select className="bg-background" value={resolvePreviewPageId(pages, pageId)}
+        onChange={(event) => selectPreviewPage(pages, event.currentTarget.value)}>
+        {pages?.map((page) => <option key={page.id} value={page.id}>{page.title}</option>)}
+      </select></label>
+      {canExportPagePreview() && <button type="button" disabled={exporting || !pages?.length} className="ml-2 rounded border px-2"
+        onClick={() => void exportPage()}>Export this page (JSON)</button>}
+      {exportStatus && <div role="status">{exportStatus}</div>}
+      {canEditPreviewNote() && activePage && pages && <div key={activePage.id}><PreviewPageRename page={activePage} /><PreviewPageOrder page={activePage} pages={pages} /></div>}
+      {canEditPreviewNote() && pages && <PreviewPageCreate pages={pages} />}
+      {canEditPreviewNote() && note && <div className="mt-2">
+        <label>Note on this page <select value={note.id} onChange={(event) => setNoteId(event.currentTarget.value)}>
+          {notes.map((item) => <option key={item.id} value={item.id}>{item.text.trim().slice(0, 40) || item.id}</option>)}
+        </select></label>
+        <PreviewNoteForm key={note.id} note={note} />
+      </div>}
+    </div>
+  </div>;
+}
+
+
+/** Deliberately exposes one scoped operation, not the normal writable canvas. */
+function PreviewNoteForm({ note }: { note: NoteElement }) {
+  const [base, setBase] = useState(note.text);
+  const [draft, setDraft] = useState(note.text);
+  const [message, setMessage] = useState('');
+  const [saving, setSaving] = useState(false);
+  return <form onSubmit={async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    if (await savePreviewNote(note.id, base, draft)) {
+      setBase(draft);
+      setMessage('Note saved.');
+    } else setMessage('Note changed elsewhere or the write was refused. Reload the note before retrying.');
+    setSaving(false);
+  }}>
+    <label>Note text <textarea maxLength={MAX_TEXT_CHARS} value={draft} onChange={(event) => setDraft(event.currentTarget.value)} /></label>
+    <button type="submit" disabled={saving || base === draft || base !== note.text}>Save note</button>
+    {base !== note.text && <button type="button" onClick={() => { setBase(note.text); setDraft(note.text); setMessage(''); }}>Reload note</button>}
+    {message && <div role="status">{message}</div>}
+  </form>;
+}
+
+
+function PreviewPageRename({ page }: { page: BoardPage }) {
+  const [draft, setDraft] = useState(page.title);
+  const [base, setBase] = useState(page.title);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  return <form onSubmit={async (event) => {
+    event.preventDefault();
+    if (saving || base !== page.title || draft.trim() === '' || draft.trim() === base) return;
+    setSaving(true);
+    const title = draft.trim();
+    if (await renamePreviewPage(page.id, base, title)) {
+      setBase(title);
+      setDraft(title);
+      setMessage('Page renamed.');
+    } else setMessage('Page rename refused. Reload its title before retrying.');
+    setSaving(false);
+  }}>
+    <label>Page name <input maxLength={MAX_BOARD_PAGE_TITLE_LENGTH} value={draft} onChange={(event) => setDraft(event.currentTarget.value)} /></label>
+    <button type="submit" disabled={saving || base !== page.title || draft.trim() === '' || draft.trim() === base}>Rename page</button>
+    {base !== page.title && <button type="button" onClick={() => { setBase(page.title); setDraft(page.title); setMessage(''); }}>Reload page name</button>}
+    {message && <div role="status">{message}</div>}
+  </form>;
+}
+
+function PreviewPageOrder({ page, pages }: { page: BoardPage; pages: readonly BoardPage[] }) {
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const index = pages.findIndex(({ id }) => id === page.id);
+  const move = async (step: -1 | 1) => {
+    if (saving) return;
+    setSaving(true);
+    const moved = await reorderPreviewPage(page.id, pages.map(({ id }) => id), step);
+    setMessage(moved ? 'Page moved.' : 'Page move refused. Check the current order before retrying.');
+    setSaving(false);
+  };
+  return <div aria-label="Page order" role="group">
+    <button type="button" disabled={saving || index <= 0} onClick={() => void move(-1)}>Move page earlier</button>
+    <button type="button" disabled={saving || index < 0 || index >= pages.length - 1} onClick={() => void move(1)}>Move page later</button>
+    {message && <div role="status">{message}</div>}
+  </div>;
+}
+
+function PreviewPageCreate({ pages }: { pages: readonly BoardPage[] }) {
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const full = pages.length >= MAX_BOARD_PAGES;
+  return <form onSubmit={async (event) => {
+    event.preventDefault();
+    if (full || saving || !draft.trim()) return;
+    setSaving(true);
+    const created = await createPreviewPage(pages.map(({ id }) => id), draft);
+    if (created) setDraft('');
+    setMessage(created ? 'Page created. Select it from the page list.' : 'Page creation refused. Check the page list before retrying.');
+    setSaving(false);
+  }}>
+    <label>New page name <input maxLength={MAX_BOARD_PAGE_TITLE_LENGTH} value={draft} disabled={saving || full}
+      onChange={(event) => setDraft(event.currentTarget.value)} /></label>
+    <button type="submit" disabled={saving || full || !draft.trim()}>Create page</button>
+    {full ? <div role="status">Page limit reached.</div> : message && <div role="status">{message}</div>}
+  </form>;
 }

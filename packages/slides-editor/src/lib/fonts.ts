@@ -8,6 +8,7 @@
  * offers, and how a weight is named.
  */
 
+import { ensureFontStylesheet, normalizeFontName } from '@openartifactsai/ui/fonts';
 import { familyList, formatFamilies, type DeckFace } from '@openartifactsai/slides-core';
 
 /** The generic family a face falls back to. */
@@ -104,12 +105,15 @@ export function firstFamily(value: string | undefined): string | null {
 export function loadMenuFonts(doc: Document = document): void {
   for (const font of GOOGLE_FONTS) {
     const href = googleFontHref(font);
-    if (doc.head.querySelector(`link[href="${CSS.escape(href)}"]`)) continue;
-    const link = doc.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = href;
-    doc.head.appendChild(link);
+    if (Array.from(doc.head.querySelectorAll('link[rel=stylesheet]')).some((link) => (link as HTMLLinkElement).href === href)) continue;
+    ensureFontStylesheet(doc, href);
   }
+}
+
+export function matchesFontMenuQuery(label: string, query: string): boolean {
+  const normalized = normalizeFontName(query);
+  return label.toLowerCase().includes(query.trim().toLowerCase()) ||
+    Boolean(normalized && normalizeFontName(label).includes(normalized));
 }
 
 /* -------------------------------------------------------------------------- */

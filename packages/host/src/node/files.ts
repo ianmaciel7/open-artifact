@@ -187,7 +187,7 @@ export function createArtifactFiles(rootOf: (artifactId: string) => string, opti
       }
     },
 
-    write(artifactId, writes, _author) {
+    write(artifactId, writes, _author, writeOptions) {
       return serialized(artifactId, async () => {
         const root = await folderOf(artifactId);
         // Check everything first: a refused path fails the whole request.
@@ -232,6 +232,16 @@ export function createArtifactFiles(rootOf: (artifactId: string) => string, opti
           });
         }
 
+        if (writeOptions?.atomic) {
+          // All or nothing: one stale etag refuses the whole request, before any file changes.
+          const conflicts: LinkWriteResult[] = [];
+          for (const { write, file } of planned) {
+            if (write.if_match === undefined) continue;
+            const current = await currentEtag(file);
+            if (write.if_match !== current) conflicts.push({ path: write.path, conflict: true, etag: current });
+          }
+          if (conflicts.length) return conflicts;
+        }
         const results: LinkWriteResult[] = [];
         for (const { write, file, bytes } of planned) {
           const current = await currentEtag(file);
