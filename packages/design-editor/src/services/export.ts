@@ -21,11 +21,12 @@
  */
 
 import { SUPPORT_SCRIPT_TAG, supportScriptTag, escapeAttribute, escapeText, type BoardBoot } from '@openartifactsai/dc';
-import { boardsOnPage, pageOf, type BoardEntry } from '@openartifactsai/design-core';
+import { boardsOnPage, notesOnPage, pageOf, type BoardEntry, type CanvasNote } from '@openartifactsai/design-core';
 import { saveFile } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import { contentBottom, groupLines, maxCaptureScale } from '@openartifactsai/export-kit';
 import { buildPdf, optimizePng, packZip, PT_PER_PX, type PdfPage, type ZipEntry } from '@openartifactsai/wasm-export';
+import { figmaHtmlEmbedPlaceholder, htmlEmbedBounds } from '../lib/html-embed-export.ts';
 import { ExportFonts } from '../lib/export-fonts.ts';
 import { blankTail, blankTailNotice, type BlankTail } from '../lib/export-notices.ts';
 import { FAILED, INCOMPLETE, keptInProjectZip, leftOutNotice, OVER_LIMIT, planZipParts, PREPARING, preparingPart, PROJECT_ZIP_LIMITS, projectReadme, readmeName, savedAll, savedSome, UNREADABLE, WAITING, zipPartName, type LeftOut } from '../lib/project-zip.ts';
@@ -881,14 +882,15 @@ async function figmaBoard(path: string, fonts: ExportFonts) {
   });
 }
 
-async function saveFigma(title: string, paths: string[]): Promise<void> {
+async function saveFigma(title: string, paths: string[], embeds: CanvasNote[] = []): Promise<void> {
   if (!paths.length) throw new Error('This page has no artboards.');
   const boards = [];
   const fonts = new ExportFonts();
   for (const path of paths) boards.push(await figmaBoard(path, fonts));
   const placed = boards.sort((a, b) => a.entry.y - b.entry.y || a.entry.x - b.entry.x);
-  const left = Math.min(...boards.map(b => b.entry.x));
-  const top = placed[0]!.entry.y;
+  const bounds = embeds.map(htmlEmbedBounds);
+  const left = Math.min(...boards.map(b => b.entry.x), ...bounds.map(b => b.x));
+  const top = Math.min(placed[0]!.entry.y, ...bounds.map(b => b.y));
   const sections = [];
   for (const [index, board] of placed.entries()) {
     for (const above of placed.slice(0, index)) {
@@ -901,6 +903,7 @@ async function saveFigma(title: string, paths: string[]): Promise<void> {
     sections.push(`<p style="position:absolute;margin:0;left:${x}px;top:${y - 28}px">${escapeText(board.title)}</p>
 <section class="artboard" data-file="${escapeAttribute(board.path)}" aria-label="${label}" style="position:absolute;overflow:hidden;left:${x}px;top:${y}px;width:${board.width}px;height:${board.height}px;background:${escapeAttribute(board.background)}">${board.html}</section>`);
   }
+  sections.push(...embeds.map(embed => figmaHtmlEmbedPlaceholder(embed, { x: left - 64, y: top - 92 })));
   const styles = [...new Set(boards.flatMap(b => b.styles))].join('\n');
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>${escapeText(title)}</title>${styles}<body style="margin:0;background:#f5f4ef;font:14px system-ui">${sections.join('\n')}</body></html>`;
   await save(fileName(title, 'figma.html'), new Blob([await withFontNotices(html, fonts)], { type: 'text/html' }));
@@ -911,5 +914,9 @@ export function exportFigmaHtml(path: string): Promise<ExportOutcome> {
 }
 
 export function exportFigmaPage(page: string | null): Promise<ExportOutcome> {
-  return run('HTML', () => saveFigma(pageTitle(page), pageArtboards(page)));
+  return run('HTML', () => {
+    const { canvas } = useDocument.getState();
+    const embeds = notesOnPage(canvas, page).map(id => canvas.notes[id]!).filter(note => note.kind === 'html');
+    return saveFigma(pageTitle(page), pageArtboards(page), embeds);
+  });
 }

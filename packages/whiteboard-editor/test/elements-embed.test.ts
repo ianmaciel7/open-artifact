@@ -11,6 +11,7 @@ import {
   createStateSaver,
   embedBootstrap,
   embedRefusal,
+  prepareEmbedFrame,
   isEmbedSaveMessage,
   type EmbedStateWrite,
   type SaverClock,
@@ -40,6 +41,16 @@ describe('embed sandbox', () => {
   it('exposes only the shared opaque-origin iframe attributes', () => {
     assert.deepEqual(EMBED_FRAME_ATTRIBUTES, { sandbox: 'allow-scripts', referrerPolicy: 'no-referrer' });
     assert.equal(Object.isFrozen(EMBED_FRAME_ATTRIBUTES), true);
+  });
+
+  it('prepares attributes and policy together without producing a frame for refused markup', () => {
+    const html = '<!doctype html><p>Local example</p>';
+    assert.deepEqual(prepareEmbedFrame(html, '{"count":1}'), {
+      attributes: EMBED_FRAME_ATTRIBUTES,
+      srcDoc: buildEmbedSrcdoc(html, '{"count":1}'),
+    });
+    const refused = '<iframe title="Not supported"></iframe>';
+    assert.deepEqual(prepareEmbedFrame(refused, undefined), { refusal: embedRefusal(refused) });
   });
 
   it('builds a srcdoc with the policy first and the page doctype removed', () => {

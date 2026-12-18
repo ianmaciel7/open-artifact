@@ -289,3 +289,5 @@ from the command line, or to keep it in git: `reference/cli.md`.
 Native sections (`sections` metadata, editor menu/drag/**Manage sections…**, `design-sections <dir>`): read `reference/canvas.md`; never convert existing `title1` notes.
 
 Optional fidelity contract: if `project/fidelity-contract.json` exists, include its literal structural requirements in the native check. With `enforceOnWrite: true`, supported file-publish paths reject invalid proposed batches. Read `reference/cli.md` for scope and limitations. Never execute arbitrary project scripts to enforce this gate.
+
+Local HTML embeds (`kind: "html"`, **Add HTML embed** / **Open HTML embed**): isolated local preview with explicit apply/undo, optional JSON state, and optional **Static PNG preview** (`htmlPoster`, ≤512 KiB, 2048×2048, shown on canvas and Figma page HTML instead of an inert placeholder); never executes on canvas or flattens into artboards. Full contract: `reference/canvas.md`.

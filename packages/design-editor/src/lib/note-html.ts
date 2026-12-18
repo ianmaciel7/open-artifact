@@ -250,6 +250,7 @@ export function noteHtml(note: CanvasNote, options: NoteHtmlOptions): NoteLayer 
   const box = noteLayerBox(note, options.measured);
   let html: string | null;
   switch (note.kind) {
+    case 'html': // Executable content must not be flattened into an artboard.
     case 'link':
       return null;
     case 'line':

@@ -193,6 +193,18 @@ export function buildEmbedSrcdoc(html: string, state: string | undefined): strin
   return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${EMBED_CLIP_STYLE}</style><script>${embedBootstrap(state)}</script>${body}`;
 }
 
+/** Sandbox configuration for a local HTML surface, or a refusal to construct that surface. */
+export type PreparedEmbedFrame =
+  | { readonly refusal: string }
+  | { readonly attributes: typeof EMBED_FRAME_ATTRIBUTES; readonly srcDoc: string };
+
+/** Keep refusal, frame policy and document construction together for canvas adapters. */
+export function prepareEmbedFrame(html: string, state: string | undefined): PreparedEmbedFrame {
+  const refusal = embedRefusal(html);
+  if (refusal !== undefined) return { refusal };
+  return { attributes: EMBED_FRAME_ATTRIBUTES, srcDoc: buildEmbedSrcdoc(html, state) };
+}
+
 /* ------------------------------------------------------------------------ */
 /* Saving                                                                   */
 /* ------------------------------------------------------------------------ */
