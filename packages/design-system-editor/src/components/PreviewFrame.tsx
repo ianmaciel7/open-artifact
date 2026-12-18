@@ -25,6 +25,7 @@ import { useView } from '../state/view.ts';
 import { useFiles } from '../state/files.ts';
 import { useHostedFonts } from '../services/fonts.ts';
 import { liveScript } from '../lib/live-props.ts';
+import { previewErrorScript } from '../lib/preview-errors.ts';
 import { PREVIEW_FOCUS_HOLD } from '../lib/preview-focus.ts';
 
 /** CDN builds (jsDelivr) for libraries a bundle expects as globals (UMD builds only exist up to React 18). */
@@ -44,7 +45,7 @@ const attr = (text: string): string => text.replace(/&/g, '&amp;').replace(/"/g,
 /** The `srcdoc` of a preview. */
 function previewDocument(component: string, preview: string, head: string, id: string): string {
   const base = `<base href="${attr(projectUrl(`components/${component}/`))}">`;
-  const report = `<script>(function(){var id=${JSON.stringify(id)};function send(m){try{parent.postMessage({openArtifactsPreviewError:String(m).slice(0,600),id:id},'*')}catch(e){}}addEventListener('error',function(e){send(e.message||'Error')});addEventListener('unhandledrejection',function(e){send(e.reason&&e.reason.message||e.reason)});})();</script>`;
+  const report = previewErrorScript(id);
   const reset = '<style>html,body{margin:0}</style>';
   const inject = `${base}${report}${PREVIEW_FOCUS_HOLD}${reset}${head}`;
   const body = preview.replace(/^\s*<!--\s*@dsCard[\s\S]*?-->\s*/, '');
@@ -76,12 +77,12 @@ export function useSystemHead(): string {
     const parts = [`<script>document.documentElement.dataset.theme=${JSON.stringify(theme)}</script><style>${css}</style>`];
     // Hosted (Google) families the tokens name.
     for (const url of fontsKey ? fontsKey.split(' ') : []) parts.push(`<link rel="stylesheet" href="${attr(url)}">`);
-    if (files.has('components/bundle.css')) parts.push(`<link rel="stylesheet" href="${attr(versioned('components/bundle.css'))}">`);
+    if (files.has('components/bundle.css')) parts.push(`<link rel="stylesheet" data-oa-preview-dependency="components/bundle.css" href="${attr(versioned('components/bundle.css'))}">`);
     for (const library of index.libraries) {
       const url = library.file ? versioned(library.file) : libraryUrl(library);
-      if (url) parts.push(`<script src="${attr(url)}"></script>`);
+      if (url) parts.push(`<script data-oa-preview-dependency="component library" src="${attr(url)}"></script>`);
     }
-    if (files.has('components/bundle.js')) parts.push(`<script src="${attr(versioned('components/bundle.js'))}"></script>`);
+    if (files.has('components/bundle.js')) parts.push(`<script data-oa-preview-dependency="components/bundle.js" src="${attr(versioned('components/bundle.js'))}"></script>`);
     head = parts.join('');
     byFonts.clear();
     byFonts.set(key, head);

@@ -32,8 +32,14 @@ export interface PackageArg {
   sha256: string;
 }
 
-/** Checks the `package` argument's shape; nothing is fetched. */
+/**
+ * Checks the `package` argument's shape; nothing is fetched. A client whose cached tool schema predates `package`
+ * sends the object as JSON text, so a string that parses to the object is taken the same way.
+ */
 export function packageArg(value: unknown): PackageArg {
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { throw reject('package: {url, sha256}.'); }
+  }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw reject('package: {url, sha256}.');
   const v = value as Record<string, unknown>;
   for (const key of Object.keys(v)) if (key !== 'url' && key !== 'sha256') throw reject(`package.${key} is not supported; give url and sha256.`);

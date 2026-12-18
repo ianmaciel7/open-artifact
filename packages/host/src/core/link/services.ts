@@ -22,8 +22,17 @@ export interface ArtifactFiles {
    * Paths under `doc/` and `sheet/` are refused (the server is their only writer), as are `.artifact.json`,
    * `history/` (each server keeps its own version history), `_agent/`, paths an archive leaves out and paths that climb out: the whole request fails with
    * `invalid_argument` (or `too_large` past a path's size limit) before anything is written.
+   *
+   * `atomic`: all or nothing. When any `if_match` fails, nothing is written and only the conflicts are answered (the
+   * agent tools use it, so two agents never leave half of a batch on top of each other's work).
    */
-  write(artifactId: string, writes: LinkWrite[], author: string): Promise<LinkWriteResult[]>;
+  write(artifactId: string, writes: LinkWrite[], author: string, options?: ArtifactWriteOptions): Promise<LinkWriteResult[]>;
+}
+
+/** How `ArtifactFiles.write` applies a request. */
+export interface ArtifactWriteOptions {
+  /** Write nothing when any `if_match` fails, and answer the conflicts alone. */
+  atomic?: boolean;
 }
 
 /** Which users have a Link connected (the registry behind the rooms' `LinkPresence`). */

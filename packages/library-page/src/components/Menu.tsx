@@ -2,7 +2,7 @@
  * The page's menus: one that hangs from the button that opened it ({@link Menu}), a row with its choices beside it
  * ({@link SubMenu}), and the keys they share.
  */
-import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, ICON } from '../look.tsx';
 
 /** What a menu's items are. */
@@ -24,26 +24,42 @@ export function menuKeys(event: ReactKeyboardEvent<HTMLElement>, close: () => vo
   items[(at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
 }
 
+export type MenuPoint = { x: number; y: number };
+
+/** The same More button restores focus, even when the menu opens at the pointer. */
+export function contextMenuAnchor(event: MouseEvent<HTMLElement>): [HTMLElement, MenuPoint | undefined] {
+  event.preventDefault();
+  const anchor = event.currentTarget.querySelector<HTMLElement>('button[aria-haspopup="menu"]') ?? event.currentTarget;
+  return [anchor, event.button === 2 || event.clientX !== 0 || event.clientY !== 0 ? { x: event.clientX, y: event.clientY } : undefined];
+}
+
 /** A menu that hangs from the button that opened it, right edges together, or above it when there is no room below. */
-export function Menu({ anchor, label, onClose, onKey, children }: { anchor: HTMLElement; label: string; onClose(): void; onKey?(key: string): boolean; children: ReactNode }) {
+export function Menu({ anchor, point, label, onClose, onKey, children }: { anchor: HTMLElement; point?: MenuPoint; label: string; onClose(): void; onKey?(key: string): boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<CSSProperties>({ visibility: 'hidden' });
   useLayoutEffect(() => {
     const box = anchor.getBoundingClientRect();
     const height = ref.current?.offsetHeight ?? 0;
     const width = ref.current?.offsetWidth ?? 0;
+    if (point) {
+      setPlace({
+        left: Math.max(8, Math.min(point.x, window.innerWidth - width - 8)),
+        top: Math.max(8, Math.min(point.y, window.innerHeight - height - 8)),
+      });
+      return;
+    }
     const right = Math.max(8, window.innerWidth - box.right);
     const fits = box.bottom + 6 + height <= window.innerHeight - 8;
     setPlace({
       right: window.innerWidth - right - width < 8 ? window.innerWidth - width - 8 : right,
       ...(fits ? { top: box.bottom + 6 } : { bottom: Math.max(8, window.innerHeight - box.top + 6) }),
     });
-  }, [anchor]);
+  }, [anchor, point]);
   // Once it is placed (a hidden element takes no focus), so its keys work however it was opened.
   const placed = place.visibility !== 'hidden';
   useEffect(() => {
     if (placed) ref.current?.querySelector<HTMLElement>(ITEMS)?.focus({ preventScroll: true });
-  }, [placed]);
+  }, [placed, anchor, point]);
   useEffect(() => {
     const away = (event: PointerEvent) => {
       const target = event.target as Node;

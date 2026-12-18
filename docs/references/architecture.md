@@ -458,7 +458,10 @@ at a file that exists in this repository.
   header `{epoch, floor}`, cursor `<epoch>:<seq>`, 500 entries / 14 days); `Tools.call(..., {feedback: false})` for a
   client that declares the extension. The stdio bridge opts in with `--events` / `OPEN_ARTIFACTS_EVENTS=1` and relays
   streams, reopening them with the last cursor. Host (`OA_MCP_EVENTS`, `core/mcp/config.ts`): `core/mcp/events.ts`
-  (`HostFeedbackEvents`: one agent token with `comments`, wakes on artifacts in its `mcp_seen`; a claim marks outbox
+  (`HostFeedbackEvents`: one agent token with `comments`, wakes on artifacts in its `mcp_seen` (the manifest each token
+  last read or wrote, which is also the implicit `if_match` of a hosted publish: a file left out of `if_match` is
+  written only over the etag the token last saw, and the write is all or nothing, `ArtifactFiles.write` with
+  `atomic`, checked in the artifact's write queue); a claim marks outbox
   rows delivered and acked with `events_token`/`events_seq`, migration 16, and those rows are the replay log; cursor
   `<seq>.<id>`, `eventId` `fb_<outbox id>`), `core/mcp/webhooks.ts` (`McpWebhooks`: subscriptions and deliveries in
   `mcp_event_subscriptions`/`mcp_event_deliveries` and `outbox.events_pending`, migration 17; reserve, then a 2xx
