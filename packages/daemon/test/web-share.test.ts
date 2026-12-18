@@ -359,9 +359,9 @@ test('a new title is a change: Update now sends it; automatic updates send it al
   const revisions = contents();
   for (const title of ['Quarterly plan, v3', 'Quarterly plan, v4']) {
     store.update(id, { title });
-    // The daemon calls this on every change of the record.
+    // Deliver both edits before yielding. A real-time sleep can outlast the debounce
+    // under load, which makes the pending-state assertion race a valid automatic update.
     r.hub.recordChanged(store.require(id));
-    await new Promise((done) => setTimeout(done, 20));
   }
   assert.equal(r.hub.status(id).behind, true);
   assert.ok(r.hub.status(id).auto.next_at);
