@@ -10,15 +10,15 @@ This runbook supplements the existing Cloudflare deployment. It does not change 
 
 ## Automatic publication
 
-Workers Builds runs `deploy-existing.mjs` on each push to the production branch. The script publishes the commit by itself, with no approval step in the dashboard. It:
+Workers Builds runs `deploy-existing.mjs` on each push to the production branch. The script can activate a validated commit without a manual dashboard approval. It:
 
 1. Reads the version that is live when it starts. It refuses while a gradual or split deployment is running.
 2. Checks the existing bindings (D1, Durable Objects, secrets, origins) and refuses if they differ.
-3. Waits for the repository's GitHub Actions checks to pass, for the pull request the commit was merged from or, for a direct push, for the commit itself. It waits at most 12 minutes, reads the public GitHub API without a token, and refuses on any failed, cancelled or timed-out check.
+3. Waits for successful Linux and Windows push workflows on the exact main commit. Pull request jobs, other commits and skipped jobs do not satisfy this gate. The check is read-only; if both results are not available within 12 minutes, activation stops.
 4. Runs a dry run, uploads the version, checks that the upload kept every binding, and refuses if another version went live meanwhile.
 5. Activates the version at 100% and logs the commit and the version it replaced.
 
-The fifth argument of the build command, which used to pin the approved predecessor version, is optional and no longer blocks a release; existing build settings that still pass a version ID keep working. This drops the manual approval boundary on purpose: anything merged to the production branch with passing tests goes live. To go back to a manual release, stop builds of the production branch in the Worker's Builds settings, or revert this change.
+The optional fifth argument is a legacy compatibility input, not an approval gate. The final deployed-version read reduces the chance of overlap but is not an atomic lock; keep releases serialized and do not run manual and automated activations at the same time.
 
 After a release, verify the active version and commit against the build log, and validate the authenticated library UI. To undo a bad release, roll back to the previous version (the build log names it) from the Worker's Deployments view or with `wrangler rollback`.
 
