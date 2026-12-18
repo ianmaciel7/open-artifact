@@ -206,6 +206,47 @@ describe('app origin rules', () => {
       assert.match(await (await app.fetch('/', { cookie: sam.cookie })).text(), /"importToFolder":true/);
     });
 
+    it('replays an archive import only for the same user, bytes and folder', async () => {
+      const folder = await app.catalog.createFolder({ name: 'Import replay destination', createdBy: sam.user.id });
+      const body = JSON.stringify({ type: 'design', title: 'Replay this archive' });
+      const path = '/api/open-artifacts.artifacts.import';
+      const headers = { 'content-type': 'application/zip', 'idempotency-key': 'test-archive-replay' };
+      const before = await app.catalog.countOwnedArtifacts(sam.user.id);
+      const first = await app.fetch(path + '?folderId=' + folder.id, { cookie: sam.cookie, body, headers });
+      assert.equal(first.status, 201);
+      const artifact = (await first.json()) as ArtifactView;
+      const retry = await app.fetch(path + '?folderId=' + folder.id, { cookie: sam.cookie, body, headers });
+      assert.equal(retry.status, 200);
+      assert.equal(retry.headers.get('x-open-artifacts-import-replayed'), 'true');
+      assert.equal(((await retry.json()) as ArtifactView).id, artifact.id);
+      assert.equal(await app.catalog.countOwnedArtifacts(sam.user.id), before + 1);
+      assert.equal((await app.fetch(path, { cookie: sam.cookie, body, headers })).status, 409);
+      assert.equal((await app.fetch(path + '?folderId=' + folder.id, { cookie: sam.cookie, body: body + ' ', headers })).status, 409);
+      assert.equal((await app.fetch(path, { cookie: ada.cookie, body, headers })).status, 201);
+      assert.equal((await app.fetch(path, { cookie: sam.cookie, body, headers: { ...headers, 'idempotency-key': 'bad' } })).status, 400);
+    });
+
+    it('does not start two unpacks when identical import requests overlap', async () => {
+      let start!: () => void;
+      let finish!: () => void;
+      const started = new Promise<void>((resolve) => { start = resolve; });
+      const gate = new Promise<void>((resolve) => { finish = resolve; });
+      let unpacks = 0;
+      const isolated = await makeApp({ importArchive: async () => { unpacks++; start(); await gate; return { type: 'design', title: 'Concurrent replay fixture' }; } });
+      try {
+        const person = await isolated.person('Import tester');
+        const opts = { cookie: person.cookie, body: 'synthetic archive', headers: { 'content-type': 'application/zip', 'idempotency-key': 'test-overlap' } };
+        const first = isolated.fetch('/api/open-artifacts.artifacts.import', opts);
+        await started;
+        const replay = await isolated.fetch('/api/open-artifacts.artifacts.import', opts);
+        assert.equal(replay.status, 409);
+        assert.equal(unpacks, 1);
+        finish();
+        assert.equal((await first).status, 201);
+        assert.equal(await isolated.catalog.countOwnedArtifacts(person.user.id), 1);
+      } finally { finish(); await isolated.close(); }
+    });
+
     it('refuses digest mismatches and nonprivate destinations without filing an artifact', async () => {
       const other = await app.catalog.createFolder({ name: 'Other importer', createdBy: ada.user.id });
       const shared = await app.catalog.createFolder({ name: 'Shared parent', createdBy: sam.user.id });

@@ -410,8 +410,8 @@ export class Site {
         const body = await this.room(id).archive(method, folder);
         return new Response(method === 'HEAD' ? null : body, { headers });
       },
-      importArchive: async (id, bytes) => {
-        const imported = await this.room(id).importArtifact(bytes);
+      importArchive: async (id, bytes, tarGzip) => {
+        const imported = await this.room(id).importArtifact(bytes, tarGzip);
         this.#known.set(id, Date.now());
         // A published type's: its row read now, so the Library's check (`typeInfo`) knows it.
         if (!this.#builtIn(imported.type)) await this.publishedType(imported.type, true);

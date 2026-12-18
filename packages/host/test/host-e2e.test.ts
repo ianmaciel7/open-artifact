@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, it } from 'node:test';
+import { tarGz } from '../../server-sdk/test/tar-fixture.ts';
 import type { ArtifactView, ShareView, ShellBoot } from '@openartifactsai/protocol';
 import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import { archiveEntries, writeZip } from '@openartifactsai/type-server';
@@ -222,6 +223,26 @@ describe('host end to end (P1)', () => {
     const zip = await at('GET', `/api/open-artifacts.artifact.archive?id=${id}`, owner);
     assert.equal(zip.status, 200);
     assert.equal(zip.headers['content-type'], 'application/zip');
+
+    const tarEntries = await Promise.all((await archiveEntries(SAMPLE)).map(async (entry): Promise<[string, Buffer]> => [
+      entry.name, entry.data ? Buffer.from(entry.data) : await readFile(entry.file),
+    ]));
+    const tar = tarGz(tarEntries);
+    const tarDigest = createHash('sha256').update(tar).digest('hex');
+    const targetUrl = `/api/open-artifacts.artifacts.import?folderId=${target.id}`;
+    const tarHeaders = { 'content-type': 'application/gzip', 'x-open-artifacts-sha256': tarDigest, 'idempotency-key': 'valid-native-tar-upload' };
+    const nativeTar = await at('POST', targetUrl, owner, tar, tarHeaders);
+    assert.equal(nativeTar.status, 201, nativeTar.body);
+    assert.equal(nativeTar.headers['x-open-artifacts-sha256'], tarDigest);
+    const tarView = json<ArtifactView>(nativeTar);
+    assert.equal(tarView.title, view.title);
+    assert.equal(tarView.folderId, target.id);
+    assert.notEqual(tarView.id, view.id);
+    assert.equal((await at('GET', `/a/${tarView.id}`, owner)).status, 200);
+    const retry = await at('POST', targetUrl, owner, tar, tarHeaders);
+    assert.equal(retry.status, 200, retry.body);
+    assert.equal(retry.headers['x-open-artifacts-import-replayed'], 'true');
+    assert.equal(json<ArtifactView>(retry).id, tarView.id);
 
     // 3. /a/<id> answers the Shell with its boot.
     const shell = await at('GET', `/a/${id}`, owner);

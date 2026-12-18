@@ -67,8 +67,10 @@ export function homeBootOf(value: unknown): HomeBootRead {
   const trashDays = typeof c.trashDays === 'number' && Number.isInteger(c.trashDays) && c.trashDays >= 0 ? c.trashDays : undefined;
   const importBytes = c.limits && typeof c.limits === 'object' ? c.limits.importBytes : undefined;
   const importToFolder = c.limits?.importToFolder === true;
+  const importTarGz = c.limits?.importTarGz === true;
+  const tarBytes = c.limits?.importTarGzBytes;
   const limits = typeof importBytes === 'number' && Number.isInteger(importBytes) && importBytes > 0
-    ? { importBytes, ...(importToFolder ? { importToFolder: true as const } : {}) }
+    ? { importBytes, ...(importToFolder ? { importToFolder: true as const } : {}), ...(importTarGz ? { importTarGz: true as const, ...(typeof tarBytes === 'number' && Number.isInteger(tarBytes) && tarBytes > 0 ? { importTarGzBytes: Math.min(tarBytes, importBytes) } : {}) } : {}) }
     : undefined;
   const site = siteUiOf(c.site);
   const sample = siteSampleOf(c.sample);

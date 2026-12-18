@@ -1,8 +1,8 @@
 /**
  * ChatGPT attachment input. The host supplies a temporary download URL through
  * openai/fileParams; the model never needs to encode file bytes.
- * Intentionally restrict this initial bridge to PDF/JPEG/PNG, approved file
- * hosts, a bounded response and non-executable filenames.
+ * Fetch only from approved file hosts and enforce a bounded response. A
+ * purpose-specific caller still authorizes the destination and validates bytes.
  */
 import { httpError } from '../http.ts';
 import { isPrivateAddress } from './config.ts';
@@ -10,6 +10,17 @@ import type { CimdDeps } from './cimd.ts';
 
 export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const TIMEOUT_MS = 20_000;
+const fileInput = {
+  type: 'object',
+  properties: {
+    download_url: { type: 'string' },
+    file_id: { type: 'string' },
+    mime_type: { type: 'string' },
+    file_name: { type: 'string' },
+  },
+  required: ['download_url', 'file_id'],
+  additionalProperties: false,
+};
 
 export const artifactUploadFileTool = {
   name: 'ArtifactUploadFile',
@@ -20,19 +31,31 @@ export const artifactUploadFileTool = {
     properties: {
       url: { type: 'string', description: 'Existing artifact URL.' },
       filename: { type: 'string', description: 'Destination name, e.g. dataprev-2026-cartao-de-respostas-tipo-1.pdf.' },
-      file: {
-        type: 'object',
-        properties: {
-          download_url: { type: 'string' },
-          file_id: { type: 'string' },
-          mime_type: { type: 'string' },
-          file_name: { type: 'string' },
-        },
-        required: ['download_url', 'file_id'],
-        additionalProperties: false,
-      },
+      file: fileInput,
     },
     required: ['url', 'filename', 'file'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  _meta: { 'openai/fileParams': ['file'] },
+};
+
+/** HostTools must only register this after an authorized, native import handler is wired. */
+export const artifactImportFileTool = {
+  name: 'ArtifactImportFile',
+  title: 'Import a ChatGPT archive into Open Artifacts',
+  description: 'Import an explicitly selected ChatGPT ZIP or TAR.GZ package (up to 8 MiB compressed) as a new native artifact in a private library folder you own. Pass the actual attachment in file, not a local path or an invented URL. Reuse the same idempotency key for a retry. Does not overwrite an existing artifact.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      library_folder: { type: 'string', description: 'Existing destination folder ID.' },
+      idempotency_key: { type: 'string', description: 'Stable per-import key; reuse on retries.' },
+      file: fileInput,
+      type: { type: 'string', description: 'Require the detected type to match this installed native type.' },
+      title: { type: 'string', description: 'Optional title for the new artifact.' },
+      expected_sha256: { type: 'string', description: 'Optional expected SHA-256 of the compressed archive.' },
+    },
+    required: ['library_folder', 'idempotency_key', 'file'],
     additionalProperties: false,
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -57,7 +80,33 @@ function hasSignature(bytes: Uint8Array, mime: string): boolean {
   return bytes.length >= signature.length && signature.every((byte, i) => bytes[i] === byte);
 }
 
-export async function fetchAttachment(file: unknown, path: string, deps: Pick<CimdDeps, 'fetch' | 'lookup'>): Promise<Uint8Array> {
+type AttachmentDeps = Pick<CimdDeps, 'fetch' | 'lookup'>;
+const ZIP_MIMES = ['application/zip', 'application/x-zip-compressed'];
+const GZIP_MIMES = ['application/gzip', 'application/x-gzip'];
+
+export async function fetchAttachment(file: unknown, path: string, deps: AttachmentDeps): Promise<Uint8Array> {
+  const mime = expectedMime(path);
+  const { bytes } = await fetchAttachmentBytes(file, [mime], deps, 'Attachment');
+  if (!hasSignature(bytes, mime)) throw reject('Attachment bytes do not match the requested file type.');
+  return bytes;
+}
+
+/** Reads only the transport format. ZIP structure and TAR contents are validated by the importer. */
+export async function fetchArchiveAttachment(file: unknown, deps: AttachmentDeps): Promise<{ bytes: Uint8Array; format: 'zip' | 'gzip' }> {
+  const { bytes, declaredMime, contentType } = await fetchAttachmentBytes(file, [...ZIP_MIMES, ...GZIP_MIMES], deps, 'Archive attachment');
+  const zip = bytes[0] === 0x50 && bytes[1] === 0x4b && ((bytes[2] === 3 && bytes[3] === 4) || (bytes[2] === 5 && bytes[3] === 6));
+  const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b && bytes[2] === 8;
+  if (!zip && !gzip) throw reject('Attachment bytes are not a ZIP or gzip archive.');
+  const accepted = zip ? ZIP_MIMES : GZIP_MIMES;
+  if (!mimeMatches(declaredMime, accepted) || !mimeMatches(contentType, accepted)) throw reject('Archive attachment MIME type does not match the archive format.');
+  return { bytes, format: zip ? 'zip' : 'gzip' };
+}
+
+function mimeMatches(value: unknown, allowed: string[]): boolean {
+  return value === undefined || value === 'application/octet-stream' || (typeof value === 'string' && allowed.includes(value));
+}
+
+async function fetchAttachmentBytes(file: unknown, allowedMimes: string[], deps: AttachmentDeps, label: string): Promise<{ bytes: Uint8Array; declaredMime: unknown; contentType?: string }> {
   if (!file || typeof file !== 'object' || Array.isArray(file)) throw reject('Select a ChatGPT file first.');
   const f = file as Record<string, unknown>;
   if (typeof f.file_id !== 'string' || !/^file[-_][a-zA-Z0-9_-]{1,250}$/.test(f.file_id) || typeof f.download_url !== 'string' || f.download_url.length > 16384) {
@@ -69,8 +118,7 @@ export async function fetchAttachment(file: unknown, path: string, deps: Pick<Ci
   if (target.protocol !== 'https:' || target.username || target.password || target.port || target.hash || !target.hostname.endsWith('.oaiusercontent.com')) {
     throw reject('Unsupported attachment download host. Select the file again or use the authenticated editor upload.');
   }
-  const mime = expectedMime(path);
-  if (f.mime_type !== undefined && f.mime_type !== mime && f.mime_type !== 'application/octet-stream') throw reject('Attachment MIME type does not match the destination extension.');
+  if (!mimeMatches(f.mime_type, allowedMimes)) throw reject(label + ' MIME type does not match the destination extension.');
   if (deps.lookup) {
     let addresses: string[];
     try { addresses = await deps.lookup(target.hostname); } catch { throw reject('Attachment host could not be resolved.'); }
@@ -81,13 +129,13 @@ export async function fetchAttachment(file: unknown, path: string, deps: Pick<Ci
   let response: Response | undefined;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
-    try { response = await deps.fetch(target.href, { method: 'GET', redirect: 'manual', credentials: 'omit', signal: controller.signal, headers: { accept: mime } }); }
+    try { response = await deps.fetch(target.href, { method: 'GET', redirect: 'manual', credentials: 'omit', signal: controller.signal, headers: { accept: allowedMimes.join(', ') } }); }
     catch { throw reject('Attachment download failed or expired. Select the original file again.'); }
     if (response.status !== 200 || !response.body) throw reject('Attachment download was refused or redirected. Select the original file again.');
     const declared = response.headers.get('content-length');
     if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_ATTACHMENT_BYTES)) throw reject('Attachment exceeds the 8 MiB limit.');
     const contentType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
-    if (contentType && contentType !== mime && contentType !== 'application/octet-stream') throw reject('Attachment response MIME type does not match the filename.');
+    if (contentType && !mimeMatches(contentType, allowedMimes)) throw reject(label + ' response MIME type does not match the filename.');
     reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let size = 0;
@@ -103,8 +151,7 @@ export async function fetchAttachment(file: unknown, path: string, deps: Pick<Ci
     const bytes = new Uint8Array(size);
     let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    if (!hasSignature(bytes, mime)) throw reject('Attachment bytes do not match the requested file type.');
-    return bytes;
+    return { bytes, declaredMime: f.mime_type, contentType: contentType || undefined };
   } finally {
     clearTimeout(timer);
     if (reader) await reader.cancel().catch(() => undefined);

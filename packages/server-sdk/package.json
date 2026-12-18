@@ -27,6 +27,7 @@
     "./db": "./src/frame/db.ts",
     "./comments": "./src/frame/comments.ts",
     "./zip": "./src/zip.ts",
+    "./tar": "./src/tar.ts",
     "./type-package": "./src/type-package.ts",
     "./snapshot": "./src/snapshot.ts",
     "./chrome": "./src/chrome.ts"

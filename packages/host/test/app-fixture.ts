@@ -71,14 +71,13 @@ export interface FakeOptions {
   env?: Record<string, string>;
   /** The import stub: bytes are UTF-8 JSON `{type, title}`; `{"bad": true}` is refused like a broken zip. */
   importArchive?: AppServices['importArchive'];
+  removeArtifact?: AppServices['removeArtifact'];
   /** The router behind the origin rules (default: `appRouter()`), e.g. with the Link API mounted as the Node host does. */
   router?: Router<AppCtx>;
   /** Host plugins to run (each `{plugin, config?}`, its `use` its id), as a site's list would start them. */
   plugins?: Array<{ plugin: unknown; config?: Record<string, unknown>; use?: string; enabled?: boolean; timeoutMs?: number; cacheSeconds?: number }>;
   /** `fetch` as the plugins' `ctx.fetch` sees it. */
   pluginFetch?: typeof fetch;
-  /** Optional removal hook for tests verifying staged-import cleanup. */
-  removeArtifact?: AppServices['removeArtifact'];
 }
 
 /** The default import stub (see {@link FakeOptions.importArchive}). */

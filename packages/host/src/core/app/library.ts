@@ -7,6 +7,8 @@
 import { isHostedFileCopyType } from '@openartifactsai/protocol';
 import { ARCHIVE_CONTENT_TYPE, askRequestText, type ArtifactDetail, type AskRequest, type CloudAskAnswer, type UpdateArtifactRequest, type WakeRequestItem } from '@openartifactsai/protocol';
 import { newArtifactId, purgeArtifact } from '../catalog/catalog.ts';
+import { NATIVE_TAR_PACKED_BYTES } from '@openartifactsai/server-sdk/tar';
+import { importPrivateArchive, requirePrivateArchiveFolder, validateArchiveImportFields } from './archive-import.ts';
 import { randomId, sha256Hex } from '../crypto.ts';
 import { loadPrincipal, principalRef, type PrincipalRef } from '../authz/access.ts';
 import { checkArtifactMove, folderRoles } from '../authz/folders.ts';
@@ -293,49 +295,29 @@ export function libraryRoutes(router: Router<AppCtx>): void {
   });
 
   router.post('/api/open-artifacts.artifacts.import', async (request, ctx) => {
-    const { auth, person } = await signedIn(request, ctx);
+    const { person } = await signedIn(request, ctx);
     const type = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
-    if (type !== ARCHIVE_CONTENT_TYPE && type !== 'application/x-zip-compressed') {
-      throw httpError('invalid_argument', 'Send the artifact archive (the Shell\'s "Download .zip") as Content-Type: application/zip.', { status: 415 });
+    const tarGzip = type === 'application/gzip' || type === 'application/x-gzip';
+    if (!tarGzip && type !== ARCHIVE_CONTENT_TYPE && type !== 'application/x-zip-compressed') {
+      throw httpError('invalid_argument', 'Send a native ZIP (application/zip) or TAR.GZ (application/gzip) artifact archive.', { status: 415 });
     }
     const query = new URL(request.url).searchParams;
     const folderId = query.get('folderId');
-    if (folderId !== null) {
-      if (!folderId || query.getAll('folderId').length !== 1) throw invalid('Choose one library folder or omit folderId for the library root.');
-      const target = await folderRoleOf(ctx, auth.principal, folderId);
-      if (!target.folder || !target.role) throw httpError('not_found', 'No such library folder.', { status: 404 });
-      if (target.folder.ownerUser !== person.id || target.facts.folders.some((f) => f.generalAccess !== 'restricted') || target.facts.grants.length) {
-        throw refused('Choose a private library folder you own.');
-      }
-    }
+    if (folderId !== null && (!folderId || query.getAll('folderId').length !== 1)) throw invalid('Choose one library folder or omit folderId for the library root.');
+    await requirePrivateArchiveFolder(ctx, person, folderId);
     const expected = request.headers.get('x-open-artifacts-sha256');
-    if (expected !== null && !/^[0-9a-f]{64}$/i.test(expected)) throw invalid('X-Open-Artifacts-SHA256 must be the archive SHA-256 (64 hexadecimal characters).');
-    const bytes = await readBody(request, ctx.importMaxBytes ?? IMPORT_MAX_BYTES);
-    if (bytes.byteLength === 0) throw invalid('The archive is empty.');
-    const digest = expected === null ? null : await sha256Hex(bytes);
-    if (expected !== null && digest !== expected.toLowerCase()) throw invalid('The ZIP does not match its SHA-256. Nothing was imported.');
-    await guards.import(ctx, auth.principal, { type: null, bytes: bytes.byteLength, via: 'library' });
-    const id = newArtifactId(ctx.now());
-    const imported = await ctx.importArchive(id, bytes);
-    const title = imported.title.trim().slice(0, MAX_TITLE) || 'Untitled';
-    let row: ArtifactRow;
-    try {
-      if (!ctx.typeInfo(imported.type)) throw httpError('unsupported', `The ${imported.type} type is not installed on this host.`, { status: 400 });
-      await guards.create(ctx, auth.principal, { type: imported.type, title, via: 'import' });
-      // Placement and publication are one catalog write. Recheck the destination's privacy
-      // and ownership there, in case the folder changed while the archive was unpacking.
-      row = await ctx.catalog.createArtifact({ id, type: imported.type, title, ownerUser: person.id, privateFolderId: folderId });
-    } catch (error) {
-      // Never remove a published artifact if a catalog outcome was uncertain.
-      await (async () => {
-        if (ctx.removeArtifact && !(await ctx.catalog.getArtifact(id))) await ctx.removeArtifact(id);
-      })().catch((cleanup) => ctx.log(`library: could not remove unpublished import ${id}: ${String(cleanup)}`));
-      throw error;
-    }
-    await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, artifactId: id, action: 'artifact.import', detail: { type: imported.type, bytes: bytes.byteLength, folderId, ...(digest ? { sha256: digest } : {}) } });
-    ctx.events.emit('artifact-changed', { id });
-    emitEvent(ctx, 'artifact.created', { ...eventBase(row, auth.principal), via: 'import' });
-    return json(await artifactViewFor(ctx, row, 'owner', person), { status: 201, ...(digest ? { headers: { 'x-open-artifacts-sha256': digest } } : {}) });
+    const key = request.headers.get('idempotency-key');
+    validateArchiveImportFields(expected, key);
+    const maxBytes = ctx.importMaxBytes ?? IMPORT_MAX_BYTES;
+    const bytes = await readBody(request, tarGzip ? Math.min(maxBytes, NATIVE_TAR_PACKED_BYTES) : maxBytes);
+    const { row, digest, replayed } = await importPrivateArchive(ctx, {
+      events: ctx.events, typeInfo: ctx.typeInfo, removeArtifact: ctx.removeArtifact,
+      unpack: (id, payload, format) => ctx.importArchive(id, payload, format === 'tar.gz'),
+    }, person, { bytes, format: tarGzip ? 'tar.gz' : 'zip', folderId, expected, key });
+    return json(await artifactViewFor(ctx, row, 'owner', person), { status: replayed ? 200 : 201, headers: {
+      ...(digest ? { 'x-open-artifacts-sha256': digest } : {}),
+      ...(replayed ? { 'x-open-artifacts-import-replayed': 'true' } : {}),
+    } });
   });
 
   router.post('/api/open-artifacts.artifacts.ask', async (request, ctx) => {

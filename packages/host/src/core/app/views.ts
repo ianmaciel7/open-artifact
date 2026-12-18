@@ -3,6 +3,7 @@
  * `HomeBoot`.
  */
 
+import { NATIVE_TAR_PACKED_BYTES } from '@openartifactsai/server-sdk/tar';
 import { ARTIFACT_ID, shellPath, type ArtifactView, type CloudAgentView, type HomeBoot, type ShellBoot, type ShellCloud } from '@openartifactsai/protocol';
 import { principalRef, type CachedAccess } from '../authz/access.ts';
 import { folderRoles } from '../authz/folders.ts';
@@ -164,7 +165,8 @@ export function sitePeople(people: HostConfig['sharePeople']): Pick<ShellCloud, 
 
 /** The home page's boot (`returnTo`: where signing in comes back to; a type's page passes its own path). */
 export function homeBoot(ctx: AppCtx, principal: Principal, returnTo = '/'): HomeBoot {
-  const limits = { importBytes: ctx.importMaxBytes ?? IMPORT_MAX_BYTES, importToFolder: true as const };
+  const importBytes = ctx.importMaxBytes ?? IMPORT_MAX_BYTES;
+  const limits = { importBytes, importToFolder: true as const, importTarGz: true as const, importTarGzBytes: Math.min(importBytes, NATIVE_TAR_PACKED_BYTES) };
   return {
     cloud: {
       ...cloudAccount(ctx, principal, returnTo),

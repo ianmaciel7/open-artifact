@@ -27,6 +27,7 @@ import {
   type CheckedZipFile,
   type ZipEntry,
 } from '@openartifactsai/server-sdk/zip';
+import { NATIVE_TAR_FILES, NATIVE_TAR_FILE_BYTES, NATIVE_TAR_PACKED_BYTES, readGzipTar, TarRefusal } from '@openartifactsai/server-sdk/tar';
 import { HttpError } from './http.ts';
 import { MAX_FILE_BYTES } from './store.ts';
 
@@ -81,6 +82,8 @@ export interface ImportedArchive {
   type: string;
   files: number;
   bytes: number;
+  /** The native TAR's validated top folder; ZIP gives its existing fallback directly to callers. */
+  top?: string;
 }
 
 /** Largest upload under `_blobs/`, as the type server takes one (the most any type takes: a design's on this computer). */
@@ -151,6 +154,54 @@ function checkArchive(bytes: Uint8Array, limits: Required<Omit<ImportLimits, 'ma
   }
 }
 
+type CheckedNativeTarFile = { path: string; mode: number; data: Uint8Array };
+
+async function checkNativeTar(bytes: Uint8Array, limits: Required<Omit<ImportLimits, 'maxFileBytes'>> & { maxFileBytes?: number }): Promise<{ top: string; files: CheckedNativeTarFile[] }> {
+  if (bytes.byteLength > NATIVE_TAR_PACKED_BYTES) throw tooLarge('A native TAR.GZ can be at most 8 MiB packed.');
+  const maxFiles = Math.min(limits.maxFiles, NATIVE_TAR_FILES);
+  const maxBytes = Math.min(limits.maxBytes, NATIVE_TAR_FILE_BYTES);
+  const entries = await readGzipTar(bytes, {
+    maxEntries: maxFiles * 2 + 1000,
+    maxFiles, maxBytes, maxExpandedBytes: maxBytes + 2 * 1024 * 1024,
+  }).catch((error: unknown) => {
+    if (error instanceof TarRefusal) throw error.code === 'too_large' ? tooLarge(error.message) : refuse(error.message);
+    throw error;
+  });
+  const paths = new Map<string, { spelling: string; file: boolean }>();
+  const explicit = new Set<string>();
+  const files: CheckedNativeTarFile[] = [];
+  let top: string | undefined;
+  for (const { name, directory, mode, bytes: data } of entries) {
+    const relative = name.replace(/^(\.\/)+/, '');
+    const steps = (directory ? relative.replace(/\/$/, '') : relative).split('/');
+    if (steps.some((step) => !step || step === '.' || step === '..' || /[\\:<>"|?*\0-\x1f\x7f]/.test(step) || /[. ]$/.test(step) || /^(?:CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³])(?:[.]|$)/i.test(step))) {
+      throw refuse(`${JSON.stringify(name)} is not a portable path inside the TAR.GZ.`);
+    }
+    if (!directory && steps.length < 2) throw refuse('The TAR.GZ must hold one top-level artifact folder.');
+    if (top === undefined) top = steps[0]!;
+    else if (top !== steps[0]) throw refuse('The TAR.GZ must hold only one top-level artifact folder.');
+    const path = steps.slice(1).join('/');
+    if (!path) continue;
+    if (!archiveKeeps(path) || !archiveKeeps(foldedName(path))) throw refuse(`${JSON.stringify(name)} is not part of a portable artifact (local data, metadata or temp files).`);
+    if (explicit.has(foldedName(path))) throw refuse(`${JSON.stringify(name)} is listed twice in the TAR.GZ.`);
+    explicit.add(foldedName(path));
+    for (let i = 2; i <= steps.length; i++) {
+      const spelling = steps.slice(1, i).join('/');
+      const key = foldedName(spelling);
+      const file = i === steps.length && !directory;
+      const prior = paths.get(key);
+      if (prior && (prior.spelling !== spelling || prior.file || file)) throw refuse(`${JSON.stringify(name)} collides with another entry in the TAR.GZ.`);
+      paths.set(key, { spelling, file });
+    }
+    if (directory) continue;
+    const cap = limits.maxFileBytes ?? importFileLimit(path);
+    if (data.byteLength > cap) throw tooLarge(`${path} unpacks to ${data.byteLength} bytes, more than ${cap}.`);
+    files.push({ path, mode: (mode & 0o755) | 0o600, data });
+  }
+  if (!top || !files.length) throw refuse('The TAR.GZ holds no artifact files.');
+  return { top, files };
+}
+
 /** `.artifact.json` with `id` in place of the archive's: the shape the daemon writes (`{type, id, release}`), other fields kept. */
 /** The `.artifact.json` type of an unpacked folder when it is one of `accepted`, else null. */
 async function markerTypeOf(root: string, accepted: readonly string[] | undefined, inspect?: (marker: Record<string, unknown> | null) => void | Promise<void>): Promise<string | null> {
@@ -198,14 +249,15 @@ async function stampId(root: string, type: string, id: string): Promise<void> {
 export async function importArchive(
   bytes: Uint8Array,
   dest: string,
-  options: { id?: string; limits?: ImportLimits; markerTypes?: readonly string[]; inspectMarker?: (marker: Record<string, unknown> | null) => void | Promise<void> } = {},
+  options: { id?: string; limits?: ImportLimits; markerTypes?: readonly string[]; inspectMarker?: (marker: Record<string, unknown> | null) => void | Promise<void>; tarGzip?: boolean } = {},
 ): Promise<ImportedArchive> {
   const root = resolve(dest);
   const limits = { maxFiles: options.limits?.maxFiles ?? MAX_ENTRIES, maxBytes: options.limits?.maxBytes ?? MAX_BYTES, ...(options.limits?.maxFileBytes !== undefined ? { maxFileBytes: options.limits.maxFileBytes } : {}) };
   const exists = async (): Promise<boolean> => lstat(root).then(() => true, () => false);
   if (await exists()) throw new HttpError(409, 'exists', `${root} exists already.`);
   if (options.id !== undefined && (typeof options.id !== 'string' || !options.id)) throw new HttpError(400, 'invalid', 'id must be a non-empty string.');
-  const entries = checkArchive(bytes, limits);
+  const tar = options.tarGzip ? await checkNativeTar(bytes, limits) : undefined;
+  const entries = tar ? tar.files : checkArchive(bytes, limits);
 
   await mkdir(dirname(root), { recursive: true });
   const temp = join(dirname(root), `.${basename(root)}.${randomBytes(6).toString('hex')}.import.tmp`);
@@ -213,7 +265,7 @@ export async function importArchive(
   try {
     let total = 0;
     for (const item of entries) {
-      const data = await unpackZipFile(bytes, item);
+      const data = 'data' in item ? item.data : await unpackZipFile(bytes, item);
       total += data.length;
       if (total > limits.maxBytes) throw tooLarge(`The archive unpacks to more than ${limits.maxBytes} bytes.`);
       const file = resolve(temp, ...item.path.split('/'));
@@ -230,7 +282,7 @@ export async function importArchive(
     if (options.id !== undefined) await stampId(temp, type, options.id);
     if (await exists()) throw new HttpError(409, 'exists', `${root} exists already.`);
     await rename(temp, root);
-    return { root, type, files: entries.length, bytes: total };
+    return { root, type, files: entries.length, bytes: total, ...(tar ? { top: tar.top } : {}) };
   } catch (error) {
     await rm(temp, { recursive: true, force: true });
     if (error instanceof HttpError) throw error;

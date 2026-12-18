@@ -35,6 +35,7 @@ export const OWNER_KEY = 'fixture-owner-key-0123456789';
 export interface FakeOptions {
   env?: Record<string, string>;
   importArchive?: AppServices['importArchive'];
+  removeArtifact?: AppServices['removeArtifact'];
   /** Not supported here: the product router is the Worker's own (a test that mounts one is skipped by the caller). */
   router?: Router<AppCtx>;
   /** Host plugins, bundled into the Worker as `<id>` and listed in `OA_PLUGINS` (as the core fixture takes them). */
@@ -43,8 +44,6 @@ export interface FakeOptions {
   pluginFetch?: typeof fetch;
   /** The frame build: with one, the site runs pages (and so published types), as a deployed Worker does. */
   frames?: FrameBuild;
-  /** Optional hook called when the Worker destroys an artifact's room. */
-  removeArtifact?: AppServices['removeArtifact'];
 }
 
 async function fakeImport(_id: string, bytes: Uint8Array): Promise<{ type: string; title: string }> {
@@ -117,7 +116,7 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
           try {
             switch (url.pathname.slice(1)) {
               case 'import':
-                return Response.json(await importArchive(id, new Uint8Array(await request.arrayBuffer())));
+                return Response.json(await importArchive(id, new Uint8Array(await request.arrayBuffer()), url.searchParams.get('format') === 'tar-gzip'));
               case 'archive':
                 return new Response(request.method === 'HEAD' ? null : 'PK-fake', { headers: { 'content-type': 'application/zip' } });
               case 'refresh':

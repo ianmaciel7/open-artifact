@@ -1,15 +1,14 @@
 /**
  * What a site's home page does besides the library page's own: the trash (Settings → Trash: list, Restore, Delete
- * forever, each result a line in the section) and uploading a zip.
+ * forever, each result a line in the section) and uploading an archive.
  */
 
-import { ARCHIVE_CONTENT_TYPE } from '@openartifactsai/protocol';
 import { api, ApiError, errorText } from '../lib/api.ts';
 import { homeBoot } from './host.ts';
 import { latestLoads } from './model.ts';
 import { useHome } from './store.ts';
 import { purgeOutcome } from './trash.ts';
-import { failureOfAnswer, importedId, pickZip, tooLargeToSend, uploadBusy, uploadFailure, uploadTarget } from './upload.ts';
+import { failureOfAnswer, importedId, pickArchive, tooLargeToSend, uploadBusy, uploadFailure, uploadTarget } from './upload.ts';
 
 /** The Shell's address of an artifact. */
 export const shellHref = (id: string): string => `/a/${encodeURIComponent(id)}`;
@@ -63,17 +62,17 @@ export async function purgeTrashed(item: { id: string; title: string }): Promise
   }
 }
 
-/** Where an uploaded zip goes (same-origin, `application/zip`). */
+/** Where an uploaded archive goes (same-origin). */
 export const IMPORT_URL = '/api/open-artifacts.artifacts.import';
 
 /**
- * Sends a zip to the host with upload progress (XHR: a fetch cannot report how far a request body is), then opens the
- * new artifact. A file that is not a zip is refused here; the host's refusals are said in plain words.
+ * Sends a native archive to the host with upload progress (XHR: a fetch cannot report how far a request body is), then opens the
+ * new artifact. An unsupported archive format is refused here; the host's refusals are said in plain words.
  */
 export function uploadFiles(files: readonly File[], folderId: string | null): void {
   const store = useHome.getState();
   if (uploadBusy(store.upload)) return;
-  const picked = pickZip(files);
+  const picked = pickArchive(files, homeBoot.cloud?.limits?.importTarGz === true);
   if (!picked) return;
   if ('said' in picked) {
     const name = files[0]?.name ?? '';
@@ -84,7 +83,9 @@ export function uploadFiles(files: readonly File[], folderId: string | null): vo
   const file = picked.file;
   store.uploadEvent({ type: 'start', name: file.name, size: file.size });
   // Over the site's limit: said now, not after sending it all for a 413.
-  const tooLarge = tooLargeToSend(file.size, homeBoot.cloud?.limits?.importBytes);
+  const limits = homeBoot.cloud?.limits;
+  const maxBytes = picked.contentType === 'application/gzip' ? limits?.importTarGzBytes ?? limits?.importBytes : limits?.importBytes;
+  const tooLarge = tooLargeToSend(file.size, maxBytes);
   if (tooLarge) {
     store.uploadEvent({ type: 'failed', said: tooLarge });
     return;
@@ -96,7 +97,7 @@ export function uploadFiles(files: readonly File[], folderId: string | null): vo
   }
   const xhr = new XMLHttpRequest();
   xhr.open('POST', target.url);
-  xhr.setRequestHeader('Content-Type', ARCHIVE_CONTENT_TYPE);
+  xhr.setRequestHeader('Content-Type', picked.contentType);
   xhr.upload.onprogress = (event) => useHome.getState().uploadEvent({ type: 'progress', loaded: event.loaded, total: event.lengthComputable ? event.total : 0 });
   xhr.upload.onload = () => useHome.getState().uploadEvent({ type: 'sent' });
   xhr.onload = () => {
@@ -109,7 +110,7 @@ export function uploadFiles(files: readonly File[], folderId: string | null): vo
     }
     const said = success && folderId !== null
       ? { key: 'uploadFolderUnconfirmed' as const }
-      : uploadFailure(failureOfAnswer(xhr.status, xhr.responseText));
+      : uploadFailure(failureOfAnswer(xhr.status, xhr.responseText), picked.contentType);
     useHome.getState().uploadEvent({ type: 'failed', said });
   };
   xhr.onerror = () => useHome.getState().uploadEvent({ type: 'failed', said: uploadFailure({ status: 0, code: 'connect_failed', message: '' }) });

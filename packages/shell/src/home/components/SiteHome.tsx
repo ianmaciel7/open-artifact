@@ -37,12 +37,13 @@ import { homeBoot, toHost } from '../host.ts';
 import { browserAddress, syncSettingsHash, libraryCall } from '../library/page.ts';
 import { canDuplicateSiteArtifact, siteApi, siteCopySupport, siteCopyPage, type SiteCopySupport, siteHost, siteSections, siteSettings, siteSettingsHash, siteWords } from '../site-library.ts';
 import { useHome } from '../store.ts';
-import { dragHasFiles, uploadBusy, uploadPercent } from '../upload.ts';
+import { archiveAccept, dragHasFiles, uploadBusy, uploadPercent } from '../upload.ts';
 import { FolderShareDialog } from './FolderShareDialog.tsx';
 import { PurgeDialog, siteSettingsSections } from './SiteSettings.tsx';
 
 const cloud = homeBoot.cloud;
 const signedIn = !!cloud?.user;
+const importTarGz = cloud?.limits?.importTarGz === true;
 /** The site's name (its plugins' brand), or the page's own title without one. */
 export const brandName = cloud?.site?.brand?.name ?? '';
 
@@ -153,14 +154,14 @@ function UploadTool() {
   const folderId = usePage((state) => state.folder);
   return (
     <>
-      <button type="button" className="oa-tool" data-label="true" disabled={busy} title={t('uploadHint')} onClick={() => input.current?.click()}>
+      <button type="button" className="oa-tool" data-label="true" disabled={busy} title={t(importTarGz ? 'uploadArchiveHint' : 'uploadHint')} onClick={() => input.current?.click()}>
         <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
         <span className="oa-tool-text">{t(folderId ? 'uploadHere' : 'upload')}</span>
       </button>
       <input
         ref={input}
         type="file"
-        accept=".zip,application/zip,application/x-zip-compressed"
+        accept={archiveAccept(importTarGz)}
         data-home-upload=""
         hidden
         onChange={(event) => {
@@ -271,7 +272,7 @@ function DropZone({ children }: { children: ReactNode }) {
         <div className="oa-site-drop">
           <span>
             <Upload size={16} aria-hidden="true" />
-            {t(folderId ? 'uploadDropHere' : 'uploadDrop')}
+            {t(importTarGz ? (folderId ? 'uploadArchiveDropHere' : 'uploadArchiveDrop') : (folderId ? 'uploadDropHere' : 'uploadDrop'))}
           </span>
         </div>
       )}
