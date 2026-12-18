@@ -85,8 +85,8 @@ import { fetchPackage, MAX_PACKAGE_FILES, packageArg, unpackPackage } from './pa
 export const MCP_AUTHOR = 'mcp';
 /** The longest an `ArtifactComments wait` holds a request: short enough for serverless platforms' request limits. */
 export const MCP_WAIT_CAP_MS = 25_000;
-/** How often a waiting call looks at the outbox again (another instance may have queued the wake). */
-const WAIT_POLL_MS = 2000;
+/** How often a waiting call looks at the outbox again (another instance may have queued the wake), by default. */
+export const MCP_WAIT_POLL_MS = 2000;
 
 const MAX_READ = 256 * 1024;
 const MAX_READ_TOTAL = 1024 * 1024;
@@ -325,6 +325,8 @@ export interface HostToolsOptions {
   agent: AgentPrincipal;
   /** The longest `wait`; default and maximum {@link MCP_WAIT_CAP_MS}. */
   waitCapMs?: number;
+  /** How often a `wait` reads the outbox again when no event says a wake came, ms; default {@link MCP_WAIT_POLL_MS}. */
+  waitPollMs?: number;
 }
 
 type Access = CachedAccess & { artifact: ArtifactRow };
@@ -364,6 +366,7 @@ export class HostTools {
   readonly #published = new Map<string, PublishedType>();
   readonly #store: McpStore;
   readonly #waitCap: number;
+  readonly #waitPoll: number;
 
   constructor(options: HostToolsOptions) {
     this.#ctx = options.ctx;
@@ -372,6 +375,8 @@ export class HostTools {
     this.#agent = options.agent;
     this.#store = new McpStore(options.ctx.catalog, options.ctx.now);
     this.#waitCap = Math.min(options.waitCapMs ?? MCP_WAIT_CAP_MS, MCP_WAIT_CAP_MS);
+    const poll = options.waitPollMs;
+    this.#waitPoll = poll !== undefined && Number.isFinite(poll) && poll > 0 ? poll : MCP_WAIT_POLL_MS;
   }
 
   /** `tools/list`: the agent tools and ShowArtifact. */
@@ -1669,7 +1674,7 @@ export class HostTools {
         return { messages: [], timedOut: true, note: `Nothing arrived within ${Math.round(budget / 1000)} s (the longest a wait lasts here). Call wait again to keep listening.` };
       }
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(done, Math.min(left, WAIT_POLL_MS));
+        const timer = setTimeout(done, Math.min(left, this.#waitPoll));
         const off = this.#s.events.on('outbox', ({ userId }) => {
           if (userId === me) done();
         });

@@ -321,3 +321,32 @@ describe("the Worker's side: the access of 500 artifacts changes at once", () =>
     }
   });
 });
+
+describe("the hub's rooms of published types outlive its eviction", () => {
+  const catalog = async () => {
+    const driver = d1Driver(fakeD1());
+    await ensureMigrated(driver, {});
+    return new Catalog(driver, { signingKeys: KEYS });
+  };
+
+  it('a new hub instance on the same storage still tells each room of the type; a forgotten room is not told', async () => {
+    const storage = hubStorage();
+    const told: Array<[string, string]> = [];
+    const make = () => new SiteHub({ config, catalog, linkFeed: false, log: () => undefined, storage, notifyType: async (room, type) => void told.push([room, type]) });
+    const first = make();
+    first.watchType('a', 'poll-kit');
+    first.watchType('b', 'poll-kit');
+    first.watchType('c', 'quiz-kit');
+    first.watchType('c', 'poll-kit');
+    first.watchType('d', 'quiz-kit');
+    first.forget('b');
+    assert.equal(first.stats().typeRooms, 3);
+    // The first instance was evicted: a new one, on the same storage, knows the rooms.
+    const second = make();
+    assert.equal(await second.typeChanged('poll-kit'), 2);
+    assert.deepEqual(told.sort(), [['a', 'poll-kit'], ['c', 'poll-kit']]);
+    told.length = 0;
+    assert.equal(await second.typeChanged('quiz-kit'), 1);
+    assert.deepEqual(told, [['d', 'quiz-kit']]);
+  });
+});

@@ -44,6 +44,13 @@ test('migrations are idempotent and recorded', async () => {
   assert.equal(mode?.journal_mode, 'wal');
 });
 
+test("the upkeep's list of trashed artifacts reads the partial index, not the whole table", async () => {
+  const plan = await driver.all<{ detail: string }>('EXPLAIN QUERY PLAN SELECT * FROM artifacts WHERE trashed_at IS NOT NULL AND trashed_at < ? ORDER BY trashed_at, id LIMIT ?', ['2026-01-01T00:00:00.000Z', 100]);
+  const details = plan.map((row) => row.detail).join('\n');
+  assert.match(details, /USING INDEX artifacts_trashed/, details);
+  assert.doesNotMatch(details, /TEMP B-TREE/, details);
+});
+
 test('a failing batch rolls back every statement', async () => {
   await assert.rejects(driver.batch([{ sql: "INSERT INTO site (key, value) VALUES ('rb', '1')" }, { sql: 'INSERT INTO no_such_table VALUES (1)' }]));
   assert.equal(await catalog.getSite('rb'), undefined);
@@ -415,7 +422,7 @@ test('migration 11 starts outbox ids after the largest one there', async () => {
   try {
     await migrate(old, MIGRATIONS.filter((m) => m.version < 11));
     for (const id of [3, 7]) await old.run("INSERT INTO outbox (id, artifact_id, to_user, kind, payload_json, created_at) VALUES (?, 'art_x', 'usr_x', 'files', 'null', '2026-01-01T00:00:00.000Z')", [id]);
-    assert.deepEqual(await migrate(old), [11, 12, 13, 14, 15, 16, 17, 18, 19]);
+    assert.deepEqual(await migrate(old), [11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
     const next = await new Catalog(old, { signingKeys: KEYS }).appendOutbox({ artifactId: 'art_x', toUser: 'usr_x', kind: 'files', payload: null });
     assert.equal(next.id, 8);
   } finally {

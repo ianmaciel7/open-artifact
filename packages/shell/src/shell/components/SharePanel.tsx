@@ -22,7 +22,7 @@ import type { HostDestination } from '@openartifactsai/protocol';
 import { ChevronRight, Code, Download, File, FileText, Folder, Image, Presentation, Share2, TriangleAlert, Users, Video, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, IconButton, Segmented } from '@openartifactsai/ui';
-import { mayExport, roleOf } from '../../lib/cloud.ts';
+import { mayExport, roleOf, sharePollMs } from '../../lib/cloud.ts';
 import { formatKind, type FormatKind } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
 import { sharePlaces, type SharePlace } from '../../lib/share-targets.ts';
@@ -375,15 +375,17 @@ export function SharePanel() {
   }, [open, missing]);
 
   // A site's own Shell, a type server's own and a daemon from before sites: this network's (or the site's) sharing,
-  // loaded then polled every 4 s, unless the type cannot share.
+  // loaded then polled (every 4 s; every 15 s on a site, whose event stream also brings its access changes at
+  // once), unless the type cannot share.
+  const pollMs = sharePollMs(boot);
   useEffect(() => {
     if (!open || (local && !missing)) return;
     if (standalone && !standalone.sharePath) return;
     void refreshShare();
     if (unsupported) return;
-    const timer = setInterval(() => void refreshShare(), 4000);
+    const timer = setInterval(() => void refreshShare(), pollMs);
     return () => clearInterval(timer);
-  }, [open, standalone, unsupported, local, missing]);
+  }, [open, standalone, unsupported, local, missing, pollMs]);
 
   // A daemon from before sites: publishing and "Anyone with the link", as it read them.
   useEffect(() => {
