@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseDcDocument, parseTemplate } from '@openartifactsai/dc';
+import { findAuthoredLink } from '../src/lib/authored-links.ts';
 import { applyOp, replayOps, type BoardOp } from '../src/lib/ops.ts';
 import { useDocument } from '../src/state/document.ts';
 import { freeBoardName, frameDocument, newBoardSource } from '../src/lib/frame.ts';
@@ -44,6 +45,17 @@ describe('applyOp', () => {
     const copy = applyOp(text.source, { kind: 'duplicate', targets: [{ tid: 1, path: [0, 0] }] })!;
     assert.equal((templateOf(copy.source).match(/<p>/g) ?? []).length, 2);
     assert.deepEqual(copy.created, [{ tid: 2, path: [0, 1] }]);
+  });
+
+  it('duplicates marked elements without changing the original link or native HTML attributes', () => {
+    const id = 'e_4c3d36eab1ef4b0eb723f15fe425b2c5';
+    const source = board(`<main><section><button id="control" class="test" data-oa-selection-id="${id}">Continue</button></section></main>`);
+    const duplicated = applyOp(source, { kind: 'duplicate', targets: [{ tid: 1, path: [0, 0] }] })!;
+    const current = parseTemplate(templateOf(duplicated.source));
+    assert.equal(current.elements.filter(node => node.tag === 'button').length, 2);
+    assert.equal((current.text.match(/id="control" class="test"/g) ?? []).length, 2);
+    assert.equal((current.text.match(/data-oa-selection-id/g) ?? []).length, 1);
+    assert.deepEqual(findAuthoredLink(id, [['Main.dc.html', current]])?.item.path, [0, 0, 0]);
   });
 
   it('links the whole text of an element, keeping the element', () => {

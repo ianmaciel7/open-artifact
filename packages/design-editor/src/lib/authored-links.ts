@@ -1,4 +1,4 @@
-import { attributeValue, elementPath, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
+import { applySplices, attributeValue, elementPath, parseTemplate, setAttribute, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
 import type { ElementSelection } from './selection.ts';
 
 /** An explicitly authored identity; unlike a DOM id, it has no CSS or accessibility meaning. */
@@ -27,4 +27,12 @@ export function findAuthoredLink(id: string, boards: Iterable<readonly [string, 
     }
   }
   return match;
+}
+
+/** A duplicated subtree must not claim the original's project-wide selection identities. */
+export function withoutAuthoredLinkIds(html: string): string {
+  if (!html.toLowerCase().includes(AUTHORED_LINK_ATTRIBUTE)) return html;
+  const model = parseTemplate(html);
+  const edits = model.elements.flatMap((element) => setAttribute(model, element, AUTHORED_LINK_ATTRIBUTE, null));
+  return edits.length ? applySplices(html, edits) : html;
 }
