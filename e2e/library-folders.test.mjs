@@ -555,7 +555,7 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
     const http = await import('node:http');
     ctx.server = http.createServer((req, res) => {
       if (req.url === '/main.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(js);
-      if (req.url === '/') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      if (req.url === '/' || req.url === '/?duplicate-menu') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
       res.writeHead(404).end();
     });
     await new Promise(done => ctx.server.listen(0, '127.0.0.1', done));
@@ -612,6 +612,37 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
           await closeMenu(page);
           assert.equal(await page.evaluate(`document.activeElement === ${q(more)}`), true);
         }
+      }
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('puts the hosted Duplicate action right after Copy link from both menu triggers', T, async () => {
+    const page = await ctx.browser.load(new URL('?duplicate-menu', ctx.url).href, { ready: SITE_HOME, ignore: IGNORE });
+    const owned = card('art_pageowner1');
+    try {
+      await moreOf(page, owned);
+      const moreRows = await menuItems(page);
+      const copyIndex = moreRows.indexOf('Copy link');
+      assert.ok(copyIndex >= 0, 'Copy link is available');
+      assert.equal(moreRows[copyIndex + 1], 'Duplicate…');
+      await closeMenu(page);
+
+      await page.rightClick(...await middle(page, `${owned} .oa-card`));
+      assert.ok(await page.waitFor(`!!${q('.oa-menu')}`, 5000));
+      assert.deepEqual(await menuItems(page), moreRows);
+      const duplicate = "[...document.querySelectorAll('.oa-menu [role=menuitem]')].find(e => e.textContent.trim() === 'Duplicate…')";
+      await page.evaluate(`${duplicate}.focus()`);
+      await page.press('Enter');
+      assert.ok(await page.waitFor("window.site.duplicates.length === 1 && !document.querySelector('.oa-menu')", 5000));
+      assert.deepEqual((await site(page)).duplicates, ['art_pageowner1']);
+
+      for (const item of [card('art_pageview01'), card(NOTES)]) {
+        await moreOf(page, item);
+        assert.ok(!(await menuItems(page)).includes('Duplicate…'), 'only an owned Page can be duplicated');
+        await closeMenu(page);
       }
       assert.deepEqual(page.problems, []);
     } finally {
