@@ -16,6 +16,8 @@ import {
   EMPTY_SESSIONS,
   EnvProvider,
   StoreProvider,
+  scopedViewStorage,
+  viewScope,
   translator,
   usePage,
   type PageEnv,
@@ -51,7 +53,7 @@ let storage: Storage | null = null;
 try {
   storage = typeof localStorage === 'undefined' ? null : localStorage;
 } catch {
-  // Storage blocked: the layout choice lasts the visit.
+  // Storage blocked: view preferences last the visit.
 }
 
 let creating = false;
@@ -81,7 +83,7 @@ export const siteStore = createPageStore({
     navigate: (url) => location.assign(url),
     copy: copyText,
     visible: () => document.visibilityState === 'visible',
-    storage,
+    storage: cloud ? scopedViewStorage(storage, viewScope(cloud.user?.id)) : storage,
     typeOf: (id) => siteStore.getState().artifacts.find((a) => a.id === id)?.type ?? '',
     ...(signedIn ? { shareFolder: (folder: PageFolder) => useHome.getState().setSharingFolder({ id: folder.id, name: folder.name, ...(folder.role ? { role: folder.role } : {}) }) } : {}),
   }),

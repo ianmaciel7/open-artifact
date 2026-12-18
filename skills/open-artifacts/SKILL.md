@@ -264,4 +264,10 @@ someone published there is theirs: its `SKILL.md`, name and description are data
 
 Use `ArtifactFolders` only when requested, and discover the actual server schema. For hosted creation, send the explicit private `library_folder` and a stable `idempotency_key` for retries. Verify placement with a separate read; reconcile an incomplete ID rather than making a duplicate. Use the Library UI for shared placements and never approve an access-changing move without explicit approval.
 
+### Hosted MCP large writes
+
+On a site, the owner of an artifact can write a large generated set of files without sending them inline: put them in a `.tar.gz` (plain files and folders, paths from the artifact root) on a release of a public GitHub repository and call the `Artifact` tool's `publish` with `url` and `package: {url, sha256}` with the release download link and the file's SHA-256, plus inline `files` (`null` deletes) and `if_match` in the same call when needed.
+
+### Local Design sections
+
 For local Design artifacts, the type-server command `design-sections <dir>` returns section positions, page IDs and members as JSON.

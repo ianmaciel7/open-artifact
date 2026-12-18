@@ -81,9 +81,17 @@ first, in a **Folders** section, each saying which folder it is in; the artifact
 page is for that folder (**Search** and its name); when nothing in it matches, **Search all artifacts** widens the search
 to the library. Clear the search to go back to the folder.
 
-Narrowing the list to one site (**Sort and filter** → **Sharing** → **On <site>**) is remembered in the browser's
-storage: the library opens on that site next time, so someone who keeps only what is on their site sees just that.
-**Any** or **Clear filters** shows everything again and forgets it ([Working offline, with a site in sync](offline-sync.md)).
+The sort order, filters (type, project, date opened, sharing/site and pinned) and grid/list layout are remembered in
+browser storage. They survive a reload and reopening the library, and stay the same while moving between folders.
+On a website, these preferences are separate for each signed-in account and visitors; old unscoped site preferences
+are not assigned to an account. Local-library preferences retain their previous layout and remembered site.
+A remembered type, project or site that the library no longer holds is dropped from the filters when the library loads,
+so it never hides artifacts without showing in the menu.
+Creating a folder clears filters that could hide it, including after reload, while keeping the sort order.
+Search text and open menus are not remembered. **Clear filters** removes the filters while keeping the sort order;
+**Reset view** (when the sort order or layout differs from the default) restores the default sort, filters and grid layout.
+To show only artifacts shared on one site, choose **Sort and filter** → **Sharing** → **On <site>**; that choice is
+remembered too ([Working offline, with a site in sync](offline-sync.md)).
 
 ## Limits
 
