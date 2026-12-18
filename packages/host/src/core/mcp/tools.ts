@@ -27,6 +27,7 @@
  * `wait` still takes it.
  */
 
+import { isHostedFileCopyType } from '@openartifactsai/protocol';
 import {
   agentPrompt,
   capabilitiesProblem,
@@ -387,7 +388,7 @@ export class HostTools {
       const properties = d.inputSchema.properties;
       return {
         ...d,
-        description: d.description + '\n- move {url, library_folder, from_folder}: move your artifact between private folders; use top for the library root. rename {url, title}: change the library title. restore {url}: restore your trashed artifact. pin/unpin {url}: change your own pin. list {trashed: true}: list your trash.\n- publish {url, package: {url, sha256}, files?, if_match?}: the owner writes the files of a .tar.gz on a GitHub release, for a large generated artifact you cannot send inline.' + (copy ? '\n- copy {url, library_folder?, title?, copy_key}: copy a static Page you own on this host. Reuse the operation key only for the same request. The destination must be private; omitted means library root. Runtime state, permissions, comments and history are not copied.' : ''),
+        description: d.description + '\n- move {url, library_folder, from_folder}: move your artifact between private folders; use top for the library root. rename {url, title}: change the library title. restore {url}: restore your trashed artifact. pin/unpin {url}: change your own pin. list {trashed: true}: list your trash.\n- publish {url, package: {url, sha256}, files?, if_match?}: the owner writes the files of a .tar.gz on a GitHub release, for a large generated artifact you cannot send inline.' + (copy ? '\n- copy {url, library_folder?, title?, copy_key}: copy a supported file-backed artifact you own on this host. Reuse the operation key only for the same request. The destination must be private; omitted means library root. Runtime state, permissions, comments and history are not copied.' : ''),
         inputSchema: {
           ...d.inputSchema,
           properties: {
@@ -1036,34 +1037,34 @@ export class HostTools {
   }
 
   async #copyPage(args: HostedArtifactArgs): Promise<ToolCallResult> {
-    if (!this.#s.copyPage || !this.#s.removeArtifact) throw httpError('unsupported', 'Hosted static Page copy is not offered here.');
+    if (!this.#s.copyPage || !this.#s.removeArtifact) throw httpError('unsupported', 'Hosted artifact copy is not offered here.');
     const { artifact } = await this.#reach(args.url, 'owner', 'artifacts.read', 'copy it');
     this.#scope('artifacts.write', 'make a copy');
-    if (artifact.ownerUser !== this.#agent.user.id) throw httpError('not_granted', 'Only the actual owner can copy a Page here.');
-    if (artifact.type !== 'page') throw httpError('unsupported', 'Hosted copy currently supports static Page artifacts only.');
+    if (artifact.ownerUser !== this.#agent.user.id) throw httpError('not_granted', 'Only the actual owner can copy an artifact here.');
+    if (!isHostedFileCopyType(artifact.type)) throw httpError('unsupported', 'This type does not offer hosted file-backed copy.');
     if (typeof args.copy_key !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(args.copy_key)) throw invalid('copy_key: an 8–128 character operation key (letters, digits, underscore or hyphen).');
     if (args.title !== undefined && (typeof args.title !== 'string' || !args.title.trim())) throw invalid('title must be nonempty text.');
     const title = (args.title?.trim() || `${artifact.title} (Copy)`).slice(0, 200);
     const folderId = await this.#privateLibraryFolder(args.library_folder);
-    const keyHash = await sha256Hex(JSON.stringify(['hosted-page-copy-v1', this.#agent.user.id, artifact.id, args.copy_key, title, folderId]));
+    const keyHash = await sha256Hex(JSON.stringify([artifact.type === 'page' ? 'hosted-page-copy-v1' : 'hosted-native-copy-v1', this.#agent.user.id, artifact.id, args.copy_key, title, folderId]));
     const id = artifact.id.slice(0, 13) + keyHash.slice(0, 16);
     if (id === artifact.id) throw httpError('conflict', 'Copy identity collided. Choose another copy_key.');
     const catalog = this.#ctx.catalog;
     const existing = await catalog.getArtifact(id);
     if (existing) {
-      if (existing.ownerUser !== this.#agent.user.id || existing.type !== 'page' || existing.trashedAt !== null) throw httpError('conflict', 'The copy identity is already in use.');
+      if (existing.ownerUser !== this.#agent.user.id || existing.type !== artifact.type || existing.trashedAt !== null) throw httpError('conflict', 'The copy identity is already in use.');
       return { url: artifactUrl(id), view_url: this.#viewUrl(id), copied: true, reused: true, library_folder: await catalog.artifactFolderId(id) };
     }
     await guards.export(this.#ctx, this.#agent, artifact, { format: 'zip' });
-    await guards.create(this.#ctx, this.#agent, { type: 'page', title, via: 'mcp' });
-    const result = await this.#s.copyPage({ source: artifact.id, id, title });
+    await guards.create(this.#ctx, this.#agent, { type: artifact.type, title, via: 'mcp' });
+    const result = await this.#s.copyPage({ source: artifact.id, id, title, type: artifact.type });
     let row: ArtifactRow;
     try {
       const current = await this.#reach(args.url, 'owner', 'artifacts.read', 'finish copying it');
       if (current.artifact.ownerUser !== artifact.ownerUser || current.artifact.grantsVersion !== artifact.grantsVersion) {
         throw httpError('conflict', 'The source access changed while copying.', { status: 409 });
       }
-      row = await catalog.createArtifact({ id, type: 'page', title, ownerUser: this.#agent.user.id, privateFolderId: folderId });
+      row = await catalog.createArtifact({ id, type: artifact.type, title, ownerUser: this.#agent.user.id, privateFolderId: folderId });
     } catch (error) {
       if (!(await catalog.getArtifact(id))) {
         await this.#s.removeArtifact(id).catch((cleanup) => this.#ctx.log(`mcp: could not remove unpublished copy ${id}: ${String(cleanup)}`));
@@ -1073,7 +1074,7 @@ export class HostTools {
     await catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: id, action: 'artifact.copy', detail: { source: artifact.id, folderId, ...result } });
     emitEvent(this.#ctx, 'artifact.created', { ...eventBase(row, this.#agent), via: 'mcp' });
     this.#s.events.emit('artifact-changed', { id, author: MCP_AUTHOR });
-    return { url: artifactUrl(id), view_url: this.#viewUrl(id), copied: true, library_folder: folderId, ...result, note: 'Static content verified. Runtime permissions and state, history and comments are not copied.' };
+    return { url: artifactUrl(id), view_url: this.#viewUrl(id), copied: true, library_folder: folderId, ...result, note: 'File content verified. Runtime permissions and state, history and comments are not copied.' };
   }
 
   async #create(args: ArtifactArgs & { idempotency_key?: string }): Promise<ToolCallResult> {

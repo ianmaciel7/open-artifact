@@ -100,12 +100,12 @@ export async function handleRoomCall(room: ArtifactRoom, host: RoomCallHost, req
         return Response.json(await room.writeFiles(body.writes, body.author, body.atomic ? { atomic: true } : undefined));
       }
       case 'copy-page': {
-        const body = (await request.json()) as { source?: unknown; title?: unknown };
+        const body = (await request.json()) as { source?: unknown; title?: unknown; type?: unknown };
         if (!host.sourceRoom) return Response.json({ code: 'unsupported', message: 'Page copy is not offered here.' }, { status: 400 });
-        if (typeof body.source !== 'string' || !ARTIFACT_ID.test(body.source) || body.source === id || typeof body.title !== 'string' || !body.title.trim()) {
+        if (typeof body.source !== 'string' || !ARTIFACT_ID.test(body.source) || body.source === id || (body.type !== undefined && typeof body.type !== 'string') || typeof body.title !== 'string' || !body.title.trim()) {
           return Response.json({ code: 'invalid_argument', message: 'A different source artifact and a title are required.' }, { status: 400 });
         }
-        return Response.json(await room.copyPageFrom(id, body.title, host.sourceRoom(body.source)));
+        return Response.json(await room.copyPageFrom(id, body.title, host.sourceRoom(body.source), typeof body.type === 'string' ? body.type : undefined));
       }
       case 'create': {
         const body = (await request.json()) as { type: string; title: string; typeUid?: unknown; typeSource?: unknown };
@@ -190,8 +190,8 @@ export class RoomClient {
     throw new OpenArtifactsError(code, message, { status: response.status });
   }
 
-  async copyPage(source: string, title: string): Promise<{ files: number; bytes: number }> {
-    return (await this.call('copy-page', { method: 'POST', json: { source, title } })).json() as Promise<{ files: number; bytes: number }>;
+  async copyPage(source: string, title: string, type?: string): Promise<{ files: number; bytes: number }> {
+    return (await this.call('copy-page', { method: 'POST', json: { source, title, type } })).json() as Promise<{ files: number; bytes: number }>;
   }
 
   async importArtifact(bytes: Uint8Array): Promise<{ type: string; title: string }> {
