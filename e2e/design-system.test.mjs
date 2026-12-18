@@ -307,6 +307,25 @@ editorSuite({
       }
     });
 
+    it('explains a missing local preview library in the component gallery', T, async () => {
+      const { root, url } = await ctx.openNew('missing-preview-library');
+      const index = indexOf(root);
+      index.libraries = [{ name: 'fixture-library', version: '1.0.0', file: 'components/lib/missing.js' }];
+      fs.writeFileSync(path.join(root, 'project', 'design-system.json'), JSON.stringify(index), 'utf8');
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      try {
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Components'))`, 'Components');
+        const preview = `document.querySelector('iframe[title="Button preview"]')`;
+        const message = 'Could not load preview dependency: component library';
+        assert.ok(await page.waitFor(`${preview}?.parentElement?.textContent.includes(${JSON.stringify(message)})`, 10000),
+          'the preview did not explain the missing dependency');
+        assert.ok(await page.evaluate(`${preview}?.parentElement?.textContent.includes('Ask agent to fix')`));
+        assert.equal(await page.evaluate(`${preview}?.parentElement?.textContent.includes('missing.js')`), false);
+      } finally {
+        await page.close();
+      }
+    });
+
     it('creates from selected brand files after the asset record is saved', T, async () => {
       const root = path.join(tmpDir('ds-intake'), 'Brand intake');
       fs.mkdirSync(root);

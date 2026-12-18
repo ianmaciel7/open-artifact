@@ -59,7 +59,7 @@ export async function cmdDsSync(positional: string[], flags: Flags): Promise<num
   const check = flags.has('check');
   try {
     const results = syncSystems(found.root, found.type, { namespace: positional[1], from: value(flags, 'from'), check });
-    const behind = results.some((r) => r.changed.length > r.copied.length);
+    const behind = results.some((r) => r.changed.length > r.copied.length || r.removed.length > 0);
     if (flags.has('json')) {
       console.log(JSON.stringify({ check, systems: results }, null, 2));
       return check && behind ? 1 : 0;
@@ -69,12 +69,13 @@ export async function cmdDsSync(positional: string[], flags: Flags): Promise<num
       const head = `ds/${r.namespace}/ (${r.title})`;
       if (r.skipped) console.log(`skipped  ${head}: ${r.skipped}`);
       else if (r.missing) console.log(`missing  ${head}: the record has no folder; install the system again.`);
+      else if (!r.changed.length && r.removed.length) console.log(`review   ${head}: files absent from the source were kept for review.`);
       else if (!r.changed.length) console.log(`current  ${head}${r.source ? ` matches ${r.source}` : ''}`);
       else if (check) console.log(`behind   ${head}: ${r.changed.length} file(s) differ from ${r.source}: ${r.changed.join(', ')}`);
       else console.log(`synced   ${head}: copied ${r.copied.join(', ')}${r.copiedAt ? `; copiedAt ${r.copiedAt}` : ''}`);
       if (r.removed.length) console.log(`         gone from the source (kept in the copy): ${r.removed.join(', ')}`);
     }
-    if (check && behind) console.log(`\nRun without --check to copy the changed files.`);
+    if (check && results.some((r) => r.changed.length)) console.log(`\nRun without --check to copy the changed files.`);
     return check && behind ? 1 : 0;
   } catch (error) {
     return fail((error as Error).message);

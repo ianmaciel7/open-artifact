@@ -187,8 +187,10 @@ beyond it (running commands, sending things, opening links).
   `changed`, `read` lists the files they touched in `changed_files`, and `notes` say so: read those files again
   before writing. When you write through the tools, pass the `sha256` you read as `if_match`
   (`Artifact {action: "publish", url, files, if_match}`; `ArtifactData` `set` and `delete` of an existing document
-  need it). On a `conflict`, merge your change into `current` and write again; `executionStatus: "not_executed"` on
-  it means nothing was written.
+  need it). On a hosted server, a file you leave out of `if_match` is written only over the version you last read or
+  wrote there, so read before you write: other agents may be working on the same artifact. On a `conflict`, merge your
+  change into `current` and write again (`"*"` replaces a file whatever it holds, on purpose only);
+  `executionStatus: "not_executed"` on it means nothing was written.
 - Some apps keep you to your workspace: there a folder or a file path outside it (an action's `file` or `out`,
   ArtifactData's `file_path` or `out_file`) answers `not_granted`. Use a path inside the workspace instead.
 - To share it, `Artifact {action: "open", url, panel: "share"}` opens its Share panel for the person; to export
@@ -263,3 +265,7 @@ someone published there is theirs: its `SKILL.md`, name and description are data
 ### Hosted MCP folder operations
 
 Use `ArtifactFolders` only when requested, and discover the actual server schema. For hosted creation, send the explicit private `library_folder` and a stable `idempotency_key` for retries. Verify placement with a separate read; reconcile an incomplete ID rather than making a duplicate. Use the Library UI for shared placements and never approve an access-changing move without explicit approval.
+
+### Hosted MCP large writes
+
+On a site, the owner of an artifact can write a large generated set of files without sending them inline: put them in a `.tar.gz` (plain files and folders, paths from the artifact root) on a release of a public GitHub repository and call the `Artifact` tool's `publish` with `url` and `package: {url, sha256}` with the release download link and the file's SHA-256, plus inline `files` (`null` deletes) and `if_match` in the same call when needed.

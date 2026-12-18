@@ -435,6 +435,7 @@ at a file that exists in this repository.
     (`packages/daemon/src/share-copy.ts`), or of a design canvas, a slide deck, a design system or a page shared on
     claude.ai from its link (`packages/daemon/src/claude-artifact.ts`); `packages/daemon/src/import-link.ts` tells the two apart (see
     [Sharing to the web](#sharing-to-the-web-webshare)). The hosted MCP (`packages/host`) answers it `unsupported`. Cloudflare-hosted MCP additionally advertises `copy` for owned static Pages: a private destination is seeded from its source room one file at a time, validated against the source manifest, then published in the catalog. Runtime state, permissions, comments and history are not cloned.
+    The hosted MCP's `publish {url}` also takes `package: {url, sha256}` (owner only, `packages/host/src/core/mcp/package-import.ts`): a `.tar.gz` on a GitHub release, downloaded once through the same `cimd` fetch and address checks as `ArtifactUploadFile` (GitHub release links and GitHub's asset hosts only, manual redirects, bounded size and time), checked against the SHA-256, unpacked (plain files and folders) and written with the call's inline `files` and `if_match` in the single `files.write` batch an inline publish makes. Nothing is stored besides the files: no binding, queue or cache.
     `read {type_url}` returns a type's instructions (its `SKILL.md` body: the part every artifact needs), and
     `read {type_url, path: "reference/<file>"}` one of the reference files those instructions name, on the daemon
     and on the hosted MCP alike; only the type's `reference/` folder is read that way (see
@@ -457,7 +458,10 @@ at a file that exists in this repository.
   header `{epoch, floor}`, cursor `<epoch>:<seq>`, 500 entries / 14 days); `Tools.call(..., {feedback: false})` for a
   client that declares the extension. The stdio bridge opts in with `--events` / `OPEN_ARTIFACTS_EVENTS=1` and relays
   streams, reopening them with the last cursor. Host (`OA_MCP_EVENTS`, `core/mcp/config.ts`): `core/mcp/events.ts`
-  (`HostFeedbackEvents`: one agent token with `comments`, wakes on artifacts in its `mcp_seen`; a claim marks outbox
+  (`HostFeedbackEvents`: one agent token with `comments`, wakes on artifacts in its `mcp_seen` (the manifest each token
+  last read or wrote, which is also the implicit `if_match` of a hosted publish: a file left out of `if_match` is
+  written only over the etag the token last saw, and the write is all or nothing, `ArtifactFiles.write` with
+  `atomic`, checked in the artifact's write queue); a claim marks outbox
   rows delivered and acked with `events_token`/`events_seq`, migration 16, and those rows are the replay log; cursor
   `<seq>.<id>`, `eventId` `fb_<outbox id>`), `core/mcp/webhooks.ts` (`McpWebhooks`: subscriptions and deliveries in
   `mcp_event_subscriptions`/`mcp_event_deliveries` and `outbox.events_pending`, migration 17; reserve, then a 2xx

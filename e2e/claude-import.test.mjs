@@ -47,7 +47,8 @@
 //      files and both uploads (the renamed one's `"blob"` field and README reference rewritten), nothing of Claude's
 //      editor read, no token or cookie sent; the type's check finds no error.
 //  (i) The design system's copy opens in Chrome: the Shell frames the design-system editor, which shows the system's
-//      README, and on its Assets page both logos load from the copy's uploads (skipped without a browser).
+//      README, and on its Assets page both logos load from the copy's uploads. The Shell's local project ZIP then
+//      preserves the imported project files and uploads byte for byte (skipped without a browser).
 //  (j) A page of one file on claude.ai, with the Page type (skipped without it): `Artifact {action: "import"}` makes a
 //      page artifact of the session's, named from its `<title>`, whose `index.html` is the document without
 //      claude.ai's runtime block (exactly), the upload under its new id, and a note that its capabilities and data did
@@ -64,7 +65,9 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createHarness } from '@openartifactsai/harness-kit';
+import { unpackEntrySync, zipEntries } from '../packages/server-sdk/src/zip.ts';
 import { findChrome, launch } from './lib/browser.mjs';
+import { buttonNamed, clickOn } from './lib/editor.mjs';
 import { startFakeClaudeServer } from './lib/fake-claude-server.mjs';
 import { png, until } from './lib/http.mjs';
 import { browserOff, fixtures, removeTmp, repoRoot, skipFor, tmpDir, typePath } from './lib/target.mjs';
@@ -707,7 +710,10 @@ describe('making a local copy of a design canvas, a slide deck, a design system 
     // The index keeps its form: only the badge's field changes; the README points at its new id.
     assert.equal(got.get('project/design-system.json').toString('utf8'), SYSTEM['project/design-system.json'].replace('"blob": "upl_Badge-1"', `"blob": "${BADGE_ID}"`));
     assert.equal(got.get('project/README.md').toString('utf8'), SYSTEM['project/README.md'].replace('/_blob/upl_Badge-1', `/_blob/${BADGE_ID}`));
-    assert.equal(got.get('project/tokens.json').toString('utf8'), SYSTEM['project/tokens.json'], 'a file naming no upload, as it was');
+    for (const [file, text] of Object.entries(SYSTEM)) {
+      if (file === 'project/design-system.json' || file === 'project/README.md') continue;
+      assert.deepEqual(got.get(file), Buffer.from(text), file + ' is unchanged by import');
+    }
   };
 
   it('(h) a design system on claude.ai becomes a design-system artifact from the command line, and its check finds no error', { ...T, skip: NO_SYSTEM }, async () => {
@@ -748,7 +754,7 @@ describe('making a local copy of a design canvas, a slide deck, a design system 
     ctx.systemCopy = made;
   });
 
-  it('(i) the design system\'s copy opens in the Shell: the editor shows its README, and its logos load', { ...T, skip: NO_SYSTEM || (browserOff || !findChrome() ? 'no browser (E2E_BROWSER=0 or no Chrome)' : false) }, async () => {
+  it('(i) the design system\'s copy opens in the Shell: its logos load and its project ZIP preserves the imported files', { ...T, skip: NO_SYSTEM || (browserOff || !findChrome() ? 'no browser (E2E_BROWSER=0 or no Chrome)' : false) }, async () => {
     assert.ok(ctx.systemCopy, 'a copy of the design system was made');
     ctx.browser ??= await launch({ width: 1400, height: 900 });
     const page = await ctx.browser.load(ctx.systemCopy.view_url, { ready: "document.querySelector('iframe')", ignore: [/favicon/] });
@@ -766,6 +772,32 @@ describe('making a local copy of a design canvas, a slide deck, a design system 
       assert.ok([...page.urls].some(u => u.endsWith(`/_blob/${BELL_ID}`)), 'the bell was asked for under its own id');
       assert.ok(![...page.urls].some(u => u.includes('upl_Badge')), 'nothing asks for the badge under claude.ai’s id');
       assert.ok(![...page.urls].some(u => u.startsWith(ctx.claude.origin) || u.startsWith(ctx.system.frame)), 'nothing is read from claude.ai');
+
+      // Test the Open Artifacts export contract, not a Claude archive format or a private migration.
+      const { root } = ctx.systemCopy;
+      const imported = filesOf(root);
+      const archiveRoot = path.basename(root);
+      const downloadDir = tmpDir('ds-import-export');
+      try {
+        await ctx.browser.downloadsTo(downloadDir);
+        await clickOn(page, buttonNamed('Share'));
+        await clickOn(page, buttonNamed('Export'));
+        await clickOn(page, `document.querySelector('[data-export-row="Whole folder (.zip)"]')`);
+        const archive = () => fs.readdirSync(downloadDir).find(name => name.endsWith('.zip'));
+        assert.ok(await until(archive, 15000), 'the Shell downloaded a project ZIP');
+        const bytes = fs.readFileSync(path.join(downloadDir, archive()));
+        const { declared, entries } = zipEntries(bytes);
+        assert.equal(entries.length, declared, 'complete ZIP directory');
+        const byName = new Map(entries.map(entry => [entry.name, entry]));
+        assert.equal(byName.size, entries.length, 'no duplicate ZIP entries');
+        for (const file of [...Object.keys(SYSTEM), `_blobs/${BELL_ID}.svg`, `_blobs/${BADGE_ID}.png`]) {
+          const entry = byName.get(`${archiveRoot}/${file}`);
+          assert.ok(entry, file + ' is in the ZIP');
+          assert.deepEqual(unpackEntrySync(bytes, entry, 1024 * 1024), imported.get(file), file + ' is unchanged by export');
+        }
+      } finally {
+        await ctx.browser.dropDownloads();
+      }
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
