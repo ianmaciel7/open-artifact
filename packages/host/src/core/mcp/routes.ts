@@ -66,6 +66,8 @@ export interface McpRouteDeps {
   registrationRate?: RegistrationRate;
   /** The longest `ArtifactComments wait` (at most 25 s). */
   waitCapMs?: number;
+  /** How often an `ArtifactComments wait` reads the outbox again when no event came, ms (default 2 s). */
+  waitPollMs?: number;
   /** The bounds of an event stream's heartbeat, ms (tests); default `HOST_EVENT_HEARTBEAT` (`events.ts`). */
   eventHeartbeat?: EventStreamOptions['heartbeat'];
 }
@@ -323,7 +325,7 @@ export function mcpHandler(deps: McpRouteDeps): Handler<BaseCtx> {
     events: deps.services.events,
     endpoint: (agent, ctx, feedback) =>
       endpointOf(
-        new HostTools({ ctx, services: deps.services, config, agent, waitCapMs: deps.waitCapMs }),
+        new HostTools({ ctx, services: deps.services, config, agent, waitCapMs: deps.waitCapMs, ...(deps.waitPollMs ? { waitPollMs: deps.waitPollMs } : {}) }),
         deps.services.version,
         feedback,
         feedback && config.events?.delivery.includes('webhook')

@@ -28,7 +28,6 @@
   --color-tip-fg: var(--wbc-tip-fg);
   --shadow-chrome: var(--wbc-card-shadow);
   --shadow-chrome-popup: var(--wbc-popup-shadow);
-  --font-weight-control: 435;
 }
 
 :root {

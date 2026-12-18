@@ -7,6 +7,7 @@
  * elements/<id>         one element, without its id
  * board/claim-<key>     an agent claim: {x, y, w, h} and/or {ids}
  * board/timer           the shared timer (always replaced whole)
+ * board/pages           optional page metadata, replaced whole
  * board/inks            custom ink colors {colors: {"rrggbb": at}}
  * ```
  *
@@ -16,6 +17,7 @@
 
 import type { DocumentMap, DocumentValue } from '@openartifactsai/live-store/engine';
 import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, type Board, type BoardContent, type BoardElement, type BoardInk, type ClaimedArea, type ElementId, type HexColor, type StoredElement, type TimerFields } from './schema.ts';
+import { BOARD_PAGES_PATH, readBoardPages } from './pages.ts';
 import { persistedElementOf } from './derived.ts';
 import { EMPTY_SVG_DATA_URL, normalizeImageSource, svgBase64ToTextDataUrl } from './image-source.ts';
 import { canonicalValuesEqual, escapedJsonByteLength, jsonValueDepth } from './json.ts';
@@ -147,18 +149,32 @@ function reuseUnchanged(previous: DocumentMap | undefined, path: string, data: D
  * (its unchanged values are reused, its timer, inks and claims are kept when
  * the board does not carry them); `carry` puts dangling order ids back.
  */
-export function decomposeBoard(board: Board, previous?: DocumentMap, carry?: OrderCarry): Map<string, DocumentValue> {
+export function decomposeBoard(board: Board, previous?: DocumentMap, carry?: OrderCarry, experimentalPageMembership = false): Map<string, DocumentValue> {
   const documents = new Map<string, DocumentValue>();
   const order: ElementId[] = [];
   for (const element of board.content.elements) {
     const path = elementPath(element.id);
     if (documents.has(path)) continue;
     order.push(element.id);
-    documents.set(path, reuseUnchanged(previous, path, toStoredElement(element) as DocumentValue));
+    const stored = toStoredElement(element);
+    const prior = previous?.get(path)?.pageId;
+    const proposed = experimentalPageMembership ? element.pageId : undefined;
+    const pageId = typeof proposed === 'string' && ELEMENT_ID_PATTERN.test(proposed) ? proposed : prior;
+    const storedValue = stored.pageId === pageId ? stored : pageId === undefined
+      ? (({ pageId: _omitted, ...rest }) => rest)(stored)
+      : { ...stored, pageId };
+    documents.set(path, reuseUnchanged(previous, path, storedValue as DocumentValue));
   }
   const version = previous?.get(BOARD_META_PATH)?.v;
   const meta = createBoardMetaRecord(board.title, applyOrderCarry(order, carry), typeof version === 'number' && version > 1 ? version : 1);
   documents.set(BOARD_META_PATH, reuseUnchanged(previous, BOARD_META_PATH, meta as unknown as DocumentValue));
+  // Unsupported metadata is opaque: neither a legacy edit nor an explicit edit may overwrite it.
+  const previousPages = previous?.get(BOARD_PAGES_PATH);
+  const pages = (previousPages === undefined || readBoardPages(previousPages) !== null) && board.content.pages !== undefined
+    ? readBoardPages(board.content.pages)
+    : null;
+  if (pages !== null) documents.set(BOARD_PAGES_PATH, reuseUnchanged(previous, BOARD_PAGES_PATH, pages as unknown as DocumentValue));
+  else if (previousPages !== undefined) documents.set(BOARD_PAGES_PATH, previousPages);
   const timer =
     board.content.timer !== undefined ? reuseUnchanged(previous, BOARD_TIMER_PATH, { ...board.content.timer }) : previous?.get(BOARD_TIMER_PATH);
   if (timer !== undefined) documents.set(BOARD_TIMER_PATH, timer);
@@ -223,7 +239,10 @@ export function composeBoard(documents: DocumentMap): ComposedBoard {
   const claimed = [...documents].flatMap(([path, value]): ClaimedArea[] =>
     path.startsWith(BOARD_CLAIM_PREFIX) ? [{ ...value, key: path.slice(BOARD_CLAIM_PREFIX.length) } as ClaimedArea] : [],
   );
+  const rawPages = documents.get(BOARD_PAGES_PATH);
+  const pages = rawPages === undefined ? null : readBoardPages(rawPages);
   const content: BoardContent = {
+    ...(pages !== null ? { pages } : {}),
     elements: ordered,
     ...(timer !== undefined ? { timer } : {}),
     ...(inks !== undefined ? { inks } : {}),
@@ -234,7 +253,7 @@ export function composeBoard(documents: DocumentMap): ComposedBoard {
 
 /** True for documents that are always replaced whole (never patched). */
 export function isReplaceOnlyPath(path: string): boolean {
-  return path === BOARD_TIMER_PATH;
+  return path === BOARD_TIMER_PATH || path === BOARD_PAGES_PATH;
 }
 
 /**

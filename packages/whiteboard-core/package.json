@@ -5,7 +5,8 @@
   "type": "module",
   "description": "The Whiteboard artifact model: element schema and normalization, the document codec, geometry, arrows, hand-drawn ink, history, view context and the live sync engine.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./embed-runtime": "./src/embed-runtime.ts"
   },
   "dependencies": {
     "@openartifactsai/live-store": "0.26.2",

@@ -5,6 +5,7 @@
  */
 
 import { attributeValue, elementChildren, elementPath, styleMap, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
+import { componentName } from './text-edit.ts';
 import type { Address, BoardOp } from './ops.ts';
 import { loneShapeName, loneShapeOf } from './lone-shape.ts';
 
@@ -101,7 +102,14 @@ export function selectorOf(element: HtmlElement): string {
 /** Name and glyph of an element. */
 export function describeElement(element: HtmlElement, layout?: OutlineLayout): { name: string; glyph: OutlineGlyph } {
   const tag = element.tag;
-  if (tag === 'x-import' || tag === 'dc-import') return { name: 'Component', glyph: 'component' };
+  if (tag === 'x-import' || tag === 'dc-import') {
+    const binding = attributeValue(element, 'component-from-global-scope')?.trim() ?? '';
+    // Dynamic expressions are not component names; do not guess what they render.
+    const name = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(binding)
+      ? cut(componentName(binding), 48)
+      : 'Component';
+    return { name, glyph: 'component' };
+  }
   if (tag === 'sc-if') return { name: 'Conditional group', glyph: 'conditional' };
   if (tag === 'sc-for') return { name: 'Repeating group', glyph: 'repeat' };
   const shape = SHAPES[tag];

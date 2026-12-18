@@ -54,6 +54,7 @@ export {
 export { folderCells, folderIndex, folderLabel, folderTimes, listing, moveOptions, refusalWords, type Cell, type Entry, type Listing, type MoveOption, type MoveSubject } from './folders.ts';
 export { ArtifactsIcon, TYPE_ORDER, TypeIcon, typeStyle } from './look.tsx';
 export { createPageStore, StoreProvider, usePage, type DialogState, type FolderDialogState, type ImportDialogState, type Layout, type LoadStatus, type MoveConfirmState, folderProgressOf, type PageActions, type PageHost, type PageState, type PageStore, type PageStoreOptions, type Toast } from './store.ts';
+export { scopedViewStorage, viewScope } from './view-preferences.ts';
 export { injectStyles, PAGE_CSS, UPDATE_CSS } from './styles.ts';
 export { ago, useNow } from './time.ts';
 export { Action, UpdatePanel } from './updates.tsx';

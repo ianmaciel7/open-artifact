@@ -164,8 +164,61 @@ describe('CLI chores', () => {
     assert.match(stamped.designSystems[0].copiedAt, /^\d{4}-\d{2}-\d{2}T/);
     assert.equal((await run('ds-sync', design, '--check')).code, 0);
     assert.ok(!(await runCheck(design, 'design')).findings.some((f) => f.message.startsWith('Stale copy')));
+    const kept = join(design, 'project', 'ds', 'acme', 'custom-notes.md');
+    await writeFile(kept, 'Custom notes, do not overwrite.');
+    const beforeReview = await readFile(canvasFile, 'utf8');
+    const review = await run('ds-sync', design, 'acme', '--check');
+    assert.equal(review.code, 1);
+    assert.match(review.out.join('\n'), /review.*files absent from the source were kept/);
+    assert.doesNotMatch(review.out.join('\n'), /current|Run without --check/);
+    const jsonReview = await run('ds-sync', design, 'acme', '--check', '--json');
+    assert.equal(jsonReview.code, 1);
+    assert.deepEqual(JSON.parse(jsonReview.out.join('\n')).systems[0].removed, ['custom-notes.md']);
+    const noOp = await run('ds-sync', design, 'acme');
+    assert.equal(noOp.code, 0);
+    assert.equal(await readFile(kept, 'utf8'), 'Custom notes, do not overwrite.');
+    assert.equal(await readFile(canvasFile, 'utf8'), beforeReview, 'a no-op refresh leaves the revision/index intact');
     assert.equal((await run('ds-sync', design, 'nope')).code, 1);
     assert.equal((await run('ds-sync', board)).code, 1);
+  });
+
+  it('keeps an existing deck on its copy when the source and a different consumer are updated', async () => {
+    const source = join(dir, 'RefreshSource');
+    const designCopy = join(dir, 'RefreshDesign');
+    const deckCopy = join(dir, 'RefreshDeck');
+    const old = '{"color":"old"}';
+    const updated = '{"color":"new"}';
+    const tokenFile = 'ds/acme/tokens.json';
+    const noteFile = 'ds/acme/local-notes.md';
+    const notes = 'Deck-specific usage notes, retained across explicit refresh.';
+
+    await writeFiles(source, { 'project/design-system.json': '{"v":1,"title":"Acme"}', 'project/tokens.json': old });
+    for (const [root, type, index] of [[designCopy, 'design', 'canvas.json'], [deckCopy, 'slides', 'deck.json']] as const) {
+      const project = join(root, 'project');
+      await writeFiles(project, TYPES[type].scaffold('Copy', project));
+      const file = join(project, index);
+      const record = JSON.parse(await readFile(file, 'utf8'));
+      record.designSystems = [{ title: 'Acme', namespace: 'acme', artifact: source, copiedAt: '2026-01-01T00:00:00.000Z' }];
+      await writeFile(file, JSON.stringify(record));
+      await writeFiles(project, { [tokenFile]: old });
+    }
+    const deckProject = join(deckCopy, 'project');
+    const deckIndex = join(deckProject, 'deck.json');
+    const before = await readFile(deckIndex);
+    await writeFiles(deckProject, { [noteFile]: notes });
+
+    await writeFile(join(source, 'project', 'tokens.json'), updated);
+    assert.equal((await run('ds-sync', designCopy, 'acme')).code, 0);
+    assert.equal(await readFile(join(designCopy, 'project', tokenFile), 'utf8'), updated);
+
+    assert.equal((await run('ds-sync', deckCopy, 'acme', '--check')).code, 1);
+    assert.equal(await readFile(join(deckProject, tokenFile), 'utf8'), old);
+    assert.deepEqual(await readFile(deckIndex), before, 'checking did not stamp an update');
+
+    assert.equal((await run('ds-sync', deckCopy, 'acme')).code, 0);
+    assert.equal(await readFile(join(deckProject, tokenFile), 'utf8'), updated);
+    assert.equal(await readFile(join(deckProject, noteFile), 'utf8'), notes);
+    assert.notEqual(JSON.parse(await readFile(deckIndex, 'utf8')).designSystems[0].copiedAt, '2026-01-01T00:00:00.000Z');
   });
 
   it('deletes an upload only when nothing names it', async () => {

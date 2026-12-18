@@ -5,6 +5,7 @@ import {
   HISTORY_MESSAGES,
   applyBoardDiff,
   commitGroupMembershipChange,
+  commitBoardPageChange,
   createAnnouncedHistory,
   createBoardStepCommitter,
   createCommandHistory,
@@ -15,6 +16,7 @@ import {
   type HistoryStep,
 } from '../src/history.ts';
 import { parseBoardContent } from '../src/normalize.ts';
+import { addBoardPage, renameBoardPage } from '../src/pages.ts';
 import { MAX_BOARD_ELEMENTS, type ArrowElement, type BoardContent, type BoardElement, type ImageElement, type NoteElement, type TableElement } from '../src/schema.ts';
 import { tableFromGrid } from '../src/table.ts';
 
@@ -370,5 +372,37 @@ describe('board step committer', () => {
     assert.equal(find(doc.content(), 'n1')?.groups, undefined);
     assert.deepEqual(changed, [['n1', 'n2']]);
     assert.equal(commitGroupMembershipChange(doc, history, 'group', new Map([['n1', []]])), false);
+  });
+});
+
+describe('page manifest undo', () => {
+  it('adds, undoes and redoes a page without replacing elements', () => {
+    const original = board(note('n1', 'legacy'));
+    const doc = memoryDoc(original);
+    const steps: HistoryStep[] = [];
+    assert.equal(commitBoardPageChange(doc, { seed: (step) => steps.push(step) }, 'Add review', (p) => addBoardPage(p, 'review', 'Review')), true);
+    assert.equal(doc.content().pages?.pages.length, 2);
+    assert.equal(steps[0]?.canUndo?.(), true);
+    steps[0]?.undo();
+    assert.equal(doc.content().pages?.pages.length, 1);
+    assert.equal(steps[0]?.canDo?.(), true);
+    steps[0]?.do();
+    assert.equal(doc.content().pages?.pages.length, 2);
+    assert.strictEqual(doc.content().elements, original.elements);
+  });
+
+  it('refuses to undo over someone else’s elements or manifest changes', () => {
+    const doc = memoryDoc(board());
+    const steps: HistoryStep[] = [];
+    commitBoardPageChange(doc, { seed: (step) => steps.push(step) }, 'Add review', (p) => addBoardPage(p, 'review', 'Review'));
+    doc.setContent({ ...doc.content(), elements: [note('n2', 'remote', 0, { pageId: 'review' })] });
+    assert.equal(steps[0]?.canUndo?.(), false);
+    steps[0]?.undo();
+    assert.equal(doc.content().elements.length, 1);
+    assert.equal(doc.content().pages?.pages.length, 2);
+    doc.setContent({ elements: [], pages: renameBoardPage(doc.content().pages!, 'review', 'Remote rename') });
+    assert.equal(steps[0]?.canUndo?.(), false);
+    steps[0]?.undo();
+    assert.equal(doc.content().pages?.pages[1]?.title, 'Remote rename');
   });
 });

@@ -362,7 +362,7 @@ The site keeps the types people publish (`open-artifacts types publish`) and run
 - **Each artifact's object copies the type's files** (`index.html`, `artifact-type.json`, `artifact-type/`) from D1
   into its own SQLite on first use, keyed by `<uid>@<version>:<sha>`, and serves them `no-cache` with an ETag.
 - **A new version** reaches open pages through the site hub at once (about 0.1 s under `wrangler dev`); if the hub
-  left memory in between, an object with open pages finds it within 30 s. A delisted type keeps running; a removed
+  left memory in between, it still has the objects in its own SQLite (and wakes one that sleeps). A delisted type keeps running; a removed
   one's open objects close it.
 - **CPU**: keeping a 16 MiB package took about 50 ms of CPU locally (Node), its first copy into an object about
   40 ms: fine on Workers Paid, past the 10 ms of Workers Free.
@@ -495,15 +495,14 @@ An artifact's object should cost nothing while nobody changes it. What it does n
 - **No polling.** The type server watches the artifact's files by the writes it makes itself (`watch: 'events'`), so
   there is no folder or catalog poll; agent status comes from the site hub when the owner's Link connects or leaves,
   instead of a 3-second check. While pages are open, only two timers run: the type server's 25-second keep-alive and
-  the event stream's heartbeat (`OA_SSE_HEARTBEAT_MS`). An artifact of a published type adds a third: its object reads
-  the type's catalog row from D1 every 30 seconds while pages are open (one query), in case the site hub forgot to tell
-  it of a new version ([Published types](#published-types)).
+  the event stream's heartbeat (`OA_SSE_HEARTBEAT_MS`). An artifact of a published type adds none: the site hub keeps
+  which objects run which type in its own SQLite and tells them of a new version ([Published types](#published-types)).
 - **Closing when idle.** When the last page and socket have left, the type server closes the artifact after
   `OA_ROOM_IDLE_CLOSE_MS` (default 60000): no timers stay, and the object can be evicted. The next request opens the
   artifact again from its SQLite storage, with nothing lost.
 - **A `page` artifact** runs its frame core in the same object, opened on its first request and closed by the same
   rule (no page, no socket, no request for `OA_ROOM_IDLE_CLOSE_MS`). Its WebSockets are hibernatable too ([Hibernation](#hibernation)),
-  but a published type's 30-second check keeps its object in memory while pages are open. Its index of page
+  and a published type's no longer keeps its object in memory while pages are open. Its index of page
   hosts (which person each opaque part was made for, guests too) is a table in the object's SQLite storage, kept across
   evictions and dropped with the artifact.
 - **Agent presence.** When an artifact's object asks the hub whether its owner's agent is connected, the hub remembers
@@ -568,11 +567,11 @@ What is in memory, and what happens to it across a sleep:
 | The type server's `usedAt` (which of the owner's pages was used last) | lost: a walkthrough the agent starts goes to whichever of the owner's pages reconnects or speaks first |
 
 What still keeps an object in memory (no hibernation while it runs): an open event stream (SSE heartbeats), an open
-spreadsheet (its 60 s clock), an artifact of a published type with pages open (its 30 s type check), the type server's
+spreadsheet (its 60 s clock), the type server's
 idle-close timer for `OA_ROOM_IDLE_CLOSE_MS` after the last page leaves, a snapshot viewer's expiry `setTimeout`, the
 events-mode status deadline (`scheduleStatusDeadline`: the next agent status change that comes with time), the stores'
 and pages' debounce timers while they run, and the room's calls to the site hub that are not awaited (`hub.live`,
-`hub.forget`) until they answer. All but the first three end on their own; the object hibernates after them.
+`hub.forget`) until they answer. All but the first two end on their own; the object hibernates after them.
 
 Seen under `wrangler dev` (local workerd; `e2e/cloudflare-idle.test.mjs` and `e2e/cloudflare-hibernation.test.mjs`
 assert it): with only WebSockets open and nothing happening for 20–60 s, a new instance of the object took the sockets

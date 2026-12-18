@@ -28,6 +28,7 @@ Without an agent: the **Design system** tile on the home page starts one blank a
 hand** goes to its sections, where you add colors, type, spacing and assets yourself.
 
 ### Browse, edit & apply across artifacts
+- **Keyboard navigation**: Press Enter on a section in the navigation list to focus that section. While focus is in the navigation or content, press Control+F6 (Command+F6 on Mac) to move between the current section and its navigation entry.
 - **Edit tokens live**: Adjust hex/oklch colors, check contrast ratios across Light/Dark themes, tweak type scale/spacing, or drop brand media into asset groups.
 - **Reuse in other artifacts**: When creating a deck, UI design, dashboard, or film, tell your agent *"use our Acme design system"*.
 - **Keep in sync**: If a system is synced from code (`"editing": "code"`), edit the source code and ask your agent to re-sync.

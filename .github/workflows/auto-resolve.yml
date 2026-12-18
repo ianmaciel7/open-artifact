@@ -1,0 +1,112 @@
+# Hourly AI automation that inspects open PRs (merge conflicts, failing checks,
+# requested changes) and open Issues (without a linked open PR), invokes Gemini
+# CLI to implement fixes, validates with `npm run build && npm run check`, and
+# pushes updates or opens Draft PRs for human review (never auto-merges).
+#
+# Required repository secret:
+#   - GEMINI_API_KEY: Google Gemini API key
+# Optional repository secret:
+#   - AUTO_RESOLVE_TOKEN: Fine-grained PAT (contents/issues/pull-requests write)
+#     if you want PRs created by this workflow to automatically trigger `Check`.
+#     Falls back to the built-in `GITHUB_TOKEN`.
+# Optional repository variable:
+#   - AUTO_RESOLVE_MODEL: Gemini model name (default: gemini-2.5-pro)
+name: Auto-Resolve Issues & PRs
+
+on:
+  schedule:
+    # Run every hour at minute 0 (UTC).
+    - cron: '0 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to process (auto checks PRs first, then Issues)
+        type: choice
+        default: auto
+        options:
+          - auto
+          - prs
+          - issues
+      target_number:
+        description: Optional specific Issue or PR number to target
+        type: string
+        default: ''
+      max_items:
+        description: Maximum number of items to process in this run
+        type: string
+        default: '1'
+      model:
+        description: Gemini model override (blank uses AUTO_RESOLVE_MODEL or gemini-2.5-pro)
+        type: string
+        default: ''
+      dry_run:
+        description: Inspect and print the work queue without running Gemini or pushing
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  checks: read
+  actions: read
+
+concurrency:
+  group: auto-resolve
+  # Never interrupt an active agent run mid-edit; queue at most one pending run.
+  cancel-in-progress: false
+
+jobs:
+  auto-resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    name: Hourly Auto-Resolve
+    env:
+      GH_TOKEN: ${{ secrets.AUTO_RESOLVE_TOKEN || secrets.GITHUB_TOKEN }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      AUTO_RESOLVE_MODEL: ${{ inputs.model || vars.AUTO_RESOLVE_MODEL || 'gemini-2.5-pro' }}
+    steps:
+      - name: Verify GEMINI_API_KEY secret
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        run: |
+          if [ -z "${GEMINI_API_KEY}" ]; then
+            echo "::error::GEMINI_API_KEY secret is not configured. Add it under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.AUTO_RESOLVE_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Install Gemini CLI
+        if: ${{ !inputs.dry_run }}
+        run: npm install -g @google/gemini-cli
+
+      - name: Configure Git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Run hourly issue & PR resolver
+        shell: bash
+        run: |
+          ARGS=(--mode "${{ inputs.mode || 'auto' }}" --max-items "${{ inputs.max_items || '1' }}" --model "${AUTO_RESOLVE_MODEL}")
+          if [ -n "${{ inputs.target_number }}" ]; then
+            ARGS+=(--target "${{ inputs.target_number }}")
+          fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          node scripts/auto-resolve.mjs "${ARGS[@]}"
