@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addBoardPage, changeBoardPageElements, DEFAULT_BOARD_PAGE_ID, elementPageId, elementsForBoardPage, MAX_BOARD_PAGES, moveBoardPage, readBoardPages, renameBoardPage, reorderRawBoardPages } from '../src/pages.ts';
+import { addBoardPage, appendRawBoardPage, changeBoardPageElements, DEFAULT_BOARD_PAGE_ID, elementPageId, elementsForBoardPage, MAX_BOARD_PAGES, moveBoardPage, readBoardPages, renameBoardPage, reorderRawBoardPages } from '../src/pages.ts';
 
 test('legacy boards have an independent virtual default and do not require a store rewrite', () => {
   const legacy = readBoardPages(undefined)!;
@@ -111,4 +111,19 @@ test('reorder preserves raw page records and refuses stale orders and edges', ()
   assert.equal(reorderRawBoardPages(raw, [...order].reverse(), second.id, -1), null);
   assert.equal(reorderRawBoardPages(raw, order, second.id, 1), null);
   assert.equal(reorderRawBoardPages({ ...raw, v: 2 }, order, second.id, -1), null);
+});
+
+test('append preserves raw pages, validates the witnessed list and rejects invalid inputs', () => {
+  const seed = { id: 'page-1', title: 'Page 1', accent: 'green' };
+  const raw = { v: 1, pages: [seed] };
+  const appended = appendRawBoardPage(raw, ['page-1'], 'new-id', ' Draft ');
+  assert.deepEqual(appended, [seed, { id: 'new-id', title: 'Draft' }]);
+  assert.equal(appended?.[0], seed);
+  assert.equal(raw.pages.length, 1);
+  assert.equal(appendRawBoardPage(raw, ['stale'], 'new-id', 'Draft'), null);
+  assert.equal(appendRawBoardPage(raw, ['page-1'], 'page-1', 'Duplicate'), null);
+  assert.equal(appendRawBoardPage(raw, ['page-1'], 'new-id', '  '), null);
+  assert.equal(appendRawBoardPage({ ...raw, v: 2 }, ['page-1'], 'new-id', 'Draft'), null);
+  const full = { v: 1, pages: [seed, ...Array.from({ length: MAX_BOARD_PAGES - 1 }, (_, i) => ({ id: 'entry-' + i, title: 'Existing' }))] };
+  assert.equal(appendRawBoardPage(full, full.pages.map(({ id }) => id), 'new-id', 'Draft'), null);
 });

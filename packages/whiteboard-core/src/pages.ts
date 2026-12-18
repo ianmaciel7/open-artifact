@@ -73,6 +73,14 @@ export function moveBoardPage(record: BoardPagesRecord, id: string, afterId: str
   return pages.every((p, i) => p === record.pages[i]) ? record : { ...record, pages };
 }
 
+/** Append to a valid existing manifest without stripping fields from its raw entries. */
+export function appendRawBoardPage<T>(raw: { v: unknown; pages: T[] }, expected: readonly string[], id: string, title: string): (T | BoardPage)[] | null {
+  const pages = readBoardPages(raw);
+  if (!pages || expected.length !== pages.pages.length || !pages.pages.every((page, i) => page.id === expected[i])) return null;
+  const next = addBoardPage(pages, id, title);
+  return next === pages ? null : [...raw.pages, next.pages[next.pages.length - 1]!];
+}
+
 /** Move one step from the witnessed order, retaining each raw record and its extension fields. */
 export function reorderRawBoardPages<T>(raw: { v: unknown; pages: T[] }, expected: readonly string[], id: string, step: -1 | 1): T[] | null {
   const pages = readBoardPages(raw);

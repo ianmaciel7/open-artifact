@@ -9,7 +9,7 @@ import { until } from './lib/http.mjs';
 import { browserOff, install, removeTmp, skipFor, tmpDir, typePath } from './lib/target.mjs';
 
 const skip = process.env.VITE_WHITEBOARD_PAGE_PREVIEW !== '1' || browserOff || !findChrome() || skipFor('whiteboard');
-test('experimental Whiteboard picker switches the real canvas without exposing write tools', { skip, timeout: 90000 }, async () => {
+test('experimental Whiteboard picker switches pages and gates limited writes', { skip, timeout: 90000 }, async () => {
   const { dir } = install(typePath('whiteboard'));
   const home = tmpDir('page-preview-home');
   const run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('page-preview-server') });
@@ -22,7 +22,7 @@ test('experimental Whiteboard picker switches the real canvas without exposing w
   }
   try {
     record('board/meta', { v: 1, title: 'Two pages', order: ['legacy', 'review'] });
-    record('board/pages', { v: 1, pages: [{ id: 'review', title: 'Review' }, { id: 'page-1', title: 'Page 1' }] });
+    record('board/pages', { v: 1, extension: 'retain', pages: [{ id: 'review', title: 'Review' }, { id: 'page-1', title: 'Page 1' }] });
     record('elements/legacy', { type: 'note', x: 0, y: 0, text: 'Legacy element' });
     record('elements/review', { type: 'note', x: 0, y: 0, text: 'Review element', pageId: 'review' });
     const { url } = await run.json(['open', root, '--type', 'whiteboard', '--json']);
@@ -114,13 +114,34 @@ test('experimental Whiteboard picker switches the real canvas without exposing w
     assert.equal(await editing.evaluate("document.querySelector('select').value"), 'review');
     assert.equal(fs.readFileSync(reviewPath, 'utf8'), reviewBeforeRename);
     assert.equal(fs.readFileSync(legacyPath, 'utf8'), legacyBefore);
+    const createButton = "[...document.querySelectorAll('button')].find((button) => button.textContent === 'Create page')";
+    assert.equal(await preview.evaluate(createButton + ' === undefined'), true, 'no creation form in read-only preview');
+    assert.ok(await editing.waitFor(createButton + '?.disabled === true'));
+    await editing.evaluate("[...document.querySelectorAll('label')].find(label => label.textContent.trim() === 'New page name').querySelector('input').focus()");
+    await editing.type('Planning');
+    assert.ok(await editing.waitFor(createButton + '?.disabled === false'));
+    await editing.press('Enter');
+    await until(() => JSON.parse(fs.readFileSync(manifestPath, 'utf8')).pages.length === 3, 15000);
+    const withNew = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const newPage = withNew.pages[2];
+    assert.match(newPage.id, /^[a-f0-9-]{36}$/);
+    assert.deepEqual(withNew, { v: 1, extension: 'retain', pages: [...expectedOrder, { id: newPage.id, title: 'Planning' }] });
+    assert.ok(await editing.waitFor("document.body.innerText.includes('Page created.')"));
+    assert.equal(await editing.evaluate("document.querySelector('select').value"), 'review');
+    assert.equal(fs.readFileSync(reviewPath, 'utf8'), reviewBeforeRename);
+    assert.equal(fs.readFileSync(legacyPath, 'utf8'), legacyBefore);
+    assert.deepEqual(fs.readdirSync(path.join(root, 'db/elements')).sort(), ['legacy.json', 'review.json']);
     await editing.close();
     entry.searchParams.delete('open_artifacts_page_edit');
     const verified = await browser.load(entry.href, { ready: "document.querySelector('#wb-review')?.textContent.includes('Edited on Review')" });
     assert.equal(await verified.evaluate("!document.querySelector('#wb-legacy') && !document.querySelector('textarea')"), true);
     assert.equal(await verified.evaluate("document.querySelector('select option[value=review]').textContent"), 'Review renamed');
-    assert.deepEqual(await verified.evaluate("[...document.querySelector('select').options].map(option => option.value)"), ['page-1', 'review']);
+    assert.deepEqual(await verified.evaluate("[...document.querySelector('select').options].map(option => option.value)"), ['page-1', 'review', newPage.id]);
     await verified.close();
+    entry.searchParams.set('open_artifacts_page', newPage.id);
+    const blank = await browser.load(entry.href, { ready: "document.querySelector('select')?.selectedOptions[0]?.text === 'Planning'" });
+    assert.equal(await blank.evaluate("!document.querySelector('#wb-legacy, #wb-review')"), true);
+    await blank.close();
 
   } finally {
     await browser?.close();

@@ -17,7 +17,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { MAX_BOARD_PAGE_TITLE_LENGTH, MAX_TEXT_CHARS, type BoardPage, type NoteElement } from '@openartifactsai/whiteboard-core';
+import { MAX_BOARD_PAGES, MAX_BOARD_PAGE_TITLE_LENGTH, MAX_TEXT_CHARS, type BoardPage, type NoteElement } from '@openartifactsai/whiteboard-core';
 import { VideoShrinkNotice } from '@openartifactsai/editor-kit/video-shrink/notice';
 import { EmptyState } from '@openartifactsai/ui';
 import { LoaderCircle, TriangleAlert } from 'lucide-react';
@@ -31,7 +31,7 @@ import { NextItemOffer } from './selection/NextItemOffer.tsx';
 import { SelectionOverlay } from './selection/SelectionOverlay.tsx';
 import { useBoardRecovery, showBoardMedia } from './services/load-recovery.ts';
 import { pagePreviewEnabled, resolvePreviewPageId, selectPreviewPage, usePagePreview } from './services/page-preview.ts';
-import { canEditPreviewNote, renamePreviewPage, reorderPreviewPage, savePreviewNote } from './services/page-preview-edit.ts';
+import { canEditPreviewNote, createPreviewPage, renamePreviewPage, reorderPreviewPage, savePreviewNote } from './services/page-preview-edit.ts';
 import { canExportPagePreview, exportPagePreview } from './services/page-preview-export.ts';
 import { startBoard } from './services/boot.ts';
 import { waitForViewportReady } from './services/reveal.ts';
@@ -202,6 +202,7 @@ function ReadOnlyPagePreview() {
         onClick={() => void exportPage()}>Export this page (JSON)</button>}
       {exportStatus && <div role="status">{exportStatus}</div>}
       {canEditPreviewNote() && activePage && pages && <div key={activePage.id}><PreviewPageRename page={activePage} /><PreviewPageOrder page={activePage} pages={pages} /></div>}
+      {canEditPreviewNote() && pages && <PreviewPageCreate pages={pages} />}
       {canEditPreviewNote() && note && <div className="mt-2">
         <label>Note on this page <select value={note.id} onChange={(event) => setNoteId(event.currentTarget.value)}>
           {notes.map((item) => <option key={item.id} value={item.id}>{item.text.trim().slice(0, 40) || item.id}</option>)}
@@ -277,4 +278,25 @@ function PreviewPageOrder({ page, pages }: { page: BoardPage; pages: readonly Bo
     <button type="button" disabled={saving || index < 0 || index >= pages.length - 1} onClick={() => void move(1)}>Move page later</button>
     {message && <div role="status">{message}</div>}
   </div>;
+}
+
+function PreviewPageCreate({ pages }: { pages: readonly BoardPage[] }) {
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const full = pages.length >= MAX_BOARD_PAGES;
+  return <form onSubmit={async (event) => {
+    event.preventDefault();
+    if (full || saving || !draft.trim()) return;
+    setSaving(true);
+    const created = await createPreviewPage(pages.map(({ id }) => id), draft);
+    if (created) setDraft('');
+    setMessage(created ? 'Page created. Select it from the page list.' : 'Page creation refused. Check the page list before retrying.');
+    setSaving(false);
+  }}>
+    <label>New page name <input maxLength={MAX_BOARD_PAGE_TITLE_LENGTH} value={draft} disabled={saving || full}
+      onChange={(event) => setDraft(event.currentTarget.value)} /></label>
+    <button type="submit" disabled={saving || full || !draft.trim()}>Create page</button>
+    {full ? <div role="status">Page limit reached.</div> : message && <div role="status">{message}</div>}
+  </form>;
 }

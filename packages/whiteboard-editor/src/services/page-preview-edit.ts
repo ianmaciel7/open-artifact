@@ -1,4 +1,4 @@
-import { BOARD_PAGES_PATH, readBoardPages, renameBoardPage, reorderRawBoardPages, DEFAULT_BOARD_PAGE_ID, documentSha256, elementPath, elementsForBoardPage, MAX_TEXT_CHARS } from '@openartifactsai/whiteboard-core';
+import { appendRawBoardPage, BOARD_PAGES_PATH, readBoardPages, renameBoardPage, reorderRawBoardPages, DEFAULT_BOARD_PAGE_ID, documentSha256, elementPath, elementsForBoardPage, MAX_TEXT_CHARS } from '@openartifactsai/whiteboard-core';
 import { pagePreviewEditRequested, resolvePreviewPageId, usePagePreview } from './page-preview.ts';
 import { maybeSession } from './session.ts';
 import { liveBoard } from './sync.ts';
@@ -69,6 +69,25 @@ export async function reorderPreviewPage(id: string, expected: readonly string[]
     const raw = await session.db.get(BOARD_PAGES_PATH);
     if (!raw || !Array.isArray(raw.pages) || !isActive()) return false;
     const pages = reorderRawBoardPages({ v: raw.v, pages: raw.pages }, expected, id, step);
+    if (!pages) return false;
+    await doc.writeNow([{ op: 'update', path: BOARD_PAGES_PATH, patch: { pages }, ifMatch: documentSha256(raw) }]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Adds one empty page to a valid manifest, without creating or rewriting any element record. */
+export async function createPreviewPage(expected: readonly string[], title: string): Promise<boolean> {
+  const doc = liveBoard();
+  const session = maybeSession();
+  const canWrite = () => doc && liveBoard() === doc && canEditPreviewNote();
+  if (!doc || !session || !canWrite()) return false;
+  try {
+    const raw = await session.db.get(BOARD_PAGES_PATH);
+    if (!raw || !Array.isArray(raw.pages) || !canWrite()) return false;
+    const id = crypto.randomUUID();
+    const pages = appendRawBoardPage({ v: raw.v, pages: raw.pages }, expected, id, title);
     if (!pages) return false;
     await doc.writeNow([{ op: 'update', path: BOARD_PAGES_PATH, patch: { pages }, ifMatch: documentSha256(raw) }]);
     return true;
