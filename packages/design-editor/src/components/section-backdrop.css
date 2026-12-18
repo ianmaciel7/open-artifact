@@ -67,16 +67,19 @@
   pointer-events: none;
   z-index: 2;
   --section-hover-ink: #184f95;
+  --section-selection: #2563eb;
   --section-paper: var(--section-paper-light);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .design-section-controls {
     --section-hover-ink: #8ab4f8;
+    --section-selection: #60a5fa;
     --section-paper: var(--section-paper-dark);
   }
 }
 :root[data-theme="dark"] .design-section-controls {
   --section-hover-ink: #8ab4f8;
+  --section-selection: #60a5fa;
   --section-paper: var(--section-paper-dark);
 }
 .design-section-handle {
@@ -131,14 +134,10 @@
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
 }
 
-/* Selection outlines the entire section without blocking any artboard hit targets. */
+/* Match the Whiteboard selection frame while leaving its interior and artboards interactive. */
 .design-section-selected-frame {
   position: absolute;
   pointer-events: none;
-  overflow: visible;
-}
-.design-section-selected-frame path {
-  fill: none;
-  stroke: var(--color-chrome-accent);
-  stroke-width: 1.5;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1.5px var(--section-selection);
 }

@@ -166,9 +166,10 @@ it('Design sections render on their own page without intercepting artboards', { 
         const outline = document.querySelector('${selectedFrame}');
         const frame = document.querySelector('${first}');
         const a = outline.getBoundingClientRect(), b = frame.getBoundingClientRect();
-        return [getComputedStyle(outline).pointerEvents, getComputedStyle(outline.querySelector('path')).fill,
+        const style = getComputedStyle(outline);
+        return [style.pointerEvents, style.backgroundColor, style.borderRadius, style.boxShadow.endsWith('0px 0px 0px 1.5px'),
           Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1];
-      })()`), ['none', 'none', true]);
+      })()`), ['none', 'rgba(0, 0, 0, 0)', '2px', true, true]);
       assert.deepEqual(index().boards['Main.dc.html'], boardBefore);
       await edit.evaluate(`document.querySelector('[data-canvas-surface]').focus()`);
       assert.ok(await edit.waitFor(`!document.querySelector('${selectedFrame}')`));
