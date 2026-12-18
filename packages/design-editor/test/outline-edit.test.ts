@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseDcDocument, parseTemplate } from '@openartifactsai/dc';
 import { applyOp, type BoardOp } from '../src/lib/ops.ts';
-import { acceptsChildren, isHiddenLayer, renameOp, reorderOp, visibilityOps } from '../src/lib/outline.ts';
+import { acceptsChildren, describeElement, isHiddenLayer, renameOp, reorderOp, visibilityOps } from '../src/lib/outline.ts';
 
 const board = (template: string) => `<!doctype html>
 <html lang="en">
@@ -157,5 +157,19 @@ describe('layers: rows follow their element through a move', async () => {
     const map = carryTids(before, after);
     assert.equal(map.get(svg(before)), svg(after));
     assert.equal(map.get(p(before)), p(after));
+  });
+});
+
+describe('layers: component identification', () => {
+  it('shows the name of a statically bound Design System instance', () => {
+    const model = parseTemplate('<x-import component-from-global-scope="Acme.Navigation.Item"></x-import>');
+    assert.deepEqual(describeElement(model.elements[0]!), { name: 'Navigation.Item', glyph: 'component' });
+  });
+
+  it('keeps a generic name for dynamic and unspecified components', () => {
+    const model = parseTemplate('<x-import component-from-global-scope="{{ choice }}"></x-import><dc-import></dc-import>');
+    for (const element of model.elements) {
+      assert.deepEqual(describeElement(element), { name: 'Component', glyph: 'component' });
+    }
   });
 });
