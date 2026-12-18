@@ -7,7 +7,7 @@
  * Kept narrow on purpose: GitHub release downloads only (and GitHub's own asset hosts after its redirects), never a
  * private address, bounded download, unpacked size and file count, plain files and folders only.
  */
-import { readGzipTar, readTarBounded, TarRefusal } from '@openartifactsai/server-sdk/tar';
+import { readGzipTar, readTarBounded, TarRefusal } from '@openartifactsai/protocol/tar';
 import { httpError } from '../http.ts';
 import { isPrivateAddress } from './config.ts';
 import type { CimdDeps } from './cimd.ts';

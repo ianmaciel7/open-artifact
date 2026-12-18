@@ -7,7 +7,7 @@
 import { isHostedFileCopyType } from '@openartifactsai/protocol';
 import { ARCHIVE_CONTENT_TYPE, askRequestText, type ArtifactDetail, type AskRequest, type CloudAskAnswer, type UpdateArtifactRequest, type WakeRequestItem } from '@openartifactsai/protocol';
 import { newArtifactId, purgeArtifact } from '../catalog/catalog.ts';
-import { NATIVE_TAR_PACKED_BYTES } from '@openartifactsai/server-sdk/tar';
+import { NATIVE_TAR_PACKED_BYTES } from '@openartifactsai/protocol/tar';
 import { importPrivateArchive, requirePrivateArchiveFolder, validateArchiveImportFields } from './archive-import.ts';
 import { randomId, sha256Hex } from '../crypto.ts';
 import { loadPrincipal, principalRef, type PrincipalRef } from '../authz/access.ts';

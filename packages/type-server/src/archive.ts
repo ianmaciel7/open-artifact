@@ -27,7 +27,7 @@ import {
   type CheckedZipFile,
   type ZipEntry,
 } from '@openartifactsai/server-sdk/zip';
-import { NATIVE_TAR_FILES, NATIVE_TAR_FILE_BYTES, NATIVE_TAR_PACKED_BYTES, readGzipTar, TarRefusal } from '@openartifactsai/server-sdk/tar';
+import { NATIVE_TAR_FILES, NATIVE_TAR_FILE_BYTES, NATIVE_TAR_PACKED_BYTES, readGzipTar, TarRefusal } from '@openartifactsai/protocol/tar';
 import { HttpError } from './http.ts';
 import { MAX_FILE_BYTES } from './store.ts';
 

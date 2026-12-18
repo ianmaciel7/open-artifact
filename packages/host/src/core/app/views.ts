@@ -3,7 +3,7 @@
  * `HomeBoot`.
  */
 
-import { NATIVE_TAR_PACKED_BYTES } from '@openartifactsai/server-sdk/tar';
+import { NATIVE_TAR_PACKED_BYTES } from '@openartifactsai/protocol/tar';
 import { ARTIFACT_ID, shellPath, type ArtifactView, type CloudAgentView, type HomeBoot, type ShellBoot, type ShellCloud } from '@openartifactsai/protocol';
 import { principalRef, type CachedAccess } from '../authz/access.ts';
 import { folderRoles } from '../authz/folders.ts';
