@@ -621,6 +621,56 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
     }
   });
 
+  it('opens the focused item context menu with Shift+F10 and returns focus on Escape', T, async () => {
+    const page = await load();
+    try {
+      for (const layout of ['grid', 'list']) {
+        if (layout === 'list') await clickOn(page, '.oa-tool[aria-label="List view"]');
+        for (const row of [card(NOTES), folderCard(MINE)]) {
+          const trigger = `${row} .oa-${layout === 'grid' ? 'card' : 'row'}`;
+          const more = `${row} button[aria-haspopup="menu"]`;
+          await page.evaluate(`${q(trigger)}.focus()`);
+          assert.equal(await page.evaluate(`document.activeElement === ${q(trigger)}`), true);
+          for (const type of ['rawKeyDown', 'keyUp']) {
+            await page.cdp('Input.dispatchKeyEvent', { type, key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+          }
+          assert.ok(await page.waitFor("document.activeElement?.closest('.oa-menu')", 5000), `Shift+F10 focuses a menu item in ${layout}: ${row}`);
+          await closeMenu(page);
+          assert.equal(await page.evaluate(`document.activeElement === ${q(more)}`), true);
+        }
+      }
+      assert.deepEqual(page.problems, []);
+    } finally { await page.close(); }
+  });
+
+  it('clamps a context menu at the right edge and leaves search editing native', T, async () => {
+    const page = await load();
+    try {
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 640, height: 580, deviceScaleFactor: 1, mobile: false });
+      await page.colorScheme('dark');
+      await page.cdp('Page.reload', { ignoreCache: true });
+      assert.ok(await page.waitFor("document.querySelector('.oa-page')?.dataset.theme === 'dark'", 5000), 'the compact list uses the dark theme');
+      await clickOn(page, '.oa-tool[aria-label="List view"]');
+      const row = `.oa-list ${card(NOTES)}`;
+      await middle(page, row);
+      const [x, y] = await page.evaluate(`(() => { const r = ${q(`${row} .oa-row`)}.getBoundingClientRect(); return [Math.min(innerWidth - 3, r.right - 3), r.top + r.height / 2]; })()`);
+      await page.rightClick(x, y);
+      assert.ok(await page.waitFor("document.activeElement?.closest('.oa-menu')", 5000));
+      const bounds = await page.evaluate(`(() => { const r = ${q('.oa-menu')}.getBoundingClientRect(); return { right: r.right, bottom: r.bottom, width: r.width, vw: innerWidth, vh: innerHeight }; })()`);
+      assert.ok(x + bounds.width > bounds.vw, 'the click requires horizontal clamping');
+      assert.ok(bounds.right <= bounds.vw - 7 && bounds.bottom <= bounds.vh - 7, JSON.stringify(bounds));
+      await closeMenu(page);
+      await clickOn(page, '.oa-tools .oa-tool[aria-label="Search artifacts"]');
+      const input = '.oa-search input';
+      await page.evaluate(`window.lastEditingContextMenu = null; document.addEventListener('contextmenu', e => { window.lastEditingContextMenu = { input: e.target === ${q(input)}, cancelled: e.defaultPrevented, trusted: e.isTrusted }; }, {once:true})`);
+      await page.rightClick(...await middle(page, input));
+      assert.ok(await page.waitFor('window.lastEditingContextMenu !== null', 5000));
+      assert.deepEqual(await page.evaluate('window.lastEditingContextMenu'), { input: true, cancelled: false, trusted: true });
+      assert.equal(await page.evaluate("!!document.querySelector('.oa-menu')"), false);
+      assert.deepEqual(page.problems, []);
+    } finally { await page.close(); }
+  });
+
   it('puts the hosted Duplicate action right after Copy link from both menu triggers', T, async () => {
     const page = await ctx.browser.load(new URL('?duplicate-menu', ctx.url).href, { ready: SITE_HOME, ignore: IGNORE });
     const owned = card('art_pageowner1');
