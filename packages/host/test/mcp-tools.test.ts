@@ -133,7 +133,12 @@ describe('MCP tools', () => {
     // A redirect away from GitHub's asset hosts is refused.
     const away = await host.tool(adaToken, 'Artifact', { ...input, package: { url: release.replace('ds-1', 'ds-2'), sha256: digest } });
     assert.match(String((away.error as { message: string }).message), /redirected/);
-    const written = await host.tool(adaToken, 'Artifact', input);
+    // A client with a cached schema that predates package sends it as JSON text; text that is not the object is refused.
+    const before = fetched.length;
+    assert.ok((await host.tool(adaToken, 'Artifact', { ...input, package: 'not json' })).error);
+    assert.ok((await host.tool(adaToken, 'Artifact', { ...input, package: JSON.stringify([release, digest]) })).error);
+    assert.equal(fetched.length, before);
+    const written = await host.tool(adaToken, 'Artifact', { ...input, package: JSON.stringify(input.package) });
     assert.equal(written.error, undefined, JSON.stringify(written));
     const paths = (written.written as Array<{ path: string }>).map((w) => w.path).sort();
     assert.deepEqual(paths, ['project/a.txt', 'project/lib/b.js', 'project/old.txt']);
