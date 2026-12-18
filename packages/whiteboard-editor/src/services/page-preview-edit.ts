@@ -47,7 +47,10 @@ export async function renamePreviewPage(id: string, expected: string, title: str
     if (next === pages) return false;
     // Preserve extension fields and untouched entries verbatim rather than serializing the normalized read model.
     const nextTitle = next.pages.find((page) => page.id === id)!.title;
-    const patch = raw.pages.map((page) => page.id === id ? { ...page, title: nextTitle } : page);
+    const patch = raw.pages.map((page) =>
+      page !== null && typeof page === 'object' && !Array.isArray(page) && page.id === id
+        ? { ...page, title: nextTitle }
+        : page);
     await doc.writeNow([{ op: 'update', path: BOARD_PAGES_PATH, patch: { pages: patch }, ifMatch: documentSha256(raw) }]);
     return true;
   } catch {
