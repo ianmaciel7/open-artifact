@@ -58,5 +58,17 @@ export { scopedViewStorage, viewScope } from './view-preferences.ts';
 export { injectStyles, PAGE_CSS, UPDATE_CSS } from './styles.ts';
 export { ago, useNow } from './time.ts';
 export { Action, UpdatePanel } from './updates.tsx';
+export {
+  bulkCapabilities,
+  bulkMoveOptions,
+  marqueeSelection,
+  parseSelectionKey,
+  pruneSelection,
+  rangeSelection,
+  selectionKey,
+  toggleSelection,
+  type BulkCapabilities,
+  type SelectionSubject,
+} from './selection.ts';
 export * from './settings/index.ts';
 export * from './library/index.ts';

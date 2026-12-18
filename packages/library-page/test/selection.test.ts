@@ -1,0 +1,347 @@
+/**
+ * Multi-selection helpers, bulk capabilities, bulk Move options, and store selection/bulk actions.
+ */
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { FOLDER_LIMITS } from '@openartifactsai/protocol';
+import type { FolderApi, PageApi } from '../src/api.ts';
+import { en, fill, type Translate } from '../src/i18n.ts';
+import { RouteError, type PageArtifact, type PageFolder } from '../src/library/routes.ts';
+import {
+  bulkCapabilities,
+  bulkMoveOptions,
+  marqueeSelection,
+  parseSelectionKey,
+  pruneSelection,
+  rangeSelection,
+  selectionKey,
+  toggleSelection,
+} from '../src/selection.ts';
+import { createPageStore, type PageHost } from '../src/store.ts';
+
+const t: Translate = (key, params) => fill(en[key], params);
+const ALL: PageFolder['can'] = ['add_artifact', 'add_child', 'delete', 'delete_keeps', 'move', 'rename'];
+
+const art = (id: string, over: Partial<PageArtifact> = {}): PageArtifact => ({
+  id,
+  root: `/work/${id}`,
+  type: 'docs',
+  typeTitle: 'Docs',
+  sessionId: '',
+  ownerStatus: null,
+  title: id,
+  openedAt: '2026-12-01T00:00:00.000Z',
+  createdAt: '2026-11-01T00:00:00.000Z',
+  updatedAt: '2026-12-01T00:00:00.000Z',
+  pinned: false,
+  shared: false,
+  thumbnail: null,
+  openable: true,
+  viewUrl: `http://127.0.0.1:1/a/${id}`,
+  folderId: null,
+  ...over,
+});
+
+const fold = (id: string, name: string, parentId: string | null = null, over: Partial<PageFolder> = {}): PageFolder => ({
+  id,
+  name,
+  parentId,
+  path: [],
+  createdAt: '2026-11-01T00:00:00.000Z',
+  updatedAt: '2026-11-01T00:00:00.000Z',
+  pinned: false,
+  etag: '1',
+  shared: false,
+  can: ALL,
+  ...over,
+});
+
+describe('selection keys and pure operations', () => {
+  it('builds and parses selection keys cleanly', () => {
+    assert.equal(selectionKey({ kind: 'artifact', id: 'a1' }), 'artifact:a1');
+    assert.equal(selectionKey({ kind: 'folder', id: 'fld_1:2' }), 'folder:fld_1:2');
+    assert.deepEqual(parseSelectionKey('artifact:a1'), { kind: 'artifact', id: 'a1' });
+    assert.deepEqual(parseSelectionKey('folder:fld_1:2'), { kind: 'folder', id: 'fld_1:2' });
+    assert.equal(parseSelectionKey('artifact:'), null);
+    assert.equal(parseSelectionKey('folder:'), null);
+    assert.equal(parseSelectionKey('other:x'), null);
+  });
+
+  it('toggles keys without duplicates', () => {
+    assert.deepEqual(toggleSelection([], 'artifact:a1'), ['artifact:a1']);
+    assert.deepEqual(toggleSelection(['artifact:a1', 'folder:f1'], 'artifact:a1'), ['folder:f1']);
+    assert.deepEqual(toggleSelection(['artifact:a1', 'artifact:a1', 'folder:f1'], 'artifact:a2'), ['artifact:a1', 'folder:f1', 'artifact:a2']);
+  });
+
+  it('computes visual range selections (forward, reverse, additive, and fallback anchor)', () => {
+    const order = ['folder:f1', 'folder:f2', 'artifact:a1', 'artifact:a2', 'artifact:a3'];
+    assert.deepEqual(rangeSelection(order, 'folder:f1', 'artifact:a2', false, []), ['folder:f1', 'folder:f2', 'artifact:a1', 'artifact:a2']);
+    assert.deepEqual(rangeSelection(order, 'artifact:a2', 'folder:f2', false, ['artifact:a3']), ['folder:f2', 'artifact:a1', 'artifact:a2']);
+    assert.deepEqual(rangeSelection(order, 'artifact:a1', 'artifact:a3', true, ['folder:f1']), ['folder:f1', 'artifact:a1', 'artifact:a2', 'artifact:a3']);
+    assert.deepEqual(rangeSelection(order, null, 'artifact:a2', false, []), ['artifact:a2']);
+    assert.deepEqual(rangeSelection(order, 'missing', 'artifact:a2', false, []), ['artifact:a2']);
+    assert.deepEqual(rangeSelection(order, 'folder:f1', 'missing', false, ['folder:f1']), ['folder:f1']);
+  });
+
+  it('computes marquee replacement and XOR toggle mode', () => {
+    assert.deepEqual(marqueeSelection(['artifact:a1'], ['artifact:a2', 'artifact:a2', 'folder:f1'], false), ['artifact:a2', 'folder:f1']);
+    assert.deepEqual(marqueeSelection(['artifact:a1', 'artifact:a2'], ['artifact:a2', 'folder:f1', 'folder:f1'], true), ['artifact:a1', 'folder:f1']);
+    assert.deepEqual(marqueeSelection(['artifact:a1'], [], true), ['artifact:a1']);
+    assert.deepEqual(marqueeSelection(['artifact:a1'], [], false), []);
+  });
+
+  it('prunes invisible keys while keeping order', () => {
+    assert.deepEqual(pruneSelection(['folder:f1', 'artifact:gone', 'artifact:a1', 'folder:f1'], new Set(['artifact:a1', 'folder:f1'])), ['folder:f1', 'artifact:a1']);
+  });
+});
+
+describe('bulkCapabilities', () => {
+  it('returns disabled capabilities when selection is empty', () => {
+    assert.deepEqual(bulkCapabilities([], [], { hasFolders: true, localFolders: true, allFolders: [] }), {
+      count: 0,
+      canPin: false,
+      pinTarget: true,
+      canMove: false,
+      canDelete: false,
+    });
+  });
+
+  it('computes pinTarget based on whether all selected items are pinned', () => {
+    const f1 = fold('f1', 'F1', null, { pinned: true });
+    const a1 = art('a1', { pinned: true });
+    const a2 = art('a2', { pinned: false });
+    assert.deepEqual(bulkCapabilities([f1], [a1], { hasFolders: true, localFolders: true, allFolders: [f1] }), {
+      count: 2,
+      canPin: true,
+      pinTarget: false,
+      canMove: true,
+      canDelete: true,
+    });
+    assert.equal(bulkCapabilities([f1], [a1, a2], { hasFolders: true, localFolders: true, allFolders: [f1] }).pinTarget, true);
+  });
+
+  it('gates move and delete on mixed permissions and local shared folders', () => {
+    const ownerFolder = fold('f_own', 'Mine', null, { role: 'owner', can: [...ALL, 'share'] });
+    const editorFolder = fold('f_ed', 'Edited', null, { role: 'editor', can: ['add_artifact', 'add_child'] });
+    const ownerArt = art('a_own', { role: 'owner' });
+    const viewerArt = art('a_view', { role: 'viewer' });
+    const editorArt = art('a_ed', { role: 'editor' });
+
+    assert.deepEqual(bulkCapabilities([ownerFolder], [ownerArt], { hasFolders: true, localFolders: false, allFolders: [ownerFolder] }), {
+      count: 2,
+      canPin: true,
+      pinTarget: true,
+      canMove: true,
+      canDelete: true,
+    });
+    assert.deepEqual(bulkCapabilities([], [ownerArt, viewerArt], { hasFolders: true, localFolders: false, allFolders: [] }), {
+      count: 2,
+      canPin: true,
+      pinTarget: true,
+      canMove: false,
+      canDelete: false,
+    });
+    assert.deepEqual(bulkCapabilities([editorFolder], [editorArt], { hasFolders: true, localFolders: false, allFolders: [editorFolder] }), {
+      count: 2,
+      canPin: true,
+      pinTarget: true,
+      canMove: false,
+      canDelete: false,
+    });
+    assert.equal(bulkCapabilities([], [ownerArt], { hasFolders: false, localFolders: false, allFolders: [] }).canMove, false);
+
+    const share = (id: string) => ({
+      id,
+      url: `https://x.test/f/${id}`,
+      endpoint: 'https://x.test',
+      auto: false,
+      allow_copy: false,
+      updated_at: '2026-12-01T00:00:00.000Z',
+      members: {},
+    });
+    const localShared = fold('f_shared', 'Shared', null, { shared: true, shares: { official: share('s1') } });
+    const parentOfShared = fold('f_parent', 'Parent', null);
+    const childShared = fold('f_child', 'Child', 'f_parent', { shared: true, shares: { official: share('s2') } });
+    assert.equal(bulkCapabilities([localShared], [], { hasFolders: true, localFolders: true, allFolders: [localShared] }).canDelete, false);
+    assert.equal(bulkCapabilities([parentOfShared], [], { hasFolders: true, localFolders: true, allFolders: [parentOfShared, childShared] }).canDelete, false);
+    assert.equal(bulkCapabilities([localShared], [], { hasFolders: true, localFolders: false, allFolders: [localShared] }).canDelete, true);
+  });
+});
+
+describe('bulkMoveOptions', () => {
+  it('combines destination refusals across multiple selected items', () => {
+    const f1 = fold('f1', 'One');
+    const f2 = fold('f2', 'Two');
+    const f2Child = fold('f2c', 'Sub', 'f2');
+    const aRoot = art('a1', { folderId: null });
+    const aInF1 = art('a2', { folderId: 'f1' });
+    const opts = bulkMoveOptions(
+      [{ kind: 'artifact', id: 'a1' }, { kind: 'artifact', id: 'a2' }, { kind: 'folder', id: 'f2' }],
+      [f1, f2, f2Child],
+      [aRoot, aInF1],
+      FOLDER_LIMITS,
+      { noFolder: 'No folder', locale: 'en' },
+    );
+    const byId = new Map(opts.map((o) => [o.id ?? '', o.refusal]));
+    assert.equal(byId.get(''), null, 'not all items are at root');
+    assert.equal(byId.get('f1'), null, 'a1 and f2 are not in f1 yet');
+    assert.equal(byId.get('f2'), 'self', 'cannot move f2 into itself');
+    assert.equal(byId.get('f2c'), 'inside', 'cannot move f2 into its child');
+
+    const rootOnly = bulkMoveOptions(
+      [{ kind: 'artifact', id: 'a1' }, { kind: 'folder', id: 'f1' }],
+      [f1, f2],
+      [aRoot, aInF1],
+      FOLDER_LIMITS,
+      { noFolder: 'No folder', locale: 'en' },
+    );
+    assert.equal(rootOnly.find((o) => o.id === null)?.refusal, 'here', 'both already at root');
+  });
+});
+
+describe('store selection and bulk actions', () => {
+  function makeStore(options: {
+    artifacts?: PageArtifact[];
+    folders?: PageFolder[];
+    move?: FolderApi['move'];
+  }) {
+    let artifacts = [...(options.artifacts ?? [])];
+    let folders = [...(options.folders ?? [])];
+    const updatedArtifacts: Array<{ id: string; pinned?: boolean }> = [];
+    const updatedFolders: Array<{ id: string; pinned?: boolean }> = [];
+    const removedArtifacts: string[] = [];
+    const removedFolders: Array<{ id: string; contents?: 'up' }> = [];
+
+    const folderApi: FolderApi = {
+      list: async () => ({ folders: folders.map((f) => ({ ...f })), limits: FOLDER_LIMITS }),
+      create: async () => folders[0]!,
+      update: async (id, patch) => {
+        updatedFolders.push({ id, ...patch });
+        folders = folders.map((f) => (f.id === id ? { ...f, ...patch } : f));
+        return folders.find((f) => f.id === id)!;
+      },
+      remove: async (id, opts) => {
+        removedFolders.push({ id, ...(opts?.contents ? { contents: opts.contents } : {}) });
+        const target = folders.find((f) => f.id === id);
+        const parent = target?.parentId ?? null;
+        folders = folders.filter((f) => f.id !== id).map((f) => (f.parentId === id ? { ...f, parentId: parent } : f));
+        artifacts = artifacts.map((a) => (a.folderId === id ? { ...a, folderId: parent } : a));
+      },
+      move:
+        options.move ??
+        (async (what, to) => {
+          if (what.kind === 'artifact') artifacts = artifacts.map((a) => (a.id === what.id ? { ...a, folderId: to } : a));
+          else folders = folders.map((f) => (f.id === what.id ? { ...f, parentId: to } : f));
+        }),
+    };
+    const api: PageApi = {
+      list: async () => ({ artifacts: artifacts.map((a) => ({ ...a })), types: [{ id: 'docs', title: 'Docs', description: '' }] }),
+      open: async () => ({ url: '', sessionId: '', title: '' }),
+      preview: async () => null,
+      update: async (id, patch) => {
+        updatedArtifacts.push({ id, ...patch });
+        artifacts = artifacts.map((a) => (a.id === id ? { ...a, ...patch } : a));
+        return artifacts.find((a) => a.id === id)!;
+      },
+      remove: async (id) => {
+        removedArtifacts.push(id);
+        artifacts = artifacts.filter((a) => a.id !== id);
+        return { trash: '', path: '' };
+      },
+      restore: async () => artifacts[0]!,
+      saveThumbnail: async () => null,
+      thumbnailUrl: () => '',
+      events: () => null,
+      folders: folderApi,
+    };
+    const host: PageHost = {
+      canCreate: () => true,
+      create: () => {},
+      away: () => false,
+      pendingWindow: () => null,
+      show: async () => ({ sessionGone: false }),
+      copy: async () => {},
+      visible: () => true,
+    };
+    const store = createPageStore({ api, host, t, eventDelayMs: 0 });
+    return {
+      store,
+      updatedArtifacts,
+      updatedFolders,
+      removedArtifacts,
+      removedFolders,
+      dropArtifact: (id: string) => {
+        artifacts = artifacts.filter((a) => a.id !== id);
+      },
+    };
+  }
+
+  it('clears selection on folder navigation and settings, and prunes deleted items on reload', async () => {
+    const f1 = fold('f1', 'F1');
+    const a1 = art('a1');
+    const a2 = art('a2');
+    const { store, dropArtifact } = makeStore({ folders: [f1], artifacts: [a1, a2] });
+    await store.getState().reload();
+
+    store.getState().toggleSelected('artifact:a1');
+    store.getState().toggleSelected('artifact:a2');
+    assert.deepEqual(store.getState().selected, ['artifact:a1', 'artifact:a2']);
+
+    dropArtifact('a1');
+    await store.getState().reload();
+    assert.deepEqual(store.getState().selected, ['artifact:a2']);
+
+    store.getState().openFolder('f1');
+    assert.deepEqual(store.getState().selected, []);
+    assert.equal(store.getState().selectionAnchor, null);
+
+    store.getState().selectAllVisible(['artifact:a2']);
+    store.getState().openSettings();
+    assert.deepEqual(store.getState().selected, []);
+  });
+
+  it('runs bulkPin, bulkMove (with move_preview_required confirmation), and bulkRemove', async () => {
+    const f1 = fold('f1', 'Team', null, { shared: true });
+    const f2 = fold('f2', 'Empty');
+    const a1 = art('a1');
+    const a2 = art('a2');
+    const preview = { gains: { people: 2, link: false }, loses: { people: 0, link: false }, from: null, to: 'Team', digest: 'd1' };
+    const { store, updatedArtifacts, updatedFolders, removedArtifacts, removedFolders } = makeStore({
+      folders: [f1, f2],
+      artifacts: [a1, a2],
+      move: async (what, to, _from, opts) => {
+        if (to === 'f1' && opts?.confirm !== 'd1') throw new RouteError('confirm', 'move_preview_required', { preview });
+        if (what.kind === 'artifact') {
+          const next = store.getState().artifacts.map((a) => (a.id === what.id ? { ...a, folderId: to } : a));
+          store.setState({ artifacts: next });
+        }
+      },
+    });
+    await store.getState().reload();
+
+    await store.getState().bulkPin(
+      [{ kind: 'folder', id: 'f2' }, { kind: 'artifact', id: 'a1' }],
+      true,
+    );
+    assert.deepEqual(updatedArtifacts, [{ id: 'a1', pinned: true }]);
+    assert.deepEqual(updatedFolders, [{ id: 'f2', pinned: true }]);
+    assert.equal(store.getState().toast?.message, 'Pinned 2 items.');
+
+    // Bulk move two artifacts into a shared folder requiring confirmation.
+    store.getState().setSelected(['artifact:a1', 'artifact:a2']);
+    const movePromise = store.getState().bulkMove([{ kind: 'artifact', id: 'a1' }, { kind: 'artifact', id: 'a2' }], 'f1');
+    await movePromise;
+    assert.equal(store.getState().moveConfirm?.what.id, 'a1');
+    await store.getState().confirmMove();
+    assert.equal(store.getState().moveConfirm?.what.id, 'a2');
+    await store.getState().confirmMove();
+    assert.equal(store.getState().moveConfirm, null);
+    assert.deepEqual(store.getState().selected, []);
+    assert.equal(store.getState().toast?.message, 'Moved 2 items to Team.');
+
+    await store.getState().bulkRemove([{ kind: 'artifact', id: 'a2' }, { kind: 'folder', id: 'f2' }]);
+    assert.deepEqual(removedArtifacts, ['a2']);
+    assert.deepEqual(removedFolders.map((r) => r.id), ['f2']);
+    assert.equal(store.getState().toast?.message, 'Deleted 2 items.');
+  });
+});

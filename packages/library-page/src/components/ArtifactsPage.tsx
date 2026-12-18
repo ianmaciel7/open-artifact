@@ -29,7 +29,7 @@
  * in it; the person still starts the copy.
  * A copy that left something out keeps the dialog open, saying what, until the person opens the copy.
  */
-import { type CSSProperties, Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, Fragment, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PageArtifact, PageFolder, TypeTile } from '../library/routes.ts';
 import { usePageEnv, useSessionTitle } from '../env.tsx';
 import { countByType, DATES, isFiltered, NO_FILTERS, NO_PROJECT, projectChoices, projectName, sharedOn, sharingSites, SHARINGS, siteLabel, SORTS, visibleArtifacts, type Filters, type ProjectChoice } from '../filters.ts';
@@ -40,14 +40,15 @@ import { usePage } from '../store.ts';
 import { ChangelogFooter, ChangelogView, closeChangelog, useChangelog, VersionBadge, WhatsNewPanel } from '../changelog.tsx';
 import { UpdatePanel } from '../updates.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
-import { Dialog } from './Dialog.tsx';
+import { composing, Dialog } from './Dialog.tsx';
 import { contextMenuAnchor, Menu, SubMenu, type MenuPoint } from './Menu.tsx';
-import { AccessBadge, DragPill, FolderCard, FolderDeleteDialog, FolderDescribeDialog, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
+import { AccessBadge, BulkMoveDialog, DragPill, FolderCard, FolderDeleteDialog, FolderDescribeDialog, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
 import { FolderSharingDialog } from './FolderSharing.tsx';
 import { FolderStrips } from './FolderStrips.tsx';
 import { deleteBlocked, folderItemActs, folderItemMark } from '../folder-sharing.ts';
 import { artifactActs, folderAccess, folderActs, folderStatus, sharingKnown, type ListedIn } from '../access.ts';
 import { folderCells, folderHolds, folderIndex, folderLabel, folderTimes, listing, popupOn, type Entry, type HeldPopup, type Listing, type MoveSubject } from '../folders.ts';
+import { bulkCapabilities, marqueeSelection, parseSelectionKey, pruneSelection, selectionKey, type BulkCapabilities, type SelectionSubject } from '../selection.ts';
 import { ago, useNow } from '../time.ts';
 
 /** A type's name: the page's word for it, else the daemon's title. */
@@ -595,6 +596,147 @@ function ToastBar() {
   );
 }
 
+function BulkDeleteDialog({
+  subjects,
+  busy,
+  t,
+  onClose,
+  onDelete,
+  returnFocus,
+}: {
+  subjects: readonly SelectionSubject[];
+  busy: boolean;
+  t: Translate;
+  onClose(): void;
+  onDelete(): void;
+  returnFocus: HTMLElement | null;
+}) {
+  const count = subjects.length;
+  const hasArtifacts = subjects.some((s) => s.kind === 'artifact');
+  const hasFolders = subjects.some((s) => s.kind === 'folder');
+  const title = t(count === 1 ? 'bulk.deleteTitleOne' : 'bulk.deleteTitle', { count: String(count) });
+  const body =
+    hasArtifacts && !hasFolders
+      ? t(count === 1 ? 'bulk.deleteArtifactsOnlyOne' : 'bulk.deleteArtifactsOnly', { count: String(count) })
+      : !hasArtifacts && hasFolders
+        ? t('bulk.deleteFoldersOnly')
+        : t('bulk.deleteBody');
+  return (
+    <Dialog label={title} onClose={() => !busy && onClose()} returnFocus={returnFocus} testId="bulk-delete-dialog">
+      <h2>{title}</h2>
+      <p>{body}</p>
+      <div className="oa-dialog-actions">
+        <button type="button" className="oa-btn" disabled={busy} onClick={onClose}>
+          {t('dialog.cancel')}
+        </button>
+        <button type="button" className="oa-btn" data-danger="true" data-testid="bulk-delete-confirm" disabled={busy} onClick={onDelete}>
+          {busy ? t('bulk.deleting') : t('bulk.deleteConfirm', { count: String(count) })}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+function BulkToolbar({
+  caps,
+  busy,
+  hasToast,
+  t,
+  onPin,
+  onMove,
+  onDelete,
+  onClear,
+}: {
+  caps: BulkCapabilities;
+  busy: boolean;
+  hasToast: boolean;
+  t: Translate;
+  onPin(pinned: boolean): void;
+  onMove(anchor: HTMLElement): void;
+  onDelete(anchor: HTMLElement): void;
+  onClear(): void;
+}) {
+  const barRef = useRef<HTMLDivElement>(null);
+  const [focusIdx, setFocusIdx] = useState(0);
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const items = [...bar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    if (items.length === 0) return;
+    const clamped = Math.max(0, Math.min(focusIdx, items.length - 1));
+    items.forEach((btn, i) => {
+      btn.tabIndex = i === clamped ? 0 : -1;
+    });
+  }, [focusIdx, caps.canPin, caps.canMove, caps.canDelete, busy]);
+
+  if (caps.count === 0) return null;
+  return (
+    <div
+      ref={barRef}
+      className="oa-bulk-bar"
+      role="toolbar"
+      aria-label={t('bulk.toolbar')}
+      data-testid="bulk-selection-bar"
+      data-toast={hasToast ? 'true' : undefined}
+      onFocus={(event) => {
+        const bar = barRef.current;
+        if (!bar) return;
+        const items = [...bar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+        const target = event.target instanceof HTMLButtonElement ? event.target : null;
+        const idx = target ? items.indexOf(target) : -1;
+        if (idx >= 0) setFocusIdx(idx);
+      }}
+      onKeyDown={(event) => {
+        const bar = barRef.current;
+        if (!bar) return;
+        const items = [...bar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+        if (items.length === 0) return;
+        const current = items.indexOf(document.activeElement as HTMLButtonElement);
+        const rtl = getComputedStyle(bar).direction === 'rtl';
+        const nextKey = rtl ? 'ArrowLeft' : 'ArrowRight';
+        const prevKey = rtl ? 'ArrowRight' : 'ArrowLeft';
+        let targetIdx = -1;
+        if (event.key === nextKey) targetIdx = current === -1 ? 0 : (current + 1) % items.length;
+        else if (event.key === prevKey) targetIdx = current === -1 ? items.length - 1 : (current - 1 + items.length) % items.length;
+        else if (event.key === 'Home') targetIdx = 0;
+        else if (event.key === 'End') targetIdx = items.length - 1;
+        if (targetIdx === -1) return;
+        event.preventDefault();
+        setFocusIdx(targetIdx);
+        items[targetIdx]?.focus();
+      }}
+    >
+      <span className="oa-bulk-count" data-testid="bulk-count">
+        {t('bulk.selected', { count: String(caps.count) })}
+      </span>
+      <div className="oa-bulk-group" role="group" aria-label={t('bulk.toolbar')}>
+        {caps.canPin && (
+          <button type="button" className="oa-bulk-btn" data-testid="bulk-pin" disabled={busy} onClick={() => onPin(caps.pinTarget)}>
+            <Icon d={ICON.pin} size={14} />
+            <span>{t(caps.pinTarget ? 'action.pin' : 'action.unpin')}</span>
+          </button>
+        )}
+        {caps.canMove && (
+          <button type="button" className="oa-bulk-btn" data-testid="bulk-move" aria-haspopup="dialog" disabled={busy} onClick={(e) => onMove(e.currentTarget)}>
+            <Icon d={ICON.moveTo} size={14} />
+            <span>{t('folder.moveToDialog')}</span>
+          </button>
+        )}
+        {caps.canDelete && (
+          <button type="button" className="oa-bulk-btn" data-danger="true" data-testid="bulk-delete" aria-haspopup="dialog" disabled={busy} onClick={(e) => onDelete(e.currentTarget)}>
+            <Icon d={ICON.trash} size={14} />
+            <span>{t('action.delete')}</span>
+          </button>
+        )}
+      </div>
+      <span className="oa-bulk-sep" role="separator" aria-orientation="vertical" />
+      <button type="button" className="oa-bulk-btn oa-bulk-clear" data-testid="bulk-clear" aria-label={t('bulk.clear')} title={t('bulk.clear')} disabled={busy} onClick={onClear}>
+        <Icon d={ICON.clear} size={14} />
+      </button>
+    </div>
+  );
+}
+
 // ---------- the list ----------
 
 interface ItemProps {
@@ -613,6 +755,9 @@ interface ItemProps {
   drag?: MoveDrag;
   /** On a folder's page of this computer's library: the folder's home page, or left out of every share of the folder. */
   mark?: 'home' | 'excluded' | null;
+  selected?: boolean;
+  onSelect?(event: ReactMouseEvent<HTMLElement>): void;
+  onToggleSelect?(): void;
 }
 
 /** An artifact's mark on a folder's page: Home page, or Not shared (left out of the folder's shares). */
@@ -658,11 +803,35 @@ function MoreButton({ artifact, t, menuOpen, onMenu, extra }: Pick<ItemProps, 'a
   );
 }
 
-function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark }: ItemProps) {
+function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark, selected = false, onSelect, onToggleSelect }: ItemProps) {
   const busy = opening === artifact.id;
   return (
-    <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} style={typeStyle(artifact.type)} {...dragOf(artifact, drag)} onContextMenu={(event) => onMenu(artifact, ...contextMenuAnchor(event))}>
-      <button type="button" className="oa-card" disabled={opening !== null} aria-busy={busy} title={hint(artifact, conversation)} onClick={() => onOpen(artifact)} data-type={artifact.type}>
+    <li
+      className="oa-item"
+      data-menu={menuOpen}
+      data-artifact={artifact.id}
+      data-selected={selected ? 'true' : undefined}
+      aria-selected={selected ? 'true' : undefined}
+      style={typeStyle(artifact.type)}
+      {...dragOf(artifact, drag)}
+      onContextMenu={(event) => onMenu(artifact, ...contextMenuAnchor(event))}
+    >
+      <button
+        type="button"
+        className="oa-card"
+        disabled={opening !== null}
+        aria-busy={busy}
+        title={hint(artifact, conversation)}
+        onClick={(event) => {
+          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
+            event.preventDefault();
+            onSelect(event);
+            return;
+          }
+          onOpen(artifact);
+        }}
+        data-type={artifact.type}
+      >
         <span className="oa-preview-wrap" style={{ display: 'block', position: 'relative', width: '100%' }}>
           <Preview artifact={artifact} />
           {busy && (
@@ -687,6 +856,20 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
           </span>
         </span>
       </button>
+      {onToggleSelect && (
+        <button
+          type="button"
+          className="oa-sel-btn"
+          aria-label={t('select.item', { name: artifact.title })}
+          aria-pressed={selected}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleSelect();
+          }}
+        >
+          <Icon d={ICON.tick} size={12} />
+        </button>
+      )}
       <div className="oa-actions">
         <MoreButton artifact={artifact} t={t} menuOpen={menuOpen} onMenu={onMenu} />
         <PinButton artifact={artifact} t={t} onPin={onPin} />
@@ -695,11 +878,35 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
   );
 }
 
-function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark }: ItemProps) {
+function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark, selected = false, onSelect, onToggleSelect }: ItemProps) {
   const busy = opening === artifact.id;
   return (
-    <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} style={typeStyle(artifact.type)} {...dragOf(artifact, drag)} onContextMenu={(event) => onMenu(artifact, ...contextMenuAnchor(event))}>
-      <button type="button" className="oa-row" disabled={opening !== null} aria-busy={busy} title={hint(artifact, conversation)} onClick={() => onOpen(artifact)} data-type={artifact.type}>
+    <li
+      className="oa-item"
+      data-menu={menuOpen}
+      data-artifact={artifact.id}
+      data-selected={selected ? 'true' : undefined}
+      aria-selected={selected ? 'true' : undefined}
+      style={typeStyle(artifact.type)}
+      {...dragOf(artifact, drag)}
+      onContextMenu={(event) => onMenu(artifact, ...contextMenuAnchor(event))}
+    >
+      <button
+        type="button"
+        className="oa-row"
+        disabled={opening !== null}
+        aria-busy={busy}
+        title={hint(artifact, conversation)}
+        onClick={(event) => {
+          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
+            event.preventDefault();
+            onSelect(event);
+            return;
+          }
+          onOpen(artifact);
+        }}
+        data-type={artifact.type}
+      >
         <span className="oa-glyph">{busy ? <span className="oa-spinner" /> : <TypeIcon type={artifact.type} />}</span>
         <span className="oa-name">{artifact.title}</span>
         <span className="oa-meta">
@@ -716,6 +923,20 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
         </span>
       </button>
       <div className="oa-row-tools">
+        {onToggleSelect && (
+          <button
+            type="button"
+            className="oa-sel-btn"
+            aria-label={t('select.item', { name: artifact.title })}
+            aria-pressed={selected}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleSelect();
+            }}
+          >
+            <Icon d={ICON.tick} size={12} />
+          </button>
+        )}
         <SharedMarks artifact={artifact} t={t} />
         <PinButton artifact={artifact} t={t} onPin={onPin} />
         <MoreButton artifact={artifact} t={t} menuOpen={menuOpen} onMenu={onMenu} extra="oa-act-more" />
@@ -916,6 +1137,11 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const folderShare = usePage((s) => s.folderShare);
   const moveConfirm = usePage((s) => s.moveConfirm);
   const localFolders = usePage((s) => s.localFolders);
+  const selected = usePage((s) => s.selected);
+  const selectionAnchor = usePage((s) => s.selectionAnchor);
+  const bulkDialog = usePage((s) => s.bulkDialog);
+  const bulkBusy = usePage((s) => s.bulkBusy);
+  const toast = usePage((s) => s.toast);
   const index = useMemo(() => folderIndex(folders), [folders]);
   const current = folderAt === null ? undefined : index.byId.get(folderAt);
   /** Whether the library says who can open a folder (a site's): then a folder not shared is marked Only you. */
@@ -933,6 +1159,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     reload, watchEvents, watchThumbnails, setFilters, setQuery, setLayout, openDialog, closeDialog, open, create, pin, rename, copyLink, share, remove,
     openFolder, openFolderDialog, closeFolderDialog, createFolder, renameFolder, pinFolder, removeFolder, move, copyFolderLink, shareFolder, confirmMove, cancelMove,
     describeFolder, setFolderHome, setFolderFollow, setExcluded, folderFromProject,
+    setSelected, clearSelection, toggleSelected, selectRange, selectAllVisible, openBulkDialog, closeBulkDialog, bulkPin, bulkMove, bulkRemove,
   } = usePage((s) => s);
   // The card of the tile the pointer rests on, and the timer that shows or hides it.
   const [peek, setPeek] = useState<{ id: string; anchor: HTMLElement } | null>(null);
@@ -960,6 +1187,30 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const changelogOpen = useChangelog().open;
   // A link pasted or dropped on the library opens the import dialog; not over the settings view or another dialog.
   const linkLands = canImport && !inSettings && dialog === null && importDialog === null && !changelogOpen;
+
+  const [marqueeBox, setMarqueeBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const marqueeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startClientX: number;
+    startClientY: number;
+    lastClientX: number;
+    lastClientY: number;
+    baseSelected: string[];
+    baseAnchor: string | null;
+    toggleMode: boolean;
+    active: boolean;
+    rafId: number;
+    cleanup: () => void;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+
+  useEffect(() => () => {
+    marqueeRef.current?.cleanup();
+  }, []);
 
   useEffect(() => {
     void reload();
@@ -1057,6 +1308,82 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     () => (hasFolders ? listing(artifacts, folders, { filters, query, now, locale, sessionTitle, folder: folderAt }) : null),
     [hasFolders, artifacts, folders, filters, query, now, locale, sessionTitle, folderAt],
   );
+
+  const orderedKeys = useMemo(() => {
+    if (inSettings || status !== 'ready' || (inFolder && current === undefined)) return [];
+    if (view !== null) {
+      if (view.kind === 'mixed') {
+        return view.entries.map((entry) =>
+          selectionKey(entry.kind === 'folder' ? { kind: 'folder', id: entry.folder.id } : { kind: 'artifact', id: entry.artifact.id }),
+        );
+      }
+      return [
+        ...view.folders.map((f) => selectionKey({ kind: 'folder', id: f.id })),
+        ...view.artifacts.map((a) => selectionKey({ kind: 'artifact', id: a.id })),
+      ];
+    }
+    return shown.map((a) => selectionKey({ kind: 'artifact', id: a.id }));
+  }, [inSettings, status, inFolder, current, view, shown]);
+
+  const visibleKeySet = useMemo(() => new Set(orderedKeys), [orderedKeys]);
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+
+  useEffect(() => {
+    if (status !== 'ready' || inSettings || selected.length === 0) return;
+    const pruned = pruneSelection(selected, visibleKeySet);
+    if (pruned.length !== selected.length) setSelected(pruned);
+  }, [status, inSettings, selected, visibleKeySet, setSelected]);
+
+  const { selectedSubjects, selectedFoldersList, selectedArtifactsList } = useMemo(() => {
+    const subjects: SelectionSubject[] = [];
+    const folderIds = new Set<string>();
+    const artifactIds = new Set<string>();
+    for (const key of selected) {
+      if (!visibleKeySet.has(key)) continue;
+      const parsed = parseSelectionKey(key);
+      if (!parsed) continue;
+      subjects.push(parsed);
+      if (parsed.kind === 'folder') folderIds.add(parsed.id);
+      else artifactIds.add(parsed.id);
+    }
+    return {
+      selectedSubjects: subjects,
+      selectedFoldersList: folders.filter((f) => folderIds.has(f.id)),
+      selectedArtifactsList: artifacts.filter((a) => artifactIds.has(a.id)),
+    };
+  }, [selected, visibleKeySet, folders, artifacts]);
+
+  const caps = useMemo(
+    () => bulkCapabilities(selectedFoldersList, selectedArtifactsList, { hasFolders, localFolders, allFolders: folders }),
+    [selectedFoldersList, selectedArtifactsList, hasFolders, localFolders, folders],
+  );
+
+  // Keyboard shortcuts: Ctrl/Cmd+A selects all visible items; Escape clears selection outside dialogs/menus/marquee.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (composing(event) || inSettings || status !== 'ready') return;
+      if (popup !== null || dialog !== null || folderDialog !== null || importDialog !== null || bulkDialog !== null || moveConfirm !== null || changelogOpen || modalOpen()) return;
+      if (marqueeRef.current?.active) return;
+
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a') {
+        if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
+        if (!onPage(pageRef.current, document.activeElement) && !onPage(pageRef.current, event.target)) return;
+        event.preventDefault();
+        selectAllVisible(orderedKeys);
+        return;
+      }
+
+      if (event.key === 'Escape' && !event.defaultPrevented && peek === null && selected.length > 0) {
+        if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
+        if (!onPage(pageRef.current, document.activeElement) && !onPage(pageRef.current, event.target)) return;
+        event.preventDefault();
+        clearSelection();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [inSettings, status, popup, dialog, folderDialog, importDialog, bulkDialog, moveConfirm, changelogOpen, peek, selected.length, orderedKeys, selectAllVisible, clearSelection]);
+
   const times = useMemo(() => (hasFolders ? folderTimes(folders, artifacts, filters.sort, index) : new Map<string, string>()), [hasFolders, folders, artifacts, filters.sort, index]);
   const pill = useRef<HTMLDivElement>(null);
   /** Moves something; a folder whose card is on screen shows where it went, so only a screen reader is told. */
@@ -1103,25 +1430,40 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const markOf = (artifact: PageArtifact): ItemProps['mark'] => (inFolder ? folderItemMark(artifact, current, index.byId, localFolders) : null);
   const peekTile = peek === null ? undefined : tiles.find((tile) => tile.id === peek.id);
 
-  const itemProps = (artifact: PageArtifact): ItemProps => ({
-    artifact,
-    opening,
-    conversation: sessionTitle(artifact.sessionId),
-    now,
-    t,
-    onOpen: (a) => void open(a),
-    onPin: (a) => void pin(a, !a.pinned),
-    menuOpen: popup?.kind === 'actions' && popup.id === artifact.id,
-    onMenu: (a, anchor, point) => setPopup((p) => (!point && p?.kind === 'actions' && p.id === a.id ? null : { kind: 'actions', anchor, point, id: a.id })),
-    ...(hasFolders ? { drag } : {}),
-    mark: markOf(artifact),
-  });
+  const handleItemSelect = useCallback(
+    (key: string, event: ReactMouseEvent<HTMLElement>) => {
+      if (event.shiftKey) selectRange(orderedKeys, key, event.ctrlKey || event.metaKey);
+      else if (event.ctrlKey || event.metaKey) toggleSelected(key);
+    },
+    [orderedKeys, selectRange, toggleSelected],
+  );
+
+  const itemProps = (artifact: PageArtifact): ItemProps => {
+    const key = selectionKey({ kind: 'artifact', id: artifact.id });
+    return {
+      artifact,
+      opening,
+      conversation: sessionTitle(artifact.sessionId),
+      now,
+      t,
+      onOpen: (a) => void open(a),
+      onPin: (a) => void pin(a, !a.pinned),
+      menuOpen: popup?.kind === 'actions' && popup.id === artifact.id,
+      onMenu: (a, anchor, point) => setPopup((p) => (!point && p?.kind === 'actions' && p.id === a.id ? null : { kind: 'actions', anchor, point, id: a.id })),
+      ...(hasFolders ? { drag } : {}),
+      mark: markOf(artifact),
+      selected: selectedSet.has(key),
+      onSelect: (event) => handleItemSelect(key, event),
+      onToggleSelect: () => toggleSelected(key),
+    };
+  };
 
   const onFolderMenu = (folder: PageFolder, anchor: HTMLElement, point?: MenuPoint) =>
     setPopup((p) => (!point && p?.kind === 'folder' && p.id === folder.id && p.anchor === anchor ? null : { kind: 'folder', anchor, point, id: folder.id }));
   /** A folder's card or row; `listed`: where (says whose it is, when someone else's); `place`: the folder it is in, said in a search. */
   const folderItem = (folder: PageFolder, at: string, listed: ListedIn, place?: string) => {
     const status = folderStatus(folder, listed, t);
+    const key = selectionKey({ kind: 'folder', id: folder.id });
     const props = {
       key: `folder:${folder.id}`,
       folder,
@@ -1135,6 +1477,9 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       onOpen: (f: PageFolder) => openFolder(f.id),
       onMenu: onFolderMenu,
       drag,
+      selected: selectedSet.has(key),
+      onSelect: (event: ReactMouseEvent<HTMLElement>) => handleItemSelect(key, event),
+      onToggleSelect: () => toggleSelected(key),
     };
     return layout === 'grid' ? <FolderCard {...props} cells={folderCells(folder.id, folders, artifacts, locale)} /> : <FolderRow {...props} />;
   };
@@ -1352,6 +1697,213 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     </div>
   );
 
+  const onScrollerPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || event.isPrimary === false || event.pointerType === 'touch') return;
+    if (inSettings || status !== 'ready' || popup !== null || dialog !== null || folderDialog !== null || importDialog !== null || bulkDialog !== null || moveConfirm !== null || changelogOpen || modalOpen()) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('.oa-item, [draggable="true"], button, a, input, textarea, select, [role="menu"], [role="dialog"], .oa-tile, .oa-path, .oa-fs-strip, .oa-bulk-bar, .oa-tools, .oa-tabbar, .oa-toast, .oa-peek')) {
+      return;
+    }
+    const scrollerEl = scroller.current;
+    if (!scrollerEl) return;
+    const rect = scrollerEl.getBoundingClientRect();
+    const minX = rect.left + scrollerEl.clientLeft;
+    const minY = rect.top + scrollerEl.clientTop;
+    const maxX = minX + scrollerEl.clientWidth;
+    const maxY = minY + scrollerEl.clientHeight;
+    if (event.clientX < minX || event.clientX >= maxX || event.clientY < minY || event.clientY >= maxY) return;
+
+    marqueeRef.current?.cleanup();
+    const startX = event.clientX - minX + scrollerEl.scrollLeft;
+    const startY = event.clientY - minY + scrollerEl.scrollTop;
+
+    const sameSelection = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+    const updateMarquee = () => {
+      const m = marqueeRef.current;
+      if (!m || !m.active) return;
+      const r = scrollerEl.getBoundingClientRect();
+      const ox = r.left + scrollerEl.clientLeft;
+      const oy = r.top + scrollerEl.clientTop;
+      const contentW = Math.max(scrollerEl.scrollWidth, scrollerEl.clientWidth);
+      const contentH = Math.max(scrollerEl.scrollHeight, scrollerEl.clientHeight);
+      const curX = Math.max(0, Math.min(contentW, m.lastClientX - ox + scrollerEl.scrollLeft));
+      const curY = Math.max(0, Math.min(contentH, m.lastClientY - oy + scrollerEl.scrollTop));
+      const left = Math.min(m.startX, curX);
+      const top = Math.min(m.startY, curY);
+      const width = Math.abs(curX - m.startX);
+      const height = Math.abs(curY - m.startY);
+      setMarqueeBox({ left, top, width, height });
+
+      const vLeft = left - scrollerEl.scrollLeft + ox;
+      const vTop = top - scrollerEl.scrollTop + oy;
+      const vRight = vLeft + width;
+      const vBottom = vTop + height;
+      const hitKeys: string[] = [];
+      for (const el of scrollerEl.querySelectorAll<HTMLElement>('[data-artifact], [data-folder-card]')) {
+        const box = el.getBoundingClientRect();
+        if (box.width <= 0 || box.height <= 0) continue;
+        if (box.left < vRight && box.right > vLeft && box.top < vBottom && box.bottom > vTop) {
+          const key = el.dataset.artifact
+            ? selectionKey({ kind: 'artifact', id: el.dataset.artifact })
+            : el.dataset.folderCard
+              ? selectionKey({ kind: 'folder', id: el.dataset.folderCard })
+              : null;
+          if (key) hitKeys.push(key);
+        }
+      }
+      const next = marqueeSelection(m.baseSelected, hitKeys, m.toggleMode);
+      if (!sameSelection(selectedRef.current, next)) {
+        setSelected(next, next.length > 0 ? next[0]! : null);
+      }
+    };
+
+    const stepAutoscroll = () => {
+      const m = marqueeRef.current;
+      if (!m || !m.active) return;
+      const r = scrollerEl.getBoundingClientRect();
+      const topEdge = r.top + scrollerEl.clientTop;
+      const bottomEdge = topEdge + scrollerEl.clientHeight;
+      const leftEdge = r.left + scrollerEl.clientLeft;
+      const rightEdge = leftEdge + scrollerEl.clientWidth;
+      const EDGE = 40;
+      const MAX_SPEED = 18;
+      let dy = 0;
+      let dx = 0;
+      if (m.lastClientY < topEdge + EDGE) {
+        dy = -Math.ceil(Math.min(1, (topEdge + EDGE - m.lastClientY) / EDGE) * MAX_SPEED);
+      } else if (m.lastClientY > bottomEdge - EDGE) {
+        dy = Math.ceil(Math.min(1, (m.lastClientY - (bottomEdge - EDGE)) / EDGE) * MAX_SPEED);
+      }
+      if (scrollerEl.scrollWidth > scrollerEl.clientWidth) {
+        if (m.lastClientX < leftEdge + EDGE) {
+          dx = -Math.ceil(Math.min(1, (leftEdge + EDGE - m.lastClientX) / EDGE) * MAX_SPEED);
+        } else if (m.lastClientX > rightEdge - EDGE) {
+          dx = Math.ceil(Math.min(1, (m.lastClientX - (rightEdge - EDGE)) / EDGE) * MAX_SPEED);
+        }
+      }
+      if (dy !== 0 || dx !== 0) {
+        const prevTop = scrollerEl.scrollTop;
+        const prevLeft = scrollerEl.scrollLeft;
+        if (dy !== 0) scrollerEl.scrollTop += dy;
+        if (dx !== 0) scrollerEl.scrollLeft += dx;
+        if (scrollerEl.scrollTop !== prevTop || scrollerEl.scrollLeft !== prevLeft) updateMarquee();
+      }
+      m.rafId = requestAnimationFrame(stepAutoscroll);
+    };
+
+    const finish = (cancel: boolean) => {
+      const m = marqueeRef.current;
+      if (!m) return;
+      marqueeRef.current = null;
+      m.cleanup();
+      if (m.active) {
+        suppressNextClickRef.current = true;
+        setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 100);
+        if (cancel) setSelected(m.baseSelected, m.baseAnchor);
+      } else if (!cancel && !m.toggleMode) {
+        clearSelection();
+      }
+      setMarqueeBox(null);
+    };
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const m = marqueeRef.current;
+      if (!m || moveEvent.pointerId !== m.pointerId) return;
+      m.lastClientX = moveEvent.clientX;
+      m.lastClientY = moveEvent.clientY;
+      if (!m.active) {
+        if (Math.hypot(moveEvent.clientX - m.startClientX, moveEvent.clientY - m.startClientY) < 5) return;
+        m.active = true;
+        window.getSelection()?.removeAllRanges();
+        try {
+          scrollerEl.setPointerCapture(m.pointerId);
+        } catch {
+          // Synthetic pointer events in headless drivers may not support pointer capture.
+        }
+        m.rafId = requestAnimationFrame(stepAutoscroll);
+      }
+      updateMarquee();
+    };
+
+    const onUp = (upEvent: PointerEvent) => {
+      const m = marqueeRef.current;
+      if (!m || upEvent.pointerId !== m.pointerId) return;
+      finish(false);
+    };
+
+    const onCancel = (cancelEvent: PointerEvent) => {
+      const m = marqueeRef.current;
+      if (!m || cancelEvent.pointerId !== m.pointerId) return;
+      finish(false);
+    };
+
+    const onLostCapture = (lostEvent: PointerEvent) => {
+      const m = marqueeRef.current;
+      if (!m || lostEvent.pointerId !== m.pointerId) return;
+      finish(false);
+    };
+
+    const onBlur = () => finish(false);
+
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      const m = marqueeRef.current;
+      if (!m || !m.active) return;
+      if (keyEvent.key === 'Escape') {
+        keyEvent.preventDefault();
+        keyEvent.stopPropagation();
+        finish(true);
+      }
+    };
+
+    const onScroll = () => {
+      if (marqueeRef.current?.active) updateMarquee();
+    };
+
+    const cleanup = () => {
+      if (gesture.rafId) cancelAnimationFrame(gesture.rafId);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('keydown', onKeyDown, true);
+      scrollerEl.removeEventListener('lostpointercapture', onLostCapture);
+      scrollerEl.removeEventListener('scroll', onScroll);
+      try {
+        if (scrollerEl.hasPointerCapture?.(gesture.pointerId)) scrollerEl.releasePointerCapture(gesture.pointerId);
+      } catch {
+        // Ignore if capture already released.
+      }
+    };
+
+    const gesture = {
+      pointerId: event.pointerId,
+      startX,
+      startY,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      lastClientX: event.clientX,
+      lastClientY: event.clientY,
+      baseSelected: [...selected],
+      baseAnchor: selectionAnchor,
+      toggleMode: event.ctrlKey || event.metaKey,
+      active: false,
+      rafId: 0,
+      cleanup,
+    };
+    marqueeRef.current = gesture;
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('keydown', onKeyDown, true);
+    scrollerEl.addEventListener('lostpointercapture', onLostCapture);
+    scrollerEl.addEventListener('scroll', onScroll);
+  };
+
   return (
     <section
       ref={pageRef}
@@ -1361,6 +1913,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       data-theme={theme}
       data-platform={platform}
       {...(drag.active ? { 'data-dragging': 'true' } : {})}
+      {...(marqueeBox !== null ? { 'data-marquee': 'true' } : {})}
+      {...(caps.count > 0 ? { 'data-has-selection': 'true' } : {})}
       // A dragged link may land (files are left to the host): its text is readable only once dropped.
       onDragOver={(event) => {
         if (!linkLands || !dragOffersLink([...event.dataTransfer.types]) || isEditableTarget(event.target) || modalOpen()) return;
@@ -1376,7 +1930,19 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
         openImport(link);
       }}
     >
-      <div className="oa-scroll" ref={scroller}>
+      <div
+        className="oa-scroll"
+        ref={scroller}
+        {...(marqueeBox !== null ? { 'data-marquee': 'true' } : {})}
+        onPointerDown={onScrollerPointerDown}
+        onClickCapture={(event) => {
+          if (suppressNextClickRef.current) {
+            suppressNextClickRef.current = false;
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+      >
         <div className="oa-content">
           {inFolder ? (
             current === undefined ? (
@@ -1537,6 +2103,19 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
             </>
           )}
         </div>
+        {marqueeBox !== null && (
+          <div
+            className="oa-marquee"
+            data-testid="marquee-box"
+            aria-hidden="true"
+            style={{
+              left: `${marqueeBox.left}px`,
+              top: `${marqueeBox.top}px`,
+              width: `${marqueeBox.width}px`,
+              height: `${marqueeBox.height}px`,
+            }}
+          />
+        )}
       </div>
       {popup?.kind === 'filter' && (
         <FilterMenu
@@ -1753,6 +2332,43 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           returnFocus={dialogAnchor.current}
           onClose={cancelMove}
           onConfirm={(publish) => void confirmMove(publish)}
+        />
+      )}
+      {bulkDialog?.kind === 'move' && (
+        <BulkMoveDialog
+          subjects={bulkDialog.subjects}
+          t={t}
+          returnFocus={dialogAnchor.current}
+          onClose={closeBulkDialog}
+          onMove={(to) => void bulkMove(bulkDialog.subjects, to)}
+        />
+      )}
+      {bulkDialog?.kind === 'delete' && (
+        <BulkDeleteDialog
+          subjects={bulkDialog.subjects}
+          busy={bulkBusy}
+          t={t}
+          returnFocus={dialogAnchor.current}
+          onClose={closeBulkDialog}
+          onDelete={() => void bulkRemove(bulkDialog.subjects)}
+        />
+      )}
+      {!inSettings && (
+        <BulkToolbar
+          caps={caps}
+          busy={bulkBusy}
+          hasToast={toast !== null}
+          t={t}
+          onPin={(pinned) => void bulkPin(selectedSubjects, pinned)}
+          onMove={(anchor) => {
+            dialogAnchor.current = anchor;
+            openBulkDialog({ kind: 'move', subjects: selectedSubjects });
+          }}
+          onDelete={(anchor) => {
+            dialogAnchor.current = anchor;
+            openBulkDialog({ kind: 'delete', subjects: selectedSubjects });
+          }}
+          onClear={clearSelection}
         />
       )}
       {hasFolders && <MoveSaid />}

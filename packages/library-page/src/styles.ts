@@ -8,7 +8,7 @@
 /** The Open Artifacts page. */
 export const PAGE_CSS = `
 .oa-page{position:relative;width:100%;min-width:0;height:100%;min-height:0;color:var(--oa-page-text-primary);background:var(--oa-page-bg);font-size:14px;line-height:1.6;display:flex;flex-direction:column;overflow:hidden}
-.oa-scroll{flex:1;min-height:0;overflow:auto;scrollbar-gutter:stable}
+.oa-scroll{position:relative;flex:1;min-height:0;overflow:auto;scrollbar-gutter:stable}
 .oa-content{max-width:1120px;margin:0 auto;padding:0 clamp(24px,4vw,48px) 56px}
 .oa-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 16px;padding-top:28px;margin-bottom:24px}
 :where(.oa-page)[data-platform=darwin] .oa-heading{padding-top:calc(28px + var(--oa-page-top-clearance,0px))}
@@ -222,6 +222,28 @@ export const PAGE_CSS = `
 :where(.oa-page)[data-theme=dark] .oa-folder-mark{color:color-mix(in srgb,var(--oa-page-accent) 70%,var(--oa-page-bg))}
 /* While a card is dragged the pointer's hover shows no buttons, on it or on what it passes; a pinned mark stays. */
 .oa-page[data-dragging=true] .oa-act:not([data-on=true]){opacity:0;pointer-events:none}
+.oa-page[data-dragging=true] .oa-sel-btn:not([aria-pressed=true]){opacity:0;pointer-events:none}
+.oa-page[data-marquee=true],.oa-page[data-marquee=true] *{user-select:none;-webkit-user-select:none}
+.oa-marquee{position:absolute;z-index:50;box-sizing:border-box;border:1px solid var(--oa-page-accent);border-radius:6px;background:color-mix(in srgb,var(--oa-page-accent) 14%,transparent);pointer-events:none}
+.oa-sel-btn{position:absolute;top:10px;left:10px;z-index:2;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;min-inline-size:24px;min-block-size:24px;padding:0;border:1.5px solid var(--oa-page-border-strong);border-radius:7px;background:var(--oa-page-bg);color:transparent;cursor:pointer;opacity:0;transition:opacity .12s,background-color .12s,border-color .12s}
+.oa-item:hover .oa-sel-btn,.oa-item:focus-within .oa-sel-btn,.oa-page[data-has-selection=true] .oa-sel-btn,.oa-sel-btn[aria-pressed=true]{opacity:1}
+@media (hover:hover){.oa-sel-btn:hover{border-color:var(--oa-page-accent)}}
+.oa-sel-btn[aria-pressed=true]{border-color:var(--oa-page-accent);background:var(--oa-page-accent);color:#fff}
+.oa-sel-btn:focus-visible{outline:var(--oa-page-focus-ring-width,2px) solid var(--oa-page-focus-ring-color,var(--oa-page-accent));outline-offset:2px;opacity:1}
+.oa-list .oa-sel-btn{position:static;margin-right:4px}
+.oa-item[data-selected=true] .oa-card{border-color:var(--oa-page-accent);box-shadow:inset 0 0 0 1px var(--oa-page-accent);background:color-mix(in srgb,var(--oa-page-accent) 7%,var(--oa-page-bg))}
+.oa-list .oa-item[data-selected=true]{box-shadow:inset 0 0 0 1.5px var(--oa-page-accent);background:color-mix(in srgb,var(--oa-page-accent) 8%,var(--oa-page-bg))}
+.oa-bulk-bar{position:absolute;left:50%;bottom:24px;z-index:880;display:flex;align-items:center;gap:6px;max-width:calc(100% - 32px);padding:6px 8px 6px 14px;border:.5px solid var(--oa-page-border-floating,var(--oa-page-border));border-radius:14px;background:var(--oa-page-bg);box-shadow:0 8px 28px -6px rgba(0,0,0,.28);color:var(--oa-page-text-primary);font-size:13px;transform:translateX(-50%)}
+.oa-bulk-bar[data-toast=true]{bottom:76px}
+.oa-bulk-count{flex:none;padding-right:4px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.oa-bulk-group{display:flex;align-items:center;gap:4px;min-width:0;overflow-x:auto}
+.oa-bulk-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-inline-size:28px;min-block-size:28px;height:30px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--oa-page-text-primary);font:inherit;font-weight:500;white-space:nowrap;cursor:pointer;transition:background-color .12s}
+@media (hover:hover){.oa-bulk-btn:hover:not(:disabled){background:var(--oa-page-hover-bg)}.oa-bulk-btn[data-danger=true]:hover:not(:disabled){background:color-mix(in srgb,var(--oa-page-danger) 12%,transparent)}}
+.oa-bulk-btn[data-danger=true]{color:var(--oa-page-danger)}
+.oa-bulk-btn:disabled{color:var(--oa-page-text-caption);cursor:default}
+.oa-bulk-btn:focus-visible{outline:var(--oa-page-focus-ring-width,2px) solid var(--oa-page-focus-ring-color,var(--oa-page-accent));outline-offset:2px}
+.oa-bulk-sep{flex:none;width:1px;height:18px;margin:0 2px;border-left:1px solid var(--oa-page-border)}
+.oa-bulk-clear{width:28px;padding:0;color:var(--oa-page-text-secondary)}
 .oa-item[data-faded=true],.oa-item[data-drop=shut],.oa-crumb[data-drop=shut]{opacity:.4}
 .oa-item[data-drop=over] .oa-card{box-shadow:inset 0 0 0 2px var(--oa-page-accent)}
 .oa-item[data-drop=over] .oa-folder-card::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 24px -2px color-mix(in srgb,var(--oa-page-accent) 20%,transparent);pointer-events:none;animation:oa-glow .12s ease-out .1s both}
@@ -281,7 +303,7 @@ export const PAGE_CSS = `
 .oa-move-option[aria-selected=true]{font-weight:500}
 .oa-move-option[aria-disabled=true]{color:var(--oa-page-text-caption);cursor:default}
 .oa-move-option .oa-tick{margin-left:auto}
-@media (prefers-reduced-motion:reduce){.oa-item[data-drop=over] .oa-folder-card::after{animation:none}.oa-sheet,.oa-paper,.oa-slide,.oa-film,.oa-act,.oa-tile-art,.oa-card{transition:none}.oa-tile:hover .oa-tile-art,.oa-tile[data-peek=true] .oa-tile-art{transform:none}.oa-peek{animation:none}.oa-spinner{animation-duration:2s}}
+@media (prefers-reduced-motion:reduce){.oa-item[data-drop=over] .oa-folder-card::after{animation:none}.oa-sheet,.oa-paper,.oa-slide,.oa-film,.oa-act,.oa-sel-btn,.oa-bulk-btn,.oa-tile-art,.oa-card{transition:none}.oa-tile:hover .oa-tile-art,.oa-tile[data-peek=true] .oa-tile-art{transform:none}.oa-peek{animation:none}.oa-spinner{animation-duration:2s}}
 .oa-news .oau-head{margin-bottom:8px}
 .oa-notes{display:flex;flex-direction:column;gap:12px;align-items:flex-start}
 .oa-release{align-self:stretch;min-width:0}
