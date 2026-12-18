@@ -504,6 +504,45 @@ describe(`${TYPE} in a browser`, { skip: skip() || browserSkip }, () => {
     }
   });
 
+  it('keeps the Data editor toolbar typography and keyboard trigger at narrow and scaled viewports', T, async () => {
+    const { dir } = install(typePath(TYPE), 'data-typography-type');
+    const serving = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('data-typography-state'), 'state'), OPEN_ARTIFACTS_USER: 'E2E' });
+    const root = path.join(tmpDir('data-typography'), 'dashboard');
+    const selector = "document.querySelector('[data-dash-sources] button')";
+    let page;
+    try {
+      const load = await run(path.join(fixtures, 'data', 'load.mjs'), [serving.script, root], { env: serving.env() });
+      assert.equal(load.code, 0, load.stderr);
+      const opened = await serving.json(['open', root, '--json']);
+      page = await browser.load(opened.url, { ready: selector, timeout: 60000, ignore: [/\/favicon\.ico$/] });
+      const metrics = `(() => {
+        const button = ${selector}, style = getComputedStyle(button), rect = button.getBoundingClientRect();
+        return { family: style.fontFamily, weight: style.fontWeight, size: style.fontSize,
+          width: rect.width, height: rect.height, scale: visualViewport.scale,
+          ground: getComputedStyle(document.body).backgroundColor };
+      })()`;
+      await page.colorScheme('light');
+      const light = await page.evaluate(metrics);
+      assert.match(light.family, /Inter.*Roboto/);
+      assert.equal(light.weight, '435');
+      await page.colorScheme('dark');
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 720, height: 700, deviceScaleFactor: 1, mobile: false });
+      await page.cdp('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+      const dark = await page.evaluate(metrics);
+      assert.deepEqual([dark.family, dark.weight, dark.size], [light.family, light.weight, light.size]);
+      assert.equal(dark.scale, 2);
+      assert.notEqual(dark.ground, light.ground, 'the editor background did not respond to dark mode');
+      assert.ok(dark.width > 0 && dark.height > 0);
+      await page.cdp('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+      await page.evaluate(`${selector}.focus()`);
+      await page.press('Enter');
+      assert.ok(await page.waitFor("document.querySelector('[data-source-row]')", 10000), 'Sources did not open from the keyboard');
+    } finally {
+      await page?.close();
+      await serving.run(['stop']).catch(() => {});
+    }
+  });
+
   it('counts the sources on their button, links a failed one from its notice, opens a linked one in its host, and downloads rows a spreadsheet reads as UTF-8', T, async () => {
     // The fixture's sales connector runs: orders loads, and with the Support tab shown tickets loads and broken's tool
     // fails, so the dashboard's notice names one source. The orders source gets a link the page keeps (https, a host).

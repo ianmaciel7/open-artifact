@@ -152,12 +152,16 @@ describe(TYPE, { skip: skip() }, () => {
       top: Math.round(bar.getBoundingClientRect().top),
       panel: !!bar.querySelector('button[aria-label="Properties"]'),
       row: bar.hasAttribute('data-play-row'),
+      font: getComputedStyle(bar).fontFamily,
+      size: getComputedStyle(bar).fontSize,
     })))`;
     try {
       await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
       assert.ok(await page.waitFor(`document.querySelectorAll('[data-video-transport]').length === 2`, 10_000), await page.evaluate(bars));
       const top = JSON.parse(await page.evaluate(bars));
       assert.deepEqual(top.map((bar) => bar.label), ['Actions', 'Playback']);
+      for (const bar of top) assert.match(bar.font, /Inter.*Roboto/);
+      assert.equal(top[0].size, top[1].size, 'both floating bars use the same chrome text size');
       assert.ok(top[0].top < 40, JSON.stringify(top));
       const timeline = await page.evaluate(`Math.round(document.querySelector('[data-video-timeline]').getBoundingClientRect().top)`);
       assert.ok(top[1].row && top[1].top > 300 && top[1].top < timeline, JSON.stringify({ top, timeline }));
@@ -179,6 +183,8 @@ describe(TYPE, { skip: skip() }, () => {
       await page.cdp('Emulation.setDeviceMetricsOverride', { width: 340, height: 800, deviceScaleFactor: 1, mobile: false });
       assert.ok(await page.waitFor(`document.querySelectorAll('[data-video-transport]').length === 1`, 10_000), await page.evaluate(bars));
       const [bottom] = JSON.parse(await page.evaluate(bars));
+      assert.match(bottom.font, /Inter.*Roboto/);
+      assert.equal(bottom.size, top[0].size, 'joining the bars keeps the text size');
       assert.ok(bottom.top > 400 && bottom.panel, JSON.stringify(bottom));
     } finally {
       await page.cdp('Emulation.clearDeviceMetricsOverride', {});
