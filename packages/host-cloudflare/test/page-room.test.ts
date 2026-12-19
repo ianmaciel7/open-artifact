@@ -22,6 +22,7 @@ import { join, relative } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installedTypeCsp } from '@openartifactsai/protocol';
+import { tarGz } from '../../server-sdk/test/tar-fixture.ts';
 import { testStorage, type TestStorage } from './sqlite.ts';
 import { fakeD1 } from './d1-fake.ts';
 
@@ -788,6 +789,21 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     await assert.rejects(plain.room.importArtifact(zip, { id: nopages.id }), /not an artifact/);
     await assert.rejects(plain.room.create({ id: nopages.id, type: 'page', title: 'No' }), /Unknown type/);
     assert.ok(archive.importArchive);
+  });
+
+  it('passes TAR.GZ from the Worker client to the room import and preserves exact file bytes', async () => {
+    const rich = await catalog.createArtifact({ type: 'page', title: 'TAR.GZ import', ownerUser: ada.id });
+    const { room } = await objectOf(rich);
+    const { RoomClient, handleRoomCall } = await import('../src/room-calls.ts');
+    const client = new RoomClient({ fetch: (request) => handleRoomCall(room, { refresh: async () => ({ dropped: 0 }) }, request) }, rich.id);
+    const binary = Buffer.from([0, 255, 9, 3]);
+    const packed = tarGz([
+      ['Fixture/.artifact.json', '{"type":"page","release":null}'],
+      ['Fixture/index.html', '<title>Native TAR page</title>'],
+      ['Fixture/photo.bin', binary],
+    ]);
+    assert.deepEqual(await client.importArtifact(packed, true), { type: 'page', title: 'Native TAR page' });
+    assert.deepEqual(Buffer.from((await room.readFile('photo.bin'))!.bytes), binary);
   });
 
   it('without pages, a page path and a page host are not the frame core\'s', async () => {

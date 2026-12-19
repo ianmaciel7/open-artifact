@@ -126,7 +126,7 @@ function asHostError(error: unknown): unknown {
  * A title from an archive: where its type keeps it (`titleFrom`, e.g. a doc's name), else its `.artifact.json` title,
  * else the zip's top folder name.
  */
-async function titleOf(root: string, type: string, bytes: Uint8Array): Promise<string> {
+async function titleOf(root: string, type: string, bytes: Uint8Array, tarTop?: string): Promise<string> {
   if (isTypeName(type)) {
     const title = await readArtifactTitle(root, type);
     if (title) return title;
@@ -141,6 +141,7 @@ async function titleOf(root: string, type: string, bytes: Uint8Array): Promise<s
   } catch {
     /* none */
   }
+  if (tarTop?.trim()) return tarTop.trim();
   // The first local file header: its name is `<folder>/<path>`.
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.byteLength >= 30 && view.getUint32(0, true) === 0x04034b50) {
@@ -161,12 +162,12 @@ export async function importArtifactArchive(
   id: string,
   bytes: Uint8Array,
   markerTypes: readonly string[] = [],
-  options: { inspectMarker?: (marker: Record<string, unknown> | null) => void; titleOf?: (type: string, root: string) => Promise<string | undefined> } = {},
+  options: { inspectMarker?: (marker: Record<string, unknown> | null) => void; titleOf?: (type: string, root: string) => Promise<string | undefined>; tarGzip?: boolean } = {},
 ): Promise<{ type: string; title: string }> {
   try {
-    const imported = await importArchive(bytes, root, { id, markerTypes, ...(options.inspectMarker ? { inspectMarker: options.inspectMarker } : {}) });
+    const imported = await importArchive(bytes, root, { id, markerTypes, ...(options.tarGzip ? { tarGzip: true } : {}), ...(options.inspectMarker ? { inspectMarker: options.inspectMarker } : {}) });
     const own = await options.titleOf?.(imported.type, root);
-    return { type: imported.type, title: own || (await titleOf(root, imported.type, bytes)) };
+    return { type: imported.type, title: own || (await titleOf(root, imported.type, bytes, imported.top)) };
   } catch (error) {
     throw asHostError(error);
   }
@@ -176,12 +177,13 @@ export async function importArtifactArchive(
  * Unpacks an artifact archive into its folder on this site: the built-in types, and where pages run the `page` type
  * and the published types (`siteTypeImport`: by `.artifact.json` type and `typeUid`).
  */
-export function importInto(root: string, id: string, bytes: Uint8Array, site: { pages: boolean; siteTypes: NodeSiteTypes | null }): Promise<{ type: string; title: string }> {
-  if (!site.pages) return importArtifactArchive(root, id, bytes, []);
+export function importInto(root: string, id: string, bytes: Uint8Array, site: { pages: boolean; siteTypes: NodeSiteTypes | null }, tarGzip?: boolean): Promise<{ type: string; title: string }> {
+  if (!site.pages) return importArtifactArchive(root, id, bytes, [], { tarGzip });
   const types = site.siteTypes;
   const { markerTypes, inspect } = siteTypeImport(types, (type) => isTypeName(type) || type === PAGE_TYPE);
   return importArtifactArchive(root, id, bytes, [PAGE_TYPE, ...markerTypes], {
     inspectMarker: inspect,
+    tarGzip,
     ...(types ? { titleOf: (type: string, dir: string) => types.contentTitle(type, dir) } : {}),
   });
 }
@@ -245,7 +247,7 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
       });
       return new Response(body, { headers });
     },
-    importArchive: (id, bytes) => importInto(rooms.rootOf(id), id, bytes, { pages: !!rooms.frames, siteTypes: rooms.siteTypes }),
+    importArchive: (id, bytes, tarGzip) => importInto(rooms.rootOf(id), id, bytes, { pages: !!rooms.frames, siteTypes: rooms.siteTypes }, tarGzip),
     shellHtml: () => ui.shellHtml(),
     homeHtml: () => ui.homeHtml(),
     uiFile: (pathname, request) => ui.file(pathname, request),
@@ -377,6 +379,10 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     events,
     access: services.access,
     contentTitle: link.contentTitle,
+    archiveImports: {
+      events, typeInfo: services.typeInfo, removeArtifact: services.removeArtifact,
+      unpack: (id, bytes, format) => services.importArchive(id, bytes, format === 'tar.gz'),
+    },
     ...(link.pages ? { pages: link.pages } : {}),
     ...(link.siteTypes ? { siteTypes: link.siteTypes } : {}),
     version: HOST_VERSION,

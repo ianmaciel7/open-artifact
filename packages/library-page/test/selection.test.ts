@@ -234,6 +234,7 @@ describe('store selection and bulk actions', () => {
           else folders = folders.map((f) => (f.id === what.id ? { ...f, parentId: to } : f));
         }),
     };
+    let onEvent: Parameters<PageApi['events']>[0] | undefined;
     const api: PageApi = {
       list: async () => ({ artifacts: artifacts.map((a) => ({ ...a })), types: [{ id: 'docs', title: 'Docs', description: '' }] }),
       open: async () => ({ url: '', sessionId: '', title: '' }),
@@ -251,7 +252,10 @@ describe('store selection and bulk actions', () => {
       restore: async () => artifacts[0]!,
       saveThumbnail: async () => null,
       thumbnailUrl: () => '',
-      events: () => null,
+      events: (listener) => {
+        onEvent = listener;
+        return () => { onEvent = undefined; };
+      },
       folders: folderApi,
     };
     const host: PageHost = {
@@ -266,6 +270,8 @@ describe('store selection and bulk actions', () => {
     const store = createPageStore({ api, host, t, eventDelayMs: 0 });
     return {
       store,
+      api,
+      emit: (event: unknown) => onEvent?.(event),
       updatedArtifacts,
       updatedFolders,
       removedArtifacts,
@@ -275,6 +281,76 @@ describe('store selection and bulk actions', () => {
       },
     };
   }
+
+  it('drains a burst of library events during a pending read without applying its stale snapshot', async () => {
+    const old = art('a1', { title: 'Before' });
+    const { api, emit, store } = makeStore({ artifacts: [old], folders: [fold('f1', 'Before folder')] });
+    const originals = { list: api.list, folders: api.folders!.list };
+    await store.getState().reload();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let reads = 0;
+    api.list = async () => {
+      if (++reads === 1) {
+        await gate;
+        return originals.list();
+      }
+      return { ...(await originals.list()), artifacts: [{ ...old, title: 'After' }] };
+    };
+    api.folders!.list = async () => {
+      const result = await originals.folders();
+      return reads === 1 ? result : { ...result, folders: [fold('f1', 'After folder')] };
+    };
+    const stop = store.getState().watchEvents();
+    try {
+      const loading = store.getState().reload();
+      await Promise.resolve();
+      assert.equal(reads, 1);
+      emit({ type: 'artifact-changed' });
+      emit({ type: 'folders-changed' });
+      // Let a debounced reload try to run while the old request still owns the in-flight promise.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      release();
+      await loading;
+      assert.equal(reads, 2);
+      assert.equal(store.getState().artifacts[0]?.title, 'After');
+      assert.equal(store.getState().folders[0]?.name, 'After folder');
+    } finally {
+      stop();
+    }
+  });
+
+  it('never reverts a completed rename when an older snapshot resolves afterward', async () => {
+    const old = art('a1', { title: 'Before' });
+    const folder = fold('f1', 'Before folder');
+    const { api, store } = makeStore({ artifacts: [old], folders: [folder] });
+    await store.getState().reload();
+    const original = api.list;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let reads = 0;
+    api.list = async () => {
+      if (++reads !== 1) return original();
+      const before = await original();
+      await gate;
+      return before;
+    };
+    const loading = store.getState().reload();
+    await store.getState().rename(old, 'After');
+    await store.getState().renameFolder(folder, 'After folder');
+    const seen: string[] = [];
+    const unsubscribe = store.subscribe((state) => seen.push([state.artifacts[0]?.title, state.folders[0]?.name].join('/')));
+    try {
+      release();
+      await loading;
+      assert.equal(reads, 2);
+      assert.equal(store.getState().artifacts[0]?.title, 'After');
+      assert.equal(store.getState().folders[0]?.name, 'After folder');
+      assert.ok(seen.every((names) => names === 'After/After folder'));
+    } finally {
+      unsubscribe();
+    }
+  });
 
   it('clears selection on folder navigation and settings, and prunes deleted items on reload', async () => {
     const f1 = fold('f1', 'F1');

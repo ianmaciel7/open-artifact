@@ -10,7 +10,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, request, type IncomingHttpHeaders, type IncomingMessage } from 'node:http';
@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, it } from 'node:test';
+import { tarGz } from '../../server-sdk/test/tar-fixture.ts';
 import type { ArtifactView, ShareView, ShellBoot } from '@openartifactsai/protocol';
 import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import { archiveEntries, writeZip } from '@openartifactsai/type-server';
@@ -199,11 +200,21 @@ describe('host end to end (P1)', () => {
     await writeZip(await archiveEntries(SAMPLE), async (chunk) => {
       chunks.push(chunk);
     });
-    const imported = await at('POST', '/api/open-artifacts.artifacts.import', owner, new Uint8Array(Buffer.concat(chunks)), { 'content-type': 'application/zip' });
+    const [uploader] = await host.catalog.listUsers();
+    assert.ok(uploader);
+    const target = await host.catalog.createFolder({ name: 'Verified ZIP import', createdBy: uploader.id });
+    const archive = new Uint8Array(Buffer.concat(chunks));
+    const digest = createHash('sha256').update(archive).digest('hex');
+    const imported = await at('POST', `/api/open-artifacts.artifacts.import?folderId=${target.id}`, owner, archive, {
+      'content-type': 'application/zip', 'x-open-artifacts-sha256': digest,
+    });
+    assert.equal(imported.headers['x-open-artifacts-sha256'], digest);
     assert.equal(imported.status, 201, imported.body);
     const view = json<ArtifactView>(imported);
     assert.equal(view.type, 'whiteboard');
     assert.equal(view.role, 'owner');
+    assert.equal(view.folderId, target.id);
+    assert.equal(await host.catalog.artifactFolderId(view.id), target.id);
     // The title is where the type keeps it (its manifest's `titleFrom`), not the zip's folder name.
     assert.equal(view.title, 'Whiteboard element test');
     const id = view.id;
@@ -212,6 +223,26 @@ describe('host end to end (P1)', () => {
     const zip = await at('GET', `/api/open-artifacts.artifact.archive?id=${id}`, owner);
     assert.equal(zip.status, 200);
     assert.equal(zip.headers['content-type'], 'application/zip');
+
+    const tarEntries = await Promise.all((await archiveEntries(SAMPLE)).map(async (entry): Promise<[string, Buffer]> => [
+      entry.name, entry.data ? Buffer.from(entry.data) : await readFile(entry.file),
+    ]));
+    const tar = tarGz(tarEntries);
+    const tarDigest = createHash('sha256').update(tar).digest('hex');
+    const targetUrl = `/api/open-artifacts.artifacts.import?folderId=${target.id}`;
+    const tarHeaders = { 'content-type': 'application/gzip', 'x-open-artifacts-sha256': tarDigest, 'idempotency-key': 'valid-native-tar-upload' };
+    const nativeTar = await at('POST', targetUrl, owner, tar, tarHeaders);
+    assert.equal(nativeTar.status, 201, nativeTar.body);
+    assert.equal(nativeTar.headers['x-open-artifacts-sha256'], tarDigest);
+    const tarView = json<ArtifactView>(nativeTar);
+    assert.equal(tarView.title, view.title);
+    assert.equal(tarView.folderId, target.id);
+    assert.notEqual(tarView.id, view.id);
+    assert.equal((await at('GET', `/a/${tarView.id}`, owner)).status, 200);
+    const retry = await at('POST', targetUrl, owner, tar, tarHeaders);
+    assert.equal(retry.status, 200, retry.body);
+    assert.equal(retry.headers['x-open-artifacts-import-replayed'], 'true');
+    assert.equal(json<ArtifactView>(retry).id, tarView.id);
 
     // 3. /a/<id> answers the Shell with its boot.
     const shell = await at('GET', `/a/${id}`, owner);

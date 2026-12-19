@@ -4,6 +4,7 @@
  * and the shared in-process state. The Node host fills it in `node/mcp.ts`; tests pass fakes.
  */
 
+import type { ArchiveImportServices } from '../app/archive-import.ts';
 import type { AccessCache } from '../authz/access.ts';
 import type { HostEvents } from '../events.ts';
 import type { ArtifactFiles, PageServices, SiteTypeServices } from '../link/services.ts';
@@ -57,6 +58,8 @@ export interface McpServices {
   create(input: { id: string; type: string; title: string }): Promise<void>;
   /** Removes unpublished content if catalog creation fails. */
   removeArtifact?(id: string): Promise<void>;
+  /** Bounded native archive intake; omitted when the host cannot accept chat attachments. */
+  archiveImports?: ArchiveImportServices;
   /** Copy verified static Page content into an unpublished artifact. */
   copyPage?(input: { source: string; id: string; title: string; type?: string }): Promise<{ files: number; bytes: number }>;
   /** Page artifacts' declared capabilities, on a site that runs pages (the Link's `pages`); absent: none. */

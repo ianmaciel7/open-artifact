@@ -79,7 +79,8 @@ import type { McpConfig } from './config.ts';
 import type { McpScope } from './metadata.ts';
 import type { McpServices, McpTypeAction, McpTypeInfo } from './services.ts';
 import { McpStore } from './store.ts';
-import { artifactUploadFileTool, attachmentPath, fetchAttachment } from './file-attachments.ts';
+import { artifactImportFileTool, artifactUploadFileTool, attachmentPath, fetchArchiveAttachment, fetchAttachment } from './file-attachments.ts';
+import { importPrivateArchive, requirePrivateArchiveFolder, validateArchiveImportFields } from '../app/archive-import.ts';
 import { fetchPackage, MAX_PACKAGE_FILES, packageArg, unpackPackage } from './package-import.ts';
 
 /** The author MCP writes are reported as (`artifact-touched`), so a linked daemon hears them. */
@@ -405,7 +406,7 @@ export class HostTools {
         },
         actions: { ...d.actions, move: 'write', rename: 'write', restore: 'write', pin: 'write', unpin: 'write', ...(copy ? { copy: 'write' } : {}) },
       };
-    }), { name: 'ArtifactFolders', description: 'List and read visible library folders; create, rename, move or delete empty private folders you own; pin/unpin your visible folders. Read before changing, use the returned etag. Folder IDs are not filesystem paths. Sharing changes are not supported.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'move', 'delete', 'pin', 'unpin'] }, folder_id: { type: 'string', description: 'Existing folder ID.' }, name: { type: 'string', description: 'New folder name for create or rename.' }, parent_id: { type: ['string', 'null'], description: 'Destination folder ID or top (root); omitted for root creation.' }, kind: { type: 'string', enum: ['artifact', 'folder'], description: 'Legacy native move target kind.' }, id: { type: 'string', description: 'Legacy native move target ID.' }, to: { type: ['string', 'null'], description: 'Legacy native move destination.' }, from: { type: ['string', 'null'], description: 'Legacy native move expected source.' }, from_folder: { type: 'string', description: 'Move: expected current parent ID or top.' }, etag: { type: 'string', description: 'Current revision from list/read; required for rename, move, delete.' }, limit: { type: 'integer', description: 'Page size 1–200.' }, cursor: { type: 'string', description: 'Next cursor from the same listing.' } }, required: ['action'] }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, actions: { list: 'read', read: 'read', create: 'write', rename: 'write', move: 'write', delete: 'remove', pin: 'write', unpin: 'write' } }, artifactUploadFileTool, showArtifactTool('the agent')];
+    }), { name: 'ArtifactFolders', description: 'List and read visible library folders; create, rename, move or delete empty private folders you own; pin/unpin your visible folders. Read before changing, use the returned etag. Folder IDs are not filesystem paths. Sharing changes are not supported.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'move', 'delete', 'pin', 'unpin'] }, folder_id: { type: 'string', description: 'Existing folder ID.' }, name: { type: 'string', description: 'New folder name for create or rename.' }, parent_id: { type: ['string', 'null'], description: 'Destination folder ID or top (root); omitted for root creation.' }, kind: { type: 'string', enum: ['artifact', 'folder'], description: 'Legacy native move target kind.' }, id: { type: 'string', description: 'Legacy native move target ID.' }, to: { type: ['string', 'null'], description: 'Legacy native move destination.' }, from: { type: ['string', 'null'], description: 'Legacy native move expected source.' }, from_folder: { type: 'string', description: 'Move: expected current parent ID or top.' }, etag: { type: 'string', description: 'Current revision from list/read; required for rename, move, delete.' }, limit: { type: 'integer', description: 'Page size 1–200.' }, cursor: { type: 'string', description: 'Next cursor from the same listing.' } }, required: ['action'] }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, actions: { list: 'read', read: 'read', create: 'write', rename: 'write', move: 'write', delete: 'remove', pin: 'write', unpin: 'write' } }, artifactUploadFileTool, ...(this.#s.archiveImports ? [artifactImportFileTool] : []), showArtifactTool('the agent')];
   }
 
   /** The MCP instructions: the always-on prompt with the installed types, and the note for a remote agent. */
@@ -430,6 +431,7 @@ export class HostTools {
       else if (name === 'ShowArtifact') result = await this.#show(input as unknown as ArtifactArgs);
       else if (name === 'ArtifactFolders') result = await this.#folders(input);
       else if (name === 'ArtifactUploadFile') result = await this.#uploadAttachment(input);
+      else if (name === 'ArtifactImportFile' && this.#s.archiveImports) result = await this.#importAttachment(input, this.#s.archiveImports);
       else throw httpError('unknown_tool', `No tool ${name}.`);
     } catch (error) {
       const known = isRecord(error) && typeof (error as { code?: unknown }).code === 'string';
@@ -1169,6 +1171,27 @@ export class HostTools {
     const problem = capabilitiesProblem(value);
     if (problem) throw invalid(problem);
     return value as Record<string, unknown>;
+  }
+
+  async #importAttachment(args: Record<string, unknown>, services: NonNullable<McpServices['archiveImports']>): Promise<ToolCallResult> {
+    usedArgs(args, ['library_folder', 'idempotency_key', 'file', 'type', 'title', 'expected_sha256']);
+    this.#scope('artifacts.write', 'import a native archive');
+    if (typeof args.library_folder !== 'string' || !args.library_folder.trim()) throw invalid('Select a private library folder you own.');
+    if (typeof args.idempotency_key !== 'string') throw invalid('A stable idempotency key is required for archive import.');
+    if (args.expected_sha256 !== undefined && typeof args.expected_sha256 !== 'string') throw invalid('Supply the expected archive SHA-256 as a string.');
+    if (args.type !== undefined && (typeof args.type !== 'string' || !/^[a-z][a-z0-9-]{1,63}$/.test(args.type) || !services.typeInfo(args.type))) throw invalid('Supply an installed artifact type or leave it out.');
+    if (args.title !== undefined && (typeof args.title !== 'string' || !args.title.trim() || args.title.length > 200)) throw invalid('Supply a title of at most 200 characters or leave it out.');
+    const folderId = args.library_folder;
+    const key = args.idempotency_key;
+    const expected = args.expected_sha256 ?? null;
+    validateArchiveImportFields(expected, key);
+    await requirePrivateArchiveFolder(this.#ctx, this.#agent, folderId);
+    const payload = await fetchArchiveAttachment(args.file, this.#s.cimd);
+    const { row, digest, replayed } = await importPrivateArchive(this.#ctx, services, this.#agent, {
+      bytes: payload.bytes, format: payload.format === 'zip' ? 'zip' : 'tar.gz', folderId, expected, key,
+      requireType: args.type, requestedTitle: typeof args.title === 'string' ? args.title.trim() : undefined,
+    });
+    return { url: artifactUrl(row.id), view_url: this.#viewUrl(row.id), library_folder: folderId, type_url: typeUrl(row.type), sha256: digest, replayed };
   }
 
   async #uploadAttachment(args: Record<string, unknown>): Promise<ToolCallResult> {

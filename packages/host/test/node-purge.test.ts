@@ -106,7 +106,7 @@ describe('the Node host deletes artifacts for good', () => {
     assert.equal(home.status, 200, home.body);
     const boot = bootOf(home.body, '__OPEN_ARTIFACTS_HOME__') as HomeBoot;
     assert.equal(boot.cloud?.trashDays, 1);
-    assert.deepEqual(boot.cloud?.limits, { importBytes: 100 * 1024 * 1024 });
+    assert.deepEqual(boot.cloud?.limits, { importBytes: 100 * 1024 * 1024, importToFolder: true, importTarGz: true, importTarGzBytes: 8 * 1024 * 1024 });
   });
 
   it('purges from the trash on the owner\'s word, closing the open artifact first', async () => {

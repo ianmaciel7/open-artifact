@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { deflateRawSync } from 'node:zlib';
+import { tarGz } from '../../server-sdk/test/tar-fixture.ts';
 import { archiveEntries, archiveKeeps, crc32, importArchive, writeZip } from '../src/archive.ts';
 import { HttpError } from '../src/http.ts';
 import { contentDirOf, TYPES, type TypeName } from '../src/types.ts';
@@ -319,5 +320,51 @@ describe('importArchive', () => {
     assert.deepEqual(await readdir(empty), []);
     assert.deepEqual((await readdir(dir)).filter((name) => name.endsWith('.tmp')), []);
     assert.ok((await lstat(dest)).isDirectory());
+  });
+});
+
+describe('native TAR.GZ import', () => {
+  const valid = (): Array<[string, Buffer | string, string?]> => [
+    ['Palette/', '', '5'],
+    ['Palette/project/', '', '5'],
+    ['Palette/.artifact.json', '{"type":"design","id":"art_source","release":null}'],
+    ['Palette/project/canvas.json', '{"v":1}'],
+  ];
+  const tarGzip = true;
+
+  it('imports the known type and preserves binary and Unicode paths', async () => {
+    const data = Buffer.from([1, 255, 0, 91]);
+    const packed = tarGz([...valid(), ['Palette/project/cores-café.bin', data]]);
+    const out = join(dir, 'tar-imported');
+    const result = await importArchive(packed, out, { tarGzip, id: 'art_new' });
+    assert.equal(result.type, 'design');
+    assert.equal(result.top, 'Palette');
+    assert.equal(result.files, 3);
+    assert.deepEqual(await readFile(join(out, 'project', 'cores-café.bin')), data);
+    assert.equal(JSON.parse(await readFile(join(out, '.artifact.json'), 'utf8')).id, 'art_new');
+    await assert.rejects(importArchive(tarGz(valid()), out, { tarGzip }), { code: 'exists' });
+    assert.deepEqual(await readFile(join(out, 'project', 'cores-café.bin')), data);
+  });
+
+  it('rejects an invalid source layout and non-regular entries without staging files', async () => {
+    for (const [entry, message] of [
+      [['Second/project/title.txt', 'hello'], /one top-level/],
+      [['Palette/project/CANVAS.json', 'hello'], /listed twice/],
+      [['Palette/project/links', '', '2'], /plain files/],
+      [['Palette/project/.private-note', 'not portable'], /not part of a portable artifact/],
+      [['Palette/project/CON.txt', 'not portable on Windows'], /not a portable path/],
+    ] as Array<[[string, string, string?], RegExp]>) {
+      await refused(tarGz([...valid(), entry]), 'invalid_archive', message, { tarGzip });
+    }
+    const broken = tarGz(valid()).subarray(0, 20);
+    await refused(broken, 'invalid_archive', /gzip/, { tarGzip });
+    await refused(tarGz(valid()), 'invalid_archive', /not a zip/);
+  });
+
+  it('applies packed, expanded, and per-file limits without writing an artifact', async () => {
+    await refused(new Uint8Array(8 * 1024 * 1024 + 1), 'too_large', /8 MiB packed/, { tarGzip });
+    await refused(tarGz(valid()), 'too_large', /at most 1 files/, { tarGzip, limits: { maxFiles: 1 } });
+    await refused(tarGz(valid()), 'too_large', /unpacked files/i, { tarGzip, limits: { maxBytes: 20 } });
+    await refused(tarGz(valid()), 'too_large', /unpacks to/, { tarGzip, limits: { maxFileBytes: 20 } });
   });
 });

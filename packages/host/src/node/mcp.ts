@@ -205,6 +205,7 @@ export async function nodeMcpServices(input: {
   /** Page artifacts' capabilities (`nodeLinkServices(…).pages`), on a site that runs pages. */
   pages?: McpServices['pages'];
   access: AccessCache;
+  archiveImports?: McpServices['archiveImports'];
   /** The title an artifact's content gives (`nodeLinkServices(…).contentTitle`). */
   contentTitle: McpServices['contentTitle'];
   version: string;
@@ -228,6 +229,7 @@ export async function nodeMcpServices(input: {
         ? removeArtifactFolder({ rootOf: rooms.rootOf, internal: rooms.internal, frames: rooms.frames }, id)
         : rm(rooms.rootOf(id), { recursive: true, force: true }),
     copyPage: ({ source, id, title, type }) => copyArtifactFolder({ rooms, files, source, id, title, type: type ?? 'page', pages: !!rooms.frames }),
+    ...(input.archiveImports ? { archiveImports: input.archiveImports } : {}),
     ...(input.pages ? { pages: input.pages } : {}),
     ...(input.siteTypes ? { siteTypes: input.siteTypes } : {}),
     ...(rooms.siteTypes ? { publishedType: (type: string) => ((row) => (row ? { name: row.name, description: row.description } : null))(rooms.siteTypes!.row(type)) } : {}),
