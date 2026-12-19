@@ -46,6 +46,7 @@ export interface LibraryResponses {
   artifact: ArtifactView;
   'artifacts.update': ArtifactView;
   'artifacts.restore': ArtifactView;
+  'artifacts.duplicate': ArtifactView;
   'artifacts.delete': { deleted?: string; folderKept?: string };
   'artifacts.create': ArtifactView;
   'artifacts.add': ArtifactView;
@@ -174,6 +175,20 @@ export function createArg(value: unknown): { type: string; title: string; folder
   const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, TITLE_MAX) : '';
   if (raw.folderId === undefined || raw.folderId === null) return { type, title };
   return { type, title, folderId: folderIdArg(raw.folderId) };
+}
+
+/** What `duplicate` may carry: an optional custom title and/or destination folder (`null`: top level). */
+export function duplicateOptionsArg(value: unknown): { title?: string; folderId?: string | null } {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== 'object' || Array.isArray(value)) throw new LibraryError('not a duplicate request');
+  const out: { title?: string; folderId?: string | null } = {};
+  for (const [key, field] of Object.entries(objectOf(value))) {
+    if (field === undefined) continue;
+    if (key === 'title' && typeof field === 'string' && field.trim() && field.length <= TITLE_MAX) out.title = field.trim();
+    else if (key === 'folderId') out.folderId = placeArg(field);
+    else throw new LibraryError(`cannot duplicate with ${key}`);
+  }
+  return out;
 }
 
 // ---- the library's folders: what the page may ask, checked field by field ----
@@ -460,6 +475,18 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
     async restore(trash: string) {
       if (typeof trash !== 'string' || !TRASH_NAME.test(trash)) throw new LibraryError('not a trash entry');
       return pageView(await call(LIBRARY_ROUTES.restore, { body: { id: trash } }), HARNESS);
+    },
+    async duplicate(id: string, options: { title?: string; folderId?: string | null } = {}) {
+      return pageView(
+        await call(LIBRARY_ROUTES.duplicate, {
+          body: {
+            id,
+            ...(options.title !== undefined ? { name: options.title } : {}),
+            ...(options.folderId !== undefined ? { folderId: options.folderId } : {}),
+          },
+        }),
+        HARNESS,
+      );
     },
     /**
      * A new artifact of `type`: started blank when the type is one that goes straight to its editor; in `folder`

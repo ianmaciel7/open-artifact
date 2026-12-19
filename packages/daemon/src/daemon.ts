@@ -2098,22 +2098,27 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     return root;
   }
 
-  private async duplicate(record: ArtifactRecord, name?: string): Promise<ArtifactRecord> {
+  private async duplicate(record: ArtifactRecord, name?: string, folderId?: string | null): Promise<ArtifactRecord> {
     const source = this.store.authorizedRoot(record);
     const workspace = record.workspaceDirectory;
+    if (folderId !== undefined && folderId !== null && !this.folders.get(folderId)) {
+      throw new OpenArtifactsError('not_found', `No folder ${JSON.stringify(folderId)} to file it in.`);
+    }
+    const targetFolder = folderId !== undefined ? (folderId === null ? null : this.folders.liveId(folderId)) : this.folders.liveId(record.folderId);
     const inherited = {
       type: record.type, typeSource: record.typeSource, typeRelease: record.typeRelease, typeUid: record.typeUid ?? null, owner: record.owner,
       project: record.project ?? null,
-      // The copy is filed where the original is.
-      folderId: this.folders.liveId(record.folderId),
+      // The copy is filed where asked, else where the original is.
+      folderId: targetFolder,
       ...(workspace ? { workspaceDirectory: workspace } : {}),
     };
+    const customName = typeof name === 'string' ? name.trim().slice(0, 200) : '';
     if (record.type === 'docs') {
       const type = this.typeOf(record);
       if (!type) throw new OpenArtifactsError('unsupported', 'The Docs type is unavailable.');
       if (workspace) await this.openPage(record);
       const copy = await this.servers.call<{ root: string; name: string }>(type, 'POST', TYPE_SERVER_ROUTES.actions + 'duplicate',
-        { root: source, id: record.id, args: { name: name ?? (record.title.slice(0, 249) + ' (copy)') } }, undefined, ACTION_CALL_MS);
+        { root: source, id: record.id, args: { name: customName || (record.title.slice(0, 249) + ' (copy)') } }, undefined, ACTION_CALL_MS);
       return this.store.create({ ...inherited, root: copy.root, title: copy.name });
     }
     // In a workspace-confined daemon the copy stays in the same workspace (next to the original, or inside it when the
@@ -2144,7 +2149,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         ...(files ? { dereference: true, filter: (path: string) => { files.resolve(path); return true; } } : {}),
       });
     }
-    return this.store.create({ ...inherited, root, title: `Copy of ${record.title}`.slice(0, 200) });
+    return this.store.create({ ...inherited, root, title: customName || `Copy of ${record.title}`.slice(0, 200) });
   }
 
   private thumbnailFile(id: string): string {
@@ -4235,8 +4240,18 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case R.foldersShareExclude:
         return this.folderSharesCall(req, res, name, url, get);
       case R.duplicate: {
-        const body = await readJsonBody<{ id: string; url: string; name?: string }>(req);
-        return sendJson(res, 201, this.artifactView(await this.duplicate(this.store.require(body.id ?? body.url), body.name)));
+        const body = await readJsonBody<{ id: string; url: string; name?: string; folderId?: string | null }>(req);
+        let folderId: string | null | undefined;
+        if ('folderId' in body && body.folderId !== undefined) {
+          if (body.folderId === null) folderId = null;
+          else if (typeof body.folderId === 'string') folderId = body.folderId || null;
+          else throw new OpenArtifactsError('invalid_argument', 'folderId: a folder id or null.');
+        }
+        return sendJson(
+          res,
+          201,
+          this.artifactView(await this.duplicate(this.store.require(body.id ?? body.url), typeof body.name === 'string' ? body.name : undefined, folderId)),
+        );
       }
       case R.delete: {
         const body = await readJsonBody<{ id: string; url: string }>(req);

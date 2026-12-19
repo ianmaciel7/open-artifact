@@ -761,6 +761,159 @@ describe('library folders on the home page', { skip: skip() }, () => {
       await page.close();
     }
   });
+
+  it('(m) Duplicate right after Copy link duplicates in the same folder with toast, dark theme, and reload persistence', T, async () => {
+    const caller = { session: 'maker-1', workspace: ctx.workspace };
+    const folderRes = await api('folders.create', { name: 'DupOrigin' });
+    const originId = folderRes.folder.id;
+    const made = await ctx.host.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Dup Source', open: 'never' }, caller);
+    assert.equal(made.error, undefined, JSON.stringify(made.error));
+    const srcId = idOf(made.url);
+    await api('folders.move', { kind: 'artifact', id: srcId, to: originId });
+
+    const page = await loadFolder(originId);
+    try {
+      await moreOf(page, card(srcId));
+      const labels = await page.evaluate("[...document.querySelectorAll('.oa-menu > [role^=menuitem]')].map(e => e.querySelector('.oa-menu-label')?.textContent ?? e.textContent.trim())");
+      const copyLinkIdx = labels.indexOf('Copy link');
+      assert.ok(copyLinkIdx >= 0, `expected Copy link in ${JSON.stringify(labels)}`);
+      assert.equal(labels[copyLinkIdx + 1], 'Duplicate', `Duplicate must sit right after Copy link: ${JSON.stringify(labels)}`);
+      assert.ok(labels.includes('Copy artifact'), `expected Copy artifact in ${JSON.stringify(labels)}`);
+
+      // Verify the Duplicate icon path fits cleanly inside its 16x16 viewBox.
+      const dupSvg = await page.evaluate(`(() => {
+        const btn = document.querySelector('.oa-menu [data-testid=action-duplicate]');
+        const svg = btn?.querySelector('svg');
+        const b = svg?.querySelector('path')?.getBBox();
+        return { viewBox: svg?.getAttribute('viewBox'), x: b?.x, y: b?.y, right: (b?.x ?? 0) + (b?.width ?? 0), bottom: (b?.y ?? 0) + (b?.height ?? 0) };
+      })()`);
+      assert.equal(dupSvg.viewBox, '0 0 16 16');
+      assert.ok(dupSvg.x >= 0 && dupSvg.y >= 0 && dupSvg.right <= 16 && dupSvg.bottom <= 16, JSON.stringify(dupSvg));
+
+      await clickOn(page, '.oa-menu [data-testid=action-duplicate]');
+      assert.ok(await page.waitFor(`${q('.oa-toast')}?.textContent.includes('Duplicated')`, 10000), 'toast confirms duplicate');
+
+      let copyRecord;
+      assert.ok(
+        await until(async () => {
+          const list = (await api('artifacts')).artifacts;
+          copyRecord = list.find(a => a.id !== srcId && a.folderId === originId && a.title === 'Copy of Dup Source');
+          return !!copyRecord;
+        }, 10000),
+        'duplicated artifact saved in same folder with distinguishable title',
+      );
+      assert.ok(await page.waitFor(`!!${q(card(srcId))} && !!${q(card(copyRecord.id))}`, 10000), 'both original and duplicate cards show');
+
+      // Dark theme renders duplicate cleanly without console/page errors.
+      await page.colorScheme('dark');
+      assert.ok(await page.waitFor(`${q('.oa-page')}?.dataset.theme === 'dark'`, 5000));
+      assert.ok(await page.evaluate(`!!${q(card(copyRecord.id))}`));
+      await page.colorScheme('light');
+
+      // Reload persists both original and duplicate in the folder.
+      const reloaded = await loadFolder(originId);
+      try {
+        assert.ok(await reloaded.waitFor(`!!${q(card(srcId))} && !!${q(card(copyRecord.id))}`, 10000));
+        assert.deepEqual(reloaded.problems, []);
+      } finally {
+        await reloaded.close();
+      }
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('(n) Copy and Paste artifact works via menus, empty-folder state, and Ctrl/Cmd+C/V while preserving link paste', T, async () => {
+    const MOD = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const caller = { session: 'maker-1', workspace: ctx.workspace };
+    const dstA = (await api('folders.create', { name: 'PasteMenuDst' })).folder.id;
+    const dstB = (await api('folders.create', { name: 'PasteEmptyDst' })).folder.id;
+    const dstC = (await api('folders.create', { name: 'PasteKeyDst' })).folder.id;
+    const made = await ctx.host.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Clip Source', open: 'never' }, caller);
+    assert.equal(made.error, undefined, JSON.stringify(made.error));
+    const srcId = idOf(made.url);
+
+    const page = await loadHome();
+    try {
+      // 1. Copy via card context menu and Paste via target folder card menu.
+      await moreOf(page, card(srcId));
+      await clickOn(page, '.oa-menu [data-testid=action-copy-artifact]');
+      assert.ok(await page.waitFor(`${q('.oa-toast')}?.textContent.includes('Copied')`, 5000));
+
+      await page.evaluate(`${q(folderCard(dstA))}.scrollIntoView({ block: 'center' })`);
+      await moreOf(page, folderCard(dstA));
+      assert.ok(await page.waitFor(`!!${q('.oa-menu [data-testid=folder-paste]')}`, 5000), 'folder menu shows Paste here');
+      await clickOn(page, '.oa-menu [data-testid=folder-paste]');
+      let pastedMenu;
+      assert.ok(
+        await until(async () => {
+          pastedMenu = (await api('artifacts')).artifacts.find(a => a.folderId === dstA && a.title === 'Copy of Clip Source');
+          return !!pastedMenu;
+        }, 10000),
+        'artifact pasted into PasteMenuDst via folder menu',
+      );
+
+      // 2. Shared-link paste still opens Import from link dialog even while copiedArtifact is active.
+      await page.evaluate(`(() => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', 'https://openartifacts.net/a/abcdefghij0123456789');
+        document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      })()`);
+      assert.ok(await page.waitFor(`!!${q(IMPORT_DIALOG)}`, 5000), 'shared link paste still opens Import dialog');
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`!${q(IMPORT_DIALOG)}`, 5000));
+
+      // 3. Empty folder state Paste button.
+      await page.evaluate(`${q('.oa-toast-close')}?.click(); ${q(folderCard(dstB))}.scrollIntoView({ block: 'center' })`);
+      await clickOn(page, `${folderCard(dstB)} .oa-card`);
+      assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'PasteEmptyDst'`, 10000));
+      assert.ok(await page.waitFor(`!!${q('[data-testid=folder-empty-paste]')}`, 5000));
+      await clickOn(page, '[data-testid=folder-empty-paste]');
+      let pastedEmpty;
+      assert.ok(
+        await until(async () => {
+          pastedEmpty = (await api('artifacts')).artifacts.find(a => a.folderId === dstB && a.title === 'Copy of Clip Source');
+          return !!pastedEmpty;
+        }, 10000),
+        'empty-folder paste creates copy',
+      );
+      assert.ok(await page.waitFor(`!!${q(card(pastedEmpty.id))}`, 10000), 'empty-folder paste displays copy');
+
+      // 4. Keyboard Ctrl/Cmd+C on focused card and Ctrl/Cmd+V inside PasteKeyDst.
+      await clickOn(page, '.oa-path .oa-crumb-link[data-move-to=""]');
+      assert.ok(await page.waitFor(`!!${q(card(srcId))}`, 10000));
+      await page.evaluate(`${q(`${card(srcId)} .oa-card`)}.scrollIntoView({ block: 'center' }); ${q(`${card(srcId)} .oa-card`)}.focus()`);
+      await page.press('c', MOD);
+      assert.ok(await page.waitFor(`${q('.oa-toast')}?.textContent.includes('Clip Source')`, 5000));
+
+      await page.evaluate(`${q('.oa-toast-close')}?.click(); ${q(folderCard(dstC))}.scrollIntoView({ block: 'center' })`);
+      await clickOn(page, `${folderCard(dstC)} .oa-card`);
+      assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'PasteKeyDst'`, 10000));
+      await page.press('v', MOD);
+      let pastedKey;
+      assert.ok(
+        await until(async () => {
+          pastedKey = (await api('artifacts')).artifacts.find(a => a.folderId === dstC && a.title === 'Copy of Clip Source');
+          return !!pastedKey;
+        }, 10000),
+        'Ctrl/Cmd+V pastes into current folder',
+      );
+      assert.ok(await page.waitFor(`!!${q(card(pastedKey.id))}`, 10000), 'Ctrl/Cmd+V displays copy');
+
+      // Reload confirms persistence in PasteKeyDst.
+      const reloaded = await loadFolder(dstC);
+      try {
+        assert.ok(await reloaded.waitFor(`!!${q(card(pastedKey.id))}`, 10000));
+        assert.deepEqual(reloaded.problems, []);
+      } finally {
+        await reloaded.close();
+      }
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -808,7 +961,7 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
     const http = await import('node:http');
     ctx.server = http.createServer((req, res) => {
       if (req.url === '/main.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(js);
-      if (req.url === '/' || req.url === '/?duplicate-menu') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      if (req.url === '/' || req.url?.startsWith('/?')) return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
       res.writeHead(404).end();
     });
     await new Promise(done => ctx.server.listen(0, '127.0.0.1', done));
@@ -931,6 +1084,14 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
       const copyIndex = moreRows.indexOf('Copy link');
       assert.ok(copyIndex >= 0, 'Copy link is available');
       assert.equal(moreRows[copyIndex + 1], 'Duplicate…');
+      const dupSvg = await page.evaluate(`(() => {
+        const btn = [...document.querySelectorAll('.oa-menu [role=menuitem]')].find(e => e.textContent.trim() === 'Duplicate…');
+        const svg = btn?.querySelector('svg');
+        const b = svg?.querySelector('path')?.getBBox();
+        return { viewBox: svg?.getAttribute('viewBox'), x: b?.x, y: b?.y, right: (b?.x ?? 0) + (b?.width ?? 0), bottom: (b?.y ?? 0) + (b?.height ?? 0) };
+      })()`);
+      assert.equal(dupSvg.viewBox, '0 0 16 16');
+      assert.ok(dupSvg.x >= 0 && dupSvg.y >= 0 && dupSvg.right <= 16 && dupSvg.bottom <= 16, JSON.stringify(dupSvg));
       await closeMenu(page);
 
       await page.rightClick(...await middle(page, `${owned} .oa-card`));
@@ -1142,6 +1303,30 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
         [{ kind: 'artifact', id: DECK }, TEAM, null, null],
         [{ kind: 'artifact', id: DECK }, TEAM, null, 'digest-1'],
       ]);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('(s6) DuplicateDialog restores focus to the card More button on Escape and Cancel', T, async () => {
+    const page = await ctx.browser.load(new URL('?duplicate-menu&duplicate-dialog', ctx.url).href, { ready: SITE_HOME, ignore: IGNORE });
+    const owned = card('art_pageowner1');
+    const moreBtn = `${owned} .oa-actions .oa-act[aria-haspopup=menu]`;
+    try {
+      await moreOf(page, owned);
+      await clickOn(page, ".oa-menu [data-action=duplicate]");
+      assert.ok(await page.waitFor(`!!${q('[data-testid=duplicate-artifact]')}`, 5000));
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`!${q('[data-testid=duplicate-artifact]')}`, 5000));
+      assert.equal(await page.evaluate(`document.activeElement === ${q(moreBtn)}`), true, 'Escape returns focus to More button');
+
+      await moreOf(page, owned);
+      await clickOn(page, ".oa-menu [data-action=duplicate]");
+      assert.ok(await page.waitFor(`!!${q('[data-testid=duplicate-artifact]')}`, 5000));
+      await clickOn(page, '[data-testid=dialog-cancel]');
+      assert.ok(await page.waitFor(`!${q('[data-testid=duplicate-artifact]')}`, 5000));
+      assert.equal(await page.evaluate(`document.activeElement === ${q(moreBtn)}`), true, 'Cancel returns focus to More button');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();

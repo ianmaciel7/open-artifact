@@ -173,6 +173,16 @@ const desktop: DesktopBridge = {
     update: (id, patch) => invoke('library:update')(String(id), { ...patch }),
     remove: (id) => invoke('library:remove')(String(id)),
     restore: (trash) => invoke('library:restore')(String(trash)),
+    duplicate: (id, options) =>
+      invoke('library:duplicate')(
+        String(id),
+        options && typeof options === 'object'
+          ? {
+              ...(options.title !== undefined ? { title: String(options.title) } : {}),
+              ...(options.folderId !== undefined ? { folderId: options.folderId === null ? null : String(options.folderId) } : {}),
+            }
+          : undefined,
+      ),
     importLink: (url) => invoke('library:import-link')(String(url)),
     create: (type, title, folderId) =>
       invoke('library:create')({ type: String(type), title: String(title ?? ''), ...(folderId ? { folderId: String(folderId) } : {}) }),

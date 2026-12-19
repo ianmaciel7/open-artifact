@@ -252,6 +252,7 @@ export interface DesktopBridge {
     update(id: string, patch: { title?: string; pinned?: boolean }): Promise<Reply<PageArtifact>>;
     remove(id: string): Promise<Reply<DeleteAnswer>>;
     restore(trash: string): Promise<Reply<PageArtifact>>;
+    duplicate(id: string, options?: { title?: string; folderId?: string | null }): Promise<Reply<PageArtifact>>;
     /**
      * A copy of an artifact shared to the web or of a design canvas, a slide deck, a design system or a page shared on
      * claude.ai, from its link, with the daemon's `notes` when it left something out; a failure carries the daemon's code.
@@ -346,6 +347,7 @@ export interface DesktopIpc {
   'library:update': DesktopBridge['library']['update'];
   'library:remove': DesktopBridge['library']['remove'];
   'library:restore': DesktopBridge['library']['restore'];
+  'library:duplicate': DesktopBridge['library']['duplicate'];
   'library:import-link': DesktopBridge['library']['importLink'];
   'library:create': (request: { type: string; title?: string; folderId?: string }) => ReturnType<DesktopBridge['library']['create']>;
   'library:folders': DesktopBridge['library']['folders']['list'];

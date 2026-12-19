@@ -45,6 +45,7 @@ export const pageApi: PageApi = {
   update: (id, patch) => unwrap(bridge().library.update(id, patch)),
   remove: (id) => unwrap(bridge().library.remove(id)),
   restore: (trash) => unwrap(bridge().library.restore(trash)),
+  duplicate: (id, options) => unwrap(bridge().library.duplicate(id, options)),
   importLink: (link) => unwrap(bridge().library.importLink(link)),
   saveThumbnail: (id, version, jpeg) => unwrap(bridge().library.saveThumbnail(id, version, new Uint8Array(jpeg))),
   thumbnailUrl: (id, version) => `oa-thumbnail://artifact/${encodeURIComponent(id)}?v=${encodeURIComponent(version ?? '')}`,

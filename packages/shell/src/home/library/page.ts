@@ -106,6 +106,14 @@ export function daemonApi(
     // The daemon downloads the share, or the claude.ai artifact, into a new artifact where new ones go (`artifacts.import`
     // with a `url`); its `notes` say what the copy left out.
     importLink: async (link) => importedView(await post<ArtifactView & { notes?: unknown }>(LIBRARY_ROUTES.import, { url: link }), harness()),
+    duplicate: async (id, options) =>
+      shape(
+        await post<ArtifactView>(LIBRARY_ROUTES.duplicate, {
+          id,
+          ...(options?.title !== undefined ? { name: options.title } : {}),
+          ...(options?.folderId !== undefined ? { folderId: options.folderId } : {}),
+        }),
+      ),
     async saveThumbnail(id, version, jpeg) {
       const response = await fetcher(routeUrl(LIBRARY_ROUTES.thumbnail, { id, v: version }), {
         method: 'POST',

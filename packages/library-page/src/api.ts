@@ -36,6 +36,11 @@ export interface PageApi {
    */
   importLink?(link: string): Promise<ImportedArtifact>;
   /**
+   * Duplicates an artifact, optionally with a custom title and/or destination folder (`null`: library root;
+   * omitted: the original's folder). Without it the page offers no native Duplicate or artifact copy/paste.
+   */
+  duplicate?(id: string, options?: { title?: string; folderId?: string | null }): Promise<PageArtifact>;
+  /**
    * The library's folders (the daemon's `folders*` routes). Without it the page shows nothing of folders: no folder
    * cards, no Folder in the New menu, no Move to, and every artifact listed as before.
    */

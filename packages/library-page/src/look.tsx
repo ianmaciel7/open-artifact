@@ -152,6 +152,9 @@ export const ICON = {
   more: <><circle cx="3.5" cy="8" r=".6" fill="currentColor" /><circle cx="8" cy="8" r=".6" fill="currentColor" /><circle cx="12.5" cy="8" r=".6" fill="currentColor" /></>,
   rename: 'M10.5 3 13 5.5 5.5 13 2.5 13.5 3 10.5 10.5 3Z',
   link: 'M6.75 9.25a2.5 2.5 0 0 0 3.54 0l2.25-2.25a2.5 2.5 0 0 0-3.54-3.54L8.250 4.2M9.25 6.75a2.5 2.5 0 0 0-3.54 0L3.46 9a2.5 2.5 0 0 0 3.54 3.54l.75-.75',
+  duplicate: 'M5.5 5.5h8v8h-8zM2.5 10.5v-8h8',
+  copyArtifact: <><rect x="5.25" y="4.75" width="8" height="8.75" rx="1.25" /><path d="M2.75 10.25V3.5A1.25 1.25 0 0 1 4 2.25h6.75" /></>,
+  paste: <><rect x="3.5" y="3.25" width="9" height="10.5" rx="1.5" /><path d="M6 3.25V2.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 .75.75v1" /></>,
   share: 'M8 2.5v7.5M5 5.25 8 2.5l3 2.75M3.5 8.5v4a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-4',
   /** A link with an arrow coming in: import from a link. */
   trash: 'M2.75 4.25h10.5M6.25 4.25V3a.75.75 0 0 1 .75-.75h2a.75.75 0 0 1 .75.75v1.25M4 4.25l.6 8.6a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9l.6-8.6M6.75 7v4M9.25 7v4',

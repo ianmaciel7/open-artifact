@@ -252,3 +252,35 @@ test('Artifact publish files a new artifact in the library folder library_folder
   assert.equal(wrote.error, undefined, JSON.stringify(wrote));
   assert.equal(daemon.store.get(plainId)?.folderId, undefined);
 });
+
+test('artifacts.duplicate honors custom name and optional target folderId', async () => {
+  const srcFolder = await folder('DupSrc');
+  const dstFolder = await folder('DupDst');
+  const made = await artifact('Original Design', srcFolder.id);
+
+  // Custom name is applied even on non-docs artifacts, and omitted folderId keeps the original folder.
+  const sameFolder = await post<ArtifactView>('artifacts.duplicate', { id: made.id, name: 'Renamed Copy' });
+  assert.equal(sameFolder.status, 201, JSON.stringify(sameFolder.body));
+  assert.equal(sameFolder.body.title, 'Renamed Copy');
+  assert.equal(sameFolder.body.folderId, srcFolder.id);
+
+  // Explicit folderId files the duplicate into the target folder.
+  const intoTarget = await post<ArtifactView>('artifacts.duplicate', { id: made.id, folderId: dstFolder.id });
+  assert.equal(intoTarget.status, 201, JSON.stringify(intoTarget.body));
+  assert.equal(intoTarget.body.title, 'Copy of Original Design');
+  assert.equal(intoTarget.body.folderId, dstFolder.id);
+
+  // Explicit folderId: null files the duplicate at the library root.
+  const atRoot = await post<ArtifactView>('artifacts.duplicate', { id: made.id, name: 'Root Copy', folderId: null });
+  assert.equal(atRoot.status, 201, JSON.stringify(atRoot.body));
+  assert.equal(atRoot.body.title, 'Root Copy');
+  assert.equal(atRoot.body.folderId, null);
+
+  // Unknown folderId fails cleanly with 404 not_found without creating an artifact.
+  const beforeCount = daemon.store.list().length;
+  const missing = await post<{ code: string }>('artifacts.duplicate', { id: made.id, folderId: 'fld_0000000000missing' });
+  assert.equal(missing.status, 404, JSON.stringify(missing.body));
+  assert.equal(missing.body.code, 'not_found');
+  assert.equal(daemon.store.list().length, beforeCount);
+});
+
