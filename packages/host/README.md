@@ -508,8 +508,11 @@ There are four ways to get an artifact onto the host:
 - **Import on the server:** `node packages/host/src/node/main.ts import <folder|zip> [--owner <email>]`. In Docker
   (**not run here**), first copy the zip into the volume:
   `docker compose cp my.zip host:/data/my.zip && docker compose exec host node packages/host/src/node/main.ts import /data/my.zip`.
-- **Upload:** `POST /api/open-artifacts.artifacts.import` takes a `.zip` of up to 100 MiB from a signed-in person. The
-  home page's Upload button (or dropping a `.zip` on the page) uses it.
+- **Upload:** Choose **Upload** or drop a native artifact ZIP (from the Export tab) or a native TAR.GZ. In an open
+  private folder, the library sends the explicit destination; it does not fall back to the root. The upload waits
+  for type and archive validation before opening. TAR.GZ accepts an ordinary ustar with one native folder, up to
+  8 MiB packed, 16 MiB expanded file contents and 1,000 files. Neither format is an arbitrary project converter.
+  API clients may pin the archived bytes with `X-Open-Artifacts-SHA256` and reuse an `Idempotency-Key` on retry.
 - **Link a computer's daemon and publish** (next section).
 - **Create one over remote MCP.**
 
@@ -623,6 +626,11 @@ streamable HTTP.
 - **Tokens:** an access token lasts an hour; a refresh gives new access and refresh tokens. For a minute the refresh
   token it replaced gives the same new tokens again, so two refreshes at once or a retry after a lost answer keep the
   client connected. Used later, it revokes the client's access, as a stolen refresh token would be.
+- **Chat file import:** On clients that populate the actual `openai/fileParams` input, `ArtifactImportFile` turns an
+  explicitly selected ChatGPT ZIP or TAR.GZ (8 MiB packed maximum) into a new native artifact in an owned private
+  folder. The call requires an idempotency key; it accepts an optional expected SHA-256 and detected type constraint.
+  It does not accept a local path, a Library ID, or an invented link. If the client cannot pass the file object, use
+  the signed-in library upload. A host offering the tool does not imply support in every connector or in Claude.
 - A browser-based client must call from the app origin or from one listed in `OA_MCP_ORIGINS`.
 - **Feedback as events** (Beta, `OA_MCP_EVENTS`): a client that speaks MCP revision `2026-07-28` with the Events
   extension gets the comments and requests sent to the agent as `artifact.feedback` events, by `events/poll`, on an

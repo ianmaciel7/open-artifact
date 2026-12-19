@@ -500,6 +500,19 @@ export const MIGRATIONS: readonly Migration[] = [
     // or deleted, never when a live artifact changes.
     statements: ['CREATE INDEX artifacts_trashed ON artifacts (trashed_at, id) WHERE trashed_at IS NOT NULL'],
   },
+  {
+    version: 21,
+    name: 'private-archive-import-requests',
+    statements: [
+      `CREATE TABLE archive_import_requests (
+        user_id TEXT NOT NULL,
+        request_key TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        artifact_id TEXT NOT NULL UNIQUE,
+        PRIMARY KEY (user_id, request_key)
+      )`,
+    ],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

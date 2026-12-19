@@ -365,6 +365,10 @@ curl -s -b jar -H 'Origin: http://192.168.1.20:4900' -H 'content-type: applicati
   --data-binary @team-board.zip http://192.168.1.20:4900/api/open-artifacts.artifacts.import
 ```
 
+**Import API options:** pass `?folderId=fld_…` to put the new artifact directly in a private library folder you own. If the folder is inaccessible, shared, or changes during import, the request fails without falling back to the library root. Omit it for the root. To verify the exact archive bytes, send the 64-character hexadecimal SHA-256 in `X-Open-Artifacts-SHA256`. The server checks it before unpacking and returns the verified digest in the same response header. Pass a stable `Idempotency-Key` header (8–128 ASCII letters, numbers or `._:-`) to make retries safe. Use the same key only for the same bytes, format and destination. An already published import returns HTTP 200 with the original artifact and `X-Open-Artifacts-Import-Replayed: true`; a conflicting or unresolved import returns HTTP 409 without beginning a second unpack. If staged storage was not safely cleaned up, reconcile the original request rather than generating a new key.
+
+**Native TAR.GZ:** send `application/gzip` (or `application/x-gzip`) to the same authenticated endpoint. Use a regular ustar archive (`tar --format=ustar -czf artifact.tar.gz folder`) with one top-level native artifact folder, portable filenames and no links or local metadata. The TAR limit is 8 MiB packed, 16 MiB of expanded file contents and 1,000 files, subject to lower host limits. The checksum covers the original gzip bytes. A TAR.GZ containing a non-native project is not converted. Link transport and the local CLI still use their existing ZIP handling.
+
 **Expect:** a JSON answer starting `{"id":"art_…","url":"http://192.168.1.20:4900/a/art_…","title":…`. A zip must hold
 one folder with files only: one made with `zip -r` of the folder's contents is refused with `".artifact.json" is at
 the top of the zip; an artifact archive holds one folder.`, and one with folder entries with `"team-board/" is a

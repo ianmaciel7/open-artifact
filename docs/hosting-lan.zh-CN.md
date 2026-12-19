@@ -343,6 +343,10 @@ curl -s -b jar -H 'Origin: http://192.168.1.20:4900' -H 'content-type: applicati
   --data-binary @team-board.zip http://192.168.1.20:4900/api/open-artifacts.artifacts.import
 ```
 
+**导入 API 选项：**传入 `?folderId=fld_…`，可将新作品直接放入你拥有的私有作品库文件夹。如果文件夹无法访问、已共享或在导入期间发生变化，请求会失败，不会改存到作品库顶层。不传此参数则导入到顶层。如需校验归档的原始字节，请在 `X-Open-Artifacts-SHA256` 请求头中传入 64 位十六进制 SHA-256；服务器在解包前校验，并用同名响应头返回已验证的摘要。 使用稳定的 `Idempotency-Key` 请求头（8–128 位 ASCII 字母、数字或 `._:-`）安全重试。同一键仅用于相同字节、格式和目标。已发布的导入返回原工件（HTTP 200）及 `X-Open-Artifacts-Import-Replayed: true`；冲突或未确认的请求返回 HTTP 409，不会再次解包。若暂存文件未能安全清理，请先核对原请求，不要生成新键。
+
+**原生 TAR.GZ：**在同一个需要认证的端点传入 `application/gzip`（或 `application/x-gzip`）。使用普通 ustar（`tar --format=ustar -czf artifact.tar.gz folder`），归档只能有一个顶层原生作品文件夹，文件名须可移植，不要包含链接或本地元数据。上限为压缩后 8 MiB、解压后的文件内容共 16 MiB 和 1,000 个文件；主机可能设置更低上限。校验和覆盖原始 gzip 字节。包含非原生项目的 TAR.GZ 不会被转换。Link 传输和本地 CLI 仍沿用原有 ZIP 方式。
+
 **预期：**一个 JSON 回答，开头是 `{"id":"art_…","url":"http://192.168.1.20:4900/a/art_…","title":…`。zip 里必须是一个只装
 文件的文件夹：对文件夹里的内容直接 `zip -r` 会被拒绝，提示 `".artifact.json" is at the top of the zip; an artifact
 archive holds one folder.`；带文件夹条目的会被拒绝，提示 `"team-board/" is a folder entry …`；在文件夹的上一级运行

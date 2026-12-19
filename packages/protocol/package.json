@@ -9,6 +9,7 @@
     "./workspace-files": "./src/workspace-files.ts",
     "./sample": "./src/sample.ts",
     "./page-mcp": "./src/page-mcp.ts",
+    "./tar": "./src/tar.ts",
     "./stream": "./src/stream.ts",
     "./pending": "./src/pending.ts",
     "./legacy-wire": "./src/legacy-wire.ts"

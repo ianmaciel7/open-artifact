@@ -71,6 +71,7 @@ export interface FakeOptions {
   env?: Record<string, string>;
   /** The import stub: bytes are UTF-8 JSON `{type, title}`; `{"bad": true}` is refused like a broken zip. */
   importArchive?: AppServices['importArchive'];
+  removeArtifact?: AppServices['removeArtifact'];
   /** The router behind the origin rules (default: `appRouter()`), e.g. with the Link API mounted as the Node host does. */
   router?: Router<AppCtx>;
   /** Host plugins to run (each `{plugin, config?}`, its `use` its id), as a site's list would start them. */
@@ -150,6 +151,7 @@ export async function makeApp(options: FakeOptions = {}): Promise<TestApp> {
       return new Response(method === 'HEAD' ? null : 'PK-fake', { headers });
     },
     importArchive: options.importArchive ?? fakeImport,
+    ...(options.removeArtifact ? { removeArtifact: options.removeArtifact } : {}),
     shellHtml: async () => SHELL_HTML,
     homeHtml: async () => HOME_HTML,
     connected: (id) => online.get(id) ?? [],

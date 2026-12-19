@@ -7,6 +7,7 @@
  * Kept narrow on purpose: GitHub release downloads only (and GitHub's own asset hosts after its redirects), never a
  * private address, bounded download, unpacked size and file count, plain files and folders only.
  */
+import { readGzipTar, readTarBounded, TarRefusal } from '@openartifactsai/protocol/tar';
 import { httpError } from '../http.ts';
 import { isPrivateAddress } from './config.ts';
 import type { CimdDeps } from './cimd.ts';
@@ -67,27 +68,6 @@ function allowedHop(url: URL): boolean {
   return ASSET_HOSTS.has(url.hostname);
 }
 
-async function readBounded(body: ReadableStream<Uint8Array>, max: number, what: string): Promise<Uint8Array> {
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const step = await reader.read();
-      if (step.done) break;
-      size += step.value.byteLength;
-      if (size > max) throw tooLarge(`${what} exceeds ${max / (1024 * 1024)} MiB.`);
-      chunks.push(step.value);
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-  return bytes;
-}
-
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as BufferSource));
   return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -126,8 +106,8 @@ export async function fetchPackage(arg: PackageArg, deps: Pick<CimdDeps, 'fetch'
         throw tooLarge(`The package exceeds ${MAX_PACKAGE_BYTES / (1024 * 1024)} MiB.`);
       }
       let bytes: Uint8Array;
-      try { bytes = await readBounded(response.body, MAX_PACKAGE_BYTES, 'The package'); }
-      catch (error) { if (error instanceof Error && 'code' in error) throw error; throw reject('The package download was interrupted.'); }
+      try { bytes = await readTarBounded(response.body, MAX_PACKAGE_BYTES, 'The package'); }
+      catch (error) { if (error instanceof TarRefusal && error.code === 'too_large') throw tooLarge(error.message); throw reject('The package download was interrupted.'); }
       if (declared !== null && Number(declared) !== bytes.byteLength) throw reject('The package download was incomplete.');
       if ((await sha256Hex(bytes)) !== arg.sha256) throw reject('The package does not have the SHA-256 given: nothing was written.', 'Pass the SHA-256 of the exact .tar.gz on the release.');
       return bytes;
@@ -137,66 +117,30 @@ export async function fetchPackage(arg: PackageArg, deps: Pick<CimdDeps, 'fetch'
   }
 }
 
-const decoder = new TextDecoder('utf-8', { fatal: true });
-
-function field(block: Uint8Array, start: number, length: number): string {
-  const slice = block.subarray(start, start + length);
-  const end = slice.indexOf(0);
-  return decoder.decode(end === -1 ? slice : slice.subarray(0, end));
-}
-
-function octal(block: Uint8Array, start: number, length: number): number {
-  const text = field(block, start, length).trim();
-  if (!/^[0-7]{1,11}$/.test(text)) throw reject('The package is not a valid tar (a size field is malformed).');
-  return parseInt(text, 8);
-}
-
 /**
- * The files of a gzip'd ustar archive: `[path, bytes]`. Folders are skipped; links, devices and pax or GNU extension
- * entries are refused, so what is written is exactly the regular files listed.
+ * The files of a downloaded gzip'd ustar archive: `[path, bytes]`. Names are checked as artifact write
+ * paths by the caller. The public GitHub fetch policy is not used by hosted private uploads.
  */
 export async function unpackPackage(gzipped: Uint8Array): Promise<Array<[string, Uint8Array]>> {
-  let tar: Uint8Array;
   try {
-    const stream = new Blob([gzipped as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
-    tar = await readBounded(stream, MAX_UNPACKED_BYTES + 1024 * 1024, 'The unpacked package');
+    const tar = await readGzipTar(gzipped, {
+      maxExpandedBytes: MAX_UNPACKED_BYTES + 1024 * 1024,
+      maxBytes: MAX_UNPACKED_BYTES,
+      maxEntries: MAX_PACKAGE_FILES * 2 + 1000,
+      maxFiles: MAX_PACKAGE_FILES,
+    });
+    const files: Array<[string, Uint8Array]> = [];
+    const seen = new Set<string>();
+    for (const item of tar) {
+      if (item.directory) continue;
+      const path = item.name.replace(/^(\.\/)+/, '');
+      if (seen.has(path)) throw reject(`The package lists ${JSON.stringify(path)} twice.`);
+      seen.add(path);
+      files.push([path, item.bytes]);
+    }
+    return files;
   } catch (error) {
-    if (error instanceof Error && 'code' in error) throw error;
-    throw reject('The package is not a valid gzip file.');
+    if (error instanceof TarRefusal) throw error.code === 'too_large' ? tooLarge(error.message) : reject(error.message);
+    throw error;
   }
-  const files: Array<[string, Uint8Array]> = [];
-  const seen = new Set<string>();
-  let total = 0;
-  let offset = 0;
-  while (offset + 512 <= tar.byteLength) {
-    const header = tar.subarray(offset, offset + 512);
-    if (header.every((b) => b === 0)) break;
-    let sum = 0;
-    for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : header[i]!;
-    if (sum !== octal(header, 148, 8)) throw reject('The package is not a valid tar (a header checksum does not match).');
-    let name: string;
-    try {
-      name = field(header, 0, 100);
-      if (field(header, 257, 5) === 'ustar') {
-        const prefix = field(header, 345, 155);
-        if (prefix) name = prefix + '/' + name;
-      }
-    } catch { throw reject('The package has a file name that is not UTF-8.'); }
-    const size = octal(header, 124, 12);
-    const type = String.fromCharCode(header[156]!);
-    const start = offset + 512;
-    if (start + size > tar.byteLength) throw reject('The package is truncated.');
-    offset = start + Math.ceil(size / 512) * 512;
-    if (type === '5') continue;
-    if (type !== '0' && type !== '\0') throw reject(`The package may hold only plain files and folders; ${JSON.stringify(name)} is not one.`);
-    const path = name.replace(/^(\.\/)+/, '');
-    if (seen.has(path)) throw reject(`The package lists ${JSON.stringify(path)} twice.`);
-    seen.add(path);
-    total += size;
-    if (total > MAX_UNPACKED_BYTES) throw tooLarge(`The unpacked package exceeds ${MAX_UNPACKED_BYTES / (1024 * 1024)} MiB.`);
-    if (files.length >= MAX_PACKAGE_FILES) throw tooLarge(`A package holds at most ${MAX_PACKAGE_FILES} files.`);
-    files.push([path, tar.subarray(start, start + size)]);
-  }
-  if (!files.length) throw reject('The package holds no files.');
-  return files;
 }
