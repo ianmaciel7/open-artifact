@@ -60,6 +60,16 @@ function bundleNamespace({ index, files }: GenerateInput): string | null {
   return index.namespace || parseBundleHeader(bundle)?.namespace || null;
 }
 
+/** The bundle header lists its exports. Older headerless bundles keep their existing behavior. */
+function runtimeExport(files: ReadonlyMap<string, string>, name: string): boolean {
+  const bundle = files.get('components/bundle.js');
+  if (bundle === undefined) return false;
+  // The header is on the first line; avoid splitting the bundle body for every card.
+  const end = bundle.indexOf('\n');
+  const header = parseBundleHeader(end === -1 ? bundle : bundle.slice(0, end));
+  return header === null || header.components.some((component) => component.name === name);
+}
+
 /** The "How to use this system" block. */
 export function usageBlock(input: GenerateInput, cards = buildApiCards(input)): string {
   const { tokens } = input;
@@ -78,7 +88,7 @@ export function usageBlock(input: GenerateInput, cards = buildApiCards(input)): 
   if (style) lines.push(`Text styles are classes: \`<h1 class="${style.name}">\`.`, '');
   const namespace = bundleNamespace(input);
   // The cover is a picture of the system, not a component to use.
-  const components = listComponents(input.files).filter((component) => !component.page && component.name !== 'Cover');
+  const components = listComponents(input.files).filter((component) => !component.page && component.name !== 'Cover' && runtimeExport(input.files, component.name));
   const react = input.index.libraries.some((library) => /^react(-dom)?$/i.test(library.name));
   if (namespace && components.length) {
     lines.push(
@@ -164,11 +174,14 @@ function componentCard(input: GenerateInput, name: string): string {
   const lines = [`# ${name}`, ''];
   const preview = files.get(`components/${name}/preview.html`);
   const page = preview && parseCardMarker(preview)?.page;
-  if (namespace && !page) {
+  const available = namespace && runtimeExport(files, name);
+  if (available && !page) {
     lines.push(`\`const { ${name} } = window.${namespace};\``, '', '~~~jsx', `<${namespace}.${name} />`, '~~~', '',
       '~~~html', `<x-import component-from-global-scope="${namespace}.${name}"></x-import>`, '~~~', '');
   }
-  if (!namespace && !page) lines.push('This component has no runtime bundle. Use its documented guidelines to implement it.', '');
+  if (!available && !page) lines.push(namespace
+    ? 'The bundle does not declare an export for this component. Use its documented guidelines.'
+    : 'This component has no runtime bundle. Use its documented guidelines to implement it.', '');
   if (declared) {
     const { props, dts } = declared;
     if (props?.length) {
