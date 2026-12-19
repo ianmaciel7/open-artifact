@@ -5,6 +5,16 @@ import type { ElementSelection } from './selection.ts';
 export const AUTHORED_LINK_ATTRIBUTE = 'data-oa-selection-id';
 const ID = /^e_[0-9a-f]{32}$/;
 const NON_STATIC = new Set(['sc-for', 'sc-if', 'dc-import', 'x-import', 'helmet', 'script', 'style', 'template', 'defs']);
+const ROOT_WRAPPERS = new Set(['html', 'head', 'body', 'x-dc']);
+
+/** True when a template element can receive a persistent `data-oa-selection-id`. */
+export function canAssignAuthoredLinkId(element: HtmlElement): boolean {
+  if (ROOT_WRAPPERS.has(element.tag)) return false;
+  for (let at: HtmlElement | null = element; at; at = at.parent) {
+    if (NON_STATIC.has(at.tag)) return false;
+  }
+  return true;
+}
 
 export function authoredLinkId(element: HtmlElement): string | null {
   const id = attributeValue(element, AUTHORED_LINK_ATTRIBUTE);

@@ -22,6 +22,7 @@ import {
   renameBoardOnCanvas,
   selectAllSiblings,
   selectionIsPositioned,
+  tryEdit,
   wrapSelection,
 } from '../services/commands.ts';
 import { canPasteHere, copyToSystem, menuPasteRefusal, pasteFromSystem, pasteHere, pasteIntoLocked } from '../services/clipboard.ts';
@@ -33,7 +34,8 @@ import { armScale } from '../services/scale.ts';
 import { swapSelectionPaint } from '../services/paint.ts';
 import { copyProperties, copyPropertiesRefusal, pasteProperties, pastePropertiesRefusal } from '../services/properties.ts';
 import { announce, writeClipboardText } from '@openartifactsai/editor-kit';
-import { authoredLinkId } from '../lib/authored-links.ts';
+import { AUTHORED_LINK_ATTRIBUTE, authoredLinkId, canAssignAuthoredLinkId } from '../lib/authored-links.ts';
+import { addressOf } from '../lib/ops.ts';
 import { authoredSelection } from '../services/page-link.ts';
 import { placeFromHash } from '../lib/place-link.ts';
 import { session } from '../services/session.ts';
@@ -241,7 +243,6 @@ function MenuItems({ openSections, addToSection }: SectionActions) {
     const doc = useDocument.getState();
     if (!Object.hasOwn(doc.canvas.boards, path)) return null;
     const entry = doc.canvas.boards[path]!;
-    if (entry.frameless) return null;
     if (typeof entry.linkId === 'string' && /^b_[0-9a-f]{32}$/.test(entry.linkId)) {
       const target = placeFromHash('#element=' + entry.linkId, doc.canvas);
       if (target?.kind === 'artboard' && target.path === path) return entry.linkId;
@@ -261,18 +262,53 @@ function MenuItems({ openSections, addToSection }: SectionActions) {
       toast.add({ title: 'Couldn’t copy the ID' });
     }
   };
-  const elementId = (): string | null => {
+  const copySelectionLink = async (id: string) => {
+    const shell = session().shell;
+    if (shell?.artifactId) {
+      shell.copyElementLink(id);
+      return;
+    }
+    const url = `${location.origin}${location.pathname}#element=${encodeURIComponent(id)}`;
+    try {
+      await writeClipboardText(url, shell);
+      announce('Link copied');
+      toast.add({ title: 'Link copied' });
+    } catch {
+      announce('Could not copy link');
+      toast.add({ title: 'Couldn’t copy the link' });
+    }
+  };
+  const elementId = (create = false): string | null => {
     const active = useView.getState().selection;
     if (active.kind !== 'elements' || active.items.length !== 1 || active.items[0]!.instance !== 0) return null;
     const item = active.items[0]!;
-    const source = useDocument.getState().boards[active.board]?.source;
-    const element = source ? resolveElement(templateOf(source), item.tid, item.path) : null;
-    const id = element && authoredLinkId(element);
-    const found = id && authoredSelection(id);
+    const doc = useDocument.getState();
+    const source = doc.boards[active.board]?.source;
+    if (!source) return null;
+    const model = templateOf(source);
+    const element = resolveElement(model, item.tid, item.path);
+    if (!element) return null;
+    const existing = authoredLinkId(element);
+    if (existing) {
+      const found = authoredSelection(existing);
+      return found && found.board === active.board && found.item.tid === item.tid ? existing : null;
+    }
+    if (!create || doc.readOnly || !canAssignAuthoredLinkId(element)) return null;
+    const id = 'e_' + crypto.randomUUID().replaceAll('-', '');
+    const outcome = tryEdit(active.board, { kind: 'attr', target: addressOf(model, element), name: AUTHORED_LINK_ATTRIBUTE, value: id }, { ignoreLocks: true });
+    if (outcome.kind !== 'done') return null;
+    const found = authoredSelection(id);
     return found && found.board === active.board && found.item.tid === item.tid ? id : null;
   };
-  const hasElementId = selection.kind === 'elements' && Boolean(elementId());
-  const shell = session().shell;
+  const canLinkElement = (() => {
+    if (selection.kind !== 'elements' || selection.items.length !== 1 || selection.items[0]!.instance !== 0) return false;
+    if (elementId(false)) return true;
+    if (readOnly) return false;
+    const item = selection.items[0]!;
+    const source = useDocument.getState().boards[selection.board]?.source;
+    const element = source ? resolveElement(templateOf(source), item.tid, item.path) : null;
+    return Boolean(element && !authoredLinkId(element) && canAssignAuthoredLinkId(element));
+  })();
   const loosePiece = loneBoard !== null && Boolean(useDocument.getState().canvas.boards[loneBoard]?.frameless);
   return (
     <>
@@ -282,21 +318,21 @@ function MenuItems({ openSections, addToSection }: SectionActions) {
       <ChromeMenuItem shortcut="⌘C" onSelect={() => copyToSystem(false)}>
         Copy
       </ChromeMenuItem>
-      {hasElementId ? (
+      {canLinkElement ? (
         <>
-          {shell?.artifactId ? <ChromeMenuItem onSelect={() => { const id = elementId(); if (id) shell.copyElementLink(id); }}>Copy link to selection</ChromeMenuItem> : null}
-          <ChromeMenuItem onSelect={() => { const id = elementId(); if (id) void copySelectionId(id); }}>Copy ID</ChromeMenuItem>
+          <ChromeMenuItem onSelect={() => { const id = elementId(true); if (id) void copySelectionLink(id); }}>Copy link to selection</ChromeMenuItem>
+          <ChromeMenuItem onSelect={() => { const id = elementId(true); if (id) void copySelectionId(id); }}>Copy ID</ChromeMenuItem>
         </>
       ) : null}
       {noteId !== null && validNote(noteId) ? (
         <>
-          {shell?.artifactId ? <ChromeMenuItem onSelect={() => { if (validNote(noteId)) shell.copyElementLink(noteId); }}>Copy link to selection</ChromeMenuItem> : null}
+          <ChromeMenuItem onSelect={() => { if (validNote(noteId)) void copySelectionLink(noteId); }}>Copy link to selection</ChromeMenuItem>
           <ChromeMenuItem onSelect={() => validNote(noteId) && void copySelectionId(noteId)}>Copy ID</ChromeMenuItem>
         </>
       ) : null}
-      {loneBoard && !loosePiece && ((!readOnly && !useDocument.getState().canvasError) || boardId(loneBoard)) ? (
+      {loneBoard && ((!readOnly && !useDocument.getState().canvasError) || boardId(loneBoard)) ? (
         <>
-          {shell?.artifactId ? <ChromeMenuItem onSelect={() => { const id = boardId(loneBoard, true); if (id) shell.copyElementLink(id); }}>Copy link to selection</ChromeMenuItem> : null}
+          <ChromeMenuItem onSelect={() => { const id = boardId(loneBoard, true); if (id) void copySelectionLink(id); }}>Copy link to selection</ChromeMenuItem>
           <ChromeMenuItem onSelect={() => { const id = boardId(loneBoard, true); if (id) void copySelectionId(id); }}>Copy ID</ChromeMenuItem>
         </>
       ) : null}

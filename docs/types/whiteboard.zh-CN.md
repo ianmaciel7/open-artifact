@@ -63,4 +63,4 @@
 
 完整元素 schema、绘图与创意协作规范见 [artifact-types/whiteboard/SKILL.md](../../artifact-types/whiteboard/SKILL.md) 及 `artifact-types/whiteboard/reference/`。
 
-单选元素时，同一菜单中 **Copy** 旁还提供 **Copy ID**，复制持久的 `db/elements/<id>.json` 元素键（纯文本），而非标题。两项操作均不会修改白板；多选和绘图图层选择不提供歧义 ID。
+单选元素（文本、便利贴、图形、分区、箭头、手绘、图片、表格、贴纸、计时器、链接卡片或 HTML 嵌入）时，同一菜单中 **Copy link to selection** 下方还提供 **Copy ID**，复制持久的 `db/elements/<id>.json` 元素键（纯文本），而非标题。**Copy link to selection** 会复制 `#element=<id>` 链接（Shell 中为 `/a/<artifact-id>#element=<id>`，独立编辑器中为 `<editor-url>#element=<id>`），刷新页面或移动元素后依然有效；副本会获得独立 ID，已删除或无效的 `#element=<id>` 链接会安全忽略而不会修改白板。两项操作均不会修改白板或分享设置，且仅要求已有访问权限，并非邀请。多选、编组和绘图图层选择不提供歧义 ID 或链接。

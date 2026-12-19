@@ -11,7 +11,7 @@ import { useView } from '../state/view.ts';
 import { hashForPage, pageFromHash, syncPageHistory } from '@openartifactsai/editor-kit';
 import { findAuthoredLink } from '../lib/authored-links.ts';
 import { templateOf } from './agent.ts';
-import { placeFromHash } from '../lib/place-link.ts';
+import { elementFromHash, placeFromHash } from '../lib/place-link.ts';
 import { pendingFit, zoomToBoards, zoomToNote } from './viewport.ts';
 import { openScreen } from './prototype.ts';
 
@@ -49,12 +49,19 @@ export function authoredSelection(id: string) {
 
 function openPlace(hash: string, replaceAddress: boolean): boolean {
   const { canvas } = useDocument.getState();
-  const authoredId = /^#element=(e_[0-9a-f]{32})$/.exec(hash)?.[1];
+  const elementId = elementFromHash(hash);
+  const authoredId = elementId && /^e_[0-9a-f]{32}$/.test(elementId) ? elementId : undefined;
   const authored = authoredId ? authoredSelection(authoredId) : null;
   if (authored) {
     const view = useView.getState();
     if (view.mode !== 'canvas') view.focus(null);
-    view.setPage(pageOf(canvas, canvas.boards[authored.board]!));
+    const page = pageOf(canvas, canvas.boards[authored.board]!);
+    try {
+      if (replaceAddress) history.replaceState(history.state, '', `${location.pathname}${location.search}${hashForPage(hash, page)}`);
+    } catch {
+      // Sandboxed frames may refuse history changes.
+    }
+    view.setPage(page);
     view.select({ kind: 'elements', board: authored.board, items: [authored.item] });
     if (pendingFit.current) pendingFit.boards = [authored.board];
     else zoomToBoards([authored.board]);
@@ -65,7 +72,10 @@ function openPlace(hash: string, replaceAddress: boolean): boolean {
   const view = useView.getState();
   const page = place.kind === 'page' ? place.page : pageOf(canvas, place.kind === 'note' ? canvas.notes[place.id]! : canvas.boards[place.path]!);
   try {
-    if (replaceAddress) history.replaceState(history.state, '', `${location.pathname}${location.search}${hashForPage('', page)}`);
+    if (replaceAddress) {
+      const nextHash = elementId !== null ? hashForPage(hash, page) : hashForPage('', page);
+      history.replaceState(history.state, '', `${location.pathname}${location.search}${nextHash}`);
+    }
   } catch {
     // Sandboxed frames may refuse history changes.
   }

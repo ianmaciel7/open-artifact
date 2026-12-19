@@ -46,14 +46,12 @@ Read `<root>/project/canvas.json`: none, or `boards` empty: if just made, see Cr
 Tell the person what happens on the canvas, never the mechanism.
 When your reply mentions an artboard or a canvas page, give its link: the editor's `url` followed by `#artboard-<name>` (the
 artboard selected and in view), `#play-<name>` (running: an interactive artboard as a screen of Prototype view, any other
-on the canvas) or `#page-<id>` (a page id from the index). A note's link is `#element=<id>`, its key under `notes`
-(the note selected and in view); new notes and duplicates receive fresh opaque IDs.
-In the shell, a single note's context menu has **Copy link to selection** and **Copy ID**. A copied selection link does not invite anyone or change access.
+on the canvas) or `#page-<id>` (a page id from the index). A selection link is `#element=<id>` (coexists with `#page=<id>`). For any single note (including HTML embeds), framed artboard, frameless piece, or static template element, the context menu (Shell and standalone) offers **Copy link to selection** and **Copy ID**, lazily persisting `linkId` or `data-oa-selection-id` when editable (never in read-only mode or on multi-selection; duplicates strip IDs so copies get distinct ones). A copied selection link does not invite anyone or change access.
 `<name>` is its path under `project/` without `.dc.html`, in lower case, each run of other characters one `-`
 (`screens/Sign In.dc.html` → `screens-sign-in`). A name that fits two artboards opens nothing.
 Asked to send it to an app like Canva, to bring it into Figma, for the whole design as files, about blank space at
 the end of an exported page, or for a page at another screen width or a screenshot of it: the person does each from
-**Share → Export** in the shell. Read `reference/make-from-this.md` (What the person exports) before you answer. A single framed artboard also supports these actions, using a saved path-independent ID.
+**Share → Export** in the shell. Read `reference/make-from-this.md` (What the person exports) before you answer.
 
 ## The canvas's files: exact shapes
 
