@@ -388,6 +388,48 @@ describe('library folders on the home page', { skip: skip() }, () => {
     }
   });
 
+  it('editor Chrome retains the newest artifact title', T, async () => {
+    const id=ids.alpha;
+    const page=await ctx.browser.load(ctx.state.url+'/a/'+id,{ready:'document.title==="Alpha notes"',ignore:IGNORE});
+    try {
+      await page.cdp('Page.addScriptToEvaluateOnNewDocument',{source:`
+        window.__streamOpen=false;
+        const raw=window.EventSource;
+        window.EventSource=class extends raw {
+          constructor(...args){super(...args);this.addEventListener('open',()=>window.__streamOpen=true);}
+        };
+      `});
+      await page.cdp('Page.reload');
+      assert.ok(await page.waitFor('window.__streamOpen && document.title==="Alpha notes"',10000));
+      await page.evaluate(`(() => {
+        const f=window.fetch;
+        window.fetch=async (...args)=>{
+          const r=await f(...args);
+          const u=new URL(args[0],location.href);
+          if(!window.__hold&&u.pathname==='/api/open-artifacts.artifact'&&u.searchParams.get('id')===${JSON.stringify(id)}){
+            const x=await r.clone().json();
+            if(x.title==='Intermediate rename'){
+              window.__hold=true;
+              await new Promise(resolve=>window.__release=resolve);
+            }
+          }
+          return r;
+        };
+        window.__paint=[];
+        new MutationObserver(()=>window.__paint.push(document.title)).observe(document.head,{childList:true,subtree:true,characterData:true});
+        return true;
+      })()`);
+      await api('artifacts.update',{id,title:'Intermediate rename'});
+      assert.ok(await page.waitFor('window.__hold',10000),'first snapshot is held');
+      await api('artifacts.update',{id,title:'Final rename'});
+      assert.ok(await page.waitFor('document.title==="Final rename"',10000),'new title arrives while older read is held');
+      await page.evaluate('void window.__release()');
+      await page.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+      assert.notEqual(await page.evaluate('document.title'),'Intermediate rename','an obsolete snapshot must not replace the newest title');
+      assert.equal(await page.evaluate('window.__paint.includes("Intermediate rename")'),false);
+    } finally { await page.close(); }
+  });
+
   it('(g) Rename from the path\'s menu, Pin from the card\'s', T, async () => {
     let page = await loadFolder(ids.archive);
     try {

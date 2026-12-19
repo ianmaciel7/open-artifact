@@ -193,10 +193,16 @@ export function frameShown(): void {
   markPhase('oa:frame-ready');
 }
 
+let artifactRefreshGeneration = 0;
+
 /** Reloads the artifact's library record. */
 export async function refreshArtifact(): Promise<void> {
   try {
-    const artifact = await api.artifact(bootOf().id);
+    const id = bootOf().id;
+    const generation = ++artifactRefreshGeneration;
+    const artifact = await api.artifact(id);
+    // An event may start a newer read before an older response reaches this tab.
+    if (generation !== artifactRefreshGeneration || useShell.getState().boot?.id !== id) return;
     useShell.getState().setArtifact(artifact);
     // Where the host says this tab's requests stand, read whole: what an event missed (a reload, a reconnect) is here.
     followSent(artifact.requests);
