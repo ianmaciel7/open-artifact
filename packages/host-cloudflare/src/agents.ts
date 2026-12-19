@@ -306,7 +306,7 @@ export function cloudflareMcpServices(site: AgentSite, ctx: AppCtx, types: McpTy
       events: ctx.events, typeInfo: ctx.typeInfo, removeArtifact: (id) => site.removeArtifact(id),
       unpack: (id, bytes, format) => ctx.importArchive(id, bytes, format === 'tar.gz'),
     },
-    ...(site.pages ? { copyPage: (input: { source: string; id: string; title: string; type?: string }) => site.room(input.id).copyPage(input.source, input.title, input.type) } : {}),
+    copyPage: (input: { source: string; id: string; title: string; type?: string }) => site.room(input.id).copyPage(input.source, input.title, input.type),
     files: roomFiles(site),
     action: (id, name, args) => site.room(id).action(name, args),
     contentTitle: (id, type) => site.room(id).contentTitle(type),

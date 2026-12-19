@@ -36,7 +36,7 @@ test('web creation requires a session and validates types and folder access befo
   } finally { await app.close(); }
 });
 
-test('web copy exposes its capability only on a page host; owner-only copy is private and idempotent', async () => {
+test('web copy exposes copyAllTypes and supports owner-only idempotent copy across all types', async () => {
   const app = await makeApp({ frames: {
     types: [{ id: 'page', label: 'page', fingerprint: 'test0000test0000', manifest: { title: 'Page', description: 'Free page', intents: ['page'] }, skill: 'Write index.html.', indexHtml: null, files: {}, page: true }],
     client: { base: '/_open-artifacts/frame/test0000test0000/', files: [] },
@@ -45,17 +45,24 @@ test('web copy exposes its capability only on a page host; owner-only copy is pr
     const { cookie, user } = await app.person('Ada');
     const other = await app.person('Bob');
     const source = await app.artifact(user, { type: 'page', title: 'Source' });
-    const docs = await app.artifact(user, { type: 'docs' });
+    const docs = await app.artifact(user, { type: 'docs', title: 'Doc source' });
+    const sheets = await app.artifact(user, { type: 'sheets', title: 'Sheet source' });
+    const custom = await app.artifact(user, { type: 'poll-kit', title: 'Poll source' });
+    const badType = await app.artifact(user, { type: '../evil', title: 'Bad type' });
     const privateFolder = await app.catalog.createFolder({ name: 'Template', parentId: null, createdBy: user.id });
     const foreign = await app.catalog.createFolder({ name: 'Foreign', parentId: null, createdBy: other.user.id });
     const capability = await app.fetch('/api/open-artifacts.artifacts.creatable', { cookie });
-    assert.equal((await capability.json() as { copyPages?: boolean }).copyPages, true);
+    assert.deepEqual(await capability.json().then((d: Record<string, unknown>) => ({ copyPages: d.copyPages, copyPortableArtifacts: d.copyPortableArtifacts, copyAllTypes: d.copyAllTypes })), {
+      copyPages: true,
+      copyPortableArtifacts: true,
+      copyAllTypes: true,
+    });
     const route = '/api/open-artifacts.artifacts.copy';
     const body = { id: source.id, title: 'Copy', folderId: privateFolder.id, copyKey: 'web-copy-test-01' };
     assert.equal((await app.fetch(route, { body })).status, 401);
     assert.equal((await app.fetch(route, { cookie, origin: 'https://other.test', body })).status, 403);
     assert.equal((await app.fetch(route, { cookie: other.cookie, body })).status, 404);
-    assert.equal((await app.fetch(route, { cookie, body: { ...body, id: docs.id } })).status, 400);
+    assert.equal((await app.fetch(route, { cookie, body: { ...body, id: badType.id } })).status, 400);
     assert.equal((await app.fetch(route, { cookie, body: { ...body, folderId: foreign.id } })).status, 404);
     assert.equal(app.created.length, 0);
     const answer = await app.fetch(route, { cookie, body });
@@ -74,11 +81,11 @@ test('web copy exposes its capability only on a page host; owner-only copy is pr
     const row = await app.catalog.getArtifact(copy.id);
     assert.equal(row?.generalAccess, 'restricted');
     assert.equal((await app.catalog.getArtifact(source.id))?.title, 'Source');
-    const system = await app.artifact(user, { type: 'design-system', title: 'Source system' });
-    const systemCopy = await app.fetch(route, { cookie, body: { ...body, id: system.id, title: 'System copy' } });
-    assert.equal(systemCopy.status, 200, await systemCopy.clone().text());
-    const typed = await systemCopy.json() as { id: string };
-    assert.equal((await app.catalog.getArtifact(typed.id))?.type, 'design-system');
-    assert.deepEqual(app.created[1]!.body, { source: system.id, title: 'System copy', type: 'design-system' });
+    for (const [item, label] of [[docs, 'Doc copy'], [sheets, 'Sheet copy'], [custom, 'Custom copy']] as const) {
+      const res = await app.fetch(route, { cookie, body: { ...body, id: item.id, title: label } });
+      assert.equal(res.status, 200, await res.clone().text());
+      const copied = await res.json() as { id: string };
+      assert.equal((await app.catalog.getArtifact(copied.id))?.type, item.type);
+    }
   } finally { await app.close(); }
 });

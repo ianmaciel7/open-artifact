@@ -6,9 +6,10 @@
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { archiveEntries, writeZip } from '@openartifactsai/type-server';
 import { tarGz } from '../../server-sdk/test/tar-fixture.ts';
 import { importArtifactArchive } from '../src/node/host.ts';
@@ -19,6 +20,8 @@ import { McpStore } from '../src/core/mcp/store.ts';
 import { REMOTE_NOTE } from '../src/core/mcp/tools.ts';
 import { contentOriginOf, verifyPageToken } from '../src/core/page-token.ts';
 import type { UserRecord } from '../src/core/types.ts';
+import { copyArtifactFolder } from '../src/node/copy.ts';
+import { nodeMcpServices } from '../src/node/mcp.ts';
 import { makeMcpHost, type McpHost } from './mcp-fixture.ts';
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -755,6 +758,369 @@ describe('MCP tools', () => {
       assert.notEqual(id, source.id);
       assert.equal((await host.catalog.getArtifact(id))?.type, 'design-system');
       assert.equal((await host.catalog.getArtifact(source.id))?.title, 'Source system');
+    } finally {
+      delete host.services.copyPage;
+      delete host.services.removeArtifact;
+    }
+  });
+
+  it('copies all built-in and custom artifact types via Node host copy with idempotency, folder checks, sanitization, and rollback', async () => {
+    const removed: string[] = [];
+    const rootOf = (id: string): string => join(host.dataDir, 'artifacts', id);
+    const servicesFromFactory = await nodeMcpServices({
+      rooms: {
+        rootOf,
+        action: async () => ({ status: 200, body: {} }),
+        refresh: async () => {},
+        frames: { runs: () => false, noteChanges: () => {} } as never,
+      },
+      events: host.events,
+      access: host.services.access,
+      contentTitle: async () => undefined,
+      version: '0.0.0-test',
+    });
+    assert.equal(typeof servicesFromFactory.copyPage, 'function');
+    assert.equal(typeof servicesFromFactory.removeArtifact, 'function');
+
+    host.services.copyPage = ({ source, id, title, type }) =>
+      copyArtifactFolder({
+        rooms: { rootOf },
+        files: host.services.files,
+        source,
+        id,
+        title,
+        type: type ?? 'page',
+        pages: true,
+      });
+    host.services.removeArtifact = async (id: string) => {
+      removed.push(id);
+      await rm(rootOf(id), { recursive: true, force: true });
+    };
+
+    try {
+      const blobBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const blobHex = createHash('sha256').update(blobBytes).digest('hex');
+
+      const cases: Array<{
+        type: string;
+        files: Record<string, string | Uint8Array>;
+        marker?: Record<string, unknown>;
+        verify?: (copyId: string, sourceId: string) => Promise<void>;
+      }> = [
+        {
+          type: 'page',
+          files: {
+            'index.html': '<h1>Page</h1>',
+            'comments.json': '[{"id":"c1"}]',
+            'history/001.json': '{"old":true}',
+            '_agent/session.json': '{"secret":"nope"}',
+            [`_blobs/${blobHex}`]: blobBytes,
+            [`_blobs/${blobHex}.json`]: JSON.stringify({ mediaType: 'image/png' }),
+            'db/board/state.json': '{"ok":true}',
+            'db/board/claim-user1.json': '{"claim":true}',
+            'db/board/timer.json': '{"endsAt":1}',
+            'db/data/cache.json': '{"ephemeral":true}',
+          },
+          marker: { type: 'page', capabilities: { frames: { allow: true } } },
+          verify: async (copyId) => {
+            const marker = JSON.parse(await readFile(join(rootOf(copyId), '.artifact.json'), 'utf8'));
+            assert.equal(marker.type, 'page');
+            assert.deepEqual(marker.capabilities, {});
+            assert.equal(await readFile(join(rootOf(copyId), 'index.html'), 'utf8'), '<h1>Page</h1>');
+            assert.deepEqual(await readFile(join(rootOf(copyId), `_blobs/${blobHex}`)), blobBytes);
+            assert.equal(
+              await readFile(join(rootOf(copyId), 'db/board/state.json'), 'utf8'),
+              '{"ok":true}',
+            );
+            for (const skipped of [
+              'comments.json',
+              'history/001.json',
+              '_agent/session.json',
+              'db/board/claim-user1.json',
+              'db/board/timer.json',
+              'db/data/cache.json',
+            ]) {
+              await assert.rejects(readFile(join(rootOf(copyId), skipped)));
+            }
+          },
+        },
+        {
+          type: 'design',
+          files: { 'screens/home.html': '<div>Home</div>', 'comments.json': '[]' },
+        },
+        {
+          type: 'design-system',
+          files: { 'tokens.json': '{"color":"blue"}', 'history/h1.json': '{}' },
+        },
+        {
+          type: 'slides',
+          files: { 'deck.json': '{"slides":[]}', '_agent/notes.md': 'secret' },
+        },
+        {
+          type: 'whiteboard',
+          files: {
+            'board.json': '{"nodes":[]}',
+            'db/board/claim-ada.json': '{"locked":true}',
+            'db/board/timer.json': '{"t":10}',
+          },
+          verify: async (copyId) => {
+            assert.equal(
+              await readFile(join(rootOf(copyId), 'board.json'), 'utf8'),
+              '{"nodes":[]}',
+            );
+            await assert.rejects(readFile(join(rootOf(copyId), 'db/board/claim-ada.json')));
+            await assert.rejects(readFile(join(rootOf(copyId), 'db/board/timer.json')));
+          },
+        },
+        {
+          type: 'data',
+          files: { 'dashboard.json': '{"charts":[]}', 'db/data/query-cache.json': '{"rows":1}' },
+          verify: async (copyId) => {
+            assert.equal(
+              await readFile(join(rootOf(copyId), 'dashboard.json'), 'utf8'),
+              '{"charts":[]}',
+            );
+            await assert.rejects(readFile(join(rootOf(copyId), 'db/data/query-cache.json')));
+          },
+        },
+        {
+          type: 'motion',
+          files: { 'project.json': '{"fps":30}' },
+        },
+        {
+          type: 'docs',
+          files: {
+            'doc/doc.json': JSON.stringify({
+              id: 'orig-doc-id',
+              name: 'Old Doc Title',
+              created: '2020-01-01T00:00:00.000Z',
+              updated: '2020-01-02T00:00:00.000Z',
+              deleted: true,
+              locked: true,
+              tabs: [{ id: 'tab-1', title: 'Main' }],
+            }),
+            'doc/tabs/tab-1.md': '# Hello',
+            'doc/history/rev-1.json': '{"rev":1}',
+            'doc/tabs/.deleted/gone.md': 'trash',
+            'doc/.people.json': '{"users":["ada"]}',
+          },
+          verify: async (copyId) => {
+            const doc = JSON.parse(await readFile(join(rootOf(copyId), 'doc/doc.json'), 'utf8'));
+            assert.notEqual(doc.id, 'orig-doc-id');
+            assert.match(doc.id, /^[0-9a-f-]{36}$/);
+            assert.equal(doc.name, 'Copied docs');
+            assert.notEqual(doc.created, '2020-01-01T00:00:00.000Z');
+            assert.notEqual(doc.updated, '2020-01-02T00:00:00.000Z');
+            assert.equal('deleted' in doc, false);
+            assert.equal('locked' in doc, false);
+            assert.equal(await readFile(join(rootOf(copyId), 'doc/tabs/tab-1.md'), 'utf8'), '# Hello');
+            for (const skipped of [
+              'doc/history/rev-1.json',
+              'doc/tabs/.deleted/gone.md',
+              'doc/.people.json',
+            ]) {
+              await assert.rejects(readFile(join(rootOf(copyId), skipped)));
+            }
+          },
+        },
+        {
+          type: 'sheets',
+          files: {
+            'sheet/sheet.json': JSON.stringify({
+              id: 'orig-sheet-id',
+              title: 'Old Sheet Title',
+              createdAt: '2020-01-01T00:00:00.000Z',
+              sheets: [{ id: 's1', name: 'Sheet1' }],
+            }),
+            'sheet/edits.jsonl': '{"op":"set"}\n',
+            'sheet/widgets/w1.json': '{"type":"chart"}',
+            'sheet/imports/i1.csv': 'a,b\n1,2\n',
+            'sheet/tables/t1.json': '{"cols":["a"]}',
+            'sheet/version-names.json': '{"v1":"Initial"}',
+            'sheet/refreshes.jsonl': '{"ts":1}\n',
+          },
+          verify: async (copyId) => {
+            const sheet = JSON.parse(await readFile(join(rootOf(copyId), 'sheet/sheet.json'), 'utf8'));
+            assert.notEqual(sheet.id, 'orig-sheet-id');
+            assert.match(sheet.id, /^[0-9a-f-]{36}$/);
+            assert.equal(sheet.title, 'Copied sheets');
+            assert.notEqual(sheet.createdAt, '2020-01-01T00:00:00.000Z');
+            assert.equal(
+              await readFile(join(rootOf(copyId), 'sheet/edits.jsonl'), 'utf8'),
+              '{"op":"set"}\n',
+            );
+            assert.equal(
+              await readFile(join(rootOf(copyId), 'sheet/widgets/w1.json'), 'utf8'),
+              '{"type":"chart"}',
+            );
+            assert.equal(
+              await readFile(join(rootOf(copyId), 'sheet/imports/i1.csv'), 'utf8'),
+              'a,b\n1,2\n',
+            );
+            assert.equal(
+              await readFile(join(rootOf(copyId), 'sheet/tables/t1.json'), 'utf8'),
+              '{"cols":["a"]}',
+            );
+            assert.equal(
+              await readFile(join(rootOf(copyId), 'sheet/version-names.json'), 'utf8'),
+              '{"v1":"Initial"}',
+            );
+            assert.equal(
+              await readFile(join(rootOf(copyId), 'sheet/refreshes.jsonl'), 'utf8'),
+              '{"ts":1}\n',
+            );
+          },
+        },
+        {
+          type: 'poll-kit',
+          files: {
+            'index.html': '<div>Poll Kit</div>',
+            'poll.json': '{"q":"Favorite?"}',
+          },
+          marker: {
+            type: 'poll-kit',
+            typeUid: 'uid-poll-kit-1',
+            typeSource: 'site:poll-kit@1',
+          },
+          verify: async (copyId) => {
+            const marker = JSON.parse(await readFile(join(rootOf(copyId), '.artifact.json'), 'utf8'));
+            assert.equal(marker.type, 'poll-kit');
+            assert.equal(marker.typeUid, 'uid-poll-kit-1');
+            assert.equal(marker.typeSource, 'site:poll-kit@1');
+          },
+        },
+      ];
+
+      for (const entry of cases) {
+        const sourceId = (await host.artifact(ada, { [entry.type === 'docs' ? 'doc/tabs/tab-1.md' : entry.type === 'sheets' ? 'sheet/edits.jsonl' : 'index.html']: 'placeholder' }, {
+          type: entry.type,
+          title: `Source ${entry.type}`,
+        })).id;
+        for (const [rel, data] of Object.entries(entry.files)) {
+          const full = join(rootOf(sourceId), rel);
+          await mkdir(dirname(full), { recursive: true });
+          await writeFile(full, data);
+        }
+        await writeFile(
+          join(rootOf(sourceId), '.artifact.json'),
+          JSON.stringify({ id: sourceId, type: entry.type, title: `Source ${entry.type}`, ...(entry.marker ?? {}) }),
+        );
+
+        const copied = await host.tool(adaToken, 'Artifact', {
+          action: 'copy',
+          url: `open-artifacts://artifact/${sourceId}`,
+          title: `Copied ${entry.type}`,
+          copy_key: `copy-${entry.type}-1`,
+        });
+        assert.ok(!copied.error, JSON.stringify(copied));
+        assert.equal(copied.copied, true);
+        assert.equal(copied.reused, undefined);
+        const copyId = idOf(copied.url);
+        assert.notEqual(copyId, sourceId);
+        const copyRow = await host.catalog.getArtifact(copyId);
+        assert.equal(copyRow?.type, entry.type);
+        assert.equal(copyRow?.title, `Copied ${entry.type}`);
+
+        if (entry.verify) {
+          await entry.verify(copyId, sourceId);
+        }
+
+        const retried = await host.tool(adaToken, 'Artifact', {
+          action: 'copy',
+          url: `open-artifacts://artifact/${sourceId}`,
+          title: `Copied ${entry.type}`,
+          copy_key: `copy-${entry.type}-1`,
+        });
+        assert.ok(!retried.error, JSON.stringify(retried));
+        assert.equal(retried.reused, true);
+        assert.equal(retried.url, copied.url);
+
+        await host.catalog.upsertGrant({
+          artifactId: sourceId,
+          subjectKind: 'user',
+          subject: bo.id,
+          role: 'editor',
+          createdBy: ada.id,
+        });
+        const nonOwner = await host.tool(boToken, 'Artifact', {
+          action: 'copy',
+          url: `open-artifacts://artifact/${sourceId}`,
+          copy_key: `copy-${entry.type}-nonowner`,
+        });
+        assert.equal((nonOwner.error as { code?: string })?.code, 'not_granted');
+      }
+
+      // library_folder validation: missing folder -> not_found; shared folder -> not_granted
+      const docsSourceId = (await host.artifact(ada, {
+        '.artifact.json': JSON.stringify({ id: 'src', type: 'docs', title: 'Folder Test Docs' }),
+        'doc/doc.json': JSON.stringify({ id: 'd1', name: 'Src', tabs: [] }),
+      }, { type: 'docs', title: 'Folder Test Docs' })).id;
+      const missingFolderRes = await host.tool(adaToken, 'Artifact', {
+        action: 'copy',
+        url: `open-artifacts://artifact/${docsSourceId}`,
+        library_folder: 'folder-does-not-exist',
+        copy_key: 'copy-missing-folder-1',
+      });
+      assert.equal((missingFolderRes.error as { code?: string })?.code, 'not_found');
+
+      const sharedFolder = await host.catalog.createFolder({
+        name: 'Shared Folder',
+        createdBy: ada.id,
+      });
+      await host.catalog.upsertFolderGrant({
+        folderId: sharedFolder.id,
+        subjectKind: 'user',
+        subject: bo.id,
+        role: 'viewer',
+        createdBy: ada.id,
+      });
+      const sharedFolderRes = await host.tool(adaToken, 'Artifact', {
+        action: 'copy',
+        url: `open-artifacts://artifact/${docsSourceId}`,
+        library_folder: sharedFolder.id,
+        copy_key: 'copy-shared-folder-1',
+      });
+      assert.equal((sharedFolderRes.error as { code?: string })?.code, 'not_granted');
+
+      const privateFolder = await host.catalog.createFolder({
+        name: 'Private Folder',
+        createdBy: ada.id,
+      });
+      const intoPrivate = await host.tool(adaToken, 'Artifact', {
+        action: 'copy',
+        url: `open-artifacts://artifact/${docsSourceId}`,
+        library_folder: privateFolder.id,
+        title: 'Folder Copy',
+        copy_key: 'copy-private-folder-1',
+      });
+      assert.ok(!intoPrivate.error, JSON.stringify(intoPrivate));
+      assert.equal(await host.catalog.artifactFolderId(idOf(intoPrivate.url)), privateFolder.id);
+
+      // Rollback on catalog failure deletes destination files via removeArtifact
+      const beforeOwned = await host.catalog.countOwnedArtifacts(ada.id);
+      const origCreate = host.catalog.createArtifact.bind(host.catalog);
+      let failedOnce = false;
+      host.catalog.createArtifact = async (...args) => {
+        if (!failedOnce) {
+          failedOnce = true;
+          throw new Error('simulated catalog failure');
+        }
+        return origCreate(...args);
+      };
+      try {
+        const failed = await host.tool(adaToken, 'Artifact', {
+          action: 'copy',
+          url: `open-artifacts://artifact/${docsSourceId}`,
+          title: 'Should Rollback',
+          copy_key: 'copy-rollback-1',
+        });
+        assert.ok(failed.error, JSON.stringify(failed));
+      } finally {
+        host.catalog.createArtifact = origCreate;
+      }
+      assert.equal(removed.length >= 1, true);
+      assert.equal(await host.catalog.countOwnedArtifacts(ada.id), beforeOwned);
+      await assert.rejects(readFile(join(rootOf(removed[removed.length - 1]), '.artifact.json')));
     } finally {
       delete host.services.copyPage;
       delete host.services.removeArtifact;

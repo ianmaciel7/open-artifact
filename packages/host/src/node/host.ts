@@ -38,6 +38,8 @@ import { nodeHandler, sendResponse } from './adapter.ts';
 import { dispatchByHost } from './content.ts';
 import type { NodeHostEnv } from './env.ts';
 import { createLinkPresence, nodeLinkServices, removeArtifactFolder } from './link.ts';
+import { copyArtifactFolder } from './copy.ts';
+import { createArtifactFiles } from './files.ts';
 import { DEFAULT_TYPES_DIR, mcpRoutes, nodeMcpServices } from './mcp.ts';
 import { nodeFrameTypes, PAGE_TITLE, PAGE_TYPE, parsePageNetwork, type PageNetwork } from './frames.ts';
 import { createRooms, type HostRooms } from './rooms.ts';
@@ -197,6 +199,7 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
   const { catalog, config, rooms, events } = input;
   const ui = uiFiles(input.uiDir, { cache: !input.reloadUi });
   const registry = input.pluginRegistry;
+  const files = createArtifactFiles((id) => rooms.rootOf(id), { afterWrite: (id, paths) => rooms.frames?.noteChanges(id, paths) });
   return {
     events,
     access: new AccessCache(catalog, config, { groupsOf: (id) => catalog.userGroups(id), ...(input.plugins ? { plugins: input.plugins } : {}) }),
@@ -251,6 +254,7 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
     connected: (id) => rooms.connected(id),
     version: HOST_VERSION,
     removeArtifact: (id) => removeArtifactFolder(rooms, id),
+    copyPage: ({ source, id, title, type }) => copyArtifactFolder({ rooms, files, source, id, title, type: type ?? PAGE_TYPE, pages: !!rooms.frames }),
     trashDays: input.trashDays ?? DEFAULT_TRASH_DAYS,
     importMaxBytes: IMPORT_MAX_BYTES,
     ...(input.linkOnline ? { linkOnline: input.linkOnline } : {}),
