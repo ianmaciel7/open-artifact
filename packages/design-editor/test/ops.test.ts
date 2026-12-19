@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseDcDocument, parseTemplate } from '@openartifactsai/dc';
-import { findAuthoredLink } from '../src/lib/authored-links.ts';
+import { AUTHORED_LINK_ATTRIBUTE, findAuthoredLink } from '../src/lib/authored-links.ts';
+import { lockVerdict } from '../src/lib/locks.ts';
 import { applyOp, replayOps, type BoardOp } from '../src/lib/ops.ts';
 import { useDocument } from '../src/state/document.ts';
 import { freeBoardName, frameDocument, newBoardSource } from '../src/lib/frame.ts';
@@ -226,4 +227,32 @@ it('applies a theme to multiple artboards as one undo step and replays it over a
   doc().redoLast();
   doc().remoteBoard('a', source.replace('Words', 'New words'), 'new');
   assert.match(doc().boards.a!.source!, /color: #fff; background: \{\{bg\}\}">New words/);
+});
+
+it('persists lazy authored selection IDs on unlocked and locked elements, and refuses writes in read-only mode', () => {
+  const id = 'e_0123456789abcdef0123456789abcdef';
+  const source = board('<main><p data-locked="true">Locked</p><button>Action</button></main>');
+  const doc = useDocument.getState;
+  doc().load({
+    title: 'Selection IDs',
+    readOnly: false,
+    canvas: { text: JSON.stringify({ v: 3, pages: [], boards: { 'Main.dc.html': { x: 0, y: 0, w: 880, h: 560 } }, order: ['Main.dc.html'], notes: {}, designSystems: [] }), hash: '1' },
+    boards: { 'Main.dc.html': { text: source, hash: 'a' } },
+  });
+  const op: BoardOp = { kind: 'attr', target: { tid: 1, path: [0, 0] }, name: AUTHORED_LINK_ATTRIBUTE, value: id };
+  assert.equal(lockVerdict(parseTemplate(templateOf(source)), op).kind, 'free');
+  const lockedOutcome = doc().editBoard('Main.dc.html', op);
+  assert.ok(lockedOutcome);
+  const current = parseTemplate(templateOf(doc().boards['Main.dc.html']!.source!));
+  assert.deepEqual(findAuthoredLink(id, [['Main.dc.html', current]])?.item.path, [0, 0]);
+
+  doc().load({
+    title: 'Read Only',
+    readOnly: true,
+    canvas: { text: JSON.stringify({ v: 3, pages: [], boards: { 'Main.dc.html': { x: 0, y: 0, w: 880, h: 560 } }, order: ['Main.dc.html'], notes: {}, designSystems: [] }), hash: '1' },
+    boards: { 'Main.dc.html': { text: source, hash: 'a' } },
+  });
+  const readOnlyOutcome = doc().editBoard('Main.dc.html', { kind: 'attr', target: { tid: 2, path: [0, 1] }, name: AUTHORED_LINK_ATTRIBUTE, value: id });
+  assert.equal(readOnlyOutcome, null);
+  assert.equal(doc().boards['Main.dc.html']!.source, source);
 });

@@ -5712,5 +5712,113 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.equal((await ctx.cli.json(['comments', root, '--json'])).threads[0].detail, thread.detail);
       } finally { await page.close(); }
     });
+
+    it('lazily assigns and copies element IDs and standalone links, handles reload with #page=, duplicate, HTML embed notes, multi-selection, and invalid hashes', T, async () => {
+      const embedId = 'n_html01embed0000000000000000001';
+      const { root, url } = await ctx.openNew('design-lazy-copy-id', (_ctx, root) => {
+        copyFixture('design', root);
+        const index = canvasOf(root);
+        index.pages = [{ id: 'first', name: 'First page' }, { id: 'review', name: 'Review page' }];
+        index.boards['Main.dc.html'].page = 'review';
+        index.notes[embedId] = { x: 40, y: 620, w: 320, h: 140, kind: 'html', page: 'review', html: '<p>Embed note</p>' };
+        fs.writeFileSync(path.join(root, 'project/canvas.json'), JSON.stringify(index));
+        const file = path.join(root, BOARD);
+        const template = `<x-dc><helmet><style>body{margin:0}</style></helmet><div style="width:880px;height:560px;position:relative;padding:40px"><h1 style="margin:0">Smoke canvas</h1><div id="box" style="position:absolute;left:40px;top:140px;width:120px;height:60px;background:#3b82f6">Card</div></div></x-dc>`;
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/<x-dc>[\s\S]*?<\/x-dc>/, template));
+      });
+      const browser = await ctx.browser();
+      const standalone = new URL('index.html', url);
+      standalone.searchParams.set('open_artifacts_engine', 'off');
+      const menuRow = label => `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
+      const elementPoint = (page, selector) => page.evaluate(`(() => {
+        const board = document.querySelector('iframe[data-board="Main.dc.html"]');
+        const target = board?.contentDocument?.querySelector(${JSON.stringify(selector)});
+        if (!board || !target) return null;
+        const r = board.getBoundingClientRect();
+        const box = target.getBoundingClientRect();
+        const zoom = r.width / board.offsetWidth;
+        return [r.left + (box.left + Math.min(box.width / 2, 100)) * zoom, r.top + (box.top + box.height / 2) * zoom];
+      })()`);
+
+      // Switch to Review page and lazily copy link + ID on static <h1> without pre-authored data-oa-selection-id.
+      const page = await browser.load(`${standalone.href}#page=review`, { ready: textIn('Smoke canvas'), settle: 800 });
+      let copiedUrl = '';
+      let elementId = '';
+      try {
+        await page.cdp('Browser.grantPermissions', { origin: standalone.origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+        const pt = await elementPoint(page, 'h1');
+        assert.ok(pt, 'found static heading');
+        await page.click(...pt);
+        assert.ok(await page.waitFor("document.querySelector('[data-element-selection]')", 5000));
+        await page.rightClick(...pt);
+        assert.ok(await page.waitFor(menuRow('Copy link to selection'), 5000), 'standalone menu offers Copy link to selection');
+        assert.ok(await page.waitFor(menuRow('Copy ID'), 5000), 'standalone menu offers Copy ID');
+        await clickOn(page, menuRow('Copy link to selection'), 'Copy link to selection');
+        assert.ok(await until(() => page.evaluate(`navigator.clipboard.readText().then(t => /#element=e_[0-9a-f]{32}$/.test(t), () => false)`).catch(() => false), 5000));
+        copiedUrl = await page.evaluate('navigator.clipboard.readText()');
+        elementId = new URL(copiedUrl).hash.slice('#element='.length);
+        assert.ok(await until(() => fs.readFileSync(path.join(root, BOARD), 'utf8').includes(`data-oa-selection-id="${elementId}"`), 8000), 'persisted lazy data-oa-selection-id to disk');
+
+        await page.rightClick(...pt);
+        await clickOn(page, menuRow('Copy ID'), 'Copy ID');
+        assert.ok(await until(() => page.evaluate(`navigator.clipboard.readText().then(t => t === ${JSON.stringify(elementId)}, () => false)`).catch(() => false), 5000));
+
+        // Duplicate gets a distinct ID when copied.
+        await page.rightClick(...pt);
+        await clickOn(page, `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim().startsWith('Duplicate'))`, 'Duplicate');
+        assert.ok(await until(() => (fs.readFileSync(path.join(root, BOARD), 'utf8').match(/<h1/g) ?? []).length === 2, 8000));
+        assert.equal((fs.readFileSync(path.join(root, BOARD), 'utf8').match(/data-oa-selection-id=/g) ?? []).length, 1, 'duplicate strips original data-oa-selection-id');
+        const h1Points = await page.evaluate(`(() => {
+          const board = document.querySelector('iframe[data-board="Main.dc.html"]');
+          const r = board.getBoundingClientRect();
+          const zoom = r.width / board.offsetWidth;
+          return [...board.contentDocument.querySelectorAll('h1')].map(el => {
+            const box = el.getBoundingClientRect();
+            return [r.left + (box.left + 40) * zoom, r.top + (box.top + box.height / 2) * zoom];
+          });
+        })()`);
+        assert.equal(h1Points.length, 2);
+        await page.click(...h1Points[1]);
+        await page.rightClick(...h1Points[1]);
+        await clickOn(page, menuRow('Copy ID'), 'Copy ID on duplicate');
+        assert.ok(await until(() => page.evaluate(`navigator.clipboard.readText().then(t => /^e_[0-9a-f]{32}$/.test(t) && t !== ${JSON.stringify(elementId)}, () => false)`).catch(() => false), 5000));
+
+        // Multi-selection hides Copy ID and Copy link to selection.
+        const mod = { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin' };
+        await page.press('a', mod);
+        assert.ok(await page.waitFor("document.querySelectorAll('[data-element-selection]').length >= 2", 5000));
+        await page.rightClick(...pt);
+        assert.ok(await page.waitFor(`document.querySelector('[role="menu"]')`, 5000));
+        assert.equal(await page.evaluate(`Boolean(${menuRow('Copy ID')}) || Boolean(${menuRow('Copy link to selection')})`), false, 'multi-selection hides Copy ID and Copy link to selection');
+        await page.press('Escape');
+
+        // HTML embed note supports Copy ID and Copy link to selection.
+        const embedPt = await page.evaluate(`(() => { const r = document.querySelector('[data-note="${embedId}"]').getBoundingClientRect(); return [r.left + 16, r.top + 16]; })()`);
+        await page.click(...embedPt);
+        await page.rightClick(...embedPt);
+        assert.ok(await page.waitFor(menuRow('Copy ID'), 5000));
+        await clickOn(page, menuRow('Copy ID'), 'Copy ID on HTML embed');
+        assert.ok(await until(() => page.evaluate(`navigator.clipboard.readText().then(t => t === ${JSON.stringify(embedId)}, () => false)`).catch(() => false), 5000));
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+
+      // Cold load the copied #element= URL (which coexists with &page=review) and reload.
+      const linked = await browser.load(`${standalone.href}#element=${elementId}`, { ready: "document.querySelector('[data-element-selection]')", settle: 800 });
+      try {
+        assert.ok(await linked.waitFor(`location.hash.includes('element=${elementId}') && location.hash.includes('page=review')`, 5000), 'preserves #element= alongside #page=');
+        await linked.cdp('Page.reload', { ignoreCache: true });
+        assert.ok(await linked.waitFor("document.querySelector('[data-element-selection]')", 8000), 'reselects element after reload with combined hash');
+        assert.deepEqual(linked.problems, []);
+      } finally { await linked.close(); }
+
+      // Invalid/deleted #element= hash fails gracefully without mutating content.
+      const beforeBoard = fs.readFileSync(path.join(root, BOARD), 'utf8');
+      const invalid = await browser.load(`${standalone.href}#element=e_00000000000000000000000000000000&page=review`, { ready: textIn('Smoke canvas'), settle: 600 });
+      try {
+        assert.equal(await invalid.evaluate("document.querySelectorAll('[data-element-selection]').length"), 0);
+        assert.equal(fs.readFileSync(path.join(root, BOARD), 'utf8'), beforeBoard);
+        assert.deepEqual(invalid.problems, []);
+      } finally { await invalid.close(); }
+    });
   },
 });

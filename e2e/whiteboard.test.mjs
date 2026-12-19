@@ -1995,6 +1995,96 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
 
+    it('copies IDs and links for text, shape, section, and HTML embed; preserves on move; gives distinct ID on duplicate; hides on multi-select; ignores missing hash', async () => {
+      const dir = tmpDir('whiteboard-copy-links');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
+      const items = {
+        textItem: { type: 'text', x: 0, y: 0, w: 140, text: 'Alpha text' },
+        shapeItem: { type: 'shape', kind: 'rect', x: 200, y: 0, w: 120, h: 60, color: 'blue', text: 'Box' },
+        sectionItem: { type: 'container', x: 0, y: 140, w: 340, h: 160, color: 'white', text: 'Section' },
+        embedItem: { type: 'html', x: 400, y: 0, w: 280, h: 160, html: '<p>Embed</p>' },
+      };
+      fs.writeFileSync(path.join(dir, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Copy links', order: Object.keys(items) }));
+      for (const [id, el] of Object.entries(items)) fs.writeFileSync(path.join(dir, 'db/elements', id + '.json'), JSON.stringify(el));
+      const { url: copyUrl } = await run.json(['open', dir, '--type', 'whiteboard', '--json']);
+      const targetUrl = new URL(copyUrl);
+      targetUrl.searchParams.set('open_artifacts_bench', '1');
+      const menuRow = label => `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
+      const selectItem = async (p, id) => {
+        await p.press('Escape');
+        if (id === 'embedItem') await clickOn(p, `${byId(id)}.querySelector('.wb-html-tab')`);
+        else if (id === 'sectionItem') await clickOn(p, `${byId(id)}.querySelector('.wb-container-title')`);
+        else await clickOn(p, byId(id));
+        assert.ok(await p.waitFor(`JSON.stringify(window.__openArtifactsWhiteboard.state().selection) === '["${id}"]'`, 5000), `${id} selected`);
+      };
+      const openItemMenu = async p => {
+        await clickOn(p, `document.querySelector('button[aria-label="More actions"]')`, 'More actions');
+        assert.ok(await p.waitFor(`document.querySelector('[role="menu"]')`, 3000));
+      };
+      let p = await browser.load(targetUrl.href, { ready });
+      try {
+        await p.cdp('Browser.grantPermissions', { origin: await p.evaluate('location.origin'), permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+        for (const id of Object.keys(items)) {
+          await selectItem(p, id);
+          await openItemMenu(p);
+          assert.ok(await p.waitFor(menuRow('Copy ID'), 3000), `${id} offers Copy ID`);
+          assert.ok(await p.waitFor(menuRow('Copy link to selection'), 3000), `${id} offers Copy link to selection`);
+          await clickOn(p, menuRow('Copy ID'), 'Copy ID');
+          assert.ok(await until(() => p.evaluate(`navigator.clipboard.readText().then(t => t === ${JSON.stringify(id)}, () => false)`).catch(() => false), 4000));
+          await openItemMenu(p);
+          await clickOn(p, menuRow('Copy link to selection'), 'Copy link to selection');
+          assert.ok(await until(() => p.evaluate(`navigator.clipboard.readText().then(t => t.endsWith('#element=${id}'), () => false)`).catch(() => false), 4000));
+        }
+        const shapeLink = await p.evaluate('navigator.clipboard.readText()');
+        assert.ok(shapeLink.includes('#element=embedItem'));
+
+        // Multi-selection never shows Copy ID or Copy link to selection.
+        await selectItem(p, 'textItem');
+        const mods = (await p.evaluate(`/Mac|iPhone|iPad/.test(navigator.platform)`)) ? 4 : 2;
+        await key(p, { key: 'a', code: 'KeyA', keyCode: 65, mods });
+        assert.ok(await p.waitFor('window.__openArtifactsWhiteboard.state().selection.length === 4', 4000));
+        await openItemMenu(p);
+        assert.equal(await p.evaluate(`Boolean(${menuRow('Copy ID')}) || Boolean(${menuRow('Copy link to selection')})`), false, 'multi-selection hides Copy ID and Copy link to selection');
+        await p.press('Escape');
+
+        // Duplicate gets a distinct persisted ID.
+        await selectItem(p, 'shapeItem');
+        await openItemMenu(p);
+        await clickOn(p, `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim().startsWith('Duplicate'))`, 'Duplicate');
+        assert.ok(await p.waitFor('window.__openArtifactsWhiteboard.state().elements === 5', 5000));
+        const [dupId] = await selection(p);
+        assert.ok(dupId && dupId !== 'shapeItem', `duplicate has distinct ID: ${dupId}`);
+        await openItemMenu(p);
+        await clickOn(p, menuRow('Copy ID'), 'Copy ID');
+        assert.ok(await until(() => p.evaluate(`navigator.clipboard.readText().then(t => t === ${JSON.stringify(dupId)}, () => false)`).catch(() => false), 4000));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+
+      // Move shapeItem on disk and verify its #element= link still resolves after reload.
+      const moved = JSON.parse(fs.readFileSync(path.join(dir, 'db/elements/shapeItem.json'), 'utf8'));
+      moved.x = 260;
+      moved.y = 40;
+      fs.writeFileSync(path.join(dir, 'db/elements/shapeItem.json'), JSON.stringify(moved));
+      const movedPage = await browser.load(`${copyUrl}#element=shapeItem`, { ready });
+      try {
+        assert.ok(await movedPage.waitFor(`document.querySelector('[data-wb-jump-flash="shapeItem"]')`, 5000));
+        assert.equal(await movedPage.evaluate('location.hash'), '#element=shapeItem');
+        assert.deepEqual(movedPage.problems, []);
+      } finally { await movedPage.close(); }
+
+      // Invalid/deleted #element= fails gracefully without mutating or throwing.
+      const beforeFiles = fs.readdirSync(path.join(dir, 'db/elements')).sort();
+      const missingPage = await browser.load(`${copyUrl}#element=deleted_missing_id`, { ready });
+      try {
+        assert.ok(await missingPage.waitFor(byId('shapeItem'), 5000));
+        assert.deepEqual(fs.readdirSync(path.join(dir, 'db/elements')).sort(), beforeFiles);
+        assert.deepEqual(missingPage.problems, []);
+      } finally {
+        await missingPage.close();
+        await run.run(['stop', dir]);
+      }
+    });
+
     it('sets a pixel text size from Custom in the text size panel and shows it on the button', async () => {
       const p = await fresh();
       const sizeButton = `document.querySelector('button[aria-label^="Text size: "]')`;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { placeFromHash, placeSlug, type PlaceIndex } from '../src/lib/place-link.ts';
+import { elementFromHash, placeFromHash, placeSlug, type PlaceIndex } from '../src/lib/place-link.ts';
 
 const index: PlaceIndex = {
   pages: [{ id: 'flows', name: 'User Flows' }, { id: 'Home_2', name: 'Home' }],
@@ -57,23 +57,27 @@ describe('place links', () => {
   });
 });
 
-it('matches stable note IDs exactly and never opens missing or inherited keys', () => {
-  const withNotes = { ...index, notes: { 'Note_42': {} } };
+it('matches stable note IDs (including HTML embeds) with or without &page= and never opens missing or inherited keys', () => {
+  const withNotes = { ...index, notes: { 'Note_42': {}, 'n_html01': { kind: 'html' } } };
   assert.deepEqual(placeFromHash('#element=Note_42', withNotes), { kind: 'note', id: 'Note_42' });
-  for (const id of ['note_42', 'missing', 'constructor', '__proto__', '...', 'Note_42&extra=1']) {
+  assert.deepEqual(placeFromHash('#element=Note_42&page=Home_2', withNotes), { kind: 'note', id: 'Note_42' });
+  assert.deepEqual(placeFromHash('#page=Home_2&element=n_html01', withNotes), { kind: 'note', id: 'n_html01' });
+  for (const id of ['note_42', 'missing', 'constructor', '__proto__', '...', 'Note_42%26extra%3D1', 'Note_42&element=n_html01']) {
     assert.equal(placeFromHash('#element=' + id, withNotes), null);
   }
+  assert.equal(elementFromHash('element=Note_42'), null);
 });
 
-it('opens a stable artboard ID after a move and rejects collisions', () => {
+it('opens a stable artboard or frameless piece ID after a move and rejects collisions', () => {
   const id = 'b_6ccb359ea7704b9286f13e26ab531b3e';
   const hash = '#element=' + id;
   const a = { ...index, boards: { 'A.dc.html': { linkId: id } } };
   const b = { ...a, boards: { 'moved/B.dc.html': { linkId: id } } };
   assert.deepEqual(placeFromHash(hash, a), { kind: 'artboard', path: 'A.dc.html' });
-  assert.deepEqual(placeFromHash(hash, b), { kind: 'artboard', path: 'moved/B.dc.html' });
+  assert.deepEqual(placeFromHash(`${hash}&page=flows`, a), { kind: 'artboard', path: 'A.dc.html' });
+  assert.deepEqual(placeFromHash(`#page=flows&element=${id}`, b), { kind: 'artboard', path: 'moved/B.dc.html' });
   assert.equal(placeFromHash(hash, { ...a, boards: { ...a.boards, ...b.boards } }), null);
   assert.equal(placeFromHash(hash, { ...a, notes: { [id]: {} } }), null);
-  assert.equal(placeFromHash(hash, { ...a, boards: { 'A.dc.html': { linkId: id, frameless: true } } }), null);
+  assert.deepEqual(placeFromHash(hash, { ...a, boards: { 'Piece.dc.html': { linkId: id, frameless: true } } }), { kind: 'artboard', path: 'Piece.dc.html' });
   assert.equal(placeFromHash(hash, index), null);
 });

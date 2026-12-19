@@ -52,8 +52,8 @@
 - **实时更新**：Agent 写的文件会直接出现在画布上。连接断开期间的改动，会在重新连上后合并进来，画布位置、选区和 Ask 草稿都不变。
 - **修复报错**：画板运行出错时，下方会出现提示条，点 **Ask agent to fix** 交给 Agent 修；右上角的 **N errors** 列出本页所有出错的画板，可以一次让 Agent 全部修好。用 **×** 关掉提示条后，画板名旁会留一个警告标记，点它就能把提示条找回来。Agent 连不上时，请求会留在这个列表里，供你复制到它的对话中。
 - **直达链接**：在 URL 后附加 `#artboard-<name>`、`#play-<name>` 或 `#page-<id>` 直接定位到指定画板或页面。`#play-<name>` 会把可交互画板作为 Prototype 视图的一屏打开，其他画板则在画布上原地运行。
-  使用 `#element=<note-id>` 直达单个画布便笺。在 Shell 中，便笺的右键菜单提供 **Copy link to selection** 和 **Copy ID**。新建和复制的便笺都会获得新的不透明 ID；删除便笺不会让旧链接跳转到新便笺。链接要求接收者已有访问权限；复制链接不会创建或复制邀请。托管链接使用当前部署的源和 `/a/<artifact-id>#element=<id>`。单个带框画板也支持相同操作；编辑者首次复制链接或 ID 时会保存独立于文件名的 ID，画板副本可获取自己的 ID。
-- **画板内部元素**：普通且不重复的 HTML 元素可声明 `data-oa-selection-id="e_<32 lowercase hex digits>"`。该 ID 在整个作品的模板中必须唯一。右键菜单可复制 ID 和直达链接；不存在、重复、有条件或循环的目标不会打开。
+  使用 `#element=<id>`（可与 `#page=<id>` 共存，例如 `#element=<id>&page=<page-id>`）可在 Shell（`/a/<artifact-id>#element=<id>`）或独立编辑器（`<editor-url>#element=<id>`）中直接打开并选中单个对象。右键点击任意单个便笺（含 HTML 嵌入）、带框画板、无框碎片或静态模板元素，**Copy** 下方均提供 **Copy link to selection** 和 **Copy ID**。画板与无框碎片首次复制时会在 `canvas.json` 中惰性保存与文件名无关的 `linkId`（`b_<32hex>`）；静态模板元素首次复制时会惰性写入 `data-oa-selection-id="e_<32hex>"`。只读模式下仅对已持久化 ID 的对象显示这两个操作，不会写入任何修改。多选时不显示这两个操作以免复制错对象；复制与粘贴会剥离原 ID，确保副本拥有独立 ID。链接要求接收者已有访问权限；复制链接不会创建或复制邀请。
+- **画板内部元素**：画板模板中非根包裹标签（`html`、`head`、`body`、`x-dc`）且不在动态/非静态容器（`sc-for`、`sc-if`、`dc-import`、`x-import`、`helmet`、`script`、`style`、`template`、`defs`）内的普通静态 HTML 元素可声明或惰性获得 `data-oa-selection-id="e_<32 lowercase hex digits>"`。该 ID 在整个作品的模板中必须唯一。不存在、已删除、重复、有条件或循环的目标会安全忽略，不会修改内容。
 - **导出**：打开 **Share → Export** 导出 PNG、JPEG、PDF、Figma 采集 HTML 或打包整个项目的 ZIP。
 
 ### 把 claude.ai 上的设计搬过来

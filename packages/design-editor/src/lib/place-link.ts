@@ -53,15 +53,24 @@ function boardBySlug(index: PlaceIndex, slugs: readonly string[]): string | null
   return null;
 }
 
+/** Extracts a single `element` hash parameter, failing closed on missing or repeated params. */
+export function elementFromHash(hash: string): string | null {
+  if (!hash.startsWith('#')) return null;
+  const values = new URLSearchParams(hash.slice(1)).getAll('element');
+  return values.length === 1 ? values[0]! : null;
+}
+
 /** The place a location hash names, or `null` (not such a link, nothing there, or more than one). */
 export function placeFromHash(hash: string, index: PlaceIndex): Place | null {
   // Stable selection IDs are opaque and case-sensitive. Ambiguity fails closed.
-  const note = /^#element=(?!\.{1,40}$)([A-Za-z0-9_.~:@+-]{1,40})$/.exec(hash);
-  if (note) {
+  const rawElement = elementFromHash(hash);
+  if (rawElement !== null) {
+    const note = /^(?!\.{1,40}$)([A-Za-z0-9_.~:@+-]{1,40})$/.exec(rawElement);
+    if (!note) return null;
     const id = note[1]!;
     const hasNote = Boolean(index.notes && Object.hasOwn(index.notes, id));
     const paths = /^b_[0-9a-f]{32}$/.test(id)
-      ? Object.entries(index.boards).filter(([, board]) => !board.frameless && board.linkId === id).map(([path]) => path)
+      ? Object.entries(index.boards).filter(([, board]) => board.linkId === id).map(([path]) => path)
       : [];
     if (paths.length > 1 || (hasNote && paths.length > 0)) return null;
     if (hasNote) return { kind: 'note', id };

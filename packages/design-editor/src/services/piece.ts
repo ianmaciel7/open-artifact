@@ -9,6 +9,7 @@ import { isLockedObject, pageOf, type Rect } from '@openartifactsai/design-core'
 import { toast } from '@openartifactsai/ui';
 import { JOIN_FAILED } from '../lib/join.ts';
 import { withoutLocks } from '../lib/locks.ts';
+import { withoutAuthoredLinkIds } from '../lib/authored-links.ts';
 import { dirOf, freeBoardName } from '../lib/frame.ts';
 import { outlineReach, pieceBox, pieceMessage, piecePatch, pieceSource, pieceTitle } from '../lib/piece.ts';
 import { useDocument } from '../state/document.ts';
@@ -70,7 +71,7 @@ interface Cut {
  * it; a copy carries none.
  */
 export function makePieces(board: string, items: readonly ElementSelection[], offset: { x: number; y: number }, options: { copy?: boolean } = {}): boolean {
-  const unlocked = options.copy ? withoutLocks : (markup: string) => markup;
+  const unlocked = options.copy ? (markup: string) => withoutAuthoredLinkIds(withoutLocks(markup)) : (markup: string) => markup;
   const doc = useDocument.getState();
   const source = doc.boards[board]?.source;
   const entry = doc.canvas.boards[board];
