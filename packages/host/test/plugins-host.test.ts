@@ -584,7 +584,7 @@ test("the home page's boot carries the plugins' brand and the links a page may f
   }
 });
 
-test('GUARD_PATHS: every guarded action has its helper, and the code calls each helper as often as it lists paths', async () => {
+test('GUARD_PATHS: every protected entry point uses a guard directly or through the archive service', async () => {
   const helperOf: Record<keyof typeof GUARD_PATHS, keyof typeof guards> = {
     'artifact.create': 'create',
     'artifact.import': 'import',
@@ -607,8 +607,19 @@ test('GUARD_PATHS: every guarded action has its helper, and the code calls each 
     const helper = helperOf[action];
     assert.equal(typeof guards[helper], 'function', action);
     const calls = source.split(`guards.${helper}(`).length - 1;
-    // link.publish is asked twice on one path (before replacing, and again once the real type is known).
-    assert.ok(calls >= paths.length, `${action}: ${calls} calls of guards.${helper} for ${paths.length} paths`);
+    // The browser/API route and MCP tool share the archive guard and commit boundary.
+    const sharedArchiveGuard = action === 'artifact.import' || action === 'artifact.create';
+    const independentCalls = paths.length - (sharedArchiveGuard ? 1 : 0);
+    if (sharedArchiveGuard) {
+      const shared = await readFile(join(root, 'app/archive-import.ts'), 'utf8');
+      const web = await readFile(join(root, 'app/library.ts'), 'utf8');
+      const mcp = await readFile(join(root, 'mcp/tools.ts'), 'utf8');
+      assert.ok(shared.includes(`await guards.${helper}(`), action);
+      assert.match(web, /artifacts\.import',[\s\S]*?await importPrivateArchive\(/);
+      assert.match(mcp, /async #importAttachment\([\s\S]*?await importPrivateArchive\(/);
+    }
+    // link.publish can be asked twice on one path (once before replacing, once with the detected type).
+    assert.ok(calls >= independentCalls, `${action}: ${calls} calls of guards.${helper} for ${independentCalls} independent call sites`);
   }
 });
 

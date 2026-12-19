@@ -1113,7 +1113,7 @@ export interface HomeBoot {
     /** Days an artifact stays in the trash before the host deletes it for good (`OA_TRASH_DAYS`; 0: until purged). */
     trashDays?: number;
     /** What the host accepts: `importBytes`, the largest archive (zip) an upload may be. */
-    limits?: { importBytes: number };
+    limits?: { importBytes: number; importToFolder?: true; importTarGz?: true; importTarGzBytes?: number };
     /** The site keeps published types: the home page has a Types tab (absent: it keeps none). */
     siteTypes?: boolean;
   };

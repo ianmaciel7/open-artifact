@@ -451,7 +451,7 @@ export class ArtifactRoom {
   }
 
   /** Unpacks an export archive as this artifact's folder (the type server's `importArchive`, on the mounted storage). */
-  async importArchive(bytes: Uint8Array, options: { id: string; limits?: ImportLimits }): Promise<ImportedArchive> {
+  async importArchive(bytes: Uint8Array, options: { id: string; limits?: ImportLimits; tarGzip?: boolean }): Promise<ImportedArchive> {
     this.claim(options.id);
     await this.boot();
     // A page archive is known by its marker alone (it has no content of its own to detect), when pages run here; so is
@@ -461,6 +461,7 @@ export class ArtifactRoom {
     const markerTypes = pages ? [PAGE_TYPE, ...(rules?.markerTypes ?? [])] : undefined;
     return unpackArchive(bytes, this.rootOf(options.id), {
       id: options.id,
+      ...(options.tarGzip ? { tarGzip: true } : {}),
       ...(options.limits ? { limits: options.limits } : {}),
       ...(markerTypes ? { markerTypes } : {}),
       ...(rules ? { inspectMarker: rules.inspect } : {}),
@@ -471,7 +472,7 @@ export class ArtifactRoom {
    * Unpacks an uploaded archive (as {@link importArchive}) and says its type and a title, as the Node host does: where
    * the type keeps its title (a doc's name), else the `.artifact.json` title, else the zip's top folder name.
    */
-  async importArtifact(bytes: Uint8Array, options: { id: string; limits?: ImportLimits }): Promise<{ type: string; title: string }> {
+  async importArtifact(bytes: Uint8Array, options: { id: string; limits?: ImportLimits; tarGzip?: boolean }): Promise<{ type: string; title: string }> {
     const imported = await this.importArchive(bytes, options);
     const root = this.rootOf(options.id);
     let title: string | undefined;
@@ -488,7 +489,7 @@ export class ArtifactRoom {
         /* none */
       }
     }
-    return { type: imported.type, title: title ?? zipFolderOf(bytes) ?? 'Imported artifact' };
+    return { type: imported.type, title: title ?? imported.top ?? zipFolderOf(bytes) ?? 'Imported artifact' };
   }
 
   /**

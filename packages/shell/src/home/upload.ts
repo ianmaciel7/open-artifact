@@ -1,11 +1,11 @@
 /**
- * Uploading an artifact's zip to a cloud host from its home page: the other half of the local Shell's Export tab
+ * Uploading an artifact archive to a cloud host from its home page: the other half of the local Shell's Export tab
  * "Whole folder (.zip)". Pure: no DOM, no store, so it runs under `node --test`.
  *
- * The page sends the file as it is to `POST /api/open-artifacts.artifacts.import` (`application/zip`, same-origin) and
+ * The page sends the archive unchanged to the same-origin `POST /api/open-artifacts.artifacts.import` and
  * opens the artifact the host answers with (201, an `ArtifactView`). The host's refusals are said in plain words: 401
  * signed out, 413 too large (with the host's own limit when its message names one: the page never assumes a number),
- * 415 not a zip, 400 not an artifact or a type the site does not have, 409 a clash. A zip larger than the limit the
+ * 415 wrong format, 400 not an artifact or a type the site does not have, 409 a clash. An archive larger than the limit the
  * host put in the home page's boot (`cloud.limits.importBytes`) is refused before any byte is sent
  * ({@link tooLargeToSend}).
  */
@@ -77,15 +77,33 @@ export function isZipFile(file: { name: string; type: string }): boolean {
   return /\.zip$/i.test(file.name) || type === 'application/zip' || type === 'application/x-zip-compressed';
 }
 
-/** The first zip among dropped or picked files, or why there is none. */
-export function pickZip<F extends { name: string; type: string }>(files: readonly F[]): { file: F } | { said: Said } | null {
+/** Files accepted by the browser picker; the server still validates the actual bytes. */
+export function archiveAccept(importTarGz: boolean): string {
+  return '.zip,application/zip,application/x-zip-compressed' + (importTarGz ? ',.tar.gz,.tgz' : '');
+}
+
+type ArchiveMime = 'application/zip' | 'application/gzip';
+
+/** The first supported archive among dropped or picked files, or why there is none. */
+export function pickArchive<F extends { name: string; type: string }>(
+  files: readonly F[], importTarGz: boolean,
+): { file: F; contentType: ArchiveMime } | { said: Said } | null {
   if (!files.length) return null;
-  const zip = files.find(isZipFile);
-  return zip ? { file: zip } : { said: { key: 'uploadNotZip' } };
+  let tarGzUnsupported = false;
+  for (const file of files) {
+    // A native TAR must end in .tar.gz or .tgz. A gzip stream alone is not a TAR archive.
+    if (/\.(?:tar\.gz|tgz)$/i.test(file.name)) {
+      if (importTarGz) return { file, contentType: 'application/gzip' };
+      tarGzUnsupported = true;
+    } else if (!/\.gz$/i.test(file.name) && isZipFile(file)) {
+      return { file, contentType: 'application/zip' };
+    }
+  }
+  return { said: { key: tarGzUnsupported ? 'uploadTarGzUnsupported' : importTarGz ? 'uploadNotArchive' : 'uploadNotZip' } };
 }
 
 /**
- * Why a zip of `size` bytes is not sent at all: larger than the host's limit (`importBytes`, from the home boot). `null`
+ * Why an archive of `size` bytes is not sent at all: larger than the host's limit (`importBytes`, from the home boot). `null`
  * when it may go, or when the host named no limit (it still refuses with 413, said by {@link uploadFailure}).
  */
 export function tooLargeToSend(size: number, importBytes: number | undefined): Said | null {
@@ -126,8 +144,8 @@ export interface UploadFailure {
   message: string;
 }
 
-/** Why the site refused the zip, in plain words with what to do. */
-export function uploadFailure(failure: UploadFailure): Said {
+/** Why the site refused the archive, in plain words with what to do. */
+export function uploadFailure(failure: UploadFailure, contentType: ArchiveMime = 'application/zip'): Said {
   const { status, code, message } = failure;
   if (status === 0) return { key: 'uploadNoAnswer' };
   if (status === 401) return { key: 'uploadSignedOut' };
@@ -138,13 +156,15 @@ export function uploadFailure(failure: UploadFailure): Said {
     // Another limit (files in the zip, one file's size): the host's own words say which.
     return message ? { key: 'uploadTooLargeSaid', vars: { error: message } } : { key: 'uploadTooLarge' };
   }
-  if (status === 415) return { key: 'uploadNotZip' };
+  if (status === 404) return { key: 'uploadFolderUnavailable' };
+  if (status === 415) return { key: contentType === 'application/gzip' ? 'uploadInvalidTarGz' : 'uploadNotZip' };
   if (status === 409) return { key: 'uploadConflict' };
   if (status === 400) {
     // The site does not have the artifact's type (the host says "The <type> type is not installed on this host.").
     const type = /The (\S+) type is not installed/.exec(message)?.[1];
     if (code === 'unsupported' || type) return type ? { key: 'uploadTypeMissing', vars: { type } } : { key: 'uploadFailed', vars: { error: message } };
-    return { key: 'uploadNotArtifact' };
+    if (code === 'invalid_archive') return { key: contentType === 'application/gzip' ? 'uploadInvalidTarGz' : 'uploadInvalidArchive' };
+    return { key: contentType === 'application/gzip' ? 'uploadTarGzNotArtifact' : 'uploadNotArtifact' };
   }
   if (status === 429) return { key: 'uploadBusy' };
   return { key: 'uploadFailed', vars: { error: message || `HTTP ${status}` } };
@@ -167,11 +187,23 @@ export function failureOfAnswer(status: number, body: string): UploadFailure {
   return { status, code, message };
 }
 
-/** The new artifact's id from an import's 201 answer, or `null` when the answer is not one. */
-export function importedId(body: string): string | null {
+/**
+ * A destination is the open folder (root when none is open). Old hosts ignore unknown query parameters,
+ * so never send a folder import to a host that has not advertised placement support.
+ */
+export function uploadTarget(url: string, folderId: string | null, importToFolder: boolean): { url: string } | { said: Said } {
+  if (folderId === null) return { url };
+  if (!importToFolder) return { said: { key: 'uploadFolderUnsupported' } };
+  return { url: `${url}?${new URLSearchParams({ folderId })}` };
+}
+
+/** The new artifact's id; when a folder was explicit, only accept a response confirming that destination. */
+export function importedId(body: string, expectedFolder?: string): string | null {
   try {
     const value: unknown = JSON.parse(body);
-    const id = value && typeof value === 'object' ? (value as { id?: unknown }).id : undefined;
+    if (!value || typeof value !== 'object') return null;
+    const { id, folderId } = value as { id?: unknown; folderId?: unknown };
+    if (expectedFolder !== undefined && folderId !== expectedFolder) return null;
     return typeof id === 'string' && id ? id : null;
   } catch {
     return null;

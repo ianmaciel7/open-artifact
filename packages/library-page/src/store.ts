@@ -379,6 +379,8 @@ function withParam(url: string, name: string, value: string): string {
 export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreOptions): StoreApi<PageStore> {
   let toastId = 0;
   let loading: Promise<void> | null = null;
+  // A library change can supersede an in-flight snapshot before its response arrives.
+  let snapshotVersion = 0;
   /** Thumbnails tried in this run of the app, whether they worked or not: a page that gives no picture is not tried again and again. */
   const tried = new Set<string>();
   let watching: AbortController | null = null;
@@ -604,55 +606,64 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         if (loading) return loading;
         if (get().artifacts.length === 0) set({ status: 'loading' });
         loading = (async () => {
+          // Assign the shared promise before invoking the API; clear it in the draining task itself.
+          await Promise.resolve();
           try {
-            // The folders fail alone: the artifacts are listed without them, and a notice says so.
-            const [{ artifacts, types }, folders] = await Promise.all([
-              api.list(),
-              api.folders ? api.folders.list().catch((error: unknown) => error as Error) : null,
-            ]);
-            if (folders instanceof Error) {
-              if (!foldersFailed) get().showToast(t('folder.loadFailed'), 'error');
-              foldersFailed = true;
-              set({ status: 'ready', artifacts, types, error: '', folders: [] });
-            } else {
-              foldersFailed = false;
-              const before = get().folders;
-              set({ status: 'ready', artifacts, types, error: '', ...(folders ? { folders: folders.folders, limits: folders.limits, foldersRead: true } : {}) });
-              if (folders) keepFolderOnScreen(before);
-            }
-            const validKeys = new Set<string>([
-              ...get().artifacts.map((a) => selectionKey({ kind: 'artifact', id: a.id })),
-              ...get().folders.map((f) => selectionKey({ kind: 'folder', id: f.id })),
-            ]);
-            const prevSelected = get().selected;
-            if (prevSelected.length > 0) {
-              const nextSelected = pruneSelection(prevSelected, validKeys);
-              if (nextSelected.length !== prevSelected.length) {
-                const anchor = get().selectionAnchor;
-                set({
-                  selected: nextSelected,
-                  selectionAnchor: anchor && nextSelected.includes(anchor) ? anchor : (nextSelected[0] ?? null),
-                });
+            let version: number;
+            do {
+              version = snapshotVersion;
+              try {
+                // The folders fail alone: the artifacts are listed without them, and a notice says so.
+                const [{ artifacts, types }, folders] = await Promise.all([
+                  api.list(),
+                  api.folders ? api.folders.list().catch((error: unknown) => error as Error) : null,
+                ]);
+                if (version !== snapshotVersion) continue;
+                if (folders instanceof Error) {
+                  if (!foldersFailed) get().showToast(t('folder.loadFailed'), 'error');
+                  foldersFailed = true;
+                  set({ status: 'ready', artifacts, types, error: '', folders: [] });
+                } else {
+                  foldersFailed = false;
+                  const before = get().folders;
+                  set({ status: 'ready', artifacts, types, error: '', ...(folders ? { folders: folders.folders, limits: folders.limits, foldersRead: true } : {}) });
+                  if (folders) keepFolderOnScreen(before);
+                }
+                const validKeys = new Set<string>([
+                  ...get().artifacts.map((a) => selectionKey({ kind: 'artifact', id: a.id })),
+                  ...get().folders.map((f) => selectionKey({ kind: 'folder', id: f.id })),
+                ]);
+                const prevSelected = get().selected;
+                if (prevSelected.length > 0) {
+                  const nextSelected = pruneSelection(prevSelected, validKeys);
+                  if (nextSelected.length !== prevSelected.length) {
+                    const anchor = get().selectionAnchor;
+                    set({
+                      selected: nextSelected,
+                      selectionAnchor: anchor && nextSelected.includes(anchor) ? anchor : (nextSelected[0] ?? null),
+                    });
+                  }
+                }
+                const copied = get().copiedArtifact;
+                if (copied !== null && !artifacts.some((a) => a.id === copied.id)) {
+                  set({ copiedArtifact: null });
+                }
+                if (checkSavedFilters) {
+                  checkSavedFilters = false;
+                  // A remembered type, project or site the library no longer holds would filter unseen: it goes (storage
+                  // keeps it until the person next changes the filters).
+                  const filters = availableFilters(get().filters, artifacts);
+                  if (filters !== get().filters) set({ filters });
+                }
+                pump();
+              } catch (error) {
+                if (version === snapshotVersion) set({ status: 'error', error: (error as Error).message });
               }
-            }
-            const copied = get().copiedArtifact;
-            if (copied !== null && !artifacts.some((a) => a.id === copied.id)) {
-              set({ copiedArtifact: null });
-            }
-            if (checkSavedFilters) {
-              checkSavedFilters = false;
-              // A remembered type, project or site the library no longer holds would filter unseen: it goes (storage
-              // keeps it until the person next changes the filters).
-              const filters = availableFilters(get().filters, artifacts);
-              if (filters !== get().filters) set({ filters });
-            }
-            pump();
-          } catch (error) {
-            set({ status: 'error', error: (error as Error).message });
+            } while (version !== snapshotVersion);
+          } finally {
+            loading = null;
           }
-        })().finally(() => {
-          loading = null;
-        });
+        })();
         return loading;
       },
 
@@ -730,6 +741,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         patch(artifact.id, { title: next });
         try {
           const saved = await api.update(artifact.id, { title: next });
+          if (loading) snapshotVersion++;
           if (saved && typeof saved.id === 'string' && saved.id) patch(artifact.id, saved);
         } catch (error) {
           patch(artifact.id, { title: artifact.title });
@@ -839,7 +851,8 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
             }
             set({ changes: get().changes + 1, ...(get().live ? {} : { live: true }) });
             clearTimeout(timer);
-            timer = setTimeout(() => void get().reload(), eventDelayMs);
+            if (loading) snapshotVersion++;
+            else timer = setTimeout(() => void get().reload(), eventDelayMs);
           },
           () => set({ live: false }),
         );
@@ -957,6 +970,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         }
         try {
           const saved = await folders.update(folder.id, { name: checked.name }, folder.etag);
+          if (loading) snapshotVersion++;
           patchFolder(folder.id, saved && saved.id ? saved : { name: checked.name });
         } catch (error) {
           if (errorCode(error) === 'folder_stale') void get().reload();

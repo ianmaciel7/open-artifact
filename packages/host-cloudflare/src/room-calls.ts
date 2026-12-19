@@ -70,7 +70,7 @@ export async function handleRoomCall(room: ArtifactRoom, host: RoomCallHost, req
     switch (call) {
       case 'import': {
         const bytes = new Uint8Array(await request.arrayBuffer());
-        return Response.json(await room.importArtifact(bytes, { id, ...(host.limits ? { limits: host.limits } : {}) }));
+        return Response.json(await room.importArtifact(bytes, { id, ...(host.limits ? { limits: host.limits } : {}), tarGzip: url.searchParams.get('format') === 'tar-gzip' }));
       }
       case 'archive': {
         await room.ready(id);
@@ -194,8 +194,8 @@ export class RoomClient {
     return (await this.call('copy-page', { method: 'POST', json: { source, title, type } })).json() as Promise<{ files: number; bytes: number }>;
   }
 
-  async importArtifact(bytes: Uint8Array): Promise<{ type: string; title: string }> {
-    return (await this.call('import', { method: 'POST', body: bytes as BodyInit })).json() as Promise<{ type: string; title: string }>;
+  async importArtifact(bytes: Uint8Array, tarGzip?: boolean): Promise<{ type: string; title: string }> {
+    return (await this.call('import', { method: 'POST', body: bytes as BodyInit, ...(tarGzip ? { query: { format: 'tar-gzip' } } : {}) })).json() as Promise<{ type: string; title: string }>;
   }
 
   /** The zip (`HEAD`: no body, after checking it can be zipped). */

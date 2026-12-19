@@ -8,7 +8,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { archiveEntries, writeZip } from '@openartifactsai/type-server';
+import { tarGz } from '../../server-sdk/test/tar-fixture.ts';
+import { importArtifactArchive } from '../src/node/host.ts';
 import { after, before, describe, it, test } from 'node:test';
 import { parseConfig } from '../src/core/config.ts';
 import { parseMcpConfig } from '../src/core/mcp/config.ts';
@@ -21,30 +24,6 @@ import { makeMcpHost, type McpHost } from './mcp-fixture.ts';
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
 const idOf = (url: unknown): string => String(url).replace('open-artifacts://artifact/', '');
 
-
-/** A ustar archive of `[name, content, type?]` entries, gzip'd. */
-function tarGz(entries: Array<[string, string | Buffer, string?]>): Buffer {
-  const blocks: Buffer[] = [];
-  for (const [name, content, type = '0'] of entries) {
-    const body = typeof content === 'string' ? Buffer.from(content) : content;
-    const header = Buffer.alloc(512);
-    header.write(name, 0, 100);
-    header.write('0000644\0', 100);
-    header.write('0000000\0', 108);
-    header.write('0000000\0', 116);
-    header.write(body.length.toString(8).padStart(11, '0') + '\0', 124);
-    header.write('00000000000\0', 136);
-    header.write('        ', 148);
-    header.write(type, 156);
-    header.write('ustar\0' + '00', 257);
-    let sum = 0;
-    for (const b of header) sum += b;
-    header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
-    blocks.push(header, body, Buffer.alloc((512 - (body.length % 512)) % 512));
-  }
-  blocks.push(Buffer.alloc(1024));
-  return gzipSync(Buffer.concat(blocks));
-}
 
 describe('MCP tools', () => {
   let host: McpHost;
@@ -103,6 +82,62 @@ describe('MCP tools', () => {
     const conflict = await host.tool(adaToken, 'ArtifactUploadFile', input);
     assert.equal((conflict.error as { code: string }).code, 'conflict');
     assert.equal(await readFile(join(host.dataDir, 'artifacts', artifact.id, path), 'utf8'), 'different');
+  });
+
+  it('privately imports selected native ZIP and TAR.GZ chat attachments and replays the original artifact', async (t) => {
+    const folder = await host.catalog.createFolder({ name: 'Archive fixture destination', createdBy: ada.id });
+    const other = await host.catalog.createFolder({ name: 'Archive fixture inaccessible', createdBy: bo.id });
+    const fixture = fileURLToPath(new URL('../../../test-artifacts/whiteboard/elements', import.meta.url));
+    const entries = await archiveEntries(fixture);
+    const chunks: Buffer[] = [];
+    await writeZip(entries, async (chunk) => { chunks.push(chunk); });
+    const zip = Buffer.concat(chunks);
+    const tar = tarGz(await Promise.all(entries.map(async (entry): Promise<[string, Buffer]> => [
+      entry.name, entry.data ? Buffer.from(entry.data) : await readFile(entry.file),
+    ])));
+    const fetched: string[] = [];
+    const made: string[] = [];
+    const oldServices = host.services.archiveImports;
+    host.services.archiveImports = {
+      events: host.services.events,
+      typeInfo: (type) => host.services.types.get(type),
+      unpack: async (id, body, format) => {
+        assert.deepEqual(Buffer.from(body), format === 'zip' ? zip : tar);
+        made.push(id);
+        return importArtifactArchive(join(host.dataDir, 'artifacts', id), id, body, [], { tarGzip: format === 'tar.gz' });
+      },
+    };
+    t.after(() => { host.services.archiveImports = oldServices; });
+    t.mock.method(host.services.cimd, 'fetch', async (input: string) => {
+      fetched.push(input);
+      const useZip = new URL(input).pathname.endsWith('/zip');
+      return new Response(new Uint8Array(useZip ? zip : tar), { headers: { 'content-type': useZip ? 'application/zip' : 'application/gzip' } });
+    });
+    const list = await host.rpc(adaToken, 'tools/list');
+    const tools = (list.body.result as { tools: Array<{ name: string; _meta?: Record<string, unknown> }> }).tools;
+    assert.deepEqual(tools.find(tool => tool.name === 'ArtifactImportFile')?._meta?.['openai/fileParams'], ['file']);
+    for (const [format, mime, bytes] of [['zip', 'application/zip', zip], ['gzip', 'application/gzip', tar]] as const) {
+      const digest = createHash('sha256').update(bytes).digest('hex');
+      const chosen = { library_folder: folder.id, idempotency_key: `native-selected-${format}`, expected_sha256: digest, type: 'whiteboard',
+        file: { file_id: 'file_fixture', download_url: `https://files.oaiusercontent.com/${format}?signature=one`, mime_type: mime },
+      };
+      const fetchCount = fetched.length;
+      const forbidden = await host.tool(adaToken, 'ArtifactImportFile', { ...chosen, library_folder: other.id });
+      assert.ok(forbidden.error, JSON.stringify(forbidden));
+      assert.equal(fetched.length, fetchCount, 'authorize the destination before reading attachment bytes');
+      const result = await host.tool(adaToken, 'ArtifactImportFile', chosen);
+      assert.equal(result.error, undefined, JSON.stringify(result));
+      assert.equal(result.library_folder, folder.id);
+      assert.equal(result.type_url, 'open-artifacts://type/whiteboard');
+      assert.equal(result.sha256, digest);
+      assert.equal(await host.catalog.artifactFolderId(idOf(result.url)), folder.id);
+      const board = await readFile(join(host.dataDir, 'artifacts', idOf(result.url), 'db/board/meta.json'));
+      assert.deepEqual(board, await readFile(join(fixture, 'db/board/meta.json')));
+      const replay = await host.tool(adaToken, 'ArtifactImportFile', { ...chosen, file: { ...chosen.file, download_url: `https://files.oaiusercontent.com/${format}?signature=two` } });
+      assert.equal(replay.replayed, true, JSON.stringify(replay));
+      assert.equal(replay.url, result.url);
+    }
+    assert.equal(made.length, 2, 'rotating file authorization must not unpack twice');
   });
 
   it('writes a package from a GitHub release in one batch, owner only, pinned by its SHA-256', async (t) => {

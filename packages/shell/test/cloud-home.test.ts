@@ -12,18 +12,20 @@ import { accessLogoutOf, homeBootOf, signOutTarget, signsInThroughAccess } from 
 import { translate, type MessageKey } from '../src/lib/i18n.ts';
 import { keepNote, offersPurge, purgeOutcome, trashRows, type TrashedView } from '../src/home/trash.ts';
 import {
+  archiveAccept,
   dragHasFiles,
   failureOfAnswer,
   importedId,
   isZipFile,
   limitOf,
-  pickZip,
+  pickArchive,
   sizeText,
   tooLargeToSend,
   uploadBusy,
   uploadFailure,
   uploadPercent,
   uploadStep,
+  uploadTarget,
   type UploadState,
 } from '../src/home/upload.ts';
 
@@ -69,9 +71,18 @@ describe('an upload', () => {
     assert.equal(isZipFile({ name: 'board.png', type: 'image/png' }), false);
     const png = { name: 'a.png', type: 'image/png' };
     const zip = { name: 'b.zip', type: 'application/zip' };
-    assert.deepEqual(pickZip([png, zip]), { file: zip });
-    assert.deepEqual(pickZip([png]), { said: { key: 'uploadNotZip' } });
-    assert.equal(pickZip([]), null);
+    assert.deepEqual(pickArchive([png, zip], false), { file: zip, contentType: 'application/zip' });
+    assert.deepEqual(pickArchive([png], false), { said: { key: 'uploadNotZip' } });
+    assert.equal(pickArchive([], true), null);
+    const tar = { name: 'Bundle.TAR.GZ', type: 'application/octet-stream' };
+    assert.deepEqual(pickArchive([tar], true), { file: tar, contentType: 'application/gzip' });
+    assert.deepEqual(pickArchive([tar], false), { said: { key: 'uploadTarGzUnsupported' } });
+    assert.deepEqual(pickArchive([tar, zip], false), { file: zip, contentType: 'application/zip' });
+    assert.deepEqual(pickArchive([{ name: 'raw.gz', type: 'application/gzip' }], true), { said: { key: 'uploadNotArchive' } });
+    assert.equal(archiveAccept(false).includes('.tgz'), false);
+    assert.equal(archiveAccept(true).includes('.tar.gz,.tgz'), true);
+    assert.deepEqual(uploadFailure({ status: 400, code: 'invalid_archive', message: '' }, 'application/gzip'), { key: 'uploadInvalidTarGz' });
+    assert.deepEqual(uploadFailure({ status: 400, code: 'not_artifact', message: '' }, 'application/gzip'), { key: 'uploadTarGzNotArtifact' });
     assert.equal(dragHasFiles(['Files']), true);
     assert.equal(dragHasFiles(['text/plain', 'text/uri-list']), false);
     assert.equal(dragHasFiles(null), false);
@@ -93,11 +104,23 @@ describe('an upload', () => {
     });
     assert.deepEqual(uploadFailure({ status: 415, code: 'invalid_argument', message: 'Send it as application/zip.' }), { key: 'uploadNotZip' });
     assert.deepEqual(uploadFailure({ status: 400, code: 'not_artifact', message: "The archive is not an artifact: it holds no known type's marker file." }), { key: 'uploadNotArtifact' });
-    assert.deepEqual(uploadFailure({ status: 400, code: 'invalid_archive', message: 'This file is not a zip.' }), { key: 'uploadNotArtifact' });
+    assert.deepEqual(uploadFailure({ status: 400, code: 'invalid_archive', message: 'This file is not a zip.' }), { key: 'uploadInvalidArchive' });
     assert.deepEqual(uploadFailure({ status: 400, code: 'unsupported', message: 'The motion type is not installed on this host.' }), { key: 'uploadTypeMissing', vars: { type: 'motion' } });
     assert.deepEqual(uploadFailure({ status: 409, code: 'exists', message: 'x exists already.' }), { key: 'uploadConflict' });
     assert.deepEqual(uploadFailure({ status: 500, code: 'error', message: 'Boom.' }), { key: 'uploadFailed', vars: { error: 'Boom.' } });
     assert.deepEqual(uploadFailure({ status: 502, code: 'error', message: '' }), { key: 'uploadFailed', vars: { error: 'HTTP 502' } });
+  });
+
+  it('uses the selected folder only if the host supports folder uploads', () => {
+    const url = '/api/open-artifacts.artifacts.import';
+    assert.deepEqual(uploadTarget(url, null, false), { url });
+    assert.deepEqual(uploadTarget(url, 'f/a&b', false), { said: { key: 'uploadFolderUnsupported' } });
+    assert.deepEqual(uploadTarget(url, 'f/a&b', true), { url: `${url}?folderId=f%2Fa%26b` });
+    assert.equal(importedId('{"id":"art_1","folderId":"fld_1"}', 'fld_1'), 'art_1');
+    assert.equal(importedId('{"id":"art_1","folderId":null}', 'fld_1'), null);
+    assert.equal(importedId('{"id":"art_1","folderId":"fld_2"}', 'fld_1'), null);
+    assert.equal(importedId('{"id":"art_1"}', 'fld_1'), null);
+    assert.deepEqual(uploadFailure({ status: 404, code: 'not_found', message: 'Folder not found.' }), { key: 'uploadFolderUnavailable' });
   });
 
   it("reads the host's answer: the new id, or its {code, message} (a proxy's page counts as no message)", () => {
@@ -129,6 +152,12 @@ describe('an upload', () => {
   it('reads the upload limit from the home boot', () => {
     const home = { user: null, appOrigin: 'https://oa.example', signInUrl: '/in', signOutUrl: '/out' };
     assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 33554432 } } }), { cloud: { ...home, limits: { importBytes: 33554432 } } });
+    assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 33554432, importToFolder: true } } }), { cloud: { ...home, limits: { importBytes: 33554432, importToFolder: true } } });
+    assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 33554432, importToFolder: 'true' } } }), { cloud: { ...home, limits: { importBytes: 33554432 } } });
+    assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 33554432, importTarGz: true } } }), { cloud: { ...home, limits: { importBytes: 33554432, importTarGz: true } } });
+    assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 33554432, importTarGz: 'true' } } }), { cloud: { ...home, limits: { importBytes: 33554432 } } });
+    assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 33554432, importTarGz: true, importTarGzBytes: 8388608 } } }), { cloud: { ...home, limits: { importBytes: 33554432, importTarGz: true, importTarGzBytes: 8388608 } } });
+    assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 100, importTarGzBytes: 50 } } }), { cloud: { ...home, limits: { importBytes: 100 } } });
     assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 'big' } } }), { cloud: home });
     assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 0 } } }), { cloud: home });
     assert.deepEqual(homeBootOf({ cloud: { ...home, limits: null } }), { cloud: home });

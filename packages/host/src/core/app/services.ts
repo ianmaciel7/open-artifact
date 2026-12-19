@@ -46,7 +46,7 @@ export interface AppServices {
    * Unpacks an uploaded archive into the new artifact's folder; answers its type and a title. Refuses (with an
    * `OpenArtifactsError` or the type server's `HttpError`) anything that is not an artifact archive.
    */
-  importArchive(artifactId: string, bytes: Uint8Array): Promise<{ type: string; title: string }>;
+  importArchive(artifactId: string, bytes: Uint8Array, tarGzip?: boolean): Promise<{ type: string; title: string }>;
   /** The built Shell's `index.html`, with the boot placeholder in it. */
   shellHtml(): Promise<string>;
   /** The built home page's `index.html`, with the home boot placeholder in it. */
