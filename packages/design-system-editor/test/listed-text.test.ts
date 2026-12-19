@@ -2,10 +2,17 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { readListedText } from '../src/lib/listed-text.ts';
 
+function deferredText() {
+  let resolve!: (text: string) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<string>((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
+
 it('does not apply old bytes under the hash observed during a delayed reference read', async () => {
   let hash = 'A';
   let requests = 0;
-  const old = Promise.withResolvers<string>();
+  const old = deferredText();
   const pending = readListedText(
     () => ({ scope: null, hash, loaded: false }),
     () => ++requests === 1 ? old.promise : Promise.resolve('new reference'),
@@ -31,7 +38,7 @@ for (const change of ['deleted', 'other-reader', 'history-version', 'history-end
     let scope: unknown = 'v1';
     let hash: string | undefined = 'A';
     let loaded = false;
-    const response = Promise.withResolvers<string>();
+    const response = deferredText();
     const pending = readListedText(() => ({ scope, hash, loaded }), () => response.promise);
     if (change === 'deleted') hash = undefined;
     if (change === 'other-reader') loaded = true;
@@ -45,7 +52,7 @@ for (const change of ['deleted', 'other-reader', 'history-version', 'history-end
 it('suppresses a failed stale read but keeps a failure against the current version', async () => {
   let hash: string | undefined = 'A';
   const snapshot = () => ({ scope: null, hash, loaded: false });
-  const response = Promise.withResolvers<string>();
+  const response = deferredText();
   const stale = readListedText(snapshot, () => response.promise);
   hash = undefined;
   response.reject(new Error('not found'));
