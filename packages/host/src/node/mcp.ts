@@ -16,7 +16,7 @@
 
 import { lookup } from 'node:dns/promises';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { actionsOfType, contentDirOf, isTypeName, TYPES, type TypeName } from '@openartifactsai/type-server';
@@ -27,7 +27,9 @@ import type { BaseCtx, Handler } from '../core/http.ts';
 import { LINK_REFUSED_ACTIONS } from '../core/link/routes.ts';
 import { mcpHandler, type McpRouteDeps } from '../core/mcp/routes.ts';
 import type { McpServices, McpTypeAction, McpTypeInfo, McpTypeService } from '../core/mcp/services.ts';
+import { copyArtifactFolder } from './copy.ts';
 import { createArtifactFiles } from './files.ts';
+import { removeArtifactFolder } from './link.ts';
 import { nodeWebhookFetch } from './webhook-fetch.ts';
 import type { HostRooms } from './rooms.ts';
 
@@ -198,7 +200,7 @@ async function resolveAll(hostname: string): Promise<string[]> {
 
 /** The remote MCP services over the rooms. */
 export async function nodeMcpServices(input: {
-  rooms: Pick<HostRooms, 'rootOf' | 'action' | 'refresh'> & { frames?: HostRooms['frames']; siteTypes?: HostRooms['siteTypes'] };
+  rooms: Pick<HostRooms, 'rootOf' | 'action' | 'refresh'> & { internal?: HostRooms['internal']; frames?: HostRooms['frames']; siteTypes?: HostRooms['siteTypes'] };
   events: HostEvents;
   /** Page artifacts' capabilities (`nodeLinkServices(…).pages`), on a site that runs pages. */
   pages?: McpServices['pages'];
@@ -217,13 +219,19 @@ export async function nodeMcpServices(input: {
 }): Promise<McpServices> {
   const { rooms } = input;
   const types = readMcpTypes(input.typesDir ?? DEFAULT_TYPES_DIR, { pages: !!rooms.frames });
+  const files = createArtifactFiles((id) => rooms.rootOf(id), { afterWrite: (id, paths) => rooms.frames?.noteChanges(id, paths) });
   return {
     types,
     create: (artifact) => scaffoldArtifact(rooms.rootOf(artifact.id), artifact),
+    removeArtifact: (id) =>
+      rooms.internal
+        ? removeArtifactFolder({ rootOf: rooms.rootOf, internal: rooms.internal, frames: rooms.frames }, id)
+        : rm(rooms.rootOf(id), { recursive: true, force: true }),
+    copyPage: ({ source, id, title, type }) => copyArtifactFolder({ rooms, files, source, id, title, type: type ?? 'page', pages: !!rooms.frames }),
     ...(input.pages ? { pages: input.pages } : {}),
     ...(input.siteTypes ? { siteTypes: input.siteTypes } : {}),
     ...(rooms.siteTypes ? { publishedType: (type: string) => ((row) => (row ? { name: row.name, description: row.description } : null))(rooms.siteTypes!.row(type)) } : {}),
-    files: createArtifactFiles((id) => rooms.rootOf(id), { afterWrite: (id, paths) => rooms.frames?.noteChanges(id, paths) }),
+    files,
     action: (id, name, args) => rooms.action(id, name, args),
     contentTitle: input.contentTitle,
     refreshAccess: (id) => rooms.refresh(id),

@@ -105,7 +105,7 @@ export async function artifactsWithRoles(
 export function libraryRoutes(router: Router<AppCtx>): void {
   router.get('/api/open-artifacts.artifacts.creatable', async (request, ctx) => {
     await signedIn(request, ctx);
-    return json({ types: (ctx.creation?.types() ?? []).map((type) => ({ ...type, enabled: true, runnable: true })), ...(ctx.copyPage && ctx.removeArtifact ? { copyPages: true, copyPortableArtifacts: true } : {}) });
+    return json({ types: (ctx.creation?.types() ?? []).map((type) => ({ ...type, enabled: true, runnable: true })), ...(ctx.copyPage && ctx.removeArtifact ? { copyPages: true, copyPortableArtifacts: true, copyAllTypes: true } : {}) });
   });
 
   router.post('/api/open-artifacts.artifacts.create', async (request, ctx) => {

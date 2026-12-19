@@ -34,3 +34,4 @@ export * from './app/index.ts';
 export * from './link/index.ts';
 export * from './mcp/index.ts';
 export * from './plugins/index.ts';
+export * from './copy.ts';

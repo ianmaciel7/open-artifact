@@ -11,7 +11,7 @@
 import type { PageApi, PageHost, SettingsApi } from '@openartifactsai/library-page';
 import { deleteAnswer, folderList, pageView, typeTiles, RouteError, type PageArtifact, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
 import { en, zh, fill, type Key } from '@openartifactsai/library-page/words';
-import { isHostedFileCopyType, LIBRARY_ROUTES, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent, type TypeView } from '@openartifactsai/protocol';
+import { isHostedFileCopyType, isHostedPortableCopyType, LIBRARY_ROUTES, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent, type TypeView } from '@openartifactsai/protocol';
 import type { MessageKey } from '../lib/i18n.ts';
 import type { ModelsApi } from '../lib/models-backend.ts';
 import type { HomeHost } from './host.ts';
@@ -109,17 +109,19 @@ export function siteApi(options: SiteApiOptions): PageApi {
   };
 }
 
-export type SiteCopySupport = 'none' | 'page' | 'portable';
+export type SiteCopySupport = 'none' | 'page' | 'portable' | 'all';
 
-/** Older hosts expose only Page copy. Missing support hides the action. */
+/** Older hosts expose only Page or portable native copy. Missing support hides the action. */
 export async function siteCopySupport(fetcher: typeof fetch = fetch): Promise<SiteCopySupport> {
-  const support = await libraryCall<{ copyPages?: boolean; copyPortableArtifacts?: boolean }>(fetcher, 'artifacts.creatable');
-  return support.copyPortableArtifacts === true ? 'portable' : support.copyPages === true ? 'page' : 'none';
+  const support = await libraryCall<{ copyPages?: boolean; copyPortableArtifacts?: boolean; copyAllTypes?: boolean }>(fetcher, 'artifacts.creatable');
+  return support.copyAllTypes === true ? 'all' : support.copyPortableArtifacts === true ? 'portable' : support.copyPages === true ? 'page' : 'none';
 }
 
 export function canDuplicateSiteArtifact(artifact: Pick<PageArtifact, 'type' | 'role'>, support: SiteCopySupport): boolean {
   if (artifact.role !== 'owner') return false;
-  return support === 'portable' ? isHostedFileCopyType(artifact.type) : support === 'page' && artifact.type === 'page';
+  if (support === 'all') return isHostedFileCopyType(artifact.type);
+  if (support === 'portable') return isHostedPortableCopyType(artifact.type);
+  return support === 'page' && artifact.type === 'page';
 }
 
 /** Server-side content duplication; the request key is stable for retries of the same dialog. */

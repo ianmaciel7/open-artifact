@@ -62,19 +62,28 @@ const FOLDER = { id: 'fld_aaaaaaaaaa', name: 'Design', parentId: null, path: [],
 const PREVIEW: FolderMovePreview = { gains: { people: 1, link: false }, loses: { people: 0, link: false }, from: null, to: 'Design', digest: 'd1' };
 
 describe('site library: routes', () => {
-  it('offers Duplicate for supported hosted types without leaking it to legacy hosts or non-owners', async () => {
-    const supported = await siteCopySupport(fakeFetch({
+  it('offers Duplicate for all copy-capable hosted types without leaking it to legacy hosts or non-owners', async () => {
+    const allSupported = await siteCopySupport(fakeFetch({
+      'artifacts.creatable': { types: [], copyPages: true, copyPortableArtifacts: true, copyAllTypes: true },
+    }).fetcher);
+    assert.equal(allSupported, 'all');
+    const portableOnly = await siteCopySupport(fakeFetch({
       'artifacts.creatable': { types: [], copyPages: true, copyPortableArtifacts: true },
     }).fetcher);
-    assert.equal(supported, 'portable');
-    for (const type of ['page', 'design', 'design-system', 'slides', 'whiteboard', 'data', 'motion']) {
-      assert.equal(canDuplicateSiteArtifact({ type, role: 'owner' }, supported), true, type);
-      assert.equal(canDuplicateSiteArtifact({ type, role: 'editor' }, supported), false, type);
+    assert.equal(portableOnly, 'portable');
+    const portableTypes = ['page', 'design', 'design-system', 'slides', 'whiteboard', 'data', 'motion'];
+    const allTypes = [...portableTypes, 'docs', 'sheets', 'custom-type', 'poll-kit'];
+    for (const type of allTypes) {
+      assert.equal(canDuplicateSiteArtifact({ type, role: 'owner' }, allSupported), true, type);
+      assert.equal(canDuplicateSiteArtifact({ type, role: 'editor' }, allSupported), false, type);
+      assert.equal(canDuplicateSiteArtifact({ type, role: 'commenter' }, allSupported), false, type);
+      assert.equal(canDuplicateSiteArtifact({ type, role: 'viewer' }, allSupported), false, type);
+      assert.equal(canDuplicateSiteArtifact({ type, role: 'owner' }, portableOnly), portableTypes.includes(type), type);
       assert.equal(canDuplicateSiteArtifact({ type, role: 'owner' }, 'page'), type === 'page', type);
       assert.equal(canDuplicateSiteArtifact({ type, role: 'owner' }, 'none'), false, type);
     }
-    for (const type of ['docs', 'sheets', 'custom-type']) {
-      assert.equal(canDuplicateSiteArtifact({ type, role: 'owner' }, supported), false, type);
+    for (const bad of ['', '../evil', 'a/b']) {
+      assert.equal(canDuplicateSiteArtifact({ type: bad, role: 'owner' }, allSupported), false, bad);
     }
   });
 

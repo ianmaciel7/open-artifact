@@ -546,6 +546,230 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.deepEqual((await to.manifest())['app.js'], (await from.manifest())['app.js']);
   });
 
+  it('copies all 9 native types and custom published SiteTypes with sanitization, _blobs integrity, and fresh doc/sheet ids', async () => {
+    const blobBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 255]);
+    const blobId = '0123456789abcdef0123456789abcdef';
+    const cases: Array<{
+      type: string;
+      seed: (id: string) => Record<string, string | Uint8Array>;
+      verify: (from: InstanceType<Rooms['ArtifactRoom']>, to: InstanceType<Rooms['ArtifactRoom']>, dest: ArtifactRow) => Promise<void>;
+    }> = [
+      {
+        type: 'page',
+        seed: (id) => ({
+          '.artifact.json': JSON.stringify({ type: 'page', id, capabilities: { db: true, sample: true } }),
+          'index.html': '<!doctype html><title>Page Source</title><p>Hello</p>',
+          'app.js': 'console.log(1);',
+          [`_blobs/${blobId}.png`]: blobBytes,
+          [`_blobs/${blobId}.json`]: JSON.stringify({ type: 'image/png' }),
+          'comments.json': '[{"id":"c1"}]',
+          'history/1.json': '{"v":1}',
+        }),
+        verify: async (from, to, dest) => {
+          const copied = await to.manifest();
+          const before = await from.manifest();
+          assert.deepEqual(copied[`_blobs/${blobId}.png`], before[`_blobs/${blobId}.png`]);
+          assert.deepEqual(copied[`_blobs/${blobId}.json`], before[`_blobs/${blobId}.json`]);
+          assert.deepEqual(Uint8Array.from((await to.readFile(`_blobs/${blobId}.png`))!.bytes), blobBytes);
+          assert.equal(copied['comments.json'], undefined);
+          assert.equal(copied['history/1.json'], undefined);
+          assert.deepEqual(await to.capabilities(), {});
+          assert.equal(JSON.parse(new TextDecoder().decode((await to.readFile('.artifact.json'))!.bytes)).id, dest.id);
+        },
+      },
+      ...(['design', 'design-system', 'slides'] as const).map((type) => ({
+        type,
+        seed: (id: string): Record<string, string | Uint8Array> => ({
+          '.artifact.json': JSON.stringify({ type, id, title: `${type} src`, release: null }),
+          'project/main.json': JSON.stringify({ kind: type }),
+          [`_blobs/${blobId}.bin`]: blobBytes,
+          'comments.json': '[]',
+          'history/v1.json': '{}',
+        }),
+        verify: async (from: InstanceType<Rooms['ArtifactRoom']>, to: InstanceType<Rooms['ArtifactRoom']>, dest: ArtifactRow) => {
+          const copied = await to.manifest();
+          assert.deepEqual(Uint8Array.from((await to.readFile(`_blobs/${blobId}.bin`))!.bytes), blobBytes);
+          assert.deepEqual(copied['project/main.json'], (await from.manifest())['project/main.json']);
+          assert.equal(copied['comments.json'], undefined);
+          assert.equal(copied['history/v1.json'], undefined);
+          assert.deepEqual(JSON.parse(new TextDecoder().decode((await to.readFile('.artifact.json'))!.bytes)), {
+            type,
+            id: dest.id,
+            title: dest.title,
+            release: null,
+          });
+        },
+      })),
+      ...(['whiteboard', 'data', 'motion'] as const).map((type) => ({
+        type,
+        seed: (id: string): Record<string, string | Uint8Array> => ({
+          '.artifact.json': JSON.stringify({ type, id, title: `${type} src`, release: null }),
+          'db/content/item.json': JSON.stringify({ ok: true, type }),
+          'db/board/claim-agent1.json': JSON.stringify({ holder: 'agent' }),
+          'db/board/timer.json': JSON.stringify({ running: true }),
+          'db/data/users/ada/private.json': JSON.stringify({ secret: 1 }),
+          [`_blobs/${blobId}.png`]: blobBytes,
+          'comments.json': '[]',
+          'history/v1.json': '{}',
+        }),
+        verify: async (from: InstanceType<Rooms['ArtifactRoom']>, to: InstanceType<Rooms['ArtifactRoom']>, dest: ArtifactRow) => {
+          const copied = await to.manifest();
+          assert.deepEqual(copied['db/content/item.json'], (await from.manifest())['db/content/item.json']);
+          assert.deepEqual(Uint8Array.from((await to.readFile(`_blobs/${blobId}.png`))!.bytes), blobBytes);
+          assert.equal(copied['db/board/claim-agent1.json'], undefined);
+          assert.equal(copied['db/board/timer.json'], undefined);
+          assert.equal(copied['db/data/users/ada/private.json'], undefined);
+          assert.equal(copied['comments.json'], undefined);
+          assert.equal(copied['history/v1.json'], undefined);
+          assert.equal(JSON.parse(new TextDecoder().decode((await to.readFile('.artifact.json'))!.bytes)).id, dest.id);
+        },
+      })),
+      {
+        type: 'docs',
+        seed: (id) => ({
+          '.artifact.json': JSON.stringify({ type: 'docs', id, title: 'Docs src', release: null }),
+          'doc/doc.json': JSON.stringify({
+            format: 'open-artifacts-docs',
+            version: 1,
+            id: '11111111-1111-4111-8111-111111111111',
+            name: 'Docs src',
+            created: '2025-01-01T00:00:00.000Z',
+            updated: '2025-01-02T00:00:00.000Z',
+            head: 3,
+            tabs: { t1: { name: 'Intro', order: 'a0', node: 'n1' } },
+            enums: {},
+            deleted: { old_tab: { name: 'Old', order: 'a1', deletedAt: '2025-01-02T00:00:00.000Z' } },
+            locked: { by: { id: 'u1', name: 'Ada' }, at: '2025-01-02T00:00:00.000Z' },
+          }),
+          'doc/tabs/t1.json': JSON.stringify({ rev: 1, blocks: [{ id: 'b1', type: 'paragraph', inline: [{ ch: 'H' }, { ch: 'i' }] }] }),
+          'doc/.sessions.json': JSON.stringify({ s1: { nextId: 4 } }),
+          'doc/history/t1/1.json': JSON.stringify({ at: '2025-01-01T00:00:00.000Z' }),
+          'doc/tabs/.deleted/old_tab.json': JSON.stringify({ rev: 1, blocks: [] }),
+          'doc/.people.json': JSON.stringify({ u1: 'Ada' }),
+          [`_blobs/${blobId}.png`]: blobBytes,
+          'comments.json': '[]',
+        }),
+        verify: async (from, to, dest) => {
+          const copied = await to.manifest();
+          const before = await from.manifest();
+          assert.deepEqual(copied['doc/tabs/t1.json'], before['doc/tabs/t1.json']);
+          assert.deepEqual(copied['doc/.sessions.json'], before['doc/.sessions.json']);
+          assert.deepEqual(Uint8Array.from((await to.readFile(`_blobs/${blobId}.png`))!.bytes), blobBytes);
+          assert.equal(copied['doc/history/t1/1.json'], undefined);
+          assert.equal(copied['doc/tabs/.deleted/old_tab.json'], undefined);
+          assert.equal(copied['doc/.people.json'], undefined);
+          assert.equal(copied['comments.json'], undefined);
+          const docJson = JSON.parse(new TextDecoder().decode((await to.readFile('doc/doc.json'))!.bytes)) as Record<string, unknown>;
+          assert.match(String(docJson.id), /^[0-9a-f-]{36}$/);
+          assert.notEqual(docJson.id, '11111111-1111-4111-8111-111111111111');
+          assert.equal(docJson.name, dest.title);
+          assert.notEqual(docJson.created, '2025-01-01T00:00:00.000Z');
+          assert.notEqual(docJson.updated, '2025-01-02T00:00:00.000Z');
+          assert.equal('deleted' in docJson, false);
+          assert.equal('locked' in docJson, false);
+        },
+      },
+      {
+        type: 'sheets',
+        seed: (id) => ({
+          '.artifact.json': JSON.stringify({ type: 'sheets', id, title: 'Sheets src', release: null }),
+          'sheet/sheet.json': JSON.stringify({
+            id: '22222222-2222-4222-8222-222222222222',
+            createdAt: '2025-01-01T00:00:00.000Z',
+            title: 'Sheets src',
+          }),
+          'sheet/edits.jsonl': '{"revision":1,"v":1,"base":0,"ops":[],"by":"owner","at":"2025-01-01T00:00:00.000Z"}\n',
+          'sheet/widgets/w1.json': JSON.stringify({ id: 'w1', pub: 1 }),
+          'sheet/imports/data.xlsx': blobBytes,
+          'sheet/tables/t1.json': JSON.stringify({ rows: [[1, 2]] }),
+          'sheet/version-names.json': JSON.stringify({ '1': 'Baseline' }),
+          'sheet/refreshes.jsonl': '{"at":"2025-01-01T00:00:00.000Z","ok":true}\n',
+          'comments.json': '[]',
+        }),
+        verify: async (from, to, dest) => {
+          const copied = await to.manifest();
+          const before = await from.manifest();
+          for (const p of ['sheet/edits.jsonl', 'sheet/widgets/w1.json', 'sheet/imports/data.xlsx', 'sheet/tables/t1.json', 'sheet/version-names.json', 'sheet/refreshes.jsonl']) {
+            assert.deepEqual(copied[p], before[p], p);
+          }
+          assert.equal(copied['comments.json'], undefined);
+          const sheetJson = JSON.parse(new TextDecoder().decode((await to.readFile('sheet/sheet.json'))!.bytes)) as Record<string, unknown>;
+          assert.match(String(sheetJson.id), /^[0-9a-f-]{36}$/);
+          assert.notEqual(sheetJson.id, '22222222-2222-4222-8222-222222222222');
+          assert.notEqual(sheetJson.createdAt, '2025-01-01T00:00:00.000Z');
+          assert.equal(sheetJson.title, dest.title);
+        },
+      },
+      {
+        type: 'poll-kit',
+        seed: (id) => ({
+          '.artifact.json': JSON.stringify({
+            type: 'poll-kit',
+            id,
+            title: 'Poll src',
+            release: null,
+            typeUid: 'uid_poll_123',
+            typeSource: 'https://site.test/t/poll-kit',
+            secretToken: 'should-not-copy',
+          }),
+          'poll.json': JSON.stringify({ question: 'Lunch?' }),
+          [`_blobs/${blobId}.json`]: JSON.stringify({ type: 'application/json' }),
+          'comments.json': '[]',
+        }),
+        verify: async (from, to, dest) => {
+          const copied = await to.manifest();
+          assert.deepEqual(copied['poll.json'], (await from.manifest())['poll.json']);
+          assert.deepEqual(copied[`_blobs/${blobId}.json`], (await from.manifest())[`_blobs/${blobId}.json`]);
+          assert.equal(copied['comments.json'], undefined);
+          const marker = JSON.parse(new TextDecoder().decode((await to.readFile('.artifact.json'))!.bytes)) as Record<string, unknown>;
+          assert.deepEqual(marker, {
+            type: 'poll-kit',
+            id: dest.id,
+            title: dest.title,
+            release: null,
+            typeUid: 'uid_poll_123',
+            typeSource: 'https://site.test/t/poll-kit',
+          });
+        },
+      },
+    ];
+
+    for (const c of cases) {
+      const original = await catalog.createArtifact({ type: c.type, title: `Source ${c.type}`, ownerUser: ada.id });
+      const destination = await catalog.createArtifact({ type: c.type, title: `Copied ${c.type}`, ownerUser: ada.id });
+      const { room: from } = await objectOf(original);
+      const { room: to } = await objectOf(destination);
+      await from.seed(original.id, c.seed(original.id));
+      const result = await to.copyPageFrom(destination.id, destination.title, from, c.type);
+      assert.ok(result.files >= 1, c.type);
+      await c.verify(from, to, destination);
+    }
+
+    // Concurrent edit to a docs tab causes 409 conflict and leaves no destination folder.
+    const docsSrc = await catalog.createArtifact({ type: 'docs', title: 'Concurrent docs', ownerUser: ada.id });
+    const docsDst = await catalog.createArtifact({ type: 'docs', title: 'Concurrent docs copy', ownerUser: ada.id });
+    const { room: fromDocs } = await objectOf(docsSrc);
+    const { room: toDocs } = await objectOf(docsDst);
+    await fromDocs.seed(docsSrc.id, {
+      '.artifact.json': JSON.stringify({ type: 'docs', id: docsSrc.id, title: 'Concurrent docs', release: null }),
+      'doc/doc.json': JSON.stringify({ format: 'open-artifacts-docs', version: 1, id: '33333333-3333-4333-8333-333333333333', name: 'Concurrent docs', created: '2025-01-01T00:00:00.000Z', updated: '2025-01-01T00:00:00.000Z', head: 1, tabs: {}, enums: {} }),
+      'doc/tabs/t1.json': JSON.stringify({ rev: 1, blocks: [] }),
+    });
+    let manifestReads = 0;
+    const raceSource = {
+      async manifest() {
+        const m = await fromDocs.manifest();
+        if (++manifestReads === 2) {
+          m['doc/tabs/t1.json'] = { ...m['doc/tabs/t1.json']!, etag: '0'.repeat(64) };
+        }
+        return m;
+      },
+      readFile: (path: string) => fromDocs.readFile(path),
+    };
+    await assert.rejects(toDocs.copyPageFrom(docsDst.id, docsDst.title, raceSource, 'docs'), /source changed/i);
+    await assert.rejects(toDocs.manifest(), /no folder/);
+  });
+
   it('takes the title from <title>, scaffolds a new page, and imports a page archive by its marker only when pages run', async () => {
     const { room } = live.get(page.id)!;
     assert.equal(await room.contentTitle('page'), 'Poll');

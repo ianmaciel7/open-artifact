@@ -24,3 +24,4 @@ export * from './files.ts';
 export * from './link.ts';
 export * from './mcp.ts';
 export * from './tls-ask.ts';
+export * from './copy.ts';
