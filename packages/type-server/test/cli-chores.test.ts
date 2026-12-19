@@ -189,16 +189,28 @@ describe('CLI chores', () => {
     const old = '{"color":"old"}';
     const updated = '{"color":"new"}';
     const tokenFile = 'ds/acme/tokens.json';
+    const sourceFont = 'fonts/local.woff2';
+    const installedFont = 'ds/acme/' + sourceFont;
+    const originalFont = await readFile(new URL('../../motion-core/fonts/SpaceGrotesk-400.woff2', import.meta.url));
+    const updatedFont = await readFile(new URL('../../motion-core/fonts/Manrope-500.woff2', import.meta.url));
+    assert.notDeepEqual(originalFont, updatedFont);
     const noteFile = 'ds/acme/local-notes.md';
     const notes = 'Deck-specific usage notes, retained across explicit refresh.';
 
     await writeFiles(source, { 'project/design-system.json': '{"v":1,"title":"Acme"}', 'project/tokens.json': old });
+    await mkdir(join(source, 'project/fonts'), { recursive: true });
+    await writeFile(join(source, 'project', sourceFont), originalFont);
     for (const [root, type, index] of [[designCopy, 'design', 'canvas.json'], [deckCopy, 'slides', 'deck.json']] as const) {
       const project = join(root, 'project');
       await writeFiles(project, TYPES[type].scaffold('Copy', project));
       const file = join(project, index);
       const record = JSON.parse(await readFile(file, 'utf8'));
       record.designSystems = [{ title: 'Acme', namespace: 'acme', artifact: source, copiedAt: '2026-01-01T00:00:00.000Z' }];
+      if (type === 'slides') {
+        record.faces = { local: { family: 'Local fixture', src: 'project/' + installedFont } };
+        await mkdir(join(project, 'ds/acme/fonts'), { recursive: true });
+        await writeFile(join(project, installedFont), originalFont);
+      }
       await writeFile(file, JSON.stringify(record));
       await writeFiles(project, { [tokenFile]: old });
     }
@@ -208,15 +220,22 @@ describe('CLI chores', () => {
     await writeFiles(deckProject, { [noteFile]: notes });
 
     await writeFile(join(source, 'project', 'tokens.json'), updated);
+    await writeFile(join(source, 'project', sourceFont), updatedFont);
     assert.equal((await run('ds-sync', designCopy, 'acme')).code, 0);
     assert.equal(await readFile(join(designCopy, 'project', tokenFile), 'utf8'), updated);
 
+    assert.deepEqual(await readFile(join(deckProject, installedFont)), originalFont,
+      'updating a different consumer leaves the installed WOFF2 untouched');
     assert.equal((await run('ds-sync', deckCopy, 'acme', '--check')).code, 1);
+    assert.deepEqual(await readFile(join(deckProject, installedFont)), originalFont,
+      'checking does not write font bytes');
     assert.equal(await readFile(join(deckProject, tokenFile), 'utf8'), old);
     assert.deepEqual(await readFile(deckIndex), before, 'checking did not stamp an update');
 
     assert.equal((await run('ds-sync', deckCopy, 'acme')).code, 0);
     assert.equal(await readFile(join(deckProject, tokenFile), 'utf8'), updated);
+    assert.deepEqual(await readFile(join(deckProject, installedFont)), updatedFont);
+    assert.deepEqual(JSON.parse(await readFile(deckIndex, 'utf8')).faces, JSON.parse(before.toString()).faces);
     assert.equal(await readFile(join(deckProject, noteFile), 'utf8'), notes);
     assert.notEqual(JSON.parse(await readFile(deckIndex, 'utf8')).designSystems[0].copiedAt, '2026-01-01T00:00:00.000Z');
   });
