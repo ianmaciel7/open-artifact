@@ -173,7 +173,7 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
   const frameWidth = layoutWidth && width ? layoutWidth : width;
 
   return (
-    <div ref={box} className={cn('relative w-full overflow-hidden bg-white', className)} style={{ height: rowHeight * scale }}>
+    <div ref={box} className={cn('relative w-full overflow-hidden bg-surface', className)} style={{ height: rowHeight * scale }}>
       {srcDoc && width ? (
         <iframe
           ref={frame}
@@ -231,7 +231,7 @@ export function LivePropsFrame({ component, props, height = 160, className }: { 
   }, [id]);
   return (
     <div className={cn('relative', className)}>
-      <iframe ref={frame} title={`${component} with live props`} sandbox="allow-scripts allow-same-origin" srcDoc={srcDoc} className="block w-full border-0 bg-white" style={{ height }} />
+      <iframe ref={frame} title={`${component} with live props`} sandbox="allow-scripts allow-same-origin" srcDoc={srcDoc} className="block w-full border-0 bg-surface" style={{ height }} />
       {error ? (
         <div className="absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-danger/10 px-2 py-1 text-[11px] text-danger">
           <AlertTriangle className="size-3 shrink-0" />
