@@ -2,10 +2,11 @@
  * Loading, autosave, generated files and changes made elsewhere.
  *
  * - Load: the listing, then the text files every view needs (index, tokens,
- *   READMEs, previews, type declarations, generated files), a limited number
+ *   READMEs, previews, type declarations, the manifest), a limited number
  *   at a time, each tried again while the server fails or the connection
  *   drops. Everything else (component sources, libraries, archived files) is
- *   read when opened.
+ *   read when opened. Generated reference cards use the listed hash on save;
+ *   they are read only when opened, not before the cover.
  * - Save: shortly after a change, one batch with only the paths that differ
  *   from the server, each guarded by `ifMatch`, plus the generated files
  *   (`tokens.css`, `manifest.json`, `api/**`, the README's usage block) when
@@ -25,6 +26,7 @@ import { deriveModel } from '../state/model.ts';
 import { startRecovery } from './recovery.ts';
 import { autoMerge } from '../lib/merge.ts';
 import { createFileReader } from '../lib/read-retry.ts';
+import { readListedText } from '../lib/listed-text.ts';
 import { artifactPath, projectPath, session } from './session.ts';
 
 /** Delay between the last change and the save, ms. */
@@ -44,8 +46,10 @@ export function isGenerated(path: string): boolean {
 
 /** Text files read at load. */
 function isEager(path: string): boolean {
+  // Keep the original load path on origins that lack Web Crypto (e.g. plain HTTP on a LAN).
+  if (path.startsWith('api/')) return !globalThis.crypto?.subtle;
   if (/^assets\/[^/]+\/README\.md$/i.test(path)) return true;
-  return ['index', 'tokens', 'tokens-css', 'manifest', 'readme', 'section', 'bundle', 'types', 'component-preview', 'component-readme', 'component-types', 'api-card'].includes(
+  return ['index', 'tokens', 'tokens-css', 'manifest', 'readme', 'section', 'bundle', 'types', 'component-preview', 'component-readme', 'component-types'].includes(
     fileRole(path),
   );
 }
@@ -116,12 +120,15 @@ export async function ensureLoaded(path: string): Promise<void> {
   state.setReading(path, true);
   try {
     const { preview } = state;
-    const history = session().history;
-    const text = preview !== null && history ? await history.read(preview, artifactPath(path)) : await session().artifact.readText(artifactPath(path));
-    // A preview that ended meanwhile: the text is of the wrong version.
-    if (useFiles.getState().preview !== preview) return;
-    const hash = useFiles.getState().listing[path]?.hash;
-    if (hash) useFiles.getState().acknowledge({ [path]: { text, hash } });
+    const { history, artifact } = session();
+    const snapshot = () => {
+      const current = useFiles.getState();
+      return { scope: current.preview, hash: current.listing[path]?.hash, loaded: path in current.server };
+    };
+    await readListedText(snapshot,
+      () => preview !== null && history ? history.read(preview, artifactPath(path)) : artifact.readText(artifactPath(path)),
+      (result) => useFiles.getState().acknowledge({ [path]: result }),
+    );
   } catch (error) {
     toast.add({ title: `Could not read ${path}`, description: error instanceof Error ? error.message : String(error), type: 'error' });
   } finally {
@@ -145,7 +152,7 @@ export function schedule(delay = SAVE_DELAY): void {
 type Sent = Record<string, { shown: string | null | undefined; disk: string | null }>;
 
 /** Builds the next batch: the viewer's changes, the index with `lastChange`, then generated files. */
-function collect(): { batch: PublishBatch; sent: Sent } {
+async function collect(): Promise<{ batch: PublishBatch; sent: Sent }> {
   const state = useFiles.getState();
   const conflicted = new Set(state.conflicts.map((c) => c.path));
   const batch: PublishBatch = {};
@@ -174,10 +181,19 @@ function collect(): { batch: PublishBatch; sent: Sent } {
     }
   }
 
-  for (const [path, text] of Object.entries(generatedFiles(indexText))) {
-    if (conflicted.has(path)) continue;
-    if (text === null ? path in state.listing : text !== state.server[path]) put(path, text);
-  }
+  const generated = Object.entries(generatedFiles(indexText)).filter(([path]) => !conflicted.has(path));
+  const differs = await Promise.all(generated.map(async ([path, text]) => {
+    if (text === null) return path in state.listing;
+    const disk = state.server[path];
+    if (disk !== undefined) return text !== disk;
+    const hash = state.listing[path]?.hash;
+    if (!path.startsWith('api/') || !hash || !globalThis.crypto?.subtle) return true;
+    // A reference card can be unchanged even though it has not been opened yet.
+    // Compare the UTF-8 bytes locally instead of downloading it or publishing a no-op.
+    const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+    return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('') !== hash;
+  }));
+  for (const [i, [path, text]] of generated.entries()) if (differs[i]) put(path, text);
   return { batch, sent };
 }
 
@@ -210,10 +226,11 @@ export async function flush(): Promise<void> {
 
 async function saveBatch(): Promise<void> {
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    const { batch, sent } = collect();
-    if (Object.keys(batch).length === 0) break;
-    useFiles.getState().setSave('saving');
     try {
+      const { batch, sent } = await collect();
+      if (useFiles.getState().readOnly) return;
+      if (Object.keys(batch).length === 0) break;
+      useFiles.getState().setSave('saving');
       const result = await session().artifact.publish(batch);
       const ack: Record<string, AckFile> = {};
       for (const [path, hash] of Object.entries(result.hashes)) {
