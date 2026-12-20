@@ -4,6 +4,7 @@
  */
 
 import type { BoardApi } from '@openartifactsai/dc';
+import type { ViewportEvidence } from '@openartifactsai/design-core';
 import { classifyOverflow, type OverflowFinding } from '../lib/layout-overflow.ts';
 
 const frames = new Map<string, HTMLIFrameElement>();
@@ -39,20 +40,24 @@ export function invalidateAll(paths: readonly string[]): void {
  * Null means unavailable, not a successful check. No frame is mounted or resized here.
  */
 export function boardViewportOverflow(path: string): OverflowFinding[] | null {
+  return boardViewportEvidence(path)?.findings ?? null;
+}
+
+export function boardViewportEvidence(path: string): ViewportEvidence | null {
   try {
     const doc = frameOf(path)?.contentDocument;
     const view = doc?.defaultView;
     const root = doc?.scrollingElement;
     if (!doc || !view || !root || !boardApi(path) || root.clientWidth <= 0 || root.clientHeight <= 0) return null;
     const style = view.getComputedStyle(root);
-    return classifyOverflow({
+    return { width: root.clientWidth, findings: classifyOverflow({
       clientWidth: root.clientWidth,
       clientHeight: root.clientHeight,
       scrollWidth: root.scrollWidth,
       scrollHeight: root.scrollHeight,
       overflowX: style.overflowX,
       overflowY: style.overflowY,
-    });
+    }) };
   } catch {
     return null;
   }

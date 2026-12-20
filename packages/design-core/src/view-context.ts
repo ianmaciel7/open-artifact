@@ -21,7 +21,18 @@ export const VIEW_LIMITS = {
   selection: 5,
   label: 60,
   fixRequest: 1800,
+  layout: 5,
 } as const;
+
+/** Measured viewport evidence, not a diagnosis of unintended overflow. */
+export interface ViewportEvidence {
+  width: number;
+  findings: { axis: 'x' | 'y'; excess: number; behavior: 'scrollable' | 'clipped' | 'visible' | 'unknown' }[];
+}
+export interface LayoutEvidence {
+  board: string;
+  measurement: ViewportEvidence | null;
+}
 
 /** One labelled selected element. */
 export interface SelectionLabel {
@@ -46,6 +57,7 @@ export interface DesignViewContext {
   shaders?: true;
   selected: string[];
   selection?: SelectionLabel[];
+  layout?: LayoutEvidence[];
 }
 
 /** One selected element, as the editor knows it. */
@@ -73,6 +85,7 @@ export interface ViewContextInput {
   dirty: boolean;
   edits?: number;
   shaders?: boolean;
+  layout?: readonly LayoutEvidence[];
 }
 
 /** Encodes paths, dropping ones the grammar cannot express, and caps the count. */
@@ -117,7 +130,28 @@ export function buildViewContext(input: ViewContextInput): DesignViewContext {
       return label ? { id, kind: element.kind, label } : { id, kind: element.kind };
     });
   }
+  if (input.layout) {
+    record.layout = input.layout.slice(0, VIEW_LIMITS.layout).flatMap(({ board, measurement }) => {
+      const name = encodeBoardName(board);
+      return name && validMeasurement(measurement) ? [{ board: name, measurement }] : [];
+    });
+  }
   return record;
+}
+
+function validMeasurement(value: unknown): value is ViewportEvidence | null {
+  if (value === null) return true;
+  if (!value || typeof value !== 'object') return false;
+  const m = value as ViewportEvidence;
+  if (!Number.isFinite(m.width) || m.width <= 0 || m.width > 1000000 || !Array.isArray(m.findings) || m.findings.length > 2) return false;
+  const axes = new Set<string>();
+  for (const f of m.findings) {
+    if (!f || (f.axis !== 'x' && f.axis !== 'y') || axes.has(f.axis) ||
+      !Number.isFinite(f.excess) || f.excess <= 0 || f.excess > 1000000 ||
+      !['scrollable', 'clipped', 'visible', 'unknown'].includes(f.behavior)) return false;
+    axes.add(f.axis);
+  }
+  return true;
 }
 
 const KINDS = new Set<ElementKind>(['text', 'image', 'shape', 'line', 'other']);
@@ -151,6 +185,13 @@ export function validateViewContext(value: unknown): DesignViewContext | null {
       if (typeof id !== 'string' || !selected.includes(id)) return null;
       if (typeof kind !== 'string' || !KINDS.has(kind as ElementKind)) return null;
       if (label !== undefined && (typeof label !== 'string' || label.length > 80)) return null;
+    }
+  }
+  if (record.layout !== undefined) {
+    if (!Array.isArray(record.layout) || record.layout.length > VIEW_LIMITS.layout) return null;
+    for (const entry of record.layout) {
+      if (!entry || typeof entry.board !== 'string' || !BOARD_NAME_PATTERN.test(entry.board) ||
+        !validMeasurement(entry.measurement)) return null;
     }
   }
   return record as unknown as DesignViewContext;
