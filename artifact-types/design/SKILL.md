@@ -210,6 +210,10 @@ In Play, a native `<dialog>` opened with `showModal()` receives Escape before th
 
 ## Designing well (full: `reference/craft.md`)
 
+For responsive screens, grids, dashboards, resizable panels or layout debugging, read
+`reference/adaptive-layout.md` before choosing the layout. It distinguishes guides from structural layout,
+explains intrinsic sizing and container queries, and defines evidence-based correction without changing the verification policy.
+
 - No filler, invented stats or lorem ipsum; missing facts become [YOUR PRICE] placeholders. No photos given: a toned
   box labelled with what goes there, never a stock-photo URL.
 - Rationale and options go in your reply, not an artboard; design levers are `data-props` tweaks, never widgets.
