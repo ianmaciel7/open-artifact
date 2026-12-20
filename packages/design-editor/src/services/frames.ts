@@ -4,6 +4,7 @@
  */
 
 import type { BoardApi } from '@openartifactsai/dc';
+import { classifyOverflow, type OverflowFinding } from '../lib/layout-overflow.ts';
 
 const frames = new Map<string, HTMLIFrameElement>();
 
@@ -32,4 +33,27 @@ export function boardApi(path: string): BoardApi | null {
 /** Tells every mounted board that some artboards changed (for `<dc-import>` children). */
 export function invalidateAll(paths: readonly string[]): void {
   for (const path of frames.keys()) boardApi(path)?.invalidate(paths);
+}
+
+/** Read-only viewport overflow evidence from an already mounted, accessible artboard.
+ * Null means unavailable, not a successful check. No frame is mounted or resized here.
+ */
+export function boardViewportOverflow(path: string): OverflowFinding[] | null {
+  try {
+    const doc = frameOf(path)?.contentDocument;
+    const view = doc?.defaultView;
+    const root = doc?.scrollingElement;
+    if (!doc || !view || !root || !boardApi(path) || root.clientWidth <= 0 || root.clientHeight <= 0) return null;
+    const style = view.getComputedStyle(root);
+    return classifyOverflow({
+      clientWidth: root.clientWidth,
+      clientHeight: root.clientHeight,
+      scrollWidth: root.scrollWidth,
+      scrollHeight: root.scrollHeight,
+      overflowX: style.overflowX,
+      overflowY: style.overflowY,
+    });
+  } catch {
+    return null;
+  }
 }
