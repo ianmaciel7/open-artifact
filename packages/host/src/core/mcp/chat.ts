@@ -1,0 +1,133 @@
+/** Directed messages for the existing artifact chat, keyed by artifact, not a new workspace/chat. */
+import { askRequestText, resolveChatRecipients, type ChatParticipant } from '@openartifactsai/protocol';
+import { randomId } from '../crypto.ts';
+import { httpError } from '../http.ts';
+import type { AgentPrincipal, SqlDriver } from '../types.ts';
+import type { McpStore } from './store.ts';
+
+type Binding = ChatParticipant & { clientId: string; userId: string; grantId: string };
+type ChatRow = { id: string; thread_id: string; reply_to: string | null; sender_id: string; sender_label?: string | null; text: string; sent_at: string; ack_at?: string | null };
+const invalid = (message: string) => httpError('invalid_argument', message, { status: 400 });
+const notVisible = () => httpError('not_found', 'No directed chat message is visible to this participant.', { status: 404 });
+
+export const artifactChatTool = {
+  name: 'ArtifactChat',
+  description: 'Directed messages in an existing artifact chat. Requires an explicit owner-approved roster. A stored message is not yet delivered; pending reads are non-destructive.',
+  inputSchema: {
+    type: 'object',
+    required: ['action', 'url'],
+    properties: {
+      action: { type: 'string', enum: ['participants', 'send', 'pending', 'ack', 'history'] },
+      url: { type: 'string' },
+      to: { type: 'array', items: { type: 'string' }, maxItems: 16 },
+      text: { type: 'string' },
+      request_id: { type: 'string', description: 'Stable key reused when the same send is retried.' },
+      reply_to: { type: 'string' },
+      message_id: { type: 'string' },
+    },
+    additionalProperties: false,
+  },
+  actions: { participants: 'read', history: 'read', pending: 'read', send: 'write', ack: 'write' },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+};
+
+/** Caller has already passed the native artifact access check. No browser or webhook callbacks here. */
+export async function directedChat(
+  driver: SqlDriver,
+  caller: { kind: 'agent'; agent: AgentPrincipal; store: McpStore; resource: string } | { kind: 'owner'; userId: string },
+  artifactId: string,
+  args: Record<string, unknown>,
+  now: () => Date,
+): Promise<Record<string, unknown>> {
+  const roster = await driver.all<Binding>(
+    'SELECT participant_id AS id, alias, label, client_id AS clientId, user_id AS userId, grant_id AS grantId FROM artifact_chat_members WHERE artifact_id = ? AND disabled_at IS NULL ORDER BY alias',
+    [artifactId],
+  );
+  const actor = caller.kind === 'owner'
+    ? roster.find((p) => p.userId === caller.userId && p.clientId === '')?.id
+    : await caller.store.chatParticipantForCaller({ tokenId: caller.agent.id, userId: caller.agent.user.id },
+      caller.resource, roster.map((p) => ({ clientId: p.clientId, userId: p.userId, grantId: p.grantId, participantId: p.id })));
+  if (!actor) throw httpError('not_granted', 'This connection is not an approved chat participant.', { status: 403 });
+  if (args.action === 'participants') {
+    return { self: actor, participants: roster.map(({ id, alias, label }) => ({ id, alias, label })) };
+  }
+  if (args.action === 'history') {
+    const items = await driver.all<ChatRow>(
+      'SELECT m.id, m.thread_id, m.reply_to, m.sender_id, p.label AS sender_label, m.text, m.sent_at ' +
+      'FROM artifact_chat_messages m LEFT JOIN artifact_chat_members p ' +
+      'ON p.artifact_id = m.artifact_id AND p.participant_id = m.sender_id WHERE m.artifact_id = ? AND ' +
+      '(m.sender_id = ? OR EXISTS (SELECT 1 FROM artifact_chat_deliveries d WHERE d.message_id = m.id AND d.recipient_id = ?)) ' +
+      'ORDER BY m.sent_at DESC, m.id DESC LIMIT 80', [artifactId, actor, actor]);
+    if (!items.length) return { items: [] };
+    const ids = items.map((item) => item.id);
+    const receipts = await driver.all<{ message_id: string; recipient_id: string; ack_at: string | null }>(
+      'SELECT d.message_id, d.recipient_id, d.ack_at FROM artifact_chat_deliveries d ' +
+      'JOIN artifact_chat_messages m ON m.id = d.message_id WHERE m.artifact_id = ? ' +
+      'AND (m.sender_id = ? OR d.recipient_id = ?) AND d.message_id IN (' + ids.map(() => '?').join(', ') + ')',
+      [artifactId, actor, actor, ...ids],
+    );
+    return { items: items.reverse().map((item) => ({ ...item, receipts: receipts.filter((r) => r.message_id === item.id)
+      .map(({ recipient_id, ack_at }) => ({ recipient_id, ack_at })) })) };
+  }
+  if (args.action === 'pending') {
+    const messages = await driver.all<ChatRow>(
+      'SELECT m.id, m.thread_id, m.reply_to, m.sender_id, p.label AS sender_label, m.text, m.sent_at ' +
+      'FROM artifact_chat_deliveries d JOIN artifact_chat_messages m ON m.id = d.message_id ' +
+      'LEFT JOIN artifact_chat_members p ON p.artifact_id = m.artifact_id AND p.participant_id = m.sender_id ' +
+      'WHERE m.artifact_id = ? AND d.recipient_id = ? AND d.ack_at IS NULL ORDER BY m.sent_at, m.id LIMIT 50',
+      [artifactId, actor],
+    );
+    return { deliveries: messages };
+  }
+  if (args.action === 'ack') {
+    if (typeof args.message_id !== 'string' || args.message_id.length > 96) throw invalid('Choose a valid message ID.');
+    const { changes } = await driver.run(
+      'UPDATE artifact_chat_deliveries SET ack_at = COALESCE(ack_at, ?) WHERE recipient_id = ? AND message_id = ? ' +
+      'AND EXISTS (SELECT 1 FROM artifact_chat_messages m WHERE m.id = message_id AND m.artifact_id = ?)',
+      [now().toISOString(), actor, args.message_id, artifactId],
+    );
+    if (!changes) throw notVisible();
+    return { acknowledged: args.message_id };
+  }
+  if (args.action !== 'send') throw invalid('Choose participants, send, pending, or ack.');
+  if (typeof args.request_id !== 'string' || !/^[a-z0-9_-]{8,96}$/i.test(args.request_id)) throw invalid('Supply a stable request_id.');
+  if (!Array.isArray(args.to) || args.to.some((v) => typeof v !== 'string')) throw invalid('Select one or more recipients.');
+  const selected = resolveChatRecipients(roster, actor, args.to as string[]);
+  if (!selected.ok) throw invalid('The selected recipients are not valid: ' + selected.reason + '.');
+  const text = askRequestText(args.text);
+  const id = randomId('chatmsg', 12);
+  let thread = id;
+  let parent: string | null = null;
+  if (args.reply_to !== undefined) {
+    if (typeof args.reply_to !== 'string' || args.reply_to.length > 96) throw invalid('Choose a valid parent message.');
+    const previous = await driver.get<ChatRow>(
+      'SELECT m.id, m.thread_id, m.sender_id FROM artifact_chat_messages m WHERE m.artifact_id = ? AND m.id = ? ' +
+      'AND (m.sender_id = ? OR EXISTS (SELECT 1 FROM artifact_chat_deliveries d WHERE d.message_id = m.id AND d.recipient_id = ?))',
+      [artifactId, args.reply_to, actor, actor],
+    );
+    if (!previous) throw notVisible();
+    const members = await driver.all<{ recipient_id: string }>('SELECT recipient_id FROM artifact_chat_deliveries WHERE message_id = ?', [previous.id]);
+    const allowed = new Set([previous.sender_id, ...members.map((m) => m.recipient_id)]);
+    if (selected.ids.some((recipient) => !allowed.has(recipient))) throw invalid('A reply cannot add an uninvited participant.');
+    parent = previous.id;
+    thread = previous.thread_id;
+  }
+  const fingerprint = JSON.stringify([text, parent, [...selected.ids].sort()]);
+  await driver.batch([
+    {
+      sql: 'INSERT INTO artifact_chat_messages (id, artifact_id, thread_id, reply_to, sender_id, request_id, payload, text, sent_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (artifact_id, sender_id, request_id) DO NOTHING',
+      params: [id, artifactId, thread, parent, actor, args.request_id, fingerprint, text, now().toISOString()],
+    },
+    ...selected.ids.map((recipient) => ({
+      sql: 'INSERT INTO artifact_chat_deliveries (message_id, recipient_id) SELECT id, ? FROM artifact_chat_messages WHERE id = ?',
+      params: [recipient, id],
+    })),
+  ]);
+  const row = await driver.get<{ id: string; thread_id: string; payload: string }>(
+    'SELECT id, thread_id, payload FROM artifact_chat_messages WHERE artifact_id = ? AND sender_id = ? AND request_id = ?',
+    [artifactId, actor, args.request_id],
+  );
+  if (!row || row.payload !== fingerprint) throw httpError('conflict', 'That request_id was already used for different content.', { status: 409 });
+  return { id: row.id, thread_id: row.thread_id, status: 'stored', replayed: row.id !== id };
+}

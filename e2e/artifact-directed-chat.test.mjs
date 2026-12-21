@@ -1,0 +1,129 @@
+// Run with OA_PLAYWRIGHT_MODULE and OA_CHROMIUM_PATH pointing to the installed test browser.
+// No listening ports, external providers, or real sessions are needed.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createRequire } from 'node:module';
+import { build } from 'esbuild';
+import { APP, CONFIG_CLIENT, CONFIG_REDIRECT, makeMcpHost } from '../packages/host/test/mcp-fixture.ts';
+
+const playwright = process.env.OA_PLAYWRIGHT_MODULE;
+const chromiumPath = process.env.OA_CHROMIUM_PATH;
+test('existing Ask pane sends, receives and acknowledges through the real SQLite host/MCP', { skip: !playwright || !chromiumPath, timeout: 45_000 }, async () => {
+  const { chromium } = createRequire(import.meta.url)(playwright);
+  const host = await makeMcpHost({ env: { OA_OAUTH_CLIENTS: JSON.stringify([
+    { client_id: CONFIG_CLIENT, client_name: 'Desk App', redirect_uris: [CONFIG_REDIRECT] },
+    { client_id: 'gemini-fixture-client', client_name: 'Gemini fixture', redirect_uris: [CONFIG_REDIRECT] },
+    { client_id: 'dot-fixture-client', client_name: 'Dot fixture', redirect_uris: [CONFIG_REDIRECT] },
+  ]) } });
+  const browser = await chromium.launch({ executablePath: chromiumPath, headless: true, args: ['--no-sandbox'] });
+  try {
+    const { user, cookie } = await host.person('IanFixture');
+    const artifact = await host.artifact(user);
+    const claude = (await host.connect(cookie)).access_token;
+    const gpt = (await host.connect(cookie, { clientId: CONFIG_CLIENT, redirectUri: CONFIG_REDIRECT })).access_token;
+    const gemini = (await host.connect(cookie, { clientId: 'gemini-fixture-client', redirectUri: CONFIG_REDIRECT })).access_token;
+    const dot = (await host.connect(cookie, { clientId: 'dot-fixture-client', redirectUri: CONFIG_REDIRECT })).access_token;
+    const call = (token, args) => host.tool(token, 'ArtifactChat', { ...args, url: 'open-artifacts://artifact/' + artifact.id });
+    const boot = { id: artifact.id, url: '/a/' + artifact.id, title: 'Fixture', type: 'page', typeTitle: 'Page', root: '', page: null, pageUrl: null,
+      pageKind: null, problem: null, empty: false, prompt: null, owner: null, agentName: 'Agent', userName: 'IanFixture', version: 'local-test',
+      cloud: { user: { id: user.id, name: 'IanFixture' }, role: 'owner', appOrigin: APP, signInUrl: '', signOutUrl: '' } };
+    const { outputFiles } = await build({
+      stdin: { contents: `
+        import {createRoot} from 'react-dom/client';
+        import {AskPane} from './src/shell/components/AskPane.tsx';
+        import {useShell} from './src/shell/store.ts';
+        useShell.setState({boot:${JSON.stringify(boot)},askByPerson:true});
+        createRoot(document.getElementById('root')).render(<AskPane/>);
+      `, resolveDir: new URL('../packages/shell', import.meta.url).pathname, loader: 'tsx' },
+      jsx: 'automatic', bundle: true, write: false, target: 'es2022', platform: 'browser',
+      define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent',
+    });
+    const page = await browser.newPage();
+    page.setDefaultTimeout(4_000);
+    let fallback = 0, sendAttempts = 0;
+    const browserErrors = [];
+    page.on('pageerror', e => browserErrors.push(e.message));
+    await page.route('**/*', async r => {
+      const url = new URL(r.request().url());
+      if (url.origin !== APP) return r.abort();
+      if (url.pathname === '/fixture') return r.fulfill({ contentType: 'text/html', body: '<!doctype html><html><div id="root"></div><script src="/fixture.js"></script>' });
+      if (url.pathname === '/fixture.js') return r.fulfill({ contentType: 'application/javascript', body: outputFiles[0].text });
+      if (url.pathname.endsWith('.artifacts.ask')) { fallback++; return r.fulfill({ json: { status: 'delivered' } }); }
+      if (url.pathname !== '/api/open-artifacts.artifacts.chat') return r.abort();
+      const body = r.request().postDataJSON();
+      const response = await host.fetch(url.pathname, { cookie, origin: APP, body });
+      if (body.action === 'send' && ++sendAttempts === 1) {
+        assert.equal(response.status, 200);
+        return r.abort('failed'); // Commit succeeded but the response was lost.
+      }
+      return r.fulfill({ status: response.status, body: await response.text(), contentType: 'application/json' });
+    });
+    await page.goto(APP + '/fixture');
+    const input = page.locator('textarea');
+    const send = page.getByRole('button', { name: 'Enviar para mencionados' });
+    const refresh = page.getByRole('button', { name: 'Atualizar mensagens dirigidas' });
+    await page.getByText('Participantes do chat', { exact: true }).click();
+    await page.getByLabel('Nome da menção').fill('Ian');
+    await page.getByRole('button', { name: 'Ativar menções neste artefato' }).click();
+    await refresh.waitFor();
+    const connections = page.getByLabel('Conexão autorizada');
+    for (const [alias, label] of [['Claude', 'Client <b>Example</b>'], ['ChatGPT', 'Desk App'], ['Gemini', 'Gemini fixture'], ['Dot', 'Dot fixture']]) {
+      const choices = await connections.locator('option').allTextContents();
+      await connections.selectOption({ label: choices.find(x => x.startsWith(label)) });
+      await page.getByLabel('Nome da menção').fill(alias);
+      await page.getByRole('button', { name: 'Adicionar conexão' }).click();
+      await page.getByRole('button', { name: 'Remover @' + alias }).waitFor();
+    }
+    await page.getByText('Participantes do chat', { exact: true }).click();
+    await input.fill('@Missing Não mandar');
+    assert(await send.isDisabled());
+    await input.press('Enter');
+    assert.equal(fallback, 0);
+    await input.fill('@Cl');
+    await input.press('ArrowDown');
+    await page.getByRole('button', { name: '@Claude · Claude' }).press('Enter');
+    const group = '@Claude @ChatGPT @Gemini @Dot Teste de grupo';
+    await input.fill(group);
+    await send.click();
+    await page.getByText('Envio não confirmado.', { exact: false }).waitFor();
+    assert.equal(await input.inputValue(), group);
+    await send.click();
+    await page.getByText('Mensagem gravada.', { exact: false }).waitFor();
+    const pending = await call(claude, { action: 'pending' });
+    assert.equal(pending.deliveries.length, 1);
+    assert.equal((await call(gpt, { action: 'pending' })).deliveries.length, 1);
+    const root = pending.deliveries[0];
+    assert.equal((await call(gemini, { action: 'pending' })).deliveries[0].id, root.id);
+    assert.equal((await call(dot, { action: 'pending' })).deliveries[0].id, root.id);
+    const agentExchange = await call(claude, { action: 'send', to: ['ChatGPT', 'Gemini', 'Dot'], text: 'Grupo iniciado pelo Claude', request_id: 'claude-agent-root' });
+    for (const [token, name] of [[gpt, 'gpt'], [gemini, 'gemini'], [dot, 'dot']]) {
+      const messages = (await call(token, { action: 'pending' })).deliveries;
+      assert.ok(messages.some(m => m.id === agentExchange.id));
+      const echoed = await call(token, { action: 'send', to: ['Claude'], text: 'Resposta de ' + name, request_id: 'fixture-agent-' + name, reply_to: agentExchange.id });
+      assert.equal(echoed.thread_id, agentExchange.thread_id);
+    }
+    assert.equal((await call(claude, { action: 'pending' })).deliveries.filter(m => m.reply_to === agentExchange.id).length, 3);
+    await call(gpt, { action: 'ack', message_id: root.id });
+    const reply = await call(claude, { action: 'send', to: ['Ian'], text: 'Resposta pelo MCP', request_id: 'reply-fixture-claude', reply_to: root.id });
+    assert.equal(reply.thread_id, root.thread_id);
+    await refresh.click();
+    await page.getByText('1/4 confirmaram').waitFor();
+    const row = page.getByRole('listitem').filter({ hasText: 'Resposta pelo MCP' });
+    await row.getByRole('button', { name: 'Confirmar recebimento' }).click();
+    await row.getByRole('button', { name: 'Confirmar recebimento' }).waitFor({ state: 'hidden' });
+    await row.getByRole('button', { name: 'Responder', exact: true }).click();
+    await input.fill('@Claude Recebido na mesma conversa');
+    await send.click();
+    await page.getByText('Recebido na mesma conversa', { exact: false }).waitFor();
+    const next = (await call(claude, { action: 'pending' })).deliveries.find(m => m.reply_to === reply.id);
+    assert.equal(next.thread_id, root.thread_id);
+    await input.fill('Pedido sem destinatário');
+    await page.getByRole('button', { name: /send/i }).last().click();
+    assert.equal(fallback, 1);
+    await page.getByText('Participantes do chat', { exact: true }).click();
+    await page.getByRole('button', { name: 'Remover @Claude' }).click();
+    await page.getByRole('button', { name: 'Remover @Claude' }).waitFor({ state: 'hidden' });
+    assert.ok((await call(claude, { action: 'pending' })).error);
+    assert.deepEqual(browserErrors, []);
+  } finally { await browser.close(); await host.close(); }
+});

@@ -27,6 +27,7 @@
  * `wait` still takes it.
  */
 
+import { artifactChatTool, directedChat } from './chat.ts';
 import { isHostedFileCopyType } from '@openartifactsai/protocol';
 import {
   agentPrompt,
@@ -406,7 +407,7 @@ export class HostTools {
         },
         actions: { ...d.actions, move: 'write', rename: 'write', restore: 'write', pin: 'write', unpin: 'write', ...(copy ? { copy: 'write' } : {}) },
       };
-    }), { name: 'ArtifactFolders', description: 'List and read visible library folders; create, rename, move or delete empty private folders you own; pin/unpin your visible folders. Read before changing, use the returned etag. Folder IDs are not filesystem paths. Sharing changes are not supported.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'move', 'delete', 'pin', 'unpin'] }, folder_id: { type: 'string', description: 'Existing folder ID.' }, name: { type: 'string', description: 'New folder name for create or rename.' }, parent_id: { type: ['string', 'null'], description: 'Destination folder ID or top (root); omitted for root creation.' }, kind: { type: 'string', enum: ['artifact', 'folder'], description: 'Legacy native move target kind.' }, id: { type: 'string', description: 'Legacy native move target ID.' }, to: { type: ['string', 'null'], description: 'Legacy native move destination.' }, from: { type: ['string', 'null'], description: 'Legacy native move expected source.' }, from_folder: { type: 'string', description: 'Move: expected current parent ID or top.' }, etag: { type: 'string', description: 'Current revision from list/read; required for rename, move, delete.' }, limit: { type: 'integer', description: 'Page size 1–200.' }, cursor: { type: 'string', description: 'Next cursor from the same listing.' } }, required: ['action'] }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, actions: { list: 'read', read: 'read', create: 'write', rename: 'write', move: 'write', delete: 'remove', pin: 'write', unpin: 'write' } }, artifactUploadFileTool, ...(this.#s.archiveImports ? [artifactImportFileTool] : []), showArtifactTool('the agent')];
+    }), { name: 'ArtifactFolders', description: 'List and read visible library folders; create, rename, move or delete empty private folders you own; pin/unpin your visible folders. Read before changing, use the returned etag. Folder IDs are not filesystem paths. Sharing changes are not supported.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'move', 'delete', 'pin', 'unpin'] }, folder_id: { type: 'string', description: 'Existing folder ID.' }, name: { type: 'string', description: 'New folder name for create or rename.' }, parent_id: { type: ['string', 'null'], description: 'Destination folder ID or top (root); omitted for root creation.' }, kind: { type: 'string', enum: ['artifact', 'folder'], description: 'Legacy native move target kind.' }, id: { type: 'string', description: 'Legacy native move target ID.' }, to: { type: ['string', 'null'], description: 'Legacy native move destination.' }, from: { type: ['string', 'null'], description: 'Legacy native move expected source.' }, from_folder: { type: 'string', description: 'Move: expected current parent ID or top.' }, etag: { type: 'string', description: 'Current revision from list/read; required for rename, move, delete.' }, limit: { type: 'integer', description: 'Page size 1–200.' }, cursor: { type: 'string', description: 'Next cursor from the same listing.' } }, required: ['action'] }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, actions: { list: 'read', read: 'read', create: 'write', rename: 'write', move: 'write', delete: 'remove', pin: 'write', unpin: 'write' } }, artifactUploadFileTool, ...(this.#s.archiveImports ? [artifactImportFileTool] : []), showArtifactTool('the agent'), artifactChatTool];
   }
 
   /** The MCP instructions: the always-on prompt with the installed types, and the note for a remote agent. */
@@ -428,6 +429,12 @@ export class HostTools {
       if (name === 'Artifact') result = await this.#artifact(input as unknown as HostedArtifactArgs);
       else if (name === 'ArtifactData') result = await this.#data(input as unknown as ArtifactDataArgs);
       else if (name === 'ArtifactComments') result = await this.#comments(input as unknown as ArtifactCommentsArgs);
+      else if (name === 'ArtifactChat') {
+        const { artifact } = await this.#reach(input.url, 'commenter', 'comments', 'use directed chat');
+        return await directedChat(this.#ctx.catalog.driver,
+          { kind: 'agent', agent: this.#agent, store: this.#store, resource: this.#config.resource },
+          artifact.id, input, this.#ctx.now);
+      }
       else if (name === 'ShowArtifact') result = await this.#show(input as unknown as ArtifactArgs);
       else if (name === 'ArtifactFolders') result = await this.#folders(input);
       else if (name === 'ArtifactUploadFile') result = await this.#uploadAttachment(input);
@@ -443,7 +450,7 @@ export class HostTools {
     // what is read back may have been written by its page, the publisher's code. The agent is told so.
     const published = this.#reached ? this.#s.publishedType?.(this.#reached) : null;
     if (published && !('error' in result)) result = { ...result, third_party_notice: `${THIRD_PARTY_NOTICE} ${PAGE_CONTENT_NOTICE}` };
-    if (!(name === 'ArtifactComments' && input.action === 'wait')) {
+    if (name !== 'ArtifactChat' && !(name === 'ArtifactComments' && input.action === 'wait')) {
       const id = typeof input.url === 'string' ? this.#idOf(input.url) : null;
       if (id && options.feedback === false) await this.#feedbackWaits(id).catch(() => undefined);
       else if (id) {

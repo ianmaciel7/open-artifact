@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { appRouter, connectedAppRoutes, Router, siteTypeApiPath, siteTypeRoutes, type AppCtx, type UserRecord } from '@openartifactsai/host';
+import { appRouter, artifactChatPath, connectedAppRoutes, Router, siteTypeApiPath, siteTypeRoutes, type AppCtx, type UserRecord } from '@openartifactsai/host';
 import { LINK_API_PREFIX, LINK_FOLDER_ROUTES, LINK_ROUTES, readSiteDiscovery, SITE_DISCOVERY_PATH, SITE_TYPE_ROUTES, type HomeBoot } from '@openartifactsai/protocol';
 import { CLOUDFLARE_IMPORT_MAX_BYTES, HEALTH_PATH, IMPORT_PATH, STATS_PATH, Site, productRouter } from '../src/site.ts';
 import { ROOM_CALL_HEADER } from '../src/room-calls.ts';
@@ -92,6 +92,30 @@ test("the Worker's router has the core's routes, the Link and connected-app rout
   const pkg = `GET ${siteTypeApiPath(SITE_TYPE_ROUTES.package)}`;
   assert.ok(types.includes(pkg));
   assert.ok(paged.indexOf(pkg) < paged.lastIndexOf(pkg), "the Worker's streamed package route is matched before the core's");
+});
+
+test('the product Worker serves directed chat only to the signed-in artifact owner', async () => {
+  const app = await makeApp();
+  try {
+    const owner = await app.person('Chat owner');
+    const other = await app.person('Other user');
+    const artifact = await app.artifact(owner.user, { generalAccess: 'public' });
+    const body = { id: artifact.id, action: 'enable_chat', alias: 'IanFixture' };
+    assert.equal((await app.fetch(artifactChatPath, { body })).status, 401);
+    assert.equal((await app.fetch(artifactChatPath, { cookie: other.cookie, body })).status, 404);
+    assert.equal((await app.fetch(artifactChatPath, { cookie: owner.cookie, origin: 'https://unrelated.example', body })).status, 403);
+    const enabled = await app.fetch(artifactChatPath, { cookie: owner.cookie, body });
+    assert.equal(enabled.status, 200, await enabled.clone().text());
+    assert.deepEqual(await enabled.json(), { enabled: true });
+    const roster = await app.fetch(artifactChatPath, { cookie: owner.cookie, body: { id: artifact.id, action: 'participants' } });
+    assert.equal(roster.status, 200);
+    const value = await roster.json() as { self: string; participants: Array<{ id: string; alias: string }> };
+    assert.equal(value.participants.length, 1);
+    assert.equal(value.participants[0]?.alias, 'IanFixture');
+    assert.equal(value.participants[0]?.id, value.self);
+  } finally {
+    await app.close();
+  }
 });
 
 /** A frame build the site takes as running pages (only `types` is looked at for that here). */

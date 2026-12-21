@@ -980,6 +980,9 @@ export class Catalog {
       { sql: 'DELETE FROM pins WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM mcp_seen WHERE artifact_id = ?', params: [id] },
       { sql: 'UPDATE folders SET home_artifact = NULL, etag = etag + 1 WHERE home_artifact = ?', params: [id] },
+      { sql: 'DELETE FROM artifact_chat_deliveries WHERE message_id IN (SELECT id FROM artifact_chat_messages WHERE artifact_id = ?)', params: [id] },
+      { sql: 'DELETE FROM artifact_chat_messages WHERE artifact_id = ?', params: [id] },
+      { sql: 'DELETE FROM artifact_chat_members WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM artifacts WHERE id = ?', params: [id] },
     ]);
   }

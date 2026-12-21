@@ -28,11 +28,67 @@ import { ago, copyText } from '../../lib/format.ts';
 import { cloudAskLine } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
+import { DirectedChatError, chatRequest, mentionPrefix, mentionedRecipients, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
 import { takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
 import { useBoot, useShell } from '../store.ts';
 import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices } from './HandOver.tsx';
+
+type RosterOptions = {
+  enabled: boolean;
+  members: ChatPerson[];
+  candidates: Array<{ ref: string; label: string; created_at: string }>;
+};
+
+function ChatParticipants({ artifactId, onChanged }: { artifactId: string; onChanged: () => void }) {
+  const [options, setOptions] = useState<RosterOptions | null>(null);
+  const [alias, setAlias] = useState('');
+  const [connection, setConnection] = useState('');
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function load() {
+    setOptions(await chatRequest<RosterOptions>(artifactId, 'roster_options'));
+  }
+  async function change(action: string, payload: Record<string, unknown>) {
+    if (busy) return;
+    setBusy(true); setStatus('');
+    try {
+      await chatRequest(artifactId, action, payload);
+      await load();
+      setAlias(''); setConnection(''); onChanged();
+      setStatus('Participantes atualizados.');
+    } catch { setStatus('Não foi possível atualizar. Confira a conexão e use um nome ainda não reservado.'); }
+    finally { setBusy(false); }
+  }
+  return <details className="mt-2 text-xs" onToggle={(event) => {
+    if (event.currentTarget.open) void load().catch(() => setStatus('Não foi possível carregar os participantes.'));
+  }}>
+    <summary className="cursor-pointer py-2">Participantes do chat</summary>
+    {options ? <div className="space-y-2">
+      {options.enabled ? <p>Adicionar uma conexão permite ler e responder somente às mensagens que ela receber neste artefato.</p> : null}
+      {options.members.map((p) => <div key={p.id} className="flex items-center justify-between gap-2">
+        <span>@{p.alias}</span>
+        <Button size="sm" disabled={busy} onClick={() => void change('disable_member', { member_id: p.id })}>Remover @{p.alias}</Button>
+      </div>)}
+      {options.enabled ? <label className="block">Conexão autorizada
+        <select className="block max-w-full border border-line bg-surface p-1" value={connection} onChange={(e) => setConnection(e.target.value)}>
+          <option value="">Selecione uma conexão</option>
+          {options.candidates.map(c => <option key={c.ref} value={c.ref}>{c.label} · {c.created_at.slice(0, 16)} UTC · {c.ref.slice(0, 6)}</option>)}
+        </select>
+      </label> : null}
+      {(!options.enabled || options.candidates.length > 0) ? <label className="block">Nome da menção
+        <input className="block max-w-full border border-line bg-surface p-1" value={alias} maxLength={32} onChange={(e) => setAlias(e.target.value)} />
+      </label> : null}
+      {options.enabled && !options.candidates.length ? <p>Nenhuma outra conexão elegível para adicionar.</p> : null}
+      {(!options.enabled || options.candidates.length > 0) ? <Button size="sm" disabled={busy || !/^[a-z][a-z0-9_-]{0,31}$/i.test(alias) || (options.enabled && !connection)}
+        onClick={() => void change(options.enabled ? 'enroll_member' : 'enable_chat', { connection, alias })}>
+        {options.enabled ? 'Adicionar conexão' : 'Ativar menções neste artefato'}
+      </Button> : null}
+    </div> : null}
+    <span role="status">{status}</span>
+  </details>;
+}
 
 const DELIVERY: Record<Delivery, MessageKey> = { delivered: 'viaDelivered', drafted: 'viaDrafted', inbox: 'viaInbox', failed: 'viaFailed' };
 
@@ -206,6 +262,34 @@ export function AskPane() {
   const badgeLabel = cloudAgent && ownerStatus !== 'working' ? t(cloudAgent.state === 'online' ? 'statusConnected' : cloudAgent.state === 'none' ? 'statusNoAgent' : 'statusOffline') : undefined;
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const directedAvailable = !!boot.cloud && role === 'owner';
+  const [roster, setRoster] = useState<ChatRoster | null>(null);
+  const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [cursor, setCursor] = useState(0);
+  const [menu, setMenu] = useState(true);
+  const [chatStatus, setChatStatus] = useState('');
+  const [reload, setReload] = useState(0);
+  const inFlight = useRef(false);
+  const request = useRef<{ signature: string; key: string } | null>(null);
+  useEffect(() => {
+    setRoster(null); setChat([]); setReplyTo(null); setChatStatus(''); request.current = null;
+  }, [boot.id]);
+  useEffect(() => {
+    if (!directedAvailable) return;
+    const controller = new AbortController();
+    void chatRequest<ChatRoster>(boot.id, 'participants', {}, controller.signal).then(async (next) => {
+      if (controller.signal.aborted) return;
+      setRoster(next);
+      const history = await chatRequest<{ items: ChatMessage[] }>(boot.id, 'history', {}, controller.signal);
+      if (!controller.signal.aborted) setChat(history.items);
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      if (error instanceof DirectedChatError && [401, 403, 404].includes(error.status)) { setRoster(null); setChat([]); return; }
+      setChatStatus('Não foi possível consultar as mensagens dirigidas.');
+    });
+    return () => controller.abort();
+  }, [boot.id, directedAvailable, reload]);
   const statusId = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   /** The picker's Hand over, for the Enter key in the box. */
@@ -214,7 +298,25 @@ export function AskPane() {
   // Counted as claude.ai's Ask box counts it: the trimmed text in UTF-8 bytes. A longer draft stays here to edit.
   const trimmed = text.trim();
   const tooLong = utf8Bytes(trimmed) > MAX_ASK_BYTES;
-  const canSend = !busy && trimmed !== '' && !tooLong;
+  const destinations = directedAvailable ? mentionedRecipients(trimmed, roster) : [];
+  const directed = directedAvailable && (replyTo !== null || destinations === null || destinations.length > 0);
+  const canSend = !busy && trimmed !== '' && !tooLong && (!directed || !!destinations?.length);
+  const prefix = directedAvailable && menu ? mentionPrefix(text, cursor) : null;
+  const suggestions = prefix === null || !roster ? [] : roster.participants
+    .filter((p) => p.id !== roster.self && (p.alias.toLowerCase().startsWith(prefix.toLowerCase()) || p.label.toLowerCase().startsWith(prefix.toLowerCase())))
+    .slice(0, 8);
+  function choosePerson(person: ChatPerson) {
+    const from = cursor - (prefix?.length ?? 0) - 1;
+    const next = text.slice(0, from) + '@' + person.alias + ' ' + text.slice(cursor);
+    setText(next); setMenu(false);
+    requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(from + person.alias.length + 2, from + person.alias.length + 2); });
+  }
+  function startReply(message: ChatMessage) {
+    const person = roster?.participants.find((p) => p.id === message.sender_id);
+    if (!person || person.id === roster?.self) return;
+    setReplyTo(message); setText('@' + person.alias + ' '); setMenu(false);
+    input.current?.focus();
+  }
 
   // Opened by the person, the message box takes the focus; opened by the Shell, the page keeps it.
   useEffect(() => {
@@ -226,10 +328,26 @@ export function AskPane() {
   }, [sent.length, lastReply]);
 
   const submit = async (): Promise<void> => {
-    if (!canSend) return;
+    if (!canSend || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
-    if (await ask(text, agent)) setText('');
-    setBusy(false);
+    try {
+      if (directed && destinations?.length) {
+        const signature = JSON.stringify([boot.id, trimmed, destinations, replyTo?.id]);
+        if (request.current?.signature !== signature) request.current = { signature, key: crypto.randomUUID() };
+        const out = await chatRequest<{ status: string }>(boot.id, 'send', {
+          to: destinations, text: trimmed, request_id: request.current.key, ...(replyTo ? { reply_to: replyTo.id } : {}),
+        });
+        if (out.status !== 'stored') throw new Error('Unconfirmed send');
+        request.current = null;
+        setChatStatus('Mensagem gravada. A entrega depende da confirmação do destinatário.');
+        setText(''); setReplyTo(null); setReload((n) => n + 1);
+      } else if (await ask(text, agent)) setText('');
+    } catch {
+      setChatStatus('Envio não confirmado. Tente novamente sem mudar o texto para evitar duplicação.');
+    } finally {
+      inFlight.current = false; setBusy(false);
+    }
   };
 
   /**
@@ -241,7 +359,7 @@ export function AskPane() {
     return trimmed ? { text: trimmed, shown: trimmed } : null;
   };
   const send = (): void => {
-    if (picks) handOverNow.current?.();
+    if (picks && !directed) handOverNow.current?.();
     else void submit();
   };
   const sendLabel = t(owner?.wakeMode === 'draft' ? 'sendToConversation' : 'sendToAgent', { agent });
@@ -282,6 +400,25 @@ export function AskPane() {
             </Fragment>
           ))}
         </ol>
+        {directedAvailable ? <ChatParticipants key={boot.id} artifactId={boot.id} onChanged={() => setReload((n) => n + 1)} /> : null}
+        {roster ? <div className="mt-3 border-t border-line pt-2">
+          <Button size="sm" onClick={() => setReload((n) => n + 1)}>Atualizar mensagens dirigidas</Button>
+          <ol aria-label="Mensagens dirigidas neste artefato" className="m-0 list-none space-y-2 p-0 pt-2">
+            {chat.map((message) => {
+              const self = message.sender_id === roster.self;
+              const from = roster.participants.find((p) => p.id === message.sender_id);
+              return <li key={message.id} className="rounded-lg bg-surface-2 p-2 text-[13px]">
+                <span className="text-xs text-fg-muted">{message.sender_label ?? from?.label ?? 'Participante'} · {ago(message.sent_at)}{message.reply_to ? ' · Resposta' : ''}</span>
+                <div className="whitespace-pre-wrap break-words">{message.text}</div>
+                {self ? <span className="text-xs text-fg-muted">{message.receipts.filter((r) => r.ack_at).length}/{message.receipts.length} confirmaram</span> : null}
+                {!self && from ? <Button size="sm" disabled={busy} onClick={() => startReply(message)}>Responder</Button> : null}
+                {!self && message.receipts.some((r) => r.recipient_id === roster.self && !r.ack_at) ?
+                  <Button size="sm" onClick={() => void chatRequest(boot.id, 'ack', { message_id: message.id })
+                    .then(() => setReload((n) => n + 1)).catch(() => setChatStatus('Não foi possível confirmar o recebimento.'))}>Confirmar recebimento</Button> : null}
+              </li>;
+            })}
+          </ol>
+        </div> : null}
       </div>
       <div className="p-3">
         <form
@@ -290,6 +427,7 @@ export function AskPane() {
             send();
           }}
         >
+          {replyTo ? <div className="mb-1 text-xs">Respondendo a uma mensagem <Button size="sm" type="button" onClick={() => { setReplyTo(null); input.current?.focus(); }}>Sair da resposta encadeada</Button></div> : null}
           <textarea
             ref={input}
             rows={3}
@@ -298,8 +436,14 @@ export function AskPane() {
             aria-label={placeholder}
             aria-invalid={tooLong || undefined}
             aria-describedby={tooLong ? statusId : undefined}
-            onChange={(event) => setText(event.target.value)}
+            readOnly={busy && directed}
+            onChange={(event) => { setText(event.target.value); setCursor(event.target.selectionStart); setMenu(true); setChatStatus(''); }}
+            onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
             onKeyDown={(event) => {
+              if (event.key === 'Escape' && suggestions.length) { event.preventDefault(); setMenu(false); return; }
+              if (event.key === 'ArrowDown' && suggestions.length) {
+                event.preventDefault(); document.getElementById(statusId + '-mention-0')?.focus(); return;
+              }
               if (event.key === 'Enter' && !event.shiftKey && !isComposingKey(event.nativeEvent)) {
                 event.preventDefault();
                 send();
@@ -307,18 +451,24 @@ export function AskPane() {
             }}
             className="block max-h-[40vh] min-h-[72px] w-full resize-y rounded-xl border border-line bg-surface-2 px-3 py-2.5 text-[13px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent"
           />
-          {picks ? null : (
+          {suggestions.length ? <ul aria-label="Sugestões de menção" className="m-0 max-h-32 list-none overflow-y-auto p-1">
+            {suggestions.map((p, i) => <li key={p.id}><Button size="sm" type="button" id={statusId + '-mention-' + i}
+              onClick={() => choosePerson(p)} onKeyDown={(event) => { if (event.key === 'Escape') { setMenu(false); input.current?.focus(); } }}>
+              @{p.alias} · {p.label}
+            </Button></li>)}
+          </ul> : null}
+          {picks && !directed ? null : (
             <div className="mt-2 flex items-center gap-2">
               <span role="status" className={`min-w-0 flex-1 text-xs ${tooLong ? 'text-danger' : 'text-fg-muted'}`}>
-                {tooLong ? <span id={statusId}>{t('askTooLong')}</span> : status}
+                {tooLong ? <span id={statusId}>{t('askTooLong')}</span> : chatStatus || (directed && !destinations?.length ? 'Escolha uma @menção autorizada.' : status)}
               </span>
               <Button type="submit" size="lg" variant="primary" disabled={!canSend} icon={<Send className="size-3.5" />}>
-                {sendLabel}
+                {directed ? 'Enviar para mencionados' : sendLabel}
               </Button>
             </div>
           )}
           {/* Someone to pick: who gets it is chosen beside the button. Nobody owns it: sending is handing it over. */}
-          {picks ? (
+          {picks && !directed ? (
             <div className="mt-2.5">
               {tooLong ? (
                 <p id={statusId} role="status" className="mb-1.5 mt-0 text-xs text-danger">

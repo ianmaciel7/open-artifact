@@ -319,6 +319,29 @@ export class McpStore {
     return row && { tokenId: row.token_id, clientId: row.client_id, userId: row.user_id, resource: row.resource, createdAt: row.created_at };
   }
 
+  /**
+   * Resolve the authenticated MCP caller to an explicit binding in a chat's
+   * roster. Bindings are supplied by the server after checking conversation
+   * membership, never by the client or by matching a display name.
+   * Refresh of the same grant keeps its participant ID. A new grant requires explicit enrollment.
+   */
+  async chatParticipantForCaller(
+    caller: { tokenId: string; userId: string },
+    resource: string,
+    roster: readonly { clientId: string; userId: string; grantId: string; participantId: string }[],
+  ): Promise<string | null> {
+    const row = await this.#driver.get<{ client_id: string; scopes: string }>(
+      `SELECT g.client_id, t.scopes
+         FROM oauth_grants g JOIN agent_tokens t ON t.id = g.token_id
+        WHERE g.token_id = ? AND g.user_id = ? AND t.user_id = ?
+          AND g.resource = ? AND t.revoked_at IS NULL AND t.access_expires_at > ?`,
+      [caller.tokenId, caller.userId, caller.userId, resource, this.#iso()],
+    );
+    if (!row || !parseList(row.scopes).includes('comments')) return null;
+    const matches = roster.filter((entry) => entry.clientId === row.client_id && entry.userId === caller.userId && entry.grantId === caller.tokenId);
+    return matches.length === 1 ? matches[0]!.participantId : null;
+  }
+
   /** A user's unrevoked OAuth grants with their clients, newest first. */
   async connectedApps(userId: string): Promise<ConnectedAppRecord[]> {
     const rows = await this.#driver.all<{ token_id: string; client_id: string; name: string | null; client_uri: string | null; scopes: string; created_at: string; used_at: string | null }>(
