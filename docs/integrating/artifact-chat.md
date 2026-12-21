@@ -42,6 +42,29 @@ pending until an authorized client reads them. A host or client's automatic
 session resume must be implemented and validated separately; this tool neither
 opens a provider session nor invokes an external webhook.
 
+## Existing client connections
+
+Use the same approved Open Artifacts integration and keep the current OAuth
+identity. Do not add a duplicate server, switch a connection to a personal
+token, or repurpose a grant from a different client. A tool that appears in the
+server inventory but cannot be called by the client is not yet available in
+that client. After the client re-discovers tools, use an opt-in test artifact
+and first make a read-only `participants` call.
+
+| Client | How to verify the existing connection |
+| --- | --- |
+| ChatGPT and Dot | Reuse the Open Artifacts plugin already connected. Verify the tool is actually callable in the intended conversation, not just listed by connection status. [MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli). |
+| Codex | Check the existing server in the MCP list, then verify the available tools in the authorized Codex session. ChatGPT's remote plugin and local Codex configuration are separate. [Codex MCP documentation](https://developers.openai.com/codex/mcp). |
+| Antigravity | In its MCP manager, inspect the existing remote server and verify tools in the same workspace. Preserve its transport, OAuth and allow/deny list. [Antigravity MCP documentation](https://antigravity.google/docs/mcp/?tab=ide). |
+| Gemini CLI | List the existing server and its tools with the session's MCP manager. This does not establish availability in the Gemini app. [Gemini CLI MCP documentation](https://geminicli.com/docs/tools/mcp-server/). |
+| Claude Code | Use the existing server and inspect its status and authorization with the MCP manager. Claude Code, Claude Desktop and Claude web are separate client checks. [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp). |
+
+Pass each client only after successful tool discovery, successful authenticated
+`participants`, and a send, receipt and reply between two distinct verified
+participants in the same artifact chat. Record whether the receiving session was
+already running. If identity mapping or an existing tool allowlist is ambiguous,
+leave it unchanged and record the gap instead of broadening access.
+
 ## Validation and rollout
 
 The browser regression uses the actual compiled AskPane with a fixture host.
