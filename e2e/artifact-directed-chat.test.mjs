@@ -40,7 +40,8 @@ test('existing Ask pane sends, receives and acknowledges through the real SQLite
     });
     const page = await browser.newPage();
     page.setDefaultTimeout(4_000);
-    let fallback = 0, sendAttempts = 0;
+    await page.clock.install();
+    let fallback = 0, sendAttempts = 0, historyReads = 0;
     const browserErrors = [];
     page.on('pageerror', e => browserErrors.push(e.message));
     await page.route('**/*', async r => {
@@ -51,6 +52,7 @@ test('existing Ask pane sends, receives and acknowledges through the real SQLite
       if (url.pathname.endsWith('.artifacts.ask')) { fallback++; return r.fulfill({ json: { status: 'delivered' } }); }
       if (url.pathname !== '/api/open-artifacts.artifacts.chat') return r.abort();
       const body = r.request().postDataJSON();
+      if (body.action === 'history') historyReads++;
       const response = await host.fetch(url.pathname, { cookie, origin: APP, body });
       if (body.action === 'send' && ++sendAttempts === 1) {
         assert.equal(response.status, 200);
@@ -106,17 +108,31 @@ test('existing Ask pane sends, receives and acknowledges through the real SQLite
     await call(gpt, { action: 'ack', message_id: root.id });
     const reply = await call(claude, { action: 'send', to: ['Ian'], text: 'Resposta pelo MCP', request_id: 'reply-fixture-claude', reply_to: root.id });
     assert.equal(reply.thread_id, root.thread_id);
-    await refresh.click();
+    // Foregrounding the same artifact must show a real MCP reply without a manual refresh.
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await page.getByText('1/4 confirmaram').waitFor();
+    await page.getByText('1 mensagem aguardando confirmação', { exact: true }).waitFor();
     const row = page.getByRole('listitem').filter({ hasText: 'Resposta pelo MCP' });
     await row.getByRole('button', { name: 'Confirmar recebimento' }).click();
     await row.getByRole('button', { name: 'Confirmar recebimento' }).waitFor({ state: 'hidden' });
+    await page.getByText('1 mensagem aguardando confirmação', { exact: true }).waitFor({ state: 'hidden' });
     await row.getByRole('button', { name: 'Responder', exact: true }).click();
     await input.fill('@Claude Recebido na mesma conversa');
     await send.click();
     await page.getByText('Recebido na mesma conversa', { exact: false }).waitFor();
     const next = (await call(claude, { action: 'pending' })).deliveries.find(m => m.reply_to === reply.id);
     assert.equal(next.thread_id, root.thread_id);
+    await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }));
+    const readsWhileHidden = historyReads;
+    const queued = await call(claude, { action: 'send', to: ['Ian'], text: 'Recebida com painel aberto', request_id: 'reply-poll-clause', reply_to: root.id });
+    assert.equal(queued.thread_id, root.thread_id);
+    await page.clock.fastForward(31_000);
+    assert.equal(historyReads, readsWhileHidden, 'the hidden pane must not poll');
+    assert.equal(await page.getByText('Recebida com painel aberto', { exact: true }).count(), 0);
+    await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' }));
+    await page.clock.fastForward(31_000);
+    await page.getByText('Recebida com painel aberto', { exact: true }).waitFor();
+    await page.getByText('1 mensagem aguardando confirmação', { exact: true }).waitFor();
     await input.fill('Pedido sem destinatário');
     await page.getByRole('button', { name: /send/i }).last().click();
     assert.equal(fallback, 1);
