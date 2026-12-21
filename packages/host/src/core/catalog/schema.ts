@@ -513,6 +513,17 @@ export const MIGRATIONS: readonly Migration[] = [
       )`,
     ],
   },
+  {
+    version: 22,
+    name: 'artifact-chat',
+    statements: [
+      'CREATE TABLE artifact_chat_members (artifact_id TEXT NOT NULL, participant_id TEXT NOT NULL, alias TEXT NOT NULL, label TEXT NOT NULL, user_id TEXT NOT NULL, client_id TEXT NOT NULL, grant_id TEXT NOT NULL, disabled_at TEXT, PRIMARY KEY (artifact_id, participant_id), UNIQUE (artifact_id, user_id, grant_id))',
+      'CREATE UNIQUE INDEX artifact_chat_alias ON artifact_chat_members (artifact_id, alias COLLATE NOCASE) WHERE disabled_at IS NULL',
+      'CREATE TABLE artifact_chat_messages (id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, thread_id TEXT NOT NULL, reply_to TEXT, sender_id TEXT NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL, text TEXT NOT NULL, sent_at TEXT NOT NULL, UNIQUE (artifact_id, sender_id, request_id))',
+      'CREATE TABLE artifact_chat_deliveries (message_id TEXT NOT NULL, recipient_id TEXT NOT NULL, ack_at TEXT, PRIMARY KEY (message_id, recipient_id))',
+      'CREATE INDEX artifact_chat_pending ON artifact_chat_deliveries (recipient_id, message_id) WHERE ack_at IS NULL',
+    ],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

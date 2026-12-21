@@ -1,3 +1,4 @@
+import { artifactChatRoutes } from '../src/core/app/chat.ts';
 /**
  * A host for the remote MCP tests: a fresh catalog (node:sqlite in a temp folder) on a movable clock, the MCP handler
  * (`/mcp`, discovery, `/oauth/*`) with real artifact files over a temp data folder, fake types and a fake action
@@ -233,7 +234,8 @@ export async function makeMcpHost(
     ...(options.registrationRate ? { registrationRate: options.registrationRate } : {}),
     ...(options.eventHeartbeat ? { eventHeartbeat: options.eventHeartbeat } : {}),
   });
-  const apps = connectedAppRoutes(new Router());
+  const apps = connectedAppRoutes(new Router<BaseCtx & { access: AccessCache }>());
+  artifactChatRoutes(apps);
   const session = sessionCookie(config).name;
 
   const host: McpHost = {
@@ -267,7 +269,7 @@ export async function makeMcpHost(
       }
       const method = init.method ?? (body === undefined ? 'GET' : 'POST');
       const request = new Request(path.startsWith('http') ? path : `${APP}${path}`, { method, headers, ...(body === undefined ? {} : { body }), ...(init.signal ? { signal: init.signal } : {}) });
-      return path.startsWith('/api/') ? apps.handle(request, ctx) : handler(request, ctx);
+      return path.startsWith('/api/') ? apps.handle(request, { ...ctx, access: services.access }) : handler(request, ctx);
     },
     async person(name) {
       const user = await catalog.createUser({ name, email: `${name.toLowerCase()}@example.com`, emailVerified: true });

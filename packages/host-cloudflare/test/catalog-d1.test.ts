@@ -35,6 +35,21 @@ test('the catalog scenarios pass on real local D1', { skip: !existsSync(join(rep
   check(run('miniflare'));
 });
 
+test('directed chat keeps grant and inbox boundaries on real local D1', {
+  skip: !existsSync(join(repo, 'deploy/cloudflare/node_modules/wrangler')) && 'deploy/cloudflare has no node_modules',
+}, () => {
+  const child = spawnSync(process.execPath, ['--import', hooks, '--test', '--test-reporter=tap',
+    join(repo, 'packages/host/test/mcp-artifact-chat.test.ts'),
+    join(repo, 'packages/host/test/mcp-chat-identity.test.ts')],
+  { cwd: repo, encoding: 'utf8', env: { ...withoutTestContext(process.env), OA_TEST_D1: 'miniflare' }, timeout: 120_000 });
+  const output = `${child.stdout}\n${child.stderr}`;
+  assert.equal(child.status, 0, output.slice(-4000));
+  const passed = Number(/^# pass (\d+)/m.exec(output)?.[1] ?? 0);
+  const total = Number(/^# tests (\d+)/m.exec(output)?.[1] ?? 0);
+  assert.ok(total >= 3, output.slice(-4000));
+  assert.equal(passed, total, output.slice(-4000));
+});
+
 /** Every scenario but the SQLite-only ones ran and passed. */
 function check({ passed, failed, total, output }: { passed: number; failed: number; total: number; output: string }): void {
   assert.equal(failed, 0, output.slice(-4000));
