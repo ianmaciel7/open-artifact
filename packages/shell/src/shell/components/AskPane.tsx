@@ -270,6 +270,7 @@ export function AskPane() {
   const [menu, setMenu] = useState(true);
   const [chatStatus, setChatStatus] = useState('');
   const [reload, setReload] = useState(0);
+  const readingChat = useRef<AbortController | null>(null);
   const inFlight = useRef(false);
   const request = useRef<{ signature: string; key: string } | null>(null);
   useEffect(() => {
@@ -278,6 +279,7 @@ export function AskPane() {
   useEffect(() => {
     if (!directedAvailable) return;
     const controller = new AbortController();
+    readingChat.current = controller;
     void chatRequest<ChatRoster>(boot.id, 'participants', {}, controller.signal).then(async (next) => {
       if (controller.signal.aborted) return;
       setRoster(next);
@@ -287,9 +289,40 @@ export function AskPane() {
       if (controller.signal.aborted) return;
       if (error instanceof DirectedChatError && [401, 403, 404].includes(error.status)) { setRoster(null); setChat([]); return; }
       setChatStatus('Não foi possível consultar as mensagens dirigidas.');
+    }).finally(() => {
+      if (readingChat.current === controller) readingChat.current = null;
     });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (readingChat.current === controller) readingChat.current = null;
+    };
   }, [boot.id, directedAvailable, reload]);
+  const chatEnabled = roster !== null && directedAvailable;
+  useEffect(() => {
+    // AskPane is unmounted when closed. Never poll for an unenrolled artifact
+    // or an invisible/offline tab; polling never delivers or acknowledges a message.
+    if (!chatEnabled) return;
+    let lastRefresh = -Infinity;
+    const refreshIfVisible = () => {
+      if (document.visibilityState !== 'visible' || !navigator.onLine || readingChat.current || inFlight.current) return;
+      const now = performance.now();
+      if (now - lastRefresh < 1_000) return; // The same foreground event can also focus the window.
+      lastRefresh = now;
+      setReload((n) => n + 1);
+    };
+    const poll = window.setInterval(refreshIfVisible, 30_000);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    window.addEventListener('focus', refreshIfVisible);
+    window.addEventListener('online', refreshIfVisible);
+    return () => {
+      window.clearInterval(poll);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+      window.removeEventListener('focus', refreshIfVisible);
+      window.removeEventListener('online', refreshIfVisible);
+    };
+  }, [boot.id, chatEnabled]);
+  const pendingCount = roster ? chat.filter((message) =>
+    message.receipts.some((r) => r.recipient_id === roster.self && !r.ack_at)).length : 0;
   const statusId = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   /** The picker's Hand over, for the Enter key in the box. */
@@ -402,7 +435,12 @@ export function AskPane() {
         </ol>
         {directedAvailable ? <ChatParticipants key={boot.id} artifactId={boot.id} onChanged={() => setReload((n) => n + 1)} /> : null}
         {roster ? <div className="mt-3 border-t border-line pt-2">
-          <Button size="sm" onClick={() => setReload((n) => n + 1)}>Atualizar mensagens dirigidas</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => setReload((n) => n + 1)}>Atualizar mensagens dirigidas</Button>
+            <span role="status" aria-live="polite" aria-atomic="true" className="text-xs text-fg-muted">
+              {pendingCount > 0 ? (pendingCount === 1 ? '1 mensagem aguardando confirmação' : pendingCount + ' mensagens aguardando confirmação') : ''}
+            </span>
+          </div>
           <ol aria-label="Mensagens dirigidas neste artefato" className="m-0 list-none space-y-2 p-0 pt-2">
             {chat.map((message) => {
               const self = message.sender_id === roster.self;
