@@ -11,7 +11,7 @@
 - **Your own page, whole**: no template, framework or build step. The page's `<title>` is the artifact's title.
 - **Runtime capabilities you declare**: the page asks `window.openArtifacts.use("db")` (`window.claude` is the same object, for pages written for claude.ai) for a small shared database, uploads, a file to save, who is viewing, live messages between open views, comments, one of your model sources (`sample`) and tools of your connectors (`mcp`). Only what the agent declares is granted, and you allow models and connectors yourself.
 - **Live**: every open view reloads when `index.html` or the declaration changes; database writes show in every view at once.
-- **Comments**: with `comments` declared, threads are kept beside the page and answered by the agent.
+- **Comments**: with `comments` declared, threads are kept beside the page and answered by the agent. In comment mode (the Comments button or Alt+C; Esc leaves it) on a page that places no anchors itself, the element under the pointer is outlined with what it is called and its size (`button "Save" · 120×32`); a click comments on it, and the agent gets that name with the element's selector, size, the point clicked within it and the viewport. Outside comment mode the page's own clicks are untouched.
 - **On a site too**: a page published to a site (self-hosted Node, or Cloudflare) runs there for everyone it is shared with, each person on a page host of their own; the database, comments and uploads sync both ways with this computer.
 
 ## How to use (for users)

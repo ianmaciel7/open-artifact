@@ -873,11 +873,98 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     const y = ev && r.height ? (ev.clientY - r.top) / r.height : 0.5;
     return { path: cssPath(el), x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
   }
+  /** Whitespace collapsed and trimmed, at most `max` characters (an ellipsis marks the cut). */
+  function squeeze(value: unknown, max: number): string {
+    const text = String(value || '').replace(/\s+/g, ' ').trim();
+    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  }
+  /** The ARIA roles the common elements have without a `role` attribute. */
+  const IMPLICIT_ROLES: Record<string, string> = {
+    button: 'button', select: 'combobox', textarea: 'textbox', img: 'img', nav: 'navigation', main: 'main', header: 'banner',
+    footer: 'contentinfo', aside: 'complementary', form: 'form', table: 'table', ul: 'list', ol: 'list', li: 'listitem',
+    dialog: 'dialog', h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading',
+  };
+  const INPUT_ROLES: Record<string, string> = { checkbox: 'checkbox', radio: 'radio', button: 'button', submit: 'button', reset: 'button', range: 'slider', search: 'searchbox' };
+  /** A table's own entry only: a page's tag or `type` named `constructor` finds nothing. */
+  const own = (table: Record<string, string>, key: string): string => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : '');
+  function roleOf(el: Element): string {
+    const given = squeeze(el.getAttribute('role'), 40).split(' ')[0];
+    if (given) return given;
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'a') return el.getAttribute('href') !== null ? 'link' : '';
+    if (tag === 'input') {
+      const type = String(el.getAttribute('type') || 'text').toLowerCase();
+      return type === 'hidden' ? '' : own(INPUT_ROLES, type) || 'textbox';
+    }
+    return own(IMPLICIT_ROLES, tag);
+  }
+  /** The name the page gave the element itself: aria-label, aria-labelledby, its label, alt, title or placeholder. */
+  function givenName(el: Element): string {
+    const aria = squeeze(el.getAttribute('aria-label'), 60);
+    if (aria) return aria;
+    const ids = squeeze(el.getAttribute('aria-labelledby'), 400);
+    if (ids) {
+      const named = ids
+        .split(' ')
+        .map((id) => document.getElementById(id)?.textContent || '')
+        .join(' ');
+      if (squeeze(named, 60)) return squeeze(named, 60);
+    }
+    const labels = (el as HTMLInputElement).labels;
+    if (labels && labels.length && squeeze(labels[0].textContent, 60)) return squeeze(labels[0].textContent, 60);
+    for (const attr of ['alt', 'title', 'placeholder']) {
+      const value = squeeze(el.getAttribute(attr), 60);
+      if (value) return value;
+    }
+    return '';
+  }
+  /** A stable handle the page's own markup gives the element: its id or a test/data attribute. */
+  function handleOf(el: Element): string {
+    if (el.id && /^[A-Za-z][\w-]*$/.test(el.id)) return `#${el.id}`;
+    for (const attr of ['data-testid', 'data-test', 'data-id', 'data-name', 'name']) {
+      const value = squeeze(el.getAttribute(attr), 60);
+      if (value) return `[${attr}="${value.replace(/"/g, "'")}"]`;
+    }
+    return '';
+  }
+  /** `tag.class1.class2`: the element's tag and its first two plain class names. */
+  function tagAndClasses(el: Element): string {
+    const classes = squeeze(el.getAttribute('class'), 400)
+      .split(' ')
+      .filter((name) => /^[A-Za-z_-][\w-]*$/.test(name))
+      .slice(0, 2);
+    return [el.tagName.toLowerCase(), ...classes].join('.');
+  }
+  /**
+   * What a person would call the element: the role and the name the page gave it (`button "Save"`), else its id or a
+   * test attribute (`div#summary`), else its role and words (`heading "Results"`), else its tag and classes with any
+   * words (`p.note "Due Friday"`). Always the element itself, never an ancestor, so the name matches the outline.
+   */
+  function elementName(el: Element): string {
+    const tag = el.tagName.toLowerCase();
+    const role = roleOf(el);
+    const given = givenName(el);
+    if (given) return `${role || tag} "${given}"`;
+    const handle = handleOf(el);
+    if (handle) return `${role || tag}${role ? ' ' : ''}${handle}`;
+    const words = squeeze(el.textContent, 40);
+    if (role) return words ? `${role} "${words}"` : role;
+    return words ? `${tagAndClasses(el)} "${words}"` : tagAndClasses(el);
+  }
   function labelFor(el: Element | null): string {
-    const text = String((el && (el.getAttribute('aria-label') || el.textContent)) || '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    return text ? text.slice(0, 80) : el ? el.tagName.toLowerCase() : 'the page';
+    return el ? squeeze(elementName(el), 80) : 'the page';
+  }
+  /** What the agent gets beside the label: where the element is found again, its size, the point and the viewport. */
+  function detailFor(el: Element | null, anchor: PageElementAnchor): string {
+    if (!el || !el.getBoundingClientRect) return '';
+    const r = el.getBoundingClientRect();
+    const parts = [
+      anchor.path ? `selector ${anchor.path}` : '',
+      `size ${Math.round(r.width)}×${Math.round(r.height)} px`,
+      `point ${Math.round(anchor.x * 100)}% × ${Math.round(anchor.y * 100)}% of it`,
+      typeof window.innerWidth === 'number' && typeof window.innerHeight === 'number' ? `viewport ${window.innerWidth}×${window.innerHeight}` : '',
+    ];
+    return parts.filter(Boolean).join(' · ');
   }
   /** A document point (or an element: its centre) as a viewport point. */
   function viewportPoint(at: Element | PagePoint | null | undefined): PagePoint | null {
@@ -993,6 +1080,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   let cursorStyle: HTMLStyleElement | null = null;
   /** The outline of the element under the pointer while commenting, as in the editors. */
   let hoverBox: HTMLDivElement | null = null;
+  /** The element's name and size beside that outline. */
+  let hoverTag: HTMLDivElement | null = null;
   let hoverFrame = 0;
   let hoverEvent: MouseEvent | null = null;
   function fallbackTarget(ev: Event): Element | null {
@@ -1005,6 +1094,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     const el = ev ? fallbackTarget(ev) : null;
     if (!el || el === document.documentElement || el === document.body || !el.getBoundingClientRect) {
       if (hoverBox) hoverBox.style.display = 'none';
+      if (hoverTag) hoverTag.style.display = 'none';
       return;
     }
     if (!hoverBox) {
@@ -1022,6 +1112,48 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     }
     const r = el.getBoundingClientRect();
     Object.assign(hoverBox.style, { display: 'block', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    paintHoverTag(el, r);
+  }
+  /**
+   * The tag beside the outline: what the element is called and its size, so the person knows what they are about to
+   * comment on. Its words are the page's (set as text, never markup); it takes no pointer and stays out of the
+   * accessibility tree (the composer says the same name). On the document element, outside the body the pins watch.
+   */
+  function paintHoverTag(el: Element, r: DOMRect): void {
+    if (!hoverTag) {
+      hoverTag = document.createElement('div');
+      hoverTag.setAttribute('aria-hidden', 'true');
+      hoverTag.setAttribute('data-open-artifacts-hover-tag', '');
+      Object.assign(hoverTag.style, {
+        position: 'fixed',
+        zIndex: '2147483647',
+        pointerEvents: 'none',
+        boxSizing: 'border-box',
+        maxWidth: '320px',
+        overflow: 'hidden',
+        whiteSpace: 'nowrap',
+        textOverflow: 'ellipsis',
+        padding: '2px 6px',
+        borderRadius: '4px',
+        background: 'rgba(17, 17, 17, 0.88)',
+        color: '#fff',
+        font: '500 11px/16px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+      });
+      document.documentElement.append(hoverTag);
+    }
+    hoverTag.textContent = `${labelFor(el)} · ${Math.round(r.width)}×${Math.round(r.height)}`;
+    hoverTag.style.display = 'block';
+    const tagWidth = hoverTag.offsetWidth || 0;
+    const tagHeight = hoverTag.offsetHeight || 20;
+    const gap = 4;
+    const viewWidth = typeof window.innerWidth === 'number' ? window.innerWidth : Infinity;
+    const viewHeight = typeof window.innerHeight === 'number' ? window.innerHeight : Infinity;
+    // Above the outline, else below it, else just inside its top edge; never past the viewport's sides.
+    const above = r.top - tagHeight - gap;
+    const below = r.bottom + gap;
+    const top = above >= 0 ? above : below + tagHeight <= viewHeight ? below : Math.max(0, r.top + gap);
+    const left = Math.max(0, Math.min(r.left, viewWidth - tagWidth));
+    Object.assign(hoverTag.style, { left: `${left}px`, top: `${top}px` });
   }
   function fallbackMove(ev: MouseEvent): void {
     hoverEvent = ev;
@@ -1030,6 +1162,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   function fallbackLeave(): void {
     hoverEvent = null;
     if (hoverBox) hoverBox.style.display = 'none';
+    if (hoverTag) hoverTag.style.display = 'none';
   }
   function fallbackClick(ev: MouseEvent): void {
     if (!commentsMode || anchors) return;
@@ -1038,7 +1171,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     const el = fallbackTarget(ev);
     fallbackLeave();
     const anchor = anchorFor(el, ev);
-    call<{ opened: boolean }>('comments', 'compose', { anchor, at: { x: ev.clientX, y: ev.clientY }, label: labelFor(el), click: true })
+    const detail = detailFor(el, anchor);
+    call<{ opened: boolean }>('comments', 'compose', { anchor, at: { x: ev.clientX, y: ev.clientY }, label: labelFor(el), ...(detail ? { detail } : {}), click: true })
       .then((r) => {
         fallbackDraft = r && r.opened ? anchor : null;
         queuePlaced();
