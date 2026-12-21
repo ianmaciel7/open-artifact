@@ -1239,6 +1239,8 @@ describe('MCP tools', () => {
 
     const snap = await host.tool(adaToken, 'Artifact', { action: 'call', url, name: 'snapshot', args: { width: 800, height: 600 } });
     assert.ok(!snap.error, JSON.stringify(snap));
+    // No picture here: the type instructions promise image, outline and problems only on a computer (#122).
+    for (const key of ['image', 'outline', 'problems']) assert.equal(key in snap, false, key);
     assert.equal(snap.read_only, true);
     assert.equal(snap.width, 800);
     assert.equal(snap.height, 600);
