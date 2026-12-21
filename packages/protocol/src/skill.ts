@@ -231,7 +231,10 @@ const STEP_FILL = `**Fill it.** The result carries the artifact's \`url\`, its \
    \`instructions\`. Follow those instructions exactly: they say which files to write into \`root\` (with your own file
    tools) and how to check them (\`Artifact {action: "call", url, name: "check"}\`); fix what the check reports. To see
    the page as the person will, when you can look at images, \`Artifact {action: "call", url, name: "snapshot"}\`
-   returns a screenshot's path. Never run the type's own \`scripts/cli.mjs open | serve | share | wait\`: the daemon
+   may return a local screenshot path or a temporary read-only URL. Inspect the image directly or open the URL
+   with an authorized browser if allowed. Keep temporary URLs private. If inspection is unavailable, report
+   that visual verification was not performed. Never claim a visual check from a URL alone.
+   Never run the type's own \`scripts/cli.mjs open | serve | share | wait\`: the daemon
    serves the page.`;
 
 const SHOW_HEAD = `**Show it.** If the create result says \`open: "after_first_write"\` (the default when your app shows pages), the

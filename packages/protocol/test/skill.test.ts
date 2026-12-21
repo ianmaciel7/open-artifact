@@ -29,6 +29,14 @@ import {
 const repo = resolve(import.meta.dirname, '..', '..', '..');
 const SKILL_FILE = join(repo, 'skills', 'open-artifacts', 'SKILL.md');
 
+test('skill: distinguish local screenshots from hosted previews and report unavailable inspection', () => {
+  const body = renderSkill().replace(/\s+/g, ' ');
+  assert.match(body, /local screenshot path or a temporary read-only URL/);
+  assert.match(body, /Keep temporary URLs private/);
+  assert.match(body, /visual verification was not performed/);
+  assert.doesNotMatch(body, /returns a screenshot's path/);
+});
+
 test('skill: the default rendering is SKILL.md as committed, byte for byte', (t) => {
   let committed: string;
   try {
