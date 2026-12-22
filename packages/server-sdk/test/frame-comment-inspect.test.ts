@@ -118,7 +118,15 @@ function page() {
   const pointer = (target: FakeElement, x: number, y: number) => ({ target, clientX: x, clientY: y, preventDefault: () => undefined, stopPropagation: () => undefined });
   const tag = () => documentElement.children.find((child) => 'data-open-artifacts-hover-tag' in child.attrs);
   const composes = () => posts.filter((p) => p.__frame_cap && p.cap === 'comments' && p.method === 'compose').map((p) => p.args[0]);
-  return { receive, fire, pointer, tag, composes, docListeners, body };
+  const key = (k: string, code: string, extra: Packet = {}) => {
+    const ev: Packet = { key: k, code, altKey: false, ctrlKey: false, metaKey: false, repeat: false, isComposing: false, defaultPrevented: false, target: body, prevented: false, ...extra };
+    ev.preventDefault = () => { ev.prevented = true; };
+    fire('keydown', ev);
+    return ev;
+  };
+  const marked = (attr: string) => documentElement.children.filter((child) => attr in child.attrs);
+  const inspects = () => posts.filter((p) => p.__frame_inspect === true).map((p) => ({ on: p.on, grid: p.grid }));
+  return { receive, fire, pointer, tag, composes, docListeners, body, key, marked, posts, inspects };
 }
 
 describe('comment mode names what it points at', () => {
@@ -190,5 +198,98 @@ describe('comment mode names what it points at', () => {
     const tag = p.tag()!;
     assert.equal(tag.style.top, '44px');
     assert.equal(tag.style.left, '0px');
+  });
+});
+
+describe('inspect mode names, sizes and measures what it points at, and shows a layout grid', () => {
+  const inspectOn = (p: ReturnType<typeof page>, grid = false) => p.receive({ __open_artifacts_inspect: true, on: true, grid });
+
+  it('follows the pointer only while on, and never takes the page\'s clicks', () => {
+    const p = page();
+    assert.ok(!p.docListeners.has('mousemove'), 'nothing followed before inspect mode');
+    inspectOn(p);
+    assert.ok(p.docListeners.has('mousemove'), 'the pointer is followed');
+    assert.ok(!p.docListeners.has('click'), 'no click listener: the page stays usable');
+    p.receive({ __open_artifacts_inspect: true, on: false });
+    assert.ok(!p.docListeners.has('mousemove'));
+  });
+
+  it('puts the distances to the parent\'s edges in the tag, and draws them as guides', () => {
+    const p = page();
+    inspectOn(p);
+    const card = element('div', { attrs: { class: 'card' }, rect: [100, 50, 400, 300], parent: p.body });
+    const save = element('button', { text: 'Save', rect: [124, 66, 120, 32], parent: card });
+    p.fire('mousemove', p.pointer(save, 130, 70));
+    assert.equal(p.tag()!.textContent, 'button "Save" · 120×32 · ↑16 ←24 →256 ↓252 to parent');
+    const guides = p.marked('data-open-artifacts-inspect-guide');
+    assert.equal(guides.length, 9, 'the parent\'s outline, four lines and four lengths');
+    assert.ok(guides.every((g) => g.attrs['aria-hidden'] === 'true' && g.style.pointerEvents === 'none'));
+    const [outline, ...rest] = guides;
+    assert.deepEqual([outline.style.left, outline.style.top, outline.style.width, outline.style.height], ['100px', '50px', '400px', '300px']);
+    const labels = rest.slice(4).map((l) => l.textContent);
+    assert.deepEqual(labels, ['16', '256', '252', '24'], 'top, right, bottom, left');
+    p.fire('mouseleave', {});
+    assert.ok(guides.every((g) => g.style.display === 'none'), 'gone with the pointer');
+  });
+
+  it('measures to the viewport when the element has no parent element to measure to', () => {
+    const p = page();
+    inspectOn(p);
+    const free = element('section', { id: 'hero', rect: [0, 0, 1280, 200], parent: null });
+    p.fire('mousemove', p.pointer(free, 10, 10));
+    assert.equal(p.tag()!.textContent, 'section#hero · 1280×200 · ↑0 ←0 →0 ↓600 to viewport');
+  });
+
+  it('keeps the comment-mode tag as it was when inspect mode is off, and its distances when both are on', () => {
+    const p = page();
+    p.receive({ __open_artifacts_comments: true, op: 'mode', on: true });
+    const card = element('div', { rect: [0, 0, 200, 100], parent: p.body });
+    const save = element('button', { text: 'Save', rect: [10, 10, 50, 20], parent: card });
+    p.fire('mousemove', p.pointer(save, 12, 12));
+    assert.equal(p.tag()!.textContent, 'button "Save" · 50×20');
+    inspectOn(p);
+    assert.equal(p.tag()!.textContent, 'button "Save" · 50×20 · ↑10 ←10 →140 ↓70 to parent');
+    // Comment mode ends; inspecting goes on following the pointer.
+    p.receive({ __open_artifacts_comments: true, op: 'mode', on: false });
+    assert.ok(p.docListeners.has('mousemove') && !p.docListeners.has('click'));
+  });
+
+  it('shows the grid for the viewport\'s width, G hides it, and Esc leaves inspect mode with everything it drew', () => {
+    const p = page();
+    inspectOn(p, true);
+    const grid = p.marked('data-open-artifacts-inspect-grid');
+    assert.equal(grid.length, 3, 'baseline rows, columns and their note');
+    assert.ok(grid.every((g) => g.style.display === 'block' && g.style.pointerEvents === 'none' && g.attrs['aria-hidden'] === 'true'));
+    const [rows, cols, note] = grid;
+    assert.equal(note.textContent, '12 columns · 24 px gutter · 24 px margin · 8 px rows · G hides');
+    // 1280 wide: 24 px margins leave 1232, less eleven 24 px gutters, over twelve columns: 80.66… px each.
+    assert.equal(cols.style.left, '24px');
+    assert.equal(cols.style.width, '1232px');
+    assert.match(cols.style.backgroundImage, /^repeating-linear-gradient\(to right, rgba\(255, 0, 0, 0\.1\) 0 80\.66/);
+    assert.match(rows.style.backgroundImage, /transparent 1px 8px\)$/);
+    const g = p.key('g', 'KeyG');
+    assert.ok(g.prevented);
+    assert.ok(grid.every((box) => box.style.display === 'none'), 'G hid the grid');
+    p.key('g', 'KeyG');
+    assert.ok(grid.every((box) => box.style.display === 'block'), 'G showed it again');
+    p.key('Escape', 'Escape');
+    assert.ok(grid.every((box) => box.style.display === 'none'));
+    assert.ok(!p.docListeners.has('mousemove'), 'inspect mode is off');
+    assert.deepEqual(p.inspects(), [{ on: true, grid: false }, { on: true, grid: true }, { on: false, grid: false }], 'the shell is told each time');
+  });
+
+  it('leaves G and Esc to the page outside inspect mode, in its fields, and with a modifier', () => {
+    const p = page();
+    assert.equal(p.key('g', 'KeyG').prevented, false, 'not inspecting');
+    inspectOn(p);
+    assert.equal(p.key('g', 'KeyG', { ctrlKey: true }).prevented, false, 'Ctrl+G is the page\'s');
+    const field = { ...element('input'), closest: (sel: string) => (sel.startsWith('input') ? field : null) };
+    assert.equal(p.key('g', 'KeyG', { target: field }).prevented, false, 'typing a g in a field');
+    assert.deepEqual(p.marked('data-open-artifacts-inspect-grid'), [], 'no grid drawn');
+    // Commenting, Esc is comment mode's (the shell closes what is open there first).
+    p.receive({ __open_artifacts_comments: true, op: 'mode', on: true });
+    p.key('Escape', 'Escape');
+    assert.ok(p.posts.some((m) => m.__frame_escape === true));
+    assert.deepEqual(p.inspects(), [], 'inspect mode stays on');
   });
 });

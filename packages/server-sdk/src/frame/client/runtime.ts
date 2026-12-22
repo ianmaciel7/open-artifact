@@ -276,6 +276,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       return;
     }
     if (d.__frame_room_ev === true) return onRoomEvent(d);
+    if (d.__open_artifacts_inspect === true) return setInspect(d.on === true, d.grid === true);
     if (d.__open_artifacts_comments === true) onCommentsEvent(d);
   });
 
@@ -1095,6 +1096,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     if (!el || el === document.documentElement || el === document.body || !el.getBoundingClientRect) {
       if (hoverBox) hoverBox.style.display = 'none';
       if (hoverTag) hoverTag.style.display = 'none';
+      hideGuides();
       return;
     }
     if (!hoverBox) {
@@ -1111,15 +1113,20 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       document.documentElement.append(hoverBox);
     }
     const r = el.getBoundingClientRect();
-    Object.assign(hoverBox.style, { display: 'block', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
-    paintHoverTag(el, r);
+    // Amber while commenting (as in the editors), blue while only inspecting.
+    const color = fallbackOn ? 'rgba(245, 158, 11, 0.8)' : INSPECT_BLUE;
+    Object.assign(hoverBox.style, { display: 'block', borderColor: color, left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    const gaps = inspectOn ? gapsOf(el, r) : null;
+    paintHoverTag(el, r, gaps);
+    if (gaps) paintGuides(r, gaps);
+    else hideGuides();
   }
   /**
    * The tag beside the outline: what the element is called and its size, so the person knows what they are about to
    * comment on. Its words are the page's (set as text, never markup); it takes no pointer and stays out of the
    * accessibility tree (the composer says the same name). On the document element, outside the body the pins watch.
    */
-  function paintHoverTag(el: Element, r: DOMRect): void {
+  function paintHoverTag(el: Element, r: DOMRect, gaps: Gaps | null): void {
     if (!hoverTag) {
       hoverTag = document.createElement('div');
       hoverTag.setAttribute('aria-hidden', 'true');
@@ -1141,7 +1148,9 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       });
       document.documentElement.append(hoverTag);
     }
-    hoverTag.textContent = `${labelFor(el)} · ${Math.round(r.width)}×${Math.round(r.height)}`;
+    const size = `${labelFor(el)} · ${Math.round(r.width)}×${Math.round(r.height)}`;
+    hoverTag.textContent = gaps ? `${size} · ${gapsText(gaps)}` : size;
+    hoverTag.style.maxWidth = gaps ? '480px' : '320px';
     hoverTag.style.display = 'block';
     const tagWidth = hoverTag.offsetWidth || 0;
     const tagHeight = hoverTag.offsetHeight || 20;
@@ -1163,6 +1172,182 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     hoverEvent = null;
     if (hoverBox) hoverBox.style.display = 'none';
     if (hoverTag) hoverTag.style.display = 'none';
+    hideGuides();
+  }
+
+  // ---- inspect mode: names, sizes and distances, and a layout grid, without taking the page's clicks ------------
+  /** Inspect mode is on (Alt+I, through the shell): the outline follows the pointer, with the distances to its parent. */
+  let inspectOn = false;
+  /** The layout grid is shown (G while inspecting). */
+  let gridOn = false;
+  const INSPECT_BLUE = 'rgba(13, 153, 255, 0.9)';
+  const GUIDE_RED = 'rgb(242, 72, 34)';
+  /** How far the element's edges are from its parent's (the viewport's when the parent is the document), in px. */
+  interface Gaps {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+    parent: { left: number; top: number; width: number; height: number };
+    viewport: boolean;
+  }
+  function gapsOf(el: Element, r: DOMRect): Gaps {
+    const parent = el.parentElement;
+    const viewport = !parent || parent === document.documentElement || !parent.getBoundingClientRect;
+    const vw = typeof window.innerWidth === 'number' ? window.innerWidth : 0;
+    const vh = typeof window.innerHeight === 'number' ? window.innerHeight : 0;
+    const p = viewport ? { left: 0, top: 0, width: vw, height: vh } : parent.getBoundingClientRect();
+    return {
+      top: r.top - p.top,
+      left: r.left - p.left,
+      right: p.left + p.width - (r.left + r.width),
+      bottom: p.top + p.height - (r.top + r.height),
+      parent: { left: p.left, top: p.top, width: p.width, height: p.height },
+      viewport,
+    };
+  }
+  /** `↑16 ←24 →24 ↓8 to parent`: the four distances, rounded to whole px. */
+  function gapsText(g: Gaps): string {
+    const n = (v: number): string => String(Math.round(v) || 0);
+    return `↑${n(g.top)} ←${n(g.left)} →${n(g.right)} ↓${n(g.bottom)} to ${g.viewport ? 'viewport' : 'parent'}`;
+  }
+  /** An overlay box of the runtime's own: fixed, under no pointer, out of the accessibility tree, styled through CSSOM. */
+  function overlayBox(style: Record<string, string>): HTMLDivElement {
+    const box = document.createElement('div');
+    box.setAttribute('aria-hidden', 'true');
+    Object.assign(box.style, { position: 'fixed', zIndex: '2147483646', pointerEvents: 'none', boxSizing: 'border-box', display: 'none', ...style });
+    return box;
+  }
+  /** The parent's dashed outline, a red line from each edge of the element to its parent's, and each line's length. */
+  let guides: { parent: HTMLDivElement; lines: HTMLDivElement[]; labels: HTMLDivElement[] } | null = null;
+  const SIDES = ['top', 'right', 'bottom', 'left'] as const;
+  function paintGuides(r: DOMRect, g: Gaps): void {
+    if (!guides) {
+      const layer = {
+        parent: overlayBox({ border: `1px dashed ${INSPECT_BLUE}` }),
+        lines: SIDES.map(() => overlayBox({ background: GUIDE_RED })),
+        labels: SIDES.map(() =>
+          overlayBox({ padding: '0 3px', borderRadius: '2px', background: GUIDE_RED, color: '#fff', font: '600 10px/14px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif', whiteSpace: 'nowrap' }),
+        ),
+      };
+      for (const box of [layer.parent, ...layer.lines, ...layer.labels]) {
+        box.setAttribute('data-open-artifacts-inspect-guide', '');
+        document.documentElement.append(box);
+      }
+      guides = layer;
+    }
+    const p = g.parent;
+    Object.assign(guides.parent.style, { display: g.viewport ? 'none' : 'block', left: `${p.left}px`, top: `${p.top}px`, width: `${p.width}px`, height: `${p.height}px` });
+    const midX = r.left + r.width / 2;
+    const midY = r.top + r.height / 2;
+    // Each side: the line's box (left, top, width, height) and where its label goes.
+    const spans: Record<(typeof SIDES)[number], [number, number, number, number]> = {
+      top: [midX, p.top, 1, g.top],
+      bottom: [midX, r.top + r.height, 1, g.bottom],
+      left: [p.left, midY, g.left, 1],
+      right: [r.left + r.width, midY, g.right, 1],
+    };
+    SIDES.forEach((side, i) => {
+      const [left, top, width, height] = spans[side];
+      const line = guides!.lines[i];
+      const label = guides!.labels[i];
+      // Only a gap of a pixel or more has a line (an element past its parent's edge has none).
+      if (width < 1 || height < 1) {
+        line.style.display = 'none';
+        label.style.display = 'none';
+        return;
+      }
+      Object.assign(line.style, { display: 'block', left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+      label.textContent = String(Math.round(side === 'top' || side === 'bottom' ? height : width));
+      const vertical = side === 'top' || side === 'bottom';
+      Object.assign(label.style, { display: 'block', left: `${vertical ? left + 4 : left + width / 2 - 8}px`, top: `${vertical ? top + height / 2 - 7 : top + 3}px` });
+    });
+  }
+  function hideGuides(): void {
+    if (!guides) return;
+    for (const box of [guides.parent, ...guides.lines, ...guides.labels]) box.style.display = 'none';
+  }
+
+  /** The layout grid: columns and an 8 px baseline over the viewport, sized by its width (as Material's layout grid). */
+  let grid: { cols: HTMLDivElement; rows: HTMLDivElement; note: HTMLDivElement } | null = null;
+  function gridSpec(width: number): { columns: number; gutter: number; margin: number; row: number } {
+    if (width >= 1024) return { columns: 12, gutter: 24, margin: 24, row: 8 };
+    if (width >= 600) return { columns: 8, gutter: 16, margin: 16, row: 8 };
+    return { columns: 4, gutter: 16, margin: 16, row: 8 };
+  }
+  function paintGrid(): void {
+    if (!gridOn) {
+      if (grid) for (const box of [grid.cols, grid.rows, grid.note]) box.style.display = 'none';
+      return;
+    }
+    if (!grid) {
+      grid = {
+        rows: overlayBox({ left: '0', top: '0', width: '100%', height: '100%' }),
+        cols: overlayBox({ top: '0', height: '100%' }),
+        note: overlayBox({ right: '8px', bottom: '8px', padding: '2px 6px', borderRadius: '4px', background: 'rgba(17, 17, 17, 0.88)', color: '#fff', font: '500 11px/16px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif', whiteSpace: 'nowrap' }),
+      };
+      for (const box of [grid.rows, grid.cols, grid.note]) {
+        box.setAttribute('data-open-artifacts-inspect-grid', '');
+        document.documentElement.append(box);
+      }
+    }
+    const width = typeof window.innerWidth === 'number' ? window.innerWidth : 0;
+    const s = gridSpec(width);
+    const inner = Math.max(0, width - 2 * s.margin);
+    const column = Math.max(0, (inner - (s.columns - 1) * s.gutter) / s.columns);
+    Object.assign(grid.cols.style, {
+      display: 'block',
+      left: `${s.margin}px`,
+      width: `${inner}px`,
+      backgroundImage: `repeating-linear-gradient(to right, rgba(255, 0, 0, 0.1) 0 ${column}px, transparent ${column}px ${column + s.gutter}px)`,
+    });
+    Object.assign(grid.rows.style, {
+      display: 'block',
+      backgroundImage: `repeating-linear-gradient(to bottom, rgba(13, 153, 255, 0.18) 0 1px, transparent 1px ${s.row}px)`,
+    });
+    grid.note.textContent = `${s.columns} columns · ${s.gutter} px gutter · ${s.margin} px margin · ${s.row} px rows · G hides`;
+    grid.note.style.display = 'block';
+  }
+  window.addEventListener('resize', () => {
+    if (gridOn) paintGrid();
+  });
+
+  /** The pointer is followed while commenting (the fallback's mode) or inspecting. */
+  let hoverListening = false;
+  function syncHover(): void {
+    const want = fallbackOn || inspectOn;
+    if (want === hoverListening) return;
+    hoverListening = want;
+    if (want) {
+      document.addEventListener('mousemove', fallbackMove, true);
+      document.addEventListener('mouseleave', fallbackLeave);
+      document.addEventListener('scroll', fallbackLeave, true);
+    } else {
+      document.removeEventListener('mousemove', fallbackMove, true);
+      document.removeEventListener('mouseleave', fallbackLeave);
+      document.removeEventListener('scroll', fallbackLeave, true);
+      fallbackLeave();
+    }
+  }
+  /** Inspect mode on or off, and the grid with it (the grid shows only while inspecting). Clicks stay the page's. */
+  function setInspect(on: boolean, withGrid: boolean): void {
+    inspectOn = on;
+    gridOn = on && withGrid;
+    syncHover();
+    paintGrid();
+    // Repaint where the pointer is: the tag gains or loses its distances.
+    if (hoverEvent && hoverListening) paintHover();
+    else if (!inspectOn) hideGuides();
+  }
+  /** Esc or G changed it here: the shell keeps it, for the page's next load. */
+  function reportInspect(): void {
+    post({ __frame_inspect: true, on: inspectOn, grid: gridOn });
+  }
+  const TYPING_FIELD = 'input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=submit],[type=reset],[type=image]),textarea,select';
+  function typingIn(ev: Event): boolean {
+    if (document.designMode === 'on') return true;
+    const at = ev.target as Element | null;
+    return !!at && typeof at.closest === 'function' && (at.closest(TYPING_FIELD) !== null || (at as HTMLElement).isContentEditable === true);
   }
   function fallbackClick(ev: MouseEvent): void {
     if (!commentsMode || anchors) return;
@@ -1182,11 +1367,9 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   function setFallback(on: boolean): void {
     if (on === fallbackOn) return;
     fallbackOn = on;
+    syncHover();
     if (on) {
       document.addEventListener('click', fallbackClick, true);
-      document.addEventListener('mousemove', fallbackMove, true);
-      document.addEventListener('mouseleave', fallbackLeave);
-      document.addEventListener('scroll', fallbackLeave, true);
       document.documentElement.style.cursor = COMMENT_CURSOR;
       // Elements with a cursor of their own too (a page whose CSP refuses this sheet keeps theirs).
       cursorStyle = document.createElement('style');
@@ -1196,9 +1379,6 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       queuePlaced();
     } else {
       document.removeEventListener('click', fallbackClick, true);
-      document.removeEventListener('mousemove', fallbackMove, true);
-      document.removeEventListener('mouseleave', fallbackLeave);
-      document.removeEventListener('scroll', fallbackLeave, true);
       document.documentElement.style.cursor = '';
       cursorStyle?.remove();
       cursorStyle = null;
@@ -1275,8 +1455,23 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   }
 
   // Escape in comment mode reaches the shell (cards, the list, then the mode close there).
+  // Escape in inspect mode (and not commenting) leaves it; G there shows or hides the grid, outside the page's fields.
   document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && commentsMode && !ev.defaultPrevented) post({ __frame_escape: true });
+    if (ev.defaultPrevented) return;
+    if (ev.key === 'Escape') {
+      if (commentsMode) post({ __frame_escape: true });
+      else if (inspectOn) {
+        setInspect(false, false);
+        reportInspect();
+      }
+      return;
+    }
+    if (inspectOn && !ev.altKey && !ev.ctrlKey && !ev.metaKey && (ev.code === 'KeyG' || ev.key === 'g' || ev.key === 'G') && !ev.isComposing && !typingIn(ev)) {
+      ev.preventDefault();
+      if (ev.repeat) return;
+      setInspect(true, !gridOn);
+      reportInspect();
+    }
   });
 
   const comments: FrameComments = {
