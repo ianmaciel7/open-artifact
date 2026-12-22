@@ -217,6 +217,12 @@ export interface PageActions {
   share(artifact: PageArtifact): Promise<void>;
   /** A new session: empty, or one to make an artifact of a type (the host's {@link PageHost.create}). */
   create(typeId?: string): void;
+  /**
+   * The same as {@link create}, but only into folder `folderId`, the one a folder's background menu opened on: it does
+   * nothing (and says `false`) when that folder is no longer on screen, is gone, or no longer takes artifacts. It never
+   * falls back to the top level, as {@link create} does for a folder that takes none.
+   */
+  createIn(typeId: string | undefined, folderId: string): boolean;
   pin(artifact: PageArtifact, pinned: boolean): Promise<void>;
   rename(artifact: PageArtifact, title: string): Promise<void>;
   copyLink(artifact: PageArtifact): Promise<void>;
@@ -722,6 +728,15 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         const type = { id: typeId, title: get().types.find((tile) => tile.id === typeId)?.title || typeId };
         if (into === null) host.create(type);
         else host.create(type, into);
+      },
+
+      createIn(typeId, folderId) {
+        if (!host.canCreate() || !api.folders || get().folder !== folderId) return false;
+        const here = get().folders.find((f) => f.id === folderId);
+        if (here === undefined || !here.can.includes('add_artifact')) return false;
+        if (typeId === undefined) host.create(undefined, folderId);
+        else host.create({ id: typeId, title: get().types.find((tile) => tile.id === typeId)?.title || typeId }, folderId);
+        return true;
       },
 
       async pin(artifact, pinned) {
