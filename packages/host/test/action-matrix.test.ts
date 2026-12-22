@@ -11,6 +11,7 @@ import { describe, it } from 'node:test';
 import { ARTIFACT_ACTIONS, COMMENTS_ACTIONS, DATA_ACTIONS, TOOL_DEFINITIONS } from '@openartifactsai/protocol';
 import { HOSTED_ARGS, HOSTED_REFUSALS, HOSTED_URL_ARGS, type HostedRefusal } from '../src/core/mcp/tools.ts';
 import { ACTION_MATRIX_FILE, actionRefusal, HOSTED_NOTES, hostedArgsOf, renderActionMatrix, stubHostTools } from '../src/node/action-matrix.ts';
+import { makeMcpHost } from './mcp-fixture.ts';
 
 const repo = resolve(import.meta.dirname, '..', '..', '..');
 const LOCAL = { Artifact: ARTIFACT_ACTIONS, ArtifactData: DATA_ACTIONS, ArtifactComments: COMMENTS_ACTIONS } as const;
@@ -60,6 +61,36 @@ describe('action matrix', () => {
     }
     for (const refusal of Object.values(HOSTED_REFUSALS) as HostedRefusal[]) {
       for (const action of refusal.action.split(', ')) assert.ok(hosted.get(refusal.tool)?.includes(action), `refusal of ${refusal.tool} ${action}`);
+    }
+  });
+
+  it('the arguments it lists as refused are refused by the host, with its message', async (t) => {
+    const host = await makeMcpHost();
+    t.after(() => host.close());
+    const ada = await host.person('Ada');
+    const token = (await host.connect(ada.cookie)).access_token;
+    const artifact = await host.artifact(ada.user, {}, { type: 'data' });
+    const url = `open-artifacts://artifact/${artifact.id}`;
+    // A call that would reach each refusal; batch takes its argument inside writes[].
+    const callOf = (action: string, arg: string): Record<string, unknown> => {
+      const value = { [arg]: 'x' };
+      if (action === 'batch') return { action, url, writes: [{ op: 'set', path: 'c/d', data: {}, ...value }] };
+      if (arg === 'folder' || arg === 'location') return { action, type_url: 'open-artifacts://type/data', ...value };
+      return { action, url, ...(action === 'query' ? { collection: 'c' } : action === 'share' || action === 'publish' ? {} : { path: 'c/d' }), ...(action === 'set' || action === 'update' ? { data: {} } : {}), ...value };
+    };
+    for (const refusal of Object.values(HOSTED_REFUSALS) as HostedRefusal[]) {
+      if (refusal.arg === undefined) continue;
+      for (const action of refusal.action.split(', ')) {
+        for (const arg of refusal.arg.split(', ')) {
+          const result = await host.tool(token, refusal.tool, callOf(action, arg));
+          assert.deepEqual(result.error, { code: refusal.code, message: refusal.message, ...(refusal.fix ? { fix: refusal.fix } : {}) }, `${refusal.tool} ${action} ${arg}`);
+        }
+      }
+    }
+    // Outside where the matrix says those refusals apply, the argument is just one the action does not take.
+    for (const [tool, args] of [['ArtifactData', { action: 'batch', url, writes: [{ op: 'set', path: 'c/d', data: {} }], file_path: 'x' }], ['Artifact', { action: 'publish', type_url: 'open-artifacts://type/data', file_path: 'x' }]] as const) {
+      const result = await host.tool(token, tool, args);
+      assert.deepEqual(result.error, { code: 'invalid_argument', message: 'file_path is not supported for this hosted action.' }, `${tool} ${args.action}`);
     }
   });
 

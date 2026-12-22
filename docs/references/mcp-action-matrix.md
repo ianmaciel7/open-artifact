@@ -30,7 +30,7 @@ broken down here; their own descriptions list what they take.
 | --- | --- | --- | --- | --- |
 | `Artifact` | `quickstart` | yes | yes | Takes `intent`, `query`, `type`, `title`, `related`. |
 | `Artifact` | `list` | yes | yes | Takes `scope`, `type`, `query`, `limit`, `cursor`, `trashed`. Not in the local schema: `trashed`. |
-| `Artifact` | `publish` | yes | yes | Takes `type_url`, `title`, `library_folder`, `folder`, `location`, `open`, `capabilities`, `idempotency_key` without `url`; `url`, `files`, `if_match`, `check`, `capabilities`, `package` with `url`. Not in the local schema: `idempotency_key`, `package`. Refuses `file_path`, `asset` (`invalid_argument`). |
+| `Artifact` | `publish` | yes | yes | Takes `type_url`, `title`, `library_folder`, `open`, `capabilities`, `idempotency_key` without `url`; `url`, `files`, `if_match`, `check`, `capabilities`, `package` with `url`. Not in the local schema: `idempotency_key`, `package`. Refuses `file_path`, `asset` (`invalid_argument`) with `url` (without `url` the error says the argument is not supported for this hosted action). Refuses `folder`, `location` (`invalid_argument`) without `url`. |
 | `Artifact` | `read` | yes | yes | Takes `type_url`, `path` without `url`; `url`, `path`, `paths`, `limit`, `cursor` with `url`. |
 | `Artifact` | `open` | yes | yes | Takes `url`, `panel`. Shows no page: returns `view_url` for the person (`opened: false`). |
 | `Artifact` | `call` | yes | yes | Takes `url`, `name`, `args`. Type actions: see the type actions table. |
@@ -51,7 +51,7 @@ broken down here; their own descriptions list what they take.
 | `ArtifactData` | `update` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `data`, `if_match`. Refuses `file_path` (`unsupported`). |
 | `ArtifactData` | `delete` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `if_match`. |
 | `ArtifactData` | `str_replace` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `if_match`, `field`, `old`, `new`. |
-| `ArtifactData` | `batch` | yes | yes | Takes `url`, `writes`. Refuses `file_path` (`unsupported`). |
+| `ArtifactData` | `batch` | yes | yes | Takes `url`, `writes`. Refuses `file_path` (`unsupported`) only as `writes[].file_path`; a `file_path` outside `writes` gets `invalid_argument`. |
 | `ArtifactComments` | `read` | yes | yes | Takes `url`, `all`, `since`, `thread_id`. |
 | `ArtifactComments` | `reply` | yes | yes | Takes `url`, `thread_id`, `text`, `resolve`, `acknowledge_duplicate`. |
 | `ArtifactComments` | `resolve` | yes | yes | Takes `url`, `thread_id`. |
@@ -92,7 +92,8 @@ The host answers these with an error.
 | --- | --- | --- | --- | --- | --- |
 | `Artifact` | `adopt` | (the action) | takes it | `unsupported` | adopt is not available on a hosted server: there is no folder of yours to take over here. |
 | `Artifact` | `import` | (the action) | takes it | `unsupported` | import is not available on a hosted server: a copy of an artifact shared to the web is made on the computer of the person who wants it. |
-| `Artifact` | `publish` | `file_path`, `asset` | does not take it either | `invalid_argument` | publish with url writes files: {"rel/path": …}; it takes no file_path or asset. |
+| `Artifact` | `publish` | `file_path`, `asset` with `url` (without `url` the error says the argument is not supported for this hosted action) | with `url`: refuses them without `files`, ignores them with `files` | `invalid_argument` | publish with url writes files: {"rel/path": …}; it takes no file_path or asset. |
+| `Artifact` | `publish` | `folder`, `location` without `url` | takes it | `invalid_argument` | folder and location are local filesystem options; use library_folder on a hosted server. |
 | `Artifact` | `share` | `lan`, `links`, `cloud` | takes only `cloud` | `not_granted` | Only the person changes how an artifact is shared, in the Share panel of its page. |
 | `ArtifactData` | `get`, `list`, `query` | `out_file` | takes it | `unsupported` | out_file is not available on a hosted server: there is no folder of yours here. |
-| `ArtifactData` | `set`, `update`, `batch` | `file_path` | takes it | `unsupported` | file_path is not available on a hosted server. |
+| `ArtifactData` | `set`, `update`, `batch` | `file_path` (in `batch`: only as `writes[].file_path`; a `file_path` outside `writes` gets `invalid_argument`) | takes it | `unsupported` | file_path is not available on a hosted server. |

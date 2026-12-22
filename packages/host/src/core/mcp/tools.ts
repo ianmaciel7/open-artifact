@@ -195,6 +195,10 @@ export interface HostedRefusal {
   arg?: string;
   /** Which of the arguments the local daemon does not take either (`packages/daemon/src/tools.ts`); absent: it takes them all. */
   localToo?: string;
+  /** What the daemon does with them, when "takes it" or "does not take it" is not the whole answer. */
+  local?: string;
+  /** Per action, where the refusal applies, when not to every use of the argument. */
+  where?: Readonly<Record<string, string>>;
   code: 'unsupported' | 'invalid_argument' | 'not_granted';
   message: string;
   fix?: string;
@@ -213,9 +217,16 @@ export const HOSTED_REFUSALS = {
     fix: 'Tell the person to paste the link into an agent app with Open Artifacts on their own computer.',
   },
   publishFilePath: {
-    tool: 'Artifact', action: 'publish', arg: 'file_path, asset', localToo: 'file_path, asset', code: 'invalid_argument',
+    tool: 'Artifact', action: 'publish', arg: 'file_path, asset', code: 'invalid_argument',
+    local: 'with `url`: refuses them without `files`, ignores them with `files`',
+    where: { publish: 'with `url` (without `url` the error says the argument is not supported for this hosted action)' },
     message: 'publish with url writes files: {"rel/path": …}; it takes no file_path or asset.',
     fix: `A hosted server runs no upload action. Use encoding: "base64" for binary files. ${HOST_UPLOAD_NOTE}`,
+  },
+  publishFolder: {
+    tool: 'Artifact', action: 'publish', arg: 'folder, location', code: 'invalid_argument',
+    where: { publish: 'without `url`' },
+    message: 'folder and location are local filesystem options; use library_folder on a hosted server.',
   },
   shareChange: {
     tool: 'Artifact', action: 'share', arg: 'lan, links, cloud', localToo: 'lan, links', code: 'not_granted',
@@ -229,6 +240,7 @@ export const HOSTED_REFUSALS = {
   },
   dataFilePath: {
     tool: 'ArtifactData', action: 'set, update, batch', arg: 'file_path', code: 'unsupported',
+    where: { batch: 'only as `writes[].file_path`; a `file_path` outside `writes` gets `invalid_argument`' },
     message: 'file_path is not available on a hosted server.',
     fix: 'Pass the document as data.',
   },
@@ -1178,7 +1190,7 @@ export class HostTools {
     }
     const title = (String(args.title ?? '').trim() || type.artifactTitle || type.title).slice(0, 200);
     const capabilities = this.#capabilitiesArg(args.capabilities, typeId);
-    if (args.folder !== undefined || args.location !== undefined) throw invalid('folder and location are local filesystem options; use library_folder on a hosted server.');
+    if (args.folder !== undefined || args.location !== undefined) throw refused(HOSTED_REFUSALS.publishFolder);
     const folderId = await this.#privateLibraryFolder(args.library_folder);
     await guards.create(this.#ctx, this.#agent, { type: typeId, title, via: 'mcp' });
     let id = newArtifactId(this.#ctx.now());
