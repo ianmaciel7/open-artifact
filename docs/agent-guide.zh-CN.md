@@ -110,7 +110,7 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
    - **自由页面（`page`）**：写 `<root>/index.html`（一份完整的 HTML 文档，带 `<title>`）和它旁边要用的文件。用 `publish` 的 `capabilities` 参数声明页面可用的能力，创建时或之后都可以：`{"db": true}` 是从此以后的完整集合，`{}` 表示不声明（只剩 `artifact` 和 `permissions`），不传则保留当前声明。只有 page 接受 `capabilities`，其他类型会返回 `invalid_argument`。页面里用 `await window.openArtifacts.use("db")` 获取每个能力（`window.claude` 是同一个对象，为 claude.ai 写的页面可以照常运行）。页面可以发布到运行页面的站点（Node 或 Cloudflare）（不运行页面的站点，也就是旧版站点或单域名站点，会拒绝发布，页面留在本机）；能力声明会跟着同步过去，所有者也可以在站点上修改。页面要请模型写文字，就声明 `sample`（要发图片就写 `{"sample": {"images": true}}`）；要调用用户的连接器，就声明每个连接器和它调用的每个工具（`{"mcp": {"servers": [{"server": "github", "tools": ["search_issues"]}]}}`；Agent 应用借出的服务器写成 `host:<名字>`）。用哪个模型来源、允不允许这个页面，由用户在对话框里决定；你发什么都替代不了这一步，所以页面要能处理调用以 `not_granted` 拒绝的情况（说明需要模型或这个连接器，并给一个再问一次的按钮）。所有选项、上限和错误码见 `page` 类型的 `reference/capabilities.md`。
 5. **校验**
    - 对支持校验的类型运行 `Artifact {action: "call", url, name: "check"}`，修复所有报错。
-   - 需要视觉检查且环境支持看图时，可调用 `Artifact {action: "call", url, name: "snapshot"}`（Motion 支持 `stills`）。自由页面和所有页面型类型可以带 `args: {width, height, scheme}`（`scheme` 为 `light` 或 `dark`），该操作只读。请查看本地截图，或在获准的情况下用浏览器打开临时只读预览链接。不要公开该链接。若无法查看，请明确说明未进行视觉验证。
+   - 需要视觉检查且环境支持看图时，可调用 `Artifact {action: "call", url, name: "snapshot"}`（Motion 支持 `stills`）。自由页面和所有页面型类型可以带 `args: {width, height, scheme}`（`scheme` 为 `light` 或 `dark`），该操作只读。请查看本地截图，或在获准的情况下用浏览器打开临时只读预览链接。不要公开该链接。在站点上，page 作品只把该链接给所有者和编辑者，以匿名查看者的身份显示，写入一律拒绝，也没有可以代替的 `check`。若无法查看，请明确说明未进行视觉验证。
 6. **向用户展示页面**
    - 若创建结果已返回 `open: "after_first_write"`，写入后宿主会自动打开页面。
    - 否则，在内容就绪后（对于 `motion` 粗剪或 `docs` 骨架等支持实时观看进度的类型，在第一批可播放/可预览内容写入后立即展示），只要应用提供内置浏览器（浏览器面板、标签页或 `browser` 子代理），**默认在内置浏览器中打开 `view_url`**。不要用 `ShowArtifact` 替代内置浏览器（`ShowArtifact` 只会在对话中渲染一张内联卡片，不会打开浏览器标签页，且长任务中容易折叠或被后续步骤淹没）。

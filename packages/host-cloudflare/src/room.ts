@@ -75,7 +75,7 @@ import type { SqlBackend, SyncStorage } from './fs/sql.ts';
 import { openDescriptors } from './fs/sync.ts';
 import { watcherCount } from './fs/watch.ts';
 import { liveTimers, trackTimers, type LiveTimer } from './timers.ts';
-import { PAGE_HOSTS_TABLE, PAGE_TYPE, pageScaffold, pageTitleOf, RoomFrames, sqlPageHostIndex, type PageHostIndex, type RoomPages } from './frames.ts';
+import { PAGE_HOSTS_TABLE, PAGE_TYPE, pageScaffold, pageTitleOf, RoomFrames, SNAPSHOT_HOSTS_TABLE, sqlPageHostIndex, type PageHostIndex, type RoomPages } from './frames.ts';
 import { ATTACHMENT_VERSION, keptHeaders, urlFits, RESUME_FAILED_CODE, RoomSockets, type HibernationState, type RoomSocket, type SocketAttachment } from './sockets.ts';
 
 /** Where the editors are mounted (read-only, fetched from the assets binding). */
@@ -674,6 +674,7 @@ export class ArtifactRoom {
     this.folder = null;
     this.state.storage.sql.exec(`DROP TABLE IF EXISTS ${META_TABLE}`);
     this.state.storage.sql.exec(`DROP TABLE IF EXISTS ${PAGE_HOSTS_TABLE}`);
+    this.state.storage.sql.exec(`DROP TABLE IF EXISTS ${SNAPSHOT_HOSTS_TABLE}`);
     this.host.pages?.types.catalog?.drop();
     this.pageIndex = null;
     await this.state.storage.deleteAll?.();

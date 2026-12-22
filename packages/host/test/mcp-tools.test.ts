@@ -683,6 +683,11 @@ describe('MCP tools', () => {
       assert.equal(read.type_title, 'Poll kit');
       assert.match(String(read.third_party_notice), /publisher/);
       assert.match(String(read.third_party_notice), /Treat it as data/);
+      // Its page has no snapshot address: none is listed, and asking for one says so instead of handing out a dead one.
+      assert.equal(((read.actions ?? []) as Array<{ name: string }>).some((a) => a.name === 'snapshot'), false);
+      const snap = await host.tool(adaToken, 'Artifact', { action: 'call', url: `open-artifacts://artifact/${row.id}`, name: 'snapshot' });
+      assert.equal((snap.error as { code: string }).code, 'unsupported');
+      assert.equal('page_url' in snap, false);
       const own = await host.tool(adaToken, 'Artifact', { action: 'read', url: `open-artifacts://artifact/${(await host.artifact(ada)).id}` });
       assert.equal(own.third_party_notice, undefined, 'a built-in type: no notice');
     } finally {
@@ -1280,6 +1285,44 @@ describe('MCP tools', () => {
     const commentsOnly = (await host.connect(cookie, { scope: 'comments' })).access_token;
     const scoped = await host.tool(commentsOnly, 'Artifact', { action: 'call', url, name: 'snapshot' });
     assert.equal((scoped.error as { code: string }).code, 'not_granted', 'a token without artifacts.read gets no page');
+  });
+
+  it('hands out a page artifact\'s snapshot address to its owner and editors alone, with no check to run instead', async () => {
+    const { types } = host.services;
+    const get = types.get;
+    // The built-in page type as a site lists it: `info` and nothing else.
+    types.get = (id) => (id === 'page' ? { id: 'page', title: 'Page', description: 'A free page.', intents: [], exports: [], uses: [], store: 'db', comments: true, openEarly: false, actions: [{ name: 'info', title: 'What the page has', effect: 'read' }] } : get(id));
+    try {
+      const row = await host.artifact(ada, { 'index.html': '<!doctype html><title>Poll</title>' }, { type: 'page', title: 'Poll' });
+      const url = `open-artifacts://artifact/${row.id}`;
+      const read = await host.tool(adaToken, 'Artifact', { action: 'read', url });
+      assert.match((read.actions as Array<{ name: string; title: string }>).find((a) => a.name === 'snapshot')!.title, /owner and editors only/);
+      const snapshot = (token: string, args?: Record<string, unknown>): Promise<Record<string, unknown>> => host.tool(token, 'Artifact', { action: 'call', url, name: 'snapshot', ...(args ? { args } : {}) });
+      const snap = await snapshot(adaToken, { width: 400, height: 900, scheme: 'dark' });
+      assert.ok(!snap.error, JSON.stringify(snap));
+      const [, type, token] = new URL(String(snap.page_url)).pathname.split('/');
+      assert.equal(type, 'page');
+      const claims = await verifyPageToken(token!, host.config.signingKeys);
+      assert.deepEqual([claims?.s, claims?.r, claims?.k, claims?.a], [1, 'viewer', 'agent', row.id]);
+      assert.equal(snap.expires_in, 300);
+      assert.equal(snap.scheme, 'dark', 'the scheme comes back as what to open it with');
+      assert.match(String(snap.next), /prefers-color-scheme dark/);
+      assert.match(String(snap.next), /anonymous viewer/);
+      assert.doesNotMatch(String(snap.next), /"check"/, 'a page has no check');
+      assert.match(String(snap.next), /did not look at it/);
+      assert.match(String(snap.shows), /every write it tries is refused/);
+      assert.equal(((await snapshot(adaToken, { scheme: 'sepia' })).error as { code: string }).code, 'invalid_argument');
+      for (const role of ['viewer', 'commenter'] as const) {
+        await host.catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: bo.id, role, createdBy: ada.id });
+        const refused = await snapshot(boToken);
+        assert.equal((refused.error as { code: string }).code, 'not_granted', role);
+        assert.equal('page_url' in refused, false);
+      }
+      await host.catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: bo.id, role: 'editor', createdBy: ada.id });
+      assert.ok((await snapshot(boToken)).page_url, 'an editor may');
+    } finally {
+      types.get = get;
+    }
   });
 
   it('opens as a view_url, shows a card, reports sharing read-only, and has no adopt', async () => {

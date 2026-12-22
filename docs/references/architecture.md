@@ -1217,6 +1217,11 @@ at a file that exists in this repository.
   otherwise, with a quiet event stream (`hello` only, never the core's `connect()`: no peer, no reload). The shell
   marks `<html data-open-artifacts-shell="revealed|problem">`, which is what the camera waits for. Pictures go to
   `<root>/_agent/snapshots/`, which is never served, archived, duplicated, synced or counted as content.
+  A hosted site takes no pictures; its MCP answers `snapshot` with an address (`core/mcp/tools.ts`, `#snapshotLink`: a
+  page token with `s: 1`). For a `page` artifact both frame engines place that token as `snapshotViewer()` (`core.ts`):
+  a made-up guest at `view`, a closed list of reads (`SITE_SNAPSHOT_READS`), no event stream (`session.events: false`),
+  on a page host whose name covers the token's expiry (`snapshotHostOpaque`, `packages/host/src/core/page-host.ts`)
+  and that is forgotten rather than worked out again. Whoever asked must still be an owner or editor on every request.
 
 - **Enforcement in the frame core**: every call is checked on the server against the request's `FrameViewer` (its
   `level`, `view < interact < admin < owner`, and `canComment`), never against what the page or the inner shell
