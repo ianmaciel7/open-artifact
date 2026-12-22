@@ -7,9 +7,10 @@
  *   publish's `capabilities`, kept in `.artifact.json`). Off everywhere else, so nothing changes for an artifact
  *   nobody turned it on for. The page itself gets nothing from the name: it only switches the shell's panel;
  * - who may use it ({@link mayUseDev}): the artifact's owner, and nobody else: not an editor, never a guest (a share
- *   link's or an anonymous visit, whatever its level), never the page's read-only token. The environment must also
- *   say so for that request ({@link FrameViewer.canDev}): it alone knows whether the viewer is the artifact's own
- *   owner and whether a link or public access reaches the artifact, and without its word the answer is no. The core
+ *   link's or an anonymous visit, whatever its level), never the page's read-only token, never a snapshot's view.
+ *   The environment must also say so for that request ({@link FrameViewer.canDev}): it alone knows whether the viewer
+ *   is the artifact's own owner and whether a link or public access reaches the artifact (this computer's own view is
+ *   its owner's), and without its word the answer is no. The core
  *   also keeps each document to what the declaration's db rules let that viewer read, so this route never shows more
  *   than the db capability would;
  * - which questions are open ({@link openDuvidas}): a question (`q`) and no answer yet, in `order` (a document
@@ -51,8 +52,8 @@ export function devDeclared(capabilities: Readonly<Record<string, unknown>> | nu
  * Whether a viewer may use the Dev panel of an artifact that has it on (see the file's note): the owner, on the
  * environment's word, and nobody else.
  */
-export function mayUseDev(viewer: Pick<FrameViewer, 'level' | 'guest' | 'readOnly' | 'canDev'>): boolean {
-  return viewer.canDev === true && viewer.level === 'owner' && !viewer.guest && !viewer.readOnly;
+export function mayUseDev(viewer: Pick<FrameViewer, 'level' | 'guest' | 'readOnly' | 'canDev' | 'snapshot'>): boolean {
+  return viewer.canDev === true && viewer.level === 'owner' && !viewer.guest && !viewer.readOnly && !viewer.snapshot;
 }
 
 /** A document's `order`: its number, or 0. */

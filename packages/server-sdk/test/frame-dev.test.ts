@@ -23,7 +23,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { FrameCore, mountFrameCore, replyBytes } from '../src/frame/core.ts';
+import { FrameCore, mountFrameCore, replyBytes, snapshotViewer } from '../src/frame/core.ts';
 import type { CapabilityDecl } from '../src/frame/declaration.ts';
 import { DEV_PAGE_DEFAULT, DEV_PAGE_MAX, devDeclared, isAnswer, mayUseDev, openDuvidas, pageOfDuvidas } from '../src/frame/dev.ts';
 import type { FrameEnv, FrameReply, FrameRequest, FrameViewer } from '../src/frame/env.ts';
@@ -212,8 +212,11 @@ describe('dev.ts: where the Dev panel is on, and who may use it', () => {
     assert.equal(localUser().level, 'owner');
     assert.equal(localUser().canDev, true);
     assert.equal(mayUseDev(localUser()), true);
-    // The page's read-only token is never the owner's panel, on this computer either.
+    // The page's read-only token is never the owner's panel, on this computer either, nor is a snapshot's view, even
+    // one an environment marked with the owner's word by mistake.
     assert.equal(mayUseDev({ ...localUser(), readOnly: true }), false);
+    assert.equal(mayUseDev({ ...localUser(), snapshot: true }), false);
+    assert.equal(mayUseDev(snapshotViewer()), false);
   });
 
   it('a declaration turns it on with `dev: true` or its options, and with nothing else', () => {
