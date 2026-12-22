@@ -27,7 +27,7 @@
  * imports core.ts and env.ts only.
  */
 
-export { CONTRACT, FrameCore, frameActions, mountFrameCore, pageDeclaration, replyBytes, storedFile, wireUser } from './core.ts';
+export { CONTRACT, FrameCore, frameActions, mountFrameCore, pageDeclaration, replyBytes, snapshotViewer, storedFile, wireUser } from './core.ts';
 export { CLIENT_DIR, FrameSite, localFrameEnv, localTypeSource, localUser, mountFrameSite, type FrameSiteContext, type LocalFrameOptions } from './local.ts';
 export { parseDeclaration, readDeclaration, DECLARATION_LINE, type Declaration } from './declaration.ts';
 export { FrameError, LINK_GUARD, PLAIN_GUARD, type PathGuard } from './files.ts';

@@ -73,10 +73,13 @@ export interface FrameSession {
   /** wakesIdle false: an idle agent is not woken; what is sent waits for its next turn. */
   agent: { available: boolean; name: string | null; wakesIdle?: boolean };
   /**
-   * The view of a `snapshot` on this computer (frame-host's headless Chrome): it reads only, shows no toast, and does
-   * not wait out the usual deadlines before it says what it shows is final. Absent: an ordinary view.
+   * The view of a `snapshot`, on this computer (frame-host's headless Chrome) or on a site (a remote agent's browser):
+   * it reads only, shows no toast, and does not wait out the usual deadlines before it says what it shows is final.
+   * Absent: an ordinary view.
    */
   snapshot?: boolean;
+  /** false: this view has no event stream (a site's snapshot): the shell opens none and is alone. Absent: it has one. */
+  events?: false;
   /**
    * The Dev panel, where it is on and for the viewer who may use it (`dev.ts`: a page artifact that declares `dev`,
    * its owner, and the environment's word that no link or public access reaches the artifact); absent for anyone

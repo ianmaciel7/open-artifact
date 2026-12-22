@@ -24,7 +24,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import type { Site, SiteContext, StreamResponse } from '../serve.ts';
-import { FrameCore, colorOf, pageDeclaration, storedFile } from './core.ts';
+import { FrameCore, SNAPSHOT_REFUSED, colorOf, pageDeclaration, snapshotRefusal, storedFile } from './core.ts';
 import { readDeclaration, type Declaration } from './declaration.ts';
 import { FRAME_MCP_ROUTES, FRAME_SAMPLE_ROUTES } from '@openartifactsai/protocol';
 import type { FrameMcpService } from './mcp-relay.ts';
@@ -98,19 +98,10 @@ const SNAPSHOT_READS = new Set([
   'room.peers',
   'room.canSendToAgentSession',
 ]);
-const SNAPSHOT_REFUSED = 'This is a snapshot of the page: it only reads, and nothing is written.';
 
 /** Whether `viewer` is a snapshot visit's. */
 export function isSnapshotViewer(viewer: FrameViewer): boolean {
   return snapshotViewers.has(viewer);
-}
-
-/** The error a snapshot's viewer gets for `cap.method`: the one the contract gives a viewer who may not. */
-function snapshotRefusal(cap: string): FrameError {
-  if (cap === 'db') return new FrameError('invalid_argument', SNAPSHOT_REFUSED);
-  if (cap === 'artifact' || cap === 'assets') return new FrameError('not_writer', SNAPSHOT_REFUSED);
-  if (cap === 'comments') return new FrameError('forbidden', SNAPSHOT_REFUSED);
-  return new FrameError('not_permitted', SNAPSHOT_REFUSED);
 }
 
 /** A JSON answer of the inner shell's API. */

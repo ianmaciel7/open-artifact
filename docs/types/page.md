@@ -101,7 +101,8 @@ Cloudflare host runs pages as the Node site does ([Page artifacts](../hosting-cl
   `https`, any https origin too, and `network.origins()` then answers `["https:"]`. `OA_PAGE_CDN_ORIGINS` lists CDN
   origins scripts, stylesheets and fonts may also load from (unset by default). On this computer the built-in page
   type runs without this policy, so a page that loads from a CDN works here and may not on a site.
-- **Not on a site**: snapshots (pictures) are made on this computer from the working copy, as for other types.
+- **Not on a site**: snapshots (pictures) are made on this computer from the working copy, as for other types. An
+  agent on the site's MCP gets an address to open in its own browser instead ([below](#on-a-site-an-address-instead-of-a-picture)).
 
 ### Key rules for agents
 
@@ -128,6 +129,20 @@ Cloudflare host runs pages as the Node site does ([Page artifacts](../hosting-cl
 - **Nobody sees it.** It is no participant for other open views, reloads none of them, wakes no agent, and its pictures are not served, archived, duplicated or synced to a site.
 - **It does not wait forever.** The picture is taken once the page has drawn; an artifact with no `index.html` is pictured with its empty state, and a page that has not started within 8 seconds with its "did not start" card.
 - **This computer only.** It needs Chrome, Chromium or Edge (`OPEN_ARTIFACTS_CHROME` names another); without one the answer is `unsupported`. A page published to a site is drawn from its working copy here; a site makes no pictures.
+
+#### On a site: an address instead of a picture
+
+An agent connected to a site's MCP gets `{page_url, expires_at, expires_in, width, height, scheme?, read_only, next, shows, note}` from the same call. It opens `page_url` in its own browser, sets the window and colour scheme itself, and looks. A page has no `check`: an agent with no browser reads the files, runs `info` and says it did not look.
+
+| | |
+| --- | --- |
+| Who gets one | An agent connection with `artifacts.read` whose person is the page's owner or an editor. A viewer or commenter gets `not_granted`; an artifact of a type published to the site gets `unsupported`. |
+| How long | 5 minutes, with no grace, on the address and on the page host it loads the page from. Sooner when that person stops being an editor or everyone is signed out, and within 10 seconds of the agent's connection being revoked. |
+| What it reads | That one page: its files, uploads whose id the page knows, and the database rows a `view` visitor may read. Rows kept to `interact`, `admin`, the owner or one person are missing. |
+| Who the page sees | An anonymous guest at level `view`. Not who asked, not who else can open the page or has it open. |
+| Never | Write to the database, upload, publish, rename, comment, send to a room or an agent, call a model or a connector, open an event stream, or open another artifact. |
+
+Whoever has the address can read that much until it ends, so an agent keeps it to itself. Answers carry `Cache-Control: no-store` and `X-Robots-Tag: noindex`. The page's own scripts run as for any viewer, under the same CSP and sandbox: on a site with `OA_PAGE_NETWORK=https` they may reach other sites.
 
 ### Design guidance
 

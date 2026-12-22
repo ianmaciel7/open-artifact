@@ -57,9 +57,12 @@ or folders.
 
    On a hosted server (you reach Open Artifacts through a remote MCP address and have no folder) the server takes no
    pictures: the answer has no `image`, `outline` or `problems`, only `page_url`, a read-only address of the page that
-   stops working at `expires_at`, and the `width` and `height` to open it at. Open `page_url` with your browser tool
-   and look at it there. Keep `page_url` to yourself: give the person `view_url`. With no browser tool, run `check`
-   and read the files instead, and tell the person you did not look at the page. An address alone is not a look.
+   stops working at `expires_at`, and the `width`, `height` and `scheme` to open it with. Open `page_url` with your
+   browser tool and look at it there. The page runs as an anonymous viewer that only reads: a write it tries is
+   refused, and what its rules keep to editors, the owner or one person is missing, so do not report those as faults.
+   Only the page's owner and editors get an address (`not_granted` otherwise). Keep `page_url` to yourself: give the
+   person `view_url`. A page has no `check` action: with no browser tool, read the files and run `info` instead, and
+   tell the person you did not look at the page. An address alone is not a look.
 
    A page that stores things: read back once what it wrote (`ArtifactData` `list`).
    `Artifact {"action": "call", "url": "<url>", "name": "info"}` lists the files the page has and what it declares.

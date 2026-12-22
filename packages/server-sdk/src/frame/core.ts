@@ -80,6 +80,47 @@ const SEARCH_MAX = 8;
 const PALETTE = ['#785ee8', '#dc3c3d', '#019c7f', '#fbb315', '#ce447d', '#10a122', '#257de0'];
 const ROOM_LIMITS = { maxBytes: 4096, presenceHz: 30, keepaliveMs: 20_000, silenceMs: 150_000, maxPeers: 256, maxRooms: 0 };
 
+/** What a site's snapshot view is told when it asks for more than it may. */
+export const SNAPSHOT_REFUSED = 'This is a snapshot of the page: it only reads, and nothing is written.';
+/**
+ * All that a site's snapshot view may call ({@link FrameViewer.snapshot}); a method not listed is refused, a new one
+ * included. Each still goes through the ordinary checks for a `view` level. (A `snapshot` on this computer has a list of
+ * its own in local.ts: its viewer is the owner.)
+ */
+const SITE_SNAPSHOT_READS: ReadonlySet<string> = new Set([
+  'db.get',
+  'db.query',
+  'artifact.metadata',
+  'artifact.search',
+  'user.me',
+  'user.profile',
+  'user.email',
+  'user.profiles',
+  'user.access',
+  'user.search',
+  'permissions.state',
+  'permissions.request',
+  'room.peers',
+  'room.canSendToAgentSession',
+]);
+
+/** The error a snapshot's viewer gets for a call of `cap` it may not make: the one the contract gives a viewer who may not. */
+export function snapshotRefusal(cap: string): FrameError {
+  if (cap === 'db') return new FrameError('invalid_argument', SNAPSHOT_REFUSED);
+  if (cap === 'artifact' || cap === 'assets') return new FrameError('not_writer', SNAPSHOT_REFUSED);
+  if (cap === 'comments') return new FrameError('forbidden', SNAPSHOT_REFUSED);
+  if (cap === 'sample' || cap === 'mcp') return new FrameError('capability_disabled', `${cap} is not available in this view (a snapshot of the page).`);
+  return new FrameError('not_permitted', SNAPSHOT_REFUSED);
+}
+
+/**
+ * A site's snapshot viewer: nobody. The same made-up visitor whoever asked for the address, so the page learns nothing
+ * of them (no id, name, email or avatar), at the lowest level, with no comments.
+ */
+export function snapshotViewer(): FrameViewer {
+  return { id: 'snapshot', name: 'Anonymous', email: null, avatarUrl: null, color: colorOf('snapshot'), level: 'view', guest: true, canComment: false, snapshot: true };
+}
+
 type Args = Record<string, unknown>;
 
 /** One inner shell's event connection, with the viewer it was opened by. */
@@ -545,11 +586,20 @@ export class FrameCore {
 
   /**
    * Whether a request may open the event stream over a WebSocket: admitted, from the inner shell's origin (a browser
-   * sends `Origin` on every WebSocket), and not the page's read-only token.
+   * sends `Origin` on every WebSocket), and neither the page's read-only token nor a site's snapshot view.
    */
   acceptsStream(req: FrameRequest): boolean {
     if (new URL(req.url || '/', 'http://local').pathname !== '/api/frame/events') return false;
-    return this.env.admit(req) && this.sameOrigin(req) && this.readOnly(req) === false;
+    return this.env.admit(req) && this.sameOrigin(req) && this.readOnly(req) === false && !this.isSnapshot(req);
+  }
+
+  /** Whether the request is a site's snapshot view ({@link FrameViewer.snapshot}). */
+  private isSnapshot(req: FrameRequest): boolean {
+    try {
+      return !!this.viewerOf(req).snapshot;
+    } catch {
+      return false;
+    }
   }
 
   /** Whether the request's viewer is the page's read-only token; null when the environment places no viewer. */
@@ -568,7 +618,10 @@ export class FrameCore {
   async request(req: FrameRequest): Promise<FrameReply | FrameEventsAsk> {
     const reply = await this.shellReply(req);
     // Neither origin tells anyone where it was: the page address and the shell's carry the site's tokens.
-    if ('status' in reply) reply.headers['Referrer-Policy'] = 'no-referrer';
+    if ('status' in reply) {
+      reply.headers['Referrer-Policy'] = 'no-referrer';
+      if (this.isSnapshot(req)) passing(reply);
+    }
     return reply;
   }
 
@@ -586,6 +639,12 @@ export class FrameCore {
     if (!p.startsWith('/api/frame/')) return deny(404, 'Not found');
     if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
     const name = p.slice('/api/frame/'.length);
+    // A site's snapshot: its session and the calls of its list (`capability`), and no other route, body unread.
+    if (this.isSnapshot(req) && !(name === 'session' && req.method === 'GET') && !(name === 'cap' && req.method === 'POST')) {
+      // The page's title, which the shell reports on its own as it loads: not applied, as for any viewer.
+      if (name === 'title' && req.method === 'POST') return json(200, { applied: false });
+      return json(403, { error: { code: 'not_permitted', message: SNAPSHOT_REFUSED } });
+    }
     try {
       if (name === 'events' && req.method === 'GET') return { events: true };
       const viewer = this.viewerOf(req);
@@ -640,7 +699,7 @@ export class FrameCore {
    */
   async mcpStream(req: FrameRequest, signal: AbortSignal): Promise<FrameReply | FrameSampleStream> {
     if (!this.env.admit(req)) return deny(403, 'Frame pages open on this computer only.');
-    if (this.readOnly(req) !== false) return deny(403, 'Not with this token.');
+    if (this.readOnly(req) !== false || this.isSnapshot(req)) return deny(403, 'Not with this token.');
     if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
     if (req.method !== 'POST') return deny(405, 'Method not allowed');
     if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return deny(415, 'JSON only.');
@@ -666,7 +725,7 @@ export class FrameCore {
    * token, and, in an adapter that has them, a snapshot's visit.
    */
   protected sampleDisabled(viewer: FrameViewer): boolean {
-    return !!viewer.readOnly;
+    return !!viewer.readOnly || !!viewer.snapshot;
   }
 
   /** Why one view may not use `sample` at all, or null. */
@@ -698,7 +757,7 @@ export class FrameCore {
   async sampleStream(req: FrameRequest, signal: AbortSignal): Promise<FrameReply | FrameSampleStream> {
     const denied = (): FrameReply | null => {
       if (!this.env.admit(req)) return deny(403, 'Frame pages open on this computer only.');
-      if (this.readOnly(req) !== false) return deny(403, 'Not with this token.');
+      if (this.readOnly(req) !== false || this.isSnapshot(req)) return deny(403, 'Not with this token.');
       if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
       if (req.method !== 'POST') return deny(405, 'Method not allowed');
       if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return deny(415, 'JSON only.');
@@ -849,7 +908,7 @@ export class FrameCore {
     const openArtifacts = isObject(this.config.openArtifacts) ? this.config.openArtifacts : {};
     const configured = (isObject(openArtifacts.flags) ? openArtifacts.flags : isObject(this.config.flags) ? this.config.flags : {}) as Record<string, unknown>;
     for (const k of this.flagKeys) flags[k] = configured[k] === true;
-    return {
+    const session: FrameSession = {
       id: this.id,
       title: this.title,
       key: this.declaration.key,
@@ -878,6 +937,21 @@ export class FrameCore {
       },
       // Said only to the viewer whose Dev panel it is; anyone else is told nothing of it.
       ...(this.mayDev(viewer) ? { dev: { duvidas: this.devDocs(viewer).length > 0 } } : {}),
+    };
+    if (!viewer.snapshot) return session;
+    // A site's snapshot stands alone: no outer Shell to speak to, no event stream, no comments, no agent, no way out,
+    // and no model or connector (both answered as disabled by `capability`, which the shell asks for a stub).
+    const { outerOrigins: _outer, sampleBy: _sample, ...alone } = session;
+    const asks: string[] = session.grants.filter((c) => c === 'sample' || c === 'mcp');
+    return {
+      ...alone,
+      grants: session.grants.filter((c) => !asks.includes(c)),
+      stubs: { ...session.stubs, ...Object.fromEntries(asks.map((c) => [c, 'capability_disabled'])) },
+      snapshot: true,
+      events: false,
+      outsideLinks: false,
+      comments: { available: false, count: 0 },
+      agent: { available: false, name: null },
     };
   }
 
@@ -913,7 +987,7 @@ export class FrameCore {
   connect(req: FrameRequest, client: string, out: { send(event: FrameEvent): void; end(): void }): () => void {
     if (!FrameCore.validClient(client)) throw new FrameError('invalid_request', 'Not a client id.', 400);
     const viewer = this.viewerOf(req);
-    if (viewer.readOnly) throw new FrameError('forbidden', 'Not with this token.', 403);
+    if (viewer.readOnly || viewer.snapshot) throw new FrameError('forbidden', 'Not with this token.', 403);
     const key = `${viewer.id}\u0000${client}`;
     this.clients.get(key)?.end();
     const entry: Client = { id: client, viewer, send: out.send, presence: {}, end: out.end };
@@ -1009,6 +1083,7 @@ export class FrameCore {
   async capability(cap: string, method: string, a: Args, client: string, viewer: FrameViewer, forShell = false): Promise<unknown> {
     if (this.stubs[cap]) throw new FrameError(this.stubs[cap]!, `${cap} is not available on this computer.`);
     if (!this.grantsFor(viewer).includes(cap)) throw new FrameError('not_granted', `${cap}: ${UNDECLARED_MESSAGE}`);
+    if (viewer.snapshot && !SITE_SNAPSHOT_READS.has(`${cap}.${method}`)) throw snapshotRefusal(cap);
     if (cap === 'sample') throw new FrameError('invalid_request', `sample calls are streamed: POST ${FRAME_SAMPLE_ROUTES.call}.`);
     if (cap === 'mcp') throw new FrameError('invalid_request', `mcp calls go through ${FRAME_MCP_ROUTES.call}.`);
     const path = (): string => String(a.path ?? '');
@@ -1208,7 +1283,8 @@ export class FrameCore {
         return {};
       }
       case 'room.peers':
-        return this.peers();
+        // A snapshot is alone: it is not told who has the page open.
+        return viewer.snapshot ? [] : this.peers();
       case 'room.sendToAgentSession': {
         if (!FrameCore.reachesAgent(viewer)) throw new FrameError('not_permitted', "Only people who can edit this artifact reach its owner's agent.");
         const text = typeof a.data === 'string' ? a.data : JSON.stringify(a.data ?? null);
@@ -1295,7 +1371,8 @@ export class FrameCore {
   /** The people `user` answers about: those who can reach the artifact, and the viewer. */
   private async reachable(viewer: FrameViewer): Promise<Map<string, FramePerson>> {
     const out = new Map<string, FramePerson>();
-    for (const p of await this.env.people()) out.set(p.id, p);
+    // A snapshot is told of nobody but itself.
+    if (!viewer.snapshot) for (const p of await this.env.people()) out.set(p.id, p);
     out.set(viewer.id, { id: viewer.id, name: viewer.name, email: viewer.email, avatarUrl: viewer.avatarUrl, color: viewer.color, level: viewer.level });
     return out;
   }
@@ -1398,6 +1475,7 @@ export class FrameCore {
     }
     const reply = reader ? this.contentReply(req, { ...reader, readOnly: true }) : deny(403, 'Not with this address.');
     reply.headers['Referrer-Policy'] = 'no-referrer';
+    if (reader?.snapshot) passing(reply);
     if (reply.status >= 400 && !String(req.url).endsWith('/_files.json')) this.log(`content ${req.method} ${req.url} → ${reply.status}`);
     if (this.contentSecurityPolicy) reply.headers = { 'Content-Security-Policy': this.contentSecurityPolicy, ...reply.headers };
     return reply;
@@ -1690,6 +1768,12 @@ function json(status: number, body: unknown, headOnly = false): FrameReply {
     headers: { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': text.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
     body: headOnly ? null : text,
   };
+}
+
+/** A snapshot's answer, on either origin: kept by no cache (its address ends in minutes) and listed by no search engine. */
+function passing(reply: FrameReply): void {
+  reply.headers['Cache-Control'] = 'no-store';
+  reply.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive';
 }
 
 function deny(status: number, message: string): FrameReply {

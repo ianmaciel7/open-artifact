@@ -11,7 +11,12 @@
  * A snapshot token is the read-only page address a remote agent gets from `Artifact {action: "call", name:
  * "snapshot"}` over MCP, to open with its own browser tool: role at most `viewer`, a short life
  * ({@link SNAPSHOT_TOKEN_TTL_SECONDS}) and no grace after `exp` on any request. The page it opens loads on its own (no
- * Shell), and what it writes is dropped.
+ * Shell), and what it writes is dropped (a `page` artifact's writes are refused).
+ *
+ * A `page` artifact runs its author's code over its database, so its snapshot is narrower ({@link maySnapshotPage}):
+ * only for a principal who may edit it, checked when the address is made and on every request; an anonymous viewer that
+ * calls a closed list of reads (`snapshotViewer`, server-sdk `frame/core.ts`); a page host of its own that ends with the
+ * token (`snapshotHostOpaque`, `page-host.ts`); no event stream.
  *
  * Content hosts: one host name per artifact, from the `contentOrigin`
  * template with `{id}` replaced by the artifact's label (the id with its `_`
@@ -156,6 +161,11 @@ export function pageTokenClaims(input: { artifact: string; principal: Principal;
 export function snapshotTokenClaims(input: { artifact: string; principal: Principal; grantsVersion: number; epoch: number; now: Date; ttlSeconds?: number }): PageTokenClaims {
   const ttl = input.ttlSeconds ?? SNAPSHOT_TOKEN_TTL_SECONDS;
   return { ...pageTokenClaims({ ...input, role: 'viewer' }), exp: Math.floor(input.now.getTime() / 1000) + ttl, s: 1 };
+}
+
+/** Whether a role on a `page` artifact may have (and go on using) a snapshot address of it: its owner and editors. */
+export function maySnapshotPage(role: ArtifactRole): boolean {
+  return role === 'owner' || role === 'editor';
 }
 
 // ---------------------------------------------------------------------------

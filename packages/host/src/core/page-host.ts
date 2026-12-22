@@ -112,10 +112,36 @@ export async function pageHostOpaque(keys: readonly string[], artifactId: string
 
 /** Whether `opaque` is the principal's for this artifact and epoch under any of the keys (constant time per key). */
 export async function pageHostMatches(keys: readonly string[], opaque: string, artifactId: string, principal: PageHostPrincipal, epoch: number): Promise<boolean> {
+  return matches(keys, opaque, (key) => pageHostOpaque([key], artifactId, principal, epoch));
+}
+
+/**
+ * The opaque part of a snapshot's page host (`page-token.ts`, a token with `s: 1`): another purpose tag, and the token's
+ * expiry in the HMAC. So it is never the principal's own page host, which lasts as long as their access, and each token
+ * has its own. The name cannot say when it ends: the site keeps it ({@link SnapshotHost}) and refuses one it does not know.
+ */
+export async function snapshotHostOpaque(keys: readonly string[], artifactId: string, principal: PageHostPrincipal, epoch: number, exp: number): Promise<string> {
+  const mac = base64urlDecode(await hmacSign(`open-artifacts.snapshot-host.v1\n${artifactId}\n${principal.kind}\n${principal.id}\n${epoch}\n${exp}`, keys));
+  if (!mac) throw new Error('HMAC failed');
+  return base32(mac, PAGE_HOST_OPAQUE_LENGTH);
+}
+
+/** Whether `opaque` is the snapshot page host of this principal, artifact, epoch and expiry, under any of the keys. */
+export async function snapshotHostMatches(keys: readonly string[], opaque: string, artifactId: string, principal: PageHostPrincipal, epoch: number, exp: number): Promise<boolean> {
+  return matches(keys, opaque, (key) => snapshotHostOpaque([key], artifactId, principal, epoch, exp));
+}
+
+/** A snapshot's page host as a site keeps it: who asked for the address, and when it ends (Unix seconds, the token's `exp`). */
+export interface SnapshotHost {
+  ref: PageHostPrincipal;
+  exp: number;
+}
+
+async function matches(keys: readonly string[], opaque: string, of: (key: string) => Promise<string>): Promise<boolean> {
   if (!OPAQUE.test(opaque)) return false;
   let ok = false;
   for (const key of keys) {
-    const mine = await pageHostOpaque([key], artifactId, principal, epoch);
+    const mine = await of(key);
     let diff = 0;
     for (let i = 0; i < PAGE_HOST_OPAQUE_LENGTH; i++) diff |= mine.charCodeAt(i) ^ opaque.charCodeAt(i);
     ok = ok || diff === 0;

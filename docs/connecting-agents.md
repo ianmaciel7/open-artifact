@@ -561,7 +561,8 @@ list, `list` and `snapshot`. Not run with a real agent app; how to add an MCP se
 example a "custom connector" or `mcp add --transport http`), see the app's documentation.
 
 What it can and cannot do: there is no picture made on the site. `Artifact {action: "call", name: "snapshot"}` answers
-with a read-only page address valid for 5 minutes (`page_url`, 1440×900) for a client that can open pages itself.
+with a read-only page address valid for 5 minutes (`page_url`, 1440×900) for a client that can open pages itself. A page artifact gives one only to its owner and editors
+([what it can do](types/page.md#on-a-site-an-address-instead-of-a-picture)); an artifact of a published type gives none.
 Exports and PDFs need a person's browser or a connected computer. A browser-based client must call from the app origin
 or an origin listed in `OA_MCP_ORIGINS`.
 
