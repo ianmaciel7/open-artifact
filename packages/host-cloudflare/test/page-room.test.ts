@@ -8,7 +8,9 @@
  *   with the inner shell's subprotocol;
  * - each role's level; one page host per principal (a share link's guest too), kept in the object's index;
  * - what a page host's holder cannot do: call the API, read another artifact, keep reading after access went or the
- *   epoch moved; a snapshot token and the opaque part as a token open nothing;
+ *   epoch moved; the opaque part as a token opens nothing;
+ * - a snapshot token (a remote agent's look): nobody at `view`, writes and the socket refused, on a page host of its own
+ *   that ends with the token, and only while who asked for it may edit;
  * - the Worker's calls: actions, capabilities, writes handed to the open core, connections and refresh, stats, idle
  *   close, import by the marker, create, title, destroy (the index with it);
  * - no pages: nothing of the above (a page host is not routed here, the import refuses a page).
@@ -200,6 +202,9 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     const token = await core.signPageToken({ ...core.pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date() }), ...claims }, KEYS);
     return `/page/${encodeURIComponent(token)}/`;
   };
+  /** A snapshot's shell path, as the site's MCP makes it. */
+  const snapshotPath = async (artifact: ArtifactRow, principal: Principal, ttlSeconds?: number): Promise<string> =>
+    `/page/${encodeURIComponent(await core.signPageToken(core.snapshotTokenClaims({ artifact: artifact.id, principal, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date(), ...(ttlSeconds ? { ttlSeconds } : {}) }), KEYS))}/`;
   const sessionOf = async (artifact: ArtifactRow, principal: Principal, role: ArtifactRole): Promise<Record<string, any>> => {
     const answer = await at(artifact, contentHost(artifact.id), `${await shellPath(artifact, principal, role)}api/frame/session`);
     assert.equal(answer.status, 200, answer.body);
@@ -369,7 +374,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal(answer.status, 200, answer.body);
   });
 
-  it('a page host cannot reach the API or another artifact; the opaque part and a snapshot token are no page token', async () => {
+  it('a page host cannot reach the API or another artifact; the opaque part is no page token', async () => {
     const ownerPath = await shellPath(page, user(ada), 'owner');
     const { host, ver } = await pageHostFor(page, user(ada), 'owner');
     for (const path of [`${ownerPath}api/frame/session`, '/api/frame/session', ownerPath]) {
@@ -385,13 +390,76 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     // A page host sent to another artifact's object (a Worker mistake): refused, not served from that object.
     assert.equal((await at(other, host, `/_f/${ver}/app.js`)).status, 403);
     assert.equal((await at(page, contentHost(page.id), `/page/${opaque}/api/frame/session`)).status, 403);
-    const snap = await core.signPageToken(core.snapshotTokenClaims({ artifact: page.id, principal: user(ada), grantsVersion: page.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date() }), KEYS);
-    assert.equal((await at(page, contentHost(page.id), `/page/${encodeURIComponent(snap)}/api/frame/session`)).status, 403);
     // Another artifact's token on this content host.
     assert.equal((await at(page, contentHost(page.id), `${await shellPath(other, user(ada), 'owner')}api/frame/session`)).status, 403);
     // Someone with no access.
     const stranger = await catalog.createUser({ name: 'Zed' });
     assert.equal((await at(page, contentHost(page.id), `${await shellPath(page, user(stranger), 'viewer')}api/frame/session`)).status, 403);
+  });
+
+  it('a snapshot token opens the page as nobody at view, on its own page host, and writes nothing', async () => {
+    const own = await pageHostFor(page, user(ada), 'owner');
+    const ownerPath = await shellPath(page, user(ada), 'owner');
+    const cap = async (path: string, name: string, method: string, args: unknown): Promise<any> => JSON.parse((await at(page, contentHost(page.id), `${path}api/frame/cap`, { origin: core.contentOriginOf(config, page.id), 'content-type': 'application/json' }, { method: 'POST', body: JSON.stringify({ cap: name, method, args: [args], client: '' }) })).body);
+    assert.deepEqual(await cap(ownerPath, 'db', 'set', { path: 'votes/a', data: { n: 1 } }), { result: {} });
+    const path = await snapshotPath(page, user(ada));
+    const shell = await at(page, contentHost(page.id), path);
+    assert.equal(shell.status, 200, shell.body);
+    const answer = await at(page, contentHost(page.id), `${path}api/frame/session`);
+    assert.equal(answer.status, 200, answer.body);
+    const session = JSON.parse(answer.body) as Record<string, any>;
+    assert.deepEqual([session.me.id, session.me.canEdit, session.snapshot, session.events], ['snapshot', false, true, false]);
+    assert.equal(answer.body.includes(ada.id) || /Ada/.test(answer.body), false, 'not who asked for it');
+    const host = new URL(session.contentOrigin as string).host;
+    assert.notEqual(host, own.host);
+    const script = await at(page, host, `/_f/${session.ver}/app.js`);
+    assert.equal(script.body, '/* poll */');
+    for (const reply of [shell, answer, script]) {
+      assert.equal(reply.headers.get('cache-control'), 'no-store');
+      assert.match(reply.headers.get('x-robots-tag') ?? '', /noindex/);
+    }
+    const { room } = live.get(page.id)!;
+    const before = await room.manifest();
+    assert.equal((await cap(path, 'db', 'get', { path: 'votes/a' })).result.data.n, 1);
+    for (const [name, method, args] of [['db', 'set', { path: 'votes/a', data: { n: 2 } }], ['artifact', 'publish', { files: { 'index.html': { text: 'x' } } }], ['comments', 'create', { text: 'hi' }], ['room', 'broadcast', { topic: 't', data: 1 }]] as const) assert.ok((await cap(path, name, method, args)).error, `${name}.${method}`);
+    for (const name of ['upload?type=image/gif', 'agent', 'activity', 'sample', 'mcp/call']) {
+      assert.equal((await at(page, contentHost(page.id), `${path}api/frame/${name}`, { origin: core.contentOriginOf(config, page.id), 'content-type': 'application/json' }, { method: 'POST', body: '{}' })).status, 403, name);
+    }
+    assert.equal((await at(page, contentHost(page.id), `${path}api/frame/events?c=client-1234`, { upgrade: 'websocket', connection: 'Upgrade', origin: core.contentOriginOf(config, page.id) })).status, 403, 'no socket');
+    assert.equal((await at(page, contentHost(page.id), `${path}api/frame/events?c=client-1234`)).status, 403, 'no event stream');
+    assert.deepEqual(await room.manifest(), before);
+    assert.equal((await cap(ownerPath, 'db', 'get', { path: 'votes/a' })).result.data.n, 1);
+    // Another artifact: by its token, or by its page host's opaque part under the other's name.
+    assert.equal((await at(other, contentHost(other.id), `${path}api/frame/session`)).status, 403);
+    const forged = new URL(core.pageOriginOf(config, other.id, core.pageHostOf(config, host)!.opaque)).host;
+    assert.equal((await at(other, forged, `/_f/${session.ver}/app.js`)).status, 403);
+  });
+
+  it('a snapshot token ends at its expiry and with its maker\'s edit access, on both addresses; a viewer\'s opens nothing', async () => {
+    const both = async (path: string, host: string, ver: string): Promise<number[]> => [(await at(page, contentHost(page.id), `${path}api/frame/session`)).status, (await at(page, host, `/_f/${ver}/app.js`)).status];
+    const open = async (path: string): Promise<{ host: string; ver: string }> => {
+      const answer = await at(page, contentHost(page.id), `${path}api/frame/session`);
+      assert.equal(answer.status, 200, answer.body);
+      const session = JSON.parse(answer.body) as Record<string, any>;
+      return { host: new URL(session.contentOrigin as string).host, ver: String(session.ver) };
+    };
+    for (const who of [bob, cam]) assert.equal((await at(page, contentHost(page.id), `${await snapshotPath(page, user(who))}api/frame/session`)).status, 403);
+    const short = await snapshotPath(page, user(ada), 4);
+    const opened = await open(short);
+    assert.deepEqual(await both(short, opened.host, opened.ver), [200, 200]);
+    const table = (): number => Number((live.get(page.id)!.storage.db.prepare(`SELECT count(*) AS n FROM ${frames.SNAPSHOT_HOSTS_TABLE} WHERE exp <= ?`).get(Math.floor(Date.now() / 1000)) as { n: number }).n);
+    await new Promise((done) => setTimeout(done, 4100));
+    assert.deepEqual(await both(short, opened.host, opened.ver), [403, 403]);
+    assert.ok(table() >= 1);
+    const kim = await catalog.createUser({ name: 'Kim' });
+    await catalog.upsertGrant({ artifactId: page.id, subjectKind: 'user', subject: kim.id, role: 'editor', createdBy: ada.id });
+    const path = await snapshotPath(page, user(kim));
+    const hers = await open(path);
+    assert.equal(table(), 0, 'the ones that ended went with the next one made');
+    assert.deepEqual(await both(path, hers.host, hers.ver), [200, 200]);
+    await catalog.upsertGrant({ artifactId: page.id, subjectKind: 'user', subject: kim.id, role: 'viewer', createdBy: ada.id });
+    assert.deepEqual(await both(path, hers.host, hers.ver), [403, 403]);
+    await catalog.removeGrant(page.id, 'user', kim.id);
   });
 
   it('opens a socket with the inner shell\'s subprotocol; refresh ends it when the role moved, and the page host reads nothing after', async () => {
@@ -826,9 +894,10 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
   it('destroy drops the page hosts\' index with the rest; the page host reads nothing after', async () => {
     const { host, ver } = await pageHostFor(other, user(ada), 'owner');
     const { room, storage } = live.get(other.id)!;
+    assert.equal((await at(other, contentHost(other.id), `${await snapshotPath(other, user(ada))}api/frame/session`)).status, 200);
     assert.equal((storage.db.prepare(`SELECT COUNT(*) AS n FROM ${frames.PAGE_HOSTS_TABLE}`).get() as { n: number }).n, 1);
     await room.destroy();
-    assert.equal(storage.db.prepare(`SELECT name FROM sqlite_master WHERE name = ?`).get(frames.PAGE_HOSTS_TABLE), undefined);
+    for (const table of [frames.PAGE_HOSTS_TABLE, frames.SNAPSHOT_HOSTS_TABLE]) assert.equal(storage.db.prepare(`SELECT name FROM sqlite_master WHERE name = ?`).get(table), undefined, table);
     assert.equal((await at(other, host, `/_f/${ver}/app.js`)).status, 403);
   });
 });

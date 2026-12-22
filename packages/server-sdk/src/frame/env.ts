@@ -43,6 +43,12 @@ export interface FrameViewer {
    * files and the type's, nothing else. The core refuses it on every route of the inner shell's origin.
    */
   readOnly?: boolean;
+  /**
+   * A site's snapshot view (made by `snapshotViewer` in core.ts): a remote agent looking at the page through a
+   * short-lived address. It reads what a `view` visitor reads, by a closed list; every other call and route is refused,
+   * and it has no event stream, so no open view sees it. Absent: an ordinary viewer.
+   */
+  snapshot?: boolean;
 }
 
 /** Someone who can reach this artifact, as `user.profiles` / `user.search` may answer about them. */

@@ -72,7 +72,7 @@ import { newArtifactId } from '../catalog/catalog.ts';
 import { mayDownloadSiteType, mayListSiteType, SiteTypes, type SiteTypeRow } from '../catalog/site-types.ts';
 import { base64urlDecode, base64urlEncode, sha256Hex } from '../crypto.ts';
 import { httpError, Router, type BaseCtx } from '../http.ts';
-import { contentOriginOf, signPageToken, snapshotTokenClaims, SNAPSHOT_TOKEN_TTL_SECONDS } from '../page-token.ts';
+import { contentOriginOf, maySnapshotPage, signPageToken, snapshotTokenClaims, SNAPSHOT_TOKEN_TTL_SECONDS } from '../page-token.ts';
 import { LINK_REFUSED_ACTIONS } from '../link/routes.ts';
 import type { LinkWrite } from '@openartifactsai/protocol';
 import type { AgentPrincipal, ArtifactRole, ArtifactRow, OutboxRecord } from '../types.ts';
@@ -91,6 +91,8 @@ export const MCP_WAIT_CAP_MS = 25_000;
 /** How often a waiting call looks at the outbox again (another instance may have queued the wake), by default. */
 export const MCP_WAIT_POLL_MS = 2000;
 
+/** The built-in free page type, whose snapshot address is narrower (`maySnapshotPage`). */
+const PAGE_TYPE = 'page';
 const MAX_READ = 256 * 1024;
 const MAX_READ_TOTAL = 1024 * 1024;
 const MAX_PATHS = 50;
@@ -156,7 +158,7 @@ export const REMOTE_NOTE = [
   `- ${HOST_UPLOAD_NOTE}`,
   '- Artifact {action: "open"} cannot show the page here: it returns view_url. Once the artifact is filled and checked, give the person view_url; in an app that shows cards, ShowArtifact {url} shows it with an Open button.',
   '- People comment on the page. Their comments and requests reach you in the messages of your next call about that artifact, or from ArtifactComments {action: "wait"}; read them with ArtifactComments {action: "read", url}, handle them and reply.',
-  `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes. To see your work, open it with your browser tool if you have one; if not, run check and read the files instead.`,
+  `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes. To see your work, open it with your browser tool if you have one; if not, read the files (and run check where the type lists it), and tell the person you did not look at it. A page artifact gives an address only to its owner and editors; an artifact of a type published to the site gives none.`,
   '- Artifact {action: "import"} (a copy link, or a claude.ai link) is not available here: a copy is made with Open Artifacts on the computer of the person who wants it.',
   '- Use ArtifactFolders to list, read, create, rename, move and delete empty library folders when explicitly requested. Use library_folder on Artifact publish to create in the specified folder; read the destination to verify placement before reporting success. Do not retry an uncertain creation without checking for the existing artifact. Moves that change sharing are refused: the person makes them with the Library Move action.',
 ].join('\n');
@@ -174,9 +176,16 @@ export const SNAPSHOT_LINK_ACTION: McpTypeAction = {
     properties: {
       width: { type: 'integer', description: 'Window width to open it at, 320 to 3840 pixels (default 1440).' },
       height: { type: 'integer', description: 'Window height to open it at, 240 to 2160 pixels (default 900).' },
+      scheme: { type: 'string', enum: ['light', 'dark'], description: "The colour scheme to set in your browser (prefers-color-scheme) when you open it; the address does not carry it. Default: your browser's." },
     },
     additionalProperties: false,
   },
+};
+
+/** {@link SNAPSHOT_LINK_ACTION} as a `page` artifact lists it: who gets an address, and what it shows (`maySnapshotPage`). */
+export const SNAPSHOT_PAGE_ACTION: McpTypeAction = {
+  ...SNAPSHOT_LINK_ACTION,
+  title: 'A short-lived, read-only address of the page, to open with your own browser tool and look at your work (the server takes no pictures). For its owner and editors only; the page runs as an anonymous viewer: every write is refused, and data only editors may read is not there',
 };
 
 const words = (text: string): string => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
@@ -603,9 +612,11 @@ export class HostTools {
     }
   }
 
-  /** A type's actions here: its own, and `snapshot` as an address ({@link SNAPSHOT_LINK_ACTION}), which every type has. */
+  /** A type's actions here: its own, and `snapshot` as an address, which every type installed here has (none published to the site). */
   #actions(type: McpTypeInfo): McpTypeAction[] {
-    return [...type.actions.filter((a) => a.name !== SNAPSHOT_LINK_ACTION.name), SNAPSHOT_LINK_ACTION];
+    const own = type.actions.filter((a) => a.name !== SNAPSHOT_LINK_ACTION.name);
+    if (!this.#s.types.get(type.id)) return own;
+    return [...own, type.id === PAGE_TYPE ? SNAPSHOT_PAGE_ACTION : SNAPSHOT_LINK_ACTION];
   }
 
   #typeSummary(t: McpTypeInfo): Record<string, unknown> {
@@ -1555,11 +1566,11 @@ export class HostTools {
     const type = peek ? this.#s.types.get(peek.artifact.type) : null;
     const found: McpTypeAction | undefined = name === SNAPSHOT_LINK_ACTION.name ? SNAPSHOT_LINK_ACTION : type?.actions.find((a) => a.name === name);
     const effect = found?.effect ?? 'write';
-    const { artifact } = effect === 'read' ? await this.#reach(args.url, 'viewer', 'artifacts.read', `run ${name}`) : await this.#reach(args.url, 'editor', 'artifacts.write', `run ${name}`);
+    const { artifact, role } = effect === 'read' ? await this.#reach(args.url, 'viewer', 'artifacts.read', `run ${name}`) : await this.#reach(args.url, 'editor', 'artifacts.write', `run ${name}`);
     if (name === SNAPSHOT_LINK_ACTION.name) {
       const problem = checkArgs(name, SNAPSHOT_LINK_ACTION.schema, given);
       if (problem) throw invalid(problem);
-      return this.#snapshotLink(artifact, given);
+      return this.#snapshotLink(artifact, role, given);
     }
     if (LINK_REFUSED_ACTIONS.has(name)) {
       throw httpError('unsupported', `${name} is not available on a hosted server.`, { fix: name === 'upload' ? HOST_UPLOAD_NOTE : undefined });
@@ -1578,10 +1589,19 @@ export class HostTools {
   /**
    * `snapshot` on the host: a page address under a snapshot token (`page-token.ts`) for this agent, `viewer` whatever
    * the person may do, for {@link SNAPSHOT_TOKEN_TTL_SECONDS} (or the test setting): the page loads on its own, reads,
-   * and drops what it writes. Audited (`mcp.snapshot_link`). The size arguments are the local action's; an address
-   * cannot carry a window size, so they come back as the size to open it at.
+   * and drops what it writes. Audited (`mcp.snapshot_link`). The arguments are the local action's; an address cannot
+   * carry a window size or a colour scheme, so they come back as what to open it with. A `page` artifact runs its
+   * author's code over its data: only for its owner and editors ({@link maySnapshotPage}; the site checks it again on
+   * every request). A type published to the site has no snapshot address: its page would be refused.
    */
-  async #snapshotLink(artifact: ArtifactRow, args: Record<string, unknown>): Promise<ToolCallResult> {
+  async #snapshotLink(artifact: ArtifactRow, role: ArtifactRole, args: Record<string, unknown>): Promise<ToolCallResult> {
+    const type = this.#s.types.get(artifact.type);
+    const files = 'read the files with Artifact {action: "read", url}';
+    if (!type) throw httpError('unsupported', `${artifact.type} is a type published to this site: its artifacts have no snapshot address.`, { fix: `You cannot see it from here: ${files}, and tell the person you did not look at it.` });
+    const isPage = artifact.type === PAGE_TYPE;
+    if (isPage && !maySnapshotPage(role)) {
+      throw httpError('not_granted', `The person is a ${role} of this page; only its owner and editors get a snapshot address of a page.`, { fix: `Ask the owner for more access, or ${files} and say you did not look at it.` });
+    }
     const size = (value: unknown, min: number, max: number, fallback: number): number => {
       if (value === undefined) return fallback;
       if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw invalid('snapshot: width is 320 to 3840 pixels, height 240 to 2160.');
@@ -1603,8 +1623,10 @@ export class HostTools {
       expires_in: ttl,
       width,
       height,
+      ...(args.scheme !== undefined ? { scheme: args.scheme } : {}),
       read_only: true,
-      next: `Open page_url with your browser tool, in a window of ${width} × ${height}, to look at the artifact as a viewer sees it. If you have no browser tool, you cannot see it from here: run Artifact {action: "call", url, name: "check"} and read the files with Artifact {action: "read", url} instead.`,
+      next: `Open page_url with your browser tool, in a window of ${width} × ${height}${args.scheme !== undefined ? ` with prefers-color-scheme ${String(args.scheme)}` : ''}, to look at the artifact as ${isPage ? 'an anonymous viewer' : 'a viewer'} sees it. If you have no browser tool, you cannot see it from here: ${type.actions.some((a) => a.name === 'check') ? `run Artifact {action: "call", url, name: "check"} and ${files} instead` : `${files} instead, and tell the person you did not look at it`}.`,
+      ...(isPage ? { shows: 'The page runs, but every write it tries is refused, no comments or other people are there, nothing updates live (reload to see a change), and data its rules keep to editors, the owner or one person is missing. Do not report those as faults of the page.' } : {}),
       note: `page_url is read-only (nothing you do on that page is saved, and nobody sees you there) and stops working at expires_at; call snapshot again for a new one. Do not give it to the person: give them view_url (${this.#viewUrl(artifact.id)}).`,
     };
   }

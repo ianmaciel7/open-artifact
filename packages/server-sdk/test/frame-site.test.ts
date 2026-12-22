@@ -4,14 +4,15 @@
  * each may do is checked on the server, trusting nothing the page or the inner shell says: a low level cannot write,
  * does not get (by get, query or a listener's event) rows it may not read, cannot publish or upload, learns no more of
  * other people than the declared scopes allow, cannot send as another client, cannot comment without `canComment`,
- * and cannot reach the owner's agent; the read-only token opens none of the inner shell's routes and no db data.
+ * and cannot reach the owner's agent; the read-only token opens none of the inner shell's routes and no db data. A
+ * site's snapshot view (`snapshotViewer`) reads what a `view` visitor reads, by a closed list, and nothing else.
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { FrameCore, mountFrameCore, replyBytes } from '../src/frame/core.ts';
+import { FrameCore, mountFrameCore, replyBytes, snapshotViewer } from '../src/frame/core.ts';
 import type { CapabilityDecl } from '../src/frame/declaration.ts';
 import type { FrameEnv, FrameEventsAsk, FramePerson, FrameReply, FrameRequest, FrameViewer } from '../src/frame/env.ts';
 import { FrameError, PLAIN_GUARD } from '../src/frame/files.ts';
@@ -64,6 +65,7 @@ function mount(capabilities: Record<string, CapabilityDecl> = DECLARATION, page?
       // The page's read-only token, brought to the inner shell's origin (`x-read` here): the site places it, and says so.
       const read = READ_TOKENS[String(req.headers['x-read'])];
       if (read) return { ...VIEWERS[read]!, readOnly: true };
+      if (req.headers['x-viewer'] === 'snapshot') return snapshotViewer();
       const who = VIEWERS[String(req.headers['x-viewer'])];
       if (!who) throw new Error('no viewer');
       return who;
@@ -72,7 +74,7 @@ function mount(capabilities: Record<string, CapabilityDecl> = DECLARATION, page?
       const who = READ_TOKENS[tokenOfHost(req.headers.host) ?? ''];
       return who ? VIEWERS[who]! : null;
     },
-    pageOrigin: (v) => `https://${pageHost(Object.entries(READ_TOKENS).find(([, w]) => VIEWERS[w]!.id === v.id)![0])}`,
+    pageOrigin: (v) => v.snapshot ? `https://${pageHost('rt-snapshot')}` : `https://${pageHost(Object.entries(READ_TOKENS).find(([, w]) => VIEWERS[w]!.id === v.id)![0])}`,
     people: async () => PEOPLE,
     withholdIdentity: true,
     admit: (req) => req.headers['x-token'] === 'verified' || !!req.headers['x-read'],
@@ -148,6 +150,126 @@ function listen(core: FrameCore): Record<string, FrameEvent[]> {
   return heard;
 }
 const dbPaths = (events: FrameEvent[]): string[] => events.flatMap((e) => (e.t === 'db' ? e.paths : []));
+
+/** Every file under `dir` with its bytes: what a write would change. */
+function tree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (at: string): void => {
+    for (const name of readdirSync(at)) {
+      const path = join(at, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else out[path] = readFileSync(path).toString('base64');
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+describe('site mode: a snapshot view (a remote agent looking at the page)', () => {
+  // Rules that would let the lowest level write: the closed list refuses it all the same.
+  const OPEN: Record<string, CapabilityDecl> = {
+    ...DECLARATION,
+    db: { rules: [{ path: 'staff', read: 'admin', write: 'admin' }, { path: 'wall', read: 'view', write: 'view' }] },
+    user: { scopes: ['profile', 'email'] },
+    assets: { upload: 'view' },
+    artifact: {},
+    sample: {},
+  };
+
+  it('reads what a view visitor may, as nobody, and is told so', async () => {
+    const { core } = mount(OPEN);
+    try {
+      await cap(core, 'editor', 'db', 'set', { path: 'notes/a', data: { x: 1 } });
+      await cap(core, 'editor', 'db', 'set', { path: 'staff/plan', data: { secret: 1 } });
+      await cap(core, 'member', 'db', 'set', { path: 'data/users/u_member/prefs', data: { theme: 'dark' } });
+      const answer = reply(await core.request(req('snapshot', 'GET', '/api/frame/session')));
+      assert.equal(answer.headers['Cache-Control'], 'no-store');
+      assert.match(String(answer.headers['X-Robots-Tag']), /noindex/);
+      const session = jsonOf(answer) as FrameSession;
+      assert.equal(session.snapshot, true);
+      assert.equal(session.events, false, 'the shell opens no event stream');
+      assert.equal(session.outerOrigins, undefined, 'and speaks to no outer Shell');
+      assert.deepEqual([session.me.id, session.me.canEdit, session.me.isOwner], ['snapshot', false, false]);
+      assert.equal(session.comments.available, false);
+      assert.equal(session.agent.available, false);
+      assert.equal(text(answer).includes('example.test/e.png') || /olga|edda|mona|vic@/i.test(text(answer)), false, 'it names nobody');
+      assert.equal((await cap(core, 'snapshot', 'db', 'get', { path: 'notes/a' })).result.data.x, 1);
+      assert.deepEqual((await cap(core, 'snapshot', 'db', 'get', { path: 'staff/plan' })).result, { exists: false }, 'admin data stays hidden');
+      assert.deepEqual((await cap(core, 'snapshot', 'db', 'query', { path: 'staff' })).result.docs, []);
+      assert.deepEqual((await cap(core, 'snapshot', 'db', 'get', { path: 'data/users/u_member/prefs' })).result, { exists: false }, "a person's own data stays hidden");
+      // Nobody else: not who can open the page, not who has it open.
+      const heard = listen(core);
+      assert.deepEqual((await cap(core, 'snapshot', 'room', 'peers', {})).result, []);
+      assert.deepEqual((await cap(core, 'snapshot', 'user', 'profiles', { ids: ['u_owner', 'u_editor'] })).result, {});
+      assert.deepEqual((await cap(core, 'snapshot', 'user', 'access', { ids: ['u_owner'] })).result, { u_owner: null });
+      assert.deepEqual((await cap(core, 'snapshot', 'user', 'search', { q: 'olga' })).result, []);
+      assert.equal(JSON.stringify(heard).includes('snapshot'), false, 'and nobody sees it');
+    } finally {
+      core.close();
+    }
+  });
+
+  it('is refused every other call and route, whatever the rules allow, with nothing written, sent or heard', async () => {
+    const { core, agent } = mount(OPEN);
+    try {
+      await cap(core, 'editor', 'db', 'set', { path: 'wall/a', data: { x: 1 } });
+      const heard = listen(core);
+      for (const k of Object.keys(heard)) heard[k]!.length = 0;
+      const root = (core as unknown as { root: string }).root;
+      const before = tree(root);
+      const refused: Array<[string, string, unknown, string]> = [
+        ['db', 'set', { path: 'wall/a', data: { x: 2 } }, 'invalid_argument'],
+        ['db', 'update', { path: 'wall/a', data: { x: 2 } }, 'invalid_argument'],
+        ['db', 'delete', { path: 'wall/a' }, 'invalid_argument'],
+        ['db', 'add', { path: 'wall', data: { x: 2 } }, 'invalid_argument'],
+        ['db', 'acquire', { path: 'wall/a', options: { holder: 'h' } }, 'invalid_argument'],
+        ['db', 'release', { path: 'wall/a', holder: 'h' }, 'invalid_argument'],
+        ['db', 'aMethodAddedLater', {}, 'invalid_argument'],
+        ['artifact', 'publish', { files: { 'a.txt': { text: 'x' } } }, 'not_writer'],
+        ['artifact', 'sync', {}, 'not_writer'],
+        ['artifact', 'edit', {}, 'not_writer'],
+        ['assets', 'list', {}, 'not_writer'],
+        ['assets', 'delete', { ref: 'a'.repeat(32) }, 'not_writer'],
+        ['room', 'broadcast', { topic: 'react', data: {} }, 'not_permitted'],
+        ['room', 'send', { topic: 'react', data: {} }, 'not_permitted'],
+        ['room', 'presence', { data: {} }, 'not_permitted'],
+        ['room', 'sendToAgentSession', { text: 'hi' }, 'not_permitted'],
+        ['comments', 'list', {}, 'forbidden'],
+        ['comments', 'create', { text: 'hi' }, 'forbidden'],
+        ['comments', 'reply', { text: 'hi' }, 'forbidden'],
+      ];
+      for (const [name, method, args, code] of refused) {
+        const answer = await cap(core, 'snapshot', name, method, args);
+        assert.ok(answer.error, `${name}.${method} is refused`);
+        assert.ok([code, 'not_granted'].includes(answer.error.code), `${name}.${method}: ${answer.error.code}`);
+      }
+      let read = 0;
+      const raw = async (): Promise<Uint8Array> => {
+        read++;
+        return Buffer.from('{}');
+      };
+      const headers = { 'content-type': 'application/json' };
+      for (const [method, path] of [['POST', 'upload?type=image/gif'], ['POST', 'agent'], ['POST', 'activity'], ['POST', 'sample'], ['POST', 'sample/tool'], ['GET', 'sample/limits?client=snapshot1'], ['GET', 'sample/state'], ['POST', 'mcp/call'], ['POST', 'mcp/tools'], ['GET', 'mcp/state'], ['GET', 'events?c=snapshot1'], ['POST', 'aRouteAddedLater']] as const) {
+        const answer = reply(await core.request(req('snapshot', method, `/api/frame/${path}`, { raw, headers })));
+        assert.equal(answer.status, 403, `${method} ${path}`);
+      }
+      const title = await core.request(req('snapshot', 'POST', '/api/frame/title', { raw, headers }));
+      assert.equal(jsonOf(reply(title)).applied, false);
+      const signal = new AbortController().signal;
+      assert.equal((await core.sampleStream(req('snapshot', 'POST', '/api/frame/sample', { raw, headers }), signal)).status, 403);
+      assert.equal((await core.mcpStream(req('snapshot', 'POST', '/api/frame/mcp/call', { raw, headers }), signal)).status, 403);
+      assert.equal(read, 0, 'no body was read');
+      assert.equal(core.acceptsStream(req('viewer', 'GET', '/api/frame/events?c=viewer01')), true);
+      assert.equal(core.acceptsStream(req('snapshot', 'GET', '/api/frame/events?c=snapshot1')), false);
+      assert.throws(() => core.connect(req('snapshot', 'GET', '/api/frame/events?c=snapshot1'), 'snapshot1', { send: () => {}, end: () => {} }), /Not with this token/);
+      assert.deepEqual(tree(root), before, 'not a byte changed');
+      assert.deepEqual(agent, []);
+      for (const [who, events] of Object.entries(heard)) assert.deepEqual(events, [], `${who} heard nothing`);
+    } finally {
+      core.close();
+    }
+  });
+});
 
 describe('site mode: several people of different levels on one instance', () => {
   it('a low level cannot write, and gets no row it may not read (get, query, listener)', async () => {

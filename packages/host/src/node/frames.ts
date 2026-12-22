@@ -14,7 +14,8 @@
  * core on `FrameRequest.peer`; `viewer`, `reader`, `admit` and `pageOrigin` only read it.
  *
  * Levels: owner → `owner`, editor → `admin`, commenter → `view` and may comment, viewer → `view`. A guest (a share
- * link's) or an anonymous visit is `guest: true`. The page withholds identity as a site must (`withholdIdentity`),
+ * link's) or an anonymous visit is `guest: true`. A snapshot token (`s`: a remote agent's look at a `page` artifact) is
+ * nobody at `view`, on a page host that ends with the token (`core/page-token.ts`). The page withholds identity as a site must (`withholdIdentity`),
  * runs restricted (CSP + sandbox) under {@link pageCsp}, and no watcher runs: every write goes through the core, and
  * the host's own (a Link push, the site's MCP) is handed in with {@link FrameEngine.noteChanges}.
  *
@@ -29,7 +30,7 @@ import { createReadStream } from 'node:fs';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { installedTypeCsp, titleInHtml, type ArtifactRole } from '@openartifactsai/protocol';
-import { FrameCore, FrameError, frameActions, LINK_GUARD, localTypeSource, pageDeclaration, storedFile, type FrameClientFiles, type FrameEnv, type FrameLevel, type FramePerson, type FrameReply, type FrameRequest, type FrameTypeSource, type FrameViewer } from '@openartifactsai/server-sdk/frame';
+import { FrameCore, FrameError, frameActions, LINK_GUARD, localTypeSource, pageDeclaration, snapshotViewer, storedFile, type FrameClientFiles, type FrameEnv, type FrameLevel, type FramePerson, type FrameReply, type FrameRequest, type FrameTypeSource, type FrameViewer } from '@openartifactsai/server-sdk/frame';
 import type { TypeApiLike } from '@openartifactsai/server-sdk';
 import { acceptWebSocket } from '@openartifactsai/server-sdk/ws';
 import { refKey, type AccessCache, type CachedAccess, type PrincipalRef } from '../core/authz/access.ts';
@@ -39,8 +40,8 @@ import { LINK_AUTHOR } from '../core/link/outbox.ts';
 import type { PageServices } from '../core/link/services.ts';
 import { ConfigError } from '../core/config.ts';
 import { httpError } from '../core/http.ts';
-import { pageHostFits, pageHostMatches, pageHostOf, pageHostOpaque, pageHostSource, pageOriginOf } from '../core/page-host.ts';
-import { artifactOfContentHost, checkPageToken, contentOriginOf, verifyPageToken, type PageTokenUse } from '../core/page-token.ts';
+import { pageHostFits, pageHostMatches, pageHostOf, pageHostOpaque, pageHostSource, pageOriginOf, snapshotHostMatches, snapshotHostOpaque, type SnapshotHost } from '../core/page-host.ts';
+import { artifactOfContentHost, checkPageToken, contentOriginOf, maySnapshotPage, verifyPageToken, type PageTokenUse } from '../core/page-token.ts';
 import type { ArtifactRow, HostConfig } from '../core/types.ts';
 
 /** The type a page artifact names in its `.artifact.json`. */
@@ -338,6 +339,12 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
   /** Page hosts made, per artifact: opaque → principal (kept on disk too, so a restart keeps open pages working). */
   const index = new Map<string, Map<string, PrincipalRef>>();
   const indexDir = join(options.dataDir, 'page-hosts');
+  /**
+   * Snapshots' page hosts, per artifact: opaque → who asked and when it ends. In memory only: after a restart they are
+   * refused until the token's own address is loaded again (which makes the same one), and it is a matter of minutes.
+   */
+  const snapshotHosts = new Map<string, Map<string, SnapshotHost & { ref: PrincipalRef }>>();
+  const seconds = (): number => Math.floor(now().getTime() / 1000);
 
   const loadIndex = async (id: string): Promise<Map<string, PrincipalRef>> => {
     let known = index.get(id);
@@ -493,14 +500,39 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     return access;
   };
 
+  /** The live access of a snapshot's principal: only to the built-in `page` type, and only while they may edit it. */
+  const snapshotAccess = async (id: string, ref: PrincipalRef): Promise<CachedAccess | null> => {
+    const access = await accessOf(id, ref);
+    return access && access.artifact.type === PAGE_TYPE && maySnapshotPage(access.role) ? access : null;
+  };
+
+  /** What a snapshot's request is: nobody (never the principal who asked for the address), on the snapshot's own page host. */
+  const snapshotPlaced = (access: CachedAccess, ref: PrincipalRef, opaque: string): { viewer: SiteViewer; artifact: ArtifactRow } => {
+    const viewer: SiteViewer = snapshotViewer();
+    viewer[REF] = ref;
+    viewer[ROLE] = 'viewer';
+    viewer[OPAQUE] = opaque;
+    return { viewer, artifact: access.artifact };
+  };
+
   /** A page token's viewer: the token as the type server checks one, then the live role. */
   const placeShell = async (req: IncomingMessage, token: string, use: PageTokenUse): Promise<{ viewer: SiteViewer; artifact: ArtifactRow } | null> => {
     const id = artifactOfContentHost(config, req.headers.host);
     if (!id) return null;
     const claims = await verifyPageToken(token, config.signingKeys);
-    if (!claims || claims.s === 1) return null; // a snapshot token: no snapshot of a page here
+    if (!claims) return null;
     if (!checkPageToken(claims, { artifact: id, grantsVersion: claims.gv, epoch: claims.ep, now: now(), use }).ok) return null;
     const ref: PrincipalRef = { kind: claims.k, id: claims.p };
+    if (claims.s === 1) {
+      const access = await snapshotAccess(id, ref);
+      if (!access || access.epoch !== claims.ep) return null;
+      const opaque = await snapshotHostOpaque(config.signingKeys, id, ref, access.epoch, claims.exp);
+      const mine = snapshotHosts.get(id) ?? new Map<string, SnapshotHost & { ref: PrincipalRef }>();
+      for (const [key, host] of mine) if (host.exp <= seconds()) mine.delete(key);
+      mine.set(opaque, { ref, exp: claims.exp });
+      snapshotHosts.set(id, mine);
+      return snapshotPlaced(access, ref, opaque);
+    }
     const access = await accessOf(id, ref);
     if (!access || access.epoch !== claims.ep) return null;
     const viewer = viewerOf(access, ref);
@@ -514,6 +546,13 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
   const placeReader = async (host: string | undefined): Promise<{ viewer: SiteViewer; artifact: ArtifactRow } | null> => {
     const named = pageHostOf(config, host);
     if (!named) return null;
+    const snapshot = snapshotHosts.get(named.id)?.get(named.opaque);
+    if (snapshot) {
+      if (seconds() >= snapshot.exp) return null;
+      const access = await snapshotAccess(named.id, snapshot.ref);
+      if (!access || !(await snapshotHostMatches(config.signingKeys, named.opaque, named.id, snapshot.ref, access.epoch, snapshot.exp))) return null;
+      return snapshotPlaced(access, snapshot.ref, named.opaque);
+    }
     const known = await loadIndex(named.id);
     let ref = known.get(named.opaque) ?? null;
     if (!ref) {
@@ -684,6 +723,7 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     async forget(id) {
       engine.close(id);
       index.delete(id);
+      snapshotHosts.delete(id);
       await rm(join(indexDir, `${id}.json`), { force: true });
     },
 

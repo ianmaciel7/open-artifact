@@ -1094,6 +1094,12 @@ suite becomes a source and the first dialog has none.
 - With a `Host` header: the page host answers no API, a page host made up for the other artifact is refused, and the page cannot reach the shell's API.
 - Shared by link as viewer, then commenter, then editor: each role can do what it may and no more, on the same page host while it keeps access. Once the guest is removed, their page host is refused and the owner's still answers.
 
+**A remote agent looks at a page** (`page-snapshot.test.mjs`, Chrome only)
+
+- On a Node host from source and on the product Worker under `wrangler dev`, no daemon: an MCP client (OAuth, approved by the owner in Chrome) makes the synthetic poll `page` and asks for its `snapshot` address. A browser signed in nowhere opens it at 1366×800 and 390×800: the page draws with its votes and logo, as an anonymous viewer.
+- Its writes are refused, the vote included that the page's own rules let every level make; so are the write and event routes asked with the token. The owner's open page does not change, and another artifact is not read.
+- Each address has a page host of its own, and both answer 403 once the address ends (`OA_TEST_SNAPSHOT_TTL_SECONDS=60` for this run). `OA_E2E_SHOTS=<folder>` saves the pictures.
+
 **A content origin with a label suffix** (`host-content-suffix.test.mjs`, Chrome only)
 
 - A Node host started from source with `OA_CONTENT_ORIGIN=http://{id}-oa.content.localhost:<port>` (no daemon): its start says pages are on, on `<id>--<opaque>-oa.content.localhost` hosts.

@@ -689,8 +689,9 @@ Object, next to its files and database.
   with a configuration error naming it.
 - **One domain for both** (`OA_CONTENT_SAME_SITE=true`): the site runs no pages. `link.hello` does not say
   `features.pages`, publishing a page is refused with `unsupported`, and a page host gets the 421 of a stray name.
-- **A snapshot address of a page is not supported**: the site refuses it (403), as the Node site does. Share the page
-  instead.
+- **A snapshot address of a page** (the site MCP's `snapshot`) works as on the Node site: 5 minutes, for the page's
+  owner and editors, read only, on a page host of its own ([what it can do](types/page.md#on-a-site-an-address-instead-of-a-picture)).
+  The object keeps those page hosts in a table of their own (`oa_snapshot_hosts`) and drops the ended ones.
 - The frame's own scripts are kept as Worker assets at `/_open-artifacts/frame/<hash>/`, a new path each build. The
   object reads them from there once per isolate and serves them to the page itself, uncached, as the Node site does.
 - An open page holds a WebSocket to its object, and the object takes it with `accept()` (no hibernation), so the
@@ -800,7 +801,7 @@ the site's MCP listing it with the notice, making an artifact of it that opens a
 - A dashboard's live connectors: its figures come from the owner's computer as of the last refresh (every 6 hours by
   default), once the owner confirmed its data may be published.
 - `OA_ALLOW_HTTP`, and plain http except `localhost` under `wrangler dev`.
-- A snapshot address of a page artifact, and pages at all in [one domain for both](#one-domain-for-both) mode.
+- Pages in [one domain for both](#one-domain-for-both) mode.
 
 ## Updates
 

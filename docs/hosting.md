@@ -232,6 +232,9 @@ Cloudflare) on one more host name per person, under the same wildcard as the con
   epoch. It is never a page token and is never taken as one. It stays the same while the person keeps access, so the
   page keeps its origin (and what the browser stores for it) across reloads and restarts. It stops working when they
   lose access, and when everyone is signed out (a new epoch).
+- A remote agent's `snapshot` of a page uses a page host of its own, made for that one address, which ends with it after
+  5 minutes and only reads ([what it can do](types/page.md#on-a-site-an-address-instead-of-a-picture)). With
+  `OA_PAGE_HOST_ON_DEMAND_TLS=true` each one asks for a certificate of its own.
 - **DNS** needs nothing new: the content origin's wildcard covers page hosts.
 - **Certificates: page artifacts need a wildcard certificate for the content domain** (`*.oa-content.example.net`).
   Every certificate a public authority issues is written to the Certificate Transparency logs, which anyone can

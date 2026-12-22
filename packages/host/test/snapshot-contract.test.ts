@@ -31,3 +31,12 @@ test('snapshot contract: type instructions that describe snapshot also describe 
   assert.match(read('artifact-types/page/SKILL.md'), /An address alone is not a look/);
   assert.match(read('artifact-types/motion/reference/look.md'), /do not say that you looked/);
 });
+
+test('snapshot contract: a page has no check, so its instructions send nobody to it', () => {
+  const page = JSON.parse(readFileSync(join(repo, 'artifact-types/page/artifact-type.json'), 'utf8')) as { actions?: Array<{ name: string }> };
+  assert.equal((page.actions ?? []).some((a) => a.name === 'check'), false);
+  const text = read('artifact-types/page/SKILL.md');
+  assert.doesNotMatch(text, /run `check`/);
+  assert.match(text, /has no `check` action/);
+  assert.match(text, /owner and editors/);
+});

@@ -1991,7 +1991,9 @@ type Any = any;
     gen = session.brokerGen;
     document.title = session.title || 'Artifact';
     comments.count = session.comments?.count || 0;
-    openStream();
+    // A site's snapshot has no event stream: nothing pushed, nobody else here. The page is told it is connected and alone.
+    if (session.events === false) connected = true;
+    else openStream();
     mountPage();
     // No outer Shell: the views (and their launcher) are there from the start.
     if (!outer && session.comments?.available) ui();

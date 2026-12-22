@@ -14,7 +14,8 @@
  *   request and carried on `FrameRequest.peer`; the core's synchronous `viewer`/`reader`/`pageOrigin` only read it.
  * - The page hosts' index (opaque part → principal) is this object's own SQLite table {@link PAGE_HOSTS_TABLE}: one
  *   artifact's, so it lives and is dropped with the object. It holds a share link's guests too, whose page hosts
- *   cannot be worked out again from the catalog (the owner's and user grants' are, as on Node).
+ *   cannot be worked out again from the catalog (the owner's and user grants' are, as on Node). A snapshot's page hosts,
+ *   which end with their token, are in a table of their own ({@link SNAPSHOT_HOSTS_TABLE}), and are never worked out.
  * - Storage: the object's folder on the SQLite file system; the stores use only the synchronous `node:fs` calls it
  *   implements. The guard is a plain one (that file system has no links).
  * - Event connections: WebSockets made with `WebSocketPair` and accepted on the hibernation API (`sockets.ts`): an
@@ -56,6 +57,8 @@ export const PAGE_TYPE = 'page';
 export const PAGE_TITLE = 'Page';
 /** The object's table of page hosts it made: opaque part → principal. */
 export const PAGE_HOSTS_TABLE = 'oa_page_hosts';
+/** The object's table of snapshots' page hosts: opaque part → who asked for the address, and when it ends (Unix seconds). */
+export const SNAPSHOT_HOSTS_TABLE = 'oa_snapshot_hosts';
 /** The largest capabilities block taken (its JSON), bytes: a declaration, not data (as on Node). */
 export const MAX_CAPABILITIES_BYTES = 64 * 1024;
 /** How long comment writes are gathered before the daemon is told, ms (as on Node). */
@@ -278,6 +281,16 @@ export interface PlacedPage {
 export interface PageHostIndex {
   get(opaque: string): PrincipalRef | null;
   set(opaque: string, ref: PrincipalRef): void;
+  /** A snapshot's page host made here, ended or not: whoever asks checks `exp`. */
+  getSnapshot(opaque: string): IndexedSnapshot | null;
+  /** Keeps a snapshot's page host, and drops the ones that ended by `now` (Unix seconds). */
+  setSnapshot(opaque: string, snapshot: IndexedSnapshot, now: number): void;
+}
+
+/** A snapshot's page host as the index keeps it (`SnapshotHost`): who asked for the address, and the token's expiry. */
+export interface IndexedSnapshot {
+  ref: PrincipalRef;
+  exp: number;
 }
 
 /** The hosting decisions the object takes from the Worker for its page artifact (`room-host.ts` makes them over D1). */
@@ -349,7 +362,28 @@ export function sqlPageHostIndex(sql: IndexSql): PageHostIndex {
     for (const row of sql.exec<{ opaque: string; kind: string; id: string }>(`SELECT opaque, kind, id FROM ${PAGE_HOSTS_TABLE}`).toArray()) known.set(row.opaque, { kind: row.kind as PrincipalRef['kind'], id: row.id });
     return known;
   };
+  let snapshots: Map<string, IndexedSnapshot> | null = null;
+  const loadSnapshots = (): Map<string, IndexedSnapshot> => {
+    if (snapshots) return snapshots;
+    sql.exec(`CREATE TABLE IF NOT EXISTS ${SNAPSHOT_HOSTS_TABLE} (opaque TEXT PRIMARY KEY, kind TEXT NOT NULL, id TEXT NOT NULL, exp INTEGER NOT NULL) WITHOUT ROWID`);
+    snapshots = new Map();
+    for (const row of sql.exec<{ opaque: string; kind: string; id: string; exp: number }>(`SELECT opaque, kind, id, exp FROM ${SNAPSHOT_HOSTS_TABLE}`).toArray()) {
+      snapshots.set(row.opaque, { ref: { kind: row.kind as PrincipalRef['kind'], id: row.id }, exp: Number(row.exp) });
+    }
+    return snapshots;
+  };
   return {
+    getSnapshot: (opaque) => loadSnapshots().get(opaque) ?? null,
+    setSnapshot(opaque, { ref, exp }, now) {
+      const map = loadSnapshots();
+      if (map.has(opaque)) return;
+      if ([...map.values()].some((s) => s.exp <= now)) {
+        for (const [key, s] of map) if (s.exp <= now) map.delete(key);
+        sql.exec(`DELETE FROM ${SNAPSHOT_HOSTS_TABLE} WHERE exp <= ?`, now);
+      }
+      map.set(opaque, { ref: { kind: ref.kind, id: ref.id }, exp });
+      sql.exec(`INSERT OR REPLACE INTO ${SNAPSHOT_HOSTS_TABLE} (opaque, kind, id, exp) VALUES (?, ?, ?, ?)`, opaque, ref.kind, ref.id, exp);
+    },
     get: (opaque) => load().get(opaque) ?? null,
     set(opaque, ref) {
       const map = load();

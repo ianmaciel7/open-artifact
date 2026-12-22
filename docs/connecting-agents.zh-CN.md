@@ -505,7 +505,7 @@ HTTP 的 MCP）。它以批准它的那个人的身份、带着那个人的角�
 `mcp add --transport http`），见应用自己的文档。
 
 能做和不能做的：站点上不生成图片。`Artifact {action: "call", name: "snapshot"}` 返回一个 5 分钟内有效的只读页面地址
-（`page_url`，1440×900），给能自己打开页面的客户端用。导出和 PDF 需要某个人的浏览器或一台连接着的电脑。浏览器里的客户端
+（`page_url`，1440×900），给能自己打开页面的客户端用。page 作品只给所有者和编辑者（[它能做什么](types/page.zh-CN.md#在站点上给地址不给图片)）；已发布类型的作品不给。导出和 PDF 需要某个人的浏览器或一台连接着的电脑。浏览器里的客户端
 必须从应用源，或 `OA_MCP_ORIGINS` 里列出的源发起调用。
 
 人们发布到站点的类型：`Artifact {action: "list", scope: "types"}` 和 `quickstart` 会在内置类型旁边列出这个人能列出的

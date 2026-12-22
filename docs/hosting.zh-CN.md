@@ -198,6 +198,8 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
 - `--` 后面是 24 个字符，由站点签名密钥对作品、人和站点 epoch 算出。它不是页面令牌，也绝不会被当作页面令牌。只要这个人
   还有权限，它就不变，所以页面的源（以及浏览器为它存的东西）在刷新和重启后都还在；这个人失去权限，或者所有人被登出
   （新的 epoch）时，它就失效。
+- 远程 agent 对页面的 `snapshot` 用一个单独的页面主机，只为那一个地址生成，只读，5 分钟后和地址一起失效
+  （[它能做什么](types/page.zh-CN.md#在站点上给地址不给图片)）。设了 `OA_PAGE_HOST_ON_DEMAND_TLS=true` 时，每一个都会申请自己的证书。
 - **DNS** 不用改：内容源的通配符已经覆盖页面主机。
 - **证书：页面类作品需要内容域名的通配符证书**（`*.oa-content.example.net`）。公开证书机构签发的每张证书都会写进证书透明度
   （Certificate Transparency）日志，任何人都能查。为某个页面主机单独签的证书会公开这个主机名，也就公开了有人在什么时候打开
