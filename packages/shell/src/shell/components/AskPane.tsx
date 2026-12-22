@@ -82,7 +82,7 @@ function ChatParticipants({ artifactId, onChanged }: { artifactId: string; onCha
           {options.candidates.map(c => <option key={c.ref} value={c.ref}>{c.label} · {c.created_at.slice(0, 16)} UTC · {c.ref.slice(0, 6)}</option>)}
         </select>
       </label> : null}
-      {(!options.enabled || options.candidates.length > 0) ? <label className="block">Nome da menção (opcional: sugerido pelo nome da conexão)
+      {(!options.enabled || options.candidates.length > 0) ? <label className="block">Nome da menção (sugerido pelo nome da conexão; você pode editar)
         <input className="block max-w-full border border-line bg-surface p-1" value={alias} maxLength={32} onChange={(e) => { setAliasEdited(true); setAlias(e.target.value); }} />
       </label> : null}
       {options.enabled && !options.candidates.length ? <p>Nenhuma outra conexão elegível para adicionar.</p> : null}
@@ -342,6 +342,8 @@ export function AskPane() {
   const prefix = directedAvailable && menu ? mentionPrefix(text, cursor) : null;
   const suggestions = prefix === null || !roster ? [] : roster.participants
     .filter((p) => p.id !== roster.self && (p.alias.toLowerCase().startsWith(prefix.toLowerCase()) || p.label.toLowerCase().startsWith(prefix.toLowerCase())))
+    // An exact alias comes first, so Enter after typing the whole name picks that person, not a longer one.
+    .sort((a, b) => Number(b.alias.toLowerCase() === prefix.toLowerCase()) - Number(a.alias.toLowerCase() === prefix.toLowerCase()))
     .slice(0, 8);
   function choosePerson(person: ChatPerson) {
     const from = cursor - (prefix?.length ?? 0) - 1;
