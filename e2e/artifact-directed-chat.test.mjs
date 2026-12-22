@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { APP, CONFIG_CLIENT, CONFIG_REDIRECT, makeMcpHost } from '../packages/host/test/mcp-fixture.ts';
 
@@ -34,7 +35,7 @@ test('existing Ask pane sends, receives and acknowledges through the real SQLite
         import {useShell} from './src/shell/store.ts';
         useShell.setState({boot:${JSON.stringify(boot)},askByPerson:true});
         createRoot(document.getElementById('root')).render(<AskPane/>);
-      `, resolveDir: new URL('../packages/shell', import.meta.url).pathname, loader: 'tsx' },
+      `, resolveDir: fileURLToPath(new URL('../packages/shell', import.meta.url)), loader: 'tsx' },
       jsx: 'automatic', bundle: true, write: false, target: 'es2022', platform: 'browser',
       define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent',
     });
