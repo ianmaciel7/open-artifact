@@ -508,6 +508,84 @@ describe('the Dev panel: none, failed, refused, and changes', () => {
     assert.doesNotMatch(shell.panel()!.textContent, /Question/);
   });
 
+  it('a refusal with the list on screen and the focus in the panel: the list is gone from the document, the focus is on the page', async () => {
+    let refuse = false;
+    const ok = pagesOf(() => [ask(1), ask(2)], 50);
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: (url) => (refuse ? json({ error: { code: 'forbidden', message: 'no' } }, 403) : ok(url)) });
+    const button = shell.button()!;
+    button.click();
+    await shell.until(() => asks(shell).length === 2, 'the list');
+    assert.equal(shell.doc.activeElement, shell.panel());
+    // The artifact stopped being its owner's alone: the next read, on a change of the collection, is refused.
+    refuse = true;
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => !shell.panel()!.shown, 'the panel to close');
+    assert.equal(button.shown, false);
+    assert.equal(shell.panel()!.byClass('dev-body')[0]!.children.length, 0, 'nothing it showed is left, hidden or not');
+    assert.doesNotMatch(shell.panel()!.textContent, /Question|Because of/);
+    assert.equal(shell.doc.activeElement, shell.frame, 'the focus left the hidden panel for the page');
+  });
+
+  it('a refusal with the focus elsewhere leaves the focus where it is', async () => {
+    let refuse = false;
+    const ok = pagesOf(() => [ask(1)], 50);
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: (url) => (refuse ? json({ error: { code: 'forbidden', message: 'no' } }, 403) : ok(url)) });
+    shell.button()!.click();
+    await shell.until(() => asks(shell).length === 1, 'the list');
+    shell.frame.focus();
+    const other = shell.body.all().find((e) => e.id !== 'devOpen' && e.id !== 'devPanel' && !shell.panel()!.contains(e) && e !== shell.frame);
+    other?.focus();
+    const at = shell.doc.activeElement;
+    refuse = true;
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => !shell.panel()!.shown, 'the panel to close');
+    assert.equal(shell.doc.activeElement, at);
+    assert.equal(shell.panel()!.byClass('dev-body')[0]!.children.length, 0);
+  });
+
+  it('questions that change between two pages (409): the list is read again from the top, whole and once', async () => {
+    // The server's list, and the revision its cursors are cut from.
+    let list = Array.from({ length: 60 }, (_, i) => ask(i + 1));
+    let rev = 1;
+    const route: Route = (url) => {
+      const cursor = url.searchParams.get('cursor');
+      const [at, from] = cursor ? cursor.split('@').map(Number) : [0, rev];
+      if (from !== rev) return json({ error: { code: 'stale_cursor', message: 'changed' } }, 409);
+      const limit = Number(url.searchParams.get('limit'));
+      const items = list.slice(at, at! + limit);
+      // Between the first page and the second, the agent moves the last question to the top.
+      if (!cursor && rev === 1) {
+        list = [list.at(-1)!, ...list.slice(0, -1)];
+        rev = 2;
+      }
+      return json({ items, total: list.length, documents: list.length, ...(at! + limit < list.length ? { next_cursor: `${at! + limit}@${from}` } : {}) });
+    };
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: route });
+    shell.button()!.click();
+    await shell.until(() => asks(shell).length === 60, 'the whole list');
+    const shown = asks(shell).map((row) => row.all().find((e) => e.tagName === 'H3')!.textContent);
+    assert.equal(shown[0], 'Question 60?', 'the list as it is now');
+    assert.equal(new Set(shown).size, 60, 'no question twice, none passed over');
+    assert.deepEqual(
+      shell.fetched.filter((f) => f.path.startsWith('dev/')).map((f) => f.path),
+      ['dev/duvidas?limit=50', 'dev/duvidas?limit=50&cursor=50%401', 'dev/duvidas?limit=50', 'dev/duvidas?limit=50&cursor=50%402'],
+    );
+  });
+
+  it('questions that keep changing between pages: after a few tries from the top, the list says it could not be read', async () => {
+    let rev = 0;
+    const route: Route = (url) => {
+      if (url.searchParams.get('cursor')) return json({ error: { code: 'stale_cursor', message: 'changed' } }, 409);
+      rev++;
+      return json({ items: [ask(rev)], total: 2, documents: 2, next_cursor: `1@${rev}` });
+    };
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: route });
+    shell.button()!.click();
+    await shell.until(() => state(shell) === 'Não foi possível carregar as dúvidas.', 'the failure');
+    assert.equal(rev, 4, 'the first read and three more from the top, then it stops');
+    assert.equal(asks(shell).length, 0);
+  });
+
   it('a session that stops naming the panel takes the open panel and the button away, and reads no more', async () => {
     const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1), ask(2)], 50) });
     const button = shell.button()!;

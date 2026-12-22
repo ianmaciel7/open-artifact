@@ -1957,6 +1957,11 @@ type Any = any;
   const DEV_PAGE = 50;
   /** Pages read for one list: past this many the list says there is more. */
   const DEV_MAX_PAGES = 40;
+  /**
+   * Times one list is read again from the top when the questions change between two of its pages (409
+   * `stale_cursor`): past this many, the list says it could not be read.
+   */
+  const DEV_RESTARTS = 3;
   /** The agent's confidence words, as the panel says them (a map: a word that is not one of these says nothing). */
   const DEV_CONF = new Map([
     ['certo', 'Tenho certeza'],
@@ -2049,16 +2054,22 @@ type Any = any;
     void loadDev();
   }
 
-  /** Closes the panel; `refocus`: the focus goes back to the button that opened it. */
+  /**
+   * Closes the panel and forgets what it showed (a panel taken away keeps nothing of it in the document). `refocus`:
+   * the focus goes back to the button that opened it; it does too when the focus was in the panel, wherever the close
+   * came from, so it is never left on a hidden element.
+   */
   function closeDev(refocus: boolean): void {
     if (!dev.open || !dev.panel || !dev.button) return;
+    const hadFocus = devHasFocus();
     dev.open = false;
     dev.read++;
     dev.drawn = false;
     dev.panel.hidden = true;
+    dev.body?.replaceChildren();
     dev.button.setAttribute('aria-expanded', 'false');
     dev.button.hidden = !session?.dev?.duvidas;
-    if (!refocus) return;
+    if (!refocus && !hadFocus) return;
     // Back to the button that opened it; when the session took the button away, to the page.
     if (!dev.button.hidden) dev.button.focus();
     else frame?.focus();
@@ -2146,12 +2157,21 @@ type Any = any;
     const n = ++dev.read;
     if (!dev.open || !dev.body) return;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
-    const items: DevDuvida[] = [];
+    let items: DevDuvida[] = [];
     let total = 0;
     let cursor: string | undefined;
+    let restarts = 0;
     for (let page = 0; page < DEV_MAX_PAGES; page++) {
       const out = await devPage(DEV_PAGE, cursor);
       if (n !== dev.read) return;
+      if (out === 409 && cursor && restarts < DEV_RESTARTS) {
+        // The questions changed between two pages: what was read is of another revision, so it is read again whole.
+        restarts++;
+        items = [];
+        cursor = undefined;
+        page = -1;
+        continue;
+      }
       if (typeof out === 'number') return out === 403 ? devRefused() : drawDevError();
       items.push(...out.items);
       total = typeof out.total === 'number' ? out.total : items.length;

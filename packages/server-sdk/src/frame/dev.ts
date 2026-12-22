@@ -13,15 +13,19 @@
  *   also keeps each document to what the declaration's db rules let that viewer read, so this route never shows more
  *   than the db capability would;
  * - which questions are open ({@link openDuvidas}): a question (`q`) and no answer yet, in `order` (a document
- *   without a number sorts as 0), then by id, so the order is the same on every read;
- * - pages ({@link pageOfDuvidas}): the cursor names the last question of the page before (its order and id), not a
- *   position, so a question answered or added between two reads shifts no page. A question whose `order` is changed
- *   between two reads can still show twice or be passed over across them: the panel reads the whole list again on
- *   every change to the collection, which puts that right.
+ *   without a number sorts as 0), then by id, so the order is the same on every read. A question is answered when
+ *   its `answer` holds one ({@link isAnswer}): text that is not blank, `true` or `false`, or a finite number (`0`
+ *   included). Anything else (none, `null`, `''`, spaces only, an object, a list) leaves it open: a question is never
+ *   hidden on an answer that cannot be read as one;
+ * - pages ({@link pageOfDuvidas}): the cursor names the last question of the page before (its order and id) and the
+ *   revision of the open list it was cut from (a digest of what the viewer is shown). A read whose list is no longer
+ *   that revision (a question answered, added, edited or moved between two reads) is refused with `stale_cursor`
+ *   (409) instead of a page that could repeat a question or pass one over, and the reader starts again from the top.
  *
  * Reading only: nothing here writes, and the route that answers with it writes nothing either.
  */
 
+import { createHash } from 'node:crypto';
 import { FRAME_DEV_CAPABILITY } from '@openartifactsai/protocol';
 import type { FrameViewer } from './env.ts';
 import { FrameError } from './files.ts';
@@ -54,9 +58,19 @@ export function mayUseDev(viewer: Pick<FrameViewer, 'level' | 'guest' | 'readOnl
 /** A document's `order`: its number, or 0. */
 const orderOf = (data: Record<string, unknown>): number => (typeof data.order === 'number' && Number.isFinite(data.order) ? data.order : 0);
 
+/**
+ * Whether a document's `answer` is one (see the file's note): text that is not blank, a boolean, or a finite number.
+ * `false` and `0` are answers; `''`, spaces only, `null`, an object or a list are not.
+ */
+export function isAnswer(value: unknown): boolean {
+  if (typeof value === 'string') return value.trim() !== '';
+  if (typeof value === 'boolean') return true;
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
 /** Whether a question still waits: it asks something and holds no answer. */
 function isOpen(data: Record<string, unknown>): boolean {
-  return typeof data.q === 'string' && data.q.trim() !== '' && !data.answer;
+  return typeof data.q === 'string' && data.q.trim() !== '' && !isAnswer(data.answer);
 }
 
 /** `(order, id)` of a before `(order, id)` of b. */
@@ -96,14 +110,36 @@ function limitOf(raw: unknown): number {
   return n;
 }
 
-const cursorOf = (item: { order: number; id: string }): string => Buffer.from(JSON.stringify([item.order, item.id]), 'utf8').toString('base64url');
+/**
+ * The revision of an open list: a digest of exactly what the viewer is shown, in its order. Two reads of the same
+ * revision cut the same pages; any change a viewer could see (a question answered, added, edited, moved) changes it.
+ */
+export function revisionOf(open: readonly DevDuvida[]): string {
+  return createHash('sha256').update(JSON.stringify(open)).digest('base64url').slice(0, 22);
+}
 
-function afterOf(raw: unknown): { order: number; id: string } | null {
+interface Cursor {
+  order: number;
+  id: string;
+  rev: string;
+}
+
+const cursorOf = (item: { order: number; id: string }, rev: string): string => Buffer.from(JSON.stringify([item.order, item.id, rev]), 'utf8').toString('base64url');
+
+function afterOf(raw: unknown): Cursor | null {
   if (raw === undefined || raw === null || raw === '') return null;
   try {
     const parsed: unknown = typeof raw === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(raw) ? JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) : null;
-    if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === 'number' && Number.isFinite(parsed[0]) && typeof parsed[1] === 'string') {
-      return { order: parsed[0], id: parsed[1] };
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 3 &&
+      typeof parsed[0] === 'number' &&
+      Number.isFinite(parsed[0]) &&
+      typeof parsed[1] === 'string' &&
+      typeof parsed[2] === 'string' &&
+      /^[A-Za-z0-9_-]{1,64}$/.test(parsed[2])
+    ) {
+      return { order: parsed[0], id: parsed[1], rev: parsed[2] };
     }
   } catch {
     // not one of ours: refused below
@@ -115,13 +151,15 @@ function afterOf(raw: unknown): { order: number; id: string } | null {
  * One page of open questions (already in order): `limit` of them (1 to {@link DEV_PAGE_MAX}, default
  * {@link DEV_PAGE_DEFAULT}) after `cursor` (the `next_cursor` of the page before; none: from the start). `total`
  * counts every open question, whatever the page. Throws `invalid_argument` (400) for a limit or a cursor that is not
- * one.
+ * one, and `stale_cursor` (409) for a cursor cut from another revision of the list: read again from the start.
  */
 export function pageOfDuvidas(open: readonly DevDuvida[], opts: { limit?: unknown; cursor?: unknown } = {}): Omit<DevDuvidasPage, 'documents'> {
   const limit = limitOf(opts.limit);
   const after = afterOf(opts.cursor);
+  const rev = revisionOf(open);
+  if (after && after.rev !== rev) throw new FrameError('stale_cursor', 'The open questions changed since that page: read them again from the start.', 409);
   const rest = after ? open.filter((item) => before(item, after) > 0) : open;
   const items = rest.slice(0, limit);
   const last = items.at(-1);
-  return { items, total: open.length, ...(last && rest.length > items.length ? { next_cursor: cursorOf(last) } : {}) };
+  return { items, total: open.length, ...(last && rest.length > items.length ? { next_cursor: cursorOf(last, rev) } : {}) };
 }

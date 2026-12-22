@@ -791,7 +791,8 @@ export class FrameCore {
   /**
    * `GET /api/frame/dev/duvidas?limit=&cursor=`: one page of the artifact's open questions, for its owner where the
    * panel is on (`forbidden`, 403, for anyone else and anywhere else, in the same words: the refusal is here, not in
-   * what the inner shell shows). It reads and writes nothing: no document, no touch, no event.
+   * what the inner shell shows), and `stale_cursor` (409) to its owner for a cursor of a list that has changed since.
+   * It reads and writes nothing: no document, no touch, no event.
    */
   private devDuvidas(viewer: FrameViewer, query: URLSearchParams): DevDuvidasPage {
     // The declaration as it is now: one that stopped turning the panel on refuses the very next read.

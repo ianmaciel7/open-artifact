@@ -115,7 +115,7 @@ test('capabilities are refused for another type and for a bad shape', async () =
   const devNotes = capabilityNotes({ db: true, dev: true, holo: true });
   assert.equal(devNotes.length, 2);
   assert.equal(devNotes[0], 'holo: no such capability here; use() gives the page null for it.');
-  assert.match(devNotes[1]!, /^dev: no capability of the page .*Dev panel.*owner alone.*no link or public access.*this computer's own view does not show it\.$/);
+  assert.match(devNotes[1]!, /^dev: no capability of the page .*Dev panel: this computer's own view \(its owner's\) shows it.*owner alone.*no link or public access reaches the artifact\.$/);
   assert.deepEqual(capabilityNotes({ db: true, dev: false }), [], 'dev: false declares nothing');
 });
 

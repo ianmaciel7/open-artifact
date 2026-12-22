@@ -6,11 +6,12 @@
  *   says `dev: false`) shows nothing and refuses the read, to its owner too, and a type's declaration never turns it
  *   on. Taking the declaration away refuses the very next read.
  * - Only the artifact's owner uses it, and only on the environment's word (`FrameViewer.canDev`: a site says it of
- *   the owner of an artifact no link or public access reaches). The owner then reads the open questions of the
- *   `duvidas` collection exactly as the store holds them: the unanswered ones, in `order` then id, the same list
- *   whether read whole or a page at a time.
+ *   the owner of an artifact no link or public access reaches; this computer says it of its own user, never of a
+ *   snapshot's visit). The owner then reads the open questions of the `duvidas` collection exactly as the store holds
+ *   them: the unanswered ones, in `order` then id, the same list whether read whole or a page at a time, and a page
+ *   cut from a list that changed since is refused (409) rather than repeating or passing over a question.
  * - Anyone else is refused by the server (403), not merely shown nothing: an editor (with that word or without), an
- *   owner without it (a public or link-shared artifact, a site admin, this computer), a viewer, a commenter-level
+ *   owner without it (a public or link-shared artifact, a site admin), a viewer, a commenter-level
  *   viewer, a guest whatever a link gave them, an anonymous visit, the page's read-only token, and a request from
  *   another origin.
  * - The session names the panel only to the viewer whose it is, says `duvidas: true` only when the collection holds
@@ -24,7 +25,7 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { FrameCore, mountFrameCore, replyBytes } from '../src/frame/core.ts';
 import type { CapabilityDecl } from '../src/frame/declaration.ts';
-import { DEV_PAGE_DEFAULT, DEV_PAGE_MAX, devDeclared, mayUseDev, openDuvidas, pageOfDuvidas } from '../src/frame/dev.ts';
+import { DEV_PAGE_DEFAULT, DEV_PAGE_MAX, devDeclared, isAnswer, mayUseDev, openDuvidas, pageOfDuvidas } from '../src/frame/dev.ts';
 import type { FrameEnv, FrameReply, FrameRequest, FrameViewer } from '../src/frame/env.ts';
 import { PLAIN_GUARD } from '../src/frame/files.ts';
 import { localUser } from '../src/frame/local.ts';
@@ -49,8 +50,8 @@ const person = (id: string, level: FrameViewer['level'], more: Partial<FrameView
 const VIEWERS: Record<string, FrameViewer> = {
   // The artifact's owner, as a site places them on an artifact no link or public access reaches.
   owner: person('u_owner', 'owner', { canDev: true }),
-  // The owner's level without the environment's word: the artifact is public or shared by a link, the viewer is a
-  // site admin standing in as owner, or the environment is this computer.
+  // The owner's level without the environment's word: the artifact is public or shared by a link, or the viewer is a
+  // site admin standing in as owner.
   ownerNoWord: person('u_owner', 'owner'),
   editor: person('u_editor', 'admin'),
   // An environment that said the word of an editor all the same: the core's own rule still keeps the panel from them.
@@ -207,9 +208,12 @@ describe('dev.ts: where the Dev panel is on, and who may use it', () => {
     for (const who of [...REFUSED, 'token']) assert.equal(mayUseDev(VIEWERS[who]!), false, who);
   });
 
-  it('this computer’s own viewer has no such word: the panel is a site’s to offer', () => {
+  it('this computer’s own viewer is the owner, with the word: nobody else reaches this computer’s own view', () => {
     assert.equal(localUser().level, 'owner');
-    assert.equal(mayUseDev(localUser()), false);
+    assert.equal(localUser().canDev, true);
+    assert.equal(mayUseDev(localUser()), true);
+    // The page's read-only token is never the owner's panel, on this computer either.
+    assert.equal(mayUseDev({ ...localUser(), readOnly: true }), false);
   });
 
   it('a declaration turns it on with `dev: true` or its options, and with nothing else', () => {
@@ -236,19 +240,55 @@ describe('dev.ts: the open questions and their pages', () => {
     assert.deepEqual(openDuvidas([...docs].reverse()), openDuvidas(docs));
   });
 
-  it('pages by the last question read: one answered or added between two reads shifts no page', () => {
+  it('pages by the last question read, within one revision of the list', () => {
     const open = openDuvidas(docs);
     const first = pageOfDuvidas(open, { limit: 3 });
     assert.deepEqual(first.items.map((d) => d.id), ['q05', 'q09', 'q01']);
     assert.equal(first.total, 7);
     assert.ok(first.next_cursor);
-    // The first page's last question is answered, and a new one comes in before it, between the two reads.
-    const later = openDuvidas([...docs.filter((d) => d.id !== 'q01'), { id: 'q00', data: { order: 0, q: 'New, before everything' } }]);
-    const second = pageOfDuvidas(later, { limit: 3, cursor: first.next_cursor });
+    const second = pageOfDuvidas(openDuvidas([...docs].reverse()), { limit: 3, cursor: first.next_cursor });
     assert.deepEqual(second.items.map((d) => d.id), ['q02', 'q07', 'q10']);
-    const third = pageOfDuvidas(later, { limit: 3, cursor: second.next_cursor });
+    const third = pageOfDuvidas(open, { limit: 3, cursor: second.next_cursor });
     assert.deepEqual(third.items.map((d) => d.id), ['q11']);
     assert.equal(third.next_cursor, undefined, 'the last page names no next one');
+    // A field the panel does not show changes nothing it is shown: the pages go on.
+    const unseen = openDuvidas(docs.map((d) => (d.id === 'q09' ? { id: d.id, data: { ...(d.data as object), mentions: ['@y'], seenAt: 9 } } : d)));
+    assert.deepEqual(pageOfDuvidas(unseen, { limit: 3, cursor: first.next_cursor }).items.map((d) => d.id), ['q02', 'q07', 'q10']);
+  });
+
+  it('a list that changed between two reads refuses the next page (409) rather than repeat or skip a question', () => {
+    const at = (rows: Record<string, number>): DevDuvida[] => openDuvidas(Object.entries(rows).map(([id, order]) => ({ id, data: { order, q: `Q ${id}` } })));
+    // a=1, b=2, c=3; the first page is a. Then a moves to 5 and b to 0: by order and id alone, the next page would be
+    // c, a (a twice, b never).
+    const first = pageOfDuvidas(at({ a: 1, b: 2, c: 3 }), { limit: 1 });
+    assert.deepEqual(first.items.map((d) => d.id), ['a']);
+    assert.throws(() => pageOfDuvidas(at({ a: 5, b: 0, c: 3 }), { limit: 2, cursor: first.next_cursor }), { code: 'stale_cursor', status: 409 });
+    // So does every other change a viewer could see, before the cursor or after it.
+    const open = openDuvidas(docs);
+    const cursor = pageOfDuvidas(open, { limit: 3 }).next_cursor;
+    const changed: [string, { id: string; data: unknown }[]][] = [
+      ['answered before the cursor', docs.filter((d) => d.id !== 'q01')],
+      ['added before the cursor', [...docs, { id: 'q00', data: { order: 0, q: 'New, before everything' } }]],
+      ['added after the cursor', [...docs, { id: 'q99', data: { order: 99, q: 'New, last' } }]],
+      ['answered after the cursor', docs.map((d) => (d.id === 'q11' ? { id: d.id, data: { ...(d.data as object), answer: 'Sim' } } : d))],
+      ['edited', docs.map((d) => (d.id === 'q10' ? { id: d.id, data: { ...(d.data as object), q: 'Reworded' } } : d))],
+    ];
+    for (const [what, later] of changed) assert.throws(() => pageOfDuvidas(openDuvidas(later), { limit: 3, cursor }), { code: 'stale_cursor', status: 409 }, what);
+    // Read again from the top, the new list pages as any other.
+    const again = openDuvidas(changed[0]![1]);
+    assert.deepEqual(pageOfDuvidas(again, { limit: 3 }).items.map((d) => d.id), ['q05', 'q09', 'q02']);
+  });
+
+  it('a question is answered by text that is not blank, a boolean or a finite number; anything else leaves it open', () => {
+    for (const value of ['Sim', ' x ', true, false, 0, 1, -2.5]) assert.equal(isAnswer(value), true, JSON.stringify(value));
+    for (const value of [undefined, null, '', '   ', '\n\t', NaN, Infinity, {}, [], ['Sim'], { text: 'Sim' }]) assert.equal(isAnswer(value), false, String(JSON.stringify(value)));
+    const open = openDuvidas(
+      Object.entries({ none: undefined, nul: null, empty: '', blank: '  ', obj: {}, list: [], no: false, zero: 0, yes: 'Sim' }).map(([id, answer], i) => ({
+        id,
+        data: { order: i, q: `Q ${id}`, ...(answer === undefined ? {} : { answer }) },
+      })),
+    );
+    assert.deepEqual(open.map((d) => d.id), ['none', 'nul', 'empty', 'blank', 'obj', 'list']);
   });
 
   it('a page that ends exactly at the end names no next one; no limit is the default', () => {
@@ -263,7 +303,8 @@ describe('dev.ts: the open questions and their pages', () => {
   it('refuses a limit or a cursor that is not one', () => {
     const open = openDuvidas(docs);
     for (const limit of [0, -1, DEV_PAGE_MAX + 1, 1.5, 'x', '1e2', '99999']) assert.throws(() => pageOfDuvidas(open, { limit }), { code: 'invalid_argument' }, `limit ${limit}`);
-    for (const cursor of ['3', 'not a cursor', Buffer.from('{"a":1}').toString('base64url'), Buffer.from('["x","y"]').toString('base64url')]) {
+    // `[order, id]` alone (a cursor of no revision) is not one either.
+    for (const cursor of ['3', 'not a cursor', Buffer.from('{"a":1}').toString('base64url'), Buffer.from('["x","y"]').toString('base64url'), Buffer.from('[1,"q09"]').toString('base64url'), Buffer.from('[1,"q09","bad rev!"]').toString('base64url')]) {
       assert.throws(() => pageOfDuvidas(open, { cursor }), { code: 'invalid_argument' }, `cursor ${cursor}`);
     }
   });
@@ -337,6 +378,28 @@ describe('GET /api/frame/dev/duvidas: the owner reads what the store holds', () 
   });
 });
 
+describe('GET /api/frame/dev/duvidas: a list that changes while it is read', () => {
+  it('a question moved between two pages refuses the next one (409 stale_cursor); read again, the list is whole and once', async () => {
+    const { core, root } = mount();
+    try {
+      seed(root, 'duvidas', { a: { order: 1, q: 'A' }, b: { order: 2, q: 'B' }, c: { order: 3, q: 'C' } });
+      const first = await duvidas(core, 'owner', '?limit=1');
+      assert.deepEqual(first.body.items.map((d) => d.id), ['a']);
+      seed(root, 'duvidas', { a: { order: 5, q: 'A' }, b: { order: 0, q: 'B' } });
+      const next = await duvidas(core, 'owner', `?limit=2&cursor=${encodeURIComponent(first.body.next_cursor!)}`);
+      assert.equal(next.status, 409, next.text);
+      assert.equal(next.body.error?.code, 'stale_cursor');
+      assert.doesNotMatch(next.text, /"items"/, 'no page with it');
+      const read = await everyPage(core, 'owner', 1);
+      assert.deepEqual(read.items.map((d) => d.id), ['b', 'c', 'a']);
+      // The refusal is only for whose panel it is: anyone else is told 403 first, of no list at all.
+      assert.equal((await duvidas(core, 'editor', `?cursor=${encodeURIComponent(first.body.next_cursor!)}`)).status, 403);
+    } finally {
+      core.close();
+    }
+  });
+});
+
 describe('GET /api/frame/dev/duvidas: the server refuses everyone else', () => {
   it('an editor gets 403 and no question, with the environment’s word or without it', async () => {
     const { core, root } = mount();
@@ -354,7 +417,7 @@ describe('GET /api/frame/dev/duvidas: the server refuses everyone else', () => {
     }
   });
 
-  it('an owner without the environment’s word (a public or link-shared artifact, a site admin, this computer) gets 403', async () => {
+  it('an owner without the environment’s word (a public or link-shared artifact, a site admin) gets 403', async () => {
     const { core, root } = mount();
     try {
       seed(root, 'duvidas', FIXTURE);

@@ -109,7 +109,11 @@ export interface DevDuvidasPage {
   total: number;
   /** The documents of the collection this viewer may read, answered ones included. */
   documents: number;
-  /** There is more: the next page's `cursor`. */
+  /**
+   * There is more: the next page's `cursor`. It holds the revision of the list it was cut from: once the open
+   * questions change, the read it is given to is refused with `stale_cursor` (409), and the list is read again from
+   * the start.
+   */
   next_cursor?: string;
 }
 

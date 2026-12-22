@@ -3,8 +3,9 @@
 // ArtifactData. The frame's shell shows a Dev button; pressed from the keyboard it opens the panel with the focus on
 // it and lists the open questions in order, with their reason, options and the recommended one. Esc closes it and the
 // focus is back on the button. A question the agent writes or answers meanwhile shows without a reload. Opening the
-// panel changes no file of the artifact. Inspect mode (Alt+I) keeps working with the panel open. A page with no
-// `duvidas` has no button.
+// panel changes no file of the artifact. Inspect mode (Alt+I) keeps working with the panel open. The artifact turns
+// the panel on itself (`capabilities: {dev: true}`); this computer's own view is its owner's, so it shows there. A
+// page with no `duvidas` has no button, and neither has one whose `duvidas` are there but that does not turn it on.
 //
 // OA_E2E_SHOTS=<folder> saves what the tab shows at each step (dev-panel-*.png).
 import assert from 'node:assert/strict';
@@ -129,15 +130,19 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
     ctx.daemon = await startDaemon({ port: await freePort(), idleMs: 0, quiet: true, browse: null });
     ctx.caller = { harness: 'dsh', session: 'e2e-page-dev-panel', workspace };
-    const publish = async title => {
-      const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title, capabilities: { db: true }, open: 'never' });
+    const publish = async (title, capabilities = { db: true, dev: true }) => {
+      const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title, capabilities, open: 'never' });
       await tool('Artifact', { action: 'publish', url: made.url, files: { 'index.html': PAGE } });
       return made.url;
     };
     ctx.url = await publish('Dev panel check');
     ctx.plainUrl = await publish('No questions here');
+    ctx.offUrl = await publish('Questions, panel off', { db: true });
     // The agent's questions, written the way an agent writes them, before anyone opens the page.
-    for (const [id, data] of Object.entries(DUVIDAS)) await tool('ArtifactData', { action: 'set', url: ctx.url, path: `duvidas/${id}`, data });
+    for (const [id, data] of Object.entries(DUVIDAS)) {
+      await tool('ArtifactData', { action: 'set', url: ctx.url, path: `duvidas/${id}`, data });
+      await tool('ArtifactData', { action: 'set', url: ctx.offUrl, path: `duvidas/${id}`, data });
+    }
     // Another collection alone does not bring the button.
     await tool('ArtifactData', { action: 'set', url: ctx.plainUrl, path: 'andamento/a1', data: { order: 1, status: 'voce', title: 'Not a question' } });
     ctx.id = ctx.daemon.store.require(ctx.url).id;
@@ -250,5 +255,13 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     assert.equal(await inShell("!!document.getElementById('devPanel')", plain), false);
     await shots(plain, 'dev-panel-0-no-button.png');
     await plain.close?.();
+  });
+
+  it('a page whose `duvidas` are there but that does not turn the panel on has no Dev button', T, async () => {
+    const off = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.daemon.store.require(ctx.offUrl).id}`, { ready: `${IN_PAGE} && !!document.getElementById('save')`, ignore: [/favicon\.ico/] });
+    await sleep(500);
+    assert.equal(await inShell("!!document.getElementById('devOpen')", off), false);
+    assert.equal(await inShell("!!document.getElementById('devPanel')", off), false);
+    await off.close?.();
   });
 });

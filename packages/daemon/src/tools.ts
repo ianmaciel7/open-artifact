@@ -564,7 +564,7 @@ export function capabilityNotes(capabilities: Record<string, unknown> | null | u
     ...(stubbed.length ? [`${stubbed.join(', ')}: declared, but on this computer ${stubbed.length === 1 ? 'it answers' : 'they answer'} only with an error (${stubbed.map((n) => `${n}: ${FRAME_STUBBED_CAPABILITIES[n]}`).join(', ')}); the page should handle that.`] : []),
     ...(unknown.length ? [`${unknown.join(', ')}: no such capability here; use() gives the page null for ${unknown.length === 1 ? 'it' : 'them'}.`] : []),
     ...(names.includes(FRAME_DEV_CAPABILITY)
-      ? [`${FRAME_DEV_CAPABILITY}: no capability of the page (use() gives it null). It turns on this artifact's Dev panel, which a site shows to the artifact's owner alone while no link or public access reaches the artifact; this computer's own view does not show it.`]
+      ? [`${FRAME_DEV_CAPABILITY}: no capability of the page (use() gives it null). It turns on this artifact's Dev panel: this computer's own view (its owner's) shows it, and a site shows it to the artifact's owner alone while no link or public access reaches the artifact.`]
       : []),
     ...(names.includes('mcp') ? mcpPublishCheck(capabilities).notes : []),
   ];
