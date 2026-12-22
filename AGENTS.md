@@ -124,4 +124,5 @@ Read these only when relevant to your task:
 - [docs/references/artifact-types.md](docs/references/artifact-types.md) — Storage models, `artifact-type.json`, editor/core split, adding or modifying a type.
 - [docs/references/build-test-release.md](docs/references/build-test-release.md) — Build pipeline details, WASM & plugin builds, testing, npm publishing & release checks.
 - [docs/references/docs-maintenance.md](docs/references/docs-maintenance.md) — Full documentation inventory, sync rules, bilingual parity, and style guide.
+- [docs/references/mcp-action-matrix.md](docs/references/mcp-action-matrix.md) — Generated: agent tools and actions, local against hosted (`node scripts/build-action-matrix.mjs`).
 - [docs/README.md](docs/README.md) — User & agent documentation index (EN / zh-CN).
