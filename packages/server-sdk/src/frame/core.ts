@@ -40,6 +40,7 @@ import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, type Author, type
 import { compileDbRules, dbAllows, meets, topicLevel, uploadLevel, userScopes, type DbRules } from './access.ts';
 import { DbStore, checkSpec, docPathsOf, newDocId, splitPath } from './db.ts';
 import type { Declaration } from './declaration.ts';
+import { DEV_DUVIDAS, mayUseDev, openDuvidas, pageOfDuvidas } from './dev.ts';
 import type { FrameEnv, FrameEventsAsk, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameSampleStream, FrameViewer } from './env.ts';
 import { SAMPLE_BODY_MAX, SAMPLE_STREAM_HEADERS, checkSampleRequest, checkToolRequest, relaySample, sampleError, sampleErrorReply } from './sample-relay.ts';
 import { FrameMcp, MCP_BODY_MAX, MCP_UNSERVED, mcpErrorReply, mcpServed } from './mcp-relay.ts';
@@ -49,6 +50,7 @@ import {
   UNDECLARED_MESSAGE,
   type CapErrorBody,
   type CapReply,
+  type DevDuvidasPage,
   type FrameBoot,
   type FrameEvent,
   type FrameSession,
@@ -588,6 +590,7 @@ export class FrameCore {
       if (name === 'events' && req.method === 'GET') return { events: true };
       const viewer = this.viewerOf(req);
       if (name === 'session' && req.method === 'GET') return json(200, this.session(viewer));
+      if (name === 'dev/duvidas' && req.method === 'GET') return json(200, this.devDuvidas(viewer, url.searchParams));
       if (p === FRAME_SAMPLE_ROUTES.limits && req.method === 'GET') return json(200, await this.sampleLimits(String(url.searchParams.get('client') ?? ''), viewer));
       if (p === FRAME_SAMPLE_ROUTES.state && req.method === 'GET') return json(200, await this.sampleState(viewer));
       if (p === FRAME_MCP_ROUTES.state && req.method === 'GET') return json(200, await this.mcp.answer(p, {}, url.searchParams, viewer));
@@ -765,6 +768,28 @@ export class FrameCore {
     }
   }
 
+  // ---- the Dev panel (dev.ts holds the rules) -----------------------------------------------------------------------
+
+  /**
+   * The `duvidas` documents one viewer reads through the Dev panel: none for a viewer who may not use it, and never
+   * one the declaration's db rules keep from that viewer (so this shows no more than the `db` capability would).
+   */
+  private devDocs(viewer: FrameViewer): { id: string; data: unknown }[] {
+    if (!mayUseDev(viewer)) return [];
+    return this.db.listCollection(DEV_DUVIDAS).filter((d) => this.mayDb(viewer, [DEV_DUVIDAS, d.id], 'read'));
+  }
+
+  /**
+   * `GET /api/frame/dev/duvidas?limit=&cursor=`: one page of the artifact's open questions, for the owner and editors
+   * (`forbidden`, 403, for anyone else: the refusal is here, not in what the inner shell shows). It reads and writes
+   * nothing: no document, no touch, no event.
+   */
+  private devDuvidas(viewer: FrameViewer, query: URLSearchParams): DevDuvidasPage {
+    if (!mayUseDev(viewer)) throw new FrameError('forbidden', 'Only the owner and the editors of this artifact open its Dev panel.', 403);
+    const docs = this.devDocs(viewer);
+    return { ...pageOfDuvidas(openDuvidas(docs), { limit: query.get('limit'), cursor: query.get('cursor') }), documents: docs.length };
+  }
+
   /** The inner shell's own requests: from its origin, never from a page elsewhere. */
   private sameOrigin(req: FrameRequest): boolean {
     const origin = req.headers.origin;
@@ -838,6 +863,8 @@ export class FrameCore {
         name: this.env.agentName ?? null,
         ...(this.env.agentWakesIdle === false ? { wakesIdle: false } : {}),
       },
+      // Said only to a viewer who may use the Dev panel; anyone else is told nothing of it.
+      ...(mayUseDev(viewer) ? { dev: { duvidas: this.devDocs(viewer).length > 0 } } : {}),
     };
   }
 

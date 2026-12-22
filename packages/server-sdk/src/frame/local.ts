@@ -495,7 +495,9 @@ export class FrameSite extends FrameCore implements Site {
   override session(viewer: FrameViewer): FrameSession {
     const session = super.session(viewer);
     if (!isSnapshotViewer(viewer)) return session;
-    return { ...session, snapshot: true, comments: { available: false, count: 0 }, agent: { available: false, name: null } };
+    // …and no Dev panel: a snapshot's picture has nothing of the shell's own on it.
+    const { dev: _dev, ...rest } = session;
+    return { ...rest, snapshot: true, comments: { available: false, count: 0 }, agent: { available: false, name: null } };
   }
 
   /** A snapshot's viewer reads only: every other call is refused before the core runs it. */

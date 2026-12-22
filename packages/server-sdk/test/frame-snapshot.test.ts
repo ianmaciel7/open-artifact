@@ -317,6 +317,9 @@ describe('frame-host snapshot', () => {
       // The owner's level and name, so the page draws as the person sees it.
       const own = await api(pages.get(MAIN)!, 'session');
       assert.equal(own.json.snapshot, undefined, 'an ordinary view is not one');
+      // The owner's own view is told of the Dev panel (no `duvidas` here, so no button); a snapshot's is not.
+      assert.deepEqual(own.json.dev, { duvidas: false });
+      assert.equal('dev' in s.json, false, 'nothing of the shell’s own is on a snapshot’s picture');
       assert.deepEqual(s.json.grants, own.json.grants);
       assert.equal(s.json.me.name, own.json.me.name);
       // The inner shell's page itself answers under the credential.

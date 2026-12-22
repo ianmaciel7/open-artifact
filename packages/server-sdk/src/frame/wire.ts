@@ -77,6 +77,39 @@ export interface FrameSession {
    * not wait out the usual deadlines before it says what it shows is final. Absent: an ordinary view.
    */
   snapshot?: boolean;
+  /**
+   * The Dev panel, for a viewer who may use it (the owner and editors with an account: `dev.ts`); absent for anyone
+   * else, who is told nothing of it. `duvidas`: the artifact's `duvidas` collection holds documents this viewer may
+   * read, so the inner shell shows its Dev button.
+   */
+  dev?: { duvidas: boolean };
+}
+
+/** One open question of the Dev panel: a `duvidas` document's fields the panel shows, and no other. */
+export interface DevDuvida {
+  id: string;
+  order: number;
+  /** The question. */
+  q: string;
+  /** Why the agent asks; '' when it did not say. */
+  why: string;
+  /** The ready answers, in the order written. */
+  options: string[];
+  /** The index in `options` of the one the agent recommends; null: none. */
+  rec: number | null;
+  /** The agent's confidence word (`certo`, `provavel`, `chute`), as written; null: none. */
+  conf: string | null;
+}
+
+/** `GET /api/frame/dev/duvidas?limit=&cursor=`: one page of the open questions, in `order` then id. */
+export interface DevDuvidasPage {
+  items: DevDuvida[];
+  /** Every open question, whatever the page. */
+  total: number;
+  /** The documents of the collection this viewer may read, answered ones included. */
+  documents: number;
+  /** There is more: the next page's `cursor`. */
+  next_cursor?: string;
 }
 
 export interface LocalUser {

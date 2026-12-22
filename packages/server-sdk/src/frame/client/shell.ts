@@ -24,7 +24,7 @@
 
 
 import type { ChromeAction, ChromeCommand, ChromeExportItem, ChromeFormat, ChromeReport, ChromeWhy, PageToShell, ShellToPage, TranslateStatus } from '@openartifactsai/protocol';
-import type { CapErrorBody, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
+import type { CapErrorBody, DevDuvida, DevDuvidasPage, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
 import type { FrameCommentsUi, PageThread } from './comments-ui/main.tsx';
 import type { McpShellHost, McpShellModule } from './mcp-shell.ts';
 
@@ -182,6 +182,8 @@ type Any = any;
       sendRoomState();
       for (const id of subs.keys()) rerun.add(id);
       scheduleRerun();
+      // Questions written while the stream was down.
+      scheduleDev();
       // The count is the open threads' messages, worked out from the list.
       void refreshThreads();
       // Missed while the stream was down: the server moved on.
@@ -191,6 +193,7 @@ type Any = any;
       const paths = Array.isArray(m.paths) ? m.paths : [];
       for (const [id, s] of subs) if (!paths.length || paths.some((p) => touches(s, p))) rerun.add(id);
       scheduleRerun();
+      if (!paths.length || paths.some((p) => p.startsWith(`${DEV_DUVIDAS}/`))) scheduleDev();
     } else if (m.t === 'room') {
       toPage({ __frame_room_ev: true, kind: 'msg', topic: m.topic, data: m.data, from: m.from, by: m.by });
     } else if (m.t === 'peers') {
@@ -225,6 +228,8 @@ type Any = any;
     } catch {
       // keep the old one
     }
+    syncDev();
+    if (dev.open) void loadDev();
     if (m.reason === 'type') reloadPage(session?.ver ?? ver);
   }
 
@@ -1938,6 +1943,240 @@ type Any = any;
     start(LINK_TRIES);
   }
 
+  // ---- the Dev panel (step 1 of 4: the open questions, read only) --------------------------------------------------
+
+  /**
+   * The owner's and editors' Dev panel: a button at the bottom left that opens, docked on the left, the questions an
+   * agent left in the artifact's `duvidas` collection and nobody answered yet (`GET api/frame/dev/duvidas`, a page
+   * at a time). It only reads: answering is done in the page's own panel, for now. Nothing of it is in the document
+   * until the session says this viewer may use it and the collection holds documents (`session.dev.duvidas`), and
+   * the server refuses the read to anyone else whatever this script does. Its words are in Portuguese, as the
+   * questions are.
+   */
+  const DEV_DUVIDAS = 'duvidas';
+  const DEV_PAGE = 50;
+  /** Pages read for one list: past this many the list says there is more. */
+  const DEV_MAX_PAGES = 40;
+  /** The agent's confidence words, as the panel says them. */
+  const DEV_CONF: Record<string, string> = { certo: 'Tenho certeza', provavel: 'Acho provável', chute: 'É um chute' };
+  const dev = {
+    button: null as HTMLButtonElement | null,
+    panel: null as HTMLElement | null,
+    body: null as HTMLElement | null,
+    open: false,
+    /** Numbers the reads: only the latest one draws. */
+    read: 0,
+    /** A list was drawn: a later read keeps it on screen until its own is there. */
+    drawn: false,
+    timer: null as ReturnType<typeof setTimeout> | null,
+  };
+
+  /** An element with a class and, when given, its text (always as text, never as markup). */
+  function devEl(tag: string, className: string, text?: string): HTMLElement {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  /** Makes the button and the panel (closed), once. */
+  function buildDev(): void {
+    const button = devEl('button', 'dev-open', 'Dev') as HTMLButtonElement;
+    button.id = 'devOpen';
+    button.type = 'button';
+    button.lang = 'pt-BR';
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-controls', 'devPanel');
+    button.setAttribute('aria-label', 'Dev: abrir as dúvidas abertas');
+    button.addEventListener('click', () => openDev());
+
+    const panel = devEl('aside', 'dev-panel');
+    panel.id = 'devPanel';
+    panel.lang = 'pt-BR';
+    panel.hidden = true;
+    // Focusable from here only: opening moves the focus to the panel itself.
+    panel.tabIndex = -1;
+    panel.setAttribute('aria-labelledby', 'devTitle');
+    const head = devEl('div', 'dev-head');
+    const title = devEl('h2', '', 'Dev · Dúvidas abertas');
+    title.id = 'devTitle';
+    const close = devEl('button', '', 'Fechar') as HTMLButtonElement;
+    close.id = 'devClose';
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Fechar o painel Dev');
+    close.addEventListener('click', () => closeDev(true));
+    head.append(title, close);
+    const body = devEl('div', 'dev-body');
+    panel.append(head, devEl('p', 'dev-note', 'Só leitura. Responda no painel da página.'), body);
+
+    document.body.append(button, panel);
+    dev.button = button;
+    dev.panel = panel;
+    dev.body = body;
+  }
+
+  /** Shows or hides the button as the session says; a panel left open closes when the session takes it away. */
+  function syncDev(): void {
+    const show = !!session?.dev?.duvidas && !session.snapshot;
+    if (!show) {
+      closeDev(false);
+      if (dev.button) dev.button.hidden = true;
+      return;
+    }
+    if (!dev.button) buildDev();
+    dev.button!.hidden = dev.open;
+  }
+
+  /** Whether the focus is in the panel (or on it). */
+  function devHasFocus(): boolean {
+    const at = document.activeElement;
+    return dev.open && !!dev.panel && !!at && (at === dev.panel || dev.panel.contains(at));
+  }
+
+  /** Opens the panel: the focus goes to it, and its questions are read. Opening writes nothing. */
+  function openDev(): void {
+    if (dev.open || !dev.panel || !dev.button) return;
+    dev.open = true;
+    dev.panel.hidden = false;
+    dev.button.setAttribute('aria-expanded', 'true');
+    // The panel covers the button: one way in at a time.
+    dev.button.hidden = true;
+    dev.panel.focus();
+    void loadDev();
+  }
+
+  /** Closes the panel; `refocus`: the focus goes back to the button that opened it. */
+  function closeDev(refocus: boolean): void {
+    if (!dev.open || !dev.panel || !dev.button) return;
+    dev.open = false;
+    dev.read++;
+    dev.drawn = false;
+    dev.panel.hidden = true;
+    dev.button.setAttribute('aria-expanded', 'false');
+    dev.button.hidden = !session?.dev?.duvidas;
+    if (!refocus) return;
+    // Back to the button that opened it; when the session took the button away, to the page.
+    if (!dev.button.hidden) dev.button.focus();
+    else frame?.focus();
+  }
+
+  /** The line that says where the list is (loading, how many, none, failed), read out when it changes. */
+  function devState(text: string): HTMLElement {
+    const line = devEl('p', 'dev-state', text);
+    line.setAttribute('role', 'status');
+    return line;
+  }
+
+  function drawDev(items: DevDuvida[], total: number, more: boolean): void {
+    if (!dev.body) return;
+    dev.drawn = true;
+    if (!items.length) {
+      dev.body.replaceChildren(devState('Nada esperando você. Nenhuma dúvida aberta.'));
+      return;
+    }
+    const list = devEl('ol', 'dev-list');
+    for (const item of items) {
+      const row = devEl('li', 'dev-ask');
+      row.append(devEl('p', 'dev-kind', 'Pergunta'), devEl('h3', '', item.q));
+      if (item.why) {
+        const why = devEl('p', 'dev-why');
+        why.append(devEl('b', '', 'Por que perguntei: '), item.why);
+        row.append(why);
+      }
+      if (item.options.length) {
+        const options = devEl('ul', 'dev-opts');
+        options.setAttribute('aria-label', 'Respostas prontas');
+        item.options.forEach((text, i) => {
+          const option = devEl('li', i === item.rec ? 'rec' : '', text);
+          if (i === item.rec) option.append(' ', devEl('small', '', '(recomendo)'));
+          options.append(option);
+        });
+        row.append(options);
+      }
+      const conf = item.conf ? DEV_CONF[item.conf] : undefined;
+      if (conf) row.append(devEl('p', 'dev-conf', `Certeza: ${conf}`));
+      list.append(row);
+    }
+    const count = total === 1 ? '1 dúvida aberta' : `${total} dúvidas abertas`;
+    dev.body.replaceChildren(devState(more ? `${count}. Mostrando as primeiras ${items.length}.` : count), list);
+  }
+
+  function drawDevError(): void {
+    if (!dev.body) return;
+    dev.drawn = false;
+    const retry = devEl('button', '', 'Tentar de novo') as HTMLButtonElement;
+    retry.type = 'button';
+    retry.addEventListener('click', () => {
+      dev.panel?.focus();
+      void loadDev();
+    });
+    dev.body.replaceChildren(devState('Não foi possível carregar as dúvidas.'), retry);
+  }
+
+  /** One page of the open questions, or the status of the answer that refused it (0: no answer, or not a page). */
+  async function devPage(limit: number, cursor: string | undefined): Promise<DevDuvidasPage | number> {
+    try {
+      const r = await fetch(api(`dev/duvidas?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`), { credentials: 'same-origin' });
+      if (!r.ok) return r.status;
+      const out = (await r.json()) as DevDuvidasPage;
+      return out && Array.isArray(out.items) ? out : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** The server's word on whether the collection still holds documents for this viewer: the button follows it. */
+  function devDocuments(n: unknown): void {
+    if (!session?.dev) return;
+    session.dev.duvidas = typeof n === 'number' && n > 0;
+  }
+
+  /** The server took the panel away from this viewer (its role changed): the button goes with it. */
+  function devRefused(): void {
+    if (session) delete session.dev;
+    syncDev();
+  }
+
+  /** Reads every page of the open questions and draws them; a read started after this one draws instead. */
+  async function loadDev(): Promise<void> {
+    const n = ++dev.read;
+    if (!dev.open || !dev.body) return;
+    if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
+    const items: DevDuvida[] = [];
+    let total = 0;
+    let cursor: string | undefined;
+    for (let page = 0; page < DEV_MAX_PAGES; page++) {
+      const out = await devPage(DEV_PAGE, cursor);
+      if (n !== dev.read) return;
+      if (typeof out === 'number') return out === 403 ? devRefused() : drawDevError();
+      items.push(...out.items);
+      total = typeof out.total === 'number' ? out.total : items.length;
+      devDocuments(out.documents);
+      cursor = typeof out.next_cursor === 'string' && out.next_cursor ? out.next_cursor : undefined;
+      if (!cursor) break;
+    }
+    drawDev(items, total, cursor !== undefined);
+  }
+
+  /** While closed: only whether the collection still holds documents (one question is asked for, none is shown). */
+  async function checkDev(): Promise<void> {
+    const out = await devPage(1, undefined);
+    if (out === 403) return devRefused();
+    if (typeof out === 'number') return;
+    devDocuments(out.documents);
+    syncDev();
+  }
+
+  /** The questions changed (or may have): the open list is read again, the closed button checked, shortly after. */
+  function scheduleDev(): void {
+    if (!session?.dev || session.snapshot || dev.timer) return;
+    dev.timer = setTimeout(() => {
+      dev.timer = null;
+      if (!session?.dev) return;
+      void (dev.open ? loadDev() : checkDev());
+    }, 200);
+  }
+
   // ---- problems, toasts ---------------------------------------------------------------------------------------------
 
   function showProblem(title: string, text: string): void {
@@ -1975,7 +2214,9 @@ type Any = any;
     $('problemNote').textContent = out?.error ? `Could not reach the agent: ${out.error.message || out.error}` : 'The agent has been asked.';
   };
   document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape') onEscape();
+    // Esc in the Dev panel closes it and gives the focus back to its button; anywhere else, as before.
+    if (ev.key === 'Escape' && devHasFocus()) closeDev(true);
+    else if (ev.key === 'Escape') onEscape();
     else if (session?.comments?.available && !document.fullscreenElement && isCommentShortcut(ev)) {
       ev.preventDefault();
       if (!ev.repeat) toggleCommentsByKey(false);
@@ -2022,6 +2263,7 @@ type Any = any;
     mountPage();
     // No outer Shell: the views (and their launcher) are there from the start.
     if (!outer && session.comments?.available) ui();
+    syncDev();
     sendReport();
     for (const m of early) fromOuter(m as ShellToPage);
   })();
