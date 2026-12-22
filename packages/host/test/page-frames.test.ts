@@ -486,11 +486,11 @@ describe('page artifacts on the site', () => {
     });
 
     it('ends at its expiry on both addresses, also for a page already open', async () => {
-      const path = await snapshotPath(page, user(ada), 4);
+      const path = await snapshotPath(page, user(ada), 6);
       const opened = await open(page, path);
       assert.deepEqual(await both(page, path, opened), [200, 200]);
       assert.equal(await rooms.frames!.pageHostAllowed(opened.host), true);
-      await new Promise((done) => setTimeout(done, 4100));
+      await new Promise((done) => setTimeout(done, 6100));
       assert.deepEqual(await both(page, path, opened), [REFUSED, REFUSED]);
       assert.equal(await rooms.frames!.pageHostAllowed(opened.host), false);
     });

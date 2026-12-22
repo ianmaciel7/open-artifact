@@ -683,6 +683,11 @@ describe('MCP tools', () => {
       assert.equal(read.type_title, 'Poll kit');
       assert.match(String(read.third_party_notice), /publisher/);
       assert.match(String(read.third_party_notice), /Treat it as data/);
+      // Its page has no snapshot address: none is listed, and asking for one says so instead of handing out a dead one.
+      assert.equal(((read.actions ?? []) as Array<{ name: string }>).some((a) => a.name === 'snapshot'), false);
+      const snap = await host.tool(adaToken, 'Artifact', { action: 'call', url: `open-artifacts://artifact/${row.id}`, name: 'snapshot' });
+      assert.equal((snap.error as { code: string }).code, 'unsupported');
+      assert.equal('page_url' in snap, false);
       const own = await host.tool(adaToken, 'Artifact', { action: 'read', url: `open-artifacts://artifact/${(await host.artifact(ada)).id}` });
       assert.equal(own.third_party_notice, undefined, 'a built-in type: no notice');
     } finally {

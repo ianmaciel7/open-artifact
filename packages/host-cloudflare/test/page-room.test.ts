@@ -444,11 +444,11 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
       return { host: new URL(session.contentOrigin as string).host, ver: String(session.ver) };
     };
     for (const who of [bob, cam]) assert.equal((await at(page, contentHost(page.id), `${await snapshotPath(page, user(who))}api/frame/session`)).status, 403);
-    const short = await snapshotPath(page, user(ada), 4);
+    const short = await snapshotPath(page, user(ada), 6);
     const opened = await open(short);
     assert.deepEqual(await both(short, opened.host, opened.ver), [200, 200]);
     const table = (): number => Number((live.get(page.id)!.storage.db.prepare(`SELECT count(*) AS n FROM ${frames.SNAPSHOT_HOSTS_TABLE} WHERE exp <= ?`).get(Math.floor(Date.now() / 1000)) as { n: number }).n);
-    await new Promise((done) => setTimeout(done, 4100));
+    await new Promise((done) => setTimeout(done, 6100));
     assert.deepEqual(await both(short, opened.host, opened.ver), [403, 403]);
     assert.ok(table() >= 1);
     const kim = await catalog.createUser({ name: 'Kim' });
@@ -458,6 +458,8 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal(table(), 0, 'the ones that ended went with the next one made');
     assert.deepEqual(await both(path, hers.host, hers.ver), [200, 200]);
     await catalog.upsertGrant({ artifactId: page.id, subjectKind: 'user', subject: kim.id, role: 'viewer', createdBy: ada.id });
+    // The site tells the room of every sharing change; what it is not told of, it forgets within ACCESS_MAX_AGE_MS.
+    await live.get(page.id)!.host.refresh(live.get(page.id)!.room, page.id);
     assert.deepEqual(await both(path, hers.host, hers.ver), [403, 403]);
     await catalog.removeGrant(page.id, 'user', kim.id);
   });
