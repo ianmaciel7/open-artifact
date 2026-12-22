@@ -56,6 +56,7 @@ import {
   typeUrl,
   type ArtifactArgs,
   type ArtifactCommentsArgs,
+  type ToolName,
   type ArtifactDataArgs,
   type ToolCallResult,
   type WakeRequestItem,
@@ -148,6 +149,90 @@ const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from',
 /** Hosted clients do not share the daemon's filesystem. This overrides local type upload recipes. */
 const PACKAGE_DESCRIPTION = 'publish with url, owner only: write the files of a .tar.gz attached to a GitHub release of a public repository (https://github.com/<owner>/<repo>/releases/download/<tag>/<name>.tar.gz), with the SHA-256 of that file. Paths inside are relative to the artifact root, plain files and folders only, at most 1000 files, 32 MiB packed and 64 MiB unpacked. Written in one batch with files (for deletions) and if_match. For large generated artifacts you cannot send inline.';
 const HOST_UPLOAD_NOTE = 'Hosted file transfer: never call the local upload action or pass a client filesystem path (including /mnt/data). For a ChatGPT attachment to a restricted design you own, use ArtifactUploadFile with the actual file input and normalized filename. For other binary files, use Artifact publish with files: {"project/<name>": {content: "<actual base64 bytes>", encoding: "base64"}} for design support files, or the appropriate writable path for the type. Preserve the filename and bytes; verify the returned SHA-256. Do not invent base64, send a filesystem path as content, or write reserved _blobs paths. For many or large generated files, put them in a .tar.gz on a GitHub release of a public repository and use Artifact publish with url and package: {url, sha256} (owner only). If your client cannot supply the actual bytes to the tool, tell the person and use their authenticated editor upload instead, where available. These hosted instructions override local upload commands in type skills and references.';
+
+/**
+ * The arguments each hosted action takes; any other is refused (`usedArgs`). `publish` and `read` take other arguments
+ * with a url (an artifact: {@link HOSTED_URL_ARGS}) than without (a new artifact, a type's file). The action matrix
+ * (`docs/references/mcp-action-matrix.md`, `node/action-matrix.ts`) is generated from these.
+ */
+export const HOSTED_ARGS = {
+  Artifact: {
+    quickstart: ['intent', 'query', 'type', 'title', 'related'],
+    list: ['scope', 'type', 'query', 'limit', 'cursor', 'trashed'],
+    publish: ['type_url', 'title', 'library_folder', 'folder', 'location', 'open', 'capabilities', 'idempotency_key'],
+    read: ['type_url', 'path'],
+    open: ['url', 'panel'], call: ['url', 'name', 'args'], share: ['url', 'lan', 'links', 'cloud'], delete: ['url'],
+    copy: ['url', 'library_folder', 'title', 'copy_key'], move: ['url', 'library_folder', 'from_folder'], rename: ['url', 'title'], restore: ['url'], pin: ['url'], unpin: ['url'],
+  },
+  ArtifactData: {
+    get: ['url', 'path', 'collection', 'doc_id', 'out_file'],
+    list: ['url', 'path', 'collection', 'doc_id', 'limit', 'cursor', 'out_file'],
+    query: ['url', 'path', 'collection', 'doc_id', 'limit', 'cursor', 'where', 'order_by', 'out_file'],
+    set: ['url', 'path', 'collection', 'doc_id', 'data', 'file_path', 'if_match'],
+    update: ['url', 'path', 'collection', 'doc_id', 'data', 'file_path', 'if_match'],
+    delete: ['url', 'path', 'collection', 'doc_id', 'if_match'],
+    str_replace: ['url', 'path', 'collection', 'doc_id', 'if_match', 'field', 'old', 'new'],
+    batch: ['url', 'writes'],
+  },
+  ArtifactComments: {
+    wait: ['url', 'timeout_ms'], read: ['url', 'all', 'since', 'thread_id'],
+    reply: ['url', 'thread_id', 'text', 'resolve', 'acknowledge_duplicate'],
+    resolve: ['url', 'thread_id'], reopen: ['url', 'thread_id'],
+  },
+} as const satisfies Record<ToolName, Record<string, readonly string[]>>;
+
+/** `Artifact` publish and read with a url: the arguments they take on an existing artifact. */
+export const HOSTED_URL_ARGS = {
+  publish: ['url', 'files', 'if_match', 'check', 'capabilities', 'file_path', 'asset', 'package'],
+  read: ['url', 'path', 'paths', 'limit', 'cursor'],
+} as const satisfies Record<string, readonly string[]>;
+
+/** A hosted refusal: an action, or an argument of an action, the host takes but does not run (the local daemon does). */
+export interface HostedRefusal {
+  tool: ToolName;
+  action: string;
+  /** The argument refused; absent when the whole action is. */
+  arg?: string;
+  code: 'unsupported' | 'invalid_argument' | 'not_granted';
+  message: string;
+  fix?: string;
+}
+
+/** What the host refuses that the local daemon runs, with the error it answers. The action matrix lists them. */
+export const HOSTED_REFUSALS = {
+  adopt: {
+    tool: 'Artifact', action: 'adopt', code: 'unsupported',
+    message: 'adopt is not available on a hosted server: there is no folder of yours to take over here.',
+    fix: 'Artifact {action: "list"} lists the artifacts you can open; publish to one of them by its url.',
+  },
+  import: {
+    tool: 'Artifact', action: 'import', code: 'unsupported',
+    message: 'import is not available on a hosted server: a copy of an artifact shared to the web is made on the computer of the person who wants it.',
+    fix: 'Tell the person to paste the link into an agent app with Open Artifacts on their own computer.',
+  },
+  publishFilePath: {
+    tool: 'Artifact', action: 'publish', arg: 'file_path, asset', code: 'invalid_argument',
+    message: 'publish with url writes files: {"rel/path": …}; it takes no file_path or asset.',
+    fix: `A hosted server runs no upload action. Use encoding: "base64" for binary files. ${HOST_UPLOAD_NOTE}`,
+  },
+  shareChange: {
+    tool: 'Artifact', action: 'share', arg: 'lan, links, cloud', code: 'not_granted',
+    message: 'Only the person changes how an artifact is shared, in the Share panel of its page.',
+    fix: 'Give the person view_url with ?panel=share (Artifact {action: "open", url, panel: "share"} returns it).',
+  },
+  dataOutFile: {
+    tool: 'ArtifactData', action: 'get, list, query', arg: 'out_file', code: 'unsupported',
+    message: 'out_file is not available on a hosted server: there is no folder of yours here.',
+    fix: 'Leave out out_file; page through with limit and cursor.',
+  },
+  dataFilePath: {
+    tool: 'ArtifactData', action: 'set, update, batch', arg: 'file_path', code: 'unsupported',
+    message: 'file_path is not available on a hosted server.',
+    fix: 'Pass the document as data.',
+  },
+} as const satisfies Record<string, HostedRefusal>;
+
+const refused = (refusal: HostedRefusal): Error => httpError(refusal.code, refusal.message, refusal.fix ? { fix: refusal.fix } : {});
 
 /** What a remote agent is told on top of the always-on prompt. */
 export const REMOTE_NOTE = [
@@ -540,14 +625,7 @@ export class HostTools {
 
   async #artifact(args: HostedArtifactArgs): Promise<ToolCallResult> {
     const action = args.action ?? 'publish';
-    const allowed: Record<string, string[]> = {
-      quickstart: ['intent', 'query', 'type', 'title', 'related'],
-      list: ['scope', 'type', 'query', 'limit', 'cursor', 'trashed'],
-      publish: args.url ? ['url', 'files', 'if_match', 'check', 'capabilities', 'file_path', 'asset', 'package'] : ['type_url', 'title', 'library_folder', 'folder', 'location', 'open', 'capabilities', 'idempotency_key'],
-      read: args.url ? ['url', 'path', 'paths', 'limit', 'cursor'] : ['type_url', 'path'],
-      open: ['url', 'panel'], call: ['url', 'name', 'args'], share: ['url', 'lan', 'links', 'cloud'], delete: ['url'],
-      copy: ['url', 'library_folder', 'title', 'copy_key'], move: ['url', 'library_folder', 'from_folder'], rename: ['url', 'title'], restore: ['url'], pin: ['url'], unpin: ['url'],
-    };
+    const allowed: Record<string, readonly string[]> = args.url ? { ...HOSTED_ARGS.Artifact, ...HOSTED_URL_ARGS } : HOSTED_ARGS.Artifact;
     if (Object.hasOwn(allowed, action)) usedArgs(args, allowed[action]!);
     if (action === 'copy') return this.#copyPage(args);
     if (action === 'move') return this.#move(args);
@@ -591,13 +669,9 @@ export class HostTools {
         return { deleted: artifactUrl(artifact.id), note: 'It is in the trash: the owner can restore it from the home page.' };
       }
       case 'adopt':
-        throw httpError('unsupported', 'adopt is not available on a hosted server: there is no folder of yours to take over here.', {
-          fix: 'Artifact {action: "list"} lists the artifacts you can open; publish to one of them by its url.',
-        });
+        throw refused(HOSTED_REFUSALS.adopt);
       case 'import':
-        throw httpError('unsupported', 'import is not available on a hosted server: a copy of an artifact shared to the web is made on the computer of the person who wants it.', {
-          fix: 'Tell the person to paste the link into an agent app with Open Artifacts on their own computer.',
-        });
+        throw refused(HOSTED_REFUSALS.import);
       default:
         throw invalid(`Unknown action ${String(action)}.`);
     }
@@ -1228,12 +1302,7 @@ export class HostTools {
     const pkg = args.package === undefined ? undefined : packageArg(args.package);
     const { artifact } = await this.#reach(args.url, owner ? 'owner' : 'editor', 'artifacts.write', args.package !== undefined ? 'write a package into it' : args.capabilities === undefined ? 'change it' : "change a page's capabilities");
     const id = artifact.id;
-    if (args.file_path !== undefined || args.asset !== undefined) {
-      throw invalid(
-        'publish with url writes files: {"rel/path": …}; it takes no file_path or asset.',
-        `A hosted server runs no upload action. Use encoding: "base64" for binary files. ${HOST_UPLOAD_NOTE}`,
-      );
-    }
+    if (args.file_path !== undefined || args.asset !== undefined) throw refused(HOSTED_REFUSALS.publishFilePath);
     const capabilities = this.#capabilitiesArg(args.capabilities, artifact.type);
     if (capabilities && args.files === undefined && pkg === undefined) {
       if (args.if_match !== undefined || args.check !== undefined) throw invalid('if_match and check require files.');
@@ -1503,11 +1572,7 @@ export class HostTools {
   }
 
   async #share(args: ArtifactArgs): Promise<ToolCallResult> {
-    if (args.lan !== undefined || args.links !== undefined || args.cloud !== undefined) {
-      throw httpError('not_granted', 'Only the person changes how an artifact is shared, in the Share panel of its page.', {
-        fix: 'Give the person view_url with ?panel=share (Artifact {action: "open", url, panel: "share"} returns it).',
-      });
-    }
+    if (args.lan !== undefined || args.links !== undefined || args.cloud !== undefined) throw refused(HOSTED_REFUSALS.shareChange);
     const { artifact, role } = await this.#reach(args.url, 'viewer', 'share.read', 'see how it is shared');
     const { catalog } = this.#ctx;
     const links = Object.fromEntries((await catalog.listLinks(artifact.id)).map((l) => [l.role, l.enabled ? 'on' : 'off']));
@@ -1613,12 +1678,7 @@ export class HostTools {
 
   async #data(args: ArtifactDataArgs): Promise<ToolCallResult> {
     const action = args.action;
-    const address = ['url', 'path', 'collection', 'doc_id'];
-    const byAction: Record<string, string[]> = {
-      get: [...address, 'out_file'], list: [...address, 'limit', 'cursor', 'out_file'], query: [...address, 'limit', 'cursor', 'where', 'order_by', 'out_file'],
-      set: [...address, 'data', 'file_path', 'if_match'], update: [...address, 'data', 'file_path', 'if_match'],
-      delete: [...address, 'if_match'], str_replace: [...address, 'if_match', 'field', 'old', 'new'], batch: ['url', 'writes'],
-    };
+    const byAction: Record<string, readonly string[]> = HOSTED_ARGS.ArtifactData;
     if (Object.hasOwn(byAction, action)) usedArgs(args, byAction[action]!);
     if (args.path !== undefined && (args.collection !== undefined || args.doc_id !== undefined)) throw invalid('Use path or collection/doc_id, not both.');
     if (args.doc_id !== undefined && !args.collection) throw invalid('doc_id needs collection.');
@@ -1629,11 +1689,11 @@ export class HostTools {
     const type = this.#s.types.get(artifact.type);
     const noStore = httpError('unsupported', `${artifact.type} keeps no document store: write its files with Artifact publish.`);
     if (type && type.store !== 'db') throw noStore;
-    if (args.out_file !== undefined) throw httpError('unsupported', 'out_file is not available on a hosted server: there is no folder of yours here.', { fix: 'Leave out out_file; page through with limit and cursor.' });
+    if (args.out_file !== undefined) throw refused(HOSTED_REFUSALS.dataOutFile);
     const db = (name: string, a: Record<string, unknown>): Promise<ToolCallResult> => this.#action(artifact, name, a, noStore);
     const docPath = args.path ?? (args.collection && args.doc_id ? `${args.collection}/${args.doc_id}` : args.collection);
     const writeOf = (w: Record<string, unknown>): Record<string, unknown> => {
-      if (w.file_path !== undefined) throw httpError('unsupported', 'file_path is not available on a hosted server.', { fix: 'Pass the document as data.' });
+      if (w.file_path !== undefined) throw refused(HOSTED_REFUSALS.dataFilePath);
       const out: Record<string, unknown> = {};
       for (const key of Object.keys(w)) if (w[key] !== undefined && !(DATA_WRITE_KEYS as readonly string[]).includes(key)) throw invalid('Unsupported data write field: ' + key);
       for (const key of DATA_WRITE_KEYS) if (w[key] !== undefined) out[key] = w[key];
@@ -1720,11 +1780,7 @@ export class HostTools {
   }
 
   async #comments(args: ArtifactCommentsArgs): Promise<ToolCallResult> {
-    const byAction: Record<string, string[]> = {
-      wait: ['url', 'timeout_ms'], read: ['url', 'all', 'since', 'thread_id'],
-      reply: ['url', 'thread_id', 'text', 'resolve', 'acknowledge_duplicate'],
-      resolve: ['url', 'thread_id'], reopen: ['url', 'thread_id'],
-    };
+    const byAction: Record<string, readonly string[]> = HOSTED_ARGS.ArtifactComments;
     if (Object.hasOwn(byAction, args.action)) usedArgs(args, byAction[args.action]!);
     if (args.action === 'wait') return this.#wait(args);
     if (!(COMMENTS_ACTIONS as readonly string[]).includes(args.action)) throw invalid('action: read, reply, resolve, reopen or wait.');
