@@ -151,6 +151,10 @@ What each capability does here, and what does not work on this computer, is in
 
 ## Rules for the page
 
+- Do not use Alt+I as a shortcut of the page: it is reserved on every page (it turns on inspect mode, which shows the
+  person each element's name, size and distances), and outside a text field the page never receives it. Alt+C is
+  reserved the same way when the page declares `comments`. While the person inspects, G and Esc outside a text field
+  are taken too; a page that handles Esc itself calls `preventDefault()`.
 - One self-contained document. Inline your CSS and scripts, or put them in files beside it. Scripts and fonts from a
   CDN may not load: the page runs on its own origin, a site that hosts it loads them only from the CDNs its operator
   allows, and the person may be offline.

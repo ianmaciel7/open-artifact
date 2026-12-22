@@ -75,6 +75,10 @@ type Any = any;
   const BLOCKED_NOTICE_MS = 5000;
   /** Alt+C turns comment mode on and off; the page passes it up while it has focus (outside its fields). */
   const COMMENT_SHORTCUT = { id: 'toggle_comment_mode', key: 'KeyC', alt: true, skipInEditable: true };
+  /** Alt+I turns inspect mode on and off (names, sizes, distances and the layout grid); passed up the same way. */
+  const INSPECT_SHORTCUT = { id: 'toggle_inspect_mode', key: 'KeyI', alt: true, skipInEditable: true };
+  /** Inspect mode and its grid, kept here so a page reloaded while inspecting comes back to it. */
+  const inspect = { on: false, grid: false };
 
   let session: FrameSession | null = null;
   let frame: HTMLIFrameElement | null = null;
@@ -410,7 +414,7 @@ type Any = any;
         hostOverlays: [],
         hostSides: {},
         // Alt+C for comment mode, also while the page has focus.
-        hostKeys: s.comments?.available ? [COMMENT_SHORTCUT] : [],
+        hostKeys: s.comments?.available ? [COMMENT_SHORTCUT, INSPECT_SHORTCUT] : [INSPECT_SHORTCUT],
         hot: { gen: 0, phase: 'final', from: null },
         capBudgets: DEFAULT_CAP_BUDGETS,
         capWants: true,
@@ -451,6 +455,8 @@ type Any = any;
       sendCommentsState();
       // A page reloaded while commenting comes back into comment mode.
       if (comments.on) toPage({ __open_artifacts_comments: true, op: 'mode', on: true });
+      // …and one reloaded while inspecting, into inspect mode.
+      if (inspect.on) sendInspect();
       void refreshThreads();
       return;
     }
@@ -536,6 +542,12 @@ type Any = any;
     if (m.__frame_nav === true && typeof m.url === 'string') return openFromPage(m);
     if (m.__frame_blocked === true) return tellBlocked(m.kind);
     if (m.__frame_host_key === true) return hostKey(m.id);
+    if (m.__frame_inspect === true) {
+      // The page left inspect mode (Esc) or showed or hid the grid (G).
+      inspect.on = m.on === true;
+      inspect.grid = inspect.on && m.grid === true;
+      return;
+    }
     if (typeof m.__frame_page_ring === 'boolean') {
       // The page's body has focus from the keyboard: the ring goes around the frame.
       frame?.toggleAttribute('data-page-ring', m.__frame_page_ring);
@@ -562,11 +574,21 @@ type Any = any;
   let lastHostKey = 0;
   /** A shortcut the page passed up: only while the page really has focus, and not twice within 50 ms. */
   function hostKey(id: unknown): void {
-    if (id !== COMMENT_SHORTCUT.id || !frame || document.activeElement !== frame || !document.hasFocus() || document.fullscreenElement) return;
+    if ((id !== COMMENT_SHORTCUT.id && id !== INSPECT_SHORTCUT.id) || !frame || document.activeElement !== frame || !document.hasFocus() || document.fullscreenElement) return;
     const now = performance.now();
     if (now - lastHostKey < 50) return;
     lastHostKey = now;
-    toggleCommentsByKey(true);
+    if (id === INSPECT_SHORTCUT.id) toggleInspect();
+    else toggleCommentsByKey(true);
+  }
+  function sendInspect(): void {
+    toPage({ __open_artifacts_inspect: true, on: inspect.on, grid: inspect.grid });
+  }
+  /** Inspect mode on or off; off takes the grid with it. The page's clicks stay its own either way. */
+  function toggleInspect(): void {
+    inspect.on = !inspect.on;
+    if (!inspect.on) inspect.grid = false;
+    sendInspect();
   }
   function toggleCommentsByKey(fromPage: boolean): void {
     if (!session?.comments?.available) return;
@@ -576,10 +598,10 @@ type Any = any;
     if (on && fromPage) toPage({ __frame_leave_field: true });
   }
   /** Alt+C pressed here (not in a field, a dialog or a menu). Alt turns the letter into another character on a Mac. */
-  function isCommentShortcut(ev: KeyboardEvent): boolean {
+  function isCommentShortcut(ev: KeyboardEvent, want = 'C'): boolean {
     if (!ev.altKey || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.isComposing || ev.keyCode === 229) return false;
     const letter = /^[ -~]$/.test(ev.key) ? ev.key.toUpperCase() : ev.keyCode >= 65 && ev.keyCode <= 90 ? String.fromCharCode(ev.keyCode) : ev.code.slice(3);
-    if (letter !== 'C') return false;
+    if (letter !== want) return false;
     const at = ev.target instanceof Element ? ev.target : null;
     return !at?.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=combobox]');
   }
@@ -1611,6 +1633,8 @@ type Any = any;
     if (views?.open()) closeCard();
     else if (comments.listOpen) setList(false);
     else if (comments.on) setMode(false);
+    // Esc with the focus here, outside the page, leaves inspect mode too.
+    else if (inspect.on) toggleInspect();
   }
 
   // ---- comments -----------------------------------------------------------------------------------------------------
@@ -1955,6 +1979,9 @@ type Any = any;
     else if (session?.comments?.available && !document.fullscreenElement && isCommentShortcut(ev)) {
       ev.preventDefault();
       if (!ev.repeat) toggleCommentsByKey(false);
+    } else if (session && !document.fullscreenElement && isCommentShortcut(ev, 'I')) {
+      ev.preventDefault();
+      if (!ev.repeat) toggleInspect();
     }
   });
   document.addEventListener('visibilitychange', () => toPage({ __frame_host_visible: { visible: hostVisible() } }));
