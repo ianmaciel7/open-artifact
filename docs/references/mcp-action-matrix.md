@@ -30,25 +30,25 @@ broken down here; their own descriptions list what they take.
 | --- | --- | --- | --- | --- |
 | `Artifact` | `quickstart` | yes | yes | Takes `intent`, `query`, `type`, `title`, `related`. |
 | `Artifact` | `list` | yes | yes | Takes `scope`, `type`, `query`, `limit`, `cursor`, `trashed`. Not in the local schema: `trashed`. |
-| `Artifact` | `publish` | yes | yes | Takes `type_url`, `title`, `library_folder`, `folder`, `location`, `open`, `capabilities`, `idempotency_key` without `url`; `url`, `files`, `if_match`, `check`, `capabilities`, `file_path`, `asset`, `package` with `url`. Not in the local schema: `idempotency_key`, `package`. Refuses `file_path`, `asset` (`invalid_argument`). |
+| `Artifact` | `publish` | yes | yes | Takes `type_url`, `title`, `library_folder`, `folder`, `location`, `open`, `capabilities`, `idempotency_key` without `url`; `url`, `files`, `if_match`, `check`, `capabilities`, `package` with `url`. Not in the local schema: `idempotency_key`, `package`. Refuses `file_path`, `asset` (`invalid_argument`). |
 | `Artifact` | `read` | yes | yes | Takes `type_url`, `path` without `url`; `url`, `path`, `paths`, `limit`, `cursor` with `url`. |
 | `Artifact` | `open` | yes | yes | Takes `url`, `panel`. Shows no page: returns `view_url` for the person (`opened: false`). |
 | `Artifact` | `call` | yes | yes | Takes `url`, `name`, `args`. Type actions: see the type actions table. |
 | `Artifact` | `adopt` | yes | no (`unsupported`) | adopt is not available on a hosted server: there is no folder of yours to take over here. |
 | `Artifact` | `import` | yes | no (`unsupported`) | import is not available on a hosted server: a copy of an artifact shared to the web is made on the computer of the person who wants it. |
 | `Artifact` | `delete` | yes | yes | Takes `url`. |
-| `Artifact` | `share` | yes | yes | Takes `url`, `lan`, `links`, `cloud`. Refuses `lan`, `links`, `cloud` (`not_granted`). Only reports how it is shared (access, links, people); the person changes sharing in the Share panel. |
+| `Artifact` | `share` | yes | yes | Takes `url`. Refuses `lan`, `links`, `cloud` (`not_granted`). Only reports how it is shared (access, links, people); the person changes sharing in the Share panel. |
 | `Artifact` | `move` | no | yes | Takes `url`, `library_folder`, `from_folder`. Not in the local schema: `from_folder`. |
 | `Artifact` | `rename` | no | yes | Takes `url`, `title`. |
 | `Artifact` | `restore` | no | yes | Takes `url`. |
 | `Artifact` | `pin` | no | yes | Takes `url`. |
 | `Artifact` | `unpin` | no | yes | Takes `url`. |
 | `Artifact` | `copy` | no | yes, when the server can copy artifacts | Takes `url`, `library_folder`, `title`, `copy_key`. Not in the local schema: `copy_key`. |
-| `ArtifactData` | `get` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `out_file`. Refuses `out_file` (`unsupported`). |
-| `ArtifactData` | `list` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `limit`, `cursor`, `out_file`. Refuses `out_file` (`unsupported`). |
-| `ArtifactData` | `query` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `limit`, `cursor`, `where`, `order_by`, `out_file`. Refuses `out_file` (`unsupported`). |
-| `ArtifactData` | `set` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `data`, `file_path`, `if_match`. Refuses `file_path` (`unsupported`). |
-| `ArtifactData` | `update` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `data`, `file_path`, `if_match`. Refuses `file_path` (`unsupported`). |
+| `ArtifactData` | `get` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`. Refuses `out_file` (`unsupported`). |
+| `ArtifactData` | `list` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `limit`, `cursor`. Refuses `out_file` (`unsupported`). |
+| `ArtifactData` | `query` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `limit`, `cursor`, `where`, `order_by`. Refuses `out_file` (`unsupported`). |
+| `ArtifactData` | `set` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `data`, `if_match`. Refuses `file_path` (`unsupported`). |
+| `ArtifactData` | `update` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `data`, `if_match`. Refuses `file_path` (`unsupported`). |
 | `ArtifactData` | `delete` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `if_match`. |
 | `ArtifactData` | `str_replace` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `if_match`, `field`, `old`, `new`. |
 | `ArtifactData` | `batch` | yes | yes | Takes `url`, `writes`. Refuses `file_path` (`unsupported`). |
@@ -69,7 +69,7 @@ frame host and are not listed here. Reserved actions (`open-artifacts.*`) are ne
 | `upload` | all | no (`unsupported`) | `upload is not available on a hosted server.` |
 | `context` | all | yes |  |
 | `asking` | all | yes |  |
-| `snapshot` | all | yes | Local: A PNG of the page as it draws now, to look at your own work; returns its path as image. Hosted: A short-lived, read-only address of the page, to open with your own browser tool and look at your work (the server takes no pictures); returns `page_url`, `expires_at` and `read_only`, no image. |
+| `snapshot` | all | yes, differs | Local: A PNG of the page as it draws now, to look at your own work; returns its path as image. Hosted: A short-lived, read-only address of the page, to open with your own browser tool and look at your work (the server takes no pictures); returns `page_url`, `expires_at` and `read_only`, no image. |
 | `show` | `design` | yes |  |
 | `read` | `sheets`, `docs` | yes |  |
 | `update` | `sheets`, `docs` | yes |  |
@@ -86,13 +86,13 @@ frame host and are not listed here. Reserved actions (`open-artifacts.*`) are ne
 
 ## Refused on hosted
 
-The host takes these but answers with an error; the local daemon runs them.
+The host answers these with an error.
 
-| Tool | Action | Argument | Error | Message |
-| --- | --- | --- | --- | --- |
-| `Artifact` | `adopt` | (the action) | `unsupported` | adopt is not available on a hosted server: there is no folder of yours to take over here. |
-| `Artifact` | `import` | (the action) | `unsupported` | import is not available on a hosted server: a copy of an artifact shared to the web is made on the computer of the person who wants it. |
-| `Artifact` | `publish` | `file_path`, `asset` | `invalid_argument` | publish with url writes files: {"rel/path": …}; it takes no file_path or asset. |
-| `Artifact` | `share` | `lan`, `links`, `cloud` | `not_granted` | Only the person changes how an artifact is shared, in the Share panel of its page. |
-| `ArtifactData` | `get`, `list`, `query` | `out_file` | `unsupported` | out_file is not available on a hosted server: there is no folder of yours here. |
-| `ArtifactData` | `set`, `update`, `batch` | `file_path` | `unsupported` | file_path is not available on a hosted server. |
+| Tool | Action | Argument | Local | Error on hosted | Message |
+| --- | --- | --- | --- | --- | --- |
+| `Artifact` | `adopt` | (the action) | takes it | `unsupported` | adopt is not available on a hosted server: there is no folder of yours to take over here. |
+| `Artifact` | `import` | (the action) | takes it | `unsupported` | import is not available on a hosted server: a copy of an artifact shared to the web is made on the computer of the person who wants it. |
+| `Artifact` | `publish` | `file_path`, `asset` | does not take it either | `invalid_argument` | publish with url writes files: {"rel/path": …}; it takes no file_path or asset. |
+| `Artifact` | `share` | `lan`, `links`, `cloud` | takes only `cloud` | `not_granted` | Only the person changes how an artifact is shared, in the Share panel of its page. |
+| `ArtifactData` | `get`, `list`, `query` | `out_file` | takes it | `unsupported` | out_file is not available on a hosted server: there is no folder of yours here. |
+| `ArtifactData` | `set`, `update`, `batch` | `file_path` | takes it | `unsupported` | file_path is not available on a hosted server. |

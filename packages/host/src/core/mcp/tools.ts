@@ -187,18 +187,20 @@ export const HOSTED_URL_ARGS = {
   read: ['url', 'path', 'paths', 'limit', 'cursor'],
 } as const satisfies Record<string, readonly string[]>;
 
-/** A hosted refusal: an action, or an argument of an action, the host takes but does not run (the local daemon does). */
+/** A hosted refusal: an action, or arguments of an action, the host knows but does not run. */
 export interface HostedRefusal {
   tool: ToolName;
   action: string;
   /** The argument refused; absent when the whole action is. */
   arg?: string;
+  /** Which of the arguments the local daemon does not take either (`packages/daemon/src/tools.ts`); absent: it takes them all. */
+  localToo?: string;
   code: 'unsupported' | 'invalid_argument' | 'not_granted';
   message: string;
   fix?: string;
 }
 
-/** What the host refuses that the local daemon runs, with the error it answers. The action matrix lists them. */
+/** What the host refuses, with the error it answers. The action matrix lists them. */
 export const HOSTED_REFUSALS = {
   adopt: {
     tool: 'Artifact', action: 'adopt', code: 'unsupported',
@@ -211,12 +213,12 @@ export const HOSTED_REFUSALS = {
     fix: 'Tell the person to paste the link into an agent app with Open Artifacts on their own computer.',
   },
   publishFilePath: {
-    tool: 'Artifact', action: 'publish', arg: 'file_path, asset', code: 'invalid_argument',
+    tool: 'Artifact', action: 'publish', arg: 'file_path, asset', localToo: 'file_path, asset', code: 'invalid_argument',
     message: 'publish with url writes files: {"rel/path": …}; it takes no file_path or asset.',
     fix: `A hosted server runs no upload action. Use encoding: "base64" for binary files. ${HOST_UPLOAD_NOTE}`,
   },
   shareChange: {
-    tool: 'Artifact', action: 'share', arg: 'lan, links, cloud', code: 'not_granted',
+    tool: 'Artifact', action: 'share', arg: 'lan, links, cloud', localToo: 'lan, links', code: 'not_granted',
     message: 'Only the person changes how an artifact is shared, in the Share panel of its page.',
     fix: 'Give the person view_url with ?panel=share (Artifact {action: "open", url, panel: "share"} returns it).',
   },
