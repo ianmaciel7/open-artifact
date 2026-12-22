@@ -2,7 +2,9 @@
  * The inner shell's Dev panel (client/shell.ts), in a vm with a small document of its own: the button is made only
  * when the session names the panel with documents (`session.dev.duvidas`), opening it moves the focus to the panel and
  * reads the open questions a page at a time (GETs only), Esc in the panel closes it and gives the focus back to the
- * button, and inspect mode (Alt+I, Esc) keeps working around it. Loading, none, failed and refused are each shown.
+ * button, and inspect mode (Alt+I, Esc) keeps working around it. Loading, none, failed and refused are each shown,
+ * and a session that stops naming the panel (the artifact turned it off, or is no longer its owner's alone) takes the
+ * open panel and the button away.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -149,6 +151,8 @@ interface Shell {
   body: El;
   doc: { activeElement: El | null };
   frame: El;
+  /** What `api/frame/session` answers: a test changes it to say what the server would say next. */
+  session: Record<string, unknown>;
   /** Every request the shell made: its method and its path below `api/frame/`. */
   fetched: { method: string; path: string }[];
   toPage: Any[];
@@ -205,7 +209,7 @@ async function innerShell(opts: { dev?: { duvidas: boolean }; snapshot?: boolean
     set: (target, key, value) => ((target[key] = value), true),
     has: () => true,
   });
-  const session = {
+  const session: Record<string, unknown> = {
     id: 'art_x',
     title: 'Notes',
     key: null,
@@ -296,6 +300,7 @@ async function innerShell(opts: { dev?: { duvidas: boolean }; snapshot?: boolean
     body,
     doc,
     frame,
+    session,
     fetched,
     toPage,
     button: () => body.all().find((e) => e.id === 'devOpen'),
@@ -401,6 +406,17 @@ describe('the Dev panel: opening, the list, keyboard and focus', () => {
     assert.deepEqual(made.map((f) => f.path), ['dev/duvidas?limit=50', 'dev/duvidas?limit=50&cursor=2', 'dev/duvidas?limit=50&cursor=4']);
   });
 
+  it('a confidence word it does not know says nothing, a property name of every object included', async () => {
+    const words = ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf', 'talvez'];
+    const list = [...words.map((conf, i) => ask(i + 1, { conf })), ask(7, { conf: 'chute' })];
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => list, 50) });
+    shell.button()!.click();
+    await shell.until(() => asks(shell).length === 7, 'the seven questions');
+    for (const [i, word] of words.entries()) assert.equal(asks(shell)[i]!.byClass('dev-conf').length, 0, word);
+    assert.equal(asks(shell)[6]!.byClass('dev-conf')[0]!.textContent, 'Certeza: É um chute');
+    assert.doesNotMatch(shell.panel()!.textContent, /function|native code|object Object/);
+  });
+
   it('Esc in the panel closes it and gives the focus back to the button; the Close button does the same', async () => {
     const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1)], 50) });
     const button = shell.button()!;
@@ -490,6 +506,23 @@ describe('the Dev panel: none, failed, refused, and changes', () => {
     await shell.until(() => !shell.panel()!.shown, 'the panel to close');
     assert.equal(button.shown, false);
     assert.doesNotMatch(shell.panel()!.textContent, /Question/);
+  });
+
+  it('a session that stops naming the panel takes the open panel and the button away, and reads no more', async () => {
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1), ask(2)], 50) });
+    const button = shell.button()!;
+    button.click();
+    await shell.until(() => asks(shell).length === 2, 'the list');
+    // The artifact stopped declaring `dev`, or is no longer its owner's alone: the next session says nothing of it.
+    delete shell.session.dev;
+    shell.event({ t: 'rewired', brokerGen: 4, caps: [], reason: 'files' });
+    await shell.until(() => !shell.panel()!.shown, 'the panel to close');
+    assert.equal(button.shown, false, 'the button went with it');
+    const reads = (): number => shell.fetched.filter((f) => f.path.startsWith('dev/')).length;
+    const before = reads();
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(reads(), before, 'a later change of the collection asks the server nothing');
   });
 
   it('reads the open list again when a question changes, and only then', async () => {

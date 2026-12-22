@@ -2,12 +2,19 @@
  * The Dev panel's read side (step 1): `GET /api/frame/dev/duvidas` and `session.dev`, through the frame core as a
  * site mounts it, and the rules of dev.ts on their own.
  *
- * - The owner (and an editor) reads the open questions of the artifact's `duvidas` collection exactly as the store
- *   holds them: the unanswered ones, in `order` then id, the same list whether read whole or a page at a time.
- * - Anyone else is refused by the server (403), not merely shown nothing: a viewer, a commenter-level viewer, a guest
- *   with an editor's link, an anonymous visit, the page's read-only token, and a request from another origin.
- * - The session names the panel only to who may use it, and says `duvidas: true` only when the collection holds
- *   documents that viewer may read (the db rules are kept: the route shows no more than the `db` capability would).
+ * - The panel is on only for a page artifact whose own `.artifact.json` declares `dev`: an artifact that does not (or
+ *   says `dev: false`) shows nothing and refuses the read, to its owner too, and a type's declaration never turns it
+ *   on. Taking the declaration away refuses the very next read.
+ * - Only the artifact's owner uses it, and only on the environment's word (`FrameViewer.canDev`: a site says it of
+ *   the owner of an artifact no link or public access reaches). The owner then reads the open questions of the
+ *   `duvidas` collection exactly as the store holds them: the unanswered ones, in `order` then id, the same list
+ *   whether read whole or a page at a time.
+ * - Anyone else is refused by the server (403), not merely shown nothing: an editor (with that word or without), an
+ *   owner without it (a public or link-shared artifact, a site admin, this computer), a viewer, a commenter-level
+ *   viewer, a guest whatever a link gave them, an anonymous visit, the page's read-only token, and a request from
+ *   another origin.
+ * - The session names the panel only to the viewer whose it is, says `duvidas: true` only when the collection holds
+ *   documents, and never lists `dev` among the capabilities it tells every viewer.
  * - Opening it writes nothing: no file of the artifact changes, nothing is recorded with the daemon, no event is sent.
  */
 import assert from 'node:assert/strict';
@@ -17,9 +24,10 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { FrameCore, mountFrameCore, replyBytes } from '../src/frame/core.ts';
 import type { CapabilityDecl } from '../src/frame/declaration.ts';
-import { DEV_PAGE_DEFAULT, DEV_PAGE_MAX, mayUseDev, openDuvidas, pageOfDuvidas } from '../src/frame/dev.ts';
+import { DEV_PAGE_DEFAULT, DEV_PAGE_MAX, devDeclared, mayUseDev, openDuvidas, pageOfDuvidas } from '../src/frame/dev.ts';
 import type { FrameEnv, FrameReply, FrameRequest, FrameViewer } from '../src/frame/env.ts';
 import { PLAIN_GUARD } from '../src/frame/files.ts';
+import { localUser } from '../src/frame/local.ts';
 import type { DevDuvida, DevDuvidasPage, FrameEvent, FrameSession } from '../src/frame/wire.ts';
 
 const SHELL = 'https://inner.dev.example.test';
@@ -39,20 +47,27 @@ const person = (id: string, level: FrameViewer['level'], more: Partial<FrameView
 
 /** Who asks, by the `x-viewer` header. */
 const VIEWERS: Record<string, FrameViewer> = {
-  owner: person('u_owner', 'owner'),
+  // The artifact's owner, as a site places them on an artifact no link or public access reaches.
+  owner: person('u_owner', 'owner', { canDev: true }),
+  // The owner's level without the environment's word: the artifact is public or shared by a link, the viewer is a
+  // site admin standing in as owner, or the environment is this computer.
+  ownerNoWord: person('u_owner', 'owner'),
   editor: person('u_editor', 'admin'),
+  // An environment that said the word of an editor all the same: the core's own rule still keeps the panel from them.
+  editorWithWord: person('u_editor2', 'admin', { canDev: true }),
   interact: person('u_interact', 'interact'),
   commenter: person('u_commenter', 'view'),
   viewer: person('u_viewer', 'view', { canComment: false }),
   // A share link that gives an editor's role to someone without an account.
   guestEditor: person('g_editor', 'admin', { guest: true }),
+  // A guest is never the owner, whatever an environment says of them.
+  guestWithWord: person('g_owner', 'owner', { guest: true, canDev: true }),
   // A public artifact's visitor.
   anonymous: person('anon', 'view', { guest: true, canComment: false, name: 'Anonymous' }),
   // The page's own read-only token, were it sent to the inner shell's origin.
-  token: person('u_owner', 'owner', { readOnly: true }),
+  token: person('u_owner', 'owner', { readOnly: true, canDev: true }),
 };
-const ALLOWED = ['owner', 'editor'];
-const REFUSED = ['interact', 'commenter', 'viewer', 'guestEditor', 'anonymous'];
+const REFUSED = ['ownerNoWord', 'editor', 'editorWithWord', 'interact', 'commenter', 'viewer', 'guestEditor', 'guestWithWord', 'anonymous'];
 
 const roots: string[] = [];
 after(() => {
@@ -66,9 +81,28 @@ interface Mounted {
   touches: unknown[];
 }
 
-function mount(db: CapabilityDecl = {}): Mounted {
+/** What a mounted artifact declares: its db rules, and how (or whether) it turns the Dev panel on. */
+interface Declared {
+  db?: CapabilityDecl;
+  /** `dev` as `.artifact.json` says it; `undefined`: not declared. Default: `true`. */
+  dev?: unknown;
+  /** false: not a page artifact; the capabilities are its type's. */
+  page?: boolean;
+}
+
+/** The artifact's own declaration, as `Artifact` publish's `capabilities` leaves it in `.artifact.json`. */
+function declare(root: string, capabilities: Record<string, unknown>): void {
+  writeFileSync(join(root, '.artifact.json'), `${JSON.stringify({ type: 'page', id: 'art_dev0000001', capabilities })}\n`);
+}
+
+const capabilitiesOf = (db: CapabilityDecl, dev: unknown): Record<string, unknown> => ({ db, user: {}, ...(dev === undefined ? {} : { dev }) });
+
+function mount(declared: Declared = {}): Mounted {
+  const { db = {}, page = true } = declared;
+  const dev = 'dev' in declared ? declared.dev : true;
   const root = mkdtempSync(join(tmpdir(), 'oa-frame-dev-'));
   roots.push(root);
+  if (page) declare(root, capabilitiesOf(db, dev));
   const touches: unknown[] = [];
   const env: FrameEnv = {
     id: 'art_dev0000001',
@@ -84,7 +118,8 @@ function mount(db: CapabilityDecl = {}): Mounted {
     type: {
       label: 'dev type',
       fingerprint: () => 'fp',
-      declaration: () => ({ key: 'dev', capabilities: { db, user: {} }, monitoring: {} }),
+      // Read only when the artifact is not a page: a type's declaration, the same for every artifact of the type.
+      declaration: () => ({ key: 'dev', capabilities: capabilitiesOf(db, dev) as Record<string, CapabilityDecl>, monitoring: {} }),
       manifest: () => ({}),
       indexHtml: () => '<!doctype html><title>dev</title>',
       file: () => null,
@@ -93,7 +128,7 @@ function mount(db: CapabilityDecl = {}): Mounted {
     watch: null,
     restricted: true,
     contentSecurityPolicy: null,
-    page: false,
+    page,
     guard: PLAIN_GUARD,
     debug: () => false,
     daemon: { available: true, touch: async (...args: unknown[]) => void touches.push(args), presence: async () => null } as never,
@@ -166,10 +201,22 @@ const FIXTURE: Record<string, unknown> = {
 /** The open ones, in the order the panel lists them. */
 const OPEN_IDS = ['q05', 'q09', 'q01', 'q02', 'q07', 'q10', 'q11'];
 
-describe('dev.ts: who may use the Dev panel', () => {
-  it('the owner and editors with an account; never a guest, never the read-only token', () => {
-    for (const who of ALLOWED) assert.equal(mayUseDev(VIEWERS[who]!), true, who);
+describe('dev.ts: where the Dev panel is on, and who may use it', () => {
+  it('only the owner, on the environment’s word; never an editor, a guest or the read-only token', () => {
+    assert.equal(mayUseDev(VIEWERS.owner!), true);
     for (const who of [...REFUSED, 'token']) assert.equal(mayUseDev(VIEWERS[who]!), false, who);
+  });
+
+  it('this computer’s own viewer has no such word: the panel is a site’s to offer', () => {
+    assert.equal(localUser().level, 'owner');
+    assert.equal(mayUseDev(localUser()), false);
+  });
+
+  it('a declaration turns it on with `dev: true` or its options, and with nothing else', () => {
+    for (const capabilities of [{ dev: true }, { dev: {} }, { db: true, dev: { anything: 1 } }]) assert.equal(devDeclared(capabilities), true, JSON.stringify(capabilities));
+    for (const capabilities of [{}, { db: true }, { dev: false }, { dev: 'yes' }, { dev: 1 }, { dev: null }, { dev: [] }, { Dev: true }, null, undefined]) {
+      assert.equal(devDeclared(capabilities as never), false, JSON.stringify(capabilities));
+    }
   });
 });
 
@@ -189,7 +236,7 @@ describe('dev.ts: the open questions and their pages', () => {
     assert.deepEqual(openDuvidas([...docs].reverse()), openDuvidas(docs));
   });
 
-  it('pages by the last question read, so a change between two reads neither repeats nor hides one', () => {
+  it('pages by the last question read: one answered or added between two reads shifts no page', () => {
     const open = openDuvidas(docs);
     const first = pageOfDuvidas(open, { limit: 3 });
     assert.deepEqual(first.items.map((d) => d.id), ['q05', 'q09', 'q01']);
@@ -243,8 +290,6 @@ describe('GET /api/frame/dev/duvidas: the owner reads what the store holds', () 
         assert.equal(read.total, 7);
         assert.equal(read.pages, Math.ceil(7 / limit), `limit ${limit}: no empty last page`);
       }
-      // An editor reads the same.
-      assert.deepEqual((await duvidas(core, 'editor')).body, whole.body);
     } finally {
       core.close();
     }
@@ -293,18 +338,50 @@ describe('GET /api/frame/dev/duvidas: the owner reads what the store holds', () 
 });
 
 describe('GET /api/frame/dev/duvidas: the server refuses everyone else', () => {
-  it('a viewer, a commenter, an interact-level viewer, a guest with an editor link and an anonymous visit get 403 and no question', async () => {
+  it('an editor gets 403 and no question, with the environment’s word or without it', async () => {
     const { core, root } = mount();
     try {
       seed(root, 'duvidas', FIXTURE);
+      for (const who of ['editor', 'editorWithWord']) {
+        const r = await duvidas(core, who);
+        assert.equal(r.status, 403, who);
+        assert.equal(r.body.error?.code, 'forbidden', who);
+        assert.equal('dev' in (await sessionOf(core, who)), false, `${who}: no button either`);
+      }
+      assert.equal((await duvidas(core, 'owner')).body.total, 7, 'the owner of the same artifact reads them');
+    } finally {
+      core.close();
+    }
+  });
+
+  it('an owner without the environment’s word (a public or link-shared artifact, a site admin, this computer) gets 403', async () => {
+    const { core, root } = mount();
+    try {
+      seed(root, 'duvidas', FIXTURE);
+      const r = await duvidas(core, 'ownerNoWord');
+      assert.equal(r.status, 403);
+      assert.equal(r.body.error?.code, 'forbidden');
+      assert.equal('dev' in (await sessionOf(core, 'ownerNoWord')), false);
+    } finally {
+      core.close();
+    }
+  });
+
+  it('a viewer, a commenter, an interact-level viewer, a guest whatever it was given and an anonymous visit get 403 and no question', async () => {
+    const { core, root } = mount();
+    try {
+      seed(root, 'duvidas', FIXTURE);
+      const told = new Set<string>();
       for (const who of REFUSED) {
         for (const query of ['', '?limit=1', '?limit=abc']) {
           const r = await duvidas(core, who, query);
           assert.equal(r.status, 403, `${who}${query}`);
           assert.equal(r.body.error?.code, 'forbidden', who);
           assert.doesNotMatch(r.text, /Third|First|Second|Last|items|total|documents/, `${who}: nothing of the questions, not even how many`);
+          told.add(r.text);
         }
       }
+      assert.equal(told.size, 1, 'every refusal says the same: not which rule refused');
     } finally {
       core.close();
     }
@@ -330,14 +407,92 @@ describe('GET /api/frame/dev/duvidas: the server refuses everyone else', () => {
     }
   });
 
-  it('keeps the db rules: an editor the rules keep out of `duvidas` reads none of it', async () => {
-    const { core, root } = mount({ rules: [{ path: 'duvidas', read: 'owner', write: 'owner' }] });
+  it('db rules that keep `duvidas` to the owner change nothing for the owner, and open it to nobody else', async () => {
+    const { core, root } = mount({ db: { rules: [{ path: 'duvidas', read: 'owner', write: 'owner' }] } });
     try {
       seed(root, 'duvidas', FIXTURE);
-      assert.deepEqual((await duvidas(core, 'editor')).body, { items: [], total: 0, documents: 0 });
-      assert.equal((await sessionOf(core, 'editor')).dev?.duvidas, false, 'no button for that editor');
       assert.equal((await duvidas(core, 'owner')).body.total, 7);
       assert.equal((await sessionOf(core, 'owner')).dev?.duvidas, true);
+      assert.equal((await duvidas(core, 'editorWithWord')).status, 403);
+    } finally {
+      core.close();
+    }
+  });
+});
+
+describe('the Dev panel is on only for an artifact that turns it on', () => {
+  /** The owner sees nothing of the panel and the read is refused, in the words every refusal has. */
+  async function off(core: FrameCore, why: string): Promise<void> {
+    const session = await sessionOf(core, 'owner');
+    assert.equal('dev' in session, false, `${why}: the session names no panel, so the shell shows no button`);
+    const r = await duvidas(core, 'owner');
+    assert.equal(r.status, 403, why);
+    assert.equal(r.body.error?.code, 'forbidden', why);
+    assert.doesNotMatch(r.text, /Third|First|items|total|documents/, why);
+  }
+
+  it('an artifact that does not declare `dev` shows nothing, to its owner too, whatever its `duvidas` holds', async () => {
+    const { core, root } = mount({ dev: undefined });
+    try {
+      seed(root, 'duvidas', FIXTURE);
+      await off(core, 'not declared');
+    } finally {
+      core.close();
+    }
+  });
+
+  it('`dev: false`, and a value that is neither true nor options, are off', async () => {
+    for (const dev of [false, 'yes', 1, null]) {
+      const { core, root } = mount({ dev });
+      try {
+        seed(root, 'duvidas', FIXTURE);
+        await off(core, `dev: ${JSON.stringify(dev)}`);
+      } finally {
+        core.close();
+      }
+    }
+  });
+
+  it('a type’s declaration never turns it on: that would be every artifact of the type', async () => {
+    const { core, root } = mount({ page: false, dev: true });
+    try {
+      seed(root, 'duvidas', FIXTURE);
+      await off(core, 'a type that declares dev');
+    } finally {
+      core.close();
+    }
+  });
+
+  it('declared with options is on, as with true', async () => {
+    const { core, root } = mount({ dev: {} });
+    try {
+      seed(root, 'duvidas', FIXTURE);
+      assert.deepEqual((await sessionOf(core, 'owner')).dev, { duvidas: true });
+      assert.equal((await duvidas(core, 'owner')).body.total, 7);
+    } finally {
+      core.close();
+    }
+  });
+
+  it('taking the declaration away refuses the very next read and tells open shells; putting it back brings the panel back', async () => {
+    const { core, root } = mount();
+    try {
+      seed(root, 'duvidas', FIXTURE);
+      const heard: FrameEvent[] = [];
+      core.connect(get('owner', '/api/frame/events'), 'client_owner_0001', { send: (e) => heard.push(e), end: () => {} });
+      assert.equal((await duvidas(core, 'owner')).status, 200);
+
+      // No watcher here (as on a site): the route reads the declaration as it is now.
+      declare(root, capabilitiesOf({}, undefined));
+      const refused = await duvidas(core, 'owner');
+      assert.equal(refused.status, 403, refused.text);
+      assert.ok(heard.some((e) => e.t === 'rewired'), 'open shells are told to read their session again');
+      await off(core, 'the declaration was taken away');
+      assert.equal(core.db.listCollection('duvidas').length, 11, 'the page and its documents are as they were');
+
+      declare(root, capabilitiesOf({}, true));
+      assert.deepEqual((await sessionOf(core, 'owner')).dev, { duvidas: true });
+      assert.equal((await duvidas(core, 'owner')).body.total, 7);
     } finally {
       core.close();
     }
@@ -345,18 +500,31 @@ describe('GET /api/frame/dev/duvidas: the server refuses everyone else', () => {
 });
 
 describe('session.dev: who is told of the panel, and when its button shows', () => {
-  it('only the owner and editors, and only when the collection holds documents', async () => {
+  it('only the owner with the environment’s word, and only when the collection holds documents', async () => {
     const { core, root } = mount();
     try {
       // No `duvidas` collection: no button, for anyone.
       seed(root, 'andamento', { a1: { order: 1, status: 'voce', title: 'Other collections do not count' } });
-      for (const who of ALLOWED) assert.deepEqual((await sessionOf(core, who)).dev, { duvidas: false }, who);
+      assert.deepEqual((await sessionOf(core, 'owner')).dev, { duvidas: false });
       for (const who of REFUSED) assert.equal('dev' in (await sessionOf(core, who)), false, who);
 
       // Every question answered: the collection has documents, so the button shows (and the panel says none is open).
       seed(root, 'duvidas', { a: { order: 1, q: 'Done', answer: 'Yes' } });
-      for (const who of ALLOWED) assert.deepEqual((await sessionOf(core, who)).dev, { duvidas: true }, who);
+      assert.deepEqual((await sessionOf(core, 'owner')).dev, { duvidas: true });
       for (const who of REFUSED) assert.equal('dev' in (await sessionOf(core, who)), false, `${who}: told nothing, documents or not`);
+    } finally {
+      core.close();
+    }
+  });
+
+  it('the capabilities a session lists never name `dev`: no viewer learns the artifact has the panel on', async () => {
+    const { core } = mount();
+    try {
+      for (const who of ['owner', 'editor', 'viewer', 'anonymous']) {
+        const session = await sessionOf(core, who);
+        assert.deepEqual(Object.keys(session.capabilities).sort(), ['db', 'user'], who);
+        assert.equal(session.grants.includes('dev'), false, `${who}: nor is it a capability of the page`);
+      }
     } finally {
       core.close();
     }

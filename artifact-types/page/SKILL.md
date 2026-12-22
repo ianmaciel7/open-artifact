@@ -137,6 +137,11 @@ What each capability does here, and what does not work on this computer, is in
   tells without asking. On a site every call answers `server_not_connected`.
 - **Declared, but only answer with an error here:** `tts` and `paste` (`capability_disabled`). Write the page so it
   still works without them.
+- **`dev`** is no capability of the page (`use('dev')` gives `null`): `{"dev": true}` turns on the Dev panel of the
+  page's frame for this artifact. On a site, the artifact's owner then gets a Dev button that lists, read only, the
+  open questions kept in the `duvidas` collection (documents with a question `q` and no `answer`). Nobody else sees
+  it, nor does the owner while the artifact is public or shared by a link, and this computer's own view does not show
+  it. Declare it only when the person asks for the Dev panel.
 - **Anything else** is unknown here: `use()` gives `null`.
 
 ## Where things go

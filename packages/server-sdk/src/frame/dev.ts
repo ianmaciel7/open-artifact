@@ -1,37 +1,55 @@
 /**
- * The Dev panel's read side (step 1 of 4): the open questions an agent left for the people who own an artifact, kept
+ * The Dev panel's read side (step 1 of 4): the open questions an agent left for the person who owns an artifact, kept
  * in its document store as `duvidas/<id>` (`{order, q, why, options[], rec, conf, answer, …}`), as the inner shell
  * lists them (`GET /api/frame/dev/duvidas`). Pure functions, so every rule is tested without a core:
  *
- * - who may use it ({@link mayUseDev}): the owner and editors (`admin` and above) with an account. Never a guest (a
- *   share link's or an anonymous visit, whatever its level) and never the page's read-only token. The core also keeps
- *   each document to what the declaration's db rules let that viewer read, so this route never shows more than the
- *   db capability would;
+ * - where it is on ({@link devDeclared}): a page artifact that declares `dev` among its capabilities (`Artifact`
+ *   publish's `capabilities`, kept in `.artifact.json`). Off everywhere else, so nothing changes for an artifact
+ *   nobody turned it on for. The page itself gets nothing from the name: it only switches the shell's panel;
+ * - who may use it ({@link mayUseDev}): the artifact's owner, and nobody else: not an editor, never a guest (a share
+ *   link's or an anonymous visit, whatever its level), never the page's read-only token. The environment must also
+ *   say so for that request ({@link FrameViewer.canDev}): it alone knows whether the viewer is the artifact's own
+ *   owner and whether a link or public access reaches the artifact, and without its word the answer is no. The core
+ *   also keeps each document to what the declaration's db rules let that viewer read, so this route never shows more
+ *   than the db capability would;
  * - which questions are open ({@link openDuvidas}): a question (`q`) and no answer yet, in `order` (a document
  *   without a number sorts as 0), then by id, so the order is the same on every read;
  * - pages ({@link pageOfDuvidas}): the cursor names the last question of the page before (its order and id), not a
- *   position, so a question answered or added between two reads neither repeats nor hides another.
+ *   position, so a question answered or added between two reads shifts no page. A question whose `order` is changed
+ *   between two reads can still show twice or be passed over across them: the panel reads the whole list again on
+ *   every change to the collection, which puts that right.
  *
  * Reading only: nothing here writes, and the route that answers with it writes nothing either.
  */
 
-import { meets } from './access.ts';
-import type { FrameLevel } from './env.ts';
+import { FRAME_DEV_CAPABILITY } from '@openartifactsai/protocol';
+import type { FrameViewer } from './env.ts';
 import { FrameError } from './files.ts';
 import type { DevDuvida, DevDuvidasPage } from './wire.ts';
 
+/** The name a page artifact declares among its capabilities to turn its Dev panel on. */
+export const DEV_CAPABILITY = FRAME_DEV_CAPABILITY;
 /** The collection the questions are kept in. */
 export const DEV_DUVIDAS = 'duvidas';
 /** Questions in a page when the request names no limit, and the most it may ask for. */
 export const DEV_PAGE_DEFAULT = 50;
 export const DEV_PAGE_MAX = 200;
 
-/** Whether a viewer may use the Dev panel at all (see the file's note). */
-export function mayUseDev(viewer: { level: FrameLevel; guest: boolean; readOnly?: boolean | undefined }): boolean {
-  return meets(viewer.level, 'admin') && !viewer.guest && !viewer.readOnly;
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Whether a declaration's capabilities turn the Dev panel on (see the file's note): `dev`, not `false`. */
+export function devDeclared(capabilities: Readonly<Record<string, unknown>> | null | undefined): boolean {
+  const value = capabilities?.[DEV_CAPABILITY];
+  return value === true || isObject(value);
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/**
+ * Whether a viewer may use the Dev panel of an artifact that has it on (see the file's note): the owner, on the
+ * environment's word, and nobody else.
+ */
+export function mayUseDev(viewer: Pick<FrameViewer, 'level' | 'guest' | 'readOnly' | 'canDev'>): boolean {
+  return viewer.canDev === true && viewer.level === 'owner' && !viewer.guest && !viewer.readOnly;
+}
 
 /** A document's `order`: its number, or 0. */
 const orderOf = (data: Record<string, unknown>): number => (typeof data.order === 'number' && Number.isFinite(data.order) ? data.order : 0);

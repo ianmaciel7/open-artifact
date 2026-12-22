@@ -40,7 +40,7 @@ import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, type Author, type
 import { compileDbRules, dbAllows, meets, topicLevel, uploadLevel, userScopes, type DbRules } from './access.ts';
 import { DbStore, checkSpec, docPathsOf, newDocId, splitPath } from './db.ts';
 import type { Declaration } from './declaration.ts';
-import { DEV_DUVIDAS, mayUseDev, openDuvidas, pageOfDuvidas } from './dev.ts';
+import { DEV_CAPABILITY, DEV_DUVIDAS, devDeclared, mayUseDev, openDuvidas, pageOfDuvidas } from './dev.ts';
 import type { FrameEnv, FrameEventsAsk, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameSampleStream, FrameViewer } from './env.ts';
 import { SAMPLE_BODY_MAX, SAMPLE_STREAM_HEADERS, checkSampleRequest, checkToolRequest, relaySample, sampleError, sampleErrorReply } from './sample-relay.ts';
 import { FrameMcp, MCP_BODY_MAX, MCP_UNSERVED, mcpErrorReply, mcpServed } from './mcp-relay.ts';
@@ -771,21 +771,32 @@ export class FrameCore {
   // ---- the Dev panel (dev.ts holds the rules) -----------------------------------------------------------------------
 
   /**
-   * The `duvidas` documents one viewer reads through the Dev panel: none for a viewer who may not use it, and never
+   * Whether the Dev panel is this viewer's here: a page artifact whose own declaration turns it on (never a type's,
+   * which would turn it on for every artifact of the type), and a viewer who may use it (`mayUseDev`: the owner, on
+   * the environment's word).
+   */
+  private mayDev(viewer: FrameViewer): boolean {
+    return this.pageMode && devDeclared(this.caps) && mayUseDev(viewer);
+  }
+
+  /**
+   * The `duvidas` documents one viewer reads through the Dev panel: none for a viewer whose panel it is not, and never
    * one the declaration's db rules keep from that viewer (so this shows no more than the `db` capability would).
    */
   private devDocs(viewer: FrameViewer): { id: string; data: unknown }[] {
-    if (!mayUseDev(viewer)) return [];
+    if (!this.mayDev(viewer)) return [];
     return this.db.listCollection(DEV_DUVIDAS).filter((d) => this.mayDb(viewer, [DEV_DUVIDAS, d.id], 'read'));
   }
 
   /**
-   * `GET /api/frame/dev/duvidas?limit=&cursor=`: one page of the artifact's open questions, for the owner and editors
-   * (`forbidden`, 403, for anyone else: the refusal is here, not in what the inner shell shows). It reads and writes
-   * nothing: no document, no touch, no event.
+   * `GET /api/frame/dev/duvidas?limit=&cursor=`: one page of the artifact's open questions, for its owner where the
+   * panel is on (`forbidden`, 403, for anyone else and anywhere else, in the same words: the refusal is here, not in
+   * what the inner shell shows). It reads and writes nothing: no document, no touch, no event.
    */
   private devDuvidas(viewer: FrameViewer, query: URLSearchParams): DevDuvidasPage {
-    if (!mayUseDev(viewer)) throw new FrameError('forbidden', 'Only the owner and the editors of this artifact open its Dev panel.', 403);
+    // The declaration as it is now: one that stopped turning the panel on refuses the very next read.
+    this.capabilitiesChanged();
+    if (!this.mayDev(viewer)) throw new FrameError('forbidden', 'The Dev panel is for the owner of a private page artifact that turns it on.', 403);
     const docs = this.devDocs(viewer);
     return { ...pageOfDuvidas(openDuvidas(docs), { limit: query.get('limit'), cursor: query.get('cursor') }), documents: docs.length };
   }
@@ -851,7 +862,8 @@ export class FrameCore {
       grants: this.grantsFor(viewer),
       stubs: this.stubs,
       configs: this.configs(viewer),
-      capabilities: this.declaration.capabilities,
+      // `dev` only switches the shell's own panel: `dev` below tells who may use it, and nobody else is told.
+      capabilities: Object.fromEntries(Object.entries(this.caps).filter(([name]) => name !== DEV_CAPABILITY)),
       flags,
       readyTimeoutS: Number(this.declaration.monitoring?.readyTimeoutS) || 60,
       ...(this.restricted ? { sandbox: RESTRICTED_FRAME_SANDBOX } : {}),
@@ -863,8 +875,8 @@ export class FrameCore {
         name: this.env.agentName ?? null,
         ...(this.env.agentWakesIdle === false ? { wakesIdle: false } : {}),
       },
-      // Said only to a viewer who may use the Dev panel; anyone else is told nothing of it.
-      ...(mayUseDev(viewer) ? { dev: { duvidas: this.devDocs(viewer).length > 0 } } : {}),
+      // Said only to the viewer whose Dev panel it is; anyone else is told nothing of it.
+      ...(this.mayDev(viewer) ? { dev: { duvidas: this.devDocs(viewer).length > 0 } } : {}),
     };
   }
 

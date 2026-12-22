@@ -39,6 +39,13 @@ export interface FrameViewer {
   /** Whether this viewer may comment: its own input, not derived from {@link level}. */
   canComment: boolean;
   /**
+   * Whether this viewer may be offered the Dev panel (`dev.ts`): the environment's word that they are the artifact's
+   * own owner and that nobody reaches the artifact by a link or as a public one. Its own input, as
+   * {@link canComment}, said for one request and never kept on a connection. Absent: no. The core also asks for the
+   * `owner` level and for the artifact's own `dev` declaration.
+   */
+  canDev?: boolean;
+  /**
    * A request that came with the page's read-only token (see {@link FrameEnv.reader}): it may GET this artifact's
    * files and the type's, nothing else. The core refuses it on every route of the inner shell's origin.
    */

@@ -32,7 +32,7 @@ import { installedTypeCsp, titleInHtml, type ArtifactRole } from '@openartifacts
 import { FrameCore, FrameError, frameActions, LINK_GUARD, localTypeSource, pageDeclaration, storedFile, type FrameClientFiles, type FrameEnv, type FrameLevel, type FramePerson, type FrameReply, type FrameRequest, type FrameTypeSource, type FrameViewer } from '@openartifactsai/server-sdk/frame';
 import type { TypeApiLike } from '@openartifactsai/server-sdk';
 import { acceptWebSocket } from '@openartifactsai/server-sdk/ws';
-import { refKey, type AccessCache, type CachedAccess, type PrincipalRef } from '../core/authz/access.ts';
+import { privateOwnerLookup, refKey, type AccessCache, type CachedAccess, type PrincipalRef } from '../core/authz/access.ts';
 import type { Catalog } from '../core/catalog/catalog.ts';
 import type { HostEvents } from '../core/events.ts';
 import { LINK_AUTHOR } from '../core/link/outbox.ts';
@@ -493,6 +493,9 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     return access;
   };
 
+  /** Whether an access is the artifact's own owner's with no link or public access to it (`FrameViewer.canDev`). */
+  const ownsPrivately = privateOwnerLookup(catalog);
+
   /** A page token's viewer: the token as the type server checks one, then the live role. */
   const placeShell = async (req: IncomingMessage, token: string, use: PageTokenUse): Promise<{ viewer: SiteViewer; artifact: ArtifactRow } | null> => {
     const id = artifactOfContentHost(config, req.headers.host);
@@ -504,6 +507,8 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     const access = await accessOf(id, ref);
     if (!access || access.epoch !== claims.ep) return null;
     const viewer = viewerOf(access, ref);
+    // The Dev panel's word, for an API request alone: never on a connection, which outlives what it was said of.
+    if (use === 'api' && (await ownsPrivately(access))) viewer.canDev = true;
     const opaque = await pageHostOpaque(config.signingKeys, id, ref, access.epoch);
     viewer[OPAQUE] = opaque;
     await remember(id, opaque, ref);

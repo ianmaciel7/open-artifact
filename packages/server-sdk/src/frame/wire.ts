@@ -60,7 +60,7 @@ export interface FrameSession {
   stubs: Record<string, string>;
   /** cap → config, for `__frame_init.capabilities` and grants. */
   configs: Record<string, Record<string, unknown>>;
-  /** The declaration's capabilities block, as written. */
+  /** The declaration's capabilities block, as written, less `dev` (the shell's own switch: see {@link dev}). */
   capabilities: Record<string, unknown>;
   flags: Record<string, boolean>;
   readyTimeoutS: number;
@@ -78,9 +78,10 @@ export interface FrameSession {
    */
   snapshot?: boolean;
   /**
-   * The Dev panel, for a viewer who may use it (the owner and editors with an account: `dev.ts`); absent for anyone
-   * else, who is told nothing of it. `duvidas`: the artifact's `duvidas` collection holds documents this viewer may
-   * read, so the inner shell shows its Dev button.
+   * The Dev panel, where it is on and for the viewer who may use it (`dev.ts`: a page artifact that declares `dev`,
+   * its owner, and the environment's word that no link or public access reaches the artifact); absent for anyone
+   * else and anywhere else, told nothing of it. `duvidas`: the artifact's `duvidas` collection holds documents this
+   * viewer may read, so the inner shell shows its Dev button.
    */
   dev?: { duvidas: boolean };
 }

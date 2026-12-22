@@ -242,6 +242,28 @@ describe('frame-host page mode', () => {
     assert.deepEqual([...(await session(BARE)).grants].sort(), ['artifact', 'permissions']);
   });
 
+  it('this computer shows no Dev panel, even for a page that declares `dev` and holds open questions: a site offers it', async () => {
+    const id = 'art_pagedev001';
+    const root = join(tmp, 'dev');
+    mkdirSync(join(root, 'db', 'duvidas'), { recursive: true });
+    marker(root, { db: true, dev: true });
+    writeFileSync(join(root, 'index.html'), '<!doctype html><title>Dev</title>');
+    writeFileSync(join(root, 'db', 'duvidas', 'q1.json'), JSON.stringify({ order: 1, q: 'Which one?', options: ['A', 'B'], rec: 0, answer: '' }));
+    const opened = await http(port, { method: 'POST', path: '/__open-artifacts/open', headers: { Authorization: `Bearer ${SECRET}` }, body: { id, root, title: 'Dev' } });
+    assert.equal(opened.status, 200, opened.text);
+    pages.set(id, new URL(opened.json.url).pathname);
+
+    const s = await session(id);
+    assert.equal(s.me.isOwner, true, 'every request on this computer is the owner\'s');
+    assert.equal('dev' in s, false, 'the session names no panel, so the shell shows no button');
+    assert.deepEqual(s.capabilities, { db: true }, 'nor is the declaration\'s `dev` told to the shell');
+    assert.equal(s.grants.includes('dev'), false, 'and the page is granted nothing by that name');
+    const r = await shellApi(id, 'dev/duvidas');
+    assert.equal(r.status, 403, r.text);
+    assert.equal(r.json?.error?.code, 'forbidden');
+    assert.doesNotMatch(r.text, /Which one|items|total/);
+  });
+
   it("artifact.publish(html) replaces the root index.html; a stale ver is a conflict and writes nothing", async () => {
     const site = sites.get(bareRoot)!;
     const ver = site.ver;

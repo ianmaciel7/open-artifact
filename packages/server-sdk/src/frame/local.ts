@@ -119,7 +119,10 @@ function jsonReply(status: number, body: unknown): FrameReply {
   return { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': text.length, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }, body: text };
 }
 
-/** The owner, as every request on this computer is. */
+/**
+ * The owner, as every request on this computer is. Without `canDev`: this computer cannot tell whether a site the
+ * artifact is linked to shares it by a link or as a public artifact, so the Dev panel is a site's to offer.
+ */
 export function localUser(): FrameViewer {
   let name = 'You';
   try {
@@ -495,9 +498,7 @@ export class FrameSite extends FrameCore implements Site {
   override session(viewer: FrameViewer): FrameSession {
     const session = super.session(viewer);
     if (!isSnapshotViewer(viewer)) return session;
-    // …and no Dev panel: a snapshot's picture has nothing of the shell's own on it.
-    const { dev: _dev, ...rest } = session;
-    return { ...rest, snapshot: true, comments: { available: false, count: 0 }, agent: { available: false, name: null } };
+    return { ...session, snapshot: true, comments: { available: false, count: 0 }, agent: { available: false, name: null } };
   }
 
   /** A snapshot's viewer reads only: every other call is refused before the core runs it. */

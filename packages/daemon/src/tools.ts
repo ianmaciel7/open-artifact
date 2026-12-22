@@ -31,6 +31,7 @@ import {
   capabilitiesProblem,
   declaredCapabilities,
   FRAME_BACKED_CAPABILITIES,
+  FRAME_DEV_CAPABILITY,
   FRAME_STUBBED_CAPABILITIES,
   typeIdOf,
   typeReferencePath,
@@ -558,10 +559,13 @@ function markerCapabilities(files: WorkspaceDirectory): Record<string, unknown> 
 export function capabilityNotes(capabilities: Record<string, unknown> | null | undefined): string[] {
   const names = Object.keys(declaredCapabilities(capabilities));
   const stubbed = names.filter((n) => FRAME_STUBBED_CAPABILITIES[n]);
-  const unknown = names.filter((n) => !FRAME_STUBBED_CAPABILITIES[n] && !FRAME_BACKED_CAPABILITIES.includes(n));
+  const unknown = names.filter((n) => n !== FRAME_DEV_CAPABILITY && !FRAME_STUBBED_CAPABILITIES[n] && !FRAME_BACKED_CAPABILITIES.includes(n));
   return [
     ...(stubbed.length ? [`${stubbed.join(', ')}: declared, but on this computer ${stubbed.length === 1 ? 'it answers' : 'they answer'} only with an error (${stubbed.map((n) => `${n}: ${FRAME_STUBBED_CAPABILITIES[n]}`).join(', ')}); the page should handle that.`] : []),
     ...(unknown.length ? [`${unknown.join(', ')}: no such capability here; use() gives the page null for ${unknown.length === 1 ? 'it' : 'them'}.`] : []),
+    ...(names.includes(FRAME_DEV_CAPABILITY)
+      ? [`${FRAME_DEV_CAPABILITY}: no capability of the page (use() gives it null). It turns on this artifact's Dev panel, which a site shows to the artifact's owner alone while no link or public access reaches the artifact; this computer's own view does not show it.`]
+      : []),
     ...(names.includes('mcp') ? mcpPublishCheck(capabilities).notes : []),
   ];
 }

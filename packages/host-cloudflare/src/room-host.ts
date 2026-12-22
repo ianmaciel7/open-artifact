@@ -44,6 +44,7 @@ import {
   pageHostOpaque,
   pageHostSource,
   pageOriginOf,
+  privateOwnerLookup,
   httpError,
   MCP_HARNESS,
   MCP_PRESENT_MS,
@@ -306,6 +307,8 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
       tellAwake(id);
       return found;
     };
+    /** Whether an access is the artifact's own owner's with no link or public access to it (`FrameViewer.canDev`). */
+    const ownsPrivately = privateOwnerLookup(catalog);
     const placed = (found: CachedAccess, ref: PrincipalRef, opaque: string): PlacedPage => ({
       viewer: viewerOf(found, ref),
       ref,
@@ -338,7 +341,10 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
         if (!found || found.epoch !== claims.ep) return null;
         const opaque = await pageHostOpaque(config.signingKeys, id, ref, found.epoch);
         index.set(opaque, ref);
-        return placed(found, ref, opaque);
+        const page = placed(found, ref, opaque);
+        // The Dev panel's word, for an API request alone: never on a connection, which outlives what it was said of.
+        if (use === 'api' && (await ownsPrivately(found))) page.viewer.canDev = true;
+        return page;
       },
       async placeReader(id, host, index) {
         const named = pageHostOf(config, host);

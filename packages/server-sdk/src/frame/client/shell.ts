@@ -1946,19 +1946,23 @@ type Any = any;
   // ---- the Dev panel (step 1 of 4: the open questions, read only) --------------------------------------------------
 
   /**
-   * The owner's and editors' Dev panel: a button at the bottom left that opens, docked on the left, the questions an
-   * agent left in the artifact's `duvidas` collection and nobody answered yet (`GET api/frame/dev/duvidas`, a page
-   * at a time). It only reads: answering is done in the page's own panel, for now. Nothing of it is in the document
-   * until the session says this viewer may use it and the collection holds documents (`session.dev.duvidas`), and
-   * the server refuses the read to anyone else whatever this script does. Its words are in Portuguese, as the
-   * questions are.
+   * The owner's Dev panel, on a page artifact that turns it on: a button at the bottom left that opens, docked on the
+   * left, the questions an agent left in the artifact's `duvidas` collection and nobody answered yet
+   * (`GET api/frame/dev/duvidas`, a page at a time). It only reads: answering is done in the page's own panel, for
+   * now. Nothing of it is in the document until the session says the panel is this viewer's and the collection holds
+   * documents (`session.dev.duvidas`), and the server refuses the read to anyone else whatever this script does. Its
+   * words are in Portuguese, as the questions are.
    */
   const DEV_DUVIDAS = 'duvidas';
   const DEV_PAGE = 50;
   /** Pages read for one list: past this many the list says there is more. */
   const DEV_MAX_PAGES = 40;
-  /** The agent's confidence words, as the panel says them. */
-  const DEV_CONF: Record<string, string> = { certo: 'Tenho certeza', provavel: 'Acho provável', chute: 'É um chute' };
+  /** The agent's confidence words, as the panel says them (a map: a word that is not one of these says nothing). */
+  const DEV_CONF = new Map([
+    ['certo', 'Tenho certeza'],
+    ['provavel', 'Acho provável'],
+    ['chute', 'É um chute'],
+  ]);
   const dev = {
     button: null as HTMLButtonElement | null,
     panel: null as HTMLElement | null,
@@ -2093,7 +2097,7 @@ type Any = any;
         });
         row.append(options);
       }
-      const conf = item.conf ? DEV_CONF[item.conf] : undefined;
+      const conf = item.conf ? DEV_CONF.get(item.conf) : undefined;
       if (conf) row.append(devEl('p', 'dev-conf', `Certeza: ${conf}`));
       list.append(row);
     }
@@ -2131,7 +2135,7 @@ type Any = any;
     session.dev.duvidas = typeof n === 'number' && n > 0;
   }
 
-  /** The server took the panel away from this viewer (its role changed): the button goes with it. */
+  /** The server took the panel away (the artifact is no longer this viewer's alone, or turned it off): the button goes with it. */
   function devRefused(): void {
     if (session) delete session.dev;
     syncDev();
