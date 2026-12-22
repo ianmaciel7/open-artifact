@@ -1633,6 +1633,8 @@ type Any = any;
     if (views?.open()) closeCard();
     else if (comments.listOpen) setList(false);
     else if (comments.on) setMode(false);
+    // Esc with the focus here, outside the page, leaves inspect mode too.
+    else if (inspect.on) toggleInspect();
   }
 
   // ---- comments -----------------------------------------------------------------------------------------------------

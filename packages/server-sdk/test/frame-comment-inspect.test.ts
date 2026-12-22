@@ -201,6 +201,9 @@ describe('comment mode names what it points at', () => {
   });
 });
 
+/** Esc is decided once the event has been through every listener: after a task. */
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
 describe('inspect mode names, sizes and measures what it points at, and shows a layout grid', () => {
   const inspectOn = (p: ReturnType<typeof page>, grid = false) => p.receive({ __open_artifacts_inspect: true, on: true, grid });
 
@@ -254,7 +257,7 @@ describe('inspect mode names, sizes and measures what it points at, and shows a 
     assert.ok(p.docListeners.has('mousemove') && !p.docListeners.has('click'));
   });
 
-  it('shows the grid for the viewport\'s width, G hides it, and Esc leaves inspect mode with everything it drew', () => {
+  it('shows the grid for the viewport\'s width, G hides it, and Esc leaves inspect mode with everything it drew', async () => {
     const p = page();
     inspectOn(p, true);
     const grid = p.marked('data-open-artifacts-inspect-grid');
@@ -273,6 +276,7 @@ describe('inspect mode names, sizes and measures what it points at, and shows a 
     p.key('g', 'KeyG');
     assert.ok(grid.every((box) => box.style.display === 'block'), 'G showed it again');
     p.key('Escape', 'Escape');
+    await tick();
     assert.ok(grid.every((box) => box.style.display === 'none'));
     assert.ok(!p.docListeners.has('mousemove'), 'inspect mode is off');
     assert.deepEqual(p.inspects(), [{ on: true, grid: false }, { on: true, grid: true }, { on: false, grid: false }], 'the shell is told each time');
@@ -291,5 +295,34 @@ describe('inspect mode names, sizes and measures what it points at, and shows a 
     p.key('Escape', 'Escape');
     assert.ok(p.posts.some((m) => m.__frame_escape === true));
     assert.deepEqual(p.inspects(), [], 'inspect mode stays on');
+  });
+
+  it('finds a field inside a shadow root by the event\'s path: G there is typed, not taken', () => {
+    const p = page();
+    inspectOn(p);
+    const field = { ...element('input'), closest: (sel: string) => (sel.startsWith('input') ? field : null) };
+    // The listener on the document sees the shadow host as the target; the input is first in the composed path.
+    const host = { ...element('my-editor'), closest: () => null, isContentEditable: false };
+    const g = p.key('g', 'KeyG', { target: host, composedPath: () => [field, host] });
+    assert.equal(g.prevented, false, 'the g reaches the field');
+    assert.deepEqual(p.marked('data-open-artifacts-inspect-grid'), [], 'no grid drawn');
+  });
+
+  it('keeps inspecting when Esc was the page\'s or a field\'s', async () => {
+    const p = page();
+    inspectOn(p);
+    // A page listener that runs after the runtime's (a dialog closing) prevents the default.
+    const handled = p.key('Escape', 'Escape');
+    handled.defaultPrevented = true;
+    await tick();
+    assert.deepEqual(p.inspects(), [], 'a handled Esc keeps the mode');
+    assert.ok(p.docListeners.has('mousemove'));
+    const field = { ...element('input'), closest: (sel: string) => (sel.startsWith('input') ? field : null) };
+    p.key('Escape', 'Escape', { target: field });
+    await tick();
+    assert.deepEqual(p.inspects(), [], 'Esc in a field is the field\'s');
+    p.key('Escape', 'Escape');
+    await tick();
+    assert.deepEqual(p.inspects(), [{ on: false, grid: false }], 'a plain Esc leaves');
   });
 });

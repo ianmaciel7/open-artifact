@@ -170,6 +170,21 @@ describe('a page in inspect mode', { skip: skip() }, () => {
     assert.equal(await gridShown(), false);
   });
 
+  it("Esc with the focus in the frame's shell, outside the page, leaves inspect mode too", T, async () => {
+    await altKey('i');
+    const save = await inTab('#save');
+    await ctx.page.hover(save.x, save.y);
+    await waitIn("document.querySelector('[data-open-artifacts-hover-tag]')?.style.display === 'block'");
+    // The frame's shell is the document that holds the page's frame (the Shell around it is the tab's top page).
+    const focused = await ctx.page.evaluateAll(`!${IN_PAGE} && window !== top ? (() => { document.activeElement?.blur(); window.focus(); return document.hasFocus() && document.activeElement === document.body; })() : undefined`);
+    assert.ok(focused.includes(true), "the frame's shell has the focus");
+    await ctx.page.press('Escape');
+    await waitIn("document.querySelector('[data-open-artifacts-hover-tag]')?.style.display === 'none'");
+    await ctx.page.hover(save.x, save.y + 3);
+    await sleep(300);
+    assert.equal(await tagText(), null, 'nothing follows the mouse');
+  });
+
   it("Alt+C still comments: the outline names the element, and a click is the composer's, not the page's", T, async () => {
     await altKey('c');
     const save = await inTab('#save');

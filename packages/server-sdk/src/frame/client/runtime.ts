@@ -876,7 +876,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   }
   /** Whitespace collapsed and trimmed, at most `max` characters (an ellipsis marks the cut). */
   function squeeze(value: unknown, max: number): string {
-    const text = String(value || '').replace(/\s+/g, ' ').trim();
+    // Cut before collapsing: a big container's whole text is not read through on every pointer move.
+    const text = String(value || '').trimStart().slice(0, max * 4 + 200).replace(/\s+/g, ' ').trim();
     return text.length > max ? `${text.slice(0, max - 1)}…` : text;
   }
   /** The ARIA roles the common elements have without a `role` attribute. */
@@ -1181,7 +1182,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   /** The layout grid is shown (G while inspecting). */
   let gridOn = false;
   const INSPECT_BLUE = 'rgba(13, 153, 255, 0.9)';
-  const GUIDE_RED = 'rgb(242, 72, 34)';
+  /** White text on it is 5.6:1, enough for the 10 px lengths (WCAG 1.4.3). */
+  const GUIDE_RED = 'rgb(200, 36, 12)';
   /** How far the element's edges are from its parent's (the viewport's when the parent is the document), in px. */
   interface Gaps {
     top: number;
@@ -1346,7 +1348,9 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   const TYPING_FIELD = 'input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=submit],[type=reset],[type=image]),textarea,select';
   function typingIn(ev: Event): boolean {
     if (document.designMode === 'on') return true;
-    const at = ev.target as Element | null;
+    // Inside a shadow root the event's target is the host: the field is first in its path.
+    const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
+    const at = (path[0] ?? ev.target) as Element | null;
     return !!at && typeof at.closest === 'function' && (at.closest(TYPING_FIELD) !== null || (at as HTMLElement).isContentEditable === true);
   }
   function fallbackClick(ev: MouseEvent): void {
@@ -1460,9 +1464,15 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     if (ev.defaultPrevented) return;
     if (ev.key === 'Escape') {
       if (commentsMode) post({ __frame_escape: true });
-      else if (inspectOn) {
-        setInspect(false, false);
-        reportInspect();
+      // Esc in a field is the field's (it clears or closes what is typed there), not the end of inspecting.
+      // Decided once the event is through: a page listener that runs after this one (a dialog closing) and prevents
+      // the default keeps inspect mode on.
+      else if (inspectOn && !typingIn(ev)) {
+        setTimeout(() => {
+          if (ev.defaultPrevented || !inspectOn) return;
+          setInspect(false, false);
+          reportInspect();
+        }, 0);
       }
       return;
     }
