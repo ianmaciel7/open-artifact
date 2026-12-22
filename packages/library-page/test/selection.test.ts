@@ -421,3 +421,259 @@ describe('store selection and bulk actions', () => {
     assert.equal(store.getState().toast?.message, 'Deleted 2 items.');
   });
 });
+
+describe('bulk move consistency (#104)', () => {
+  /** A library whose daemon holds the truth: every list reads it, every move changes it. */
+  function makeLibrary(options: { artifacts: PageArtifact[]; folders: PageFolder[]; fail?: (what: { kind: string; id: string }, to: string | null, confirm?: string) => Error | null }) {
+    let artifacts = options.artifacts.map((a) => ({ ...a }));
+    let folders = options.folders.map((f) => ({ ...f }));
+    const moves: string[] = [];
+    let hold: Promise<void> | null = null;
+    let reads = 0;
+    /** Holds the next read after it has taken its snapshot: it answers only when `release` runs. */
+    const holdNextRead = () => {
+      let release!: () => void;
+      hold = new Promise<void>((resolve) => { release = resolve; });
+      return () => release();
+    };
+    let moveGate: Promise<void> | null = null;
+    const holdMoves = () => {
+      let release!: () => void;
+      moveGate = new Promise<void>((resolve) => { release = resolve; });
+      return () => { moveGate = null; release(); };
+    };
+    const snapshot = () => ({ artifacts: artifacts.map((a) => ({ ...a })), folders: folders.map((f) => ({ ...f })) });
+    const api: PageApi = {
+      list: async () => {
+        reads++;
+        const taken = snapshot();
+        const waiting = hold;
+        hold = null;
+        if (waiting) await waiting;
+        return { artifacts: taken.artifacts, types: [{ id: 'docs', title: 'Docs', description: '' }] };
+      },
+      open: async () => ({ url: '', sessionId: '', title: '' }),
+      preview: async () => null,
+      update: async (id) => artifacts.find((a) => a.id === id)!,
+      remove: async () => ({ trash: '', path: '' }),
+      restore: async () => artifacts[0]!,
+      saveThumbnail: async () => null,
+      thumbnailUrl: () => '',
+      events: () => () => {},
+      folders: {
+        list: async () => ({ folders: snapshot().folders, limits: FOLDER_LIMITS }),
+        create: async () => folders[0]!,
+        update: async (id) => folders.find((f) => f.id === id)!,
+        remove: async () => {},
+        move: async (what, to, _from, opts) => {
+          if (moveGate) await moveGate;
+          const failure = options.fail?.(what, to, opts?.confirm) ?? null;
+          if (failure) throw failure;
+          moves.push(`${what.kind}:${what.id}`);
+          if (what.kind === 'artifact') artifacts = artifacts.map((a) => (a.id === what.id ? { ...a, folderId: to } : a));
+          else folders = folders.map((f) => (f.id === what.id ? { ...f, parentId: to } : f));
+        },
+      },
+    };
+    const host: PageHost = {
+      canCreate: () => true,
+      create: () => {},
+      away: () => false,
+      pendingWindow: () => null,
+      show: async () => ({ sessionGone: false }),
+      copy: async () => {},
+      visible: () => true,
+    };
+    const store = createPageStore({ api, host, t, eventDelayMs: 0 });
+    return { store, moves, holdNextRead, holdMoves, reads: () => reads, server: () => snapshot() };
+  }
+
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  };
+  const placeOfArtifacts = (list: readonly PageArtifact[]) => Object.fromEntries(list.map((a) => [a.id, a.folderId]));
+  const three = () => [art('a1', { folderId: 'src' }), art('a2', { folderId: 'src' }), art('a3', { folderId: 'src' })];
+  const subjects = (...ids: string[]) => ids.map((id) => ({ kind: 'artifact' as const, id }));
+
+  it('keeps every moved item in the destination when a read taken before the move answers after it', async () => {
+    const lib = makeLibrary({ artifacts: three(), folders: [fold('src', 'Source'), fold('dst', 'Destination')] });
+    await lib.store.getState().reload();
+    lib.store.getState().openFolder('src');
+    lib.store.getState().setSelected(['artifact:a1', 'artifact:a2', 'artifact:a3']);
+    const release = lib.holdNextRead();
+    const stale = lib.store.getState().reload();
+    await lib.store.getState().bulkMove(subjects('a1', 'a2', 'a3'), 'dst');
+    release();
+    await stale;
+    await settle();
+    assert.deepEqual(lib.moves, ['artifact:a1', 'artifact:a2', 'artifact:a3']);
+    assert.deepEqual(placeOfArtifacts(lib.store.getState().artifacts), { a1: 'dst', a2: 'dst', a3: 'dst' });
+    assert.deepEqual(placeOfArtifacts(lib.server().artifacts), { a1: 'dst', a2: 'dst', a3: 'dst' });
+    assert.deepEqual(lib.store.getState().selected, []);
+    assert.equal(lib.store.getState().bulkBusy, false);
+    assert.equal(lib.store.getState().toast?.message, 'Moved 3 items to Destination.');
+  });
+
+  it('says what moved and keeps what did not selected for a retry when one move fails part way', async () => {
+    const lib = makeLibrary({
+      artifacts: three(),
+      folders: [fold('src', 'Source'), fold('dst', 'Destination')],
+      fail: (what) => (what.id === 'a2' && failing ? new Error('disk is busy') : null),
+    });
+    let failing = true;
+    await lib.store.getState().reload();
+    lib.store.getState().openFolder('src');
+    lib.store.getState().setSelected(['artifact:a1', 'artifact:a2', 'artifact:a3']);
+    const release = lib.holdNextRead();
+    const stale = lib.store.getState().reload();
+    await lib.store.getState().bulkMove(subjects('a1', 'a2', 'a3'), 'dst');
+    release();
+    await stale;
+    await settle();
+    // The page shows what the daemon holds: a1 moved once, a2 failed, a3 never tried.
+    assert.deepEqual(lib.moves, ['artifact:a1']);
+    assert.deepEqual(placeOfArtifacts(lib.server().artifacts), { a1: 'dst', a2: 'src', a3: 'src' });
+    assert.deepEqual(placeOfArtifacts(lib.store.getState().artifacts), { a1: 'dst', a2: 'src', a3: 'src' });
+    assert.deepEqual(lib.store.getState().selected, ['artifact:a2', 'artifact:a3']);
+    assert.equal(lib.store.getState().bulkBusy, false);
+    const said = lib.store.getState().toast;
+    assert.equal(said?.kind, 'error');
+    assert.match(said?.message ?? '', /^Moved 1 of 3 items to Destination\. /);
+    assert.match(said?.message ?? '', /disk is busy/);
+
+    // A retry of what is still selected sends only what did not move.
+    failing = false;
+    const retry = lib.store.getState().selected.map((key) => ({ kind: 'artifact' as const, id: key.slice('artifact:'.length) }));
+    await lib.store.getState().bulkMove(retry, 'dst');
+    await settle();
+    assert.deepEqual(lib.moves, ['artifact:a1', 'artifact:a2', 'artifact:a3']);
+    assert.deepEqual(placeOfArtifacts(lib.store.getState().artifacts), { a1: 'dst', a2: 'dst', a3: 'dst' });
+    assert.deepEqual(lib.store.getState().selected, []);
+  });
+
+  it('reports the moves already made when a later item is refused', async () => {
+    const lib = makeLibrary({ artifacts: three(), folders: [fold('src', 'Source'), fold('dst', 'Destination')] });
+    await lib.store.getState().reload();
+    lib.store.getState().openFolder('src');
+    lib.store.getState().setSelected(['artifact:a1', 'artifact:a2', 'artifact:a3']);
+    const release = lib.holdMoves();
+    const running = lib.store.getState().bulkMove(subjects('a1', 'a2', 'a3'), 'dst');
+    await settle();
+    // While a1 is on its way, the destination is deleted elsewhere: a2 can no longer go there.
+    lib.store.setState({ folders: lib.store.getState().folders.filter((f) => f.id !== 'dst') });
+    release();
+    await running;
+    await settle();
+    assert.deepEqual(lib.moves, ['artifact:a1']);
+    assert.match(lib.store.getState().toast?.message ?? '', /^Moved 1 of 3 items/);
+    assert.deepEqual(lib.store.getState().selected, ['artifact:a2', 'artifact:a3']);
+    assert.equal(lib.store.getState().bulkBusy, false);
+  });
+
+  it('moves nothing when the destination is one of the selected folders', async () => {
+    const lib = makeLibrary({
+      artifacts: [art('a1', { folderId: 'src' }), art('a2', { folderId: 'src' })],
+      folders: [fold('src', 'Source'), fold('dst', 'Destination', 'src')],
+    });
+    await lib.store.getState().reload();
+    lib.store.getState().openFolder('src');
+    lib.store.getState().setSelected(['artifact:a1', 'artifact:a2', 'folder:dst']);
+    await lib.store.getState().bulkMove([...subjects('a1', 'a2'), { kind: 'folder', id: 'dst' }], 'dst');
+    await settle();
+    assert.deepEqual(lib.moves, []);
+    assert.deepEqual(placeOfArtifacts(lib.store.getState().artifacts), { a1: 'src', a2: 'src' });
+    assert.equal(lib.store.getState().toast?.kind, 'error');
+    assert.deepEqual(lib.store.getState().selected, ['artifact:a1', 'artifact:a2', 'folder:dst']);
+    assert.equal(lib.store.getState().bulkBusy, false);
+  });
+
+  it('moves a selected folder with what it holds instead of pulling its selected contents out', async () => {
+    const lib = makeLibrary({
+      artifacts: [art('a1', { folderId: 'box' }), art('a2', { folderId: 'src' })],
+      folders: [fold('src', 'Source'), fold('box', 'Box', 'src'), fold('inner', 'Inner', 'box'), fold('dst', 'Destination')],
+    });
+    await lib.store.getState().reload();
+    await lib.store.getState().bulkMove(
+      [{ kind: 'artifact', id: 'a1' }, { kind: 'folder', id: 'inner' }, { kind: 'folder', id: 'box' }, { kind: 'artifact', id: 'a2' }, { kind: 'artifact', id: 'a2' }],
+      'dst',
+    );
+    await settle();
+    assert.deepEqual(lib.moves, ['folder:box', 'artifact:a2']);
+    const server = lib.server();
+    assert.equal(server.folders.find((f) => f.id === 'box')?.parentId, 'dst');
+    assert.equal(server.folders.find((f) => f.id === 'inner')?.parentId, 'box');
+    assert.deepEqual(placeOfArtifacts(server.artifacts), { a1: 'box', a2: 'dst' });
+    assert.equal(lib.store.getState().toast?.message, 'Moved 2 items to Destination.');
+  });
+
+  it('leaves the selection of the folder opened meanwhile alone when an earlier bulk move ends', async () => {
+    const lib = makeLibrary({
+      artifacts: [...three(), art('b1', { folderId: 'other' })],
+      folders: [fold('src', 'Source'), fold('dst', 'Destination'), fold('other', 'Other')],
+    });
+    await lib.store.getState().reload();
+    lib.store.getState().openFolder('src');
+    lib.store.getState().setSelected(['artifact:a1', 'artifact:a2', 'artifact:a3']);
+    const release = lib.holdMoves();
+    const running = lib.store.getState().bulkMove(subjects('a1', 'a2', 'a3'), 'dst');
+    await settle();
+    lib.store.getState().openFolder('other');
+    // A second batch cannot start while the first one is still sending.
+    assert.equal(lib.store.getState().bulkBusy, true);
+    lib.store.getState().setSelected(['artifact:b1']);
+    release();
+    await running;
+    await settle();
+    assert.deepEqual(lib.moves, ['artifact:a1', 'artifact:a2', 'artifact:a3']);
+    assert.deepEqual(lib.store.getState().selected, ['artifact:b1']);
+    assert.equal(lib.store.getState().folder, 'other');
+    assert.equal(lib.store.getState().bulkBusy, false);
+  });
+
+  it('keeps what moved and the rest selected where it was when a confirmation is declined part way', async () => {
+    const preview = { gains: { people: 2, link: false }, loses: { people: 0, link: false }, from: 'Source', to: 'Team', digest: 'd1' };
+    const lib = makeLibrary({
+      artifacts: three(),
+      folders: [fold('src', 'Source'), fold('dst', 'Team', null, { shared: true })],
+      fail: (what, _to, confirm) => (what.id === 'a2' && confirm !== 'd1' ? new RouteError('confirm', 'move_preview_required', { preview }) : null),
+    });
+    await lib.store.getState().reload();
+    lib.store.getState().openFolder('src');
+    lib.store.getState().setSelected(['artifact:a1', 'artifact:a2', 'artifact:a3']);
+    await lib.store.getState().bulkMove(subjects('a1', 'a2', 'a3'), 'dst');
+    assert.equal(lib.store.getState().moveConfirm?.what.id, 'a2');
+    assert.equal(lib.store.getState().bulkBusy, true);
+    lib.store.getState().cancelMove();
+    await settle();
+    assert.deepEqual(lib.moves, ['artifact:a1']);
+    assert.deepEqual(placeOfArtifacts(lib.store.getState().artifacts), { a1: 'dst', a2: 'src', a3: 'src' });
+    assert.deepEqual(lib.store.getState().selected, ['artifact:a2', 'artifact:a3']);
+    assert.equal(lib.store.getState().toast?.message, 'Moved 1 item to Team.');
+    assert.equal(lib.store.getState().bulkBusy, false);
+
+    // Confirmed this time, the retry moves only what is left, each once.
+    await lib.store.getState().bulkMove(subjects('a2', 'a3'), 'dst');
+    await lib.store.getState().confirmMove();
+    await settle();
+    assert.deepEqual(lib.moves, ['artifact:a1', 'artifact:a2', 'artifact:a3']);
+    assert.deepEqual(lib.store.getState().selected, []);
+    assert.equal(lib.store.getState().toast?.message, 'Moved 2 items to Team.');
+  });
+
+  it('keeps a single move when a read taken before it answers while it is on its way', async () => {
+    const lib = makeLibrary({ artifacts: [art('a1', { folderId: 'src' })], folders: [fold('src', 'Source'), fold('dst', 'Destination')] });
+    await lib.store.getState().reload();
+    const releaseMove = lib.holdMoves();
+    const releaseRead = lib.holdNextRead();
+    const stale = lib.store.getState().reload();
+    const moving = lib.store.getState().move({ kind: 'artifact', id: 'a1' }, 'dst');
+    await settle();
+    releaseRead();
+    await stale;
+    releaseMove();
+    assert.equal(await moving, true);
+    await settle();
+    assert.deepEqual(placeOfArtifacts(lib.server().artifacts), { a1: 'dst' });
+    assert.deepEqual(placeOfArtifacts(lib.store.getState().artifacts), { a1: 'dst' });
+  });
+});
