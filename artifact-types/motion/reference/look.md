@@ -26,6 +26,10 @@ through motion.md §5 in thought, mend what that turns up within the limits belo
 - **`Artifact {action: "call", url, name: "snapshot"}`**, under a host when you can't run `stills`: a PNG of the film's
   page as it draws at this moment (`args: {width, height}` set the viewport, 320 to 3840 by 240 to 2160). It shows one
   moment, the one on screen, so use it for a first frame or a scene the page is showing, and judge the rest in thought.
+  On a hosted server (a remote MCP address, no folder) the server takes no pictures: `snapshot` answers with
+  `page_url`, a read-only address that stops working at `expires_at`, and no PNG. Open it with your browser tool and
+  look there; keep it to yourself (the person gets `view_url`). With no browser tool, treat it as **Neither** below,
+  and do not say that you looked.
 - **Neither** (no Chrome or Chromium, no shell, no `snapshot`): work through motion.md §5 in thought, taking each scene
   in turn and reading it as a storyboard.
 

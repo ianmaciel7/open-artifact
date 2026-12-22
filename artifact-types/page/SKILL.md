@@ -55,6 +55,12 @@ or folders.
    that has not drawn within 8 seconds is pictured with its "did not start" card. It needs Chrome, Chromium or Edge
    on this computer (`unsupported` otherwise: then ask the person to look).
 
+   On a hosted server (you reach Open Artifacts through a remote MCP address and have no folder) the server takes no
+   pictures: the answer has no `image`, `outline` or `problems`, only `page_url`, a read-only address of the page that
+   stops working at `expires_at`, and the `width` and `height` to open it at. Open `page_url` with your browser tool
+   and look at it there. Keep `page_url` to yourself: give the person `view_url`. With no browser tool, run `check`
+   and read the files instead, and tell the person you did not look at the page. An address alone is not a look.
+
    A page that stores things: read back once what it wrote (`ArtifactData` `list`).
    `Artifact {"action": "call", "url": "<url>", "name": "info"}` lists the files the page has and what it declares.
    Fix what is visibly broken, in one pass, not a loop. Then tell the person in a line what you tried and what you
