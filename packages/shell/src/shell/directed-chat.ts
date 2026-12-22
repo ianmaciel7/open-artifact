@@ -38,3 +38,8 @@ export function mentionedRecipients(text: string, roster: ChatRoster | null): st
   const ids = new Set(result.ids);
   return roster.participants.filter((p) => ids.has(p.id)).map((p) => p.alias);
 }
+/** A valid @alias proposed from a connection's visible name; the owner may still edit it. */
+export function defaultAlias(label: string): string {
+  const base = label.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9_-]+/gi, '').replace(/^[^a-z]+/i, '').slice(0, 32);
+  return base;
+}
