@@ -1613,7 +1613,10 @@ How the person has it is kept in that origin's `localStorage` (`open-artifacts.d
 `bridge.ts` closes the Chat pane or the panel when the other opens; on a page with the panel the Chat draft
 outlives its pane (`ask-draft.ts`). The button only places the panel; who may read and answer is the frame server's rule
 (`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`; the owner's notes, `frame/dev-notes.ts`:
-`GET` and `POST api/frame/dev/notes`). The Shell covers the frame while its document loads and lifts the cover on the page's
+`GET` and `POST api/frame/dev/notes`). The panel's counters come from the same reads: the `total` of the open questions
+and the `counts` by status of `GET api/frame/dev/andamento` (whole, where `items` is cut). Its colours, sizes and controls
+are the Shell's (`packages/ui` `styles.css` and `button.tsx`) copied into `client/shell.css`, whose document does not load
+that package; a test compares the colours. The Shell covers the frame while its document loads and lifts the cover on the page's
 first report, on `load` for a static page, or `FRAME_READY_FALLBACK_MS` after `load`. A static page never reports, so
 a document it navigates to shows at once, with no cover. A new frame that gets neither `load` nor a report within
 `FRAME_LOAD_TIMEOUT_MS` of visible time keeps loading under its cover, with a notice over it that says so and offers

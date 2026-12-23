@@ -311,7 +311,9 @@ An `answer` is text that is not blank, `true` or `false`, or a
 number (`0` included); a missing, `null`, blank, object or list `answer` leaves the question open. With `db` declared too, and where its rules
 let the owner write the document, the owner answers in the panel: a ready answer or their own words (up to 4000
 characters) are written as `answer`, with `answeredAt` (the server's clock, milliseconds), and nothing else changes; a
-question that changed since it was read is not written over. On this computer the
+question that changed since it was read is not written over. For something the owner only has to acknowledge, write the
+same document with `kind: "recado"` (`q` what you have to say, `why` its details, no `options`): the panel shows it as a
+message with three quick answers, and `answer` becomes `Pode seguir`, `Não` or `Depois`. On this computer the
 owner is whoever opens it. On a site only the owner gets it, and only while the artifact is private: not an editor, a
 viewer or a guest, and not the owner either while the artifact is public or shared by a link. A snapshot never shows
 it. Taking `dev` out of the declaration turns it off again.
