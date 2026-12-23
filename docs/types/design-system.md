@@ -68,7 +68,7 @@ of claude.ai artifact is refused in the dialog, which says how to bring a Claude
   - `project/README.md` (+ optional `*.md` sections) — brand book; never edit inside the `<!-- open-artifacts:usage -->` block. Only a complete block (opening and closing marker, each on its own line, outside code fences and indented code blocks) is replaced on save; text after an opening marker that never closes is kept as written, and `check` warns about it. While a code fence in the README never closes, the save leaves the README as written (the block would land inside the fence) and `check` warns until the fence is closed.
   - `project/components/<Comp>/` — `preview.html`, `README.md`, `<Comp>.d.ts`, plus `components/bundle.js`, `bundle.css`, `index.d.ts`, `lib/*.js`, and `components/Cover/preview.html`.
   - `project/assets/<Group>/<file>` & `project/fonts/<file>` — prefer real files over uploads so they copy cleanly when installed into other artifacts.
-  - **Generated (never hand-write)**: `tokens.css`, `manifest.json`, `api/*`.
+  - **Generated (never hand-write)**: `tokens.css`, `manifest.json`, `api/*` cards. A stale card is removed; any other file under `api/` (notes brought with an imported system) is kept. Nothing is generated over an index without its marker (a legacy system before its clean-up).
 - **From claude.ai**: a link to a design system shared publicly on claude.ai becomes a design-system artifact with `Artifact {action: "import", source: "https://claude.ai/artifact/<id>"}`; the result's `notes` name any upload left out ([Bring a design system over from claude.ai](#bring-a-design-system-over-from-claudeai)).
 
 ### Workflow & commands
