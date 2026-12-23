@@ -7,7 +7,7 @@ system) is a section of `SKILL.md`; `open-artifacts wait`, `open-artifacts conte
 
 People ask for changes on the page: **Send to agent** with something selected (a token, type style, component,
 asset, section, file or the cover), **Change cover**, **Ask agent to fix** on a failing contrast pair or a preview
-that threw, **Finish setting up** on a system with `editing: "off"`, and the welcome page of an empty system (**Sync from GitHub**, **Build from connectors**, and **Upload brand files**;
+that threw, **Finish setting up** on a system with `editing: "off"`, **Resync from code** on a system with `editing: "code"`, and the welcome page of an empty system (**Sync from GitHub**, **Build from connectors**, and **Upload brand files**;
 its **Start by hand** only takes the person to the sections to add tokens themselves, and sends you nothing).
 
 **Under a host**, each request reaches your session by itself, as a message that starts
@@ -45,6 +45,7 @@ Make the accent warmer.
 | Change cover | The person's words on the cover: `reference/cover.md`, last section. |
 | Finish setting up | The clean-up (`reference/craft.md`, The clean-up): files into this format, `editing` removed last. |
 | Sync from GitHub | Ask for the repository, branch and package and follow `reference/from-code.md`. |
+| Resync from code | Re-sync in `reference/from-code.md`: say what `meta` recorded (provenance only), ask which repository, branch and package to read now, and ask on its own before running the repository's install or build; no earlier go-ahead carries over. |
 | Build from connectors | Ask which available source to use. Follow `reference/from-design-tool.md` for design files. With no connected source, gather a brief and create a starter system. |
 | Create design system | Fonts landed in `fonts/`, with media and documents in asset groups: list them, take colors from the logos and imagery and type from the fonts (each file in `type.fonts`), write a small token set, README and cover, and say which values you inferred rather than read. |
 

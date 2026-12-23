@@ -12,7 +12,7 @@
 
 import { componentProps } from './props.ts';
 import { parseTokensFile } from './edit.ts';
-import { buildManifest, listAssets, listComponents, listSections, parseCardMarker, normalizeSystemIndex, parseBundleHeader, type SystemIndex, type SystemManifest } from './system.ts';
+import { buildManifest, COMPONENT_NAME, hasMarker, listAssets, listComponents, listSections, parseCardMarker, normalizeSystemIndex, parseBundleHeader, type SystemIndex, type SystemManifest } from './system.ts';
 import { compileTokensCss, normalizeTokens, type NormalizedTokens } from './tokens.ts';
 
 /** Markers around the generated block of `README.md`. */
@@ -24,23 +24,115 @@ export const USAGE_END = '<!-- /open-artifacts:usage -->';
  */
 const LEGACY_USAGE = { start: '<!-- open-artifact:usage (generated, do not edit) -->', end: '<!-- /open-artifact:usage -->' } as const;
 
-/** The README without its generated block. */
-export function stripUsageBlock(readme: string): string {
-  const legacy = !readme.includes(USAGE_START) && readme.includes(LEGACY_USAGE.start);
-  const [startMark, endMark] = legacy ? [LEGACY_USAGE.start, LEGACY_USAGE.end] : [USAGE_START, USAGE_END];
-  const start = readme.indexOf(startMark);
-  if (start < 0) {
-    // Published systems delimit the generated tail with a rule and these exact headings.
-    const marker = /(?:^|\r?\n)---\r?\n\s*## Consuming this system \(generated — do not edit\)\s*(?:\r?\n|$)/.exec(readme);
-    return marker ? readme.slice(0, marker.index).trimEnd() + '\n' : readme;
-  }
-  const end = readme.indexOf(endMark, start);
-  const tail = end < 0 ? '' : readme.slice(end + endMark.length);
-  return `${readme.slice(0, start).trimEnd()}${tail.trim() ? `\n\n${tail.trim()}` : ''}\n`;
+const MARKERS = [
+  { start: USAGE_START, end: USAGE_END },
+  LEGACY_USAGE,
+] as const;
+
+/** A code fence's opening or closing line: up to three spaces, then three or more backticks or tildes. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+/** A line that can be a marker: up to three spaces before it, as four or a tab make it indented code. */
+const MARKER_LINE = /^ {0,3}(\S.*?)\s*$/;
+/** The rule and heading that start the generated tail of a published system's README, which has no markers. */
+const LEGACY_RULE = /^---\s*$/;
+const LEGACY_HEADING = /^ {0,3}## Consuming this system \(generated — do not edit\)\s*$/;
+
+interface UsageScan {
+  /** The generated blocks, as `[from, to)` ranges. */
+  blocks: Array<[number, number]>;
+  /** Opening markers that never close. */
+  unclosed: number;
+  /** Whether the README ends inside a code fence that never closes. */
+  openFence: boolean;
+  /** Where a published system's markerless tail starts (its rule line), if there is one outside fences. */
+  legacy: number | null;
 }
 
-/** The README with `block` as its generated block (replacing any previous one). */
+/**
+ * The generated blocks of a README, as `[from, to)` ranges: an opening marker on a line of its own, outside any code
+ * fence or indented code block, up to the first closing marker of the same pair after it with no other opening marker
+ * between, also on a line of its own and outside code. An opening marker with no closing marker is not a block, so the
+ * author's text after it is never cut; neither is a marker quoted in prose or in an example.
+ */
+function scanUsage(readme: string): UsageScan {
+  const blocks: Array<[number, number]> = [];
+  let unclosed = 0;
+  let fence: { char: string; size: number } | null = null;
+  let open: { at: number; end: string } | null = null;
+  let rule: number | null = null;
+  let legacy: number | null = null;
+  let at = 0;
+  while (at < readme.length) {
+    const next = readme.indexOf('\n', at);
+    const lineEnd = next < 0 ? readme.length : next + 1;
+    const line = readme.slice(at, lineEnd).replace(/\r?\n$/, '');
+    const fenced = FENCE.exec(line);
+    if (fence) {
+      if (fenced && fenced[1]![0] === fence.char && fenced[1]!.length >= fence.size && !fenced[2]!.trim()) fence = null;
+    } else if (fenced && !(fenced[1]![0] === '`' && fenced[2]!.includes('`'))) {
+      fence = { char: fenced[1]![0]!, size: fenced[1]!.length };
+      rule = null;
+    } else {
+      const text = MARKER_LINE.exec(line)?.[1] ?? null;
+      const pair = text === null ? undefined : MARKERS.find((marker) => marker.start === text);
+      // A later opening marker starts the block afresh: the one before it never closed, and stays the author's text.
+      if (pair) {
+        if (open) unclosed += 1;
+        open = { at, end: pair.end };
+      } else if (open && text === open.end) {
+        blocks.push([open.at, at + line.length]);
+        open = null;
+      }
+      if (LEGACY_RULE.test(line)) rule = at;
+      else if (rule !== null && LEGACY_HEADING.test(line)) {
+        legacy ??= rule;
+        rule = null;
+      } else if (line.trim()) rule = null;
+    }
+    at = lineEnd;
+  }
+  return { blocks, unclosed: unclosed + (open ? 1 : 0), openFence: fence !== null, legacy };
+}
+
+/** How many opening markers of the README's generated block never close (the page leaves their text as written). */
+export function unclosedUsageMarkers(readme: string): number {
+  return scanUsage(readme).unclosed;
+}
+
+/**
+ * Whether the README ends inside a code fence that never closes. The page then leaves the README as written, since a
+ * block appended there would be part of the author's fence, and `check` warns until the fence is closed.
+ */
+export function unclosedCodeFence(readme: string): boolean {
+  return scanUsage(readme).openFence;
+}
+
+/**
+ * The README without its generated blocks. Text outside them is kept; a README whose only marker never closes comes
+ * back exactly as it was.
+ */
+export function stripUsageBlock(readme: string): string {
+  const { blocks, openFence, legacy } = scanUsage(readme);
+  if (!blocks.length) {
+    if (MARKERS.some((marker) => readme.includes(marker.start))) return readme;
+    // Published systems delimit the generated tail with a rule and that heading, and it runs to the end. It is cut only
+    // outside code, and only when the README does not end inside an open fence: then its end is not known.
+    return legacy === null || openFence ? readme : readme.slice(0, legacy).trimEnd() + '\n';
+  }
+  let out = readme.slice(0, blocks[0]![0]).trimEnd();
+  blocks.forEach(([, to], i) => {
+    const rest = readme.slice(to, blocks[i + 1]?.[0] ?? readme.length).trim();
+    if (rest) out += `\n\n${rest}`;
+  });
+  return `${out}\n`;
+}
+
+/**
+ * The README with `block` as its generated block (replacing any previous one). A README that ends inside a code fence
+ * that never closes comes back as it was: the block would land inside the fence, and the fence is the author's to close.
+ */
 export function withUsageBlock(readme: string, block: string): string {
+  if (unclosedCodeFence(readme)) return readme;
   const body = stripUsageBlock(readme).trimEnd();
   return `${body ? `${body}\n\n` : ''}${USAGE_START}\n${block.trim()}\n${USAGE_END}\n`;
 }
@@ -258,6 +350,33 @@ export function buildApiCards(input: GenerateInput): Record<string, string> {
 /* All generated files                                                         */
 /* -------------------------------------------------------------------------- */
 
+/** The `api/` cards with fixed names. */
+const FIXED_CARDS = new Set(['api/README.md', 'api/tokens.md', 'api/assets.md', 'api/icons.md']);
+
+/**
+ * True for a path {@link generateSystemFiles} writes: `tokens.css`, `manifest.json` and the `api/` cards it makes
+ * (fixed cards, `api/components/<Comp>.md`, `api/assets/<group>.md`). Any other file under `api/` (notes brought
+ * with an imported system, a picture) is a person's: never regenerated, never removed.
+ */
+export function isGeneratedPath(path: string): boolean {
+  if (path === 'tokens.css' || path === 'manifest.json' || FIXED_CARDS.has(path)) return true;
+  const component = /^api\/components\/([^/]+)\.md$/.exec(path);
+  if (component) return COMPONENT_NAME.test(component[1]!);
+  return /^api\/assets\/[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?\.md$/.test(path);
+}
+
+/**
+ * True when the parsed index is a system kept in files that the generator may write over: it has the marker,
+ * version 3 or later, layout `"files"` and no content envelope still to unpack. Anything else (a legacy or
+ * partly converted index) is left as it is, as the page leaves it read-only.
+ */
+export function isGeneratableIndex(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !hasMarker(raw)) return false;
+  const fields = raw as Record<string, unknown>;
+  const envelope = fields.content !== null && typeof fields.content === 'object' && !Array.isArray(fields.content);
+  return typeof fields.v === 'number' && fields.v >= 3 && fields.layout === 'files' && !envelope;
+}
+
 /** What {@link generateSystemFiles} reads. */
 export interface GenerateFilesInput {
   /** Project files by path: text files with their text; binary files may map to any string. */
@@ -269,8 +388,11 @@ export interface GenerateFilesInput {
 /**
  * Every generated file as it should be now: `tokens.css`, `manifest.json`,
  * the `api/` cards and the README with its usage block. `null` removes a
- * file (an `api/` card of a component that is gone). Returns nothing when
- * there is no readable index.
+ * file (an `api/` card of a component or asset group that is gone; other
+ * files under `api/` are left alone, see {@link isGeneratedPath}). Returns
+ * nothing when there is no readable index, or when the index is not yet a
+ * system kept in files ({@link isGeneratableIndex}): nothing is written over
+ * a legacy system before its clean-up.
  *
  * The page calls this on every save; `open-artifacts generate` calls it for
  * agents that edited files with the page closed. Both write the same bytes.
@@ -281,7 +403,9 @@ export function generateSystemFiles({ files, fallbackTitle }: GenerateFilesInput
   if (indexText === undefined) return out;
   let index: SystemIndex;
   try {
-    index = normalizeSystemIndex(JSON.parse(indexText));
+    const raw = JSON.parse(indexText) as unknown;
+    if (!isGeneratableIndex(raw)) return out;
+    index = normalizeSystemIndex(raw);
   } catch {
     return out;
   }
@@ -302,7 +426,7 @@ export function generateSystemFiles({ files, fallbackTitle }: GenerateFilesInput
   out['manifest.json'] = `${JSON.stringify(buildManifest(index, files, previous), null, 2)}\n`;
 
   const cards = buildApiCards(input);
-  for (const path of files.keys()) if (path.startsWith('api/') && !(path in cards)) out[path] = null;
+  for (const path of files.keys()) if (isGeneratedPath(path) && path.startsWith('api/') && !(path in cards)) out[path] = null;
   Object.assign(out, cards);
 
   const { readme } = listSections(files);

@@ -18,7 +18,7 @@
  *   handled like a conflict.
  */
 
-import { hasMarker, fileRole, generateSystemFiles } from '@openartifactsai/design-system-core';
+import { hasMarker, fileRole, generateSystemFiles, isGeneratedPath } from '@openartifactsai/design-system-core';
 import { isArtifactError, type ConflictPath, type PublishBatch } from '@openartifactsai/runtime';
 import { toast } from '@openartifactsai/ui';
 import { dirtyPaths, fromDisk, isDirty, toDisk, useFiles, type AckFile, type FilesState, type ListedFile } from '../state/files.ts';
@@ -40,9 +40,9 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let saving: Promise<void> | null = null;
 let offlineDelay = 2_000;
 
-/** Files the page writes itself; agents never do. */
+/** Files the page writes itself; agents never do. Other files under `api/` are a person's. */
 export function isGenerated(path: string): boolean {
-  return path === 'tokens.css' || path === 'manifest.json' || path.startsWith('api/');
+  return isGeneratedPath(path);
 }
 
 /** Text files read at load. */
@@ -209,8 +209,8 @@ function generatedFiles(indexText: string | undefined): Record<string, string | 
   const disk = state.server['manifest.json'];
   if (disk !== undefined) files.set('manifest.json', disk);
   const out = generateSystemFiles({ files, fallbackTitle: state.title });
-  // Cards of components that are gone, including ones never loaded.
-  for (const path of Object.keys(state.listing)) if (path.startsWith('api/') && !(path in out)) out[path] = null;
+  // Cards of components that are gone, including ones never loaded; other files under api/ stay.
+  for (const path of Object.keys(state.listing)) if (path.startsWith('api/') && isGeneratedPath(path) && !(path in out)) out[path] = null;
   // The README is rewritten only once its text is here.
   if (model.readme && typeof state.texts[model.readme.path] !== 'string') delete out[model.readme.path];
   return out;

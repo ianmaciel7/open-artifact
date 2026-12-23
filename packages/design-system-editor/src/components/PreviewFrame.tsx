@@ -15,7 +15,7 @@
  */
 
 import { AlertTriangle } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { compileTokensCss, parseCardMarker, type Library } from '@openartifactsai/design-system-core';
 import { Button, cn } from '@openartifactsai/ui';
 import { useModel, type SystemModel } from '../state/model.ts';
@@ -24,7 +24,7 @@ import { askToFixPreview } from '../services/agent.ts';
 import { useView } from '../state/view.ts';
 import { useFiles } from '../state/files.ts';
 import { useHostedFonts } from '../services/fonts.ts';
-import { liveScript } from '../lib/live-props.ts';
+import { liveScript, LivePropsLink } from '../lib/live-props.ts';
 import { previewErrorScript } from '../lib/preview-errors.ts';
 import { PREVIEW_FOCUS_HOLD } from '../lib/preview-focus.ts';
 
@@ -204,7 +204,8 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
 /**
  * A component rendered from the bundle with the given props (the live
  * props popover): the frame loads once per system head and re-renders on
- * each props change by message, without a reload.
+ * each props change by message, without a reload. Props that change while
+ * a document loads are sent once it says it is ready (`LivePropsLink`).
  */
 export function LivePropsFrame({ component, props, height = 160, className }: { component: string; props: Record<string, unknown>; height?: number; className?: string }) {
   const head = useSystemHead();
@@ -214,24 +215,36 @@ export function LivePropsFrame({ component, props, height = 160, className }: { 
   const id = useMemo(() => `live-${++nextId}`, []);
   const latest = useRef(props);
   latest.current = props;
-  // The first props go in the document; later ones by message.
-  const srcDoc = useMemo(() => previewDocument(component, `<div id="root" style="padding:16px"></div>${liveScript(namespace, component, latest.current, id)}`, head, id), [component, namespace, head, id]);
+  // Each document the frame loads has its own id, so the page ignores what an older one says.
+  const generation = useRef(0);
+  // The first props go in the document; later ones by message, once the document listens.
+  const doc = useMemo(() => {
+    const docId = `${id}.${++generation.current}`;
+    const written = latest.current;
+    return { id: docId, props: written, srcDoc: previewDocument(component, `<div id="root" style="padding:16px"></div>${liveScript(namespace, component, written, docId)}`, head, docId) };
+  }, [component, namespace, head, id]);
+  const link = useMemo(() => new LivePropsLink((message) => frame.current?.contentWindow?.postMessage(message, '*')), []);
+  useLayoutEffect(() => {
+    link.load(doc.id, doc.props);
+    setError(null);
+  }, [link, doc]);
   useEffect(() => {
     setError(null);
-    frame.current?.contentWindow?.postMessage({ id, openArtifactsProps: props }, '*');
-  }, [props, id]);
-  useEffect(() => {
+    link.update(props);
+  }, [link, props]);
+  // Listening from the commit on, so a document that loads at once is still heard saying it is ready.
+  useLayoutEffect(() => {
     const onMessage = (event: MessageEvent): void => {
-      const data = event.data as { openArtifactsPreviewError?: string; id?: string } | null;
-      if (event.source !== frame.current?.contentWindow || !data || data.id !== id || typeof data.openArtifactsPreviewError !== 'string') return;
-      setError(data.openArtifactsPreviewError);
+      if (event.source !== frame.current?.contentWindow) return;
+      const failure = link.receive(event.data);
+      if (failure) setError(failure.error);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [id]);
+  }, [link]);
   return (
     <div className={cn('relative', className)}>
-      <iframe ref={frame} title={`${component} with live props`} sandbox="allow-scripts allow-same-origin" srcDoc={srcDoc} className="block w-full border-0 bg-surface" style={{ height }} />
+      <iframe ref={frame} title={`${component} with live props`} sandbox="allow-scripts allow-same-origin" srcDoc={doc.srcDoc} className="block w-full border-0 bg-surface" style={{ height }} />
       {error ? (
         <div className="absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-danger/10 px-2 py-1 text-[11px] text-danger">
           <AlertTriangle className="size-3 shrink-0" />
