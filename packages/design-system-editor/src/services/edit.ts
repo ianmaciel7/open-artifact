@@ -14,11 +14,14 @@ import {
   removeAssetRecord,
   renameAssetRecord,
   sameAssetName,
+  plainValueProblem,
   serializeTokens,
   setThemedValue,
   themedValueProblem,
+  updateEntry,
   type AssetGroup,
   type AssetItem,
+  type ListFamily,
   type RawTokens,
 } from '@openartifactsai/design-system-core';
 import { toast } from '@openartifactsai/ui';
@@ -31,16 +34,21 @@ import { prepareFontImport } from '../lib/font-import.ts';
 
 const INDEX = 'design-system.json';
 
-/** Edits `tokens.json`. Same-key edits in quick succession are one undo step. */
-export function editTokens(update: (raw: RawTokens) => RawTokens, key?: string): void {
+/**
+ * Edits `tokens.json`. Same-key edits in quick succession are one undo step.
+ * Returns `false` when the file cannot be edited here (the page says why), so
+ * a field that typed the edit can show the stored value again.
+ */
+export function editTokens(update: (raw: RawTokens) => RawTokens, key?: string): boolean {
   const model = deriveModel(useFiles.getState());
   if (model.tokensError) {
     toast.add({ title: 'tokens.json cannot be edited here', description: model.tokensError });
-    return;
+    return false;
   }
   const next = update(model.raw);
-  if (next === model.raw) return;
+  if (next === model.raw) return true;
   useFiles.getState().edit({ 'tokens.json': serializeTokens(next) }, key);
+  return true;
 }
 
 /**
@@ -49,17 +57,43 @@ export function editTokens(update: (raw: RawTokens) => RawTokens, key?: string):
  * shadow its plain-value check refuses, an alias of a missing token, of the
  * token itself, or one that closes a circle) is refused with the reason, even
  * when the file already holds it, and `tokens.json` is left as it was.
+ * Returns `false` when nothing was saved, which is what `CommitInput` needs
+ * to show the stored value again instead of the refused text.
  */
-export function editThemedValue(family: 'color' | 'shadow', name: string, value: string, theme: string | null, key?: string): void {
+export function editThemedValue(family: 'color' | 'shadow', name: string, value: string, theme: string | null, key?: string): boolean {
   const model = deriveModel(useFiles.getState());
   if (!model.tokensError) {
     const problem = themedValueProblem(model.raw, family, name, value, theme);
     if (problem) {
       toast.add({ title: `${value} was not saved`, description: problem });
-      return;
+      return false;
     }
   }
-  editTokens((raw) => setThemedValue(raw, family, name, value, theme), key);
+  return editTokens((raw) => setThemedValue(raw, family, name, value, theme), key);
+}
+
+/**
+ * Sets a list-family value typed on the page (`spacing`, `radius`, an extra
+ * family): a number is stored as a number, anything else as trimmed text,
+ * and an empty value is ignored. A value the page would not keep (the
+ * normalizer would drop the token) is refused with what the family accepts,
+ * and `tokens.json` is left as it was. Returns `false` when nothing was
+ * saved, which is what `CommitInput` needs to show the stored value again
+ * instead of the refused text.
+ */
+export function editPlainValue(family: ListFamily, name: string, text: string, key?: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  const value = /^-?\d+(\.\d+)?$/.test(trimmed) ? Number(trimmed) : trimmed;
+  const model = deriveModel(useFiles.getState());
+  if (!model.tokensError) {
+    const problem = plainValueProblem(model.raw, family, name, value);
+    if (problem) {
+      toast.add({ title: `${trimmed} was not saved`, description: problem });
+      return false;
+    }
+  }
+  return editTokens((raw) => updateEntry(raw, family, name, { value }), key);
 }
 
 /** Edits the index as raw JSON (unknown keys kept). */
