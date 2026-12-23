@@ -36,6 +36,9 @@ const MARKER_LINE = /^ {0,3}(\S.*?)\s*$/;
 /** The rule and heading that start the generated tail of a published system's README, which has no markers. */
 const LEGACY_RULE = /^---\s*$/;
 const LEGACY_HEADING = /^ {0,3}## Consuming this system \(generated — do not edit\)\s*$/;
+/** A level-one or level-two heading; in a published tail, one not marked generated is the author's again. */
+const TOP_HEADING = /^ {0,3}#{1,2}(?:\s|$)/;
+const GENERATED_HEADING = /\(generated — do not edit\)\s*$/;
 
 interface UsageScan {
   /** The generated blocks, as `[from, to)` ranges. */
@@ -46,6 +49,8 @@ interface UsageScan {
   openFence: boolean;
   /** Where a published system's markerless tail starts (its rule line), if there is one outside fences. */
   legacy: number | null;
+  /** Where that tail ends: its first level-one or level-two heading, outside fences, not marked generated. */
+  legacyEnd: number | null;
 }
 
 /**
@@ -61,6 +66,7 @@ function scanUsage(readme: string): UsageScan {
   let open: { at: number; end: string } | null = null;
   let rule: number | null = null;
   let legacy: number | null = null;
+  let legacyEnd: number | null = null;
   let at = 0;
   while (at < readme.length) {
     const next = readme.indexOf('\n', at);
@@ -83,6 +89,7 @@ function scanUsage(readme: string): UsageScan {
         blocks.push([open.at, at + line.length]);
         open = null;
       }
+      if (legacy !== null && legacyEnd === null && TOP_HEADING.test(line) && !GENERATED_HEADING.test(line)) legacyEnd = at;
       if (LEGACY_RULE.test(line)) rule = at;
       else if (rule !== null && LEGACY_HEADING.test(line)) {
         legacy ??= rule;
@@ -91,7 +98,13 @@ function scanUsage(readme: string): UsageScan {
     }
     at = lineEnd;
   }
-  return { blocks, unclosed: unclosed + (open ? 1 : 0), openFence: fence !== null, legacy };
+  return { blocks, unclosed: unclosed + (open ? 1 : 0), openFence: fence !== null, legacy, legacyEnd };
+}
+
+/** The README's line ending, from its first line: generated text is written with it, so a CRLF file stays CRLF. */
+function lineEnding(readme: string): string {
+  const first = readme.indexOf('\n');
+  return first > 0 && readme[first - 1] === '\r' ? '\r\n' : '\n';
 }
 
 /** How many opening markers of the README's generated block never close (the page leaves their text as written). */
@@ -112,29 +125,36 @@ export function unclosedCodeFence(readme: string): boolean {
  * back exactly as it was.
  */
 export function stripUsageBlock(readme: string): string {
-  const { blocks, openFence, legacy } = scanUsage(readme);
+  const { blocks, openFence, legacy, legacyEnd } = scanUsage(readme);
+  const eol = lineEnding(readme);
   if (!blocks.length) {
     if (MARKERS.some((marker) => readme.includes(marker.start))) return readme;
-    // Published systems delimit the generated tail with a rule and that heading, and it runs to the end. It is cut only
-    // outside code, and only when the README does not end inside an open fence: then its end is not known.
-    return legacy === null || openFence ? readme : readme.slice(0, legacy).trimEnd() + '\n';
+    // Published systems delimit the generated tail with a rule and that heading. It runs to the first level-one or
+    // level-two heading not marked generated (the author's notes after it are kept), else to the end. It is cut only
+    // outside code, and only when its end is known: not when the README ends inside a fence that opened in the tail.
+    if (legacy === null || (legacyEnd === null && openFence)) return readme;
+    const before = readme.slice(0, legacy).trimEnd();
+    if (legacyEnd === null) return `${before}${eol}`;
+    return before ? `${before}${eol}${eol}${readme.slice(legacyEnd)}` : readme.slice(legacyEnd);
   }
   let out = readme.slice(0, blocks[0]![0]).trimEnd();
   blocks.forEach(([, to], i) => {
     const rest = readme.slice(to, blocks[i + 1]?.[0] ?? readme.length).trim();
-    if (rest) out += `\n\n${rest}`;
+    if (rest) out += `${eol}${eol}${rest}`;
   });
-  return `${out}\n`;
+  return `${out}${eol}`;
 }
 
 /**
- * The README with `block` as its generated block (replacing any previous one). A README that ends inside a code fence
+ * The README with `block` as its generated block (replacing any previous one), written with the README's line ending. A README that ends inside a code fence
  * that never closes comes back as it was: the block would land inside the fence, and the fence is the author's to close.
  */
 export function withUsageBlock(readme: string, block: string): string {
   if (unclosedCodeFence(readme)) return readme;
+  const eol = lineEnding(readme);
   const body = stripUsageBlock(readme).trimEnd();
-  return `${body ? `${body}\n\n` : ''}${USAGE_START}\n${block.trim()}\n${USAGE_END}\n`;
+  const lines = [USAGE_START, ...block.trim().split(/\r?\n/), USAGE_END];
+  return `${body ? `${body}${eol}${eol}` : ''}${lines.join(eol)}${eol}`;
 }
 
 /** What the generators read. */

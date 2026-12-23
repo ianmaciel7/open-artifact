@@ -20,7 +20,7 @@ Refused (`open-artifacts check` error): dot-prefixed segments (`.git`, `.env`…
 | `tokens.json` | THE tokens | grammar below; ≤512 KB |
 | `manifest.json` | GENERATED catalogue | shape below; rewritten on every save and by `open-artifacts generate` |
 | `tokens.css`, `api/**` | GENERATED | `tokens.css` as compiled below; `api/` cards: Reading a design system. Only card names are generated (`api/README.md`, `tokens.md`, `assets.md`, `icons.md`, `components/<Comp>.md`, `assets/<group>.md`): a stale one is removed when the previous `manifest.json` listed its component or asset group (with no readable manifest, by its name alone); any other file under `api/`, or one at a card's name the last manifest never listed, is kept as it is |
-| `components/lib/*.js` | runtime libraries | listed in the index's `libraries[].file`. `libraries` names all previews load, React too: a listed `react`/`react-dom` 16–18 with no `file` loads from a version-pinned CDN build; any other must be here, listed `{"name","version","global","file"}`, else it never loads. Classic scripts, in order, before bundle.js; ≤2 MB each. |
+| `components/lib/*.js` | runtime libraries | listed in the index's `libraries[].file`. `libraries` names all previews load, React too: a listed `react`/`react-dom` 16–18 with no `file` and an exact `version` loads from a version-pinned CDN build; any other must be here, listed `{"name","version","global","file"}`, else it never loads. Classic scripts, in order, before bundle.js; ≤2 MB each. |
 | `components/bundle.js` | ONE classic script | assigns `window.<namespace> = {…}`; reads `window.React`/`ReactDOM`; no `import`/`export` (error), no network; no literal `</script` / `<!--` (consumers inline it; warning). Line 1 may be `/* @ds-bundle: {"format":4,"namespace":"…","components":[{"name":"…"}]} */`: the component order; its `namespace` should match the index's (warning), and the index's wins. ≤6 MB. |
 | `components/bundle.css` | optional stylesheet | loaded after tokens.css (`craft.md`: One source); ≤2 MB |
 | `components/index.d.ts` | types | documentation, not type-checked, not read by the page |
@@ -154,7 +154,8 @@ preview rule.
   page's origin with tokens.css, the fonts, bundle.css, the libraries and the bundle preloaded; by URL it loads only
   Google Fonts and the system's files (a file: `../../<path>`; an upload: `/_blob/<id>`; a script: `./x.js`)),
   nothing else from a CDN. Listed `react`, `react-dom` 16–18 with no `file` load from a version-pinned CDN build
-  (`cdn.jsdelivr.net/npm/<name>@<version>/umd/…`), so give an exact `version`; to carry them, put both in
+  (`cdn.jsdelivr.net/npm/<name>@<version>/umd/…`), so give an exact `version` (`18.3.1`): a range (`^18.2.0`), a
+  tag (`latest`) or another major loads nothing, and `check` reports it as an error; to carry them, put both in
   `components/lib/` with a `file` (both or neither). Any other library must be a file there, entry per
   the table above, else it never loads and the previews that need it fail.
   A library built for another React (React 19 ships no UMD build): bundle `react` → `window.React` and `react-dom`

@@ -8,7 +8,9 @@ import { unclosedCodeFence, unclosedUsageMarkers } from './generate.ts';
 import { normalizeTokens } from './tokens.ts';
 import {
   COMPONENT_NAME,
+  EXACT_VERSION,
   MAX_SECTIONS,
+  cdnLibraryUrl,
   fileRole,
   SYSTEM_VERSION,
   hasMarker,
@@ -89,6 +91,8 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
           if (typeof lib.file !== 'string' || !lib.file.startsWith('components/lib/') || !files.has(lib.file)) issue(`libraries[${i}] must point to an existing file under components/lib/.`);
           if (lib.global !== undefined && (typeof lib.global !== 'string' || !COMPONENT_NAME.test(lib.global))) issue(`libraries[${i}].global must be a JavaScript identifier.`);
         } else if (lib.name !== 'react' && lib.name !== 'react-dom') issue(`libraries[${i}] needs a local file for ${lib.name}.`);
+        else if (!EXACT_VERSION.test(lib.version)) issue(`libraries[${i}] loads ${lib.name} from the CDN, so it needs an exact version such as 18.3.1, not "${lib.version}"; the page loads no unpinned build.`);
+        else if (!cdnLibraryUrl(lib as { name: string; version: string })) issue(`libraries[${i}]: the CDN has ${lib.name} builds for React 16 to 18 only; carry ${lib.name} ${lib.version} as a file under components/lib/.`);
       }
       const records = (value: unknown, location: string, prefix = ''): void => {
         if (value === undefined) return;

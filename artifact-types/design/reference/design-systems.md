@@ -82,6 +82,9 @@ canvas) or the change (a canvas that exists).
    on an artboard that links both: every name is global on `:root`, so the one linked last wins. `check` warns
    "Token collision" there. Never settle it by link order: ask which system to follow where they overlap, or keep
    them on separate artboards (SKILL.md step 1); the editor's swatches of such a token write the literal colour.
+   Two systems in different folders whose bundles assign the same global (both headers name `Acme`) collide the same
+   way on an artboard that loads both: the bundle loaded last replaces the other's components. `check` warns
+   "Bundle collision" there; settle it as above, never by script order.
 
 A font the system keeps as an upload (`url("/_blob/…")` in its `tokens.css`) has no file under `project/`: it is
 `<its root>/_blobs/<id>.<ext>`. `open-artifacts upload` it into this canvas and give each artboard that uses it `@font-face`
@@ -91,7 +94,8 @@ Update: steps 1 to 4 again. The files land at the paths its README now gives and
 replaced; a copy never changes by itself. When only the system's files changed (same paths), `open-artifacts
 ds-sync <root> <namespace>` copies the changed ones again and stamps `copiedAt` (`--check` lists them first;
 `--from <system folder>` when the record's `artifact` is not found); `check` warns "Stale copy" while a copy is
-behind. When the update removes a script or stylesheet an artboard names,
+behind. It also writes the record's `files`, the copy's files it found in the system, so a file the system later
+drops is reported as removed while a note added to the copy is not; never write or edit `files` yourself. When the update removes a script or stylesheet an artboard names,
 change that artboard's tag to the file its README now names in its place, or take the tag out if it names none.
 An open canvas takes the new files in at once.
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseDcDocument, parseTemplate } from '@openartifactsai/dc';
 import { applyOp, type BoardOp } from '../src/lib/ops.ts';
-import { acceptsChildren, describeElement, isHiddenLayer, renameOp, reorderOp, visibilityOps } from '../src/lib/outline.ts';
+import { acceptsChildren, buildOutline, describeElement, isHiddenLayer, renameOp, reorderOp, visibilityOps, type OutlineNode } from '../src/lib/outline.ts';
 
 const board = (template: string) => `<!doctype html>
 <html lang="en">
@@ -164,6 +164,18 @@ describe('layers: component identification', () => {
   it('shows the name of a statically bound Design System instance', () => {
     const model = parseTemplate('<x-import component-from-global-scope="Acme.Navigation.Item"></x-import>');
     assert.deepEqual(describeElement(model.elements[0]!), { name: 'Navigation.Item', glyph: 'component' });
+  });
+
+  const names = (nodes: OutlineNode[]): string[] => nodes.flatMap((node) => [node.name, ...names(node.children)]);
+
+  it('names an instance with its design system when two systems on the artboard share the name', () => {
+    const model = parseTemplate('<div><x-import component-from-global-scope="Acme.Badge"></x-import></div><x-import component-from-global-scope="Other.Badge"></x-import><x-import component-from-global-scope="Acme.Button"></x-import>');
+    assert.deepEqual(names(buildOutline(model)), ['Group', 'Acme.Badge', 'Other.Badge', 'Button']);
+  });
+
+  it('keeps the short name when every instance of it comes from one system', () => {
+    const model = parseTemplate('<x-import component-from-global-scope="Acme.Badge"></x-import><x-import component-from-global-scope="Acme.Badge"></x-import><x-import component-from-global-scope="Other.Button"></x-import>');
+    assert.deepEqual(names(buildOutline(model)), ['Badge', 'Badge', 'Button']);
   });
 
   it('keeps a generic name for dynamic and unspecified components', () => {

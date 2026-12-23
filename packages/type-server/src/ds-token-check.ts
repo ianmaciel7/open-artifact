@@ -1,4 +1,4 @@
-import { compileTokensCss, normalizeTokens, tokensCssDeclarations } from '@openartifactsai/design-system-core';
+import { compileTokensCss, normalizeTokens, parseBundleHeader, tokensCssDeclarations } from '@openartifactsai/design-system-core';
 import type { CheckFinding } from './types.ts';
 
 const generatedHeader = /^\/\* [^\r\n]* — generated from tokens\.json \*\/\r?\n/;
@@ -34,6 +34,7 @@ export function installedTokenFindings(files: ReadonlyMap<string, string>): Chec
     }
   }
   findings.push(...tokenCollisionFindings(files, [...seen]));
+  findings.push(...bundleCollisionFindings(files, [...seen]));
   findings.push(...unknownTokenFindings(files, [...seen]));
   return findings;
 }
@@ -175,6 +176,46 @@ function tokenCollisionFindings(files: ReadonlyMap<string, string>, namespaces: 
       level: 'warning',
       message: `Token collision: ${copies} declare ${shown} differently, and this artboard links both tokens.css; the one linked last wins, so the other system's styles change. Ask which system to follow there, or keep the systems on separate artboards; check did not change any files.`,
     });
+  }
+  return findings;
+}
+
+/** `ds/<folder>/…`: a file of an installed copy. */
+const copyPath = /^ds\/([a-z0-9][a-z0-9_-]{0,63})\//i;
+
+/**
+ * Two installed copies, in different folders, whose bundles assign the same
+ * global (`window.<Ns>`), loaded by the same artboard (#69): the bundle loaded
+ * last replaces the other's components, whatever folder each came from. The
+ * global is read from each bundle's `@ds-bundle` header; a script without one
+ * is not guessed at. Only reported where an artboard loads both; nothing is
+ * renamed or chosen.
+ */
+function bundleCollisionFindings(files: ReadonlyMap<string, string>, namespaces: readonly string[]): CheckFinding[] {
+  const recorded = new Set(namespaces);
+  const findings: CheckFinding[] = [];
+  for (const [file, text] of files) {
+    if (!file.endsWith('.html') || file.startsWith('ds/')) continue;
+    const folders = new Map<string, Set<string>>();
+    for (const script of parseMarkup(text).scripts) {
+      if (script.src === null) continue;
+      const path = resolvePath(file, script.src);
+      const folder = copyPath.exec(path ?? '')?.[1]?.toLowerCase();
+      if (!path || !folder || !recorded.has(folder)) continue;
+      const global = parseBundleHeader(files.get(path) ?? '')?.namespace;
+      if (typeof global !== 'string' || !global) continue;
+      if (!folders.has(global)) folders.set(global, new Set());
+      folders.get(global)!.add(folder);
+    }
+    for (const [global, set] of folders) {
+      if (set.size < 2) continue;
+      const copies = [...set].sort().map((folder) => `ds/${folder}/`).join(' and ');
+      findings.push({
+        file,
+        level: 'warning',
+        message: `Bundle collision: ${copies} both assign window.${global}, and this artboard loads both bundles; the one loaded last replaces the other's components. Ask which system to use there, or keep the systems on separate artboards; check did not change any files.`,
+      });
+    }
   }
   return findings;
 }

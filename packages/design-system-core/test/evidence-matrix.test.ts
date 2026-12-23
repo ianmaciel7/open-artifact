@@ -156,6 +156,31 @@ describe('design system evidence matrix', () => {
     }
   });
 
+  it('backs each kind of evidence with what it names: an E2E test for local, a unit test for editor mock', () => {
+    for (const row of table(section(text(), 'Matrix'))) {
+      const id = row['ID']!;
+      const kinds = row['Evidence']!.split(', ');
+      const linked = links(row['Open Artifacts entry point and evidence']!).map(withoutFragment);
+      if (kinds.includes('local')) assert.ok(linked.some((url) => /(^|\/)e2e\/[^/]+\.test\.mjs$/.test(url)), `${id} is local, so it links the E2E test`);
+      if (kinds.includes('editor mock')) assert.ok(linked.some((url) => /(^|\/)packages\/[^/]+\/test\/[^/]+\.test\.ts$/.test(url)), `${id} is an editor mock, so it links the unit test`);
+      // A deployed host or Claude itself is evidence only with a recorded observation, and this matrix records none yet.
+      for (const kind of ['hosted', 'production']) {
+        if (kinds.includes(kind)) assert.ok(/\]\(#observations\)/.test(row['Open Artifacts entry point and evidence']!), `${id} is ${kind}, so it links its entry under Observations`);
+      }
+    }
+  });
+
+  it('names as audited the revision of its newest version', () => {
+    const doc = text();
+    const version = doc.match(/^\*\*Matrix version:\*\* (\d+)$/m)![1]!;
+    const audited = doc.match(/^\*\*Revision audited:\*\* `([0-9a-f]{40})`/m)![1]!;
+    const history = table(section(doc, 'Version history'));
+    const newest = history[history.length - 1]!;
+    assert.equal(newest['Version'], version, 'the last row of the version history is the current version');
+    assert.equal(newest['Revision audited'], `\`${audited}\``, 'the current version audited the revision the header names');
+    assert.deepEqual(history.map((row) => Number(row['Version'])), history.map((_, i) => i + 1), 'versions count up from 1');
+  });
+
   it('lists the remaining work by row, and only rows that are not present', () => {
     const doc = text();
     const status = new Map(table(section(doc, 'Matrix')).map((row) => [row['ID']!, row['Status']!]));

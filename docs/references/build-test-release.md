@@ -17,6 +17,7 @@ npm run build                  # Full build: cli, support, editors, types, shell
 node scripts/build-skill.mjs   # The skill (skills/open-artifacts/) and its OMP rendering (plugins/omp/skills/)
 node scripts/build-plugins.mjs # Build unified skill + dist/plugins/<name>/ + marketplace manifests
 node scripts/build-action-matrix.mjs   # docs/references/mcp-action-matrix.md (--check: fail when stale, write nothing)
+node scripts/editor-typography.mjs --write   # the chrome typography table in docs/references/editor-typography-audit.md
 ```
 
 `docs/references/mcp-action-matrix.md` (which tools and actions the local daemon and a hosted server offer, and what
@@ -25,6 +26,11 @@ the protocol's tool definitions, the host's `definitions()`, `HOSTED_ARGS` and `
 actions per type). After changing a tool, an action, a hosted argument list or a refusal, run
 `node scripts/build-action-matrix.mjs` and commit the file: `packages/host/test/action-matrix.test.ts` fails when it is
 stale or when an action is neither handled nor refused by the host.
+
+The chrome typography table in `docs/references/editor-typography-audit.md` (each page's first body and monospace
+family, whether the page declares that face, its `font-control` weight) is compiled from the stylesheets with Tailwind.
+After changing a font token or an editor's stylesheet, run `node scripts/editor-typography.mjs --write` and commit the
+file: `scripts/editor-typography.test.mjs` fails when it is stale.
 
 `scripts/build.mjs` keeps existing editor outputs in place while rebuilding each editor (cleaning only unknown folders under `dist/server/editors/`) and verifies every server-backed type in `dist/server/` at the end of a full build. `scripts/vendor-types.mjs`, `scripts/build-skill.mjs`, `scripts/build-plugins.mjs`, `scripts/build-npm.mjs`, `scripts/build-sea.mjs`, `plugins/dsh/scripts/build.mjs`, and `apps/desktop/scripts/build-runtime.ts` all fail fast if any built-in editor (`editors/<type>/index.html`) or required runtime file is missing, so partial or concurrent builds cannot produce broken skills, plugins, npm packages, or desktop runtimes.
 
@@ -154,6 +160,12 @@ replaces its run in progress, and a run is stopped after 20 minutes. Its job che
 workflow runs the E2E suites on pull requests or pushes; they need Chrome. Linux Check offers the `visual_audit` manual input for just the visual audit suite. Run other suites yourself for the types a change touches. The Cloudflare
 suites also need `cd deploy/cloudflare && npm ci`; without it they skip, and `npm run e2e` lists them after its totals
 with the reason.
+
+Two more workflows keep issues and pull requests tied together (the rule is in `AGENTS.md`). Issue branch
+(`.github/workflows/issue-branch.yml`, `scripts/issue-branch.mjs`) creates a linked `issue/N-…` branch from `main` when
+the owner, a member or a collaborator opens an issue, or by hand for any issue number. Linked issue
+(`.github/workflows/pr-linked-issue.yml`) is a read-only check that fails their pull requests that are linked to no issue.
+Forks, Dependabot, other authors and unlinked pull requests opened before `RULE_START` (in that file) pass with a notice.
 
 #### Tests that also run on Windows
 

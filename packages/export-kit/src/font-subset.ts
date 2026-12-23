@@ -185,13 +185,17 @@ function faceCaptureEmbedding(r: Reader, start: number, minTableOffset: number, 
     os2 = offset;
   }
   if (os2 === undefined) return 'default';
-  const fsType = r.u16(os2 + 8);
+  return fsTypeEmbedding(r.u16(os2 + 8));
+}
+
+/** What an OS/2 `fsType` allows a capture to do with the font. */
+function fsTypeEmbedding(fsType: number): CaptureEmbedding {
   // Preview/print is acceptable for this transient image capture; a contradictory restricted bit fails closed.
   if (fsType & 0x0202) return 'blocked';
   return fsType & 0x0100 ? 'whole' : 'default';
 }
 
-/** Honor OpenType OS/2 flags for raw single-face fonts and collections. Compressed containers retain existing behavior. */
+/** Honor OpenType OS/2 flags for raw single-face fonts and collections. WOFF and WOFF2 are `default` here; {@link fontCaptureEmbedding} also reads WOFF. */
 export function sfntCaptureEmbedding(font: Uint8Array): CaptureEmbedding {
   const r = new Reader(font);
   if (r.length < 4) return 'default';
@@ -219,6 +223,67 @@ export function sfntCaptureEmbedding(font: Uint8Array): CaptureEmbedding {
     return 'whole';
   } catch {
     return 'blocked';
+  }
+}
+
+const WOFF_SIGNATURE = 0x774f4646; // 'wOFF'
+/** The largest OS/2 table inflated to read its flags (version 5 is 100 bytes). */
+const MAX_OS2_LENGTH = 64 * 1024;
+
+/**
+ * {@link sfntCaptureEmbedding} for any font file a page may name: raw fonts
+ * and collections as there, and WOFF 1.0 files by their OS/2 table, stored as
+ * is or zlib-compressed (inflated with `DecompressionStream`). A WOFF whose
+ * OS/2 table cannot be read is `'blocked'`, as a damaged raw font is. WOFF2
+ * (Brotli and transformed tables) is not read: it stays `'default'`.
+ */
+export async function fontCaptureEmbedding(font: Uint8Array): Promise<CaptureEmbedding> {
+  const r = new Reader(font);
+  if (r.length < 4 || r.u32(0) !== WOFF_SIGNATURE) return sfntCaptureEmbedding(font);
+  try {
+    r.check(0, 44);
+    const count = r.u16(12);
+    if (r.u32(8) !== r.length || !count || r.u16(14) !== 0) return 'blocked';
+    const end = 44 + count * 20;
+    r.check(44, count * 20);
+    let os2: { offset: number; packed: number; length: number } | undefined;
+    for (let at = 44; at < end; at += 20) {
+      if (r.tag(at) !== 'OS/2') continue;
+      const offset = r.u32(at + 4), packed = r.u32(at + 8), length = r.u32(at + 12);
+      if (os2 || offset < end || packed > length || length < 10 || length > MAX_OS2_LENGTH) return 'blocked';
+      r.check(offset, packed);
+      os2 = { offset, packed, length };
+    }
+    if (!os2) return 'default';
+    const stored = font.subarray(os2.offset, os2.offset + os2.packed);
+    const table = os2.packed === os2.length ? stored : await inflated(stored, os2.length);
+    if (!table) return 'blocked';
+    return fsTypeEmbedding((table[8]! << 8) | table[9]!);
+  } catch {
+    return 'blocked';
+  }
+}
+
+/** zlib data inflated, or null unless it inflates to exactly `length` bytes. */
+async function inflated(data: Uint8Array, length: number): Promise<Uint8Array | null> {
+  if (typeof DecompressionStream !== 'function') return null;
+  try {
+    const reader = new Blob([data.slice()]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+    const out = new Uint8Array(length);
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.length > length) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      out.set(value, size);
+      size += value.length;
+    }
+    return size === length ? out : null;
+  } catch {
+    return null;
   }
 }
 
