@@ -146,7 +146,7 @@ What each capability does here, and what does not work on this computer, is in
   counts, a blank one does not), on this computer and on a site; with `db` declared too, the owner answers them there (`answer` and `answeredAt` are
   written). In its Notas tab the owner writes what is wrong with the page, as documents of `dev_notes`: read them, and
   mark each `status: "seen"` with a one-line `understood`, then `"fixing"`, then `"fixed"` with `done`
-  (`reference/capabilities.md`). Nobody else sees it, nor does the owner on a site
+  (`artifact-type/reference/capabilities.md`). Nobody else sees it, nor does the owner on a site
   while the artifact is public or shared by a link. Declare it only when the person asks for the Dev panel.
 - **Anything else** is unknown here: `use()` gives `null`.
 
