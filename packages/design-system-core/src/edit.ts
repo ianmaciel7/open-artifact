@@ -172,15 +172,20 @@ function acceptedPlainValue(family: ListFamily): string {
  * entry whose value its family cannot use (a length that is not one, a
  * radius other than a length or `full`, a value with `var()`), and the token
  * with it, so the edit is read back the same way; when it would drop this
- * token, the reason says what the family accepts. A wrong value of another
- * token is not blamed on the edit.
+ * token, the reason says what the family accepts. `name` is the clean name
+ * the page shows; the normalizer's note is matched by the entry the edit
+ * changes, as stored (`--md`, `.md`, ` md `). A wrong value of another token
+ * is not blamed on the edit.
  */
 export function plainValueProblem(raw: RawTokens, family: ListFamily, name: string, value: unknown): string | null {
   if (family === 'color' || family === 'shadow' || family === 'type') return null;
   if (!familyEntries(raw, family).some((entry) => cleanName(entry.name) === name)) return null;
   const next = updateEntry(raw, family, name, { value });
-  const head = `${family}: ${JSON.stringify(name)} = `;
-  return normalizeTokens(next).notes.some((note) => note.message.startsWith(head)) ? acceptedPlainValue(family) : null;
+  // The note names the entry as stored (`--md`, ` md `), and `updateEntry` changes every entry that cleans to `name`.
+  const heads = familyEntries(next, family)
+    .filter((entry) => cleanName(entry.name) === name)
+    .map((entry) => `${family}: ${JSON.stringify(entry.name)} = `);
+  return normalizeTokens(next).notes.some((note) => heads.some((head) => note.message.startsWith(head))) ? acceptedPlainValue(family) : null;
 }
 
 /** Restores inheritance for one secondary theme, keeping all other overrides. */

@@ -74,4 +74,22 @@ describe('typing a scale value', () => {
     assert.equal(edit.editPlainValue('spacing', 'md', '20px'), false);
     assert.equal(tokens(), '{x');
   });
+
+  for (const stored of ['md', '--md', '.md', ' md ']) {
+    it(`refuses a bad value for a token stored as ${JSON.stringify(stored)} and leaves tokens.json and undo as they were`, () => {
+      const text = `${JSON.stringify({ spacing: { tokens: [{ name: 'sm', value: 8 }, { name: stored, value: '16px' }] } }, null, 2)}\n`;
+      useFiles.getState().load({ title: 'T', readOnly: false, listing: { 'tokens.json': { hash: 'h1', size: text.length } }, server: { 'tokens.json': text } });
+      assert.equal(edit.editPlainValue('spacing', 'md', 'wide'), false, 'the field shows the stored value again');
+      assert.equal(tokens(), text, 'nothing was written');
+      assert.equal(useFiles.getState().undo.length, 0, 'no undo step for an edit that did not happen');
+      assert.equal(toasts.length, 1);
+      assert.equal(toasts[0]!.title, 'wide was not saved');
+      assert.equal(toasts[0]!.description, 'A spacing must be a length such as 16px or 1.5rem, or 0.');
+      // A valid value is still written, under the name as stored.
+      edit.editPlainValue('spacing', 'md', '24px');
+      const saved = JSON.parse(tokens()!).spacing.tokens[1];
+      assert.deepEqual([saved.name, saved.value], [stored, '24px']);
+      assert.equal(toasts.length, 1);
+    });
+  }
 });

@@ -52,6 +52,30 @@ describe('plainValueProblem', () => {
     assert.equal(plainValueProblem(raw, 'spacing', 'sm', 'wide'), SPACING_REASON, 'typing the same wrong value again is still refused');
   });
 
+  // The file may spell a name as the page shows it or not (`--md`, `.md`, ` md `): the normalizer cleans it, and its
+  // note names the entry as stored. The edit is judged by the entry it changes, whatever its spelling.
+  for (const stored of ['md', '--md', '.md', ' md ']) {
+    describe(`a token stored as ${JSON.stringify(stored)}`, () => {
+      const raw: RawTokens = { spacing: { tokens: [{ name: 'sm', value: 8 }, { name: stored, value: '16px' }] } };
+
+      it('refuses a value the page would drop, saying what a spacing accepts', () => {
+        assert.equal(plainValueProblem(raw, 'spacing', 'md', 'wide'), SPACING_REASON);
+        assert.ok(!normalizeTokens(updateEntry(raw, 'spacing', 'md', { value: 'wide' })).tokens.spacing.some((token) => token.name === 'md'));
+      });
+
+      it('keeps a valid value', () => {
+        assert.equal(plainValueProblem(raw, 'spacing', 'md', '24px'), null);
+        assert.equal(plainValueProblem(raw, 'spacing', 'md', 24), null);
+      });
+
+      it('is not blocked by another token already dropped under a stored spelling', () => {
+        const broken: RawTokens = { spacing: { tokens: [{ name: '--sm', value: 'wide' }, { name: stored, value: '16px' }] } };
+        assert.equal(plainValueProblem(broken, 'spacing', 'md', '20px'), null);
+        assert.equal(plainValueProblem(broken, 'spacing', 'sm', 'wide'), SPACING_REASON);
+      });
+    });
+  }
+
   it('says nothing for a token that does not exist', () => {
     assert.equal(plainValueProblem(RAW, 'spacing', 'nope', 'wide'), null);
   });
