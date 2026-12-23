@@ -80,7 +80,9 @@ export class ExportFonts {
     }
     const blocks = fontFaceBlocks(await sheet).filter(block => rangeCovers(parseUnicodeRange(blockUnicodeRange(block)), points));
     if (!blocks.length) throw new Error('No matching font faces');
-    const rules = await Promise.all(blocks.map(async block => {
+    // Every block settles before any answer: a failed download in one block must not hide another block's known
+    // reason (a file that forbids embedding), so that family is still named as not embeddable rather than missing.
+    const settled = await Promise.allSettled(blocks.map(async block => {
       let rule = block;
       for (const { url, match } of cssUrls(block)) {
         if (!url.startsWith('https://fonts.gstatic.com/')) throw new Error('Unknown font host');
@@ -106,9 +108,11 @@ export class ExportFonts {
       }
       return rule;
     }));
-    const blocked = rules.flatMap(rule => typeof rule === 'string' ? [] : [rule.blocked]);
+    const blocked = settled.flatMap(result => result.status === 'fulfilled' && typeof result.value !== 'string' ? [result.value.blocked] : []);
     if (blocked.length) throw new NotEmbeddable(blocked);
-    return (rules as string[]).join('\n');
+    const failed = settled.find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
+    return settled.map(result => (result as PromiseFulfilledResult<string>).value).join('\n');
   }
 
   async inline(source: string, points: Set<number>): Promise<string> {

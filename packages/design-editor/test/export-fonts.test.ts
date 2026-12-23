@@ -128,3 +128,26 @@ it('names only the blocked family of a stylesheet link that names several', asyn
   assert.deepEqual([...fonts.missing], ['Open Sans'], 'left linked with them');
   assert.equal(await fonts.notice(), '');
 });
+
+// #34: a link whose families mix a blocked file and a failed download keeps the known reason for the blocked one:
+// only the family whose download failed needs a network connection.
+it('keeps the blocked family apart when another family of the same link fails to download', async () => {
+  const fonts = new ExportFonts(async (input) => {
+    const url = new URL(String(input));
+    if (url.host === 'fonts.googleapis.com') {
+      return new Response([
+        "@font-face{font-family:'Locked';src:url(https://fonts.gstatic.com/locked.ttf);unicode-range:U+0020-007F}",
+        "@font-face{font-family:'Open';src:url(https://fonts.gstatic.com/open.ttf);unicode-range:U+0020-007F}",
+      ].join(''));
+    }
+    if (url.pathname === '/open.ttf') return new Response('gone', { status: 404 });
+    // The blocked file answers after the failed one, so a failure seen first must not hide it.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    return new Response(truetype(0x0002));
+  });
+  const link = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Locked&amp;family=Open">';
+  assert.equal(await fonts.inline(link, points), link, 'the link is kept');
+  assert.deepEqual([...fonts.notEmbeddable], ['Locked']);
+  assert.deepEqual([...fonts.missing], ['Open']);
+  assert.equal(await fonts.notice(), '');
+});
