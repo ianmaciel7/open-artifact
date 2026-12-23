@@ -1644,7 +1644,9 @@ type Any = any;
   // ---- keys -------------------------------------------------------------------------------------------------------------
 
   function onEscape(): void {
-    if (views?.open()) closeCard();
+    // The Dev panel over the whole page is in front of all of these.
+    if (dev.covers) dismissDev(true);
+    else if (views?.open()) closeCard();
     else if (comments.listOpen) setList(false);
     else if (comments.on) setMode(false);
     // Esc with the focus here, outside the page, leaves inspect mode too.
@@ -2040,7 +2042,7 @@ type Any = any;
    */
   const DEV_WIDTH = { start: 420, min: 320, max: 720, share: 0.6, step: 24 };
   /** On a window narrower than this there is no room beside the page: the panel takes the whole width, over it. */
-  const DEV_NARROW = 640;
+  const DEV_NARROW = 760;
   /** The panel's text sizes, in px, and the one it starts with. */
   const DEV_FONTS: readonly number[] = [12, 14, 16, 18, 20];
   const DEV_FONT_START = 1;
@@ -2057,6 +2059,7 @@ type Any = any;
     wideButton: null as HTMLButtonElement | null,
     smaller: null as HTMLButtonElement | null,
     larger: null as HTMLButtonElement | null,
+    close: null as HTMLButtonElement | null,
     /**
      * How the person has the panel, kept for this artifact on this device ({@link saveDev}). `width` is what they
      * chose, whatever the window has room for now ({@link devWidth}); `wide`: as wide as it may be, and back to `width`.
@@ -2067,6 +2070,8 @@ type Any = any;
     font: DEV_FONT_START,
     /** The edge being dragged: from where, and the width meanwhile (kept only when it is let go). */
     drag: null as { pointer: number; x: number; from: number; width: number; moved: boolean } | null,
+    /** The panel is over the whole page: open on a narrow window. */
+    covers: false,
     /** The room last taken from the page, so it hears only of a change. */
     docked: '0px 0px',
     /** How far each tab was scrolled when it was left. */
@@ -2176,7 +2181,7 @@ type Any = any;
    * page hears of a change of its area, but not of each step of a drag (its own `resize` says those).
    */
   function layoutDev(): void {
-    if (!dev.panel || !dev.edge || !dev.sideButton || !dev.wideButton || !dev.smaller || !dev.larger) return;
+    if (!dev.panel || !dev.edge || !dev.sideButton || !dev.wideButton || !dev.smaller || !dev.larger || !dev.close) return;
     const narrow = devNarrow();
     const width = devWidth();
     const max = devMaxWidth();
@@ -2192,13 +2197,21 @@ type Any = any;
     // What only makes sense beside the page is not there when the panel covers it, and leaves no focus behind.
     if (narrow && (at === dev.edge || at === dev.sideButton || at === dev.wideButton)) dev.panel.focus();
     dev.edge.hidden = dev.sideButton.hidden = dev.wideButton.hidden = narrow;
+    // The page came to be behind the panel, with the focus in it: the keyboard goes to what is seen.
+    const covers = !dev.panel.hidden && narrow;
+    if (covers && !dev.covers && document.hasFocus() && at !== dev.panel && !dev.panel.contains(at)) dev.panel.focus();
+    dev.covers = covers;
+    // There the way out is the way back to the page.
+    dev.close.textContent = narrow ? 'Ver o app' : 'Fechar';
+    devName(dev.close, narrow ? 'Ver o app (fecha o painel Dev)' : 'Fechar o painel Dev');
     dev.edge.setAttribute('aria-valuemin', String(DEV_WIDTH.min));
     dev.edge.setAttribute('aria-valuemax', String(max));
     dev.edge.setAttribute('aria-valuenow', String(width));
     dev.edge.setAttribute('aria-valuetext', `${width} pixels`);
     devName(dev.sideButton, dev.side === 'right' ? 'Passar o painel para a esquerda' : 'Passar o painel para a direita');
-    devName(dev.wideButton, width >= max ? 'Voltar à largura anterior' : 'Expandir o painel ao máximo');
+    devName(dev.wideButton, dev.wide ? 'Voltar à largura anterior' : 'Expandir o painel ao máximo');
     // Not `disabled`, which would take the focus from the one just pressed.
+    dev.wideButton.setAttribute('aria-disabled', String(!dev.wide && width >= max));
     dev.smaller.setAttribute('aria-disabled', String(dev.font === 0));
     dev.larger.setAttribute('aria-disabled', String(dev.font === DEV_FONTS.length - 1));
 
@@ -2226,14 +2239,10 @@ type Any = any;
     saveDev();
   }
 
-  /** As wide as it may be, or back to what it was before. */
+  /** As wide as it may be, or back to the width chosen before, which a window with less room for it does not change. */
   function toggleDevWide(): void {
-    if (devWidth() < devMaxWidth()) dev.wide = true;
-    else {
-      dev.wide = false;
-      // What it was is no smaller in this window: the usual width, or the least.
-      if (devFit(dev.width) >= devMaxWidth()) dev.width = DEV_WIDTH.start < devMaxWidth() ? DEV_WIDTH.start : DEV_WIDTH.min;
-    }
+    if (!dev.wide && devWidth() >= devMaxWidth()) return;
+    dev.wide = !dev.wide;
     layoutDev();
     saveDev();
   }
@@ -2367,7 +2376,7 @@ type Any = any;
     const close = devEl('button', '', 'Fechar') as HTMLButtonElement;
     close.id = 'devClose';
     close.type = 'button';
-    devName(close, 'Fechar o painel Dev');
+    dev.close = close;
     close.addEventListener('click', () => dismissDev(true));
     head.append(title, dev.smaller, dev.larger, dev.sideButton, dev.wideButton, close);
     const tabs = devEl('div', 'dev-tabs');
@@ -2476,8 +2485,9 @@ type Any = any;
       if (dev.button) dev.button.hidden = true;
       return devTell();
     }
-    // Open when the page was last left: open again, and the focus stays where it is.
-    if (!dev.button && buildDev()) openDev(false);
+    // Open when the page was last left: open again, and the focus stays where it is. Not on a narrow window, where it
+    // would come back over the whole page.
+    if (!dev.button && buildDev() && !devNarrow()) openDev(false);
     dev.button!.hidden = dev.open || devInBar();
     devTell();
   }
@@ -3408,10 +3418,11 @@ type Any = any;
   };
   document.addEventListener('keydown', (ev) => {
     // Esc gives up what is under way first (a drag of the panel's edge, the asking for a place, a word being composed);
-    // in the Dev panel it then closes it and gives the focus back to its button; anywhere else, as before.
+    // in the Dev panel, or with the panel over the whole page, it then closes it and gives the focus back to its button;
+    // anywhere else, as before.
     if (ev.key === 'Escape' && dev.drag) endDevDrag(false);
     else if (ev.key === 'Escape' && dev.pointing) stopPointing(true);
-    else if (ev.key === 'Escape' && devHasFocus()) {
+    else if (ev.key === 'Escape' && (devHasFocus() || dev.covers)) {
       if (!ev.defaultPrevented && !ev.isComposing && ev.keyCode !== 229) dismissDev(true);
     }
     else if (ev.key === 'Escape') onEscape();

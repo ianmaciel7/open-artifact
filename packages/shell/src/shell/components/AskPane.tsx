@@ -21,6 +21,7 @@
 
 import { Copy, Send, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useStore } from 'zustand';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
 import { Button, IconButton, isComposingKey } from '@openartifactsai/ui';
 import { OwnerBadge } from '../../components/OwnerBadge.tsx';
@@ -28,6 +29,7 @@ import { ago, copyText } from '../../lib/format.ts';
 import { cloudAskLine } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
+import { clearDraft, leaveDraft, moveDraft, requestKey, takeDraft } from '../ask-draft.ts';
 import { DirectedChatError, chatRequest, defaultAlias, directedRoute, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, showsDirectedChat, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
@@ -214,12 +216,6 @@ function useStateLines(agent: string, handsOver: boolean): { state: string; note
   return { state: t('sessionOffline'), note: t('offlineNote', { agent, harness }) };
 }
 
-/**
- * What was typed when the pane closed, for this page: the Dev panel closes the pane without a word (bridge.ts), and
- * nothing typed is lost by it. `held`: an addressed draft stays directed, as before it closed.
- */
-let keptDraft: { id: string; text: string; held: boolean } | null = null;
-
 /** An artifact no session owns, with nobody to hand it to now: the prompt that has a session take it over. */
 function TakeOverPrompt({ choices }: { choices: HandOverChoices }) {
   const boot = useBoot();
@@ -271,34 +267,29 @@ export function AskPane() {
   const { state, note } = useStateLines(agent, handsOver);
   // A cloud host's agent: its own words for the dot, and "waiting for the agent" (there is no session to wait for).
   const badgeLabel = cloudAgent && ownerStatus !== 'working' ? t(cloudAgent.state === 'online' ? 'statusConnected' : cloudAgent.state === 'none' ? 'statusNoAgent' : 'statusOffline') : undefined;
-  const [kept] = useState(() => (keptDraft?.id === boot.id ? keptDraft : null));
-  const [text, setText] = useState(kept?.text ?? '');
-  const [busy, setBusy] = useState(false);
+  // The draft is not the pane's own: with a Dev panel there it outlives the pane (ask-draft.ts).
+  const [draft] = useState(() => takeDraft(boot.id));
+  const { text, busy, replyTo, offeredFor, note: chatStatus, handing } = useStore(draft);
+  const setText = (next: string): void => draft.setState({ text: next });
+  const setReplyTo = (next: ChatMessage | null): void => draft.setState({ replyTo: next });
+  const setChatStatus = (next: string): void => draft.setState({ note: next });
+  const keeps = useShell((state) => !!state.report.dev);
+  useEffect(() => () => leaveDraft(draft, !!useShell.getState().report.dev), [draft]);
   const directedAvailable = !!boot.cloud && role === 'owner';
   const [roster, setRoster] = useState<ChatRoster | null>(null);
   const [chat, setChat] = useState<ChatMessage[]>([]);
-  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [cursor, setCursor] = useState(0);
   const [menu, setMenu] = useState(true);
-  const [chatStatus, setChatStatus] = useState('');
   const [reload, setReload] = useState(0);
-  /**
-   * The artifact this pane offered directed chat for, recorded when it is offered rather than when the roster answers:
-   * an addressed draft stays directed if directed chat goes away, also while the roster is loading or was refused.
-   */
-  const [offeredFor, setOfferedFor] = useState<string | null>(null);
-  const held = holdsDirectedDrafts(offeredFor, boot.id, directedAvailable) || (kept?.id === boot.id && kept.held);
-  const draft = useRef<typeof keptDraft>(null);
-  useEffect(() => { draft.current = { id: boot.id, text, held }; });
-  useEffect(() => () => { keptDraft = draft.current; }, []);
+  // `offeredFor` is recorded when directed chat is offered rather than when the roster answers: an addressed draft
+  // stays directed if directed chat goes away, also while the roster is loading or was refused.
+  const held = holdsDirectedDrafts(offeredFor, boot.id, directedAvailable);
   const readingChat = useRef<AbortController | null>(null);
-  const inFlight = useRef(false);
-  const request = useRef<{ signature: string; key: string } | null>(null);
   useEffect(() => {
-    setRoster(null); setChat([]); setReplyTo(null); setChatStatus(''); setOfferedFor(null); request.current = null;
+    setRoster(null); setChat([]); moveDraft(draft, boot.id);
   }, [boot.id]);
   useEffect(() => {
-    if (directedAvailable) setOfferedFor(boot.id);
+    if (directedAvailable) draft.setState({ offeredFor: boot.id });
   }, [boot.id, directedAvailable]);
   useEffect(() => {
     // Losing the owner's role (or the host) while the pane is open takes the directed history and its actions away.
@@ -329,7 +320,7 @@ export function AskPane() {
     if (!chatEnabled) return;
     let lastRefresh = -Infinity;
     const refreshIfVisible = () => {
-      if (document.visibilityState !== 'visible' || !navigator.onLine || readingChat.current || inFlight.current) return;
+      if (document.visibilityState !== 'visible' || !navigator.onLine || readingChat.current || draft.getState().busy) return;
       const now = performance.now();
       if (now - lastRefresh < 1_000) return; // The same foreground event can also focus the window.
       lastRefresh = now;
@@ -387,25 +378,22 @@ export function AskPane() {
   }, [sent.length, lastReply]);
 
   const submit = async (): Promise<void> => {
-    if (!canSend || inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
+    if (!canSend || draft.getState().busy) return;
+    draft.setState({ busy: true });
     try {
       if (directed && destinations?.length) {
         const signature = JSON.stringify([boot.id, trimmed, destinations, replyTo?.id]);
-        if (request.current?.signature !== signature) request.current = { signature, key: crypto.randomUUID() };
         const out = await chatRequest<{ status: string }>(boot.id, 'send', {
-          to: destinations, text: trimmed, request_id: request.current.key, ...(replyTo ? { reply_to: replyTo.id } : {}),
+          to: destinations, text: trimmed, request_id: requestKey(draft, signature), ...(replyTo ? { reply_to: replyTo.id } : {}),
         });
         if (out.status !== 'stored') throw new Error('Unconfirmed send');
-        request.current = null;
         setChatStatus('Mensagem gravada. A entrega depende da confirmação do destinatário.');
-        setText(''); keptDraft = null; setReplyTo(null); setReload((n) => n + 1);
-      } else if (await ask(text, agent)) { setText(''); keptDraft = null; }
+        clearDraft(draft); setReload((n) => n + 1);
+      } else if (await ask(text, agent)) setText('');
     } catch {
       setChatStatus('Envio não confirmado. Tente novamente sem mudar o texto para evitar duplicação.');
     } finally {
-      inFlight.current = false; setBusy(false);
+      draft.setState({ busy: false });
     }
   };
 
@@ -500,7 +488,8 @@ export function AskPane() {
             aria-label={placeholder}
             aria-invalid={tooLong || undefined}
             aria-describedby={tooLong ? statusId : undefined}
-            readOnly={busy && directed}
+            // A draft that outlives the pane is not added to on its way: it goes whole once it is sent.
+            readOnly={busy && (directed || keeps)}
             onChange={(event) => { setText(event.target.value); setCursor(event.target.selectionStart); setMenu(true); setChatStatus(''); }}
             onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
             onKeyDown={(event) => {
@@ -554,7 +543,8 @@ export function AskPane() {
                 testid="assign"
                 request={handOverRequest}
                 disabled={tooLong}
-                onDone={() => setText('')}
+                onDone={() => clearDraft(draft)}
+                flight={{ busy, status: handing, set: (now, said) => draft.setState({ busy: now, handing: said }) }}
                 submitRef={handOverNow}
                 {...(owner
                   ? { stay: { label: `${owner.harnessTitle ?? owner.harness} · ${t('currentSession')}`, button: sendLabel, send: () => void submit(), disabled: !canSend, status } }

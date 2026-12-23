@@ -1050,7 +1050,8 @@ function logHandOver(shown: string, delivery: SentMessage['delivery'], id?: stri
  * request and take-over prompt): for a session it is sent first, so it waits for the artifact and is delivered as the
  * session gets it; a new session starts with it. `shown` is what the pane's log says was sent. `move`: the artifact has
  * an owner session and leaves it; it moves first, so what is written goes to the session picked, not the one it
- * leaves. The pane then shows the new owner, beside the page where there is room. Resolves an error to show, or `null`.
+ * leaves. The pane then shows the new owner, beside the page where there is room (a Dev panel the person opened
+ * meanwhile has it, and stays). Resolves an error to show, or `null`.
  */
 export async function handOver(to: HandOverTo, text: string | null, shown?: string, move = false): Promise<string | null> {
   const store = useShell.getState();
@@ -1089,7 +1090,8 @@ export async function handOver(to: HandOverTo, text: string | null, shown?: stri
   } catch (error) {
     return t('adapter' in to ? 'couldNotStart' : 'couldNotAssign', { app: to.label, error: errorText(error) });
   }
-  if (!useShell.getState().barHidden && window.innerWidth >= ASK_BESIDE_MIN) useShell.getState().setAskOpen(true);
+  const now = useShell.getState();
+  if (!now.barHidden && !now.report.dev?.open && window.innerWidth >= ASK_BESIDE_MIN) now.setAskOpen(true);
   return null;
 }
 

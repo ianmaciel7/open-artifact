@@ -245,7 +245,7 @@ interface ShellOptions {
 
 /** The inner shell in a vm, its session carrying `dev` as given; `duvidas` answers `dev/duvidas`. */
 async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
-  const doc: { activeElement: El | null } = { activeElement: null };
+  const doc: { activeElement: El | null; hasFocus(): boolean } = { activeElement: null, hasFocus: () => true };
   const fetched: { method: string; path: string }[] = [];
   const toPage: Any[] = [];
   const toOuter: Any[] = [];
@@ -286,7 +286,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
   // The document: what is above, the focus as it is now, and a stand-in for anything else.
   const rest = stub('document');
   const document = new Proxy(own, {
-    get: (target, key) => (key === 'activeElement' ? doc.activeElement : key in target ? target[key] : rest[key]),
+    get: (target, key) => (key === 'activeElement' ? doc.activeElement : key === 'hasFocus' ? doc.hasFocus : key in target ? target[key] : rest[key]),
     set: (target, key, value) => ((target[key] = value), true),
     has: () => true,
   });
@@ -1837,6 +1837,33 @@ describe('the Dev panel docked beside the page', () => {
     assert.deepEqual(dock(shell), ['0px', '444px']);
   });
 
+  it('expand and back in a smaller window do not touch the width chosen', async () => {
+    const kept = new Map<string, string>();
+    const shell = await open({ kept });
+    for (let i = 0; i < 10; i++) press(shell, 'ArrowLeft');
+    press(shell, 'ArrowLeft');
+    press(shell, 'ArrowRight');
+    const chosen = saved(kept).width;
+    assert.ok(chosen > 480 && chosen < 720);
+    shell.resize(800);
+    const wide = by(shell, 'devWide');
+    assert.deepEqual(dock(shell), ['0px', '480px']);
+    assert.equal(wide.title, 'Expandir o painel ao máximo', 'nobody expanded it');
+    assert.equal(wide.getAttribute('aria-disabled'), 'true', 'it is as wide as this window lets it be');
+    wide.click();
+    wide.click();
+    shell.resize(1280);
+    assert.deepEqual(dock(shell), ['0px', `${chosen}px`]);
+    assert.equal(saved(kept).width, chosen);
+    // Expanded with room for it, then given back in the smaller window.
+    wide.click();
+    shell.resize(800);
+    assert.equal(wide.title, 'Voltar à largura anterior');
+    wide.click();
+    shell.resize(1280);
+    assert.deepEqual(dock(shell), ['0px', `${chosen}px`]);
+  });
+
   it('a smaller window has room for less, and the width chosen is back with the room', async () => {
     const shell = await open();
     for (let i = 0; i < 8; i++) press(shell, 'ArrowLeft');
@@ -1851,15 +1878,18 @@ describe('the Dev panel docked beside the page', () => {
   it('a narrow window: over the page, whole, with its close button and without what needs room beside it', async () => {
     const shell = await open();
     edge(shell).focus();
-    shell.resize(639);
+    shell.resize(759);
     assert.deepEqual(dock(shell), ['0px', '0px']);
     assert.ok('narrow' in shell.panel()!.dataset);
     assert.equal(shell.panel()!.style.width, '');
     for (const id of ['devEdge', 'devSide', 'devWide']) assert.equal(by(shell, id).shown, false, id);
     assert.equal(by(shell, 'devClose').shown, true);
+    assert.equal(by(shell, 'devClose').textContent, 'Ver o app', 'the way back to the page');
+    assert.match(by(shell, 'devClose').getAttribute('aria-label')!, /^Ver o app/);
     assert.equal(shell.doc.activeElement, shell.panel(), 'the focus is not left on what went');
-    shell.resize(640);
-    assert.deepEqual(dock(shell), ['0px', '384px']);
+    shell.resize(760);
+    assert.equal(by(shell, 'devClose').textContent, 'Fechar');
+    assert.deepEqual(dock(shell), ['0px', '420px']);
     assert.equal(edge(shell).shown, true);
   });
 
@@ -1911,6 +1941,34 @@ describe('the Dev panel docked beside the page', () => {
     assert.deepEqual(dock(closed), ['0px', '0px']);
     closed.button()!.click();
     assert.deepEqual(dock(closed), ['444px', '0px']);
+  });
+
+  it('loaded again on a narrow window it stays closed, not over the whole page; with room it comes back', async () => {
+    const kept = new Map<string, string>();
+    await open({ kept });
+    const narrow = await start({ kept, width: 500 });
+    assert.equal(narrow.panel()!.shown, false);
+    assert.equal(narrow.button()!.shown, true);
+    const again = await start({ kept });
+    await again.until(() => again.panel()?.shown === true, 'the panel');
+  });
+
+  it('over the whole page it takes the focus from what it covers, and Esc closes it wherever the focus is', async () => {
+    const shell = await open();
+    shell.doc.activeElement = null;
+    shell.resize(500);
+    assert.equal(shell.doc.activeElement, shell.panel());
+    shell.doc.activeElement = null;
+    shell.key(ESC);
+    assert.equal(shell.panel()!.shown, false);
+    shell.button()!.click();
+    shell.fromPage({ __frame_escape: true });
+    assert.equal(shell.panel()!.shown, false, 'an Esc the page passes on closes it too');
+    shell.resize(1280);
+    shell.button()!.click();
+    shell.doc.activeElement = null;
+    shell.key(ESC);
+    assert.equal(shell.panel()!.shown, true, 'beside the page, an Esc elsewhere is not the panel’s');
   });
 
   it('a panel the server takes away gives the page its room back, and is not kept as closed', async () => {

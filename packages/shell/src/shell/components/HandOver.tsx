@@ -102,8 +102,10 @@ export function IdleApps({ choices }: { choices: HandOverChoices | null }) {
  * `stay`: the artifact has an owner session. It is the picker's first choice and the one it starts on; with it picked
  * the button is the form's own Send (`stay.button`, a submit button) and `stay.send` runs. Any other choice moves the
  * artifact to the session picked, with what is in the box.
+ *
+ * `flight`: whether a handing over is on its way, and what is said of it, where they are kept past the picker's own life.
  */
-export function HandOverPicker({ choices, request, testid, size = 'md', disabled = false, onDone, submitRef, stay }: {
+export function HandOverPicker({ choices, request, testid, size = 'md', disabled = false, onDone, submitRef, stay, flight }: {
   choices: HandOverChoices;
   request?: () => { text: string; shown: string } | null;
   testid: string;
@@ -112,10 +114,12 @@ export function HandOverPicker({ choices, request, testid, size = 'md', disabled
   onDone?: () => void;
   submitRef?: MutableRefObject<(() => void) | null>;
   stay?: { label: string; button: string; send: () => void; disabled: boolean; status: string };
+  flight?: { busy: boolean; status: string; set: (busy: boolean, status: string) => void };
 }) {
   const [chosen, setChosen] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState('');
+  const [own, setOwn] = useState({ busy: false, status: '' });
+  const { busy, status } = flight ?? own;
+  const setFlight = flight?.set ?? ((now: boolean, said: string): void => setOwn({ busy: now, status: said }));
   /** What the person picked in this picker, by harness name; before that, what they last started a session with. */
   const [picked, setPicked] = useState<Record<string, Partial<ModelPick>>>(lastModels);
   const offered = handOverPick(choices, chosen);
@@ -139,14 +143,12 @@ export function HandOverPicker({ choices, request, testid, size = 'md', disabled
     // Not while the app's models are still asked for: the session starts on what the person sees picked.
     if (!to || busy || disabled || !models) return;
     if (app && models.models.length) keepLastModel(app.harness, on);
-    setBusy(true);
-    setStatus(t('adapter' in to ? 'startingSession' : 'assigning', { app: to.label }));
+    setFlight(true, t('adapter' in to ? 'startingSession' : 'assigning', { app: to.label }));
     const said = request?.();
     // Done, the artifact has its owner and this picker goes: the Ask pane says what happened. A new session that
     // takes the artifact over itself leaves the picker up meanwhile, so it says so here too.
     const failure = await handOver(to, said?.text ?? null, said?.shown, !!stay);
-    setStatus(failure ?? ('adapter' in to ? useShell.getState().askStatus : ''));
-    setBusy(false);
+    setFlight(false, failure ?? ('adapter' in to ? useShell.getState().askStatus : ''));
     if (failure === null) {
       // Moved: the picker is back on the owner, which is the one picked now.
       setChosen('');
