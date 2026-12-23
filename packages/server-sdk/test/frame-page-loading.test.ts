@@ -47,6 +47,8 @@ const HELPERS = `
   document.body.append(frame);
   const look = () => {
     const doc = frame.contentDocument;
+    // Between two documents the frame has none, or one with no root yet: nothing is shown then.
+    if (!doc || !doc.documentElement) return { note: null, problem: null, state: null, reports: window.reports };
     const shown = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
     const text = (id, of = id) => (shown(doc.getElementById(id)) ? doc.getElementById(of).textContent : null);
     return { note: text('page-loading'), problem: text('problem', 'problemTitle'), state: doc.documentElement.dataset.openArtifactsShell ?? null, reports: window.reports };
