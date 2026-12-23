@@ -74,7 +74,7 @@ deck can read them. To clear them, take the `<aside>` out.
 
 The deck keeps its own copy of the system: files under `project/ds/<folder>/` and one record in
 `designSystems`. The page's color pickers and text-style menus offer the system only when BOTH are
-there, and its fonts become faces only once copied. The copy travels with the deck. Install it in the
+there (`check` warns when the record's `tokens.json` or a copy's record is missing), and its fonts become faces only once copied. The copy travels with the deck. Install it in the
 same step that writes the slides (a new deck: decide it before the first slide) or the change (a deck
 that exists).
 

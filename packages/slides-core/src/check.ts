@@ -6,7 +6,7 @@
 
 import { compileSlide, type Diagnostic } from './compile.ts';
 import { checkDeckIndex, parseDeckIndex, resolveOrder, type DeckIndex } from './deck.ts';
-import { ID_PATTERN, LIMITS } from './limits.ts';
+import { ID_PATTERN, LIMITS, NAMESPACE_PATTERN } from './limits.ts';
 import { createSourceDeck, deckFormatKind, isFlatSlideHtml, NEEDS_FORMAT_KEY, readSourceSlide, slideMarkupMadeFor, type SourceDeck } from './source.ts';
 
 /** Severity of a project finding (the type server's scale). */
@@ -85,6 +85,24 @@ export function checkSlidesProject(files: ReadonlyMap<string, string>, options: 
     for (const face of Object.values(index.faces)) {
       if (face.src !== undefined && options.exists && !options.exists(face.src)) add(DECK_FILE, 'warning', `face "${face.family}" src ${face.src} does not exist`);
     }
+  }
+
+  // Installed design systems: the copy under ds/<folder>/ and its record, both, as on a Design canvas (#71).
+  const recorded = new Set<string>();
+  for (const record of index?.designSystems ?? []) {
+    if (!NAMESPACE_PATTERN.test(record.namespace) || recorded.has(record.namespace)) continue; // checkDeckIndex says why.
+    recorded.add(record.namespace);
+    if (!files.has(`ds/${record.namespace}/tokens.json`)) {
+      add(DECK_FILE, 'warning', `Design system "${record.namespace}" has no project/ds/${record.namespace}/tokens.json; the editor's colour menus, text styles and Theme panel offer none of its tokens.`);
+    }
+  }
+  const copies = new Set<string>();
+  for (const path of files.keys()) {
+    const parts = path.split('/');
+    if (parts[0] === 'ds' && parts.length > 2 && parts[1]) copies.add(parts[1]);
+  }
+  if (index) for (const folder of [...copies].sort()) {
+    if (!recorded.has(folder)) add(`ds/${folder}/`, 'warning', `ds/${folder}/ has no record in deck.json designSystems; the editor offers a design system's colours, text styles and themes only when both are there.`);
   }
 
   // A source deck reads its slides against project/deck.css, at the deck's size (passed with the deck: the check
