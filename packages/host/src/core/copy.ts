@@ -2,8 +2,8 @@
  * Shared pure artifact copy and sanitization logic for hosted backends (Cloudflare Durable Objects and Node host).
  *
  * Platform-neutral (no Node built-ins): streams verified files from a {@link CopySource} to a {@link CopyTarget},
- * rewriting `.artifact.json`, `doc/doc.json`, and `sheet/sheet.json` while stripping comments, history, sharing grants,
- * runtime permissions, and ephemeral/per-user state.
+ * rewriting `.artifact.json`, `doc/doc.json`, `sheet/sheet.json` and asset records (`_blobs/<id>.json`) while stripping
+ * comments, history, sharing grants, asset uploader claims, runtime permissions, and ephemeral/per-user state.
  */
 
 import { archiveIncludes, isHostedFileCopyType, type LinkFile } from '@openartifactsai/protocol';
@@ -139,6 +139,28 @@ export function rewriteSheetManifestBytes(bytes: Uint8Array, title: string, now:
   return encoder.encode(`${JSON.stringify(rewritten, null, 2)}\n`);
 }
 
+/** An asset record beside its content-addressed bytes (`_blobs/<32 hex>.json`, the assets capability's sidecar). */
+const BLOB_RECORD = /^_blobs\/[0-9a-f]{32}\.json$/;
+
+/**
+ * Rewrites an asset record without its uploader claims (`uploaders`, and the older single `uploader`): a claim names a
+ * person of the source artifact and lets them list and delete that asset as their own, an authorization identity a copy
+ * never carries. A record with no claim is the owner's, so the copy's owner holds every asset. Everything else (media
+ * type, size, creation time) is kept, and so are the asset's id and bytes, which its content addresses. A record with no
+ * claim, or one that is not a JSON object (the assets capability reads it as no asset), is copied byte for byte.
+ */
+export function rewriteBlobRecordBytes(bytes: Uint8Array): Uint8Array {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoder.decode(bytes));
+  } catch {
+    return bytes;
+  }
+  if (!isRecord(parsed) || (!('uploaders' in parsed) && !('uploader' in parsed))) return bytes;
+  const { uploaders: _uploaders, uploader: _uploader, ...rest } = parsed;
+  return encoder.encode(`${JSON.stringify(rest)}\n`);
+}
+
 function portableEntries(manifest: Record<string, LinkFile>): Array<[string, LinkFile]> {
   const entries: Array<[string, LinkFile]> = [];
   for (const [path, file] of Object.entries(manifest)) {
@@ -220,6 +242,11 @@ export async function copyArtifactFiles(input: CopyArtifactInput): Promise<{ fil
         } else if (lower === 'sheet/sheet.json') {
           const out = rewriteSheetManifestBytes(file.bytes, title, now());
           expectedDest.push([path, { etag: await sha256Hex(out), size: out.byteLength }]);
+          copiedBytes += out.byteLength;
+          yield [path, out];
+        } else if (BLOB_RECORD.test(path)) {
+          const out = rewriteBlobRecordBytes(file.bytes);
+          expectedDest.push([path, { etag: out === file.bytes ? expected.etag : await sha256Hex(out), size: out.byteLength }]);
           copiedBytes += out.byteLength;
           yield [path, out];
         } else {

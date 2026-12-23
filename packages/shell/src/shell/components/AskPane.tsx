@@ -28,7 +28,7 @@ import { ago, copyText } from '../../lib/format.ts';
 import { cloudAskLine } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
-import { DirectedChatError, chatRequest, mentionPrefix, mentionedRecipients, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
+import { DirectedChatError, chatRequest, defaultAlias, mentionPrefix, mentionedRecipients, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
 import { takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
@@ -44,6 +44,7 @@ type RosterOptions = {
 function ChatParticipants({ artifactId, onChanged }: { artifactId: string; onChanged: () => void }) {
   const [options, setOptions] = useState<RosterOptions | null>(null);
   const [alias, setAlias] = useState('');
+  const [aliasEdited, setAliasEdited] = useState(false);
   const [connection, setConnection] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -56,7 +57,7 @@ function ChatParticipants({ artifactId, onChanged }: { artifactId: string; onCha
     try {
       await chatRequest(artifactId, action, payload);
       await load();
-      setAlias(''); setConnection(''); onChanged();
+      setAlias(''); setAliasEdited(false); setConnection(''); onChanged();
       setStatus('Participantes atualizados.');
     } catch { setStatus('Não foi possível atualizar. Confira a conexão e use um nome ainda não reservado.'); }
     finally { setBusy(false); }
@@ -72,13 +73,17 @@ function ChatParticipants({ artifactId, onChanged }: { artifactId: string; onCha
         <Button size="sm" disabled={busy} onClick={() => void change('disable_member', { member_id: p.id })}>Remover @{p.alias}</Button>
       </div>)}
       {options.enabled ? <label className="block">Conexão autorizada
-        <select className="block max-w-full border border-line bg-surface p-1" value={connection} onChange={(e) => setConnection(e.target.value)}>
+        <select className="block max-w-full border border-line bg-surface p-1" value={connection} onChange={(e) => {
+          setConnection(e.target.value);
+          const picked = options.candidates.find((c) => c.ref === e.target.value);
+          if (picked && !aliasEdited) setAlias(defaultAlias(picked.label));
+        }}>
           <option value="">Selecione uma conexão</option>
           {options.candidates.map(c => <option key={c.ref} value={c.ref}>{c.label} · {c.created_at.slice(0, 16)} UTC · {c.ref.slice(0, 6)}</option>)}
         </select>
       </label> : null}
-      {(!options.enabled || options.candidates.length > 0) ? <label className="block">Nome da menção
-        <input className="block max-w-full border border-line bg-surface p-1" value={alias} maxLength={32} onChange={(e) => setAlias(e.target.value)} />
+      {(!options.enabled || options.candidates.length > 0) ? <label className="block">Nome da menção (sugerido pelo nome da conexão; você pode editar)
+        <input className="block max-w-full border border-line bg-surface p-1" value={alias} maxLength={32} onChange={(e) => { setAliasEdited(true); setAlias(e.target.value); }} />
       </label> : null}
       {options.enabled && !options.candidates.length ? <p>Nenhuma outra conexão elegível para adicionar.</p> : null}
       {(!options.enabled || options.candidates.length > 0) ? <Button size="sm" disabled={busy || !/^[a-z][a-z0-9_-]{0,31}$/i.test(alias) || (options.enabled && !connection)}
@@ -337,6 +342,8 @@ export function AskPane() {
   const prefix = directedAvailable && menu ? mentionPrefix(text, cursor) : null;
   const suggestions = prefix === null || !roster ? [] : roster.participants
     .filter((p) => p.id !== roster.self && (p.alias.toLowerCase().startsWith(prefix.toLowerCase()) || p.label.toLowerCase().startsWith(prefix.toLowerCase())))
+    // An exact alias comes first, so Enter after typing the whole name picks that person, not a longer one.
+    .sort((a, b) => Number(b.alias.toLowerCase() === prefix.toLowerCase()) - Number(a.alias.toLowerCase() === prefix.toLowerCase()))
     .slice(0, 8);
   function choosePerson(person: ChatPerson) {
     const from = cursor - (prefix?.length ?? 0) - 1;
@@ -484,6 +491,8 @@ export function AskPane() {
               }
               if (event.key === 'Enter' && !event.shiftKey && !isComposingKey(event.nativeEvent)) {
                 event.preventDefault();
+                // With a mention suggestion open, Enter accepts the first one and never sends the draft.
+                if (suggestions[0]) { choosePerson(suggestions[0]); return; }
                 send();
               }
             }}
