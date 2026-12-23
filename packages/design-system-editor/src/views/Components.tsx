@@ -286,8 +286,9 @@ export function Components() {
                   </button>
                 </h2>
               ) : null}
-              {/* Hidden, not unmounted: previews and unsaved prop values survive. */}
-              <div id={listId} hidden={hidden}>
+              {/* Not display:none: a preview needs its width to stay mounted and to be scaled right when the group
+                  opens. visibility:hidden keeps the content out of the Tab order and from screen readers. */}
+              <div id={listId} className={hidden ? 'invisible h-0 overflow-hidden' : undefined}>
                 <div className="flex flex-col gap-6">
                   {list.map((component) => (
                     <ComponentCard key={component.name} component={component} readOnly={readOnly} />
