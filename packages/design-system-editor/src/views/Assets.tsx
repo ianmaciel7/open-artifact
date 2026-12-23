@@ -1,7 +1,8 @@
 /**
  * Assets: logos, icons, imagery and other brand files in groups. Tiles can
  * be uploaded, dragged into a new order, renamed (double-click) and
- * removed; a group's README is its note.
+ * removed; a group's README is its note. Removing one names the files that
+ * still refer to it (`lib/asset-uses.ts`).
  */
 
 import { Copy, Download, FileIcon, Info, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
@@ -16,6 +17,7 @@ import { projectUrl } from '../lib/color.ts';
 import { canSampleTone, sampleTone, toneFromName, type AssetTone } from '../lib/asset-tone.ts';
 import { addAssetGroup, editIndex, editText, relocateAssets, removeAsset, renameAsset, reorderAssets, uploadAssets } from '../services/edit.ts';
 import { droppedBrandFiles } from '../lib/drop-files.ts';
+import { assetUses } from '../lib/asset-uses.ts';
 import { copyText, downloadUrl } from '../services/downloads.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { ContextMenu, InlineText, PageHeader, formatSize, useFocusProps } from './common.tsx';
@@ -480,11 +482,21 @@ function AssetDetails({ item, editable }: { item: AssetItem; editable: boolean }
   );
 }
 
+/** What the Remove dialog says about files that still name the asset ('' when none does). */
+function usesNote(uses: readonly string[]): string {
+  if (!uses.length) return '';
+  const shown = uses.slice(0, 3).join(', ');
+  const more = uses.length > 3 ? ` and ${uses.length - 3} more` : '';
+  return ` Still named in ${shown}${more}: those references will break.`;
+}
+
 export function Assets() {
   const { assets } = useModel();
   const editable = !useFiles((s) => s.readOnly);
   const details = useAssetUi((s) => s.details);
   const removing = useAssetUi((s) => s.removing);
+  const texts = useFiles((s) => s.texts);
+  const removingUses = removing ? assetUses(texts, removing) : [];
   const focus = useView((s) => s.focus);
   const count = assets.reduce((n, group) => n + group.items.length, 0);
   // The details pane follows the focused tile once open.
@@ -505,7 +517,7 @@ export function Assets() {
         open={removing !== null}
         onOpenChange={(open) => !open && useAssetUi.setState({ removing: null })}
         title={`Remove ${removing?.name ?? ''}?`}
-        description={removing?.path ? 'The file moves to archived/ in the project.' : 'The upload leaves this design system.'}
+        description={`${removing?.path ? 'The file moves to archived/ in the project.' : 'The upload leaves this design system.'}${usesNote(removingUses)}`}
         confirmLabel="Remove"
         danger
         onConfirm={() => {
