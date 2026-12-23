@@ -52,6 +52,11 @@ export interface FolderRecord {
    * no longer directly in it ({@link folderHomeOf}): the generated listing is shown instead.
    */
   home?: string;
+  /**
+   * Artifacts the folder points to, in the person's order, each with its role ({@link FolderRef}): apart from what is
+   * filed in it, so a referenced artifact may be anywhere in the library. Absent or empty: none.
+   */
+  refs?: FolderRef[];
   /** Where its artifacts come from by themselves: a project or an agent session. */
   source?: FolderSource;
   /** What happens to a new artifact of {@link source}; absent: `suggest`. */
@@ -106,6 +111,8 @@ export interface FolderView {
    * the folder), or `null` for the generated listing.
    */
   home?: string | null;
+  /** This computer's library: {@link FolderRecord.refs} as they resolve now ({@link FolderRefView}); absent: none. */
+  refs?: FolderRefView[];
   /** This computer's library: {@link FolderRecord.source}. */
   source?: FolderSource;
   /** This computer's library: {@link FolderRecord.follow}, `suggest` when unset. */
@@ -141,6 +148,52 @@ export interface FolderMovePreview {
    * ({@link FolderMovePreviewSite.leaves}), from {@link folderMoveShares}.
    */
   sites?: FolderMovePreviewSite[];
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// References
+
+/**
+ * What a referenced artifact is to the folder's work: its memory (notes kept between sessions), its specification, its
+ * design system, its implementation, how it is validated, or another reference.
+ */
+export const FOLDER_REF_ROLES = ['memory', 'specification', 'design_system', 'implementation', 'validation', 'reference'] as const;
+export type FolderRefRole = (typeof FOLDER_REF_ROLES)[number];
+
+/** The most references one folder keeps. */
+export const FOLDER_REFS_MAX = 50;
+
+/**
+ * One artifact a folder points to ({@link FolderRecord.refs}). It names the artifact by id only: it copies no file,
+ * gives no access, and survives a rename or a move of the artifact. Removing it changes nothing of the artifact.
+ */
+export interface FolderRef {
+  /** The artifact's id (`art_…`). One reference per artifact in a folder. */
+  artifact: string;
+  role: FolderRefRole;
+  /** ISO; when it was first pinned (kept when the references are reordered or its role changes). */
+  addedAt: string;
+}
+
+/**
+ * Where a reference's artifact is now: in the library (`available`), in the trash (`trashed`), or no longer there at
+ * all (`missing`). Only an available one shows its title and folder.
+ */
+export type FolderRefState = 'available' | 'trashed' | 'missing';
+
+/** A {@link FolderRef} as lists show it: resolved by id when the list is made. */
+export interface FolderRefView extends FolderRef {
+  state: FolderRefState;
+  /** `available` only: its title now. */
+  title?: string;
+  /** `available` only: the folder it is filed in now (`null`: the top level). */
+  folderId?: string | null;
+}
+
+/** One reference as `folders.update` takes it ({@link UpdateFolderRequest.refs}): an artifact's id or url, and a role. */
+export interface FolderRefRequest {
+  artifact: string;
+  role: FolderRefRole;
 }
 
 /**
@@ -449,6 +502,12 @@ export interface UpdateFolderRequest {
   description?: string;
   /** An artifact directly in the folder ({@link isFolderHome}; else `folder_home_invalid`), or `null` to clear it. */
   home?: string | null;
+  /**
+   * This computer's library: every reference the folder keeps, in order (pinning, removing and reordering are all
+   * this list given whole); `null` or empty clears them. A reference it keeps already may name an artifact in the trash
+   * or gone; a new one names an artifact of the library. Else `folder_refs_invalid`.
+   */
+  refs?: FolderRefRequest[] | null;
   /** `auto` is the person's to set: refused inside an agent's session. */
   follow?: FolderFollow;
 }
@@ -620,6 +679,11 @@ export const FOLDER_ERRORS = {
   homeInvalid: 'folder_home_invalid',
   /** 400: a `description` that holds a character it cannot, or is too long ({@link folderDescription}). */
   descriptionInvalid: 'folder_description_invalid',
+  /**
+   * 400: `refs` that are not a list of `{ artifact, role }`, a role not in {@link FOLDER_REF_ROLES}, an artifact named
+   * twice, more than {@link FOLDER_REFS_MAX}, or a new reference to an artifact the library does not have.
+   */
+  refsInvalid: 'folder_refs_invalid',
   /** 409, this computer: deleting a folder that is shared to a site, or holds one that is; its sharing is stopped first. */
   shared: 'folder_shared',
   /** 400, this computer: sharing a folder to a site that does not take folders (`SyncCaps.folders`). */

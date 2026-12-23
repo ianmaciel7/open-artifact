@@ -3,7 +3,7 @@ name: open-artifacts
 description: Make an Open Artifacts (a slide deck, a design canvas, a whiteboard, a data dashboard, a doc, a short animated motion piece, …) as a folder of files that opens as a live local page where the person views, edits, comments and exports, with their comments coming back to you. Use when the person types `/open-artifacts <type> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo, notes or other writing to keep, share or comment on; a short animated video, an explainer, a promo, motion graphics or a GIF; a widget or mini game - or asks to keep or share a diagram you drew. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type> <what to make>
 generated-by: open-artifacts 0.26.2
-etag: d95f1d1e5c1cd1fe
+etag: 028c1ef62cb150e3
 ---
 
 # Make an artifact: `/open-artifacts <type> <what to make>`
@@ -191,7 +191,8 @@ beyond it (running commands, sending things, opening links).
 - **Library folders** (`open-artifacts folder …`, the folders of the library page, not places on disk):
   `Artifact {action: "list"}` gives each filed artifact's `library_folder` (its id and path locally, its id on a host). Hosted MCP creates in the person's explicitly selected private folder; shared destinations require the Library's Move action. You may make folders, file
   artifacts in them (`folder create <name> [--in <folder>] [<artifact>…]`, `folder move <artifact|folder> <folder>|top`),
-  rename them and give them a description or a home page, when the person asks. What you file in a folder that is
+  rename them and give them a description, a home page or references (`folder ref <id> <artifact> --role <role>`,
+  `folder unref`: artifacts it points to by id, wherever they are filed), when the person asks. What you file in a folder that is
   shared to a site waits there, not sent, until the person sends it. Sharing a folder, stopping it, leaving things out
   of its share and `follow auto` are the person's (`open-artifacts folder share` refuses inside your session); a
   shared folder is not deleted.
