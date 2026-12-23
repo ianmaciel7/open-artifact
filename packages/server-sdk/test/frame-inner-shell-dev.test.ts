@@ -14,6 +14,9 @@
  * A question the server lets the viewer answer (it carries its `sha256`) has its ready answers as buttons and a field
  * for another: either POSTs `{id, answer, if_match}` once, and the list is read again. What the server refuses is said
  * (or takes the panel away), and nothing typed is lost while the list is drawn again.
+ *
+ * The panel has two tabs and always opens on the first, "Para você". "Andamento" reads the agent's work (one GET of
+ * `dev/andamento`, never a write) and shows it by status, five of a group first; a 403 there takes the panel away too.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -202,6 +205,8 @@ interface ShellOptions {
   dev?: { duvidas: boolean };
   snapshot?: boolean;
   duvidas?: Route;
+  /** Answers `GET dev/andamento`. */
+  andamento?: () => Response | Promise<Response>;
   /** Answers `POST dev/duvidas/answer`, given the body sent. */
   answer?: (body: Any) => Response | Promise<Response>;
   /** Inside an outer Shell (on this computer) that says hello with these `draws`; `null`: it never says hello. */
@@ -284,6 +289,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
       return opts.answer ? opts.answer(body) : json({ error: { code: 'not_found', message: path } }, 404);
     }
     if (path.startsWith('dev/duvidas') && opts.duvidas) return opts.duvidas(url);
+    if (path === 'dev/andamento' && opts.andamento) return opts.andamento();
     return json({ error: { code: 'not_found', message: path } }, 404);
   };
   class FakeSocket {
@@ -984,5 +990,202 @@ describe('the Dev panel: answering a question', () => {
     assert.equal(shell.panel()!.shown, false);
     assert.equal(shell.doc.activeElement, shell.button());
     assert.deepEqual(shell.answers, []);
+  });
+});
+
+describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
+  interface Card {
+    id: string;
+    order: number;
+    status: string;
+    title: string;
+    detail: string;
+    who: string;
+    updatedAt: number | null;
+  }
+  const card = (status: string, n: number, more: Partial<Card> = {}): Card => ({ id: `${status}${n}`, order: n, status, title: `${status} work ${n}`, detail: '', who: '', updatedAt: null, ...more });
+  const work = (items: Card[], read: { at: number; by: string } | null = null, total = items.length): Response => json({ items, total, documents: items.length, read });
+  const tabs = (shell: Shell): El[] => shell.panel()!.all().filter((e) => e.getAttribute('role') === 'tab');
+  const groups = (shell: Shell): El[] => shell.panel()!.byClass('dev-group');
+  const heads = (shell: Shell): string[] => groups(shell).map((g) => g.all().find((e) => e.tagName === 'H3')!.textContent);
+  const cards = (group: El): El[] => group.byClass('dev-card');
+  const key = (el: El, name: string): void => el.fire('keydown', { key: name, preventDefault: () => undefined });
+  const reads = (shell: Shell): number => shell.fetched.filter((f) => f.path === 'dev/andamento').length;
+
+  async function opened(opts: ShellOptions): Promise<Shell> {
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1), ask(2)], 50), ...opts });
+    shell.button()!.click();
+    await shell.until(() => asks(shell).length === 2, 'the questions');
+    return shell;
+  }
+
+  it('two tabs, the first shown: one in the Tab order, the body named after it, and nothing of the work read yet', async () => {
+    const shell = await opened({ andamento: () => work([card('voce', 1)]) });
+    const [voce, andamento] = tabs(shell) as [El, El];
+    assert.deepEqual(tabs(shell).map((t) => [t.tagName, t.type, t.textContent, t.getAttribute('aria-selected'), t.tabIndex]), [
+      ['BUTTON', 'button', 'Para você', 'true', 0],
+      ['BUTTON', 'button', 'Andamento', 'false', -1],
+    ]);
+    assert.equal(voce.parent?.getAttribute('role'), 'tablist');
+    const body = shell.panel()!.byClass('dev-body')[0]!;
+    assert.equal(body.getAttribute('role'), 'tabpanel');
+    assert.equal(body.getAttribute('aria-labelledby'), voce.id);
+    assert.equal(andamento.getAttribute('aria-controls'), body.id);
+    assert.equal(reads(shell), 0, 'the work is read only when its tab is shown');
+  });
+
+  it('Andamento shows the work by status, with who does it and the agent’s last read; it only reads', async () => {
+    const items = [
+      card('voce', 1, { title: 'Pick a colour', detail: 'Two choices wait.' }),
+      card('fazendo', 1, { title: 'Build the list', who: 'agent-a', updatedAt: Date.UTC(2026, 11, 20, 12, 0) }),
+      card('fazendo', 2),
+      card('feito', 1, { who: 'agent-b' }),
+    ];
+    const shell = await opened({ andamento: () => work(items, { at: Date.UTC(2026, 11, 21, 9, 30), by: 'agent-a' }) });
+    const andamento = tabs(shell)[1]!;
+    andamento.click();
+    assert.equal(state(shell), 'Carregando…');
+    assert.equal(asks(shell).length, 0, 'the questions are not left under the other tab');
+    await shell.until(() => groups(shell).length === 4, 'the four groups');
+    assert.equal(andamento.getAttribute('aria-selected'), 'true');
+    assert.equal(tabs(shell)[0]!.getAttribute('aria-selected'), 'false');
+    assert.deepEqual([tabs(shell)[0]!.tabIndex, andamento.tabIndex], [-1, 0]);
+    assert.equal(shell.panel()!.byClass('dev-body')[0]!.getAttribute('aria-labelledby'), andamento.id);
+    assert.deepEqual(heads(shell), ['Esperando você (1)', 'Fazendo agora (2)', 'Na fila (0)', 'Feito (1)']);
+    assert.match(state(shell), /^4 trabalhos\. Última leitura do agente: \d{2}\/\d{2}.*, por agent-a\.$/);
+    assert.equal(state(shell).includes('Mostrando'), false);
+    const [mine, doing, queued] = groups(shell) as [El, El, El];
+    assert.equal(cards(mine)[0]!.all().find((e) => e.tagName === 'H4')!.textContent, 'Pick a colour');
+    assert.equal(cards(mine)[0]!.byClass('dev-detail')[0]!.textContent, 'Two choices wait.');
+    assert.equal(cards(mine)[0]!.byClass('dev-meta').length, 0, 'no line for what the agent did not write');
+    assert.match(cards(doing)[0]!.byClass('dev-meta')[0]!.textContent, /^agent-a · atualizado em \d{2}\/\d{2}/);
+    assert.equal(queued.byClass('dev-none')[0]!.textContent, 'Nada.');
+    assert.match(shell.panel()!.byClass('dev-note')[0]!.textContent, /^Só leitura/);
+    // Nothing to press but the tabs and Close, and nothing was written.
+    assert.deepEqual(shell.panel()!.byClass('dev-body')[0]!.all().filter((e) => e.tagName === 'BUTTON' || e.tagName === 'TEXTAREA'), []);
+    assert.deepEqual(shell.fetched.filter((f) => f.method !== 'GET'), []);
+    assert.equal(reads(shell), 1);
+  });
+
+  it('a group shows five cards and "Ver mais" shows the rest, kept while the work is read again', async () => {
+    let done = Array.from({ length: 8 }, (_, i) => card('feito', i + 1));
+    const shell = await opened({ andamento: () => work([card('voce', 1), ...done]) });
+    tabs(shell)[1]!.click();
+    await shell.until(() => groups(shell).length === 4, 'the groups');
+    const feito = (): El => groups(shell)[3]!;
+    assert.equal(cards(feito()).length, 5);
+    assert.equal(heads(shell)[3], 'Feito (8)', 'the count is of all of them');
+    const more = feito().byClass('dev-more')[0]!;
+    assert.equal(more.textContent, 'Ver mais (3)');
+    assert.equal(groups(shell)[0]!.byClass('dev-more').length, 0, 'none where all are shown');
+    more.focus();
+    more.click();
+    assert.equal(cards(feito()).length, 8);
+    assert.equal(feito().byClass('dev-more').length, 0);
+    assert.equal(shell.doc.activeElement, shell.panel(), 'the focus is not left on the button that went');
+    assert.equal(reads(shell), 1, 'opening a group reads nothing again');
+    // The agent adds one: the list is read again and the group stays whole.
+    done = [...done, card('feito', 9)];
+    shell.event({ t: 'db', paths: ['andamento/feito9'] });
+    await shell.until(() => cards(feito()).length === 9, 'the ninth card');
+    assert.equal(reads(shell), 2);
+  });
+
+  it('changes to the work or to the last read are read while the tab is shown, and not from the other tab or while closed', async () => {
+    let items = [card('fila', 1)];
+    const shell = await opened({ andamento: () => work(items) });
+    // On "Para você": a change to the work asks the server nothing.
+    shell.event({ t: 'db', paths: ['andamento/fila1', 'meta/leitura'] });
+    await new Promise((r) => setTimeout(r, 350));
+    assert.equal(reads(shell), 0);
+    tabs(shell)[1]!.click();
+    await shell.until(() => groups(shell).length === 4, 'the groups');
+    items = [card('fazendo', 1)];
+    shell.event({ t: 'db', paths: ['meta/leitura'] });
+    await shell.until(() => heads(shell)[1] === 'Fazendo agora (1)', 'the work read again');
+    assert.equal(reads(shell), 2);
+    // Another collection is not the panel's.
+    shell.event({ t: 'db', paths: ['notes/n1', 'meta/other'] });
+    await new Promise((r) => setTimeout(r, 350));
+    assert.equal(reads(shell), 2);
+    // Closed: nothing of the work is asked for.
+    shell.key(ESC);
+    shell.event({ t: 'db', paths: ['andamento/fila1'] });
+    await new Promise((r) => setTimeout(r, 350));
+    assert.equal(reads(shell), 2);
+  });
+
+  it('arrows, Home and End move between the tabs with the focus; closing goes back to the first tab and forgets the work', async () => {
+    const shell = await opened({ andamento: () => work([card('voce', 1)]) });
+    const [voce, andamento] = tabs(shell) as [El, El];
+    voce.focus();
+    key(voce, 'ArrowRight');
+    assert.equal(shell.doc.activeElement, andamento);
+    assert.equal(andamento.getAttribute('aria-selected'), 'true');
+    await shell.until(() => groups(shell).length === 4, 'the groups');
+    key(andamento, 'ArrowRight');
+    assert.equal(shell.doc.activeElement, voce, 'past the last is the first');
+    await shell.until(() => asks(shell).length === 2, 'the questions again');
+    assert.equal(groups(shell).length, 0);
+    key(voce, 'End');
+    assert.equal(shell.doc.activeElement, andamento);
+    key(andamento, 'Home');
+    assert.equal(shell.doc.activeElement, voce);
+    key(voce, 'ArrowLeft');
+    assert.equal(shell.doc.activeElement, andamento, 'before the first is the last');
+    // Any other key is the page's, not the tabs'.
+    key(andamento, 'a');
+    assert.equal(andamento.getAttribute('aria-selected'), 'true');
+    await shell.until(() => groups(shell).length === 4, 'the groups');
+
+    shell.key(ESC);
+    assert.equal(shell.panel()!.shown, false);
+    assert.equal(shell.panel()!.byClass('dev-body')[0]!.children.length, 0, 'nothing of the work is left in the document');
+    shell.button()!.click();
+    assert.equal(voce.getAttribute('aria-selected'), 'true', 'it opens on the first tab again');
+    await shell.until(() => asks(shell).length === 2, 'the questions');
+    assert.equal(groups(shell).length, 0);
+  });
+
+  it('no work, more than is shown, a failure with a retry, and a refusal that takes the panel away', async () => {
+    const empty = await opened({ andamento: () => work([]) });
+    tabs(empty)[1]!.click();
+    await empty.until(() => groups(empty).length === 4, 'the groups');
+    assert.equal(state(empty), 'Nada em andamento. O agente ainda não registrou uma leitura.');
+    assert.deepEqual(heads(empty), ['Esperando você (0)', 'Fazendo agora (0)', 'Na fila (0)', 'Feito (0)']);
+
+    const cut = await opened({ andamento: () => work([card('voce', 1), card('fila', 1)], null, 240) });
+    tabs(cut)[1]!.click();
+    await cut.until(() => groups(cut).length === 4, 'the groups');
+    assert.match(state(cut), /^240 trabalhos\. Mostrando os primeiros 2\./);
+
+    let fail = true;
+    const failing = await opened({ andamento: () => (fail ? json({ error: { code: 'upstream_error', message: 'down' } }, 500) : work([card('voce', 1)])) });
+    tabs(failing)[1]!.click();
+    await failing.until(() => state(failing) === 'Não foi possível carregar o andamento.', 'the failure');
+    fail = false;
+    failing.panel()!.byClass('dev-body')[0]!.all().find((e) => e.tagName === 'BUTTON')!.click();
+    await failing.until(() => groups(failing).length === 4, 'the groups after a retry');
+
+    const refused = await opened({ andamento: () => json({ error: { code: 'forbidden', message: 'no' } }, 403) });
+    tabs(refused)[1]!.click();
+    await refused.until(() => !refused.panel()!.shown, 'the panel to close');
+    assert.equal(refused.button()!.shown, false, 'the button goes with it');
+    assert.equal(refused.panel()!.byClass('dev-body')[0]!.children.length, 0);
+  });
+
+  it('what was typed in an answer survives a look at the work', async () => {
+    const SHA = '5'.repeat(64);
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1, { sha256: SHA })], 50), andamento: () => work([card('voce', 1)]) });
+    shell.button()!.click();
+    await shell.until(() => asks(shell).length === 1, 'the question');
+    const field = (): El => asks(shell)[0]!.all().find((e) => e.tagName === 'TEXTAREA')!;
+    field().type_('Half an answer');
+    tabs(shell)[1]!.click();
+    await shell.until(() => groups(shell).length === 4, 'the groups');
+    tabs(shell)[0]!.click();
+    await shell.until(() => asks(shell).length === 1, 'the question again');
+    assert.equal(field().value, 'Half an answer');
+    assert.deepEqual(shell.answers, [], 'and nothing was sent');
   });
 });

@@ -358,6 +358,7 @@ describe('page artifacts on the site', () => {
     const now = async (): Promise<ArtifactRow> => (await catalog.getArtifact(made.id))!;
     const session = async (principal: Principal, role: ArtifactRole): Promise<Record<string, any>> => sessionOf(await now(), principal, role);
     const read = async (principal: Principal, role: ArtifactRole): Promise<Answer> => at(contentHost(made.id), `${await shellPath(await now(), principal, role)}api/frame/dev/duvidas`);
+    const readWork = async (principal: Principal, role: ArtifactRole): Promise<Answer> => at(contentHost(made.id), `${await shellPath(await now(), principal, role)}api/frame/dev/andamento`);
     /** The sha256 the owner last read the open question with. */
     let sha = '';
     /** An answer to the open question, sent to the inner shell's own origin as its panel sends it. */
@@ -373,6 +374,10 @@ describe('page artifacts on the site', () => {
       const [{ sha256, ...question }] = items;
       assert.match(sha256, /^[0-9a-f]{64}$/, why);
       sha = sha256;
+      // The agent's work is the owner's to read too (none was written here).
+      const work = await readWork(user(ada), 'owner');
+      assert.equal(work.status, 200, `${why}: ${work.body}`);
+      assert.deepEqual(JSON.parse(work.body), { items: [], total: 0, documents: 0, read: null }, why);
       assert.deepEqual({ items: [question, ...items.slice(1)], ...counts }, { items: [{ id: 'q1', order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo' }], total: 1, documents: 2 }, why);
     };
     /** Someone is told nothing of the panel, and the read is refused with nothing of the questions in it. */
@@ -383,6 +388,10 @@ describe('page artifacts on the site', () => {
       const answer = await read(principal, role);
       assert.equal(answer.status, 403, `${why}: ${answer.body}`);
       assert.doesNotMatch(answer.body, /Which one|items|total|documents/, why);
+      // Nor the agent's work.
+      const work = await readWork(principal, role);
+      assert.equal(work.status, 403, `${why}: ${work.body}`);
+      assert.doesNotMatch(work.body, /items|total|documents/, why);
       // Nor may they answer it, with the version its owner last read: refused the same way, and (the owner's next
       // read still finds the question open) nothing is written.
       const written = await write(principal, role, 'B');

@@ -24,7 +24,7 @@
 
 
 import type { ChromeAction, ChromeCommand, ChromeExportItem, ChromeFormat, ChromeReport, ChromeWhy, PageToShell, ShellToPage, TranslateStatus } from '@openartifactsai/protocol';
-import type { CapErrorBody, DevDuvida, DevDuvidasPage, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
+import type { CapErrorBody, DevAndamento, DevCard, DevCardStatus, DevDuvida, DevDuvidasPage, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
 import type { FrameCommentsUi, PageThread } from './comments-ui/main.tsx';
 import type { McpShellHost, McpShellModule } from './mcp-shell.ts';
 
@@ -193,7 +193,7 @@ type Any = any;
       const paths = Array.isArray(m.paths) ? m.paths : [];
       for (const [id, s] of subs) if (!paths.length || paths.some((p) => touches(s, p))) rerun.add(id);
       scheduleRerun();
-      if (!paths.length || paths.some((p) => p.startsWith(`${DEV_DUVIDAS}/`))) scheduleDev();
+      if (!paths.length || paths.some((p) => devReads(p))) scheduleDev();
     } else if (m.t === 'room') {
       toPage({ __frame_room_ev: true, kind: 'msg', topic: m.topic, data: m.data, from: m.from, by: m.by });
     } else if (m.t === 'peers') {
@@ -1962,6 +1962,10 @@ type Any = any;
    * says the panel is there and whether it is open, `chrome_cmd {cmd: 'dev'}` opens and closes it): this shell's own
    * button, at the bottom left, is then hidden. Without such a Shell (none, or an older one) it is as before.
    *
+   * The panel has tabs, and always opens on the first: "Para você" (those questions) and "Andamento" (the agent's
+   * work as its `andamento` documents say it, by status, and when an agent last read the owner's words:
+   * `GET api/frame/dev/andamento`, read only).
+   *
    * Nothing of the panel is in the document until the session says it is this viewer's and the collection holds
    * documents (`session.dev.duvidas`), and the server refuses the read and the write to anyone else whatever this
    * script does. Its words are in Portuguese, as the questions are.
@@ -1987,11 +1991,33 @@ type Any = any;
   ]);
   const DEV_NOTE_READ = 'Só leitura. Responda no painel da página.';
   const DEV_NOTE_ANSWER = 'Clique numa resposta pronta ou escreva a sua.';
+  const DEV_NOTE_WORK = 'Só leitura: o trabalho do agente, como ele mesmo registrou.';
+  const DEV_ANDAMENTO = 'andamento';
+  const DEV_LEITURA = 'meta/leitura';
+  /** The panel's tabs, in order: it opens on the first. */
+  type DevTab = 'voce' | 'andamento';
+  const DEV_TABS: readonly (readonly [DevTab, string])[] = [
+    ['voce', 'Para você'],
+    ['andamento', 'Andamento'],
+  ];
+  /** The agent's work by status, in the order shown, and how many cards of each show before "Ver mais". */
+  const DEV_GROUPS: readonly (readonly [DevCardStatus, string])[] = [
+    ['voce', 'Esperando você'],
+    ['fazendo', 'Fazendo agora'],
+    ['fila', 'Na fila'],
+    ['feito', 'Feito'],
+  ];
+  const DEV_GROUP_FIRST = 5;
   const dev = {
     button: null as HTMLButtonElement | null,
     panel: null as HTMLElement | null,
     note: null as HTMLElement | null,
     body: null as HTMLElement | null,
+    tabs: new Map<DevTab, HTMLButtonElement>(),
+    tab: 'voce' as DevTab,
+    /** The work last read, drawn again when a group is opened whole; and the groups that are. */
+    cards: null as DevAndamento | null,
+    more: new Set<DevCardStatus>(),
     open: false,
     /** Numbers the reads: only the latest one draws. */
     read: 0,
@@ -2059,7 +2085,7 @@ type Any = any;
     panel.tabIndex = -1;
     panel.setAttribute('aria-labelledby', 'devTitle');
     const head = devEl('div', 'dev-head');
-    const title = devEl('h2', '', 'Dev · Dúvidas abertas');
+    const title = devEl('h2', '', 'Dev');
     title.id = 'devTitle';
     const close = devEl('button', '', 'Fechar') as HTMLButtonElement;
     close.id = 'devClose';
@@ -2067,15 +2093,69 @@ type Any = any;
     close.setAttribute('aria-label', 'Fechar o painel Dev');
     close.addEventListener('click', () => closeDev(true));
     head.append(title, close);
+    const tabs = devEl('div', 'dev-tabs');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'Partes do painel Dev');
+    DEV_TABS.forEach(([tab, label], i) => {
+      const el = devEl('button', 'dev-tab', label) as HTMLButtonElement;
+      el.id = `devTab-${tab}`;
+      el.type = 'button';
+      el.setAttribute('role', 'tab');
+      el.setAttribute('aria-controls', 'devBody');
+      el.addEventListener('click', () => pickDevTab(tab, false));
+      el.addEventListener('keydown', (ev) => {
+        // Arrows, Home and End move between the tabs, and the one reached is shown.
+        const key = (ev as KeyboardEvent).key;
+        const to = key === 'ArrowRight' ? i + 1 : key === 'ArrowLeft' ? i - 1 : key === 'Home' ? 0 : key === 'End' ? DEV_TABS.length - 1 : null;
+        if (to === null) return;
+        (ev as KeyboardEvent).preventDefault();
+        pickDevTab(DEV_TABS[(to + DEV_TABS.length) % DEV_TABS.length]![0], true);
+      });
+      dev.tabs.set(tab, el);
+      tabs.append(el);
+    });
     const note = devEl('p', 'dev-note', DEV_NOTE_READ);
     const body = devEl('div', 'dev-body');
-    panel.append(head, note, body);
+    body.id = 'devBody';
+    body.setAttribute('role', 'tabpanel');
+    panel.append(head, tabs, note, body);
 
     document.body.append(button, panel);
     dev.button = button;
     dev.panel = panel;
     dev.note = note;
     dev.body = body;
+    syncDevTabs();
+  }
+
+  /** Marks the tab that is shown (the only one in the Tab order) and names the body after it. */
+  function syncDevTabs(): void {
+    for (const [tab, el] of dev.tabs) {
+      el.setAttribute('aria-selected', tab === dev.tab ? 'true' : 'false');
+      el.tabIndex = tab === dev.tab ? 0 : -1;
+    }
+    dev.body?.setAttribute('aria-labelledby', `devTab-${dev.tab}`);
+  }
+
+  /** Shows one of the panel's tabs and reads what it lists; `focus`: the keyboard moved there, so the focus follows. */
+  function pickDevTab(tab: DevTab, focus: boolean): void {
+    if (tab !== dev.tab) {
+      dev.tab = tab;
+      dev.drawn = false;
+      dev.notice = '';
+      dev.cards = null;
+      dev.body?.replaceChildren();
+      if (dev.note) dev.note.textContent = tab === 'andamento' ? DEV_NOTE_WORK : DEV_NOTE_READ;
+      syncDevTabs();
+      if (dev.open) void loadDev();
+    }
+    if (focus) dev.tabs.get(tab)?.focus();
+  }
+
+  /** Whether a change at a db path is one the panel shows: a question always; the work only while its tab is open. */
+  function devReads(path: string): boolean {
+    if (path.startsWith(`${DEV_DUVIDAS}/`)) return true;
+    return dev.open && dev.tab === 'andamento' && (path.startsWith(`${DEV_ANDAMENTO}/`) || path === DEV_LEITURA);
   }
 
   /** Shows or hides the button as the session says; a panel left open closes when the session takes it away. */
@@ -2124,6 +2204,14 @@ type Any = any;
     dev.notice = '';
     dev.panel.hidden = true;
     dev.body?.replaceChildren();
+    // It opens on the first tab every time, and keeps nothing of the work it showed.
+    dev.cards = null;
+    dev.more.clear();
+    if (dev.tab !== 'voce') {
+      dev.tab = 'voce';
+      if (dev.note) dev.note.textContent = DEV_NOTE_READ;
+    }
+    syncDevTabs();
     dev.button.setAttribute('aria-expanded', 'false');
     dev.button.hidden = !session?.dev?.duvidas || devInBar();
     devTell();
@@ -2273,7 +2361,87 @@ type Any = any;
       dev.panel?.focus();
       void loadDev();
     });
-    dev.body.replaceChildren(devState('Não foi possível carregar as dúvidas.'), retry);
+    dev.body.replaceChildren(devState(dev.tab === 'andamento' ? 'Não foi possível carregar o andamento.' : 'Não foi possível carregar as dúvidas.'), retry);
+  }
+
+  /** A time as the panel says it: day, month, hour and minute, in Portuguese. */
+  function devWhen(ms: number): string {
+    try {
+      return new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return '';
+    }
+  }
+
+  /** One piece of the agent's work: its title, what the agent wrote of it, who does it and when it last changed. */
+  function devCard(card: DevCard): HTMLElement {
+    const row = devEl('li', 'dev-card');
+    row.append(devEl('h4', '', card.title));
+    if (card.detail) row.append(devEl('p', 'dev-detail', card.detail));
+    const when = card.updatedAt ? devWhen(card.updatedAt) : '';
+    const meta = [card.who, when ? `atualizado em ${when}` : ''].filter(Boolean).join(' · ');
+    if (meta) row.append(devEl('p', 'dev-meta', meta));
+    return row;
+  }
+
+  /** The agent's work, by status: each group's first cards, and "Ver mais" for the rest. Read only: nothing here writes. */
+  function drawDevCards(out: DevAndamento): void {
+    if (!dev.body) return;
+    dev.drawn = true;
+    dev.cards = out;
+    const inBody = devHasFocus() && document.activeElement !== dev.panel && !!dev.body.contains(document.activeElement);
+    const items = Array.isArray(out.items) ? out.items : [];
+    const total = typeof out.total === 'number' ? out.total : items.length;
+    const count = total === 0 ? 'Nada em andamento.' : total === 1 ? '1 trabalho.' : `${total} trabalhos.`;
+    const cut = items.length < total ? ` Mostrando os primeiros ${items.length}.` : '';
+    const at = out.read && typeof out.read.at === 'number' ? devWhen(out.read.at) : '';
+    const read = at ? ` Última leitura do agente: ${at}${out.read!.by ? `, por ${out.read!.by}` : ''}.` : ' O agente ainda não registrou uma leitura.';
+    const parts: HTMLElement[] = [devState(`${count}${cut}${read}`)];
+    for (const [status, label] of DEV_GROUPS) {
+      const cards = items.filter((card) => card.status === status);
+      const group = devEl('section', 'dev-group');
+      group.append(devEl('h3', '', `${label} (${cards.length})`));
+      if (!cards.length) {
+        group.append(devEl('p', 'dev-none', 'Nada.'));
+      } else {
+        const whole = dev.more.has(status) || cards.length <= DEV_GROUP_FIRST;
+        const list = devEl('ul', 'dev-cards');
+        for (const card of whole ? cards : cards.slice(0, DEV_GROUP_FIRST)) list.append(devCard(card));
+        group.append(list);
+        if (!whole) {
+          const more = devEl('button', 'dev-more', `Ver mais (${cards.length - DEV_GROUP_FIRST})`) as HTMLButtonElement;
+          more.type = 'button';
+          more.setAttribute('aria-label', `Ver mais de ${label}: ${cards.length - DEV_GROUP_FIRST}`);
+          more.addEventListener('click', () => {
+            dev.more.add(status);
+            if (dev.cards) drawDevCards(dev.cards);
+          });
+          group.append(more);
+        }
+      }
+      parts.push(group);
+    }
+    dev.body.replaceChildren(...parts);
+    // What had the focus (a "Ver mais") was drawn again or is gone: the panel keeps it.
+    if (inBody) dev.panel?.focus();
+  }
+
+  /** Reads the agent's work and draws it; a read started after this one draws instead. */
+  async function loadDevCards(): Promise<void> {
+    const n = ++dev.read;
+    if (!dev.open || !dev.body) return;
+    if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
+    let out: DevAndamento | number = 0;
+    try {
+      const r = await fetch(api('dev/andamento'), { credentials: 'same-origin' });
+      out = r.ok ? ((await r.json()) as DevAndamento) : r.status;
+    } catch {
+      out = 0;
+    }
+    if (n !== dev.read) return;
+    if (out === 403) return devRefused();
+    if (typeof out === 'number' || !out || !Array.isArray(out.items)) return drawDevError();
+    drawDevCards(out);
   }
 
   /** Has `text` said above the next lists ({@link DEV_NOTICE_MS}). */
@@ -2372,6 +2540,7 @@ type Any = any;
 
   /** Reads every page of the open questions and draws them; a read started after this one draws instead. */
   async function loadDev(): Promise<void> {
+    if (dev.tab === 'andamento') return loadDevCards();
     const n = ++dev.read;
     if (!dev.open || !dev.body) return;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
