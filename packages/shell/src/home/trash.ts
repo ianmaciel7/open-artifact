@@ -9,9 +9,12 @@
  * Two things the host says (an older one may not) and the page uses when it does: `trashedAt` on a trashed artifact's
  * view (else the row says when it last changed, which is not the same), and how many days the trash keeps things
  * (`trashDays` in the home boot: 0 keeps them until their owner deletes them).
+ *
+ * Empty trash (`trash.empty`) asks the host for a preview first (how many, and a plan naming exactly those), confirms
+ * with that count, then sends the plan: what is put back or added to the trash meanwhile is kept.
  */
 
-import type { ArtifactView } from '@openartifactsai/protocol';
+import type { ArtifactView, TrashEmptyResult } from '@openartifactsai/protocol';
 import type { Said } from './upload.ts';
 
 /** An artifact as the trash list shows it, with the trash time when the host gives one (`ArtifactView.trashedAt`). */
@@ -59,4 +62,25 @@ export function purgeOutcome(status: number, message: string): { unsupported: tr
   if (status === 409) return { unsupported: false, said: { key: 'purgeNotTrashed' } };
   if (status === 404) return { unsupported: false, said: { key: 'purgeGone' } };
   return { unsupported: false, said: { key: 'couldNotPurge', vars: { error: message || `HTTP ${status}` } } };
+}
+
+/** Whether "Empty trash" can be pressed: something of one's own is in the trash, and the host can delete for good. */
+export function offersEmptyTrash(rows: readonly Pick<TrashRow, 'mine'>[] | null, purgeUnsupported: boolean, busy = false): boolean {
+  return !purgeUnsupported && !busy && !!rows && rows.some((row) => row.mine);
+}
+
+/** What a confirmed Empty trash did, in the Trash section's words: all of it, part of it (naming what was kept), or none. */
+export function emptyTrashNote(result: Pick<TrashEmptyResult, 'purged' | 'results'>): { tone: 'success' | 'danger'; said: Said } {
+  const kept = result.results.filter((r) => r.status !== 'purged' && r.status !== 'gone');
+  if (!kept.length) {
+    if (!result.purged) return { tone: 'success', said: { key: 'trashNothingToEmpty' } };
+    return { tone: 'success', said: result.purged === 1 ? { key: 'trashEmptiedOne' } : { key: 'trashEmptied', vars: { count: result.purged } } };
+  }
+  const names = kept.map((r) => (r.title ? `"${r.title}"` : r.id)).join(', ');
+  return { tone: 'danger', said: { key: 'trashEmptiedPartly', vars: { purged: result.purged, kept: kept.length, names } } };
+}
+
+/** The confirmation's title for a count. */
+export function emptyTrashTitle(count: number): Said {
+  return count === 1 ? { key: 'emptyTrashTitleOne' } : { key: 'emptyTrashTitle', vars: { count } };
 }

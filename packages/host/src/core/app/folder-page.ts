@@ -34,7 +34,7 @@ import { folderRoleOf } from './folders.ts';
 import { HOME_BOOT_PLACEHOLDER, noAccessPage, SHELL_BOOT_PLACEHOLDER, signInRedirect } from './pages.ts';
 import { builtPage, inlineBoot } from './security.ts';
 import type { AppCtx } from './services.ts';
-import { homeBoot, live, personOf, shellBoot, visit } from './views.ts';
+import { allInOrder, homeBoot, live, personOf, shellBoot, visit } from './views.ts';
 
 /** Below this width (CSS pixels) the rail is a drawer. */
 export const NARROW_PX = 720;
@@ -381,13 +381,14 @@ async function readingView(request: Request, ctx: AppCtx, seen: SeenFolder, item
   const visited = await visit(request, ctx, item);
   const access = live(visited.access);
   if (!access) return null;
-  const boot: ShellBoot = await shellBoot(ctx, access.artifact, access.principal, access.role);
+  // The built page does not depend on who asks: read alongside the boot, not after it.
+  const [boot, shell]: readonly [ShellBoot, string] = await allInOrder([shellBoot(ctx, access.artifact, access.principal, access.role), ctx.shellHtml()] as const);
   // Signing in from the Shell comes back here, not to the artifact's own address.
   if (boot.cloud) boot.cloud = { ...boot.cloud, signInUrl: `${ctx.config.appOrigin}${SIGN_IN_PATH}?${new URLSearchParams({ return_to: here })}` };
   const lang = pageLanguage(request);
   const w = WORDS[lang];
   const rail = railHtml({ seen, open: item, typeTitle: (type) => ctx.typeInfo(type)?.title ?? type, w });
-  const html = withRail(inlineBoot(await ctx.shellHtml(), SHELL_BOOT_PLACEHOLDER, boot), rail, w.folder);
+  const html = withRail(inlineBoot(shell, SHELL_BOOT_PLACEHOLDER, boot), rail, w.folder);
   const setCookie = visited.auth.setCookie ?? seen.auth.setCookie;
   return builtPage(html, ctx.config, item, setCookie ? { headers: { 'set-cookie': setCookie } } : {});
 }

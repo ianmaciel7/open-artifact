@@ -108,15 +108,11 @@ export function wantedLive(thumbs: readonly PlacedThumb[], pinned: Iterable<stri
 }
 
 /**
- * The order snapshots are taken in: slides on screen first, then by their
- * distance in the deck from the nearest slide on screen (the next ones a
- * scroll reaches), earlier slides first on a tie. With nothing on screen,
- * deck order.
+ * Distance in the deck from slide index `i` to the nearest of `anchors` (sorted indices of the slides on screen);
+ * with no anchors, `i` itself (deck order).
  */
-export function captureOrder(due: readonly string[], order: readonly string[], visible: ReadonlySet<string>): string[] {
-  const index = new Map(order.map((id, i) => [id, i]));
-  const anchors = [...visible].map((id) => index.get(id)).filter((i): i is number => i !== undefined).sort((a, b) => a - b);
-  const distance = (i: number): number => {
+function distanceFrom(anchors: readonly number[]): (i: number) => number {
+  return (i) => {
     if (!anchors.length) return i;
     // Binary search for the nearest anchor.
     let lo = 0;
@@ -130,11 +126,61 @@ export function captureOrder(due: readonly string[], order: readonly string[], v
     if (lo > 0) d = Math.min(d, Math.abs(anchors[lo - 1]! - i));
     return d;
   };
+}
+
+/** The deck index of each slide, and the sorted indices of the slides on screen. */
+function deckPlaces(order: readonly string[], visible: ReadonlySet<string>): { index: Map<string, number>; distance: (i: number) => number } {
+  const index = new Map(order.map((id, i) => [id, i]));
+  const anchors = [...visible].map((id) => index.get(id)).filter((i): i is number => i !== undefined).sort((a, b) => a - b);
+  return { index, distance: distanceFrom(anchors) };
+}
+
+/**
+ * The order snapshots are taken in: slides on screen first, then by their
+ * distance in the deck from the nearest slide on screen (the next ones a
+ * scroll reaches), earlier slides first on a tie. With nothing on screen,
+ * deck order.
+ */
+export function captureOrder(due: readonly string[], order: readonly string[], visible: ReadonlySet<string>): string[] {
+  const { index, distance } = deckPlaces(order, visible);
   return due
     .filter((id) => index.has(id))
     .map((id) => ({ id, i: index.get(id)!, d: distance(index.get(id)!) }))
     .sort((a, b) => a.d - b.d || a.i - b.i)
     .map(({ id }) => id);
+}
+
+/** What {@link nextCapture} picks: a slide to capture now, else how long until one may be (null: none is due). */
+export type NextCapture = { id: string } | { waitMs: number } | null;
+
+/**
+ * The first slide of {@link captureOrder} that may be captured now (`wait` answers 0 for it), found in one pass over
+ * `due` instead of sorting all of them for the one taken: the capture pump asks after every capture. When none may
+ * be yet, the shortest of their waits. Always the same answer as walking `captureOrder(due, order, visible)`.
+ */
+export function nextCapture(due: Iterable<string>, order: readonly string[], visible: ReadonlySet<string>, wait: (id: string) => number): NextCapture {
+  const { index, distance } = deckPlaces(order, visible);
+  let best: string | undefined;
+  let bestD = Infinity;
+  let bestI = Infinity;
+  let waitMs = Infinity;
+  for (const id of due) {
+    const i = index.get(id);
+    if (i === undefined) continue;
+    const d = distance(i);
+    // Not ahead of the best one found: its wait cannot change the answer either (a slide that may go is picked).
+    if (best !== undefined && (d > bestD || (d === bestD && i > bestI))) continue;
+    const ms = wait(id);
+    if (ms > 0) {
+      if (best === undefined) waitMs = Math.min(waitMs, ms);
+      continue;
+    }
+    best = id;
+    bestD = d;
+    bestI = i;
+  }
+  if (best !== undefined) return { id: best };
+  return waitMs < Infinity ? { waitMs } : null;
 }
 
 /** Size of a snapshot image for a canvas of `width` × `height`: `scale` of it, rounded, at least 1 px. */

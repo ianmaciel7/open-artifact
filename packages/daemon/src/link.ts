@@ -64,6 +64,8 @@ import {
   siteTypePagePath,
   type TypesPublishResponse,
   type TypesUnpublishResponse,
+  type TrashEmptyPreview,
+  type TrashEmptyResult,
   TYPE_PUBLISHER_HEADER,
   headerOrLegacy,
   SITE_DISABLED,
@@ -1679,6 +1681,19 @@ export class LinkHub {
     if ((await client.hello()).features?.types !== 1) throw new OpenArtifactsError('unsupported', TYPES_NO_SITE);
     const result = await client.typesUnpublish(id);
     this.o.log(`link: unpublished the type ${id} from ${name} (${result.removed ? 'removed' : `delisted: ${result.artifacts} artifact(s) use it`})`);
+    return { ...result, remote: name, host: client.host };
+  }
+
+  /**
+   * `open-artifacts trash empty`: Empty trash on a site, for the person this computer signed in as there. Without
+   * `plan`, the preview (nothing is deleted); with its `plan` and `confirm: true`, exactly those artifacts go for good.
+   */
+  async trashEmpty(name: string, body: { plan?: string; confirm?: boolean }): Promise<(TrashEmptyPreview | TrashEmptyResult) & { remote: string; host: string }> {
+    const client = this.client(name);
+    if (!client.signedIn()) throw new OpenArtifactsError('unauthorized', `not signed in to ${name}`, { fix: `Sign in again: open-artifacts remote add ${name} ${client.host}` });
+    if ((await client.hello()).features?.trash !== 1) throw new OpenArtifactsError('unsupported', `${client.host} does not offer Empty trash (it runs an older Open Artifacts host).`, { fix: 'Empty the trash from the site’s Settings → Trash, or update the host.' });
+    const result = await client.trashEmpty(body);
+    if (!result.dryRun) this.o.log(`link: emptied the trash on ${name}: ${result.purged} deleted for good, ${result.kept} kept, ${result.failed} failed (plan ${result.digest.slice(0, 12)})`);
     return { ...result, remote: name, host: client.host };
   }
 
