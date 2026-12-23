@@ -64,6 +64,7 @@ import {
   Router,
   shareRoutes,
   folderRoutes,
+  folderRequestsRoutes,
   folderShareRoutes,
   folderPageRoutes,
   signPageToken,
@@ -170,6 +171,7 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
   router.post(IMPORT_PATH, async (request, ctx) => library.handle(cappedRequest(request, CLOUDFLARE_IMPORT_MAX_BYTES, 'The archive'), ctx));
   libraryRoutes(router);
   folderRoutes(router);
+  folderRequestsRoutes(router);
   shareRoutes(router);
   folderShareRoutes(router);
   linkRoutes(router);

@@ -518,6 +518,46 @@ test('requests: a computer that does not report leaves no row behind; one that d
   assert.deepEqual(await catalog.requestsOf(art), []);
 });
 
+// 2026-12-23 (#134): a project's overview counts what its artifacts sent to the owner's agent. `requestsOf` deletes the
+// rows past their time as it reads; the count is a read only, and counts what `requestsOf` would list.
+test('requests: counted for many artifacts in one read, as requestsOf lists them, without writing', async () => {
+  const me = await owner('Counted');
+  const busy = (await catalog.createArtifact({ type: 'whiteboard', title: 'Busy', ownerUser: me })).id;
+  const quiet = (await catalog.createArtifact({ type: 'whiteboard', title: 'Quiet', ownerUser: me })).id;
+  const first = await catalog.appendOutbox({ artifactId: busy, toUser: me, kind: 'wake', payload: { requests: [{ id: 'c1', text: 'One' }, { id: 'c2', text: 'Two' }], threads: [{ id: 'ct' }] } });
+  await catalog.appendOutbox({ artifactId: busy, toUser: me, kind: 'wake', payload: { requests: [{ id: 'c3', text: 'Three' }] } });
+  await catalog.claimOutbox(first.id, me, 'mcp');
+  const zeros = { waiting: 0, drafted: 0, taken: 0, done: 0, stopped: 0, failed: 0 };
+  const rows = async (): Promise<number> => (await driver.all('SELECT 1 FROM request_states WHERE artifact_id = ?', [busy])).length;
+
+  // No write of any kind while counting.
+  const writes: string[] = [];
+  const { run, batch } = driver;
+  driver.run = async (sql, params) => (writes.push(sql), run.call(driver, sql, params));
+  driver.batch = async (statements) => (writes.push(...statements.map((s) => s.sql)), batch.call(driver, statements));
+  try {
+    const counted = await catalog.requestCountsOf([busy, quiet, busy, 'art_0000000000nothere0000']);
+    assert.deepEqual([...counted.keys()], [busy, quiet, 'art_0000000000nothere0000'], 'each artifact once, in the order asked');
+    assert.deepEqual(counted.get(busy), { ...zeros, taken: 3, waiting: 1 });
+    assert.deepEqual(counted.get(quiet), zeros);
+    assert.deepEqual(counted.get('art_0000000000nothere0000'), zeros);
+    assert.deepEqual(await catalog.requestCountsOf([]), new Map());
+
+    // Past its time a row is no longer counted, and the count leaves it where it is.
+    advance(2 * HOUR + 1);
+    assert.deepEqual((await catalog.requestCountsOf([busy])).get(busy), { ...zeros, waiting: 1 });
+    assert.deepEqual(writes, []);
+  } finally {
+    driver.run = run;
+    driver.batch = batch;
+  }
+  assert.equal(await rows(), 4, 'the count deleted nothing');
+  // requestsOf lists the same, and drops what is past its time.
+  assert.deepEqual((await catalog.requestsOf(busy)).map((r) => `${r.id} ${r.state}`), ['c3 waiting']);
+  assert.equal(await rows(), 1);
+  await assert.rejects(catalog.requestCountsOf(Array.from({ length: 51 }, (_, i) => `art_${String(i).padStart(22, '0')}`)), /at most 50/);
+});
+
 test('outbox: wakes an MCP connection takes as events, in one claim, are its log in the order it took them', async () => {
   const me = await owner('Events');
   const store = new McpStore(catalog, () => clock);

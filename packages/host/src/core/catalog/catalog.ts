@@ -21,6 +21,7 @@ import {
   folderLevel,
   folderName,
   isRequestSettled,
+  REQUEST_STATES,
   moveRefusal,
   wakeItemsOf,
   type ArtifactRequest,
@@ -115,6 +116,8 @@ const REQUEST_SAID_MS = 10 * 60_000;
 const REQUEST_GONE_MS = 2 * 60 * 60_000;
 /** Most requests and threads of one wake the site follows. */
 const REQUEST_MAX_PER_WAKE = 50;
+/** Most artifacts {@link Catalog.requestCountsOf} counts in one read (its parameters stay under D1's 100). */
+export const REQUEST_COUNTS_MAX = 50;
 
 interface RequestStateRow {
   kind: string;
@@ -2160,6 +2163,31 @@ export class Catalog {
       ]);
     }
     return kept;
+  }
+
+  /**
+   * How many of each artifact's requests and comment threads stand in each state, counted as {@link requestsOf} lists
+   * them (what waits; what was taken or drafted in the last two hours; what settled in the last ten minutes), for at
+   * most {@link REQUEST_COUNTS_MAX} artifacts. Only reads: a row past its time is not counted, and is left for
+   * `requestsOf` to drop. Every artifact asked about has an entry, all zeros when nothing of it is listed.
+   */
+  async requestCountsOf(artifactIds: readonly string[]): Promise<Map<string, Record<RequestState, number>>> {
+    const ids = [...new Set(artifactIds)];
+    if (ids.length > REQUEST_COUNTS_MAX) throw new Error(`requestCountsOf: at most ${REQUEST_COUNTS_MAX} artifacts at a time.`);
+    const counts = new Map(ids.map((id) => [id, Object.fromEntries(REQUEST_STATES.map((state) => [state, 0])) as Record<RequestState, number>]));
+    if (ids.length === 0) return counts;
+    const rows = await this.driver.all<{ artifact_id: string; state: string; n: number }>(
+      `SELECT artifact_id, state, COUNT(*) AS n FROM request_states
+       WHERE artifact_id IN (${ids.map(() => '?').join(', ')})
+         AND (state = 'waiting' OR (state IN ('taken', 'drafted') AND state_at >= ?) OR (state IN ('done', 'stopped', 'failed') AND state_at >= ?))
+       GROUP BY artifact_id, state`,
+      [...ids, this.#iso(-REQUEST_GONE_MS), this.#iso(-REQUEST_SAID_MS)],
+    );
+    for (const row of rows) {
+      const entry = counts.get(row.artifact_id);
+      if (entry && (REQUEST_STATES as readonly string[]).includes(row.state)) entry[row.state as RequestState] += Number(row.n);
+    }
+    return counts;
   }
 
   /**
