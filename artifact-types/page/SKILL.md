@@ -166,7 +166,8 @@ What each capability does here, and what does not work on this computer, is in
   are taken too; a page that handles Esc itself calls `preventDefault()`.
 - One self-contained document. Inline your CSS and scripts, or put them in files beside it. Scripts and fonts from a
   CDN may not load: the page runs on its own origin, a site that hosts it loads them only from the CDNs its operator
-  allows, and the person may be offline.
+  allows, and the person may be offline. A write's `notes` name what an HTML file loads from other sites and which
+  addresses have no exact version: pin `name@1.2.3`, or ship a licensed copy beside the page.
 - The page can replace itself: `(await window.openArtifacts.use('artifact')).publish(html)` writes a new `index.html`, as long
   as nobody changed the page since this view loaded it (otherwise it is refused with `conflict`). Every open view then
   reloads, this one too. `publish({"notes.txt": "…"})` writes other files and leaves the view running.

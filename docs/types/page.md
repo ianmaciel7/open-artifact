@@ -107,6 +107,9 @@ Cloudflare host runs pages as the Node site does ([Page artifacts](../hosting-cl
 ### Key rules for agents
 
 1. Write one self-contained document: inline CSS and scripts or put them in files beside it; a CDN may not load.
+   A write of any `.html` file of the page answers `notes` naming the scripts, ES modules (import maps and inline
+   `import`s included) and stylesheets it loads from other sites, by origin, and the addresses with no exact version
+   (`@latest`, a major only, none): pin `name@1.2.3`, or ship a licensed copy beside the page.
 2. Give it a `<title>`.
 3. Ask for each capability with `await window.openArtifacts.use(name)` and handle `null`.
 4. Keep state that must last or be shared in `db`, not `localStorage`.

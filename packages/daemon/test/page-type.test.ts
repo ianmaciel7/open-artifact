@@ -179,3 +179,26 @@ test('Artifact share to a cloud remote: a page asks the site like any other type
   const shared = await tool('Artifact', { action: 'share', url, cloud: 'somewhere' });
   assert.equal((shared.error as { code: string }).code, 'not_granted');
 });
+
+test("a page's write names what its HTML loads from other sites and which versions float; a page with its files beside it gets no such note", async () => {
+  const cdn = '<!doctype html><title>Kitchen sink</title><script src="https://unpkg.com/alpinejs"></script><script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>';
+  const { url } = await createPage('Kitchen sink');
+  const made = await tool('Artifact', { action: 'publish', url, files: { 'index.html': cdn } });
+  assert.equal(made.error, undefined, JSON.stringify(made.error));
+  const notes = ((made.notes as string[] | undefined) ?? []).join('\n');
+  assert.match(notes, /index\.html loads 2 file\(s\) from other sites \(https:\/\/unpkg\.com, https:\/\/cdn\.jsdelivr\.net\)/);
+  assert.match(notes, /index\.html: no exact version: https:\/\/unpkg\.com\/alpinejs\./);
+
+  const local = '<!doctype html><title>Kitchen sink</title><link rel="stylesheet" href="vendor/pico-2.0.6.min.css"><script src="vendor/alpine-3.14.1.min.js"></script>';
+  const rewritten = await tool('Artifact', { action: 'publish', url, files: { 'index.html': local, 'demos/chart.html': '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>' } });
+  assert.equal(rewritten.error, undefined, JSON.stringify(rewritten.error));
+  const after = ((rewritten.notes as string[] | undefined) ?? []).join('\n');
+  assert.doesNotMatch(after, /index\.html loads/);
+  assert.match(after, /demos\/chart\.html loads 1 file\(s\) from other sites \(https:\/\/cdn\.jsdelivr\.net\)/, 'any HTML file of the page is read');
+  assert.doesNotMatch(after, /no exact version/);
+
+  const docs = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/docs', title: 'Not a page' });
+  assert.equal(docs.error, undefined, JSON.stringify(docs.error));
+  const notPage = await tool('Artifact', { action: 'publish', url: docs.url, files: { 'notes.html': cdn } });
+  assert.doesNotMatch(JSON.stringify(notPage.notes ?? []), /from other sites/, 'only a page type is read');
+});
