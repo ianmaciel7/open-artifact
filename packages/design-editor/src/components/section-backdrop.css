@@ -48,7 +48,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--section-ink);
-  font: 400 16px/22px Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* The Whiteboard board stack (BOARD_SANS_FONT_STACK), set by SectionBackdrop. */
+  font: 400 16px/22px var(--section-face);
   text-shadow: 0 0 2px var(--section-paper), 0 0 2px var(--section-paper), 0 0 4px var(--section-paper);
   transform-origin: -4px calc(100% + 6px);
 }
@@ -131,7 +132,7 @@
   padding: 0 3px;
   border: 1px solid var(--color-chrome-accent);
   border-radius: 3px;
-  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--section-face);
 }
 
 /* Match the Whiteboard selection frame while leaving its interior and artboards interactive. */

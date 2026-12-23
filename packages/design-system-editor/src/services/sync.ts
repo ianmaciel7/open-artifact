@@ -212,6 +212,29 @@ function generatedFiles(indexText: string | undefined, conflicted: ReadonlySet<s
   return out;
 }
 
+/** The Save now that is waiting or running: more clicks meanwhile join it. */
+let manual: Promise<void> | null = null;
+
+/**
+ * Saves at once (the Shell's Save now, its retry after a failed save): the
+ * waiting timer and the offline back-off are dropped, and the next failure
+ * starts backing off from the beginning again. A save already on its way is
+ * waited for first; clicks made while a Save now waits or runs join it, so
+ * they neither queue saves of their own nor restart the back-off again.
+ */
+export function saveNow(): Promise<void> {
+  manual ??= (async () => {
+    while (saving) await saving;
+    if (timer) clearTimeout(timer);
+    timer = null;
+    offlineDelay = 2_000;
+    await flush();
+  })().finally(() => {
+    manual = null;
+  });
+  return manual;
+}
+
 /** Saves now (coalescing with a save already running). */
 export async function flush(): Promise<void> {
   if (useFiles.getState().readOnly) return;

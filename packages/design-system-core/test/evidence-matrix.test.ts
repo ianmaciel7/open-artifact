@@ -3,7 +3,8 @@
  * and this type (#106, under the audit #55). It is hand-written, so this test keeps its claims checkable: every row
  * has one of four statuses and a kind of evidence, every Claude behavior names a first-party source listed with its
  * page revision and the date it was reviewed, the standalone product is never a source, a "present" row points at a
- * test, every scenario of the #55 test matrix has a result, and every file and heading it links to exists.
+ * test, every scenario of the #55 test matrix has a result, the test run it reports names the version and commit it
+ * was made at, and every file and heading it links to exists.
  */
 
 import assert from 'node:assert/strict';
@@ -200,6 +201,22 @@ describe('design system evidence matrix', () => {
     const rows = table(section(text(), 'Test scenarios'));
     assert.deepEqual(rows.map((row) => row['ID']), SCENARIOS);
     for (const row of rows) assert.ok(RESULTS.has(row['Result']!), `${row['ID']}: result "${row['Result']}" is one of ${[...RESULTS].join(', ')}`);
+  });
+
+  it('says which version and revision its recorded test run was made at, and that they are the current ones', () => {
+    // A test that exists, a test that passed once and a test run at the audited revision are three different claims
+    // (#55): the run Repeatable comparison reports must name the matrix version and the commit it ran at, so a newer
+    // revision does not silently inherit an older run.
+    const doc = text();
+    const version = doc.match(/^\*\*Matrix version:\*\* (\d+)$/m)![1];
+    const audited = doc.match(/^\*\*Revision audited:\*\* `([0-9a-f]{40})`/m)![1];
+    const run = section(doc, 'Repeatable comparison').match(/^At version (\d+), at `([0-9a-f]{40})`, .*?passed (\d+) tests/ms);
+    assert.ok(run, 'a paragraph "At version N, at `<commit>`, ... passed M tests"');
+    assert.equal(run[1], version, 'the run is recorded for the current matrix version');
+    assert.equal(run[2], audited, 'the run is recorded at the revision audited');
+    const history = table(section(doc, 'Version history'));
+    const current = history.find((row) => row['Version'] === version)!;
+    assert.equal(current['Revision audited'], `\`${audited}\``, 'the version history gives the current version the revision audited');
   });
 
   it('links only files and headings that exist in this repository', () => {
