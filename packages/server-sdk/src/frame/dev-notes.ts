@@ -8,15 +8,18 @@
  * - written by the agent, with the data tools it already has: `status` (`seen`, `fixing`, `fixed`), `understood` (its
  *   short reading of the note), `done` (what was done) and `statusAt` (milliseconds). The panel never writes these.
  *
- * Who reads and writes is the Dev panel's own rule (dev.ts, `mayUseDev`) and then the declaration's db rules, both in
- * the core. Pure functions, as dev.ts: nothing here reads or writes a store.
+ * Who reads and writes through the panel is its own rule (dev.ts, `mayUseDev`) and then the db rules, both in the core.
+ * The page's own db calls reach the collection too, so the db rules keep it to the owner's level whatever the
+ * declaration says (access.ts). That does not stop a script of the page the owner has open, which acts as the owner,
+ * nor a site admin, who holds the owner's level. Pure functions, as dev.ts: nothing here reads or writes a store.
  */
 
+import { DEV_NOTES_COLLECTION } from '@openartifactsai/protocol';
 import { FrameError } from './files.ts';
 import type { DevNote, DevNotePlace, DevNotes, DevNoteStatus } from './wire.ts';
 
 /** The collection the notes are kept in. */
-export const DEV_NOTES = 'dev_notes';
+export const DEV_NOTES = DEV_NOTES_COLLECTION;
 /** The longest note, in characters, and the most pictures one holds. */
 export const DEV_NOTE_MAX = 4000;
 export const DEV_NOTE_PHOTOS_MAX = 10;

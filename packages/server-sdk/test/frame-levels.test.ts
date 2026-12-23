@@ -104,6 +104,9 @@ const CASES: Case[] = [
   { kind: 'no rules: shared', db: {}, path: 'notes/a', read: '1111', write: '0111' },
   { kind: 'no rules: own data/users subtree', db: {}, path: 'data/users/ME/prefs', read: '1111', write: '0111' },
   { kind: "no rules: someone else's data/users subtree", db: {}, path: `data/users/${SUBJECT}/prefs`, read: '0000', write: '0000' },
+  { kind: 'the Dev panel’s notes, no rules: the owner’s', db: {}, path: 'dev_notes/a', read: '0001', write: '0001' },
+  { kind: 'the Dev panel’s notes: a looser rule does not open them', db: { rules: [{ path: 'dev_notes', read: 'view', write: 'view' }] }, path: 'dev_notes/a', read: '0001', write: '0001' },
+  { kind: 'the Dev panel’s notes: one’s own subtree neither', db: { rules: [{ path: 'dev_notes/{self}', read: 'view', write: 'view' }] }, path: 'dev_notes/ME', read: '0001', write: '0001' },
   { kind: 'plain prefix: write admin', db: { rules: [{ path: 'board', write: 'admin' }] }, path: 'board/a', read: '1111', write: '0011' },
   { kind: 'plain prefix: read and write admin', db: { rules: [{ path: 'secret', read: 'admin', write: 'admin' }] }, path: 'secret/a', read: '0011', write: '0011' },
   { kind: 'locked root', db: { rules: [{ path: '', read: 'interact', write: 'owner' }] }, path: 'x/a', read: '0111', write: '0001' },
@@ -306,6 +309,17 @@ describe('access.ts', () => {
     const rules = compileDbRules({ rules: [{ path: 'a', read: 'admin' }] });
     assert.equal(rules.problem, null);
     assert.deepEqual(dbLevels(rules, 'u', ['a', 'b']), { read: 'admin', write: 'admin' });
+  });
+
+  it('the Dev panel’s notes are the owner’s by every name a disk may read as theirs; a stricter rule still holds', () => {
+    const open = compileDbRules({});
+    const owners = { read: 'owner', write: 'owner' };
+    for (const name of ['dev_notes', 'DEV_NOTES', 'Dev_Notes', 'dev_notes.', 'dev_no~1']) assert.deepEqual(dbLevels(open, 'u', [name, 'x']), owners, name);
+    for (const name of ['dev_note', 'dev_notes2', 'notes']) assert.deepEqual(dbLevels(open, 'u', [name, 'x']), { read: 'view', write: 'interact' }, name);
+    assert.deepEqual(dbLevels(open, 'u', ['notes', 'dev_notes']), { read: 'view', write: 'interact' }, 'only the collection itself');
+    const strict = compileDbRules({ rules: [{ path: 'dev_notes', read: 'self', write: 'self' }, { path: 'dev_notes/{self}', read: 'view', write: 'view' }] });
+    assert.equal(strict.problem, null);
+    assert.deepEqual(dbLevels(strict, 'u', ['dev_notes', 'x']), { read: 'self', write: 'self' });
   });
 
   it('refuses rules that break the grammar, and fails closed', () => {

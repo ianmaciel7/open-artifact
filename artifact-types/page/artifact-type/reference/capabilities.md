@@ -320,7 +320,8 @@ them with `ArtifactData`, and say what became of each by updating the same docum
 | `statusAt` | you | when you last changed the status (milliseconds) |
 
 A note is the owner's: never change `text`, and never delete one. The tab needs `db`; without it, or where the rules do
-not let the owner write `dev_notes`, it shows no field. By default anyone who can open the page can read its database:
-declare the rule `{"path": "dev_notes", "read": "owner", "write": "owner"}` when the page may be shared.
+not let the owner write `dev_notes`, it shows no field. Whatever the rules say, only the owner's level reads or writes
+`dev_notes` through the page's `db`; the page's own script still acts as the owner while the owner has it open, so never
+make the page write there.
 
 Any other name is unknown here: `use()` resolves to `null`, and `publish` says so in its `notes`.

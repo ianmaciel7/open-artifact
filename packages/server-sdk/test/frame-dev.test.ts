@@ -1507,6 +1507,43 @@ describe('the Dev panel’s notes, through the core', () => {
     }
   });
 
+  it('through the page’s own db calls nobody but the owner makes, changes, removes or reads a note, whatever the rules say; the owner’s agent still writes', async () => {
+    const cap = (core: FrameCore, who: string, method: string, args: unknown): ReturnType<typeof answer> => answer(core, post(who, { cap: 'db', method, args: [args] }, { url: '/api/frame/cap' }));
+    const forged = { text: 'Forged', photos: [], status: 'fixed', done: 'Nothing', createdAt: 1 };
+    for (const db of [{}, { rules: [{ path: 'dev_notes', read: 'view', write: 'view' }] }] as CapabilityDecl[]) {
+      const m = mount({ db });
+      try {
+        seed(m.root, 'dev_notes', { n1: { text: 'The owner’s words', status: 'new', createdAt: 1 } });
+        const path = 'dev_notes/n1';
+        for (const who of ['interact', 'editor', 'editorWithWord', 'guestEditor', 'viewer']) {
+          const w = watch(m);
+          for (const [method, args] of [
+            ['add', { path: 'dev_notes', data: forged }],
+            ['set', { path: 'dev_notes/forged', data: forged }],
+            ['set', { path: 'DEV_NOTES/forged', data: forged }],
+            ['set', { path, data: forged }],
+            ['update', { path, data: { text: 'Changed' } }],
+            ['delete', { path }],
+          ] as const) {
+            const r = await cap(m.core, who, method, args);
+            assert.ok(r.body.error, `${who} ${method} ${args.path}: ${r.text}`);
+          }
+          const read = await cap(m.core, who, 'get', { path });
+          assert.ok(!read.text.includes('The owner’s words'), `${who} reads it: ${read.text}`);
+          await w.unchanged(who);
+        }
+        // Not the fixture refusing everything: the same call elsewhere goes in.
+        assert.ok(!(await cap(m.core, 'interact', 'set', { path: 'shared/a', data: { ok: true } })).body.error);
+        // The agent's data tool, and the owner, still write.
+        m.core.db.writeDb([{ op: 'update', path, data: { status: 'seen', understood: 'Read' } }], { requireIfMatch: true });
+        assert.ok(!(await cap(m.core, 'owner', 'update', { path, data: { text: 'Reworded' } })).body.error);
+        assert.deepEqual((await readNotes(m.core)).body.open.map((n) => [n.text, n.status, n.understood]), [['Reworded', 'seen', 'Read']]);
+      } finally {
+        m.core.close();
+      }
+    }
+  });
+
   it('db rules that keep a note from the owner keep it out of the list', async () => {
     const m = mount({ db: { rules: [{ path: 'dev_notes/{self}', read: 'view', write: 'view' }, { path: 'dev_notes', read: 'self', write: 'self' }] } });
     try {
