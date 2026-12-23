@@ -1044,7 +1044,7 @@ Every hook is `(input, ctx) => answer`, may be `async`, and is optional.
 | `guard` | `{action, principal, artifact?, detail}` | nothing, or `{deny: sentence}` | closed (refused) |
 | `on.<event>` | the event (below) | nothing; runs after the fact, in the background | open |
 | `capabilities` | `{principal}`, the account a linked computer signed in as (a `{kind: 'agent', user}`) | what the account has of live sharing, `{live?, upgrade?}` (below), or nothing | open (the site's own offer stands) |
-| `wake.deliver` | `{artifact, owner, payload, from}`, a request for the owner's agent from the Ask pane | `{delivered: true}`, or nothing (it goes to the outbox) | open |
+| `wake.deliver` | `{artifact, owner, payload, from}`, a request for the owner's agent from the Chat pane | `{delivered: true}`, or nothing (it goes to the outbox) | open |
 | `routes` | a list of `{method, path, public?, handler({request, principal, params}, ctx)}` | a `Response` | error answer |
 | `ui` | (an object) `{links: [{label, href, where: 'account-menu' \| 'home'}], brand: {name?, logoUrl?}}` | | |
 
@@ -1081,7 +1081,7 @@ that arrives there.
 
 `examples/host-plugins/hosted-login.mjs` is a complete one, with its test.
 
-`wake.deliver` is asked for requests from the Ask pane only. A comment that asks for the agent always goes to the
+`wake.deliver` is asked for requests from the Chat pane only. A comment that asks for the agent always goes to the
 owner's outbox, because the agent answers in the comment thread from the owner's computer.
 
 ### What a linked computer's Share panel shows (`capabilities`)
@@ -1165,7 +1165,7 @@ folder writes `link.folders` and `link.folders.stop`, and `folder.delete` and `f
 | `link.publish` | `{type, bytes, replaces}` | a computer publishing or replacing an artifact |
 | `type.publish` | `{id, uid, version, bytes, visibility, replaces}` (`visibility`: `private`, `site`, `link`) | a type published to the site's catalog (`open-artifacts types publish`), after the package is checked and before anything of it is kept; `replaces` for a new version (or the same one again) of a type already there. Who may publish at all is `OA_TYPES_PUBLISH`, asked first. |
 | `mcp.connect` | `{client {id, name}}` | approving a remote MCP client |
-| `agent.ask` | `{text, label?}` | a request to the owner's agent from the Ask pane |
+| `agent.ask` | `{text, label?}` | a request to the owner's agent from the Chat pane |
 
 A refusal answers 403 with your sentence (`{"code":"not_granted","message":"<your sentence>"}`) and writes
 `plugin.denied` to the audit log. Answer nothing for an action you do not know: new ones may be added.

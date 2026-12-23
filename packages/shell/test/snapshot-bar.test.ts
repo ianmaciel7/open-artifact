@@ -278,3 +278,12 @@ describe('the title menu’s rows', () => {
     assert.deepEqual(useSnapshot.getState(), { main: null, menu: [], run: SNAPSHOT_IDLE });
   });
 });
+
+describe('the bar’s chat button', () => {
+  it('says Chat, and its hint and accessible name say who is on the other side', () => {
+    assert.equal(translate('en', 'ask', { agent: 'Claude' }), 'Chat');
+    assert.equal(translate('en', 'messageAgent', { agent: 'Claude' }), 'Chat with Claude');
+    assert.equal(translate('zh-CN', 'ask', { agent: 'Claude' }), '聊天');
+    assert.equal(translate('zh-CN', 'messageAgent', { agent: 'Claude' }), '和 Claude 聊天');
+  });
+});

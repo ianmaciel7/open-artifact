@@ -47,8 +47,8 @@ function freePort() {
   });
 }
 
-const PANE = `document.querySelector('aside[aria-label^="Ask "]')`;
-const ASK_BUTTON = `[...document.querySelectorAll('header button')].find(b => /^Ask /.test(b.textContent.trim()))`;
+const PANE = `document.querySelector('aside[aria-label^="Chat with "]')`;
+const ASK_BUTTON = `[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'Chat')`;
 
 /** What the Ask pane shows: the messages sent (their words) and the agent's replies, in order, and its status line. */
 const pane = page =>

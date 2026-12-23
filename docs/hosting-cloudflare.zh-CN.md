@@ -362,7 +362,7 @@ curl -s https://open-artifacts.<your-subdomain>.workers.dev/__open-artifacts/hea
 
 按 [connecting-agents.zh-CN.md](connecting-agents.zh-CN.md#把电脑连接到站点) 操作，地址填 `workers.dev` 那个。想不经过
 浏览器批准就配置好一台电脑，用下面的管理 API。2026-11-22 看到：通过浏览器批准完成 `remote add`、`publish`、页面外框来自
-`art-….example.com`、本地改动大约 4 秒后出现在打开的页面上、分享链接、访客加入，以及从页面的 Ask 面板发出的请求到达
+`art-….example.com`、本地改动大约 4 秒后出现在打开的页面上、分享链接、访客加入，以及从页面的 聊天面板发出的请求到达
 电脑。
 
 **发布由人来做。** Agent 不能替人完成这一步。在 Agent 的会话里（Claude Code、Codex、Antigravity，或任何设置了会话变量的

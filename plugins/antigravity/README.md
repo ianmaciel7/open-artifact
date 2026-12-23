@@ -116,8 +116,8 @@ While the conversation is idle, the daemon starts a turn in it with the app's ow
 (`agentapi send-message <conversation> <text>`, found at `~/.gemini/antigravity/bin/agentapi`, or set
 `OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI`), pointed at the running app by its hub file in
 `~/.gemini/antigravity/daemon/`; that turn's hooks then hand over the comments. While the Antigravity app is running,
-the artifact's Ask pane shows the session as idle (ready to wake), switches to working while the turn touches the
-artifact, and shows Antigravity's final reply in the Ask pane when `Stop` ends the turn (or when the agent calls
+the artifact's Chat pane shows the session as idle (ready to wake), switches to working while the turn touches the
+artifact, and shows Antigravity's final reply in the Chat pane when `Stop` ends the turn (or when the agent calls
 `ArtifactComments {action: "reply", url, thread_id: "ask_…", text}`). When the app is not running, the comments wait for
 the conversation's next turn.
 
@@ -125,7 +125,7 @@ the conversation's next turn.
 
 An artifact no session owns (one you made on the home page, or a folder you opened) can be handed to a new Antigravity
 conversation from its page. While the Antigravity app is running, the page offers **New session in Antigravity** under
-**Hand it to an agent**, on an empty artifact's page and under the Ask pane's message box, with a model to pick:
+**Hand it to an agent**, on an empty artifact's page and under the Chat pane's message box, with a model to pick:
 **Default model** (Antigravity's own choice), or one of the models Antigravity's own model picker lists, in its order
 (Gemini 4 Neon, Carbon and Hydrogen at their thinking levels, for example), as the running app reports them. When the
 app does not report them, the picker offers **Flash Lite**, **Flash** and **Pro**, Antigravity's own tiers. This
@@ -147,7 +147,7 @@ the artifact and finds what you wrote in its inbox. If it does not (the conversa
 the page says so.
 
 So a page opened from the plugin's own **Open Artifacts** view in Antigravity, where no conversation made the
-artifact, still reaches an agent: write in the Ask pane, pick a new session or a recent one, and **Hand over**.
+artifact, still reaches an agent: write in the Chat pane, pick a new session or a recent one, and **Hand over**.
 
 Checked by hand with Antigravity 2.37.0 on macOS (a conversation is created and its id read; a message is sent to an
 existing conversation and its turn starts); not on Windows or Linux.

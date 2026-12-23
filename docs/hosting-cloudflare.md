@@ -389,7 +389,7 @@ what, and each `plugin.failed`) is in the catalog: a signed-in site admin reads 
 Follow [connecting-agents.md](connecting-agents.md#connect-a-computer-to-a-site) with the `workers.dev` address. To
 set a computer up without a browser approval, use the admin API below. Seen on 2026-11-22: `remote add` by browser
 approval, `publish`, the page with its frame from `art-….example.com`, local edits appearing on the open page about 4 s
-later, share links, a guest joining, and a request from the page's Ask pane reaching the computer.
+later, share links, a guest joining, and a request from the page's Chat pane reaching the computer.
 
 **Publishing is the person's.** An agent cannot do this step for them. Run from an agent's session (Claude Code,
 Codex, Antigravity, or any agent app whose session variables are set), `open-artifacts publish` and `remote add`

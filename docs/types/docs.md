@@ -27,7 +27,7 @@
 /open-artifacts docs a technical RFC for migrating our auth service, including a Mermaid sequence diagram
 ```
 
-Or start with no agent: on the home page, click the **Docs** tile under **Make something new** (rename it later from its card). A blank doc opens in its editor and you write in it yourself. A comment you **Send to agent** there waits until a session takes the doc (it calls `adopt`, or you pick one in the Ask pane), and that session then gets it once.
+Or start with no agent: on the home page, click the **Docs** tile under **Make something new** (rename it later from its card). A blank doc opens in its editor and you write in it yourself. A comment you **Send to agent** there waits until a session takes the doc (it calls `adopt`, or you pick one in the Chat pane), and that session then gets it once.
 
 ### Edit, review suggestions & export
 - **Write & organize**: Edit directly in the rich-text editor, add tabs/subtabs in the sidebar, insert dates, dropdowns, or checklists.

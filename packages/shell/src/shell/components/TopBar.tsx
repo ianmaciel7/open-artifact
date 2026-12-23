@@ -2,7 +2,7 @@
  * The Shell's bar: the title menu, the working indicator and the page's save
  * state on the left; who else is here, History, Share, Translate (when the page
  * can be translated; hidden for now), comments, Dev (the owner's, when the page has
- * a Dev panel), Ask agent and Close on the right. A snapshot view (`boot.snapshot`) shows the home
+ * a Dev panel), Chat and Close on the right. A snapshot view (`boot.snapshot`) shows the home
  * link, the title (which opens the snapshot's menu) and the read-only mark on
  * the left, and the embedding page's main action on the right.
  */
@@ -105,7 +105,7 @@ function HistoryButton() {
 }
 
 
-/** Ask agent: shows the owner session in the host when it can, else toggles the ask pane. */
+/** Chat: shows the owner session in the host when it can, else toggles the ask pane. Its name says who with. */
 function AskButton() {
   const agent = useAgentName();
   const open = useShell((state) => state.askOpen);
@@ -118,6 +118,7 @@ function AskButton() {
       size="lg"
       variant="ghost"
       title={title}
+      aria-label={t('messageAgent', { agent })}
       aria-expanded={open}
       className={cn(open && 'bg-hover')}
       icon={
@@ -128,7 +129,7 @@ function AskButton() {
       }
       onClick={() => (canOpen && !open ? openSession() : showAsk(!open))}
     >
-      <span className="max-sm:hidden">{t('ask', { agent })}</span>
+      <span className="max-sm:hidden">{t('ask')}</span>
     </Button>
   );
 }

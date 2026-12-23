@@ -989,7 +989,7 @@ export default {
 | `guard` | `{action, principal, artifact?, detail}` | 什么都不返回，或 `{deny: 一句话}` | 关闭（拒绝） |
 | `on.<event>` | 事件（见下） | 什么都不返回；事后在后台运行 | 开放 |
 | `capabilities` | `{principal}`，已连接电脑登录所用的账号（`{kind: 'agent', user}`） | 这个账号有什么实时分享，`{live?, upgrade?}`（见下），或什么都不返回 | 开放（站点自己的提供保持不变） |
-| `wake.deliver` | `{artifact, owner, payload, from}`，一个从 Ask 面板发给所有者 Agent 的请求 | `{delivered: true}`，或什么都不返回（进入发件箱） | 开放 |
+| `wake.deliver` | `{artifact, owner, payload, from}`，一个从 聊天面板发给所有者 Agent 的请求 | `{delivered: true}`，或什么都不返回（进入发件箱） | 开放 |
 | `routes` | 一组 `{method, path, public?, handler({request, principal, params}, ctx)}` | 一个 `Response` | 错误答复 |
 | `ui` | （一个对象）`{links: [{label, href, where: 'account-menu' \| 'home'}], brand: {name?, logoUrl?}}` | | |
 
@@ -1018,7 +1018,7 @@ groups?, siteRole}`、`{kind: 'guest', id, name, artifact, folder?}`、`{kind: '
 
 `examples/host-plugins/hosted-login.mjs` 是一个完整的例子，带测试。
 
-`wake.deliver` 只用于 Ask 面板发来的请求。评论里请 Agent 帮忙的请求总是进入所有者的发件箱，因为 Agent 是在所有者的
+`wake.deliver` 只用于 聊天面板发来的请求。评论里请 Agent 帮忙的请求总是进入所有者的发件箱，因为 Agent 是在所有者的
 电脑上、在那条评论里回复的。
 
 ### 已连接电脑的分享面板显示什么（`capabilities`）
@@ -1083,7 +1083,7 @@ capabilities({ principal }, ctx) {
 | `link.publish` | `{type, bytes, replaces}` | 电脑发布或替换一个作品 |
 | `type.publish` | `{id, uid, version, bytes, visibility, replaces}`（`visibility`：`private`、`site`、`link`） | 一个类型发布到站点的类型目录（`open-artifacts types publish`）时，在包检查完之后、保存任何东西之前；已有的类型发布新版本（或同一版本再发一次）时 `replaces` 为真。谁能发布由 `OA_TYPES_PUBLISH` 决定，先于它判断。 |
 | `mcp.connect` | `{client {id, name}}` | 批准一个远程 MCP 客户端 |
-| `agent.ask` | `{text, label?}` | 在 Ask 面板向所有者的 Agent 提需求 |
+| `agent.ask` | `{text, label?}` | 在 聊天面板向所有者的 Agent 提需求 |
 
 拒绝时返回 403 和你写的那句话（`{"code":"not_granted","message":"<你的那句话>"}`），并在审计日志里记 `plugin.denied`。
 不认识的操作什么都不返回：以后可能会增加新的操作。
