@@ -140,14 +140,22 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-panel .dev-tool[aria-disabled="true"] { opacity: 0.4; cursor: default; background: transparent; }
 .dev-panel .dev-tool svg { width: 16px; height: 16px; }
 .dev-panel .dev-back { min-height: 32px; margin-left: 4px; }
+/* How much there is of each thing: a button each, that goes to its list. */
+.dev-counts { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 4px; }
+.dev-panel .dev-count { flex: 1 1 auto; flex-direction: column; gap: 0; padding: 0.3em 0.6em; }
+.dev-count b { font-size: 1.1538em; font-weight: 500; font-variant-numeric: tabular-nums; }
+.dev-count span { font-size: 0.9231em; font-weight: 400; color: var(--muted); white-space: nowrap; }
 /* The panel's tabs: the one shown is underlined in the accent. */
 .dev-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); }
 .dev-panel .dev-tab { border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; padding: 0.4em 0.7692em; background: transparent; color: var(--muted); }
+.dev-tab-n { min-width: 1.5em; padding: 0 0.4em; border-radius: 999px; background: var(--soft); font-size: 0.8462em; font-variant-numeric: tabular-nums; color: var(--muted); }
 .dev-panel .dev-tab:hover { background: var(--hover); }
 .dev-panel .dev-tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
 /* The agent's work, by status. */
 .dev-group { margin: 0 0 14px; }
 .dev-group h3 { margin: 0 0 6px; font-size: 1em; font-weight: 500; }
+.dev-group h3:focus { outline: none; }
+.dev-group h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 6px; }
 .dev-none { margin: 0; color: var(--muted); font-size: 0.9231em; }
 .dev-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .dev-card { border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px; }

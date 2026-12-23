@@ -183,7 +183,7 @@ type Any = any;
       for (const id of subs.keys()) rerun.add(id);
       scheduleRerun();
       // Questions written while the stream was down.
-      scheduleDev();
+      devChanged([]);
       // The count is the open threads' messages, worked out from the list.
       void refreshThreads();
       // Missed while the stream was down: the server moved on.
@@ -193,7 +193,7 @@ type Any = any;
       const paths = Array.isArray(m.paths) ? m.paths : [];
       for (const [id, s] of subs) if (!paths.length || paths.some((p) => touches(s, p))) rerun.add(id);
       scheduleRerun();
-      if (!paths.length || paths.some((p) => devReads(p))) scheduleDev();
+      devChanged(paths);
     } else if (m.t === 'room') {
       toPage({ __frame_room_ev: true, kind: 'msg', topic: m.topic, data: m.data, from: m.from, by: m.by });
     } else if (m.t === 'peers') {
@@ -1989,7 +1989,7 @@ type Any = any;
     ok: 'M5 12.5l4.5 4.5L19 7.5',
     later: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8v4l3 2',
   };
-  const DEV_DUVIDAS = 'duvidas';
+  const DEV_DUVIDAS = 'duvidas' as const;
   const DEV_PAGE = 50;
   /** Pages read for one list: past this many the list says there is more. */
   const DEV_MAX_PAGES = 40;
@@ -2017,7 +2017,7 @@ type Any = any;
   const DEV_NOTE_READ = 'Só leitura. Responda no painel da página.';
   const DEV_NOTE_ANSWER = 'Clique numa resposta pronta ou escreva a sua.';
   const DEV_NOTE_WORK = 'Só leitura: o trabalho do agente, como ele mesmo registrou.';
-  const DEV_ANDAMENTO = 'andamento';
+  const DEV_ANDAMENTO = 'andamento' as const;
   const DEV_LEITURA = 'meta/leitura';
   const DEV_NOTES = 'dev_notes';
   /** The longest note the field takes (the server's limit, dev-notes.ts). */
@@ -2052,6 +2052,14 @@ type Any = any;
     ['feito', 'Feito'],
   ];
   const DEV_GROUP_FIRST = 5;
+  /** What the panel counts, and where each number comes from: the open questions, or the agent's work by status. */
+  type DevCount = 'voce' | 'fazendo' | 'fila' | 'feito';
+  const DEV_COUNTS: readonly (readonly [DevCount, string])[] = [
+    ['voce', 'Para você'],
+    ['fazendo', 'Fazendo'],
+    ['fila', 'Na fila'],
+    ['feito', 'Feito'],
+  ];
   /**
    * The panel's width, in px: what it starts with, its limits, the most of the window it takes (the page keeps the
    * rest), and what one arrow key adds or takes.
@@ -2062,6 +2070,7 @@ type Any = any;
   /** The panel's text sizes, in px, and the one it starts with: the Shell's own, so it reads as its Chat pane does. */
   const DEV_FONTS: readonly number[] = [12, 13, 15, 17, 19];
   const DEV_FONT_START = 1;
+  type DevCounted = 'duvidas' | 'andamento';
   const dev = {
     button: null as HTMLButtonElement | null,
     panel: null as HTMLElement | null,
@@ -2095,6 +2104,16 @@ type Any = any;
     /** The work last read, drawn again when a group is opened whole; and the groups that are. */
     cards: null as DevAndamento | null,
     more: new Set<DevCardStatus>(),
+    /** The counters under the header, and their numbers; one that is not known has none, never 0. */
+    counters: new Map<DevCount, { button: HTMLButtonElement; number: HTMLElement }>(),
+    totals: new Map<DevCount, number>(),
+    /** The collections whose numbers are to be read (again); and, by collection, which read of them is the latest. */
+    stale: new Set<DevCounted>(),
+    tally: { duvidas: 0, andamento: 0 } as Record<DevCounted, number>,
+    /** The counter pressed: once its list is drawn, the focus goes to that part of it. */
+    goto: null as DevCount | null,
+    /** The shown tab's list is to be read again, not only the numbers. */
+    again: false,
     /** The new note's form, made once and kept as it is while the lists are drawn again, or the panel is closed. */
     compose: null as DevCompose | null,
     /** The notes already handled are shown. */
@@ -2407,11 +2426,25 @@ type Any = any;
     dev.close = close;
     close.addEventListener('click', () => dismissDev(true));
     head.append(title, dev.smaller, dev.larger, dev.sideButton, dev.wideButton, close);
+    const counts = devEl('div', 'dev-counts');
+    counts.setAttribute('role', 'group');
+    counts.setAttribute('aria-label', 'Resumo');
+    for (const [count, label] of DEV_COUNTS) {
+      const el = devEl('button', 'dev-count') as HTMLButtonElement;
+      el.id = `devCount-${count}`;
+      el.type = 'button';
+      const number = devEl('b', '');
+      el.append(number, ' ', devEl('span', '', label));
+      el.addEventListener('click', () => gotoDev(count));
+      dev.counters.set(count, { button: el, number });
+      counts.append(el);
+    }
     const tabs = devEl('div', 'dev-tabs');
     tabs.setAttribute('role', 'tablist');
     tabs.setAttribute('aria-label', 'Partes do painel Dev');
     DEV_TABS.forEach(([tab, label], i) => {
-      const el = devEl('button', 'dev-tab', label) as HTMLButtonElement;
+      const el = devEl('button', 'dev-tab') as HTMLButtonElement;
+      el.append(label);
       el.id = `devTab-${tab}`;
       el.type = 'button';
       el.setAttribute('role', 'tab');
@@ -2434,7 +2467,7 @@ type Any = any;
     body.id = 'devBody';
     body.setAttribute('role', 'tabpanel');
     dev.edge = makeDevEdge();
-    panel.append(dev.edge, head, tabs, note, body);
+    panel.append(dev.edge, head, counts, tabs, note, body);
     // A picture dropped anywhere on the panel joins the note; any other file does nothing (the browser would open it here).
     const holdsFiles = (ev: Event): boolean => [...((ev as DragEvent).dataTransfer?.types ?? [])].includes('Files');
     panel.addEventListener('dragover', (ev) => {
@@ -2453,6 +2486,7 @@ type Any = any;
     dev.note = note;
     dev.body = body;
     syncDevTabs();
+    syncDevCounts();
     layoutDev();
     return wasOpen;
   }
@@ -2480,6 +2514,80 @@ type Any = any;
     dev.body?.setAttribute('aria-labelledby', `devTab-${dev.tab}`);
   }
 
+  /** Writes the numbers known now: on the counters, and beside the tabs that have one. */
+  function syncDevCounts(): void {
+    for (const [count, label] of DEV_COUNTS) {
+      const made = dev.counters.get(count);
+      if (!made) continue;
+      const total = dev.totals.get(count);
+      made.number.textContent = total === undefined ? '–' : String(total);
+      devName(made.button, `${label}: ${total ?? 'número ainda não lido'}. ${count === 'voce' ? 'Ver as perguntas' : 'Ver em Andamento'}`);
+    }
+    for (const [tab, count, what] of [['voce', 'voce', 'esperando'], ['andamento', 'fazendo', 'fazendo agora']] as const) {
+      const el = dev.tabs.get(tab);
+      const label = DEV_TABS.find(([name]) => name === tab)![1];
+      const total = dev.totals.get(count);
+      el?.replaceChildren(label, ...(total ? [' ', devEl('span', 'dev-tab-n', String(total))] : []));
+      if (total) el?.setAttribute('aria-label', `${label}: ${total} ${what}`);
+      else el?.removeAttribute('aria-label');
+    }
+  }
+
+  /** A whole read of one collection: its numbers. `null`: it could not be read, so they are not known. */
+  function countDev(of: DevCounted, out: Pick<DevDuvidasPage, 'total'> | Pick<DevAndamento, 'counts'> | null): void {
+    if (of === 'duvidas') {
+      const total = (out as DevDuvidasPage | null)?.total;
+      if (typeof total === 'number') dev.totals.set('voce', total);
+      else dev.totals.delete('voce');
+    } else {
+      const counts = (out as DevAndamento | null)?.counts;
+      for (const status of ['fazendo', 'fila', 'feito'] as const) {
+        if (typeof counts?.[status] === 'number') dev.totals.set(status, counts[status]);
+        else dev.totals.delete(status);
+      }
+    }
+    // What could not be read is asked for again with the next read.
+    if (out) dev.stale.delete(of);
+    else dev.stale.add(of);
+    syncDevCounts();
+  }
+
+  /** Reads the numbers that are to be read again and that the shown tab's own list (`but`) does not bring. */
+  function loadDevCounts(but?: DevCounted): void {
+    const read = async (of: DevCounted, ask: () => Promise<DevDuvidasPage | DevAndamento | number>): Promise<void> => {
+      if (of === but || !dev.stale.has(of)) return;
+      dev.stale.delete(of);
+      const n = ++dev.tally[of];
+      const out = await ask();
+      if (n !== dev.tally[of] || !dev.open) return;
+      if (out === 403) return devRefused();
+      countDev(of, typeof out === 'number' ? null : out);
+    };
+    void read('duvidas', () => devPage(1, undefined));
+    void read('andamento', devWork);
+  }
+
+  /** A counter was pressed: its list is shown, and the focus goes to that part of it (once it is there). */
+  function gotoDev(count: DevCount): void {
+    const tab: DevTab = count === 'voce' ? 'voce' : 'andamento';
+    const there = tab === dev.tab && dev.drawn;
+    pickDevTab(tab, false);
+    dev.goto = count;
+    if (there) arriveDev();
+  }
+
+  /** The list is drawn: a counter pressed before it takes the person to its part, unless they went elsewhere since. */
+  function arriveDev(): void {
+    const count = dev.goto;
+    if (!count) return;
+    dev.goto = null;
+    const to = count === 'voce' ? [...dev.rows.values()][0]?.row : dev.keys.get(`group:${count}`);
+    const at = document.activeElement;
+    if (!to || (at && at !== document.body && at !== dev.panel && at !== dev.counters.get(count)?.button)) return;
+    to.focus({ preventScroll: true });
+    to.scrollIntoView({ block: 'start' });
+  }
+
   /** Shows one of the panel's tabs and reads what it lists; `focus`: the keyboard moved there, so the focus follows. */
   function pickDevTab(tab: DevTab, focus: boolean): void {
     if (tab !== dev.tab) {
@@ -2493,6 +2601,7 @@ type Any = any;
       dev.rows.clear();
       dev.keys.clear();
       dev.next = [];
+      dev.goto = null;
       dev.body?.replaceChildren();
       if (dev.note) dev.note.textContent = DEV_NOTE_OF[tab];
       syncDevTabs();
@@ -2502,11 +2611,20 @@ type Any = any;
     if (focus) dev.tabs.get(tab)?.focus();
   }
 
-  /** Whether a change at a db path is one the panel shows: a question always; the rest only while its tab is open. */
+  /** Whether a change at a db path is one of the shown list: a question always (closed too); the rest only while its tab is open. */
   function devReads(path: string): boolean {
-    if (path.startsWith(`${DEV_DUVIDAS}/`)) return true;
+    if (path.startsWith(`${DEV_DUVIDAS}/`)) return !dev.open || dev.tab === 'voce';
     if (dev.open && dev.tab === 'notas') return path.startsWith(`${DEV_NOTES}/`);
     return dev.open && dev.tab === 'andamento' && (path.startsWith(`${DEV_ANDAMENTO}/`) || path === DEV_LEITURA);
+  }
+
+  /** The db changed at `paths` (none: it may have, anywhere): what the panel shows of it is read again, shortly after. */
+  function devChanged(paths: readonly string[]): void {
+    const any = (test: (path: string) => boolean): boolean => !paths.length || paths.some(test);
+    if (dev.open) for (const name of [DEV_DUVIDAS, DEV_ANDAMENTO]) if (any((p) => p.startsWith(`${name}/`))) dev.stale.add(name);
+    const list = any(devReads);
+    if (list) dev.again = true;
+    if (list || (dev.open && dev.stale.size)) scheduleDev();
   }
 
   /** Shows or hides the button as the session says; a panel left open closes when the session takes it away. */
@@ -2536,6 +2654,7 @@ type Any = any;
   function openDev(byPerson = true): void {
     if (dev.open || !dev.panel || !dev.button) return;
     dev.open = true;
+    dev.stale.add(DEV_DUVIDAS).add(DEV_ANDAMENTO);
     layoutDev();
     dev.button.setAttribute('aria-expanded', 'true');
     // One way in at a time.
@@ -2569,6 +2688,10 @@ type Any = any;
     // It opens again on the same tab, but keeps nothing of what it showed.
     dev.cards = null;
     dev.whys.clear();
+    dev.goto = null;
+    dev.stale.clear();
+    dev.totals.clear();
+    syncDevCounts();
     dev.rows.clear();
     dev.keys.clear();
     dev.next = [];
@@ -2796,7 +2919,7 @@ type Any = any;
     if (!items.length) {
       fillDev(devState(`${said}Nada esperando você. Nenhuma dúvida aberta.`));
       if (was) dev.panel?.focus();
-      return;
+      return arriveDev();
     }
     const list = devEl('ol', 'dev-list');
     items.forEach((item, i) => {
@@ -2808,11 +2931,13 @@ type Any = any;
     // The list stays where it is: the next card came up to the place of the one answered.
     if (next) dev.rows.get(next)?.row.focus({ preventScroll: true });
     else devRefocus(was);
+    arriveDev();
   }
 
   function drawDevError(): void {
     if (!dev.body) return;
     dev.drawn = false;
+    const was = devFocused();
     const retry = devEl('button', '', 'Tentar de novo') as HTMLButtonElement;
     retry.type = 'button';
     retry.addEventListener('click', () => {
@@ -2825,7 +2950,12 @@ type Any = any;
     if (lists) {
       dev.drawn = true;
       lists.replaceChildren(...said);
-    } else dev.body.replaceChildren(...said);
+    } else {
+      dev.body.replaceChildren(...said);
+      dev.rows.clear();
+      dev.keys.clear();
+      devRefocus(was);
+    }
   }
 
   /** A time as the panel says it: day, month, hour and minute, in Portuguese. */
@@ -2852,7 +2982,8 @@ type Any = any;
   function drawDevCards(out: DevAndamento): void {
     if (!dev.body) return;
     dev.cards = out;
-    const inBody = devHasFocus() && document.activeElement !== dev.panel && !!dev.body.contains(document.activeElement);
+    const was = devFocused();
+    dev.keys.clear();
     const items = Array.isArray(out.items) ? out.items : [];
     const total = typeof out.total === 'number' ? out.total : items.length;
     const count = total === 0 ? 'Nada em andamento.' : total === 1 ? '1 trabalho.' : `${total} trabalhos.`;
@@ -2863,16 +2994,21 @@ type Any = any;
     for (const [status, label] of DEV_GROUPS) {
       const cards = items.filter((card) => card.status === status);
       const group = devEl('section', 'dev-group');
-      group.append(devEl('h3', '', `${label} (${cards.length})`));
+      // The list may be cut: how many there are is the server's count.
+      const count = out.counts?.[status] ?? cards.length;
+      const head = devKeep(devEl('h3', '', `${label} (${count})`), `group:${status}`);
+      // Focusable from here only: a counter brings the focus to it.
+      head.tabIndex = -1;
+      group.append(head);
       if (!cards.length) {
-        group.append(devEl('p', 'dev-none', 'Nada.'));
+        group.append(devEl('p', 'dev-none', count ? 'Não couberam nesta lista.' : 'Nada.'));
       } else {
         const whole = dev.more.has(status) || cards.length <= DEV_GROUP_FIRST;
         const list = devEl('ul', 'dev-cards');
         for (const card of whole ? cards : cards.slice(0, DEV_GROUP_FIRST)) list.append(devCard(card));
         group.append(list);
         if (!whole) {
-          const more = devEl('button', 'dev-more', `Ver mais (${cards.length - DEV_GROUP_FIRST})`) as HTMLButtonElement;
+          const more = devKeep(devEl('button', 'dev-more', `Ver mais (${cards.length - DEV_GROUP_FIRST})`) as HTMLButtonElement, `more:${status}`);
           more.type = 'button';
           more.setAttribute('aria-label', `Ver mais de ${label}: ${cards.length - DEV_GROUP_FIRST}`);
           more.addEventListener('click', () => {
@@ -2885,8 +3021,20 @@ type Any = any;
       parts.push(group);
     }
     fillDev(...parts);
-    // What had the focus (a "Ver mais") was drawn again or is gone: the panel keeps it.
-    if (inBody) dev.panel?.focus();
+    devRefocus(was);
+    arriveDev();
+  }
+
+  /** The agent's work, or the status of the answer that refused it (0: no answer, or not the work). */
+  async function devWork(): Promise<DevAndamento | number> {
+    try {
+      const r = await fetch(api('dev/andamento'), { credentials: 'same-origin' });
+      if (!r.ok) return r.status;
+      const out = (await r.json()) as DevAndamento;
+      return out && Array.isArray(out.items) ? out : 0;
+    } catch {
+      return 0;
+    }
   }
 
   /** Reads the agent's work and draws it; a read started after this one draws instead. */
@@ -2894,16 +3042,12 @@ type Any = any;
     const n = ++dev.read;
     if (!dev.open || !dev.body) return;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
-    let out: DevAndamento | number = 0;
-    try {
-      const r = await fetch(api('dev/andamento'), { credentials: 'same-origin' });
-      out = r.ok ? ((await r.json()) as DevAndamento) : r.status;
-    } catch {
-      out = 0;
-    }
+    dev.tally.andamento++;
+    const out = await devWork();
     if (n !== dev.read) return;
     if (out === 403) return devRefused();
-    if (typeof out === 'number' || !out || !Array.isArray(out.items)) return drawDevError();
+    countDev(DEV_ANDAMENTO, typeof out === 'number' ? null : out);
+    if (typeof out === 'number') return drawDevError();
     drawDevCards(out);
   }
 
@@ -3468,11 +3612,13 @@ type Any = any;
 
   /** Reads every page of the open questions and draws them; a read started after this one draws instead. */
   async function loadDev(): Promise<void> {
+    if (dev.open) loadDevCounts(dev.tab === 'voce' ? DEV_DUVIDAS : dev.tab === 'andamento' ? DEV_ANDAMENTO : undefined);
     if (dev.tab === 'andamento') return loadDevCards();
     if (dev.tab === 'notas') return loadDevNotes();
     const n = ++dev.read;
     if (!dev.open || !dev.body) return;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
+    dev.tally.duvidas++;
     let items: DevDuvida[] = [];
     let total = 0;
     let cursor: string | undefined;
@@ -3488,12 +3634,17 @@ type Any = any;
         page = -1;
         continue;
       }
-      if (typeof out === 'number') return out === 403 ? devRefused() : drawDevError();
+      if (out === 403) return devRefused();
+      if (typeof out === 'number') {
+        countDev(DEV_DUVIDAS, null);
+        return drawDevError();
+      }
       items.push(...out.items);
       total = typeof out.total === 'number' ? out.total : items.length;
       cursor = typeof out.next_cursor === 'string' && out.next_cursor ? out.next_cursor : undefined;
       if (!cursor) break;
     }
+    countDev(DEV_DUVIDAS, { total });
     drawDev(items, total, cursor !== undefined);
   }
 
@@ -3502,13 +3653,17 @@ type Any = any;
     if ((await devPage(1, undefined)) === 403) devRefused();
   }
 
-  /** The questions changed (or may have): the open list is read again, the closed button checked, shortly after. */
+  /** What the panel shows changed (or may have): the open list, or only the numbers, are read again; closed, the button is checked. */
   function scheduleDev(): void {
     if (!session?.dev || session.snapshot || dev.timer) return;
     dev.timer = setTimeout(() => {
       dev.timer = null;
       if (!session?.dev) return;
-      void (dev.open ? loadDev() : checkDev());
+      const again = dev.again;
+      dev.again = false;
+      if (!dev.open) void checkDev();
+      else if (again) void loadDev();
+      else loadDevCounts();
     }, 200);
   }
 
