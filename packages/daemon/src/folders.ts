@@ -21,6 +21,7 @@ import {
   FOLDER_FOLLOWS,
   FOLDER_ID,
   FOLDER_LIMITS,
+  FOLDER_CHECKPOINT_LIMITS,
   FOLDER_REF_ROLES,
   FOLDER_REFS_MAX,
   MOVE_REFUSAL_ERRORS,
@@ -39,6 +40,8 @@ import {
   type DeleteFolderResult,
   type FolderArtifactNode,
   type FolderCan,
+  type FolderCheckpoint,
+  type FolderCheckpointView,
   type FolderFollow,
   type FolderRecord,
   type FolderRef,
@@ -81,7 +84,7 @@ function notFound(what: string): OpenArtifactsError {
 }
 
 function refused(code: string, message: string, fix?: string): OpenArtifactsError {
-  const bad: string[] = [FOLDER_ERRORS.nameInvalid, FOLDER_ERRORS.homeInvalid, FOLDER_ERRORS.descriptionInvalid, FOLDER_ERRORS.refsInvalid];
+  const bad: string[] = [FOLDER_ERRORS.nameInvalid, FOLDER_ERRORS.homeInvalid, FOLDER_ERRORS.descriptionInvalid, FOLDER_ERRORS.refsInvalid, FOLDER_ERRORS.checkpointInvalid];
   return new OpenArtifactsError(code, message, { status: bad.includes(code) ? 400 : 409, ...(fix ? { fix } : {}) });
 }
 
@@ -155,6 +158,67 @@ function refsOf(raw: unknown, current: readonly FolderRef[], exists: (id: string
 const sameRefs = (a: readonly FolderRef[], b: readonly FolderRef[]): boolean =>
   a.length === b.length && a.every((ref, i) => ref.artifact === b[i]!.artifact && ref.role === b[i]!.role);
 
+/** A control character a checkpoint's text cannot hold (a line break and a tab it can). */
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
+
+const textInFile = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter((one): one is string => typeof one === 'string' && !!one) : []);
+
+/** The checkpoint the file gives, as far as it is one: without a next test it is none. */
+function checkpointInFile(raw: unknown): FolderCheckpoint | undefined {
+  if (!isObject(raw) || typeof raw.next !== 'string' || !raw.next) return undefined;
+  return {
+    decisions: textInFile(raw.decisions),
+    questions: textInFile(raw.questions),
+    next: raw.next,
+    sources: textInFile(raw.sources).filter((id) => ARTIFACT_ID.test(id)),
+    at: typeof raw.at === 'string' ? raw.at : '',
+  };
+}
+
+/**
+ * The checkpoint a request gives, checked: `next` and the texts trimmed, each source one of `refs` (the folder's
+ * references after the same change), `at` now. `null` clears it.
+ */
+function checkpointOf(raw: unknown, refs: readonly FolderRef[], now: string): FolderCheckpoint | null {
+  if (raw === null) return null;
+  const { items, text: max } = FOLDER_CHECKPOINT_LIMITS;
+  const bad = (message: string) =>
+    refused(FOLDER_ERRORS.checkpointInvalid, message, `checkpoint is { "next": "<the next test and what should happen>", "decisions": ["…"], "questions": ["…"], "sources": ["<art_… id of one of its references>"] }, or null to clear it.`);
+  if (!isObject(raw)) throw bad('checkpoint is an object, or null.');
+  const extra = Object.keys(raw).filter((key) => !['next', 'decisions', 'questions', 'sources'].includes(key));
+  if (extra.length) throw bad(`A checkpoint has no ${extra.map((key) => JSON.stringify(key)).join(', ')}.`);
+  const textOf = (value: unknown, what: string): string => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (!text) throw bad(`${what} is text that is not empty.`);
+    if ([...text].length > max) throw bad(`${what} is ${max} characters at most.`);
+    if (CONTROL.test(text)) throw bad(`${what} cannot hold a control character.`);
+    return text;
+  };
+  const listOf = (value: unknown, what: string): string[] => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) throw bad(`${what} is a list of texts.`);
+    if (value.length > items) throw bad(`${what} holds ${items} at most.`);
+    return value.map((one, i) => textOf(one, `${what}[${i}]`));
+  };
+  const next = textOf(raw.next, 'next');
+  const decisions = listOf(raw.decisions, 'decisions');
+  const questions = listOf(raw.questions, 'questions');
+  if (raw.sources !== undefined && !Array.isArray(raw.sources)) throw bad('sources is a list of artifact ids.');
+  const referenced = new Set(refs.map((ref) => ref.artifact));
+  const sources: string[] = [];
+  for (const one of (raw.sources as unknown[] | undefined) ?? []) {
+    const artifact = typeof one === 'string' ? artifactIdOf(one) : null;
+    if (!artifact) throw bad(`${JSON.stringify(one)} is not an artifact's id or url.`);
+    if (sources.includes(artifact)) throw bad(`${artifact} is named twice.`);
+    if (!referenced.has(artifact)) throw bad(`${artifact} is not one of the folder's references: pin it first (refs).`);
+    sources.push(artifact);
+  }
+  return { decisions, questions, next, sources, at: now };
+}
+
+const sameCheckpoint = (a: FolderCheckpoint | null, b: FolderCheckpoint | undefined): boolean =>
+  JSON.stringify(a && { ...a, at: '' }) === JSON.stringify(b ? { ...b, at: '' } : null);
+
 /** The checked `follow`, or the refusal. */
 function followOf(raw: unknown): FolderFollow {
   if (!FOLDER_FOLLOWS.includes(raw as FolderFollow)) throw new OpenArtifactsError('invalid_argument', 'follow: off, suggest or auto.');
@@ -168,6 +232,8 @@ function sharingPartsOf(r: Record<string, unknown>): Partial<FolderRecord> {
   if (typeof r.home === 'string' && r.home) out.home = r.home;
   const refs = refsInFile(r.refs);
   if (refs.length) out.refs = refs;
+  const checkpoint = checkpointInFile(r.checkpoint);
+  if (checkpoint) out.checkpoint = checkpoint;
   const source = sourceOf(r.source);
   if (source) out.source = source;
   if (FOLDER_FOLLOWS.includes(r.follow as FolderFollow)) out.follow = r.follow as FolderFollow;
@@ -212,6 +278,8 @@ export interface FolderChange {
   home?: unknown;
   /** The whole list of references, in order; `null` or empty clears them. */
   refs?: unknown;
+  /** The whole handoff checkpoint; `null` clears it. */
+  checkpoint?: unknown;
   follow?: unknown;
 }
 
@@ -362,6 +430,27 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
     });
   }
 
+  /**
+   * A folder's checkpoint with its sources as they resolve now, as {@link refViews} resolves references: each labelled
+   * `current`, since no revision is pinned, and with its role while it is still one of the folder's references.
+   */
+  checkpointView(record: FolderRecord): FolderCheckpointView | undefined {
+    const checkpoint = record.checkpoint;
+    if (!checkpoint) return undefined;
+    const roles = new Map((record.refs ?? []).map((ref) => [ref.artifact, ref.role]));
+    return {
+      ...checkpoint,
+      sources: checkpoint.sources.map((id) => {
+        const role = roles.get(id);
+        const artifact = this.artifacts.get(id);
+        const where = artifact
+          ? { state: 'available' as const, title: artifact.title, folderId: this.liveId(artifact.folderId) }
+          : { state: this.artifacts.trashed(id) ? ('trashed' as const) : ('missing' as const) };
+        return { artifact: id, ...(role ? { role } : {}), ...where, revision: 'current' as const };
+      }),
+    };
+  }
+
   /** Tells the pages that something a view shows changed without a write (a new suggestion). */
   touch(): void {
     this.emit('changed');
@@ -396,6 +485,7 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
       ...(record.description ? { description: record.description } : {}),
       home: folderHomeOf(record, artifacts),
       ...(record.refs?.length ? { refs: this.refViews(record) } : {}),
+      ...(record.checkpoint ? { checkpoint: this.checkpointView(record) } : {}),
       ...(record.source ? { source: record.source } : {}),
       follow: record.follow ?? 'suggest',
       ...(sharedBy.length ? { sharedBy } : {}),
@@ -449,8 +539,8 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
   }
 
   /**
-   * Renames, pins or unpins a folder, or changes its description, home page, references or `follow`. A rename and a
-   * change of the description, the home page or the references move `updatedAt`; pinning and `follow` do not (they are not changes of what the
+   * Renames, pins or unpins a folder, or changes its description, home page, references, checkpoint or `follow`. A
+   * rename and a change of the description, the home page, the references or the checkpoint move `updatedAt`; pinning and `follow` do not (they are not changes of what the
    * folder shows, and the order by time stays put). Nothing to change answers the folder as it is, unwritten.
    */
   update(id: string, change: FolderChange, etag?: unknown): FolderRecord {
@@ -476,6 +566,7 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
     const follow = change.follow === undefined ? undefined : followOf(change.follow);
     const now = new Date().toISOString();
     const refs = change.refs === undefined ? undefined : refsOf(change.refs, record.refs ?? [], (artifact) => !!this.artifacts.get(artifact), now);
+    const checkpoint = change.checkpoint === undefined ? undefined : checkpointOf(change.checkpoint, refs ?? record.refs ?? [], now);
     if (stale(record, etag)) throw staleError(record);
     const renamed = name !== undefined && name !== record.name;
     const pin = typeof change.pinned === 'boolean' && change.pinned !== !!record.pinnedAt ? change.pinned : undefined;
@@ -483,11 +574,12 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
     const homed = home !== undefined && home !== (record.home ?? null);
     const followed = follow !== undefined && follow !== (record.follow ?? 'suggest');
     const referenced = refs !== undefined && !sameRefs(refs, record.refs ?? []);
-    if (!renamed && pin === undefined && !described && !homed && !followed && !referenced) return record;
+    const checkpointed = checkpoint !== undefined && !sameCheckpoint(checkpoint, record.checkpoint);
+    if (!renamed && pin === undefined && !described && !homed && !followed && !referenced && !checkpointed) return record;
     const next: FolderRecord = {
       ...record,
       ...(renamed ? { name: name! } : {}),
-      ...(renamed || described || homed || referenced ? { updatedAt: now } : {}),
+      ...(renamed || described || homed || referenced || checkpointed ? { updatedAt: now } : {}),
       ...(pin !== undefined ? { pinnedAt: pin ? now : null } : {}),
       ...(followed ? { follow } : {}),
       etag: record.etag + 1,
@@ -503,6 +595,10 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
     if (referenced) {
       if (refs!.length) next.refs = refs;
       else delete next.refs;
+    }
+    if (checkpointed) {
+      if (checkpoint) next.checkpoint = checkpoint;
+      else delete next.checkpoint;
     }
     this.write(loaded, loaded.folders.map((folder) => (folder.id === id ? next : folder)));
     return next;
