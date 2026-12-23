@@ -4162,7 +4162,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         if (body.follow !== undefined) this.folderShares.checkFollow(body.follow, caller);
         const record = this.folders.update(
           String(body.id ?? ''),
-          { name: body.name, pinned: body.pinned, description: body.description, home: body.home, follow: body.follow },
+          { name: body.name, pinned: body.pinned, description: body.description, home: body.home, refs: body.refs, follow: body.follow },
           body.etag,
         );
         this.folderShares.personChanged([record.id], caller);

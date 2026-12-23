@@ -59,7 +59,7 @@ the same with bytes outside `[A-Za-z0-9_./-]` written `~` + two hex; `<id>` from
 returned; `size` in bytes; `type` its media type (`open-artifacts upload --group` prints the record, its key and next
 steps). Prefer files: they travel with `project/` when a design installs the system; an upload lives in
 `<root>/_blobs/`. The page stores dropped media as uploads and keeps supporting documents at their project paths. A group's `order` lists names in tile
-order; `groups` orders the group keys. Encode group keys with the same UTF-8 byte rule as file keys and keep the display name in `name`. Leave `sections`, `blobs` and `docs` to the page (new index: `{}`, `{}`,
+order; `groups` orders the group keys. Encode group keys with the same UTF-8 byte rule as file keys and keep the display name in `name`. One path, one upload: records naming one path with different ids are a `check` error. Leave `sections`, `blobs` and `docs` to the page (new index: `{}`, `{}`,
 `{"readme":"project/README.md","sections":[]}`).
 
 An upload: `open-artifacts upload <root> <file> --group <Group>` (images, SVG, video, PDF, fonts; ≤20 MiB, SVG ≤2 MiB)

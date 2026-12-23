@@ -48,6 +48,7 @@ import { addUserProfile, listProfiles, removeProfile } from '../harness-profiles
 import { hookDialectOf } from '../hook-dialects.ts';
 import { extractHookReply } from '../hook-reply.ts';
 import { clientShowsApps } from '../mcp-app.ts';
+import { mayResend, neverSent, unknownResult } from '../mcp-resend.ts';
 import { relaySamplingStream, samplingOf } from '../models/mcp-sampling.ts';
 import { files, openArtifactsHome } from '../paths.ts';
 import { remoteRemovedText, remoteStatusText } from '../remote-status.ts';
@@ -200,6 +201,7 @@ open-artifacts share <id|url> --stop --keep-in-folders | --own-link on|off [--si
 open-artifacts folder list | show <id> | create <name> [--in <folder>] [--description <text>] [--project [<dir>]]
                      [--session <id> --harness <app>] [--follow off|suggest|auto] [<artifact>…]   library folders
 open-artifacts folder rename <id> <name> | describe <id> <text> | home <id> <artifact>|none | follow <id> off|suggest|auto
+open-artifacts folder ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>…   artifacts it points to
 open-artifacts folder move <folder|artifact> <folder>|top [--yes] [--publish] | delete <id> [--up]
 open-artifacts folder suggestions <id> | dismiss <id> <artifact>…   its source's artifacts suggested for it
 open-artifacts folder share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes]
@@ -540,14 +542,29 @@ async function mcpBridge(): Promise<void> {
     // A request of revision 2026-07-28 carries its revision, method and name in headers too, which the daemon checks.
     const asMcp = message as McpMessage;
     const modern = requestEra(asMcp, MCP_PROTOCOL_VERSIONS).era === 'modern' ? { ...modernRequestHeaders(asMcp), Accept: 'application/json, text/event-stream' } : {};
+    // A request whose answer was lost is sent once more, but a tool call only when it never reached the daemon: once
+    // it did, it may have run, and a second one would run it twice (mcp-resend.ts).
+    const resend = mayResend(message);
+    const unknown = (): void => {
+      if (message.id !== undefined) write(JSON.stringify(unknownResult(message.id)));
+    };
     for (let attempt = 0; attempt < 2; attempt++) {
+      let response: Response;
       try {
-        const response = await fetch(`${state.url}/mcp`, { method: 'POST', headers: { ...headers(), ...modern }, body: JSON.stringify(message) });
-        if (response.status === 401 && attempt === 0) {
-          // The daemon restarted with a new token (e.g. after idle exit); refresh once and retry.
-          state = await ensureDaemon();
-          continue;
-        }
+        response = await fetch(`${state.url}/mcp`, { method: 'POST', headers: { ...headers(), ...modern }, body: JSON.stringify(message) });
+      } catch (error) {
+        if (!resend && !neverSent(error)) return unknown();
+        state = await ensureDaemon();
+        continue;
+      }
+      if (response.status === 401 && attempt === 0) {
+        // The daemon restarted with a new token (e.g. after idle exit): it refused the request before running it.
+        // Refresh once and retry.
+        await response.body?.cancel().catch(() => undefined);
+        state = await ensureDaemon();
+        continue;
+      }
+      try {
         if (response.status === 202) return;
         if (message.method === 'initialize' && initialize) startSampling(response.headers.get('mcp-session-id'));
         let text = await response.text();
@@ -569,6 +586,8 @@ async function mcpBridge(): Promise<void> {
         if (text) write(text.replace(/\n/g, ' '));
         return;
       } catch {
+        // The daemon answered, and the answer broke off.
+        if (!resend) return unknown();
         state = await ensureDaemon();
       }
     }

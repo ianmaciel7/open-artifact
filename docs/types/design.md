@@ -136,6 +136,14 @@ To rename a section in a Design opened in the **local** type server, run `open-a
 
 To resize only the frame without moving or scaling any member artboard, run `open-artifacts-type-server design-section-resize <dir> <id> <width> <height> <sha256>`. The same local-server and revision requirements apply.
 
+The same requirements apply to the other section commands; each is one edit that refuses rather than half-applies:
+
+- `design-section-move <dir> <id> <x> <y> <sha256>` moves the frame to x,y and its artboards by the same amount, so their positions relative to each other and to the frame are kept. A locked member refuses the move.
+- `design-section-add <dir> <id> <artboard> <sha256>` adds an unlocked artboard on the section's page; `design-section-detach <dir> <artboard> <sha256>` takes one out. Neither moves the artboard.
+- `design-section-remove <dir> <id> <sha256>` removes only the frame and its membership metadata; its artboards stay where they are.
+
+Each command prints the new revision as `sha256`. Only the fields the edit changes are rewritten; unknown fields are kept.
+
 ### Local HTML embeds
 
 On an empty canvas, open the context menu and select **Add HTML embed**. This is a canvas object, not an artboard or a web URL. **Open HTML embed** lets you edit local source, run it in an isolated preview, and apply source and optional JSON state to the canvas. Changes are explicit and undoable. Escape exits the preview before closing the dialog. The object does not execute on the canvas or flatten into an artboard. To show an image without running the source, choose an optional **Static PNG preview** (up to 512 KiB and 2048 × 2048, no animation), then apply the changes. It appears on the canvas and in the Figma page HTML; it does not update automatically. Without it, the Figma page HTML retains an inert placeholder. Neither option includes the source or state. Individual artboard and raster exports are unchanged. The project ZIP keeps the original canvas record. Network resources, nested frames and external websites are unsupported.

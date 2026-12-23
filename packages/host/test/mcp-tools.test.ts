@@ -642,6 +642,45 @@ describe('MCP tools', () => {
     assert.equal(await file('notes.txt'), 'n2');
   });
 
+  // #136: a person's save that lands right after an agent's write (before the host recorded what the agent saw) was
+  // taken as the agent's own version, so its next write without if_match went silently over the person's change.
+  it('remembers the version it wrote, not one a person saved just after, so its next write cannot lose that save', async (t) => {
+    const row = await host.artifact(ada, { 'index.html': 'one', 'notes.txt': 'n1' });
+    const url = `open-artifacts://artifact/${row.id}`;
+    const path = (rel: string) => join(host.dataDir, 'artifacts', row.id, rel);
+    const file = (rel: string) => readFile(path(rel), 'utf8').catch(() => null);
+    await host.tool(adaToken, 'Artifact', { action: 'read', url });
+
+    // A person's save lands after the agent's write and before the host reads the manifest again.
+    const files = host.services.files;
+    const write = files.write.bind(files);
+    const mocked = t.mock.method(files, 'write', async (...args: Parameters<typeof files.write>) => {
+      const results = await write(...args);
+      await writeFile(path('index.html'), 'person');
+      await writeFile(path('notes.txt'), 'n-person');
+      return results;
+    });
+    const mine = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'index.html': 'agent' } });
+    mocked.mock.restore();
+    assert.ok(!mine.error, JSON.stringify(mine.error));
+    assert.deepEqual(mine.written, [{ path: 'index.html', bytes: 5, sha256: sha('agent') }]);
+    assert.equal(await file('index.html'), 'person');
+
+    // The agent never saw the person's version of the file it wrote: its next write is refused, the save kept.
+    const next = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'index.html': 'agent 2' } });
+    assert.equal((next.error as { code?: string } | undefined)?.code, 'conflict', JSON.stringify(next));
+    assert.deepEqual(next.checked_against_last_read, ['index.html']);
+    assert.equal(((next.current as Record<string, { content: string }>)['index.html']).content, 'person');
+    assert.equal(await file('index.html'), 'person');
+
+    // A read shows the person's version as changed, and a write after it goes through.
+    const read = await host.tool(adaToken, 'Artifact', { action: 'read', url });
+    assert.ok((read.changed_files as string[]).includes('index.html'), JSON.stringify(read.changed_files));
+    const merged = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'index.html': 'person+agent' } });
+    assert.ok(!merged.error, JSON.stringify(merged.error));
+    assert.equal(await file('index.html'), 'person+agent');
+  });
+
   it('refuses doc/ and sheet/ writes with a fix, and the artifact\'s bookkeeping', async () => {
     const row = await host.artifact(ada, { 'doc/tabs.json': '{}' }, { type: 'docs', title: 'Doc' });
     const url = `open-artifacts://artifact/${row.id}`;

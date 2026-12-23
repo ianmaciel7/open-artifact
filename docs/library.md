@@ -123,13 +123,20 @@ Past a limit the page says so and creates or moves nothing.
   `folders.json.broken-<time>` (so you can recover it by hand) and starts a new one. No artifact is lost: they show at the
   top level until you file them again.
 
-## A description, a home page and a source
+## A description, a home page, references and a source
 
 A folder of your computer's library can carry more than a name. Each of these is optional, and none moves a file.
 
 - **A description**: plain text, up to 2,000 characters.
 - **A home page**: one of the artifacts directly in the folder, the one a shared copy of the folder opens first.
   Moving that artifact out, or putting it in the trash, leaves the folder without one.
+- **References**: artifacts the folder points to, wherever they are filed, in your order, each with a role: `memory`,
+  `specification`, `design_system`, `implementation`, `validation` or `reference` (the default). Up to 50, one per
+  artifact. A reference names the artifact by its id only: it copies no file and gives no access, and it still points
+  to the same artifact after the artifact is renamed or moved to another folder (unlike the home page, which must stay
+  directly in the folder). An artifact put in the trash, or no longer in the library, is listed as such by its id,
+  without its title, until you remove the reference. Removing a reference, or deleting the folder, changes nothing of
+  the artifact. References are this computer's library only: sharing the folder does not send them.
 - **A source**: a project (a folder on disk where agent sessions work) or one agent session. The source's artifacts that
   are in no folder are **suggested** for the folder; you file one by moving it in, or pass over it so it is not
   suggested again. Made with a source and no artifacts named, the folder takes the source's artifacts that are in no
@@ -143,6 +150,8 @@ open-artifacts folder create "Q3 review" --description "Numbers and the deck" --
 open-artifacts folder create "Spike" --session <id> --harness claude-code --follow auto
 open-artifacts folder describe <id> "What it is for"     # empty text clears it
 open-artifacts folder home <id> <artifact>               # or: none
+open-artifacts folder ref <id> <artifact> --role specification [--at 1]   # adds it, or moves it / changes its role
+open-artifacts folder unref <id> <artifact>…             # the artifacts themselves are not changed
 open-artifacts folder follow <id> off|suggest|auto
 open-artifacts folder suggestions <id>                    # folder dismiss <id> <artifact>… passes over them
 ```
@@ -159,6 +168,10 @@ On the library page:
   here**. What is suggested shows above the folder's contents (**One suggested artifact**, or how many): **Review**
   lists them, each with **Add** (a move into the folder) and **Pass over**; **Add all** and **Pass over all** do it for
   each.
+- `folder show <id>` lists the references in order, each with its role and, for one that is not available, whether it
+  is in the trash or no longer in the library. From a program, `folders.update` takes `refs`, the whole list in order
+  (`[{ "artifact": "art_…", "role": "specification" }]`, `null` clears it), and the folder's view answers each one with
+  its `state` (`available`, `trashed` or `missing`); only an available one has its `title` and `folderId`.
 - On a site's library page the description and the home page work the same for whoever may rename the folder (its
   owner); everyone who can open the folder sees them. A source, suggestions and sharing from a computer are this
   computer's library only.

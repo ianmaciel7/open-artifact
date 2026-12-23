@@ -54,6 +54,9 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
   const indexText = files.get('design-system.json');
   let namespace = '';
   const restored = new Set<string>();
+  /** Upload id per logical path, to catch one path restored from different uploads. */
+  const uploadIds = new Map<string, string>();
+  const conflicting = new Set<string>();
   if (indexText === undefined) {
     add('design-system.json', 'error', 'project/design-system.json is missing: the page treats the system as empty.');
   } else {
@@ -101,7 +104,18 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
             issue(`${location}.${key} needs a 32-character hex upload id.`);
           } else if (!files.has(prefix + record.name) && blobExists && !blobExists(String(record.blob))) {
             issue(`Missing upload for ${prefix}${record.name}: ${record.blob}.`);
-          } else restored.add(prefix + record.name);
+          } else {
+            const path = prefix + record.name;
+            restored.add(path);
+            if (files.has(path)) continue;
+            const id = String(record.blob);
+            const seen = uploadIds.get(path);
+            if (seen === undefined) uploadIds.set(path, id);
+            else if (seen !== id && !conflicting.has(path)) {
+              conflicting.add(path);
+              issue(`Several upload records name ${path} with different upload ids; keep one record for it.`);
+            }
+          }
         }
       };
       records(fields.blobs, 'blobs');
