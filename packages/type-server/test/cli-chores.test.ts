@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { after, before, describe, it } from 'node:test';
 import { AGENT_AUTHOR, CommentStore } from '@openartifactsai/server-sdk/comments';
+import { emptySystemIndex } from '@openartifactsai/design-system-core';
 import { main } from '../src/index.ts';
 import { countEdits, readEdits } from '../src/agent.ts';
 import { ARTIFACT_GITIGNORE, ensureGitignore } from '../src/artifact-files.ts';
@@ -139,6 +140,21 @@ describe('CLI chores', () => {
     assert.ok(names.includes('Board/db/board/meta.json'), names.join(', '));
     assert.ok(names.includes('Board/comments.json'));
     assert.ok(!names.some((name) => name.includes('_agent') || name.endsWith('.tmp') || name.endsWith('.DS_Store')), names.join(', '));
+  });
+
+  it('generate keeps what tokens.json documents while it does not parse, and says so', async () => {
+    const system = join(dir, 'Broken tokens');
+    const good = '{"color":{"tokens":[{"name":"accent","value":"#c2410c"}]}}';
+    // A system kept in files: generate refuses a legacy index without the marker (#163).
+    await writeFiles(system, { 'project/design-system.json': JSON.stringify(emptySystemIndex('Broken tokens')), 'project/tokens.json': good, 'project/README.md': '# Broken tokens\n' });
+    assert.equal((await run('generate', system)).code, 0);
+    const kept = ['tokens.css', 'api/tokens.md', 'README.md'].map((path) => readFileSync(join(system, 'project', path), 'utf8'));
+    assert.match(kept[1]!, /--accent/);
+    await writeFiles(system, { 'project/tokens.json': `${good.slice(0, -1)},` });
+    const result = await run('generate', system);
+    assert.equal(result.code, 1);
+    assert.match(result.out.join('\n'), /tokens\.json is not valid JSON/);
+    assert.deepEqual(['tokens.css', 'api/tokens.md', 'README.md'].map((path) => readFileSync(join(system, 'project', path), 'utf8')), kept);
   });
 
   it('brings an installed design system up to date, and check notes a stale copy', async () => {

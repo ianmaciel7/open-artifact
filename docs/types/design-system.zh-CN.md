@@ -12,7 +12,7 @@
 - **活的品牌手册**：支持 `project/README.md` 与最多 24 篇额外 Markdown 规范章节，顶部配有可视化封面（`components/Cover/preview.html`）。
 - **实时组件预览与 Props 文档**：通过 `components/<Comp>/preview.html`、组件指南 `README.md` 和 TypeScript 类型文件 `<Comp>.d.ts` 展示真实可交互组件及属性表，底层加载本地组件包（`components/bundle.js` + `bundle.css`）。
 - **品牌素材库分组管理**：在 `project/assets/<Group>/` 下按组整理 Logo、图标、插图、视频和 PDF，支持自定义网格平铺大小（`xl` 到 `xs`）。
-- **自动生成派生文件**：每次保存（或运行 `open-artifacts generate`）都会自动根据 `tokens.json` 重新生成 `tokens.css`、`manifest.json`、`api/` 卡片和 README 使用说明块，保持单一事实来源。
+- **自动生成派生文件**：每次保存（或运行 `open-artifacts generate`）都会自动根据 `tokens.json` 重新生成 `tokens.css`、`manifest.json`、`api/` 卡片和 README 使用说明块，保持单一事实来源。`tokens.json` 无法解析时，`tokens.css`、`api/tokens.md` 和 README 保持描述上一次可解析的令牌（`generate` 会说明原因并以 1 退出）。
 - **从真实来源提取**：支持直接从前端代码仓库、设计工具导出文件或品牌资产目录提取精确令牌、字体和组件，也可从零快速起步。
 - **跨作品安装复用**：其他作品（`design`、`slides`、`data`、`motion`）安装该设计系统后，编辑器的颜色/文字选择器、字体与组件都会与品牌保持同步。
 
