@@ -147,6 +147,19 @@ describe('system', () => {
     assert.ok(findings.filter((f) => f.level === 'error').every((f) => f.file === 'tokens.json'));
     assert.ok(findings.some((f) => f.file === 'components/Badge/preview.html' && f.message.includes('marker')));
   });
+
+  it('reports a font the tokens name but the system has no file for, until the file is there', () => {
+    const typed = (extra: [string, string][] = []) => new Map<string, string>([
+      ['design-system.json', JSON.stringify(emptySystemIndex('Acme UI'))],
+      ['tokens.json', JSON.stringify({ type: { fonts: [{ family: 'Acme Sans', file: 'AcmeSans.woff2', weight: '400' }] } })],
+      ['README.md', '# Acme UI\n'],
+      ...extra,
+    ]);
+    const missing = (findings: ReturnType<typeof checkDesignSystem>) =>
+      findings.filter((f) => f.level === 'error' && f.file === 'tokens.json' && f.message.includes('fonts/AcmeSans.woff2'));
+    assert.equal(missing(checkDesignSystem(typed())).length, 1);
+    assert.deepEqual(missing(checkDesignSystem(typed([['fonts/AcmeSans.woff2', 'wOF2']]))), []);
+  });
 });
 
 describe('generateSystemFiles', () => {
