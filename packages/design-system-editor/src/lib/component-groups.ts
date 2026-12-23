@@ -8,10 +8,15 @@ export interface ComponentGroup {
   components: ComponentInfo[];
 }
 
+/** The group a component is listed under: its `@dsCard group`, else **Pages** for a page and **Components** for the rest. */
+export function catalogGroup(component: Pick<ComponentInfo, 'group' | 'page'>): string {
+  return component.group ?? (component.page ? 'Pages' : 'Components');
+}
+
 export function groupComponents(components: readonly ComponentInfo[]): ComponentGroup[] {
   const out = new Map<string, ComponentInfo[]>();
   for (const component of components) {
-    const name = component.group ?? (component.page ? 'Pages' : 'Components');
+    const name = catalogGroup(component);
     const list = out.get(name);
     if (list) list.push(component);
     else out.set(name, [component]);

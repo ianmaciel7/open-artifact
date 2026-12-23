@@ -5,13 +5,15 @@
 
 import { Bot, GitCompare, Loader2, Lock, Redo2, RefreshCw, Send, Undo2, Wrench, Workflow, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Button, Dialog, IconButton, ScrollBody, cn, diffLines, isComposingKey } from '@openartifactsai/ui';
+import { Button, ConfirmDialog, Dialog, IconButton, ScrollBody, cn, diffLines, isComposingKey, toast } from '@openartifactsai/ui';
 import { useFiles, type Conflict } from '../state/files.ts';
 import { useModel } from '../state/model.ts';
 import { useView } from '../state/view.ts';
 import { REQUESTS, sendPrepared, sendToAgent, useAgent } from '../services/agent.ts';
-import { keepMine, saveMineAsCopy, takeTheirs } from '../services/sync.ts';
+import { canEditNow, keepMine, saveMineAsCopy, takeTheirs } from '../services/sync.ts';
 import { canKeepMine } from '../lib/conflict-choices.ts';
+import { FINISH_SETUP_NOTICE } from '../lib/requests.ts';
+import { finishSetupAllowed, finishSetupConfirmation, type ConfirmationState, type FinishSetupConfirmation } from '../lib/finish-setup.ts';
 import { redo, undo } from '../services/edit.ts';
 import { maybeSession } from '../services/session.ts';
 import { systemComments, useComments } from '../services/comments.ts';
@@ -77,6 +79,23 @@ export function TopBar() {
   );
 }
 
+/** Whether "Finish setting up" may be asked for now: read when the dialog opens and again when it is confirmed. */
+function mayFinishSetup(): boolean {
+  const files = useFiles.getState();
+  const s = maybeSession();
+  if (!s) return false;
+  return finishSetupAllowed({
+    readOnly: files.readOnly,
+    readOnlyReason: files.readOnlyReason,
+    previewing: files.preview !== null,
+    isOwner: s.isOwner,
+    hasAgent: Boolean(s.agent),
+    canEdit: canEditNow(),
+  });
+}
+
+const FINISH_SETUP_REFUSED = { title: 'Finish setting up was not sent', description: 'You can no longer ask for it on this design system.' };
+
 /** Notice for systems the page must not edit, with what the owner can do about it. */
 export function ReadOnlyBar() {
   const reason = useFiles((s) => s.readOnlyReason);
@@ -85,6 +104,14 @@ export function ReadOnlyBar() {
   const historyAvailable = useHistory((s) => s.available);
   const [sent, setSent] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
+  // One confirmation sends "Finish setting up" once: see lib/finish-setup.ts.
+  const [setup, setSetup] = useState<ConfirmationState>({ open: false, pending: false, sent: false });
+  const confirmation = useRef<FinishSetupConfirmation | null>(null);
+  confirmation.current ??= finishSetupConfirmation({ allowed: mayFinishSetup, send: () => sendPrepared(REQUESTS.finishSetup), onChange: setSetup });
+  const finishSetup = confirmation.current;
+  const openFinishSetup = (): void => {
+    if (!finishSetup.open() && !finishSetup.state.pending && !finishSetup.state.sent) toast.add(FINISH_SETUP_REFUSED);
+  };
   if (!readOnly || previewing) return null;
   const s = maybeSession();
   const role = s?.viewer.role;
@@ -120,11 +147,32 @@ export function ReadOnlyBar() {
         </Button>
       ) : null}
       {reason === 'off' && owner ? (
-        <Button size="sm" variant="primary" icon={<Wrench className="size-3.5" />} disabled={sent} onClick={() => void request(REQUESTS.finishSetup)}>
-          {sent ? 'Sent to the agent' : 'Finish setting up'}
+        <Button
+          size="sm"
+          variant="primary"
+          icon={setup.pending ? <Loader2 className="size-3.5 animate-spin" /> : <Wrench className="size-3.5" />}
+          disabled={setup.sent || setup.pending}
+          onClick={openFinishSetup}
+        >
+          {setup.sent ? 'Sent to the agent' : setup.pending ? 'Sending…' : 'Finish setting up'}
         </Button>
       ) : null}
       {diffOpen ? <SyncDiffDialog onClose={() => setDiffOpen(false)} /> : null}
+      {reason === 'off' && owner ? (
+        <ConfirmDialog
+          open={setup.open}
+          onOpenChange={(open) => (open ? openFinishSetup() : finishSetup.close())}
+          title={FINISH_SETUP_NOTICE.title}
+          description={FINISH_SETUP_NOTICE.description}
+          confirmLabel={FINISH_SETUP_NOTICE.confirmLabel}
+          initialFocus="cancel"
+          onConfirm={() =>
+            void finishSetup.confirm().then((outcome) => {
+              if (outcome === 'not-allowed') toast.add(FINISH_SETUP_REFUSED);
+            })
+          }
+        />
+      ) : null}
     </div>
   );
 }

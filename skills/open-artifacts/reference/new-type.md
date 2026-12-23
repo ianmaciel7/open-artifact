@@ -165,7 +165,10 @@ Folder names that start with `.` or `_`, `db/`, `history/` and `comments.json` b
 This is what an agent reads when it makes an artifact of the type. Write it for an agent that has never seen the
 page:
 
-- front matter with `name` (the id) and a `description` that says when to use it;
+- front matter with `name` (the id) and a `description` of at most 1024 characters that says when to use it, one
+  trigger for each kind of request, without summarizing the steps;
+- each step ending with a condition the agent can check;
+- what to do, keeping "never" for real hazards;
 - what an artifact holds: the files and their JSON shape, or the collections and their fields, with a short example;
 - how to make one: `Artifact {"action": "publish", "type_url": "open-artifacts://type/<id>", "title": "…"}`, then
   the writes;
@@ -221,6 +224,8 @@ present, a list of `https://` origins. `types pack` (section 10) refuses a type 
 4. Look at it: `Artifact {"action": "call", "url": "<url>", "name": "snapshot", "args": {"width": 400, "height": 900}}`
    answers the path of a PNG of the page (every page-kind type has it; `scheme: "dark"` draws the dark theme). Take
    one narrow and one dark picture, of an empty artifact and of a filled one. The snapshot only reads.
+
+5. Try three real requests with an agent, with and without the type's `SKILL.md`, and compare what it makes.
 
 The person turns a type off and on with `open-artifacts types disable <id>` / `enable <id>` or the switch on its card
 in the home page's Types tab; no artifact of a type that is off can be made. Those, and `types trust`, are the
