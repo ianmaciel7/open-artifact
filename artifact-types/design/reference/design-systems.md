@@ -203,3 +203,5 @@ class Component extends DCLogic {
 
 `check` compares an installed Open Artifacts-generated `tokens.css` with the `tokens.json` beside it. It reports drift without writing anything or visiting the source. The comparison does not apply to handwritten stylesheets, or validate rendered component variants. Review and refresh the two files together if the generated file is stale.
 
+It also compares each artboard that links a system's `tokens.css` with what that system declares: a `var(--…)` that no linked system, the artboard, the design's own stylesheets and scripts, or the runtime (`--dc-…`, `--board-…`) declares is an unknown token, named with the nearest declared token when one is close. Replace it with a token the system declares and check again before presenting. An artboard that links no system gets no verdict; a linked system whose tokens cannot be read is reported as not verified.
+

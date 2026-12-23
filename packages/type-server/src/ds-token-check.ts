@@ -34,6 +34,7 @@ export function installedTokenFindings(files: ReadonlyMap<string, string>): Chec
     }
   }
   findings.push(...tokenCollisionFindings(files, [...seen]));
+  findings.push(...unknownTokenFindings(files, [...seen]));
   return findings;
 }
 
@@ -93,6 +94,111 @@ function tokenCollisionFindings(files: ReadonlyMap<string, string>, namespaces: 
       file,
       level: 'warning',
       message: `Token collision: ${copies} declare ${shown} differently, and this artboard links both tokens.css; the one linked last wins, so the other system's styles change. Ask which system to follow there, or keep the systems on separate artboards; check did not change any files.`,
+    });
+  }
+  return findings;
+}
+
+/** Custom properties the artboard runtime sets itself (support.js, the canvas). */
+const runtimeVariable = /^--(?:dc|board)-/;
+/** A custom property declared in CSS (`--x:`) or named as a string (`setProperty("--x", …)`). */
+const declaredVariable = /(--[A-Za-z_][\w-]*)\s*:|["'`](--[A-Za-z_][\w-]*)["'`]/g;
+/** A use of a custom property. */
+const usedVariable = /\bvar\(\s*(--[A-Za-z_][\w-]*)/g;
+const withoutComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--[\s\S]*?-->/g, '');
+
+function declaredIn(text: string, into: Set<string>): void {
+  for (const match of withoutComments(text).matchAll(declaredVariable)) into.add((match[1] ?? match[2])!);
+}
+
+/** Edit distance, capped: enough to suggest the token a typo meant. */
+function distance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]!;
+}
+
+/**
+ * Variables an artboard uses (`var(--x)`) that none of the systems it links
+ * declares (#72): a typo or a token the system does not have renders as the
+ * fallback or not at all, so the result no longer follows the system. Names
+ * the artboard, the design's own stylesheets and scripts, or the runtime
+ * declare are left alone. An artboard that links no system gets no verdict,
+ * and one that links a system whose tokens cannot be read is reported as not
+ * verified rather than guessed at.
+ */
+function unknownTokenFindings(files: ReadonlyMap<string, string>, namespaces: readonly string[]): CheckFinding[] {
+  const recorded = new Set(namespaces);
+  const local = new Set<string>();
+  for (const [file, text] of files) {
+    if (!file.startsWith('ds/') && /\.(css|js|mjs)$/i.test(file)) declaredIn(text, local);
+  }
+  const systems = new Map<string, Set<string> | null>();
+  const systemOf = (namespace: string): Set<string> | null => {
+    if (!systems.has(namespace)) {
+      const base = `ds/${namespace}/`;
+      const names = new Set<string>();
+      let readable = files.has(base + 'tokens.css');
+      try {
+        const raw = JSON.parse(files.get(base + 'tokens.json') ?? 'null') as unknown;
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          for (const name of tokensCssDeclarations(normalizeTokens(raw).tokens).keys()) if (name.startsWith('--')) names.add(name);
+          readable = true;
+        }
+      } catch { /* Reported as a malformed source by the design check. */ }
+      for (const [file, text] of files) if (file.startsWith(base)) declaredIn(text, names);
+      systems.set(namespace, readable ? names : null);
+    }
+    return systems.get(namespace)!;
+  };
+  const findings: CheckFinding[] = [];
+  for (const [file, text] of files) {
+    if (!file.endsWith('.html') || file.startsWith('ds/')) continue;
+    const linked: string[] = [];
+    for (const match of text.matchAll(tokensLink)) {
+      const namespace = match[1]!.toLowerCase();
+      if (!linked.includes(namespace)) linked.push(namespace);
+    }
+    if (!linked.length) continue;
+    const copies = linked.map((namespace) => `ds/${namespace}/`).join(' and ');
+    const unreadable = linked.filter((namespace) => !recorded.has(namespace) || !systemOf(namespace));
+    if (unreadable.length) {
+      findings.push({
+        file,
+        level: 'info',
+        message: `Token references not verified: ${unreadable.map((namespace) => `ds/${namespace}/`).join(' and ')} has no readable tokens.css or tokens.json, or no record in canvas.json designSystems, so the variables this artboard uses could not be compared with the system.`,
+      });
+      continue;
+    }
+    const known = new Set(local);
+    for (const namespace of linked) for (const name of systemOf(namespace)!) known.add(name);
+    const body = withoutComments(text);
+    declaredIn(body, known);
+    const missing: string[] = [];
+    for (const match of body.matchAll(usedVariable)) {
+      const name = match[1]!;
+      if (!known.has(name) && !runtimeVariable.test(name) && !missing.includes(name)) missing.push(name);
+    }
+    if (!missing.length) continue;
+    const named = missing.slice(0, 5).map((name) => {
+      let best = '';
+      let score = 3;
+      for (const candidate of known) {
+        const d = distance(name, candidate);
+        if (d < score) { score = d; best = candidate; }
+      }
+      return best ? `${name} (did you mean ${best}?)` : name;
+    });
+    const shown = named.join(', ') + (missing.length > 5 ? `, … (${missing.length} in all)` : '');
+    findings.push({
+      file,
+      level: 'warning',
+      message: `Unknown token: this artboard uses ${shown}, which ${copies} (linked here) and this design do not declare; it renders as its fallback or not at all. Use a token the system declares, then check again; check did not change any files.`,
     });
   }
   return findings;

@@ -78,3 +78,50 @@ test('a collision of a type style class is warned too', () => {
   assert.equal(found.length, 1);
   assert.match(found[0]!.message, /\.body/);
 });
+
+/* An artboard's own result checked against the systems it links (#72). */
+const unknown = (files: Map<string, string>) => installedTokenFindings(files).filter(x => x.message.startsWith('Unknown token'));
+const linked = (body: string) => `<link rel="stylesheet" href="ds/acme/tokens.css"><div style="${body}"></div>`;
+test('an artboard that uses a variable its linked system does not declare is warned, with the nearest token', () => {
+  const files = fixture();
+  files.set('board.dc.html', linked('color: var(--brnd); background: var(--brand)'));
+  const before = [...files];
+  const found = unknown(files);
+  assert.equal(found.length, 1);
+  assert.equal(found[0]!.file, 'board.dc.html');
+  assert.equal(found[0]!.level, 'warning');
+  assert.match(found[0]!.message, /--brnd/);
+  assert.match(found[0]!.message, /ds\/acme\//);
+  assert.match(found[0]!.message, /did you mean --brand\?/);
+  assert.ok(TYPES.design.check(files).some(x => x.file === 'board.dc.html' && x.message.startsWith('Unknown token')));
+  assert.deepEqual([...files], before);
+});
+test('declared, local, runtime and other-stylesheet variables are not reported', () => {
+  const files = fixture();
+  files.set('ds/acme/components/bundle.css', '.btn { --acme-btn-bg: var(--brand); }');
+  files.set('styles.css', ':root { --page-gap: 8px; }');
+  files.set('board.dc.html', linked('color: var(--brand); --local: 4px; gap: var(--local); padding: var(--page-gap); background: var(--acme-btn-bg); border-color: var(--dc-line); zoom: var(--board-zoom)') +
+    '<script>el.style.setProperty("--set-by-script", "1"); x = "var(--set-by-script)";</script>' +
+    '<style>/* var(--in-a-comment) */</style><!-- var(--in-markup-comment) -->');
+  assert.deepEqual(unknown(files), []);
+});
+test('an artboard that links no system gets no token verdict', () => {
+  const files = fixture();
+  files.set('board.dc.html', '<div style="color: var(--brnd)"></div>');
+  assert.deepEqual(installedTokenFindings(files), []);
+});
+test('a linked system whose tokens cannot be read is reported as not verified, not as unknown tokens', () => {
+  const files = fixture('{', ':root { --brand: red; }');
+  files.delete('ds/acme/tokens.css');
+  files.set('board.dc.html', linked('color: var(--brnd)'));
+  const findings = installedTokenFindings(files).filter(x => x.file === 'board.dc.html');
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0]!.level, 'info');
+  assert.match(findings[0]!.message, /^Token references not verified/);
+  assert.match(findings[0]!.message, /ds\/acme\//);
+});
+test('a handwritten tokens.css counts for what it declares', () => {
+  const files = fixture(sourceA, ':root { --brand: red; --accent: blue; }');
+  files.set('board.dc.html', linked('color: var(--accent); background: var(--brand)'));
+  assert.deepEqual(unknown(files), []);
+});
