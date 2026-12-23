@@ -155,6 +155,23 @@ export function themedValueProblem(raw: RawTokens, family: 'color' | 'shadow', n
   return kept ? null : `${family}.${name}: ${JSON.stringify(value)} would leave the token without a value.`;
 }
 
+/**
+ * Why setting a list-family token (`spacing`, `radius`, `opacity`, …) to
+ * `value` would not be kept, or `null` when it would. The normalizer drops an
+ * entry whose value its family cannot use (a length that is not one, a
+ * radius other than a length or `full`, a value with `var()`), and the token
+ * with it, so the edit is read back the same way and the normalizer's note
+ * for that token is the reason. A wrong value of another token is not
+ * blamed on the edit.
+ */
+export function plainValueProblem(raw: RawTokens, family: ListFamily, name: string, value: unknown): string | null {
+  if (family === 'color' || family === 'shadow' || family === 'type') return null;
+  if (!familyEntries(raw, family).some((entry) => cleanName(entry.name) === name)) return null;
+  const next = updateEntry(raw, family, name, { value });
+  const head = `${family}: ${JSON.stringify(name)} = `;
+  return normalizeTokens(next).notes.find((note) => note.message.startsWith(head))?.message ?? null;
+}
+
 /** Restores inheritance for one secondary theme, keeping all other overrides. */
 export function clearThemeOverride(raw: RawTokens, family: string, name: string, theme: string): RawTokens {
   const themes = themeIds(raw);

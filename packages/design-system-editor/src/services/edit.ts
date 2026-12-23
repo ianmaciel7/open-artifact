@@ -14,11 +14,14 @@ import {
   removeAssetRecord,
   renameAssetRecord,
   sameAssetName,
+  plainValueProblem,
   serializeTokens,
   setThemedValue,
   themedValueProblem,
+  updateEntry,
   type AssetGroup,
   type AssetItem,
+  type ListFamily,
   type RawTokens,
 } from '@openartifactsai/design-system-core';
 import { toast } from '@openartifactsai/ui';
@@ -60,6 +63,28 @@ export function editThemedValue(family: 'color' | 'shadow', name: string, value:
     }
   }
   editTokens((raw) => setThemedValue(raw, family, name, value, theme), key);
+}
+
+/**
+ * Sets a list-family value typed on the page (`spacing`, `radius`, an extra
+ * family): a number is stored as a number, anything else as trimmed text,
+ * and an empty value is ignored. A value the page would not keep (the
+ * normalizer would drop the token) is refused with the reason, and
+ * `tokens.json` is left as it was.
+ */
+export function editPlainValue(family: ListFamily, name: string, text: string, key?: string): void {
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  const value = /^-?\d+(\.\d+)?$/.test(trimmed) ? Number(trimmed) : trimmed;
+  const model = deriveModel(useFiles.getState());
+  if (!model.tokensError) {
+    const problem = plainValueProblem(model.raw, family, name, value);
+    if (problem) {
+      toast.add({ title: `${trimmed} was not saved`, description: problem });
+      return;
+    }
+  }
+  editTokens((raw) => updateEntry(raw, family, name, { value }), key);
 }
 
 /** Edits the index as raw JSON (unknown keys kept). */

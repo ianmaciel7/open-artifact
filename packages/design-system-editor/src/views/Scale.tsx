@@ -9,7 +9,7 @@ import { useMemo, type ReactNode } from 'react';
 import { useModel } from '../state/model.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { anchorId } from '../state/view.ts';
-import { editThemedValue, editTokens } from '../services/edit.ts';
+import { editPlainValue, editThemedValue, editTokens } from '../services/edit.ts';
 import { AddTokenButton, InlineText, PageHeader, TokenMenu, TokenNotes, useEditable, useFocusProps } from './common.tsx';
 import { titleWhenCut } from '../lib/cut-title.ts';
 
@@ -70,11 +70,7 @@ interface Row extends PlainToken {
 function TokenRow({ family, visual, token, editable }: { family: string; visual: Visual; token: Row; editable: boolean }) {
   const focus = useFocusProps({ kind: 'token', family, name: token.name });
   const themes = useModel().tokens.themes;
-  const commitValue = (value: string): void => {
-    const trimmed = value.trim();
-    if (!trimmed) return;
-    editTokens((raw) => updateEntry(raw, family, token.name, { value: /^-?\d+(\.\d+)?$/.test(trimmed) ? Number(trimmed) : trimmed }));
-  };
+  const commitValue = (value: string): void => editPlainValue(family, token.name, value);
   return (
     <div
       id={anchorId('token', token.name)}
