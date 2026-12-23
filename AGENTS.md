@@ -69,6 +69,17 @@ documentation in the same change—both English (`*.md`) and Simplified Chinese 
 
 See [docs/references/docs-maintenance.md](docs/references/docs-maintenance.md) for the full checklist and writing conventions.
 
+## Appearance preservation
+
+Artifacts and their editors keep the look they have unless the owner asks for another one.
+
+- Do not redesign on your own initiative.
+- For a change that can affect what people see, compare before and after at the same viewport and theme.
+- Keep reduced motion (`prefers-reduced-motion`) working.
+- Never replace a reference capture to hide a difference.
+- An intentional visual change needs the owner's approval.
+- When there is no visual impact, say so.
+
 ## Releasing
 
 Every release gets a `CHANGELOG.md` entry written from commit history; the Publish to npm workflow refuses a tag
