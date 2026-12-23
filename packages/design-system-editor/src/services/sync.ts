@@ -222,7 +222,7 @@ function generatedFiles(indexText: string | undefined, conflicted: ReadonlySet<s
 const revoked = new WeakSet<object>();
 
 /** Whether this page may still edit: it could when it opened, and no save was refused since. */
-function canEditNow(): boolean {
+export function canEditNow(): boolean {
   const current = session();
   return current.canEdit && !revoked.has(current);
 }
