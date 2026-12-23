@@ -12,6 +12,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { LOCAL_REFUSALS } from '@openartifactsai/protocol';
 
 const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 const LIST = '{"action":"list","scope":"types","note":"我的 \\"文档\\""}';
@@ -70,6 +71,11 @@ test('the JSON from a file (UTF-8 with a byte order mark, as Windows PowerShell 
     const byArgument = await run(['artifact', LIST], home);
     assert.equal(byArgument.code, 0, byArgument.err);
     assert.deepEqual(JSON.parse(byArgument.out), listed);
+    // An action only a hosted server has: the same unsupported answer as the daemon's MCP, and exit 1 (#121).
+    const hosted = await run(['artifact', '{"action":"empty_trash"}'], home);
+    assert.equal(hosted.code, 1, hosted.err);
+    const { code, message, fix } = LOCAL_REFUSALS.empty_trash;
+    assert.deepEqual((JSON.parse(hosted.out) as { error?: unknown }).error, { code, message, fix });
   } finally {
     stopDaemonOf(home);
   }

@@ -168,7 +168,7 @@ const room = await use('room');
 if (room.available) room.on('vote', renderVote);
 ```
 
-`at(name)` 同步返回一个可复用的引用，默认导出的 `use(name)` 等待 frame 握手后返回同一引用。`available` 表示当前查看者能否使用声明的能力，调用不可用的能力会以 `not_granted` 拒绝。可以用 `/_/openartifacts:db@0.2.92` 或 `at('db', {contract: '0.2.92'})` 指定契约，版本须与当前宿主提供的一致。页面原有的 `window.openArtifacts.use(name)` 仍返回能力命名空间或 `null`。
+`at(name)` 同步返回一个可复用的引用，默认导出的 `use(name)` 等待 frame 握手后返回同一引用。`available` 表示当前查看者能否使用声明的能力，调用不可用的能力会以 `not_granted` 拒绝。`sample` 是唯一本身就是函数的引用：`import sample from '/_/openartifacts:sample'` 在握手前也可以直接 `await sample(prompt)`（以及 `sample.json(...)`），调用会等到授权后再执行。可以用 `/_/openartifacts:db@0.2.92` 或 `at('db', {contract: '0.2.92'})` 指定契约，版本须与当前宿主提供的一致。页面原有的 `window.openArtifacts.use(name)` 仍返回能力命名空间或 `null`。
 
 改名前写的页面照常工作：`/_/openartifact:<name>` 导入的模块和 `/_/openartifacts:<name>` 是同一个，`window.openArtifact`
 和 `window.openArtifacts` 是同一个对象。

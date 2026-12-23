@@ -12,13 +12,13 @@ import { boardsOnPage } from '@openartifactsai/design-core';
 import { BookOpen, Bot } from 'lucide-react';
 import type { SystemCopyStatus } from '@openartifactsai/runtime';
 import { flush } from '../services/sync.ts';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Dialog, cn } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { styleSelection } from '../services/commands.ts';
-import { readmePath, swatchValue, systemStylePatch, useDesignSystems, type InstalledSystem } from '../services/design-systems.ts';
+import { conflictingTokens, readmePath, swatchValue, systemStylePatch, useDesignSystems, type InstalledSystem } from '../services/design-systems.ts';
 import { session } from '../services/session.ts';
 import { announce } from '../services/announce.ts';
 import { PButton, PNote, PRow, PSection, PSegments } from './fields.tsx';
@@ -97,7 +97,7 @@ function CopyStatus({ system }: { system: InstalledSystem }) {
   </div>;
 }
 
-function SystemCard({ system, target, onReadme }: { system: InstalledSystem; target: Target; onReadme(): void }) {
+function SystemCard({ system, target, onReadme, conflicting }: { system: InstalledSystem; target: Target; onReadme(): void; conflicting: ReadonlySet<string> }) {
   const readOnly = useDocument((s) => s.readOnly);
   const hasElements = useView((s) => elementGroupsOf(s.selection).length > 0);
   const selection = useView(s => s.selection);
@@ -142,7 +142,7 @@ function SystemCard({ system, target, onReadme }: { system: InstalledSystem; tar
                   aria-label={`${color.name}, ${color.value}`}
                   disabled={!can}
                   onClick={() => {
-                    styleSelection({ [TARGET_PROPERTY[target]]: swatchValue(color) });
+                    styleSelection({ [TARGET_PROPERTY[target]]: swatchValue(color, conflicting) });
                     announce(`Applied ${color.name}`);
                   }}
                   className={cn('size-[22px] rounded-[6px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.12)]', can ? 'cursor-pointer hover:outline-2 hover:outline-offset-1 hover:outline-chrome-accent' : 'cursor-default')}
@@ -238,6 +238,7 @@ export function ThemePanel() {
   const agent = useAgent((s) => s.status);
   const [target, setTarget] = useState<Target>('fill');
   const [readme, setReadme] = useState<InstalledSystem | null>(null);
+  const conflicting = useMemo(() => conflictingTokens(systems), [systems]);
 
   if (!loaded) return <PNote className="py-3">Reading design systems…</PNote>;
 
@@ -272,7 +273,7 @@ export function ThemePanel() {
         </PSection>
       )}
       {systems.map((system) => (
-        <SystemCard key={system.namespace} system={system} target={target} onReadme={() => setReadme(system)} />
+        <SystemCard key={system.namespace} system={system} target={target} conflicting={conflicting} onReadme={() => setReadme(system)} />
       ))}
       {missing.length ? <PNote className="py-2">{missing.map((ns) => `ds/${ns}`).join(', ')}: listed in canvas.json, but its tokens.json is missing or unreadable.</PNote> : null}
       <ReadmeDialog system={readme} onClose={() => setReadme(null)} />

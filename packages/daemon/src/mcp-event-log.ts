@@ -137,6 +137,7 @@ export class EventLog {
       } catch {
         continue; // a torn line
       }
+      if (value === null || typeof value !== 'object') continue; // JSON, but no header or entry
       if (typeof value.epoch === 'string' && epoch === null) {
         epoch = value.epoch;
         floor = typeof value.floor === 'number' && Number.isInteger(value.floor) && value.floor >= 0 ? value.floor : 0;

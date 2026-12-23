@@ -12,6 +12,9 @@ and a table's cell colours and heat.
 - `board/inks`, `board/timer`, `comments/*` and `data/*` belong to the page (custom colours, the shared
   timer, people's private corners): leave them alone, except `data/users/<you>/idea` as
   `reference/ideas.md` says.
+- `board/pages`, when a board has it, lists its pages, `{v: 1, pages: [{id, title}, …]}`: at most 40, always with
+  `page-1`, where an element without a `pageId` shows. It belongs to the page too: leave it alone. `check` reports a
+  list the board cannot read (it then shows everything on one page) and an element whose `pageId` names no page.
 
 At most 800 elements, 200 KB each, 2 MB in all. Never put other files in a board's folder.
 

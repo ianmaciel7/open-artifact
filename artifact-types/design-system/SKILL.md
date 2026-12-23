@@ -63,7 +63,7 @@ change those (its `lastChange` and the keys your change touches: title, namespac
 every other key and the marker. A system YOU start (no index yet) gets `project/design-system.json` with
 `createdOnFiles` exactly so, `at` = now; `open-artifacts open <root> --type design-system --title "<name>"` writes that
 index for you when none is there. A `project/design-system.json` with no marker is not an index: the page opens
-read-only and `open-artifacts check` reports it as an error; say so, write nothing over it.
+read-only, `open-artifacts check` reports it as an error and `open-artifacts generate` writes nothing; say so, write nothing over it.
 
 ## What a system holds
 
@@ -78,7 +78,7 @@ read-only and `open-artifacts check` reports it as an error; say so, write nothi
 | `components/bundle.js`·`bundle.css`·`index.d.ts`·`lib/*.js` | the bundle, stylesheet, types, libraries | as files |
 | `assets/<Group>/<file>` | images (SVG too), video, PDF, a group's `README.md`: files (or uploads the index names) | the first folder is the group; pictures show via `<img>` only |
 | `fonts/<file>` | font files | listed by `tokens.json` `type.fonts[].file`; a hosted (Google) face has no file: name it in `type.families` only |
-| `api/…` cards, `tokens.css`, `manifest.json`, the README's usage block | GENERATED | never write them: the open page rewrites them on every save, `open-artifacts generate <root>` when no page is open (`reference/craft.md`: One source) |
+| `api/…` cards, `tokens.css`, `manifest.json`, the README's usage block | GENERATED | never write them: the open page rewrites them on every save, `open-artifacts generate <root>` when no page is open (`reference/craft.md`: One source); another file under `api/` (not a card's name) is a person's and stays |
 
 An upload: `open-artifacts upload <root> <file> --group <Group>` (its limits and its record: `reference/format.md`,
 Uploads). Text (md json csv txt, js/css) is a file, not an upload. Paths: relative, `/`-separated, no leading `/`, no
@@ -86,7 +86,9 @@ Uploads). Text (md json csv txt, js/css) is a file, not an upload. Paths: relati
 
 - `README.md` is your text; the page appends a generated "How to use this system" block between
   `<!-- open-artifacts:usage (generated, do not edit) -->` and `<!-- /open-artifacts:usage -->`: never write
-  inside it.
+  inside it, and never delete one marker without the other (`check` warns; text after a lone opening marker is kept).
+  Markers in fenced or indented code are examples, not markers. Close every code fence: while one stays open the
+  block is not written and `check` warns.
 - The index: `namespace` = the bundle's global (a JS identifier); `libraries` lists what previews load (set when
   adding a bundle; none: `[]`); `groups` orders the asset groups and each `assetGroups` entry's `tile` (`"xl"`,
   `"l"` … `"xs"`) sizes its tiles; `lastChange` `{"by","at" (ISO-8601),"via","note"}`: set it on every change you

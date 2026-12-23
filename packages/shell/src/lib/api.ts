@@ -56,6 +56,8 @@ import {
   type WebShareSignInStart,
   type WebShareStatusView,
   type WebShareUser,
+  type TrashEmptyPreview,
+  type TrashEmptyResult,
   WEB_SHARE_ROUTES,
 } from '@openartifactsai/protocol';
 import { BOOT_TIMEOUT_MS } from '../shell/preboot.ts';
@@ -189,6 +191,11 @@ export interface LibraryApi {
   trashed(): Promise<ArtifactView[]>;
   /** `POST artifacts.purge` (a cloud host): deletes a trashed artifact for good; 501 where the host cannot. */
   purge(id: string): Promise<{ purged: string }>;
+  /**
+   * `POST trash.empty` (a cloud host): without a plan, the Empty trash preview (deletes nothing); with the preview's
+   * plan, deletes exactly those for good, one result each; 501 where the host cannot.
+   */
+  emptyTrash(plan?: string): Promise<TrashEmptyPreview | TrashEmptyResult>;
   /** `POST artifacts.ask`: a message to the owner agent. */
   ask(request: AskRequest): Promise<AskResult>;
   /** `GET harnesses`: the agent apps and the sessions the daemon knows (`sessions[].live`: online now). */
@@ -447,6 +454,7 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
       return Array.isArray(out.artifacts) ? out.artifacts : [];
     },
     purge: (id) => call<{ purged: string }>('artifacts.purge', { body: { id } }),
+    emptyTrash: (plan) => call<TrashEmptyPreview | TrashEmptyResult>(LIBRARY_ROUTES.trashEmpty, { body: plan === undefined ? {} : { plan, confirm: true } }),
     ask: (request) => call<AskResult>(LIBRARY_ROUTES.ask, { body: request }),
     async harnesses() {
       const out = await call<Partial<HarnessesResponse>>(LIBRARY_ROUTES.harnesses);

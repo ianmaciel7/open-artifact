@@ -28,6 +28,7 @@
  */
 
 import { artifactChatTool, directedChat } from './chat.ts';
+import { emptyTrash, previewTrashEmpty, type TrashEmptyDeps } from '../app/trash-empty.ts';
 import { isHostedFileCopyType } from '@openartifactsai/protocol';
 import {
   agentPrompt,
@@ -82,7 +83,8 @@ import type { McpScope } from './metadata.ts';
 import type { McpServices, McpTypeAction, McpTypeInfo } from './services.ts';
 import { McpStore } from './store.ts';
 import { artifactImportFileTool, artifactUploadFileTool, attachmentPath, fetchArchiveAttachment, fetchAttachment } from './file-attachments.ts';
-import { importPrivateArchive, requirePrivateArchiveFolder, validateArchiveImportFields } from '../app/archive-import.ts';
+import { importPrivateArchive, replayArchiveImport, requirePrivateArchiveFolder, validateArchiveImportFields } from '../app/archive-import.ts';
+import { archiveImportKeyUsed } from '../catalog/archive-imports.ts';
 import { fetchPackage, MAX_PACKAGE_FILES, packageArg, unpackPackage } from './package-import.ts';
 
 /** The author MCP writes are reported as (`artifact-touched`), so a linked daemon hears them. */
@@ -165,6 +167,7 @@ export const HOSTED_ARGS = {
     read: ['type_url', 'path'],
     open: ['url', 'panel'], call: ['url', 'name', 'args'], share: ['url', 'lan', 'links', 'cloud'], delete: ['url'],
     copy: ['url', 'library_folder', 'title', 'copy_key'], move: ['url', 'library_folder', 'from_folder'], rename: ['url', 'title'], restore: ['url'], pin: ['url'], unpin: ['url'],
+    empty_trash: ['plan', 'confirm'],
   },
   ArtifactData: {
     get: ['url', 'path', 'collection', 'doc_id', 'out_file'],
@@ -441,7 +444,7 @@ export interface HostToolsOptions {
 }
 
 type Access = CachedAccess & { artifact: ArtifactRow };
-type HostedArtifactArgs = Omit<ArtifactArgs, 'action'> & { action?: ArtifactArgs['action'] | 'copy' | 'move' | 'rename' | 'restore' | 'pin' | 'unpin'; copy_key?: string; from_folder?: string; trashed?: boolean; idempotency_key?: string; package?: unknown };
+type HostedArtifactArgs = Omit<ArtifactArgs, 'action'> & { action?: ArtifactArgs['action'] | 'copy' | 'move' | 'rename' | 'restore' | 'pin' | 'unpin' | 'empty_trash'; copy_key?: string; from_folder?: string; trashed?: boolean; idempotency_key?: string; package?: unknown; plan?: unknown; confirm?: unknown };
 
 /** Parses `limit` and `cursor` for an `Artifact.read` file listing. */
 function readPage(args: Pick<ArtifactArgs, 'limit' | 'cursor'>): { offset: number; limit: number } {
@@ -495,25 +498,32 @@ export class HostTools {
     return [...TOOL_DEFINITIONS.map((d) => {
       if (d.name !== 'Artifact') return { ...d } as Record<string, unknown>;
       const copy = !!this.#s.copyPage && !!this.#s.removeArtifact;
+      const purge = !!this.#s.removeArtifact;
       const properties = d.inputSchema.properties;
       return {
         ...d,
-        description: d.description + '\n- move {url, library_folder, from_folder}: move your artifact between private folders; use top for the library root. rename {url, title}: change the library title. restore {url}: restore your trashed artifact. pin/unpin {url}: change your own pin. list {trashed: true}: list your trash.\n- publish {url, package: {url, sha256}, files?, if_match?}: the owner writes the files of a .tar.gz on a GitHub release, for a large generated artifact you cannot send inline.' + (copy ? '\n- copy {url, library_folder?, title?, copy_key}: copy a supported file-backed artifact you own on this host (any built-in type — page, design, design-system, slides, whiteboard, data, motion, docs, sheets — or a published custom type). Reuse the operation key only for the same request. The destination must be private; omitted means library root. Asset bytes and ids are kept; runtime permissions, asset uploader claims, ephemeral state, comments and history are not copied.' : ''),
+        description: d.description + '\n- move {url, library_folder, from_folder}: move your artifact between private folders; use top for the library root. rename {url, title}: change the library title. restore {url}: restore your trashed artifact. pin/unpin {url}: change your own pin. list {trashed: true}: list your trash.' + (purge ? ' empty_trash {}: preview Empty trash (your own trashed artifacts, how many, and a plan; deletes nothing). empty_trash {plan, confirm: true}: delete exactly the previewed artifacts for good, which cannot be undone: only after the person saw the count and said yes; each one gets its own result.' : '') + '\n- publish {url, package: {url, sha256}, files?, if_match?}: the owner writes the files of a .tar.gz on a GitHub release, for a large generated artifact you cannot send inline.' + (copy ? '\n- copy {url, library_folder?, title?, copy_key}: copy a supported file-backed artifact you own on this host (any built-in type — page, design, design-system, slides, whiteboard, data, motion, docs, sheets — or a published custom type). Reuse the operation key only for the same request. The destination must be private; omitted means library root. Asset bytes and ids are kept; runtime permissions, asset uploader claims, ephemeral state, comments and history are not copied.' : ''),
         inputSchema: {
           ...d.inputSchema,
           properties: {
             ...properties,
-            action: { ...properties.action, enum: [...(properties.action?.enum ?? []), 'move', 'rename', 'restore', 'pin', 'unpin', ...(copy ? ['copy'] : [])], description: 'Artifact action, including hosted library management.' },
+            action: { ...properties.action, enum: [...(properties.action?.enum ?? []), 'move', 'rename', 'restore', 'pin', 'unpin', ...(copy ? ['copy'] : []), ...(purge ? ['empty_trash'] : [])], description: 'Artifact action, including hosted library management.' },
             library_folder: { ...properties.library_folder, description: 'Private library folder ID for creation, copy or move. Move requires an explicit ID or top.' },
             ...(copy ? { title: { ...properties.title, description: `${properties.title?.description ?? ''} copy/rename: the new title.`.trim() }, url: { ...properties.url, description: 'An artifact: open-artifacts://artifact/<id>, as publish or copy returned it.' } } : {}),
             from_folder: { type: 'string', description: 'move: expected current folder ID, or top. Required to avoid moving from an unexpected location.' },
             trashed: { type: 'boolean', description: 'list: true to list your own trashed artifacts instead of live ones.' },
+            ...(purge
+              ? {
+                  plan: { type: 'string', description: 'empty_trash: the plan of an empty_trash preview (omit it to preview).' },
+                  confirm: { type: 'boolean', description: 'empty_trash: true, with plan, once the person confirmed deleting those artifacts for good.' },
+                }
+              : {}),
             idempotency_key: { type: 'string', description: 'Hosted creation only: stable request key reused on retries of the same request.' },
             package: { type: 'object', properties: { url: { type: 'string' }, sha256: { type: 'string' } }, required: ['url', 'sha256'], additionalProperties: false, description: PACKAGE_DESCRIPTION },
             ...(copy ? { copy_key: { type: 'string', description: 'copy: a unique 8–128 character operation key; reuse it only for the same request.' } } : {}),
           },
         },
-        actions: { ...d.actions, move: 'write', rename: 'write', restore: 'write', pin: 'write', unpin: 'write', ...(copy ? { copy: 'write' } : {}) },
+        actions: { ...d.actions, move: 'write', rename: 'write', restore: 'write', pin: 'write', unpin: 'write', ...(copy ? { copy: 'write' } : {}), ...(purge ? { empty_trash: 'remove' } : {}) },
       };
     }), { name: 'ArtifactFolders', description: 'List and read visible library folders; create, rename, move or delete empty private folders you own; pin/unpin your visible folders. Read before changing, use the returned etag. Folder IDs are not filesystem paths. Sharing changes are not supported.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'read', 'create', 'rename', 'move', 'delete', 'pin', 'unpin'] }, folder_id: { type: 'string', description: 'Existing folder ID.' }, name: { type: 'string', description: 'New folder name for create or rename.' }, parent_id: { type: ['string', 'null'], description: 'Destination folder ID or top (root); omitted for root creation.' }, kind: { type: 'string', enum: ['artifact', 'folder'], description: 'Legacy native move target kind.' }, id: { type: 'string', description: 'Legacy native move target ID.' }, to: { type: ['string', 'null'], description: 'Legacy native move destination.' }, from: { type: ['string', 'null'], description: 'Legacy native move expected source.' }, from_folder: { type: 'string', description: 'Move: expected current parent ID or top.' }, etag: { type: 'string', description: 'Current revision from list/read; required for rename, move, delete.' }, limit: { type: 'integer', description: 'Page size 1–200.' }, cursor: { type: 'string', description: 'Next cursor from the same listing.' } }, required: ['action'] }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, actions: { list: 'read', read: 'read', create: 'write', rename: 'write', move: 'write', delete: 'remove', pin: 'write', unpin: 'write' } }, artifactUploadFileTool, ...(this.#s.archiveImports ? [artifactImportFileTool] : []), showArtifactTool('the agent'), artifactChatTool];
   }
@@ -654,6 +664,7 @@ export class HostTools {
     if (action === 'move') return this.#move(args);
     if (action === 'rename') return this.#rename(args);
     if (action === 'restore') return this.#restore(args);
+    if (action === 'empty_trash') return this.#emptyTrash(args);
     if (action === 'pin' || action === 'unpin') return this.#pin(args, action === 'pin');
     if (args.trashed !== undefined && action !== 'list') throw invalid('trashed is only valid for list.');
     const ordinary = args as ArtifactArgs & { idempotency_key?: string };
@@ -1120,6 +1131,50 @@ export class HostTools {
     return { url: artifactUrl(artifact.id), view_url: this.#viewUrl(artifact.id), title, renamed: title !== artifact.title };
   }
 
+  /** `empty_trash`: the preview (no plan), or, with the preview's plan and `confirm: true`, Empty trash (`trash-empty.ts`). */
+  async #emptyTrash(args: HostedArtifactArgs): Promise<ToolCallResult> {
+    const deps: TrashEmptyDeps = {
+      catalog: this.#ctx.catalog,
+      now: () => this.#ctx.now(),
+      log: (line) => this.#ctx.log?.(line),
+      ...(this.#ctx.plugins ? { plugins: this.#ctx.plugins } : {}),
+      ...(this.#ctx.waitUntil ? { waitUntil: this.#ctx.waitUntil } : {}),
+      ...(this.#s.removeArtifact ? { removeArtifact: (id: string) => this.#s.removeArtifact!(id) } : {}),
+      gone: (id) => {
+        this.#s.access.invalidate(id);
+        this.#s.events.emit('artifact-changed', { id, author: MCP_AUTHOR });
+        this.#s.events.emit('access-changed', { id });
+      },
+    };
+    if (args.plan === undefined) {
+      if (args.confirm !== undefined) throw invalid('confirm goes with the plan of a preview: call empty_trash without arguments first.');
+      this.#scope('artifacts.read', 'preview emptying the trash');
+      const preview = await previewTrashEmpty(deps, this.#agent.user.id);
+      return {
+        dry_run: true,
+        count: preview.count,
+        items: preview.items.map((item) => ({ url: artifactUrl(item.id), title: item.title, type: item.type, trashed_at: item.trashedAt })),
+        plan: preview.plan,
+        digest: preview.digest,
+        expires_at: preview.expiresAt,
+        more: preview.more,
+        next: preview.count
+          ? `Deleting these ${preview.count} artifact(s) for good cannot be undone. Tell the person how many and which, and only once they say yes call Artifact empty_trash {plan, confirm: true}.`
+          : 'The trash is empty: nothing to delete.',
+      };
+    }
+    this.#scope('artifacts.write', 'empty the trash');
+    const result = await emptyTrash(deps, this.#agent, { plan: args.plan, confirm: args.confirm });
+    return {
+      dry_run: false,
+      digest: result.digest,
+      purged: result.purged,
+      kept: result.kept,
+      failed: result.failed,
+      results: result.results.map((r) => ({ url: artifactUrl(r.id), title: r.title, status: r.status, ...(r.message ? { message: r.message } : {}) })),
+    };
+  }
+
   async #restore(args: HostedArtifactArgs): Promise<ToolCallResult> {
     this.#scope('artifacts.write', 'restore an artifact');
     const id = this.#idOf(args.url);
@@ -1291,13 +1346,31 @@ export class HostTools {
     const key = args.idempotency_key;
     const expected = args.expected_sha256 ?? null;
     validateArchiveImportFields(expected, key);
+    const requestedTitle = typeof args.title === 'string' ? args.title.trim() : undefined;
     await requirePrivateArchiveFolder(this.#ctx, this.#agent, folderId);
-    const payload = await fetchArchiveAttachment(args.file, this.#s.cimd);
-    const { row, digest, replayed } = await importPrivateArchive(this.#ctx, services, this.#agent, {
-      bytes: payload.bytes, format: payload.format === 'zip' ? 'zip' : 'tar.gz', folderId, expected, key,
-      requireType: args.type, requestedTitle: typeof args.title === 'string' ? args.title.trim() : undefined,
+    const answer = ({ row, digest, replayed }: { row: ArtifactRow; digest: string | null; replayed: boolean }): ToolCallResult => ({
+      url: artifactUrl(row.id), view_url: this.#viewUrl(row.id), library_folder: folderId, type_url: typeUrl(row.type), sha256: digest, replayed,
+      operation: { idempotency_key: key, status: replayed ? 'replayed' : 'created' },
     });
-    return { url: artifactUrl(row.id), view_url: this.#viewUrl(row.id), library_folder: folderId, type_url: typeUrl(row.type), sha256: digest, replayed };
+    // The canonical request (key + SHA-256): a committed import answers without downloading the attachment again,
+    // so a retry after a lost reply still works once the temporary download link has expired.
+    if (expected !== null) {
+      const prior = await replayArchiveImport(this.#ctx, this.#agent, { folderId, expected, key, requireType: args.type, requestedTitle });
+      if (prior) return answer(prior);
+    }
+    let payload: Awaited<ReturnType<typeof fetchArchiveAttachment>>;
+    try { payload = await fetchArchiveAttachment(args.file, this.#s.cimd); }
+    catch (error) {
+      if (expected === null && await archiveImportKeyUsed(this.#ctx.catalog.driver, this.#agent.user.id, key).catch(() => false)) {
+        throw invalid(error instanceof Error ? error.message : String(error),
+          'This idempotency key was already used. Retry with expected_sha256 set to the archive SHA-256 (the sha256 the first call returned) to recover that import without downloading it again.');
+      }
+      throw error;
+    }
+    return answer(await importPrivateArchive(this.#ctx, services, this.#agent, {
+      bytes: payload.bytes, format: payload.format === 'zip' ? 'zip' : 'tar.gz', folderId, expected, key,
+      requireType: args.type, requestedTitle,
+    }));
   }
 
   async #uploadAttachment(args: Record<string, unknown>): Promise<ToolCallResult> {
@@ -1423,6 +1496,14 @@ export class HostTools {
       emitEvent(this.#ctx, 'artifact.changed', { ...eventBase(renamed ? { ...artifact, title: renamed } : artifact, this.#agent), changes: { files: paths, ...(renamed ? { title: renamed } : {}) } });
     }
     const { etags, changed } = await this.#changes(id, new Set(paths));
+    // What this connection saw of the files it wrote is what it wrote (the sha256 in `written`), never what the folder
+    // holds a moment later: a person's save that lands in between is then a change it has not seen, so its next write
+    // without if_match is refused instead of going over that save.
+    for (const result of results) {
+      if ('conflict' in result) continue;
+      if (result.etag === null) delete etags[result.path];
+      else etags[result.path] = result.etag;
+    }
     await this.#store.saw(this.#agent.id, id, etags);
     if (capabilities) {
       try { await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR); }
