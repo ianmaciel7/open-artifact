@@ -55,5 +55,21 @@ export function linkStylesheet(url: string): void {
   link.rel = 'stylesheet';
   link.href = url;
   link.dataset.hostedFont = url;
+  link.addEventListener('error', () => {
+    // A failed stylesheet is not a loaded family. Leave unrelated links and URLs alone, and let the next sync
+    // look up the families it served again (not a retry loop).
+    if (!link.isConnected) return;
+    link.remove();
+    useHostedFonts.setState((state) => {
+      const urls = { ...state.urls };
+      for (const [family, linked] of Object.entries(urls)) {
+        if (linked === url) {
+          delete urls[family];
+          looked.delete(family);
+        }
+      }
+      return { urls };
+    });
+  }, { once: true });
   document.head.append(link);
 }

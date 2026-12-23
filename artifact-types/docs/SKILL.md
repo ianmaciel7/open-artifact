@@ -1,18 +1,12 @@
 ---
 name: docs
 description: >-
-  Make and revise a living doc in the Docs format as a local folder: doc/doc.json names the doc, its tabs and
-  its dropdown lists, and each tab is a tree of blocks (headings, paragraphs, lists and checklists, tables,
-  code, quotes, pictures) whose characters carry ids, with chips for dates, @-mentions, links to tabs and
-  dropdowns. This skill's script creates the doc (from markdown or a skeleton), imports a Markdown, Word
-  (.docx) or PDF file as a new doc or a new tab, reads it, edits it in place block by block or as suggestions
-  the person accepts or rejects, and exports it as Markdown, Word, PDF or HTML; a local page shows it where
-  people type, comment, react and look back through each tab's versions, shared on the local network by
-  link when asked. Use when someone asks for a document, report, plan, proposal, brief, memo, spec,
-  handbook, guide or meeting notes to keep, share, comment on or revise together (even one they will send
-  as Word or PDF), names the Docs type, or wants to change a folder that holds doc/doc.json. Not for a
-  static HTML page, changing a Word file (.docx) they already have as Word, a slide deck, or an answer read
-  once in chat.
+  Make and revise a living doc in the Docs format, a local folder with doc/doc.json, tabs, rich blocks,
+  comments, suggestions and versions, shown in a local page and exported as Markdown, Word, PDF or HTML. Use
+  when someone asks for a document, report, plan, proposal, brief, memo, spec, handbook, guide or meeting
+  notes to keep, share or revise together (even one they will send as Word or PDF), wants a Markdown, Word or
+  PDF file imported as a doc, names the Docs type, or wants to change a folder holding doc/doc.json. Not for
+  a static HTML page, a .docx they keep as Word, a slide deck, or an answer read once in chat.
 ---
 
 # Docs
@@ -79,7 +73,9 @@ with a **pending** block under it that says what the section will hold. Open it 
 open <root> --type docs --json`, then give them its `url` once, and open it in your built-in browser or preview
 pane if you have one), then fill the sections one `update` at a time, each replacing its pending block; the person
 watches it fill. Tell them in a short line what you are on (outline up; now Budget), and put what you find in the
-doc, not in the chat. End with one line and the link, not the document.
+doc, not in the chat. End with a
+few short sentences and the link, not the document: what you made; then, only when there is something to say, the next
+step, what you need from them, what you assumed and what you did not verify.
 
 ```json
 {
@@ -101,6 +97,17 @@ Untitled. The answer's `keys` maps each chip key to the id it got (`s1` → the 
 is the first tab, `lids.n` its body, and `xml` is its outline. A doc that already exists is revised, not made
 again: `create` refuses a folder that holds one (`exists`), except the blank doc `open` made for an empty folder,
 which it fills.
+
+**Before you fill it,** once the skeleton is up:
+Ask at most one round per request, counting any question already asked, and only when the answer would change the
+result and you cannot read it from the request, the files or a sensible default: at most 3 questions, your
+recommended answer first. Do not ask when the request is small and clear, when the person said "you decide", when
+the artifact already exists and the request is a change to it, or when nobody is there to answer. Then fill it, and if
+you had to choose, say in one line what you chose and why.
+
+**Before you reply,** read the doc once: every part of the request is covered, no placeholder is left unmarked, and
+no name or number appears that you did not get from them or a source. It is done when no pending block is left and
+every part of the request has a section, or a line saying why not.
 
 When a section's point is a shape rather than a story (choices that branch, a loop, work handed from one team to
 the next, how parts connect, a hierarchy, a timeline), say in its pending block's `intent` that it will be a
