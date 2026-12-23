@@ -22,6 +22,14 @@ claude.ai, and so is `window.openArtifact`, the name before the rename).
 Say "your page" to the person (or the word they use: tool, game, widget), and refer to it by its title, never by ids
 or folders.
 
+## Before you build
+
+Ask at most one round per request, counting any question already asked, and only when the answer would change the
+result and you cannot read it from the request, the files or a sensible default: at most 3 questions, your
+recommended answer first. Do not ask when the request is small and clear, when the person said "you decide", when
+the artifact already exists and the request is a change to it, or when nobody is there to answer. Then build, and if
+you had to choose, say in one line what you chose and why.
+
 ## Make one
 
 1. **Create it**, declaring what the page will use:
@@ -144,9 +152,11 @@ What each capability does here, and what does not work on this computer, is in
   page's frame for this artifact. The artifact's owner then gets a Dev button (in the top bar) that lists the open
   questions kept in the `duvidas` collection (documents with a question `q` and no `answer`: a `false` or `0` answer
   counts, a blank one does not), on this computer and on a site; with `db` declared too, the owner answers them there (`answer` and `answeredAt` are
-  written). In its Notas tab the owner writes what is wrong with the page, as documents of `dev_notes`: read them, and
+  written). A document with `kind: "recado"` is a message that only needs an acknowledgement: the owner answers
+  *Pode seguir*, *Não* or *Depois*. In its Notas tab the owner writes what is wrong with the page, as documents of `dev_notes`: read them, and
   mark each `status: "seen"` with a one-line `understood`, then `"fixing"`, then `"fixed"` with `done`
-  (`artifact-type/reference/capabilities.md`). Nobody else sees it, nor does the owner on a site
+  (`artifact-type/reference/capabilities.md`). Before you write a question there, or your work in its Andamento tab
+  (`andamento`, `meta/leitura`), read that file's `dev` section. Nobody else sees it, nor does the owner on a site
   while the artifact is public or shared by a link. Declare it only when the person asks for the Dev panel.
 - **Anything else** is unknown here: `use()` gives `null`.
 
