@@ -12,7 +12,7 @@
 
 import { componentProps } from './props.ts';
 import { parseTokensFile } from './edit.ts';
-import { buildManifest, COMPONENT_NAME, hasMarker, listAssets, listComponents, listSections, parseCardMarker, normalizeSystemIndex, parseBundleHeader, type SystemIndex, type SystemManifest } from './system.ts';
+import { buildManifest, COMPONENT_NAME, hasMarker, indexVersionProblem, listAssets, listComponents, listSections, parseCardMarker, normalizeSystemIndex, parseBundleHeader, type SystemIndex, type SystemManifest } from './system.ts';
 import { compileTokensCss, normalizeTokens, type NormalizedTokens } from './tokens.ts';
 
 /** Markers around the generated block of `README.md`. */
@@ -370,14 +370,15 @@ export function isGeneratedPath(path: string): boolean {
 
 /**
  * True when the parsed index is a system kept in files that the generator may write over: it has the marker,
- * version 3 or later, layout `"files"` and no content envelope still to unpack. Anything else (a legacy or
- * partly converted index) is left as it is, as the page leaves it read-only.
+ * this version with layout `"files"` ({@link indexVersionProblem}) and no content envelope still to unpack.
+ * Anything else is left as it is, as the page leaves it read-only: a legacy or partly converted index, and
+ * an index of a later version than this one reads, since what it means by its files is not known here.
  */
 export function isGeneratableIndex(raw: unknown): boolean {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !hasMarker(raw)) return false;
   const fields = raw as Record<string, unknown>;
   const envelope = fields.content !== null && typeof fields.content === 'object' && !Array.isArray(fields.content);
-  return typeof fields.v === 'number' && fields.v >= 3 && fields.layout === 'files' && !envelope;
+  return indexVersionProblem(raw) === null && !envelope;
 }
 
 /** What {@link generateSystemFiles} reads. */
@@ -399,9 +400,10 @@ export interface GenerateFilesInput {
  * the `api/` cards and the README with its usage block. `null` removes a
  * file (an `api/` card of a component or asset group that is gone; other
  * files under `api/` are left alone, see {@link isGeneratedPath}). Returns
- * nothing when there is no readable index, or when the index is not yet a
- * system kept in files ({@link isGeneratableIndex}): nothing is written over
- * a legacy system before its clean-up.
+ * nothing when there is no readable index, when the index is not yet a
+ * system kept in files, or when it is of a later version than this one
+ * reads ({@link isGeneratableIndex}): nothing is written over a legacy
+ * system before its clean-up, nor over a newer one.
  *
  * While `tokens.json` does not parse, the files that document it
  * (`tokens.css`, `api/tokens.md`, the README with its usage block) are left
@@ -416,7 +418,7 @@ export function generateSystemFiles({ files, fallbackTitle, listed = [] }: Gener
   if (indexText === undefined) return out;
   let index: SystemIndex;
   try {
-    const raw = JSON.parse(indexText) as unknown;
+    const raw: unknown = JSON.parse(indexText);
     if (!isGeneratableIndex(raw)) return out;
     index = normalizeSystemIndex(raw);
   } catch {
