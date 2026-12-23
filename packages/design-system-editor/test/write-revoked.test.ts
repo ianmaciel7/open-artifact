@@ -86,6 +86,21 @@ describe('edit access taken away while the page is open', () => {
     assert.equal(useFiles.getState().save, 'readonly');
   });
 
+  it('saves stay off after a refused save even if some state says the page is editable again', async () => {
+    let publishes = 0;
+    publish = async () => { publishes++; throw artifactError('not_writer'); };
+    useFiles.getState().edit({ 'notes.md': 'mine' });
+    await sync.flush();
+    assert.equal(publishes, 1);
+    // Whatever restores an older working state (it should not), the save path itself checks the access.
+    useFiles.setState({ readOnly: false, save: 'dirty' });
+    useFiles.getState().edit({ 'notes.md': 'mine, again' });
+    sync.schedule(0);
+    mock.timers.runAll();
+    await sync.flush();
+    assert.equal(publishes, 1, 'no save goes out once the host refused one');
+  });
+
   it('a viewer who can edit still follows the index off and on', async () => {
     await indexChanged(index({ editing: 'off' }), 'i1');
     assert.equal(useFiles.getState().readOnly, true);
@@ -93,5 +108,119 @@ describe('edit access taken away while the page is open', () => {
     await indexChanged(index(), 'i2');
     assert.equal(useFiles.getState().readOnly, false);
     assert.equal(useFiles.getState().readOnlyReason, null);
+  });
+});
+
+/** A promise the test settles when it chooses. */
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+/** Lets every queued promise reaction run. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 50; i++) await Promise.resolve();
+}
+
+describe('edit access taken away while a version is being opened or previewed', () => {
+  /** Publishes the test holds; until it sets `hold`, saves are answered at once. */
+  type Held = ReturnType<typeof deferred<{ hashes: Record<string, string | null> }>>;
+  type Listing = Record<string, { sha256: string; size: number }>;
+
+  /** A session with version history whose listing and save answers the test controls. */
+  async function withHistory(): Promise<{ files: ReturnType<typeof deferred<Listing>>; published: PublishBatch[]; saves: Held[]; hold: () => void }> {
+    const files = deferred<Listing>();
+    const published: PublishBatch[] = [];
+    const saves: Held[] = [];
+    let holding = false;
+    provideSession({
+      artifact: {
+        publish: (batch: PublishBatch) => {
+          published.push(batch);
+          if (!holding) return Promise.resolve({ hashes: Object.fromEntries(Object.keys(batch).map((path) => [path, `${path}-saved`])) });
+          const save = deferred<{ hashes: Record<string, string | null> }>();
+          saves.push(save);
+          return save.promise;
+        },
+        readText: async () => { throw artifactError('not_found'); },
+      },
+      history: {
+        files: () => files.promise,
+        read: async (_n: number, path: string) => (path === 'project/design-system.json' ? index() : 'old'),
+      },
+      viewer: { name: 'Ana' },
+      canEdit: true,
+      isOwner: true,
+      assets: null, agent: null, room: null, downloads: null, comments: null, shell: null,
+    } as unknown as Parameters<typeof provideSession>[0]);
+    // The generated files the index asks for are saved first, so that only the viewer's save is left to hold.
+    await sync.flush();
+    published.length = 0;
+    return { files, published, saves, hold: () => { holding = true; } };
+  }
+
+  it('a save refused while the version is being read: leaving the version keeps the page read-only', async () => {
+    const { files, published, saves, hold } = await withHistory();
+    hold();
+    const opening = sync.enterPreview(1);
+    await settle();
+    // While the version's listing is on its way, the viewer edits and the save goes out.
+    useFiles.getState().edit({ 'notes.md': 'mine' });
+    void sync.flush();
+    await settle();
+    assert.equal(published.length, 1);
+    assert.equal(useFiles.getState().save, 'saving');
+    // The version opens (it keeps the working state as it is now: editable, saving)…
+    files.resolve({ 'project/design-system.json': { sha256: 'v1', size: 1 }, 'project/notes.md': { sha256: 'v2', size: 3 } });
+    await opening;
+    assert.equal(useFiles.getState().preview, 1);
+    // …then the save is refused: edit access was taken away.
+    saves[0]!.reject(artifactError('not_writer'));
+    await settle();
+
+    await sync.exitPreview();
+    const state = useFiles.getState();
+    assert.equal(state.preview, null);
+    assert.equal(state.readOnly, true, 'back on the current files, the page stays read-only');
+    assert.equal(state.save, 'readonly');
+    // Nothing saves from now on, whether scheduled or asked for.
+    sync.schedule(0);
+    mock.timers.runAll();
+    await sync.flush();
+    await settle();
+    assert.equal(published.length, 1, 'no save goes out after the refusal');
+  });
+
+  it('a save refused before the version opened: leaving the version keeps the page read-only', async () => {
+    const { files, published, saves, hold } = await withHistory();
+    hold();
+    useFiles.getState().edit({ 'notes.md': 'mine' });
+    void sync.flush();
+    await settle();
+    assert.equal(published.length, 1);
+    // Opening a version waits for the save on its way; it is refused.
+    const opening = sync.enterPreview(1);
+    saves[0]!.reject(artifactError('not_writer'));
+    await settle();
+    files.resolve({ 'project/design-system.json': { sha256: 'v1', size: 1 } });
+    await opening;
+    await sync.exitPreview();
+    assert.equal(useFiles.getState().readOnly, true);
+    assert.equal(useFiles.getState().save, 'readonly');
+  });
+
+  it('a viewer who can still edit gets back to editing after the version', async () => {
+    const { files, published } = await withHistory();
+    const opening = sync.enterPreview(1);
+    await settle();
+    files.resolve({ 'project/design-system.json': { sha256: 'v1', size: 1 } });
+    await opening;
+    assert.equal(useFiles.getState().readOnly, true, 'a version is shown read-only');
+    await sync.exitPreview();
+    assert.equal(useFiles.getState().readOnly, false);
+    assert.equal(useFiles.getState().preview, null);
+    assert.equal(published.length, 0);
   });
 });

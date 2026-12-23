@@ -135,7 +135,7 @@ export async function ensureLoaded(path: string): Promise<void> {
 /** Schedules a save. */
 export function schedule(delay = SAVE_DELAY): void {
   const state = useFiles.getState();
-  if (state.readOnly) return;
+  if (state.readOnly || !canEditNow()) return;
   if (isDirty(state)) state.setSave(state.save === 'offline' ? 'offline' : 'dirty');
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => {
@@ -227,9 +227,9 @@ function canEditNow(): boolean {
 
 /** Saves now (coalescing with a save already running). */
 export async function flush(): Promise<void> {
-  if (useFiles.getState().readOnly) return;
+  if (useFiles.getState().readOnly || !canEditNow()) return;
   while (saving) await saving;
-  if (useFiles.getState().readOnly) return;
+  if (useFiles.getState().readOnly || !canEditNow()) return;
   saving = saveBatch().finally(() => { saving = null; });
   await saving;
 }
@@ -238,7 +238,7 @@ async function saveBatch(): Promise<void> {
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
       const { batch, sent } = await collect();
-      if (useFiles.getState().readOnly) return;
+      if (useFiles.getState().readOnly || !canEditNow()) return;
       if (Object.keys(batch).length === 0) {
         forgetDeletedCopies();
         break;
@@ -268,6 +268,8 @@ async function saveBatch(): Promise<void> {
       if (isArtifactError(error, 'not_writer')) {
         revoked.add(session());
         useFiles.setState({ readOnly: true, save: 'readonly' });
+        // A version opened while this save was on its way holds the working state from before: it is read-only too.
+        if (stashed) stashed = { ...stashed, readOnly: true, save: 'readonly' };
         toast.add({ title: 'You can no longer edit this design system', description: 'Your changes since the last save were not saved.' });
         for (const copy of pendingCopies.keys()) {
           toast.add({
@@ -421,7 +423,9 @@ export async function enterPreview(n: number): Promise<void> {
 /** Back to the current files; changes that arrived meanwhile are applied. */
 export async function exitPreview(): Promise<void> {
   if (useFiles.getState().preview === null || !stashed) return;
-  useFiles.setState({ ...stashed, preview: null });
+  // Fail closed: edit access taken away while the version was open (or being opened) is not given back by the state
+  // kept from before it.
+  useFiles.setState({ ...stashed, preview: null, ...(canEditNow() ? {} : { readOnly: true, save: 'readonly' as const }) });
   stashed = null;
   const changes = held;
   held = null;
