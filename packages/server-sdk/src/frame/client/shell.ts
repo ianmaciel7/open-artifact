@@ -2552,10 +2552,22 @@ type Any = any;
         else dev.totals.delete(status);
       }
     }
-    // What could not be read is asked for again with the next read.
-    if (out) dev.stale.delete(of);
-    else dev.stale.add(of);
+    // What could not be read is asked for again with the next read. What was read is not marked as read here: it may
+    // have changed again meanwhile.
+    if (!out) dev.stale.add(of);
     syncDevCounts();
+  }
+
+  /** The collection the shown tab lists, whose numbers come with it. */
+  function devListed(): DevCounted | undefined {
+    return dev.tab === 'voce' ? DEV_DUVIDAS : dev.tab === 'andamento' ? DEV_ANDAMENTO : undefined;
+  }
+
+  /** A tab's list is no longer wanted: its numbers are, if another tab is shown now. */
+  function leftDevList(of: DevCounted): void {
+    if (!dev.open || devListed() === of) return;
+    dev.stale.add(of);
+    loadDevCounts(devListed());
   }
 
   /** Reads the numbers that are to be read again and that the shown tab's own list (`but`) does not bring. */
@@ -3111,8 +3123,9 @@ type Any = any;
     if (!dev.open || !dev.body) return;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
     dev.tally.andamento++;
+    dev.stale.delete(DEV_ANDAMENTO);
     const out = await devWork();
-    if (n !== dev.read) return;
+    if (n !== dev.read) return leftDevList(DEV_ANDAMENTO);
     if (out === 403) return devRefused();
     countDev(DEV_ANDAMENTO, typeof out === 'number' ? null : out);
     if (typeof out === 'number') return drawDevError();
@@ -3699,20 +3712,21 @@ type Any = any;
 
   /** Reads every page of the open questions and draws them; a read started after this one draws instead. */
   async function loadDev(): Promise<void> {
-    if (dev.open) loadDevCounts(dev.tab === 'voce' ? DEV_DUVIDAS : dev.tab === 'andamento' ? DEV_ANDAMENTO : undefined);
+    if (dev.open) loadDevCounts(devListed());
     if (dev.tab === 'andamento') return loadDevCards();
     if (dev.tab === 'notas') return loadDevNotes();
     const n = ++dev.read;
     if (!dev.open || !dev.body) return;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
     dev.tally.duvidas++;
+    dev.stale.delete(DEV_DUVIDAS);
     let items: DevDuvida[] = [];
     let total = 0;
     let cursor: string | undefined;
     let restarts = 0;
     for (let page = 0; page < DEV_MAX_PAGES; page++) {
       const out = await devPage(DEV_PAGE, cursor);
-      if (n !== dev.read) return;
+      if (n !== dev.read) return leftDevList(DEV_DUVIDAS);
       if (out === 409 && cursor && restarts < DEV_RESTARTS) {
         // The questions changed between two pages: what was read is of another revision, so it is read again whole.
         restarts++;

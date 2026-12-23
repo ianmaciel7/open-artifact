@@ -1457,6 +1457,39 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     assert.deepEqual(numbers(shell), ['– Para você', '– Fazendo', '– Na fila', '– Feito']);
   });
 
+  it('work that changes while its numbers are on their way is read again, and so is a list left before it came', async () => {
+    let items = [card('fila', 1)];
+    const held: (() => void)[] = [];
+    let hold = true;
+    const shell = await innerShell({
+      dev: { duvidas: true },
+      duvidas: pagesOf(() => [ask(1)], 50),
+      andamento: () => {
+        const answer = work(items);
+        return hold ? new Promise((resolve) => held.push(() => resolve(answer))) : answer;
+      },
+    });
+    shell.button()!.click();
+    await shell.until(() => held.length === 1 && asks(shell).length === 1, 'the first read, on its way');
+    // The agent writes another card before the first answer is here.
+    items = [...items, card('fila', 2)];
+    hold = false;
+    shell.event({ t: 'db', paths: ['andamento/fila2'] });
+    held[0]!();
+    await shell.until(() => numbers(shell)[2] === '2 Na fila', 'the number as it is now');
+    assert.equal(reads(shell), 2);
+    // The work's own tab, left before its list came: the number is still read.
+    hold = true;
+    items = [...items, card('fila', 3)];
+    tabs(shell)[2]!.click();
+    await shell.until(() => held.length === 2, 'the list, on its way');
+    tabs(shell)[0]!.click();
+    items = [...items, card('fila', 4)];
+    hold = false;
+    held[1]!();
+    await shell.until(() => numbers(shell)[2] === '4 Na fila', 'the number after leaving');
+  });
+
   it('a counter pressed shows its list and takes the focus to its part, from any tab; not when the person went elsewhere meanwhile', async () => {
     const shell = await opened({ andamento: () => work([card('fazendo', 1), card('feito', 1)], null, 240, { voce: 0, fazendo: 1, fila: 3, feito: 236 }) });
     const head = (i: number): El => groups(shell)[i]!.all().find((e) => e.tagName === 'H3')!;
