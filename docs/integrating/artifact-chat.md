@@ -11,6 +11,13 @@ not sent to the ordinary Ask channel. Replies stay in the original thread and
 cannot add recipients who did not receive the parent. The standard undirected
 Ask path is unchanged.
 
+If directed messages stop being available while the pane is open (the owner
+role is lost, or the host no longer offers them), the pane hides the directed
+history, its receipts and its Reply and Acknowledge buttons. A draft that starts
+with @aliases, or a reply in progress, stays in the box unsent rather than going
+to the ordinary Ask channel; remove the leading @aliases and leave the reply to
+ask the owner's agent instead.
+
 ## Remote MCP agent instructions
 
 Use the authenticated Open Artifacts MCP connection; do not paste credentials
