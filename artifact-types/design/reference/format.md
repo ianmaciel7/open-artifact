@@ -257,7 +257,9 @@ Rules beyond SKILL.md's "Rules that bite":
   file: write it.
 - **Design system components**: `<x-import component-from-global-scope="Acme.Button"
   variant="primary">Save</x-import>` renders a React component from a global, an installed
-  design system's bundle (`design-systems.md`). Content between the tags is its `children`.
+  design system's bundle (`design-systems.md`). Content between the tags is its `children`. A name the
+  page lacks (bundle not linked or not loaded, or another name) draws a "Missing component" box and
+  reports an `import` error naming it: link the bundle, or fix the name from its README.
 - **helmet**: `<helmet>…</helmet>` moves its children into the document head: `<style>` and
   Google Fonts `<link>`s. Keep page basics there (`body { margin: 0 }`, `a`/`a:hover` colors,
   `@font-face`, `@keyframes`, rules with `url(…)`); everything else is inline style.

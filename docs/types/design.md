@@ -118,6 +118,8 @@ When `check` reports a token collision, an artboard links the `tokens.css` of tw
 
 When `check` reports an unknown token, an artboard that links an installed system's `tokens.css` uses a variable (`var(--brnd)`) that none of the systems it links declares, nor the artboard, the design's own stylesheets and scripts, or the artboard runtime (`--dc-…`, `--board-…`). It renders as its fallback or not at all, so the artboard no longer follows the system. The warning names up to five such variables and the nearest declared token when one is close (`did you mean --brand?`); use a token the system declares and run `check` again before presenting. An artboard that links no system gets no verdict. When a linked system's tokens cannot be read (no `tokens.css` and no readable `tokens.json`, or no record in `designSystems`), `check` says the references were not verified instead of guessing. Nothing is changed, and component variants and rendered style are not assessed.
 
+When an artboard mounts a design system component (`<x-import component-from-global-scope="Cds.Button">`) that the page does not have, because the system's bundle is not linked, did not load, or names it differently, its slot shows a dashed "Missing component: Cds.Button" box instead of staying empty, and the artboard reports the error (in its error notice and "Ask agent to fix"). The rest of the artboard still draws. A name that reaches something other than a component, such as the namespace object `Cds` itself, counts as missing too.
+
 In the Design editor, the font menu lists the fonts the design already uses, then common fonts that render on this computer. A web font counts once it has finished loading.
 
 ### Sections: storage contract
