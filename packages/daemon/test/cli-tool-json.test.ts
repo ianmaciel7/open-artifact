@@ -71,11 +71,61 @@ test('the JSON from a file (UTF-8 with a byte order mark, as Windows PowerShell 
     const byArgument = await run(['artifact', LIST], home);
     assert.equal(byArgument.code, 0, byArgument.err);
     assert.deepEqual(JSON.parse(byArgument.out), listed);
+    // No argument at all is still `{}`: it reaches the daemon.
+    const omitted = await run(['artifact'], home);
+    assert.doesNotMatch(omitted.err, /the argument is/);
+    const asEmptyObject = await run(['artifact', '{}'], home);
+    assert.deepEqual([omitted.code, omitted.out], [asEmptyObject.code, asEmptyObject.out], omitted.err);
     // An action only a hosted server has: the same unsupported answer as the daemon's MCP, and exit 1 (#121).
     const hosted = await run(['artifact', '{"action":"empty_trash"}'], home);
     assert.equal(hosted.code, 1, hosted.err);
     const { code, message, fix } = LOCAL_REFUSALS.empty_trash;
     assert.deepEqual((JSON.parse(hosted.out) as { error?: unknown }).error, { code, message, fix });
+  } finally {
+    stopDaemonOf(home);
+  }
+});
+
+test('JSON that is not an object is refused, from an argument, stdin or a file, and no daemon starts', { timeout: 60_000 }, async () => {
+  const home = tempDir('open-artifacts-tool-json-');
+  const file = join(home, 'request.json');
+  writeFileSync(file, '[]', 'utf8');
+  const refused: [string, string[], string?][] = [
+    ...['null', '[]', '[1]', '42', '"x"', 'true'].map((json): [string, string[]] => ['Artifact', ['artifact', json]]),
+    ['ArtifactData', ['data', '-'], 'null'],
+    ['ArtifactComments', ['comments', '--file', file]],
+  ];
+  try {
+    for (const [name, args, input] of refused) {
+      const result = await run(args, home, input);
+      assert.equal(result.code, 1, `${args.join(' ')}: ${result.out}${result.err}`);
+      assert.ok(result.err.includes(`${name}: the argument is a JSON object, like '{"action": "list", "scope": "types"}'`), result.err);
+      assert.equal(existsSync(join(home, 'daemon.json')), false, `no daemon was started by ${args.join(' ')}`);
+    }
+  } finally {
+    stopDaemonOf(home);
+  }
+});
+
+test('JSON given and empty (argument, stdin, a file with nothing or a byte order mark only) is refused, and no daemon starts', { timeout: 60_000 }, async () => {
+  const home = tempDir('open-artifacts-tool-json-');
+  const empty = join(home, 'empty.json');
+  const bomOnly = join(home, 'bom.json');
+  writeFileSync(empty, '', 'utf8');
+  writeFileSync(bomOnly, String.fromCharCode(0xfeff), 'utf8');
+  const refused: [string, string[], string?][] = [
+    ['Artifact', ['artifact', '']],
+    ['ArtifactData', ['data', '-'], ''],
+    ['ArtifactComments', ['comments', '--file', empty]],
+    ['Artifact', ['artifact', '--file', bomOnly]],
+  ];
+  try {
+    for (const [name, args, input] of refused) {
+      const result = await run(args, home, input);
+      assert.equal(result.code, 1, `${args.join(' ')}: ${result.out}${result.err}`);
+      assert.ok(result.err.includes(`${name}: the argument is JSON, like '{"action": "list", "scope": "types"}'`), result.err);
+      assert.equal(existsSync(join(home, 'daemon.json')), false, `no daemon was started by ${args.join(' ')}`);
+    }
   } finally {
     stopDaemonOf(home);
   }
