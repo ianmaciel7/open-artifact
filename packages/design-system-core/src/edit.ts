@@ -7,7 +7,7 @@
  * never mutates its input, so the caller can keep the old one for undo.
  */
 
-import { cleanName, storedTokenList, type ThemedValue } from './tokens.ts';
+import { aliasTarget, cleanName, normalizeTokens, storedTokenList, type ThemedValue } from './tokens.ts';
 
 /** A parsed `tokens.json` (any JSON object). */
 export type RawTokens = Record<string, unknown>;
@@ -80,20 +80,46 @@ export function updateEntry(raw: RawTokens, family: ListFamily, name: string, fi
 }
 
 /**
+ * The value the first theme shows for a themed token, as stored text. A map
+ * without a valid first-theme value borrows another theme's on read; that
+ * borrowed value is what the first theme (and every theme that inherits it)
+ * shows, so an edit of one theme must write it down before the map changes.
+ */
+function effectiveBase(raw: RawTokens, family: 'color' | 'shadow', name: string, map: Record<string, unknown>, themes: string[]): string | undefined {
+  const { tokens } = normalizeTokens(raw);
+  const token = (family === 'color' ? tokens.colors : tokens.shadows).find((candidate) => candidate.name === name);
+  const first = themes[0]!;
+  const own = map[first];
+  const read = token?.declared[first];
+  // Keep the stored text when it is what was read (`#FFF` stays `#FFF`).
+  if (typeof own === 'string' && read !== undefined && (own.trim().toLowerCase() === read.toLowerCase() || (aliasTarget(own) !== null && aliasTarget(own) === aliasTarget(read)))) return own;
+  if (read !== undefined) return read;
+  if (typeof own === 'string') return own;
+  return themes.map((id) => map[id]).find((v): v is string => typeof v === 'string');
+}
+
+/**
  * Sets a color or shadow value. With a theme id, only that theme changes:
  * a single value becomes a per-theme map (the old value stays the first
  * theme's), and a map whose themes all agree collapses back to one value.
+ * A first-theme value that was only borrowed on read (missing or invalid)
+ * is written down first, so the other themes keep what they showed.
  */
 export function setThemedValue(raw: RawTokens, family: 'color' | 'shadow', name: string, value: string, theme: string | null): RawTokens {
   const entry = familyEntries(raw, family).find((candidate) => cleanName(candidate.name) === name);
   if (!entry) return raw;
   const themes = themeIds(raw);
   if (!theme || themes.length < 2) return updateEntry(raw, family, name, { value });
+  const first = themes[0]!;
   const current = entry.value as ThemedValue | undefined;
   const map: Record<string, string> =
-    typeof current === 'string' ? { [themes[0]!]: current } : isObject(current) ? { ...(current as Record<string, string>) } : {};
+    typeof current === 'string' ? { [first]: current } : isObject(current) ? { ...(current as Record<string, string>) } : {};
+  if (theme !== first && isObject(current)) {
+    const base = effectiveBase(raw, family, name, current, themes);
+    if (base !== undefined) map[first] = base;
+  }
   map[theme] = value;
-  const values = themes.map((id) => map[id] ?? map[themes[0]!]);
+  const values = themes.map((id) => map[id] ?? map[first]);
   const collapsed = values.every((v) => v === values[0]) && Object.keys(map).every((key) => themes.includes(key));
   return updateEntry(raw, family, name, { value: collapsed ? values[0] : map });
 }
@@ -104,8 +130,13 @@ export function clearThemeOverride(raw: RawTokens, family: string, name: string,
   const value = familyEntries(raw, family).find((entry) => cleanName(entry.name) === name)?.value;
   if (!isObject(value) || !themes.includes(theme) || theme === themes[0] || !Object.hasOwn(value, theme)) return raw;
   const copy = { ...value };
-  // A later-only value was borrowed by the first theme on read.
-  copy[themes[0]!] ??= themes.map((id) => copy[id]).find((v) => v !== undefined);
+  // The first theme's value as read (it may have been borrowed from a later theme).
+  if (family === 'color' || family === 'shadow') {
+    const base = effectiveBase(raw, family, name, value, themes);
+    if (base !== undefined) copy[themes[0]!] = base;
+  } else {
+    copy[themes[0]!] ??= themes.map((id) => copy[id]).find((v) => v !== undefined);
+  }
   delete copy[theme];
   return updateEntry(raw, family, name, { value: Object.keys(copy).length === 1 ? copy[themes[0]!] : copy });
 }

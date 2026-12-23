@@ -114,6 +114,8 @@ For full `.dc.html` syntax, layout, shader, and print references, read [artifact
 
 When `check` reports installed token drift, the copied `tokens.json` and generated `tokens.css` disagree. Review the source and refresh the pair together. This warning does not change the files or assess component variants or rendered style.
 
+When `check` reports a token collision, an artboard links the `tokens.css` of two installed systems that declare the same variable or type style class differently (for example both set `--brand`). Every name sits on `:root` with no namespace, so the system linked last wins and the other system's styles change. Ask which system to follow there, or keep the systems on separate artboards; nothing is merged or renamed. In the editor, a swatch of a colour token that another installed system declares differently writes that colour's value itself instead of `var(--token, …)`, so the colour you picked is the one you see. With one system, or tokens declared alike, swatches write `var(--token, …)` as before.
+
 In the Design editor, the font menu lists the fonts the design already uses, then common fonts that render on this computer. A web font counts once it has finished loading.
 
 ### Sections: storage contract
