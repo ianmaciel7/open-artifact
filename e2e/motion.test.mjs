@@ -9,11 +9,12 @@
 // on over the one before (stills in an entrance, the whole film played, and its standalone HTML), a point
 // comment's pin dragged to another spot of the frame, and titles a person writes on a scene with Theme's Colors.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { cli } from './lib/cli.mjs';
 import { buttonNamed, clickOn, textIn } from './lib/editor.mjs';
@@ -2166,6 +2167,57 @@ describe(`${TYPE} comment pins`, { skip: skip() || (browserSkip && 'no Chrome') 
     await page.press('Enter');
     assert.ok(await page.waitFor(IN_LAYERS(`some((e) => e.textContent === 'Move me')`), 5_000), 'Enter opens the thread');
     assert.deepEqual(page.problems.filter((p) => !p.includes('/favicon.ico')), []);
+  });
+});
+
+// 2026-12-23: in the Shell, with "All comments" open, a row whose moment the film no longer plays opened no card: it has no
+// pin, and the loose card was held back while the list was open.
+describe(`${TYPE} comments list`, { skip: skip() || (browserSkip && 'no Chrome') || (!fs.existsSync(path.join(repoRoot, 'dist/daemon/shell/index.html')) && 'the Shell is not built (npm run build)') }, () => {
+  after(removeTmp);
+
+  it('opens the card of a comment whose moment is not in the film, beside the open list', T, async () => {
+    const { dir } = install(typePath(TYPE), TYPE);
+    const root = path.join(tmpDir('motion-list-film'), 'film');
+    fs.cpSync(path.join(repoRoot, 'test-artifacts', 'motion', 'playback'), root, { recursive: true });
+    const at = new Date(0).toISOString();
+    // The film is 5 s long.
+    const threads = [['In the film', 1000], ['Past the end', 60000]].map(([text, ms], n) => ({
+      id: `c_${n}`, anchor: `animation-v1:nth-of-type(1) > at-${ms}ms:nth-of-type(1) > x3000-y4000:nth-of-type(1)`, label: 'x', status: 'open', createdAt: at, updatedAt: at,
+      messages: [{ id: `m_${n}`, author: { kind: 'person', name: 'Ana' }, text, at }],
+    }));
+    fs.writeFileSync(path.join(root, 'comments.json'), JSON.stringify({ version: 1, threads }));
+    const home = tmpDir('motion-list-home');
+    const env = {
+      ...process.env, HOME: tmpDir('motion-list-user'), OPEN_ARTIFACTS_HOME: home, OPEN_ARTIFACTS_PORT: '0',
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(home, 'type-server'),
+      OPEN_ARTIFACTS_BUILTIN_TYPES: path.dirname(dir),
+      OPEN_ARTIFACTS_SHELL_DIR: path.join(repoRoot, 'dist/daemon/shell'),
+    };
+    const daemon = (...args) => promisify(execFile)(process.execPath, [path.join(repoRoot, 'packages/daemon/src/bin/open-artifacts.ts'), ...args], { cwd: repoRoot, env, timeout: 30_000 });
+    let browser;
+    try {
+      const { stdout } = await daemon('artifact', JSON.stringify({ action: 'publish', type_url: 'open-artifacts://type/motion', folder: root, title: 'Motion list' }), '--workspace', path.dirname(root));
+      browser = await launch();
+      const shell = await browser.load(JSON.parse(stdout).view_url, { ready: `!!document.querySelector('[data-play-row]')` });
+      assert.ok(await shell.waitFor(`!!document.querySelector('[data-comments-button]')`));
+      await clickOn(shell, buttonNamed('Comment options'));
+      await clickOn(shell, `[...document.querySelectorAll('[role=menuitem]')].find((el) => el.textContent.includes('Show all comments'))`);
+      // In the editor's frame: the list and the cards, in their shadow roots.
+      const panel = `document.querySelector('[data-comments-panel-layer]')?.shadowRoot?.querySelector('[data-comments-panel]')`;
+      const cards = `[...document.querySelectorAll('[data-comment-layer]')].flatMap((layer) => [...(layer.shadowRoot?.querySelectorAll('[data-comment-card]') ?? [])])`;
+      const row = (text) => `[...(${panel}?.querySelectorAll('span') ?? [])].find((el) => el.textContent === '${text}')`;
+      for (const text of ['In the film', 'Past the end']) {
+        assert.ok(await shell.waitFor(`!!${row(text)}`, 10_000), `${text} is in the list`);
+        await shell.evaluateAll(`${row(text)}?.click()`);
+        assert.ok(await shell.waitFor(`${cards}.some((card) => card.textContent.includes('${text}'))`, 5_000), `"${text}" opens its card`);
+      }
+      assert.ok(await shell.waitFor(`${cards}.some((card) => card.textContent.includes('not in the film as it plays now'))`, 5_000), 'the card says the moment is gone');
+      const overlap = `(() => { const card = ${cards}[0]?.getBoundingClientRect(); const list = ${panel}?.getBoundingClientRect(); return card && list ? card.right <= list.left : null; })()`;
+      assert.ok(await shell.waitFor(`${overlap} === true`, 5_000), 'the card stands beside the list');
+    } finally {
+      await browser?.close();
+      await daemon('daemon', 'stop').catch(() => {});
+    }
   });
 });
 
