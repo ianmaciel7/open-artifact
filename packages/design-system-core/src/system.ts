@@ -168,6 +168,94 @@ export function assetGroupKey(groups: Record<string, AssetGroup>, name: string):
   return Object.keys(groups).find((key) => (groups[key]?.name ?? decodeAssetKey(key)) === name) ?? assetKey(name);
 }
 
+/** Why an asset record edit was refused (the index is left as it was). */
+export class AssetIndexError extends Error {
+  readonly code: 'AMBIGUOUS' | 'TAKEN';
+  constructor(code: 'AMBIGUOUS' | 'TAKEN', message: string) {
+    super(message);
+    this.name = 'AssetIndexError';
+    this.code = code;
+  }
+}
+
+/** Compares asset names the way people read them (`Café` typed or decomposed is one name). */
+export function sameAssetName(a: string, b: string): boolean {
+  return a === b || a.normalize('NFC') === b.normalize('NFC');
+}
+
+function recordName(files: Record<string, unknown>, key: string): string {
+  const record = files[key] as { name?: unknown } | null | undefined;
+  return record && typeof record.name === 'string' ? record.name : decodeAssetKey(key);
+}
+
+/**
+ * The key of the upload record named `name` in a group's `files`. Older
+ * indexes keep records under literal (`Café.svg`) or differently normalized
+ * keys, so the record is found by its name, not by {@link assetKey} alone.
+ * Returns `undefined` when no record has that name and throws
+ * {@link AssetIndexError} `AMBIGUOUS` when several do.
+ */
+export function findAssetRecordKey(files: Record<string, unknown>, name: string): string | undefined {
+  const keys = Object.keys(files);
+  const exact = keys.filter((key) => recordName(files, key) === name);
+  const found = exact.length ? exact : keys.filter((key) => sameAssetName(recordName(files, key), name));
+  if (found.length > 1) throw new AssetIndexError('AMBIGUOUS', `More than one upload in the index is named ${name}; fix design-system.json first.`);
+  return found[0];
+}
+
+function withoutName(order: readonly string[], name: string, exact: string): string[] {
+  return order.filter((entry) => entry !== name && entry !== exact);
+}
+
+/**
+ * Renames the upload `from` to `to` in a group, re-keying its record under
+ * the canonical {@link assetKey} and keeping its blob, size, type and any
+ * other fields. Never overwrites another record: a name or key already taken
+ * throws `TAKEN`, several records named `from` throw `AMBIGUOUS`. A group
+ * without such a record only has its order updated (a file-backed tile).
+ */
+export function renameAssetRecord(group: AssetGroup, from: string, to: string): AssetGroup {
+  const files = { ...group.files };
+  const key = findAssetRecordKey(files, from);
+  const oldName = key === undefined ? from : recordName(files, key);
+  for (const other of Object.keys(files)) {
+    if (other !== key && sameAssetName(recordName(files, other), to)) throw new AssetIndexError('TAKEN', `${to} already exists in ${group.name}.`);
+  }
+  const target = assetKey(to);
+  if (target !== key && Object.hasOwn(files, target)) throw new AssetIndexError('TAKEN', `The index already has a record at ${target}.`);
+  if (key !== undefined) {
+    const record = files[key]!;
+    delete files[key];
+    files[target] = { ...record, name: to };
+  }
+  const order: string[] = [];
+  for (const entry of group.order ?? []) {
+    const next = entry === from || entry === oldName ? to : entry;
+    if (!order.includes(next)) order.push(next);
+  }
+  return { ...group, files, order };
+}
+
+/** Removes the upload `name` (under whatever key it is stored) and its place in the order. */
+export function removeAssetRecord(group: AssetGroup, name: string): AssetGroup {
+  const files = { ...group.files };
+  const key = findAssetRecordKey(files, name);
+  const exact = key === undefined ? name : recordName(files, key);
+  if (key !== undefined) delete files[key];
+  return { ...group, files, order: withoutName(group.order ?? [], name, exact) };
+}
+
+/** Adds a new upload record under its canonical key, never replacing another record. */
+export function addAssetRecord(group: AssetGroup, record: AssetRecord): AssetGroup {
+  const files = { ...group.files };
+  const key = assetKey(record.name);
+  if (findAssetRecordKey(files, record.name) !== undefined || Object.hasOwn(files, key)) {
+    throw new AssetIndexError('TAKEN', `${record.name} already exists in ${group.name}.`);
+  }
+  files[key] = record;
+  return { ...group, files };
+}
+
 /* -------------------------------------------------------------------------- */
 /* Files                                                                       */
 /* -------------------------------------------------------------------------- */
