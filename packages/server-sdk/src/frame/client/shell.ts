@@ -1562,8 +1562,11 @@ type Any = any;
       // Older Shells list these by label (`exports` / `export`); newer ones use `formats`.
       exports: exportItems().length > 0,
       ...snapshotChrome(snap),
+      // Only where the Dev panel is this viewer's and has something to show: the Shell's bar then has its button.
+      ...(devShown() ? { dev: { open: dev.open } } : {}),
     };
     if (shellPrints()) report.formats = [{ format: SHELL_PRINT }];
+    dev.reported = devReported();
     toOuter({ openArtifacts: 'chrome_report', protocol: CHROME_PROTOCOL, report });
   }
 
@@ -1577,7 +1580,9 @@ type Any = any;
         chrome.sent = Math.min(chrome.sent, 7);
         sendChromeAnswer();
       }
-      return sendReport();
+      sendReport();
+      // The Shell's bar has the Dev button (or no longer has it): this shell's own goes (or comes back).
+      return syncDev();
     }
     // This host watches the artifact's files itself (a change reloads the page here).
     if (m.openArtifacts === 'files_changed') return toOuter({ openArtifacts: 'files_changed_ok' });
@@ -1596,6 +1601,7 @@ type Any = any;
     else if (c.cmd === 'export') runExport(c.label);
     else if (c.cmd === 'export_format') runExportFormat(c);
     else if (c.cmd === 'action') runAction(c.id);
+    else if (c.cmd === 'dev') toggleDev(c.open);
   }
 
   async function pollActivity(): Promise<void> {
@@ -1943,15 +1949,22 @@ type Any = any;
     start(LINK_TRIES);
   }
 
-  // ---- the Dev panel (step 1 of 4: the open questions, read only) --------------------------------------------------
+  // ---- the Dev panel (the open questions, and the owner's answers to them) ----------------------------------------------
 
   /**
-   * The owner's Dev panel, on a page artifact that turns it on: a button at the bottom left that opens, docked on the
-   * left, the questions an agent left in the artifact's `duvidas` collection and nobody answered yet
-   * (`GET api/frame/dev/duvidas`, a page at a time). It only reads: answering is done in the page's own panel, for
-   * now. Nothing of it is in the document until the session says the panel is this viewer's and the collection holds
-   * documents (`session.dev.duvidas`), and the server refuses the read to anyone else whatever this script does. Its
-   * words are in Portuguese, as the questions are.
+   * The owner's Dev panel, on a page artifact that turns it on: docked on the left, the questions an agent left in the
+   * artifact's `duvidas` collection and nobody answered yet (`GET api/frame/dev/duvidas`, a page at a time). A question
+   * the server says this viewer may answer (it carries its `sha256`) has its ready answers as buttons and a field for
+   * another answer: either writes the answer (`POST api/frame/dev/duvidas/answer`, with the `sha256` the question was
+   * read with), and the list is read again. Any other question is shown only.
+   *
+   * Its button is in the outer Shell's bar where that Shell draws it (`chrome_hello` names `dev`; the report's `dev`
+   * says the panel is there and whether it is open, `chrome_cmd {cmd: 'dev'}` opens and closes it): this shell's own
+   * button, at the bottom left, is then hidden. Without such a Shell (none, or an older one) it is as before.
+   *
+   * Nothing of the panel is in the document until the session says it is this viewer's and the collection holds
+   * documents (`session.dev.duvidas`), and the server refuses the read and the write to anyone else whatever this
+   * script does. Its words are in Portuguese, as the questions are.
    */
   const DEV_DUVIDAS = 'duvidas';
   const DEV_PAGE = 50;
@@ -1962,15 +1975,20 @@ type Any = any;
    * `stale_cursor`): past this many, the list says it could not be read.
    */
   const DEV_RESTARTS = 3;
+  /** The longest answer the field takes (the server's limit, dev.ts). */
+  const DEV_ANSWER_MAX = 4000;
   /** The agent's confidence words, as the panel says them (a map: a word that is not one of these says nothing). */
   const DEV_CONF = new Map([
     ['certo', 'Tenho certeza'],
     ['provavel', 'Acho provável'],
     ['chute', 'É um chute'],
   ]);
+  const DEV_NOTE_READ = 'Só leitura. Responda no painel da página.';
+  const DEV_NOTE_ANSWER = 'Clique numa resposta pronta ou escreva a sua.';
   const dev = {
     button: null as HTMLButtonElement | null,
     panel: null as HTMLElement | null,
+    note: null as HTMLElement | null,
     body: null as HTMLElement | null,
     open: false,
     /** Numbers the reads: only the latest one draws. */
@@ -1978,6 +1996,14 @@ type Any = any;
     /** A list was drawn: a later read keeps it on screen until its own is there. */
     drawn: false,
     timer: null as ReturnType<typeof setTimeout> | null,
+    /** What the outer Shell was last told of the panel (see {@link devReported}). */
+    reported: '',
+    /** What was typed and not sent yet, by question: kept while the list is drawn again, never in the document once closed. */
+    drafts: new Map<string, string>(),
+    /** The question whose answer is on its way; no other is sent meanwhile. */
+    sending: null as string | null,
+    /** Said once above the next list (an answer was written, or the question changed under it). */
+    notice: '',
   };
 
   /** An element with a class and, when given, its text (always as text, never as markup). */
@@ -1986,6 +2012,26 @@ type Any = any;
     if (className) el.className = className;
     if (text !== undefined) el.textContent = text;
     return el;
+  }
+
+  /** Whether the panel is this viewer's and has something to show: the session's word, never this script's own. */
+  function devShown(): boolean {
+    return !!session?.dev?.duvidas && !session.snapshot;
+  }
+
+  /** Whether the outer Shell's bar has the Dev button, so this shell shows none of its own. */
+  function devInBar(): boolean {
+    return !!outer && chrome.outerDraws.has('dev');
+  }
+
+  /** What the outer Shell is told of the panel: nothing, there and closed, or open. */
+  function devReported(): string {
+    return devShown() ? (dev.open ? 'open' : 'closed') : '';
+  }
+
+  /** Tells the outer Shell when that changed (its button shows, hides, or is pressed). */
+  function devTell(): void {
+    if (devReported() !== dev.reported) sendReport();
   }
 
   /** Makes the button and the panel (closed), once. */
@@ -2015,25 +2061,27 @@ type Any = any;
     close.setAttribute('aria-label', 'Fechar o painel Dev');
     close.addEventListener('click', () => closeDev(true));
     head.append(title, close);
+    const note = devEl('p', 'dev-note', DEV_NOTE_READ);
     const body = devEl('div', 'dev-body');
-    panel.append(head, devEl('p', 'dev-note', 'Só leitura. Responda no painel da página.'), body);
+    panel.append(head, note, body);
 
     document.body.append(button, panel);
     dev.button = button;
     dev.panel = panel;
+    dev.note = note;
     dev.body = body;
   }
 
   /** Shows or hides the button as the session says; a panel left open closes when the session takes it away. */
   function syncDev(): void {
-    const show = !!session?.dev?.duvidas && !session.snapshot;
-    if (!show) {
+    if (!devShown()) {
       closeDev(false);
       if (dev.button) dev.button.hidden = true;
-      return;
+      return devTell();
     }
     if (!dev.button) buildDev();
-    dev.button!.hidden = dev.open;
+    dev.button!.hidden = dev.open || devInBar();
+    devTell();
   }
 
   /** Whether the focus is in the panel (or on it). */
@@ -2051,13 +2099,15 @@ type Any = any;
     // The panel covers the button: one way in at a time.
     dev.button.hidden = true;
     dev.panel.focus();
+    devTell();
     void loadDev();
   }
 
   /**
    * Closes the panel and forgets what it showed (a panel taken away keeps nothing of it in the document). `refocus`:
    * the focus goes back to the button that opened it; it does too when the focus was in the panel, wherever the close
-   * came from, so it is never left on a hidden element.
+   * came from, so it is never left on a hidden element. The button is the outer Shell's where its bar has it: that
+   * Shell is asked to take the focus (`dev_refocus`).
    */
   function closeDev(refocus: boolean): void {
     if (!dev.open || !dev.panel || !dev.button) return;
@@ -2065,14 +2115,25 @@ type Any = any;
     dev.open = false;
     dev.read++;
     dev.drawn = false;
+    dev.notice = '';
     dev.panel.hidden = true;
     dev.body?.replaceChildren();
     dev.button.setAttribute('aria-expanded', 'false');
-    dev.button.hidden = !session?.dev?.duvidas;
+    dev.button.hidden = !session?.dev?.duvidas || devInBar();
+    devTell();
     if (!refocus && !hadFocus) return;
     // Back to the button that opened it; when the session took the button away, to the page.
-    if (!dev.button.hidden) dev.button.focus();
+    if (devShown() && devInBar()) toOuter({ openArtifacts: 'dev_refocus' });
+    else if (!dev.button.hidden) dev.button.focus();
     else frame?.focus();
+  }
+
+  /** `dev {open?}` from the outer Shell's bar: opens or closes the panel (no `open`: the other of what it is). */
+  function toggleDev(open: unknown): void {
+    if (!devShown()) return;
+    if (!dev.button) buildDev();
+    if (typeof open === 'boolean' ? open : !dev.open) openDev();
+    else closeDev(false);
   }
 
   /** The line that says where the list is (loading, how many, none, failed), read out when it changes. */
@@ -2082,38 +2143,120 @@ type Any = any;
     return line;
   }
 
+  /** The field of a question that had the focus, if one did: the list drawn next gives it back. */
+  function devFieldInFocus(): string | null {
+    const at = document.activeElement as HTMLElement | null;
+    return devHasFocus() && at?.dataset?.devField ? at.dataset.devField : null;
+  }
+
+  /** A question's row, and what of it can be pressed or typed in (its field apart, when it has one). */
+  interface DevRow {
+    row: HTMLElement;
+    field: HTMLTextAreaElement | null;
+    controls: (HTMLButtonElement | HTMLTextAreaElement)[];
+  }
+
+  /** One question's row. With `sha256` (the server lets this viewer answer it): its answers can be pressed, and one written. */
+  function devRow(item: DevDuvida): DevRow {
+    const row = devEl('li', 'dev-ask');
+    const out: DevRow = { row, field: null, controls: [] };
+    const canAnswer = typeof item.sha256 === 'string' && !!item.sha256;
+    const busy = dev.sending !== null;
+    row.append(devEl('p', 'dev-kind', 'Pergunta'), devEl('h3', '', item.q));
+    if (item.why) {
+      const why = devEl('p', 'dev-why');
+      why.append(devEl('b', '', 'Por que perguntei: '), item.why);
+      row.append(why);
+    }
+    const said = devEl('p', 'dev-said');
+    said.setAttribute('role', 'alert');
+    const send = (text: string): void => void answerDev(item, text, out, said);
+    if (item.options.length) {
+      const options = devEl('ul', 'dev-opts');
+      options.setAttribute('aria-label', canAnswer ? 'Respostas prontas: clique para responder' : 'Respostas prontas');
+      item.options.forEach((text, i) => {
+        const option = devEl('li', i === item.rec ? 'rec' : '');
+        if (canAnswer) {
+          const pick = devEl('button', 'dev-pick', text) as HTMLButtonElement;
+          pick.type = 'button';
+          pick.disabled = busy;
+          if (i === item.rec) pick.append(' ', devEl('small', '', '(recomendo)'));
+          pick.addEventListener('click', () => send(text));
+          out.controls.push(pick);
+          option.append(pick);
+        } else {
+          option.textContent = text;
+          if (i === item.rec) option.append(' ', devEl('small', '', '(recomendo)'));
+        }
+        options.append(option);
+      });
+      row.append(options);
+    }
+    if (canAnswer) {
+      const form = devEl('div', 'dev-answer');
+      const field = devEl('textarea', '') as HTMLTextAreaElement;
+      field.rows = 2;
+      field.maxLength = DEV_ANSWER_MAX;
+      field.dataset.devField = item.id;
+      field.value = dev.drafts.get(item.id) ?? '';
+      field.disabled = busy;
+      field.placeholder = item.options.length ? 'Outra resposta' : 'Sua resposta';
+      field.setAttribute('aria-label', `Sua resposta para: ${item.q}`);
+      const submit = devEl('button', 'dev-send', 'Enviar') as HTMLButtonElement;
+      submit.type = 'button';
+      submit.disabled = busy;
+      field.addEventListener('input', () => {
+        if (field.value) dev.drafts.set(item.id, field.value);
+        else dev.drafts.delete(item.id);
+      });
+      field.addEventListener('keydown', (ev) => {
+        // Enter alone is a new line; with Ctrl or ⌘ it sends, as the button does.
+        const key = ev as KeyboardEvent;
+        if (key.key === 'Enter' && (key.ctrlKey || key.metaKey) && !key.isComposing) {
+          key.preventDefault();
+          send(field.value);
+        }
+      });
+      submit.addEventListener('click', () => send(field.value));
+      out.field = field;
+      out.controls.push(field, submit);
+      form.append(field, submit);
+      row.append(form);
+    }
+    const conf = item.conf ? DEV_CONF.get(item.conf) : undefined;
+    if (conf) row.append(devEl('p', 'dev-conf', `Certeza: ${conf}`));
+    if (canAnswer) row.append(said);
+    return out;
+  }
+
   function drawDev(items: DevDuvida[], total: number, more: boolean): void {
     if (!dev.body) return;
     dev.drawn = true;
+    const said = dev.notice ? `${dev.notice} ` : '';
+    dev.notice = '';
+    const field = devFieldInFocus();
+    const inBody = devHasFocus() && document.activeElement !== dev.panel && !!dev.body.contains(document.activeElement);
+    if (dev.note) dev.note.textContent = items.some((item) => !!item.sha256) ? DEV_NOTE_ANSWER : DEV_NOTE_READ;
+    for (const id of [...dev.drafts.keys()]) if (!items.some((item) => item.id === id)) dev.drafts.delete(id);
     if (!items.length) {
-      dev.body.replaceChildren(devState('Nada esperando você. Nenhuma dúvida aberta.'));
+      dev.body.replaceChildren(devState(`${said}Nada esperando você. Nenhuma dúvida aberta.`));
+      if (inBody) dev.panel?.focus();
       return;
     }
     const list = devEl('ol', 'dev-list');
+    const fields = new Map<string, HTMLTextAreaElement>();
     for (const item of items) {
-      const row = devEl('li', 'dev-ask');
-      row.append(devEl('p', 'dev-kind', 'Pergunta'), devEl('h3', '', item.q));
-      if (item.why) {
-        const why = devEl('p', 'dev-why');
-        why.append(devEl('b', '', 'Por que perguntei: '), item.why);
-        row.append(why);
-      }
-      if (item.options.length) {
-        const options = devEl('ul', 'dev-opts');
-        options.setAttribute('aria-label', 'Respostas prontas');
-        item.options.forEach((text, i) => {
-          const option = devEl('li', i === item.rec ? 'rec' : '', text);
-          if (i === item.rec) option.append(' ', devEl('small', '', '(recomendo)'));
-          options.append(option);
-        });
-        row.append(options);
-      }
-      const conf = item.conf ? DEV_CONF.get(item.conf) : undefined;
-      if (conf) row.append(devEl('p', 'dev-conf', `Certeza: ${conf}`));
-      list.append(row);
+      const made = devRow(item);
+      list.append(made.row);
+      if (made.field) fields.set(item.id, made.field);
     }
     const count = total === 1 ? '1 dúvida aberta' : `${total} dúvidas abertas`;
-    dev.body.replaceChildren(devState(more ? `${count}. Mostrando as primeiras ${items.length}.` : count), list);
+    dev.body.replaceChildren(devState(`${said}${more ? `${count}. Mostrando as primeiras ${items.length}.` : count}`), list);
+    // What had the focus was drawn again: the same field takes it back, or the panel when it is gone.
+    if (!inBody) return;
+    const again = field ? fields.get(field) : undefined;
+    if (again && !again.disabled) again.focus();
+    else dev.panel?.focus();
   }
 
   function drawDevError(): void {
@@ -2126,6 +2269,68 @@ type Any = any;
       void loadDev();
     });
     dev.body.replaceChildren(devState('Não foi possível carregar as dúvidas.'), retry);
+  }
+
+  /**
+   * Writes the owner's answer to one question, then reads the list again. The server checks everything again (who,
+   * the document, that it is still the one read): what it refuses is said in the row, or takes the panel away.
+   */
+  async function answerDev(item: DevDuvida, text: string, made: DevRow, said: HTMLElement): Promise<void> {
+    const answer = text.trim();
+    if (dev.sending !== null || !item.sha256) return;
+    if (!answer) {
+      said.textContent = 'Escreva a resposta antes de enviar.';
+      return;
+    }
+    dev.sending = item.id;
+    const read = dev.read;
+    const hadFocus = devHasFocus();
+    const inField = hadFocus && document.activeElement === made.field;
+    for (const c of made.controls) c.disabled = true;
+    // A disabled control keeps no focus: it stays in the panel, where Esc still closes it.
+    if (hadFocus) dev.panel?.focus();
+    said.textContent = 'Gravando…';
+    let status = 0;
+    let code = '';
+    try {
+      const r = await fetch(api('dev/duvidas/answer'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ id: item.id, answer, if_match: item.sha256 }),
+      });
+      status = r.status;
+      if (!r.ok) code = String(((await r.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code ?? '');
+    } catch {
+      status = 0;
+    }
+    dev.sending = null;
+    if (status === 403 && code !== 'not_granted') return devRefused();
+    if (!dev.open) return;
+    if (status === 200) {
+      dev.drafts.delete(item.id);
+      dev.notice = 'Resposta gravada.';
+      return void loadDev();
+    }
+    if (status === 409 || status === 404) {
+      // Someone else answered or changed it meanwhile: nothing was written over it.
+      dev.notice = 'Uma dúvida mudou antes de a resposta chegar, e nada foi gravado. Confira a lista.';
+      return void loadDev();
+    }
+    const why =
+      status === 403
+        ? 'Este artefato não deixa gravar respostas por aqui. Responda no painel da página.'
+        : status === 400
+          ? 'Essa resposta não pôde ser gravada: está vazia ou é longa demais.'
+          : 'Não foi possível gravar a resposta. Tente de novo.';
+    // The list was read again while this was on its way: its rows are new ones, so it is said above them.
+    if (read !== dev.read) {
+      dev.notice = why;
+      return void loadDev();
+    }
+    for (const c of made.controls) c.disabled = false;
+    said.textContent = why;
+    if (inField && devHasFocus()) made.field?.focus();
   }
 
   /** One page of the open questions, or the status of the answer that refused it (0: no answer, or not a page). */
@@ -2149,6 +2354,7 @@ type Any = any;
   /** The server took the panel away (the artifact is no longer this viewer's alone, or turned it off): the button goes with it. */
   function devRefused(): void {
     if (session) delete session.dev;
+    dev.drafts.clear();
     syncDev();
   }
 
@@ -2289,8 +2495,9 @@ type Any = any;
     mountPage();
     // No outer Shell: the views (and their launcher) are there from the start.
     if (!outer && session.comments?.available) ui();
-    syncDev();
     sendReport();
     for (const m of early) fromOuter(m as ShellToPage);
+    // After the outer Shell's early hello: where its bar has the Dev button, this shell's own is never shown.
+    syncDev();
   })();
 })();

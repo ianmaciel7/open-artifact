@@ -5,6 +5,15 @@
  * button, and inspect mode (Alt+I, Esc) keeps working around it. Loading, none, failed and refused are each shown,
  * and a session that stops naming the panel (the artifact turned it off, or is no longer its owner's alone) takes the
  * open panel and the button away.
+ *
+ * Inside an outer Shell whose bar has the Dev button (`chrome_hello` names `dev`), this shell shows no button of its
+ * own: it reports the panel (`chrome_report.dev`), opens and closes it on `chrome_cmd {cmd: 'dev'}`, and asks the
+ * Shell to take the focus back when the panel closes with the focus in it (`dev_refocus`). An older Shell, or none,
+ * leaves the button where it was.
+ *
+ * A question the server lets the viewer answer (it carries its `sha256`) has its ready answers as buttons and a field
+ * for another: either POSTs `{id, answer, if_match}` once, and the list is read again. What the server refuses is said
+ * (or takes the panel away), and nothing typed is lost while the list is drawn again.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -45,6 +54,8 @@ class El {
   id = '';
   className = '';
   hidden = false;
+  disabled = false;
+  value = '';
   type = '';
   lang = '';
   tabIndex = 0;
@@ -60,7 +71,7 @@ class El {
   parent: El | null = null;
   children: (El | string)[] = [];
   attrs: Record<string, string> = {};
-  private readonly on = new Map<string, (() => void)[]>();
+  private readonly on = new Map<string, ((ev?: unknown) => void)[]>();
   private readonly doc: { activeElement: El | null };
 
   constructor(tag: string, doc: { activeElement: El | null }) {
@@ -90,15 +101,22 @@ class El {
     return name in this.attrs ? this.attrs[name]! : null;
   }
   toggleAttribute(): void {}
-  addEventListener(type: string, fn: () => void): void {
+  addEventListener(type: string, fn: (ev?: unknown) => void): void {
     (this.on.get(type) ?? this.on.set(type, []).get(type)!).push(fn);
   }
-  fire(type: string): void {
-    this.on.get(type)?.forEach((fn) => fn());
+  fire(type: string, ev?: unknown): void {
+    this.on.get(type)?.forEach((fn) => fn(ev));
   }
+  /** As a browser: a disabled control is not pressed. */
   click(): void {
+    if (this.disabled) return;
     this.fire('click');
     this.onclick?.();
+  }
+  /** Types `text` into a field: its value, then its `input` event. */
+  type_(text: string): void {
+    this.value = text;
+    this.fire('input');
   }
   /** Shown: neither it nor anything above it is hidden. */
   get shown(): boolean {
@@ -144,6 +162,8 @@ interface Ask {
   options: string[];
   rec: number | null;
   conf: string | null;
+  /** Only on a question the server lets the viewer answer. */
+  sha256?: string;
 }
 const ask = (n: number, more: Partial<Ask> = {}): Ask => ({ id: `q${n}`, order: n, q: `Question ${n}?`, why: `Because of ${n}.`, options: [`No ${n}`, `Yes ${n}`], rec: 1, conf: 'provavel', ...more });
 
@@ -155,7 +175,15 @@ interface Shell {
   session: Record<string, unknown>;
   /** Every request the shell made: its method and its path below `api/frame/`. */
   fetched: { method: string; path: string }[];
+  /** The bodies of the answers the shell POSTed, as sent. */
+  answers: Any[];
   toPage: Any[];
+  /** What the shell sent to the outer Shell (when it has one). */
+  toOuter: Any[];
+  /** A message from the outer Shell. */
+  fromOuter(m: Record<string, unknown>): void;
+  /** The `dev` of the last report sent to the outer Shell (`undefined`: the report names no panel). */
+  reportedDev(): unknown;
   button(): El | undefined;
   panel(): El | undefined;
   /** A key pressed with the focus where it is. */
@@ -168,11 +196,26 @@ interface Shell {
 
 type Route = (url: URL) => Response | Promise<Response>;
 
+const OUTER = 'http://127.0.0.1:5000';
+
+interface ShellOptions {
+  dev?: { duvidas: boolean };
+  snapshot?: boolean;
+  duvidas?: Route;
+  /** Answers `POST dev/duvidas/answer`, given the body sent. */
+  answer?: (body: Any) => Response | Promise<Response>;
+  /** Inside an outer Shell (on this computer) that says hello with these `draws`; `null`: it never says hello. */
+  outer?: { draws: string[] | null };
+}
+
 /** The inner shell in a vm, its session carrying `dev` as given; `duvidas` answers `dev/duvidas`. */
-async function innerShell(opts: { dev?: { duvidas: boolean }; snapshot?: boolean; duvidas?: Route } = {}): Promise<Shell> {
+async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
   const doc: { activeElement: El | null } = { activeElement: null };
   const fetched: { method: string; path: string }[] = [];
   const toPage: Any[] = [];
+  const toOuter: Any[] = [];
+  const answers: Any[] = [];
+  const parentWin = { postMessage: (m: unknown, origin: string) => void (origin === OUTER && toOuter.push(JSON.parse(JSON.stringify(m)))) };
   const winListeners = new Map<string, ((event: unknown) => void)[]>();
   const docListeners = new Map<string, ((event: unknown) => void)[]>();
   const pageWin = { postMessage: (m: unknown, origin: string) => void (origin === CONTENT && toPage.push(JSON.parse(JSON.stringify(m)))) };
@@ -180,7 +223,7 @@ async function innerShell(opts: { dev?: { duvidas: boolean }; snapshot?: boolean
   const made: El[] = [];
   const body = new El('body', doc);
   const sockets: Any[] = [];
-  const location = new URL(`${HERE}/f/art_x/`);
+  const location = new URL(`${HERE}/f/art_x/${opts.outer ? `?open_artifacts_shell=${encodeURIComponent(OUTER)}` : ''}`);
   const own: Record<string | symbol, unknown> = {
 
     readyState: 'complete',
@@ -235,6 +278,11 @@ async function innerShell(opts: { dev?: { duvidas: boolean }; snapshot?: boolean
     const path = url.pathname.replace(/^\/f\/art_x\/api\/frame\//, '') + url.search;
     fetched.push({ method: init?.method ?? 'GET', path });
     if (path === 'session') return json(session);
+    if (path === 'dev/duvidas/answer') {
+      const body = JSON.parse(String(init?.body ?? 'null'));
+      answers.push(body);
+      return opts.answer ? opts.answer(body) : json({ error: { code: 'not_found', message: path } }, 404);
+    }
     if (path.startsWith('dev/duvidas') && opts.duvidas) return opts.duvidas(url);
     return json({ error: { code: 'not_found', message: path } }, 404);
   };
@@ -283,7 +331,7 @@ async function innerShell(opts: { dev?: { duvidas: boolean }; snapshot?: boolean
   win.window = win;
   win.self = win;
   win.top = win;
-  win.parent = win;
+  win.parent = opts.outer ? parentWin : win;
   vm.runInContext(SHELL_SRC, vm.createContext(win));
 
   const until = async (done: () => boolean, what: string): Promise<void> => {
@@ -296,13 +344,19 @@ async function innerShell(opts: { dev?: { duvidas: boolean }; snapshot?: boolean
   await until(() => made.some((el) => el.tagName === 'IFRAME'), 'the shell to mount the page');
   const frame = made.find((el) => el.tagName === 'IFRAME')!;
   frame.fire('load');
+  const fromOuter = (m: Record<string, unknown>): void => winListeners.get('message')?.forEach((fn) => fn({ data: m, source: parentWin, origin: OUTER }));
+  if (opts.outer?.draws) fromOuter({ openArtifacts: 'chrome_hello', draws: opts.outer.draws });
   return {
     body,
     doc,
     frame,
     session,
     fetched,
+    answers,
     toPage,
+    toOuter,
+    fromOuter,
+    reportedDev: () => toOuter.filter((m) => m.openArtifacts === 'chrome_report').at(-1)?.report?.dev,
     button: () => body.all().find((e) => e.id === 'devOpen'),
     panel: () => body.all().find((e) => e.id === 'devPanel'),
     key: (ev) =>
@@ -633,5 +687,293 @@ describe('the Dev panel: none, failed, refused, and changes', () => {
     documents = 1;
     shell.event({ t: 'db', paths: [] });
     await shell.until(() => button.shown, 'the button to come back');
+  });
+});
+
+describe('the Dev button in the outer Shell’s bar', () => {
+  const BAR = ['saved', 'actions', 'formats', 'shareNotice', 'peers', 'dev'];
+  const reports = (shell: Shell): Any[] => shell.toOuter.filter((m) => m.openArtifacts === 'chrome_report');
+  const refocusAsks = (shell: Shell): number => shell.toOuter.filter((m) => m.openArtifacts === 'dev_refocus').length;
+
+  it('a Shell that draws `dev`: this shell shows no button of its own, and reports the panel closed', async () => {
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1)], 50), outer: { draws: BAR } });
+    await shell.until(() => shell.reportedDev() !== undefined, 'the report with the panel');
+    assert.deepEqual(shell.reportedDev(), { open: false });
+    assert.equal(shell.button()!.shown, false, 'the corner button is not shown: the bar has it');
+    assert.equal(shell.panel()!.shown, false);
+    assert.deepEqual(shell.fetched.filter((f) => f.path.startsWith('dev/')), [], 'nothing is read until it opens');
+    for (const report of reports(shell)) assert.deepEqual(Object.keys(report.report.dev ?? { open: 0 }), ['open'], 'the report says only whether it is open');
+  });
+
+  it('`dev` from the bar opens the panel with the focus in it and closes it again; each change is reported', async () => {
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1), ask(2)], 50), outer: { draws: BAR } });
+    await shell.until(() => shell.reportedDev() !== undefined, 'the report with the panel');
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true });
+    const panel = shell.panel()!;
+    assert.equal(panel.shown, true);
+    assert.equal(shell.doc.activeElement, panel, 'the focus went to the panel');
+    assert.deepEqual(shell.reportedDev(), { open: true });
+    assert.equal(shell.button()!.shown, false);
+    await shell.until(() => asks(shell).length === 2, 'the list');
+    // Open again while open changes nothing.
+    const sent = reports(shell).length;
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true });
+    assert.equal(reports(shell).length, sent);
+
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: false });
+    assert.equal(panel.shown, false);
+    assert.deepEqual(shell.reportedDev(), { open: false });
+    assert.equal(shell.button()!.shown, false, 'still the bar’s button, not this shell’s');
+    // Without `open`: the other of what it is.
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev' });
+    assert.equal(panel.shown, true);
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev' });
+    assert.equal(panel.shown, false);
+    assert.deepEqual(shell.fetched.filter((f) => f.method !== 'GET'), [], 'opening and closing only read');
+  });
+
+  it('Esc in the panel, and its Close button, close it and ask the Shell to take the focus back to its button', async () => {
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1)], 50), outer: { draws: BAR } });
+    await shell.until(() => shell.reportedDev() !== undefined, 'the report with the panel');
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true });
+    await shell.until(() => asks(shell).length === 1, 'the list');
+    assert.equal(refocusAsks(shell), 0);
+    shell.key(ESC);
+    assert.equal(shell.panel()!.shown, false);
+    assert.deepEqual(shell.reportedDev(), { open: false });
+    assert.equal(refocusAsks(shell), 1, 'the bar’s button is asked to take the focus');
+    assert.notEqual(shell.doc.activeElement, shell.button(), 'this shell’s hidden button does not take it');
+
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true });
+    const close = shell.panel()!.all().find((e) => e.id === 'devClose')!;
+    close.focus();
+    close.click();
+    assert.equal(shell.panel()!.shown, false);
+    assert.equal(refocusAsks(shell), 2);
+  });
+
+  it('a Shell that does not draw `dev` (an older one): the corner button stays, and works as before', async () => {
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1)], 50), outer: { draws: ['saved', 'actions', 'formats', 'shareNotice', 'peers'] } });
+    await shell.until(() => reports(shell).length > 0, 'a report');
+    const button = shell.button()!;
+    assert.equal(button.shown, true);
+    button.click();
+    assert.equal(shell.doc.activeElement, shell.panel());
+    shell.key(ESC);
+    assert.equal(shell.doc.activeElement, button, 'Esc gives the focus back to this shell’s own button');
+    assert.equal(refocusAsks(shell), 0);
+  });
+
+  it('a Shell that starts drawing `dev` later takes the corner button away; one that stops gives it back', async () => {
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1)], 50), outer: { draws: [] } });
+    await shell.until(() => reports(shell).length > 0, 'a report');
+    assert.equal(shell.button()!.shown, true);
+    shell.fromOuter({ openArtifacts: 'chrome_hello', draws: BAR });
+    assert.equal(shell.button()!.shown, false);
+    shell.fromOuter({ openArtifacts: 'chrome_hello', draws: [] });
+    assert.equal(shell.button()!.shown, true);
+  });
+
+  it('no session.dev: the report names no panel, and `dev` from the bar does nothing and asks the server nothing', async () => {
+    const shell = await innerShell({ duvidas: pagesOf(() => [ask(1)], 50), outer: { draws: BAR } });
+    await shell.until(() => reports(shell).length > 0, 'a report');
+    for (const report of reports(shell)) assert.equal('dev' in report.report, false);
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true });
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev' });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(shell.panel(), undefined, 'no panel is made');
+    assert.deepEqual(shell.fetched.filter((f) => f.path.startsWith('dev/')), []);
+    // The same for a session whose collection holds no document, and for a snapshot's view.
+    const empty = await innerShell({ dev: { duvidas: false }, outer: { draws: BAR } });
+    await empty.until(() => empty.toOuter.some((m) => m.openArtifacts === 'chrome_report'), 'a report');
+    assert.equal(empty.reportedDev(), undefined);
+    empty.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true });
+    assert.equal(empty.panel(), undefined);
+  });
+
+  it('a refusal (403) with the panel open from the bar: the panel goes, and the report stops naming it', async () => {
+    let refuse = false;
+    const ok = pagesOf(() => [ask(1)], 50);
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: (url) => (refuse ? json({ error: { code: 'forbidden', message: 'no' } }, 403) : ok(url)), outer: { draws: BAR } });
+    await shell.until(() => shell.reportedDev() !== undefined, 'the report with the panel');
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true });
+    await shell.until(() => asks(shell).length === 1, 'the list');
+    refuse = true;
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => !shell.panel()!.shown, 'the panel to close');
+    assert.equal(shell.reportedDev(), undefined, 'the bar’s button goes with it');
+    assert.equal(refocusAsks(shell), 0, 'no button is left to take the focus');
+    assert.equal(shell.doc.activeElement, shell.frame, 'the focus left the hidden panel for the page');
+  });
+});
+
+describe('the Dev panel: answering a question', () => {
+  const SHA = (n: number): string => String(n).repeat(64).slice(0, 64);
+  const picks = (row: El): El[] => row.byClass('dev-pick');
+  const field = (row: El): El => row.all().find((e) => e.tagName === 'TEXTAREA')!;
+  const sendButton = (row: El): El => row.byClass('dev-send')[0]!;
+  const said = (row: El): string => row.byClass('dev-said')[0]?.textContent ?? '';
+  const posts = (shell: Shell): { method: string; path: string }[] => shell.fetched.filter((f) => f.method !== 'GET');
+
+  /** A shell with the panel open on `list()`, whose answers the server takes (removing the question) unless `answer` says otherwise. */
+  async function opened(list: { now: Ask[] }, answer?: ShellOptions['answer']): Promise<Shell> {
+    const shell = await innerShell({
+      dev: { duvidas: true },
+      duvidas: pagesOf(() => list.now, 50, () => 5),
+      answer:
+        answer ??
+        ((body) => {
+          list.now = list.now.filter((a) => a.id !== body.id);
+          return json({ id: body.id, answeredAt: 1 });
+        }),
+    });
+    shell.button()!.click();
+    await shell.until(() => asks(shell).length === list.now.length, 'the list');
+    return shell;
+  }
+
+  it('a question the server lets the viewer answer has its ready answers as buttons and a field; one it does not is only shown', async () => {
+    const list = { now: [ask(1, { sha256: SHA(1) }), ask(2)] };
+    const shell = await opened(list);
+    const [mine, shownOnly] = asks(shell) as [El, El];
+    assert.deepEqual(picks(mine).map((b) => [b.tagName, b.type, b.textContent]), [['BUTTON', 'button', 'No 1'], ['BUTTON', 'button', 'Yes 1 (recomendo)']]);
+    assert.deepEqual((mine.byClass('dev-opts')[0]!.children as El[]).map((o) => o.className), ['', 'rec'], 'the recommended one is still marked');
+    assert.equal(field(mine).getAttribute('aria-label'), 'Sua resposta para: Question 1?');
+    assert.equal(sendButton(mine).textContent, 'Enviar');
+    assert.equal(mine.byClass('dev-said')[0]!.getAttribute('role'), 'alert');
+    assert.deepEqual(shownOnly.all().filter((e) => e.tagName === 'BUTTON' || e.tagName === 'TEXTAREA'), [], 'nothing to press on the other');
+    assert.match(shell.panel()!.byClass('dev-note')[0]!.textContent, /Clique numa resposta pronta ou escreva a sua\./);
+    assert.deepEqual(posts(shell), [], 'drawing it wrote nothing');
+  });
+
+  it('pressing a ready answer writes it once, with the version that was read; the question then leaves the list', async () => {
+    const list = { now: [ask(1, { sha256: SHA(1) }), ask(2, { sha256: SHA(2) })] };
+    const shell = await opened(list);
+    const row = asks(shell)[0]!;
+    const pick = picks(row)[1]!;
+    pick.focus();
+    pick.click();
+    // While it is on its way: nothing of the row can be pressed again, and the focus stays in the panel.
+    assert.equal(said(row), 'Gravando…');
+    assert.deepEqual([...picks(row), field(row), sendButton(row)].map((c) => c.disabled), [true, true, true, true]);
+    assert.equal(shell.doc.activeElement, shell.panel());
+    pick.click();
+    sendButton(row).click();
+    await shell.until(() => asks(shell).length === 1, 'the shorter list');
+    assert.deepEqual(shell.answers, [{ id: 'q1', answer: 'Yes 1', if_match: SHA(1) }], 'one request: the option’s text, the question’s id and its sha256, and nothing else');
+    assert.deepEqual(posts(shell), [{ method: 'POST', path: 'dev/duvidas/answer' }]);
+    assert.equal(state(shell), 'Resposta gravada. 1 dúvida aberta');
+    assert.equal(asks(shell)[0]!.all().find((e) => e.tagName === 'H3')!.textContent, 'Question 2?');
+    assert.deepEqual(picks(asks(shell)[0]!).map((b) => b.disabled), [false, false], 'the next question can be answered');
+  });
+
+  it('typed text is sent trimmed by Enviar and by Ctrl+Enter; a blank answer is not sent', async () => {
+    const list = { now: [ask(1, { sha256: SHA(1), options: [] }), ask(2, { sha256: SHA(2) })] };
+    const shell = await opened(list);
+    let row = asks(shell)[0]!;
+    assert.equal(picks(row).length, 0, 'no ready answers: only the field');
+    sendButton(row).click();
+    assert.equal(said(row), 'Escreva a resposta antes de enviar.');
+    field(row).type_('   ');
+    sendButton(row).click();
+    assert.deepEqual(shell.answers, [], 'nothing was sent for a blank answer');
+
+    field(row).type_('  Do it the other way.\nThen tell me.  ');
+    sendButton(row).click();
+    await shell.until(() => asks(shell).length === 1, 'the shorter list');
+    assert.deepEqual(shell.answers, [{ id: 'q1', answer: 'Do it the other way.\nThen tell me.', if_match: SHA(1) }]);
+
+    row = asks(shell)[0]!;
+    field(row).type_('By keyboard');
+    // Enter alone is a new line in the field: it sends nothing.
+    field(row).fire('keydown', { key: 'Enter', ctrlKey: false, metaKey: false, isComposing: false, preventDefault: () => undefined });
+    assert.equal(shell.answers.length, 1);
+    field(row).fire('keydown', { key: 'Enter', ctrlKey: true, metaKey: false, isComposing: false, preventDefault: () => undefined });
+    await shell.until(() => asks(shell).length === 0, 'the empty list');
+    assert.deepEqual(shell.answers[1], { id: 'q2', answer: 'By keyboard', if_match: SHA(2) });
+    assert.equal(state(shell), 'Resposta gravada. Nada esperando você. Nenhuma dúvida aberta.');
+  });
+
+  it('a question that changed under the answer (409): nothing is said to be written, and the list is read again', async () => {
+    const list = { now: [ask(1, { sha256: SHA(1) })] };
+    const shell = await opened(list, () => {
+      // The agent reworded it meanwhile: the server refuses, and the next read has the new version.
+      list.now = [ask(1, { sha256: SHA(7), q: 'Question 1, reworded?' })];
+      return json({ error: { code: 'conflict', message: 'changed' } }, 409);
+    });
+    picks(asks(shell)[0]!)[0]!.click();
+    await shell.until(() => /reworded/.test(shell.panel()!.textContent), 'the list read again');
+    assert.match(state(shell), /^Uma dúvida mudou antes de a resposta chegar, e nada foi gravado\./);
+    assert.doesNotMatch(state(shell), /Resposta gravada/);
+    // The next press carries the new version.
+    picks(asks(shell)[0]!)[0]!.click();
+    await shell.until(() => shell.answers.length === 2, 'the second answer');
+    assert.equal(shell.answers[1].if_match, SHA(7));
+  });
+
+  it('the server refusing the viewer (403) takes the panel and the button away; a write the artifact does not allow is said in the row', async () => {
+    const gone = await opened({ now: [ask(1, { sha256: SHA(1) })] }, () => json({ error: { code: 'forbidden', message: 'no' } }, 403));
+    picks(asks(gone)[0]!)[0]!.click();
+    await gone.until(() => !gone.panel()!.shown, 'the panel to close');
+    assert.equal(gone.button()!.shown, false);
+    assert.doesNotMatch(gone.panel()!.textContent, /Question/);
+
+    const kept = await opened({ now: [ask(1, { sha256: SHA(1) })] }, () => json({ error: { code: 'not_granted', message: 'db' } }, 403));
+    const row = asks(kept)[0]!;
+    picks(row)[0]!.click();
+    await kept.until(() => /não deixa gravar/.test(said(row)), 'the refusal in the row');
+    assert.equal(kept.panel()!.shown, true);
+    assert.equal(asks(kept).length, 1, 'the question is still there');
+  });
+
+  it('a failed write says so in the row, keeps what was typed, and can be tried again', async () => {
+    let fail = true;
+    const list = { now: [ask(1, { sha256: SHA(1) })] };
+    const shell = await opened(list, (body) => {
+      if (fail) return json({ error: { code: 'upstream_error', message: 'down' } }, 500);
+      list.now = [];
+      return json({ id: body.id, answeredAt: 1 });
+    });
+    const row = asks(shell)[0]!;
+    field(row).focus();
+    field(row).type_('Keep this');
+    sendButton(row).click();
+    await shell.until(() => said(row) === 'Não foi possível gravar a resposta. Tente de novo.', 'the failure');
+    assert.equal(field(row).value, 'Keep this');
+    assert.deepEqual([...picks(row), field(row), sendButton(row)].map((c) => c.disabled), [false, false, false, false]);
+    assert.equal(shell.doc.activeElement, field(row), 'the focus is back in the field');
+    fail = false;
+    sendButton(row).click();
+    await shell.until(() => asks(shell).length === 0, 'the empty list');
+    assert.equal(shell.answers.length, 2);
+  });
+
+  it('what is typed survives the list being read again, with the focus in the same field', async () => {
+    const list = { now: [ask(1, { sha256: SHA(1) }), ask(2, { sha256: SHA(2) })] };
+    const shell = await opened(list);
+    const before = field(asks(shell)[1]!);
+    before.focus();
+    before.type_('Half an answer');
+    // Another question arrives: the list is drawn again.
+    list.now = [...list.now, ask(3, { sha256: SHA(3) })];
+    shell.event({ t: 'db', paths: ['duvidas/q3'] });
+    await shell.until(() => asks(shell).length === 3, 'the longer list');
+    const after = field(asks(shell)[1]!);
+    assert.notEqual(after, before, 'a new field');
+    assert.equal(after.value, 'Half an answer');
+    assert.equal(shell.doc.activeElement, after);
+    assert.equal(field(asks(shell)[0]!).value, '');
+    assert.deepEqual(shell.answers, [], 'and nothing was sent by itself');
+  });
+
+  it('Esc with the focus in a field closes the panel as anywhere else in it, and sends nothing', async () => {
+    const shell = await opened({ now: [ask(1, { sha256: SHA(1) })] });
+    const f = field(asks(shell)[0]!);
+    f.focus();
+    f.type_('Not sent');
+    shell.key(ESC);
+    assert.equal(shell.panel()!.shown, false);
+    assert.equal(shell.doc.activeElement, shell.button());
+    assert.deepEqual(shell.answers, []);
   });
 });
