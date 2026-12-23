@@ -25,6 +25,7 @@ export * from './table-tints.ts';
 export * from './timer.ts';
 export * from './inks.ts';
 export * from './theme.ts';
+export * from './fonts.ts';
 export * from './backdrop.ts';
 
 // Geometry and editing.
