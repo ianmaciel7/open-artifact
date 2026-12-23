@@ -325,3 +325,18 @@ export async function removeImportedFile(item: ImportedFile): Promise<boolean> {
   }
   return true;
 }
+
+/** Says why an undo or redo changed nothing. */
+function refused(what: 'undo' | 'redo'): void {
+  toast.add({ title: `Cannot ${what} this step`, description: 'The same part was changed elsewhere since. Their change is kept; edit it by hand.' });
+}
+
+/** ⌘Z: reverts the viewer's newest step, keeping changes made elsewhere since. */
+export function undo(): void {
+  if (useFiles.getState().undoStep() === 'conflict') refused('undo');
+}
+
+/** ⇧⌘Z: reapplies the newest undone step, keeping changes made elsewhere since. */
+export function redo(): void {
+  if (useFiles.getState().redoStep() === 'conflict') refused('redo');
+}
