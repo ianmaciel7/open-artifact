@@ -1,35 +1,19 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { compile } from '@tailwindcss/node';
-
-const repo = fileURLToPath(new URL('../', import.meta.url));
-async function resolveWorkspaceCss(id) {
-  const match = /^@openartifactsai\/([^/]+)\/(.+)$/.exec(id);
-  if (!match) return;
-  const [, workspace, file] = match;
-  const root = resolve(repo, 'packages', workspace);
-  const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
-  const target = pkg.exports?.['./' + file];
-  if (typeof target === 'string') return resolve(root, target);
-}
+import {
+  auditTable, chromeTypographyRows, compileStyles, controlWeight, declaredFaces, families, familyOf, lastValue, renderChromeTypography, repo, resolveFamilies,
+} from './editor-typography.mjs';
 
 const shared = ['data', 'design', 'design-system', 'docs', 'motion', 'slides', 'whiteboard'];
 
 async function compileControl(relative) {
-  const file = fileURLToPath(new URL(relative, import.meta.url));
-  const compiler = await compile(readFileSync(file, 'utf8'), { base: dirname(file), onDependency() {}, customCssResolver: resolveWorkspaceCss });
-  const output = compiler.build(['font-control']);
-  const rule = output.match(/\.font-control\s*\{([^}]+)\}/)?.[1];
-  assert.ok(rule, `Missing font-control in ${relative}`);
-  const weight = rule.match(/(?:^|;)\s*font-weight:\s*([^;]+);/)?.[1].trim();
-  if (weight === 'var(--font-weight-control)') {
-    // Use the last definition: an editor may override the shared theme.
-    return [...output.matchAll(/--font-weight-control:\s*(\d+);/g)].at(-1)?.[1];
-  }
-  return weight;
+  const output = await compileStyles(fileURLToPath(new URL(relative, import.meta.url)), ['font-control']);
+  assert.match(output, /\.font-control\s*\{/, `Missing font-control in ${relative}`);
+  // The last definition wins: an editor may override the shared theme.
+  return controlWeight(output);
 }
 
 for (const editor of shared) {
@@ -53,16 +37,12 @@ it('keeps the original shared sans fallback and confines Roboto to the existing 
   }
 });
 
-/** The families of a CSS `font-family` list, unquoted. */
-const families = (list) => list.split(',').map((name) => name.trim().replace(/^(["'])(.*)\1$/, '$2'));
 
 // A family list is only a request: the bundled Inter (editor-kit's @fontsource-variable import) is declared as
 // "Inter Variable", so a stack that starts with "Inter" renders a system face wherever Inter is not installed.
 for (const editor of shared) {
   it(`${editor} editor chrome stacks start with the Inter face its page declares`, async () => {
-    const file = resolve(repo, 'packages', editor + '-editor/src/styles.css');
-    const compiler = await compile(readFileSync(file, 'utf8'), { base: dirname(file), onDependency() {}, customCssResolver: resolveWorkspaceCss });
-    const output = compiler.build(['font-sans']);
+    const output = await compileStyles(resolve(repo, 'packages', editor + '-editor/src/styles.css'));
     const faces = new Set([...output.matchAll(/@font-face\s*\{[^}]*?font-family:\s*([^;]+);/g)].map((match) => families(match[1])[0]));
     for (const token of ['--font-sans', '--font-sans-roboto']) {
       const value = [...output.matchAll(new RegExp(`${token}:\\s*([^;]+);`, 'g'))].at(-1)?.[1];
@@ -74,30 +54,6 @@ for (const editor of shared) {
   });
 }
 
-/** An editor stylesheet compiled as its page gets it. */
-async function compileStyles(file, candidates = ['font-sans']) {
-  const compiler = await compile(readFileSync(file, 'utf8'), { base: dirname(file), onDependency() {}, customCssResolver: resolveWorkspaceCss });
-  return compiler.build(candidates);
-}
-/** The last value compiled for a custom property (the one the page ends up with; font tokens are not set per theme). */
-const lastValue = (output, name) => [...output.matchAll(new RegExp(`${name}:\\s*([^;]+);`, 'g'))].at(-1)?.[1].trim();
-/** A `font-family` value with its `var()` references followed to the families they hold. */
-function resolveFamilies(output, value) {
-  for (let depth = 0; depth < 10; depth++) {
-    const next = value.replace(/var\((--[\w-]+)\)/g, (_, name) => lastValue(output, name) ?? '');
-    if (next === value) break;
-    value = next;
-  }
-  return families(value);
-}
-const declaredFaces = (output) => new Set([...output.matchAll(/@font-face\s*\{[^}]*?font-family:\s*([^;]+);/g)].map((match) => families(match[1])[0]));
-/** The `font-family` of the last rule that lists `selector` (the one that wins: the editors' own rules come after the shared ones). */
-const familyOf = (output, selector) =>
-  [...output.matchAll(/([^{};]+)\{([^{}]*)\}/g)]
-    .filter((match) => match[1].split(',').some((part) => part.trim() === selector))
-    .map((match) => match[2].match(/(?:^|;)\s*font-family:\s*([^;]+);/)?.[1].trim())
-    .filter(Boolean)
-    .at(-1);
 const editorStyles = (editor) => resolve(repo, 'packages', editor + '-editor/src/styles.css');
 
 // The chrome of every page (whatever the body sets and its menus, dialogs and toolbars inherit) asks for a face the page
@@ -138,4 +94,18 @@ it('keeps the Whiteboard board in the stack its exporter measures with', async (
   const output = await compileStyles(editorStyles('whiteboard'));
   assert.deepEqual(families(lastValue(output, '--wb-face')), families(BOARD_SANS_FONT_STACK));
   assert.equal(familyOf(output, '.wb-surface'), 'var(--wb-face)');
+});
+
+// The audit's table of what each page's chrome asks for is read from the stylesheets, so it cannot drift from them.
+it('the chrome typography table in the audit matches the compiled stylesheets', async () => {
+  const table = auditTable();
+  assert.ok(table, 'docs/references/editor-typography-audit.md has no chrome-typography table');
+  assert.equal(table, renderChromeTypography(await chromeTypographyRows()), 'run node scripts/editor-typography.mjs --write');
+});
+
+it('every editor page bundles the face its chrome asks for first', async () => {
+  for (const row of await chromeTypographyRows()) {
+    if (row.path.includes('-editor/')) assert.ok(row.sansBundled, `${row.surface} asks for ${row.sans}`);
+    assert.ok(row.sans && row.mono && row.weight, `${row.surface} has a body family, a mono family and a control weight`);
+  }
 });
