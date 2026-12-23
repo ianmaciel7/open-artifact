@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { artifactImportFileTool, artifactUploadFileTool, attachmentPath, fetchArchiveAttachment, fetchAttachment, MAX_ATTACHMENT_BYTES } from '../src/core/mcp/file-attachments.ts';
+import { writeZip } from '@openartifactsai/type-server';
+import { artifactImportFileTool, artifactUploadFileTool, attachmentPath, fetchArchiveAttachment, fetchAttachment, MAX_ARCHIVE_ATTACHMENT_FILES, MAX_ARCHIVE_ATTACHMENT_UNPACKED_BYTES, MAX_ATTACHMENT_BYTES } from '../src/core/mcp/file-attachments.ts';
 
 const file = { file_id: 'file_fixture', download_url: 'https://files.oaiusercontent.com/fixture?sig=test' };
 const path = attachmentPath('fixture.pdf');
@@ -166,4 +167,42 @@ test('a client that forwards no selected file gets a capability refusal offering
   for (const value of [{ file_id: 'not-a-file-id', download_url: file.download_url }, { download_url: file.download_url }]) {
     await assert.rejects(fetchArchiveAttachment(value, deps), (error: Error & { code?: string }) => error.code === 'invalid_argument');
   }
+});
+
+/** A real deflated ZIP of in-memory files under one top folder, as an artifact export writes it. */
+async function zipOf(files: Array<[string, Uint8Array]>): Promise<Uint8Array<ArrayBuffer>> {
+  const chunks: Buffer[] = [];
+  const mtime = new Date('2026-01-01T00:00:00Z');
+  await writeZip(files.map(([name, data]) => ({ name: `kit/${name}`, file: '', data, size: data.byteLength, mode: 0o644, mtime })), async (chunk) => { chunks.push(chunk); });
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+test('a ZIP attachment that would unpack past the TAR.GZ bounds is refused as too large, before anything is unpacked', async () => {
+  const zipResponse = (body: Uint8Array<ArrayBuffer>) => ({ fetch: async () => new Response(body, { headers: { 'content-type': 'application/zip' } }) });
+  // A zip bomb: a few KiB packed that inflate to one byte more than an attachment may unpack to.
+  const bomb = await zipOf([['.artifact.json', new TextEncoder().encode('{"type":"design-system"}')], ['project/zeros.bin', new Uint8Array(MAX_ARCHIVE_ATTACHMENT_UNPACKED_BYTES)]]);
+  assert.ok(bomb.byteLength < MAX_ATTACHMENT_BYTES / 100, 'packed far below the 8 MiB download limit');
+  await assert.rejects(fetchArchiveAttachment(file, zipResponse(bomb)), (error: Error & { code?: string }) => {
+    assert.equal(error.code, 'too_large');
+    assert.match(error.message, /16 MiB/);
+    return true;
+  });
+  // More files than a native package may hold.
+  const many = await zipOf(Array.from({ length: MAX_ARCHIVE_ATTACHMENT_FILES + 1 }, (_, i): [string, Uint8Array] => [`project/f${i}.md`, Uint8Array.of(35)]));
+  await assert.rejects(fetchArchiveAttachment(file, zipResponse(many)), (error: Error & { code?: string }) => {
+    assert.equal(error.code, 'too_large');
+    assert.match(error.message, new RegExp(`${MAX_ARCHIVE_ATTACHMENT_FILES} files`));
+    return true;
+  });
+  // At the bounds it passes the transport, as a TAR.GZ of the same files would.
+  const atBounds = await zipOf([['.artifact.json', new TextEncoder().encode('{}')], ['project/zeros.bin', new Uint8Array(MAX_ARCHIVE_ATTACHMENT_UNPACKED_BYTES - 2)]]);
+  assert.equal((await fetchArchiveAttachment(file, zipResponse(atBounds))).format, 'zip');
+  assert.equal(MAX_ARCHIVE_ATTACHMENT_UNPACKED_BYTES, 16 * 1024 * 1024);
+  assert.equal(MAX_ARCHIVE_ATTACHMENT_FILES, 1000);
+});
+
+test('a ZIP attachment whose directory hides its sizes (ZIP64) is refused, not read further', async () => {
+  // End record only, saying 0xffff entries at 0xffffffff: the ZIP64 marker values this host never reads.
+  const zip64 = Uint8Array.of(80, 75, 5, 6, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0);
+  await assert.rejects(fetchArchiveAttachment(file, { fetch: async () => new Response(zip64) }), (error: Error & { code?: string }) => error.code === 'too_large' || error.code === 'invalid_argument');
 });

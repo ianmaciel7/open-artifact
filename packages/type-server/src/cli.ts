@@ -91,7 +91,7 @@ function parseArgs(argv: string[]): Args {
 }
 
 /** Flags that take a value. */
-const VALUE_FLAGS = new Set(['type', 'name', 'title', 'timeout', 'port', 'assets', 'idle', 'shell', 'id', 'group', 'enable', 'disable', 'reset', 'role', 'remove', 'out', 'from', 'tab', 'on', 'nth', 'block', 'suggestion', 'at', 'scale', 'version', 'ratio']);
+const VALUE_FLAGS = new Set(['type', 'name', 'title', 'page', 'timeout', 'port', 'assets', 'idle', 'shell', 'id', 'group', 'enable', 'disable', 'reset', 'role', 'remove', 'out', 'from', 'tab', 'on', 'nth', 'block', 'suggestion', 'at', 'scale', 'version', 'ratio']);
 
 const flag = (args: Args, name: string): string | undefined => {
   const value = args.flags.get(name);
@@ -298,6 +298,10 @@ async function cmdDesignSections(args: Args): Promise<void> {
 
 /** Positional arguments after `<dir>` and the request each section edit sends. */
 const SECTION_EDITS = {
+  create: {
+    usage: '<id> <title> <x> <y> <width> <height>',
+    args: ([id, title, x, y, w, h]: string[]) => ({ id, title, x: Number(x), y: Number(y), w: Number(w), h: Number(h) }),
+  },
   rename: { usage: '<id> <title>', args: ([id, title]: string[]) => ({ id, title }) },
   resize: { usage: '<id> <width> <height>', args: ([id, w, h]: string[]) => ({ id, w: Number(w), h: Number(h) }) },
   move: { usage: '<id> <x> <y>', args: ([id, x, y]: string[]) => ({ id, x: Number(x), y: Number(y) }) },
@@ -313,10 +317,15 @@ async function cmdDesignSectionEdit(args: Args, kind: SectionEditKind): Promise<
   const [dir, ...rest] = args.positional.slice(1);
   const values = rest.slice(0, count);
   const expectedSha = rest[count];
-  const body = spec.args(values);
-  if (!dir || rest.length !== count + 1 || values.some(value => !value) || !expectedSha || args.flags.size ||
+  const body: Record<string, unknown> = spec.args(values);
+  // Only create takes an option: the page the new frame goes on (the first page without it).
+  const page = kind === 'create' ? args.flags.get('page') : undefined;
+  if (page !== undefined) body.page = page;
+  const options = kind === 'create' ? ' [--page <page>]' : '';
+  if (!dir || rest.length !== count + 1 || values.some(value => !value) || !expectedSha ||
+    [...args.flags.keys()].some(name => kind !== 'create' || name !== 'page') || page === true ||
     Object.values(body).some(value => typeof value === 'number' && !Number.isFinite(value))) {
-    throw new UsageError(`design-section-${kind} <dir> ${spec.usage} <sha256>; read the SHA-256 with design-sections first.`);
+    throw new UsageError(`design-section-${kind} <dir> ${spec.usage}${options} <sha256>; read the SHA-256 with design-sections first.`);
   }
   const root = artifactRoot(args);
   const record = await liveServer();
@@ -751,6 +760,7 @@ const USAGE = `open-artifacts-type-server <command>
                                 Bring version n back (every file, or the paths given);
                                 the restore is a new version and open pages update.
   design-sections <dir>       List Design sections, bounds, pages, members and the canvas SHA-256.
+  design-section-create <dir> <id> <title> <x> <y> <width> <height> [--page <page>] <sha256>  Add an empty frame; artboards inside it are not adopted.
   design-section-rename <dir> <id> <title> <sha256>  Rename a section in a currently open local Design.
   design-section-resize <dir> <id> <width> <height> <sha256>  Resize only the frame in an open local Design.
   design-section-move <dir> <id> <x> <y> <sha256>  Move a frame to x,y with its artboards, keeping their offsets.
@@ -870,6 +880,7 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdContext(args);
       case 'history':
         return await cmdHistory(args.positional.slice(1), { json: args.flags.has('json'), all: args.flags.has('all') });
+      case 'design-section-create':
       case 'design-section-rename':
       case 'design-section-resize':
       case 'design-section-move':
