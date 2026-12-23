@@ -44,7 +44,7 @@ beforeEach(() => {
 
 describe('typing a token value', () => {
   it('writes a value the page keeps', () => {
-    edit.editThemedValue('color', 'ink', '#222222', 'dark');
+    assert.notEqual(edit.editThemedValue('color', 'ink', '#222222', 'dark'), false, 'the field keeps what was saved');
     assert.deepEqual(JSON.parse(tokens()!).color.tokens[0].value, { light: '#111111', dark: '#222222' });
     assert.equal(toasts.length, 0);
   });
@@ -56,7 +56,7 @@ describe('typing a token value', () => {
     ['{text}', /does not resolve/],
   ] as const) {
     it(`refuses ${value} with the reason and leaves tokens.json as it was`, () => {
-      edit.editThemedValue('color', 'ink', value, 'dark');
+      assert.equal(edit.editThemedValue('color', 'ink', value, 'dark'), false, 'the field shows the stored value again');
       assert.equal(tokens(), TOKENS, 'nothing was written');
       assert.equal(useFiles.getState().undo.length, 0, 'no undo step for an edit that did not happen');
       assert.equal(toasts.length, 1);

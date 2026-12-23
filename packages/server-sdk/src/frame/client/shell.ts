@@ -3062,10 +3062,12 @@ type Any = any;
 
   function drawDev(items: DevDuvida[], total: number, more: boolean): void {
     if (!dev.body) return;
-    // A question that changed, or was answered elsewhere, is not answered with what was chosen for the one before.
-    holdDevWaits('a lista foi atualizada antes');
-    for (const [id, { item, failed }] of [...dev.kept]) {
+    // A question that changed, or was answered elsewhere, is not answered with what was chosen for the one before. An
+    // answer that waits for one that did not goes on waiting: its new card has its Cancelar.
+    const seen = [...dev.waiting.keys()].filter(devCancelSeen);
+    for (const [id, { item, failed }] of [...dev.kept, ...[...dev.waiting].map(([id, { item }]) => [id, { item, failed: false }] as const)]) {
       if (items.some((now) => now.id === id && now.sha256 === item.sha256)) continue;
+      dropDevWait(id);
       dev.kept.delete(id);
       // One that failed may have been written all the same.
       devSay(failed ? 'Uma pergunta mudou ou já foi respondida. Confira a lista.' : 'Uma pergunta mudou antes de a resposta sair, e nada foi enviado. Confira a lista.');
@@ -3094,6 +3096,12 @@ type Any = any;
     // The list stays where it is: the next card came up to the place of the one answered.
     if (next) dev.rows.get(next)?.row.focus({ preventScroll: true });
     else devRefocus(was);
+    for (const [id, { timer }] of dev.waiting) {
+      // The list moved under the person, not they over it: the way to take the answer back stays in view.
+      if (seen.includes(id) && !devCancelSeen(id)) dev.rows.get(id)?.cancel.scrollIntoView({ block: 'nearest' });
+      // The card that had the keyboard's focus is gone, and the new one did not get it.
+      if (timer === null && !dev.rows.get(id)?.row.contains(document.activeElement)) runDevWait(id);
+    }
     arriveDev();
   }
 
@@ -3874,7 +3882,9 @@ type Any = any;
 
   $('problemReload').onclick = () => {
     hideProblem();
-    reloadPage(ver);
+    // No session yet: it failed, and there is no page to load again. Start over, which ends in the page or this card.
+    if (session) reloadPage(ver);
+    else void start();
   };
   $('problemAgent').onclick = async () => {
     const b = $<HTMLButtonElement>('problemAgent');
@@ -3924,7 +3934,7 @@ type Any = any;
 
   // ---- start --------------------------------------------------------------------------------------------------------
 
-  void (async () => {
+  async function start(): Promise<void> {
     try {
       const r = await fetch(api('session'), { credentials: 'same-origin' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -3954,5 +3964,6 @@ type Any = any;
     for (const m of early) fromOuter(m as ShellToPage);
     // After the outer Shell's early hello: where its bar has the Dev button, this shell's own is never shown.
     syncDev();
-  })();
+  }
+  void start();
 })();

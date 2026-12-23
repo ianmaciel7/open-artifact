@@ -29,7 +29,7 @@
 
 import { artifactChatTool, directedChat } from './chat.ts';
 import { emptyTrash, previewTrashEmpty, type TrashEmptyDeps } from '../app/trash-empty.ts';
-import { isHostedFileCopyType } from '@openartifactsai/protocol';
+import { isHostedFileCopyType, pageDependencies, pageDependencyNotes } from '@openartifactsai/protocol';
 import {
   agentPrompt,
   capabilitiesProblem,
@@ -311,6 +311,23 @@ const notTheirNotes = (): Error => httpError('not_granted', "dev_notes holds the
 function usedArgs(args: object, keys: readonly string[]): void {
   for (const [key, value] of Object.entries(args)) {
     if (value !== undefined && key !== 'action' && !keys.includes(key)) throw invalid(key + ' is not supported for this hosted action.');
+  }
+}
+
+/** How much of a page's HTML file the write's notes read (#114); the file itself is written whole. */
+export const PAGE_NOTE_MAX_BYTES = 1024 * 1024;
+
+/**
+ * What a page's HTML file loads from other sites, against this site's CDNs (#114), read from its first
+ * {@link PAGE_NOTE_MAX_BYTES}. A hint: it never fails a write that has already happened.
+ */
+function pageLoadNotes(file: string, bytes: Uint8Array, cdnOrigins: readonly string[]): string[] {
+  try {
+    const cut = bytes.byteLength > PAGE_NOTE_MAX_BYTES;
+    const notes = pageDependencyNotes(file, pageDependencies(new TextDecoder().decode(cut ? bytes.subarray(0, PAGE_NOTE_MAX_BYTES) : bytes)), { cdnOrigins });
+    return cut ? [...notes, `${file} is over ${PAGE_NOTE_MAX_BYTES / 1024 / 1024} MB: these notes read only its first ${PAGE_NOTE_MAX_BYTES / 1024 / 1024} MB, so what it loads after that is not named.`] : notes;
+  } catch {
+    return [];
   }
 }
 
@@ -1514,12 +1531,19 @@ export class HostTools {
       try { await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR); }
       catch (error) { return { url: artifactUrl(id), view_url: this.#viewUrl(id), error: { code: 'partial_write', message: 'Files were written but capabilities were not confirmed. Read before retrying.', }, cause: errorBody(error), written, partial: true }; }
     }
+    // A page runs with no build step: say what its HTML loads from other sites, against this site's CDNs, and which of
+    // those versions float (#114), as the daemon does for this computer. Nothing is refused or rewritten.
+    const loads = artifact.type === PAGE_TYPE
+      ? plan.flatMap(({ clean, bytes }) => (bytes !== null && /\.html?$/i.test(clean) ? pageLoadNotes(clean, bytes, this.#ctx.config.pageCdnOrigins ?? []) : []))
+      : [];
+    const notes = [...(changed.length ? [changedNote(changed.length)] : []), ...loads];
     const result: ToolCallResult = {
       url: artifactUrl(id),
       written,
       ...(capabilities ? { capabilities } : {}),
       view_url: this.#viewUrl(id),
-      ...(changed.length ? { changed_files: changed, notes: [changedNote(changed.length)] } : {}),
+      ...(changed.length ? { changed_files: changed } : {}),
+      ...(notes.length ? { notes } : {}),
     };
     if (args.check) {
       try {

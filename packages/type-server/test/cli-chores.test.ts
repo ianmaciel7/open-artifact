@@ -6,8 +6,9 @@
  */
 
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import fs, { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
@@ -250,6 +251,95 @@ describe('CLI chores', () => {
     assert.equal(await readFile(join(project, 'ds/retire/components/Old/README.md'), 'utf8'), 'Old');
     assert.equal(await readFile(index, 'utf8'), before, 'nothing new to record leaves the index as it was');
     assert.deepEqual(JSON.parse((await run('ds-sync', copy, 'retire', '--check', '--json')).out.join('\n')).systems[0].removed, ['components/Old/README.md']);
+  });
+
+  it('holds a sync while a source JSON file does not parse, so the copy keeps its last version', async () => {
+    const system = join(dir, 'Broken');
+    const copy = join(dir, 'BrokenDesign');
+    await writeFiles(system, {
+      'project/design-system.json': '{"v":1,"title":"Broken"}',
+      'project/tokens.json': '{"color":',
+      'project/README.md': 'Broken, new',
+    });
+    const project = join(copy, 'project');
+    await writeFiles(project, TYPES.design.scaffold('Copy', project));
+    await writeFiles(project, { 'ds/broken/tokens.json': '{"color":"old"}', 'ds/broken/README.md': 'Broken' });
+    const index = join(project, 'canvas.json');
+    const canvas = JSON.parse(await readFile(index, 'utf8'));
+    canvas.designSystems = [{ title: 'Broken', namespace: 'broken', artifact: system }];
+    await writeFile(index, `${JSON.stringify(canvas, null, 2)}\n`);
+    const before = await readFile(index, 'utf8');
+
+    // The source is mid-edit (or broken): its tokens.json is cut off. Nothing is copied, not even the README that is fine.
+    const check = await run('ds-sync', copy, 'broken', '--check', '--json');
+    assert.equal(check.code, 1);
+    const listed = JSON.parse(check.out.join('\n')).systems[0];
+    assert.deepEqual(listed.invalid, ['tokens.json']);
+    const held = await run('ds-sync', copy, 'broken');
+    assert.equal(held.code, 1, 'a held sync exits 1');
+    assert.match(held.out.join('\n'), /held +ds\/broken\/ \(Broken\): tokens\.json does not parse in the source; nothing was copied/);
+    assert.equal(await readFile(join(project, 'ds/broken/tokens.json'), 'utf8'), '{"color":"old"}');
+    assert.equal(await readFile(join(project, 'ds/broken/README.md'), 'utf8'), 'Broken', 'the copy changes all at once or not at all');
+    assert.equal(await readFile(index, 'utf8'), before, 'the record is not stamped');
+    const stale = (await runCheck(copy, 'design')).findings.find((f) => f.file === 'ds/broken/');
+    assert.match(stale?.message ?? '', /tokens\.json does not parse in the source/);
+
+    // Once the source parses again, the sync goes through.
+    await writeFiles(system, { 'project/tokens.json': '{"color":"new"}' });
+    const sync = await run('ds-sync', copy, 'broken');
+    assert.equal(sync.code, 0, sync.out.join('\n'));
+    assert.equal(await readFile(join(project, 'ds/broken/tokens.json'), 'utf8'), '{"color":"new"}');
+    assert.equal(await readFile(join(project, 'ds/broken/README.md'), 'utf8'), 'Broken, new');
+  });
+
+  it('copies the bytes it validated, even when the source changes after the comparison', async () => {
+    const system = join(dir, 'Racing');
+    const copy = join(dir, 'RacingDesign');
+    await writeFiles(system, { 'project/design-system.json': '{"v":1,"title":"Racing"}', 'project/tokens.json': '{"color":"new"}' });
+    const project = join(copy, 'project');
+    await writeFiles(project, TYPES.design.scaffold('Copy', project));
+    await writeFiles(project, { 'ds/racing/tokens.json': '{"color":"old"}' });
+    const index = join(project, 'canvas.json');
+    const canvas = JSON.parse(await readFile(index, 'utf8'));
+    canvas.designSystems = [{ title: 'Racing', namespace: 'racing', artifact: system }];
+    await writeFile(index, `${JSON.stringify(canvas, null, 2)}\n`);
+
+    // The source is saved again, cut off, between the comparison and the first write into the copy.
+    const copyDir = join(project, 'ds', 'racing');
+    const { copyFileSync, writeFileSync } = fs;
+    let cut = false;
+    const cutSource = (target: unknown) => {
+      if (!cut && String(target).startsWith(copyDir)) {
+        cut = true;
+        writeFileSync(join(system, 'project/tokens.json'), '{"color":');
+      }
+    };
+    fs.copyFileSync = ((src: Parameters<typeof copyFileSync>[0], dest: Parameters<typeof copyFileSync>[1], mode?: number) => {
+      cutSource(dest);
+      return copyFileSync(src, dest, mode);
+    }) as typeof copyFileSync;
+    fs.writeFileSync = ((file: Parameters<typeof writeFileSync>[0], ...rest: [Parameters<typeof writeFileSync>[1], Parameters<typeof writeFileSync>[2]?]) => {
+      cutSource(file);
+      return writeFileSync(file, ...rest);
+    }) as typeof writeFileSync;
+    syncBuiltinESMExports();
+    let sync: Awaited<ReturnType<typeof run>>;
+    try {
+      sync = await run('ds-sync', copy, 'racing');
+    } finally {
+      fs.copyFileSync = copyFileSync;
+      fs.writeFileSync = writeFileSync;
+      syncBuiltinESMExports();
+    }
+    assert.ok(cut, 'the source changed mid-sync');
+    assert.equal(sync.code, 0, sync.out.join('\n'));
+    // Never the cut-off file: the copy holds the snapshot that was checked, and the record says so.
+    assert.equal(await readFile(join(copyDir, 'tokens.json'), 'utf8'), '{"color":"new"}');
+    const record = JSON.parse(await readFile(index, 'utf8')).designSystems[0];
+    assert.ok(record.copiedAt);
+    assert.deepEqual(record.files, ['tokens.json']);
+    // The source still being cut off, the next sync holds.
+    assert.deepEqual(JSON.parse((await run('ds-sync', copy, 'racing', '--check', '--json')).out.join('\n')).systems[0].invalid, ['tokens.json']);
   });
 
   it('records files on a legacy CRLF, indented canvas and deck without changing their layout', async () => {
