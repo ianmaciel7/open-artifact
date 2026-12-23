@@ -32,6 +32,40 @@ describe('assetUses', () => {
     assert.deepEqual(assetUses(texts, 'assets/Icons/plus.svg'), []);
   });
 
+  it('finds an upload named by its /_blob/ address', () => {
+    const blob = '0123456789abcdef0123456789abcdef';
+    const upload = { group: 'Logos', name: 'mark.svg', blob };
+    const uploads: Record<string, string> = {
+      'README.md': `# Acme\n\n![Mark](/_blob/${blob})\n`,
+      'components/Header/preview.html': `<img src="https://host.example/_blob/${blob}">`,
+      'components/Card/preview.html': `<img src="/_blob/${blob}0">`,
+      'guides/brand.md': 'Logo: assets/Logos/mark.svg',
+    };
+    assert.deepEqual(assetUses(uploads, upload), ['README.md', 'components/Header/preview.html', 'guides/brand.md']);
+  });
+
+  it('finds a path that ends a sentence', () => {
+    const prose = {
+      'README.md': 'The mark is at assets/Logos/mark.svg.',
+      'guides/a.md': 'Use assets/Logos/mark.svg.\nNothing else.',
+      'guides/b.md': 'Not assets/Logos/mark.svg.bak or assets/Logos/mark.svg.v2.',
+    };
+    assert.deepEqual(assetUses(prose, 'assets/Logos/mark.svg'), ['README.md', 'guides/a.md']);
+  });
+
+  it('finds a path written relative to the file that names it', () => {
+    const relative = {
+      'assets/Logos/README.md': 'The mark: ![](mark.svg) and ![](./mark.svg).',
+      'assets/Icons/README.md': 'Borrowed: ![](../Logos/mark.svg)',
+      'assets/README.md': 'Logos/mark.svg is the main one.',
+      // Same name, but these resolve to other files.
+      'assets/Imagery/README.md': '![](mark.svg)',
+      'assets/Logos/old/README.md': '![](mark.svg)',
+      'assets/Logos/notes.md': '![](old/mark.svg) ![](../mark.svg) ![](dark-mark.svg)',
+    };
+    assert.deepEqual(assetUses(relative, 'assets/Logos/mark.svg'), ['assets/Icons/README.md', 'assets/Logos/README.md', 'assets/README.md']);
+  });
+
   it('gives a file its path and an upload its logical path', () => {
     assert.equal(assetPathOf({ group: 'Logos', name: 'mark.svg', path: 'assets/Logos/mark.svg' }), 'assets/Logos/mark.svg');
     assert.equal(assetPathOf({ group: 'Logos', name: 'mark.svg', blob: '0123456789abcdef0123456789abcdef' }), 'assets/Logos/mark.svg');

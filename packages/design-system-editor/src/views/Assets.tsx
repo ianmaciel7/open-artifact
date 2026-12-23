@@ -17,7 +17,7 @@ import { projectUrl } from '../lib/color.ts';
 import { canSampleTone, sampleTone, toneFromName, type AssetTone } from '../lib/asset-tone.ts';
 import { addAssetGroup, editIndex, editText, relocateAssets, removeAsset, renameAsset, reorderAssets, uploadAssets } from '../services/edit.ts';
 import { droppedBrandFiles } from '../lib/drop-files.ts';
-import { assetPathOf, assetUses } from '../lib/asset-uses.ts';
+import { assetUses } from '../lib/asset-uses.ts';
 import { copyText, downloadUrl } from '../services/downloads.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { ContextMenu, InlineText, PageHeader, formatSize, useFocusProps } from './common.tsx';
@@ -496,7 +496,7 @@ export function Assets() {
   const details = useAssetUi((s) => s.details);
   const removing = useAssetUi((s) => s.removing);
   const texts = useFiles((s) => s.texts);
-  const removingUses = removing ? assetUses(texts, assetPathOf(removing)) : [];
+  const removingUses = removing ? assetUses(texts, removing) : [];
   const focus = useView((s) => s.focus);
   const count = assets.reduce((n, group) => n + group.items.length, 0);
   // The details pane follows the focused tile once open.
