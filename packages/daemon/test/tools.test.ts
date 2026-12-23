@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createServer, type Server } from 'node:http';
 import { basename, dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { artifactIdOf, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
+import { artifactIdOf, LOCAL_REFUSALS, localRefusalOf, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { parseActions } from '../src/servers.ts';
@@ -711,4 +711,44 @@ test('publish with a file_path or asset and no files names the upload action and
   const wrote = await tool('Artifact', { action: 'publish', url, files: { 'note.txt': 'hi' }, file_path: picture });
   assert.equal(wrote.error, undefined, JSON.stringify(wrote.error));
   assert.equal(readFileSync(join(root, 'note.txt'), 'utf8'), 'hi');
+});
+
+test('a hosted-only action or argument is refused as unsupported, with the way on this computer, and changes nothing (#121)', async () => {
+  const url = await createGreeter('Hosted only');
+  const before = (await tool('Artifact', { action: 'list', scope: 'all' })).total;
+  // The whole action: a site's library actions, as the hosted MCP has them.
+  for (const [action, refusal] of Object.entries({
+    move: LOCAL_REFUSALS.move,
+    rename: LOCAL_REFUSALS.rename,
+    pin: LOCAL_REFUSALS.pin,
+    unpin: LOCAL_REFUSALS.unpin,
+    restore: LOCAL_REFUSALS.restore,
+    empty_trash: LOCAL_REFUSALS.empty_trash,
+    copy: LOCAL_REFUSALS.copy,
+  })) {
+    const result = await tool('Artifact', { action, url, title: 'Renamed', copy_key: 'key-0001', library_folder: 'fld_x', confirm: true });
+    assert.deepEqual(result.error, { code: 'unsupported', message: refusal.message, fix: refusal.fix }, action);
+  }
+  // A hosted-only argument that this daemon would otherwise leave unread: refused, never a result that did less.
+  const trashed = await tool('Artifact', { action: 'list', trashed: true });
+  assert.deepEqual(trashed.error, { code: 'unsupported', message: LOCAL_REFUSALS.listTrashed.message, fix: LOCAL_REFUSALS.listTrashed.fix });
+  assert.equal(trashed.artifacts, undefined, 'no list of the live artifacts in place of the trash');
+  assert.equal((await tool('Artifact', { action: 'list', trashed: false })).error, undefined, 'trashed: false asks for what list does');
+  const record = await tool('Artifact', { action: 'read', url });
+  const root = String(record.root);
+  const packaged = await tool('Artifact', { action: 'publish', url, files: { 'card.txt': 'hello' }, package: { url: 'https://github.com/o/r/releases/download/v1/a.tar.gz', sha256: 'a'.repeat(64) } });
+  assert.deepEqual(packaged.error, { code: 'unsupported', message: LOCAL_REFUSALS.publishPackage.message, fix: LOCAL_REFUSALS.publishPackage.fix });
+  assert.equal(existsSync(join(root, 'card.txt')), false, 'nothing was written');
+  assert.equal((await tool('Artifact', { action: 'list', scope: 'all' })).total, before, 'no artifact was made or removed');
+  // The same answer over the daemon's MCP endpoint, which runs the same tools.
+  const response = await fetch(`${state.url}/mcp`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${state.token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-open-artifacts-harness': caller.harness, 'x-open-artifacts-session': caller.session, 'x-open-artifacts-workspace': encodeURIComponent(workspace) },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'Artifact', arguments: { action: 'empty_trash' } } }),
+  });
+  const reply = (await response.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+  assert.equal(reply.result.isError, true);
+  assert.deepEqual(JSON.parse(reply.result.content[0]!.text).error, { code: 'unsupported', message: LOCAL_REFUSALS.empty_trash.message, fix: LOCAL_REFUSALS.empty_trash.fix });
+  assert.equal(localRefusalOf('Artifact', { action: 'list' }), null);
+  assert.equal(localRefusalOf('ArtifactData', { action: 'move' }), null);
 });

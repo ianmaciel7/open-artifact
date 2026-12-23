@@ -272,7 +272,7 @@ Use `ArtifactFolders` only when requested, and discover the actual server schema
 
 ### Hosted MCP Empty trash
 
-Emptying the trash deletes artifacts for good and cannot be undone: only when the person asks. Call `Artifact` `empty_trash` with no arguments first: a preview that deletes nothing and gives `count`, `items` and a `plan`. Tell the person how many and which, and only after they say yes call `Artifact` `empty_trash {plan, confirm: true}`; it deletes exactly the previewed artifacts (one restored or trashed since is kept) and gives a result for each (`purged`, `gone`, `conflict`, `refused`, `failed`): report the ones kept. From a computer, the same is `open-artifacts trash empty --dry-run` (you may run it); `--confirm` is the person's to run.
+Emptying the trash deletes artifacts for good and cannot be undone: only when the person asks. Call `Artifact` `empty_trash` with no arguments first: a preview that deletes nothing and gives `count`, `items` and a `plan`. Tell the person how many and which, and only after they say yes call `Artifact` `empty_trash {plan, confirm: true}`; it deletes exactly the previewed artifacts (one restored or trashed since is kept) and gives a result for each (`purged`, `gone`, `conflict`, `refused`, `failed`): report the ones kept. From a computer, the same is `open-artifacts trash empty --dry-run` (you may run it); `--confirm` is the person's to run. On this computer's Open Artifacts, `empty_trash` and the other hosted-only actions and arguments answer `unsupported` with a `fix`: follow it, never retry them.
 
 ### Hosted MCP large writes
 

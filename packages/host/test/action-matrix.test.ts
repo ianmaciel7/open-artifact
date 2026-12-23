@@ -8,9 +8,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
-import { ARTIFACT_ACTIONS, COMMENTS_ACTIONS, DATA_ACTIONS, TOOL_DEFINITIONS } from '@openartifactsai/protocol';
+import { ARTIFACT_ACTIONS, COMMENTS_ACTIONS, DATA_ACTIONS, LOCAL_REFUSALS, TOOL_DEFINITIONS, TOOL_SCHEMAS, localRefusalOf, type LocalRefusal } from '@openartifactsai/protocol';
 import { HOSTED_ARGS, HOSTED_REFUSALS, HOSTED_URL_ARGS, type HostedRefusal } from '../src/core/mcp/tools.ts';
-import { ACTION_MATRIX_FILE, actionRefusal, HOSTED_NOTES, hostedArgsOf, renderActionMatrix, stubHostTools } from '../src/node/action-matrix.ts';
+import { ACTION_MATRIX_FILE, actionRefusal, HOSTED_NOTES, hostedArgsOf, localActionRefusal, renderActionMatrix, stubHostTools } from '../src/node/action-matrix.ts';
 import { makeMcpHost } from './mcp-fixture.ts';
 
 const repo = resolve(import.meta.dirname, '..', '..', '..');
@@ -62,6 +62,37 @@ describe('action matrix', () => {
     for (const refusal of Object.values(HOSTED_REFUSALS) as HostedRefusal[]) {
       for (const action of refusal.action.split(', ')) assert.ok(hosted.get(refusal.tool)?.includes(action), `refusal of ${refusal.tool} ${action}`);
     }
+  });
+
+  it('every hosted-only Artifact action is refused locally as unsupported, and what the daemon refuses the host takes (#121)', () => {
+    const hosted = hostedActions();
+    for (const tool of TOOL_DEFINITIONS) {
+      const local = LOCAL[tool.name] as readonly string[];
+      for (const action of hosted.get(tool.name) ?? []) {
+        if (local.includes(action)) continue;
+        assert.ok(localActionRefusal(tool.name, action), `${tool.name} ${action} is hosted only: add its refusal to LOCAL_REFUSALS`);
+        assert.equal(localRefusalOf(tool.name, { action })?.code, 'unsupported', `${tool.name} ${action}`);
+      }
+    }
+    for (const refusal of Object.values(LOCAL_REFUSALS) as LocalRefusal[]) {
+      for (const action of refusal.action.split(', ')) {
+        assert.ok(hosted.get(refusal.tool)?.includes(action), `LOCAL_REFUSALS: the host lists ${refusal.tool} ${action}`);
+        if (refusal.arg === undefined) {
+          assert.ok(!(LOCAL[refusal.tool] as readonly string[]).includes(action), `LOCAL_REFUSALS: ${refusal.tool} ${action} is a local action`);
+          continue;
+        }
+        const args = hostedArgsOf(refusal.tool, action);
+        const localSchema = Object.keys(TOOL_SCHEMAS[refusal.tool].properties);
+        for (const arg of refusal.arg.split(', ')) {
+          assert.ok([...(args?.plain ?? []), ...(args?.withUrl ?? [])].includes(arg), `LOCAL_REFUSALS: the host takes ${refusal.tool} ${action} ${arg}`);
+          assert.ok(!localSchema.includes(arg), `LOCAL_REFUSALS: ${arg} is in the local schema of ${refusal.tool}`);
+        }
+      }
+    }
+    // The matrix says so in its Local column.
+    const text = renderActionMatrix();
+    assert.match(text, /^\| `Artifact` \| `empty_trash` \| no \(`unsupported`\) \|/m);
+    assert.match(text, /^## Refused locally$/m);
   });
 
   it('the arguments it lists as refused are refused by the host, with its message', async (t) => {

@@ -76,6 +76,84 @@ export type DataAction = (typeof DATA_ACTIONS)[number];
 export type CommentsAction = (typeof COMMENTS_ACTIONS)[number];
 
 /**
+ * Something the local daemon refuses because only a hosted server (`packages/host`, remote MCP) offers it: an
+ * `Artifact` action of a site's library, or a hosted argument the daemon would otherwise leave unread. A call written
+ * for a site then gets `unsupported` and the way to do it on this computer, never `Unknown action` or a result that
+ * quietly did less than asked (`list {trashed: true}` listing the artifacts that are not in the trash).
+ */
+export interface LocalRefusal {
+  tool: ToolName;
+  /** The action, or several, comma-separated. */
+  action: string;
+  /** The argument refused; absent: the whole action. */
+  arg?: string;
+  code: 'unsupported';
+  message: string;
+  fix: string;
+}
+
+const LIBRARY_PAGE_FIX = 'Tell the person: on this computer they do it themselves on the library page of Open Artifacts.';
+const hostedOnly = (action: string, what: string, fix = LIBRARY_PAGE_FIX): LocalRefusal => ({
+  tool: 'Artifact',
+  action,
+  code: 'unsupported',
+  message: `${action} is not available on this computer's Open Artifacts: only a hosted server's MCP has it. ${what}`,
+  fix,
+});
+
+/**
+ * What the daemon refuses with `unsupported` ({@link localRefusalOf}): the hosted-only `Artifact` actions, and the
+ * hosted-only arguments whose absence here would change what a call does. The action matrix lists them as "Refused
+ * locally"; the host's matrix test fails when a hosted-only `Artifact` action has no entry here.
+ */
+export const LOCAL_REFUSALS = {
+  move: hostedOnly('move', 'Here the person moves artifacts between library folders on the library page.'),
+  rename: hostedOnly('rename', 'Here an artifact\'s library title is the person\'s to change on the library page.'),
+  pin: hostedOnly('pin', 'Here the person pins artifacts on the library page.'),
+  unpin: hostedOnly('unpin', 'Here the person unpins artifacts on the library page.'),
+  restore: hostedOnly('restore', 'Here putting back a deleted artifact is the person\'s to do, with Undo on the library page.'),
+  empty_trash: hostedOnly(
+    'empty_trash',
+    'Deleting for good is the person\'s to decide.',
+    'For a site\'s trash, open-artifacts trash empty [--site <site>] --dry-run previews it (you may run it); --confirm is the person\'s to run.',
+  ),
+  copy: hostedOnly('copy', 'Here the person makes a copy with Duplicate on the library page.'),
+  listTrashed: {
+    tool: 'Artifact',
+    action: 'list',
+    arg: 'trashed',
+    code: 'unsupported',
+    message: 'trashed is not available on this computer\'s Open Artifacts: its list has no trash view, so nothing was listed.',
+    fix: 'Leave out trashed to list the artifacts that are not deleted.',
+  },
+  publishPackage: {
+    tool: 'Artifact',
+    action: 'publish',
+    arg: 'package',
+    code: 'unsupported',
+    message: 'package is not available on this computer\'s Open Artifacts: only a hosted server downloads a release archive. Nothing was written.',
+    fix: 'Write the files into the artifact\'s root with your own file tools, or pass them in files: {"<rel/path>": "<text>"}.',
+  },
+} as const satisfies Record<string, LocalRefusal>;
+
+/**
+ * The {@link LOCAL_REFUSALS} entry a local call meets, or `null`: a hosted-only action, or a hosted-only argument
+ * given (`trashed` counts unless it is `false`).
+ */
+export function localRefusalOf(tool: string, args: Record<string, unknown>): LocalRefusal | null {
+  const action = typeof args.action === 'string' ? args.action : tool === 'Artifact' ? 'publish' : '';
+  for (const refusal of Object.values(LOCAL_REFUSALS) as LocalRefusal[]) {
+    if (refusal.tool !== tool || !refusal.action.split(', ').includes(action)) continue;
+    if (refusal.arg === undefined) return refusal;
+    for (const arg of refusal.arg.split(', ')) {
+      const value = args[arg];
+      if (value !== undefined && !(arg === 'trashed' && value === false)) return refusal;
+    }
+  }
+  return null;
+}
+
+/**
  * The last sentence of a take-over prompt (the empty artifact's, the Shell's "Ask agent"). The prompt names an artifact
  * of the Open Artifacts home that made it; an agent whose daemon serves another home (a development app's own, another
  * `OPEN_ARTIFACTS_HOME`) has no such artifact. Adopting the folder there would make a second record on the same folder,
