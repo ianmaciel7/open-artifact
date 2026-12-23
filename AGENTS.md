@@ -55,7 +55,8 @@ workflow of its own. The Linux Check workflow can run `visual-audit` on manual o
 When you take an issue:
 
 1. **Branch from the issue.** `gh issue develop --list N` shows its linked branch: use that one, brought up to date with
-   `main`. With none, `gh issue develop N --name issue/N-short-title --base main` creates it.
+   `main`. Once a pull request is open the issue lists that instead of the branch, so look for one too.
+   With neither, `gh issue develop N --name issue/N-short-title --base main` creates it.
 2. **Say who has it.** Assign the account you work as (`gh issue edit N --add-assignee @me`) and comment on the issue
    which agent took it.
 3. **Link the pull request to the issue**: open it from the linked branch, or write `Closes #N` in its description.
