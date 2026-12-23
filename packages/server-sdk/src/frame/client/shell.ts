@@ -1981,8 +1981,6 @@ type Any = any;
    */
   /** The panel's icons, as paths of a 24 px square. */
   const DEV_ICONS = {
-    side: 'M4 5h16v14H4zM14 5v14',
-    wide: 'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6',
     close: 'M6 6l12 12M18 6L6 18',
     ask: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M10 10a2 2 0 1 1 2.5 2v1M12.3 16v.1',
     message: 'M4 5h16v14H4zM4 7l8 6 8-6',
@@ -2035,7 +2033,8 @@ type Any = any;
   /** The longest of each of a place's texts (the server's limits, dev-notes.ts). */
   const DEV_PLACE_MAX = { path: 1000, label: 200, detail: 1500 };
   /** What each tab says above its list, before anything of it is read. */
-  const DEV_NOTE_OF: Record<DevTab, string> = { voce: DEV_NOTE_READ, notas: 'O que você achou de errado, e o que o agente fez com cada nota.', andamento: DEV_NOTE_WORK };
+  /** The line under the tabs; for the questions it is said once they are read, and only when there are some. */
+  const DEV_NOTE_OF: Record<DevTab, string> = { voce: '', notas: 'O que você achou de errado, e o que o agente fez com cada nota.', andamento: DEV_NOTE_WORK };
   const DEV_FAILED: Record<DevTab, string> = {
     voce: 'Não foi possível carregar as perguntas.',
     notas: 'Não foi possível carregar as notas.',
@@ -2074,36 +2073,26 @@ type Any = any;
   const DEV_WIDTH = { start: 420, min: 320, max: 720, share: 0.6, step: 24 };
   /** On a window narrower than this there is no room beside the page: the panel takes the whole width, over it. */
   const DEV_NARROW = 760;
-  /** The panel's text sizes, in px, and the one it starts with: the Shell's own, so it reads as its Chat pane does. */
-  const DEV_FONTS: readonly number[] = [12, 13, 15, 17, 19];
-  const DEV_FONT_START = 1;
   type DevCounted = 'duvidas' | 'andamento';
   const dev = {
     button: null as HTMLButtonElement | null,
     panel: null as HTMLElement | null,
     note: null as HTMLElement | null,
     body: null as HTMLElement | null,
-    /** The panel's edge, which sets its width; its buttons for the side, the most width and the text size. */
+    /** The panel's edge, which sets its width. */
     edge: null as HTMLElement | null,
-    sideButton: null as HTMLButtonElement | null,
-    wideButton: null as HTMLButtonElement | null,
-    smaller: null as HTMLButtonElement | null,
-    larger: null as HTMLButtonElement | null,
     close: null as HTMLButtonElement | null,
     /**
      * How the person has the panel, kept for this artifact on this device ({@link saveDev}). `width` is what they
-     * chose, whatever the window has room for now ({@link devWidth}); `wide`: as wide as it may be, and back to `width`.
+     * chose, whatever the window has room for now ({@link devWidth}).
      */
-    side: 'right' as 'left' | 'right',
     width: DEV_WIDTH.start,
-    wide: false,
-    font: DEV_FONT_START,
     /** The edge being dragged: from where, and the width meanwhile (kept only when it is let go). */
     drag: null as { pointer: number; x: number; from: number; width: number; moved: boolean } | null,
     /** The panel is over the whole page: open on a narrow window. */
     covers: false,
     /** The room last taken from the page, so it hears only of a change. */
-    docked: '0px 0px',
+    docked: '0px',
     /** How far each tab was scrolled when it was left. */
     scroll: new Map<DevTab, number>(),
     tabs: new Map<DevTab, HTMLButtonElement>(),
@@ -2193,14 +2182,14 @@ type Any = any;
     if (devReported() !== dev.reported) sendReport();
   }
 
-  // How the panel is laid out: beside the page, on the side and as wide as the person has it.
+  // How the panel is laid out: at the right of the page, as wide as the person has it.
 
   const devKey = (): string => `open-artifacts.dev-panel.${session?.id ?? ''}`;
 
   /** Keeps how the person has the panel, for this artifact on this device. Without storage it lasts this page. */
   function saveDev(): void {
     try {
-      localStorage.setItem(devKey(), JSON.stringify({ open: dev.open, side: dev.side, width: dev.width, wide: dev.wide, font: dev.font, tab: dev.tab }));
+      localStorage.setItem(devKey(), JSON.stringify({ open: dev.open, width: dev.width, tab: dev.tab }));
     } catch {
       // blocked or full
     }
@@ -2215,11 +2204,8 @@ type Any = any;
       // blocked, or not what was written
     }
     if (!isObj(kept)) return false;
-    if (kept.side === 'left' || kept.side === 'right') dev.side = kept.side;
     if (typeof kept.width === 'number' && kept.width >= DEV_WIDTH.min && kept.width <= DEV_WIDTH.max) dev.width = Math.round(kept.width);
-    if (typeof kept.font === 'number' && DEV_FONTS[kept.font] !== undefined) dev.font = kept.font;
     if (DEV_TABS.some(([tab]) => tab === kept.tab)) dev.tab = kept.tab as DevTab;
-    dev.wide = kept.wide === true;
     return kept.open === true;
   }
 
@@ -2228,31 +2214,29 @@ type Any = any;
   const devMaxWidth = (): number => Math.max(DEV_WIDTH.min, Math.min(DEV_WIDTH.max, Math.floor(window.innerWidth * DEV_WIDTH.share)));
   const devFit = (width: number): number => Math.round(Math.min(Math.max(width, DEV_WIDTH.min), devMaxWidth()));
   /** The panel's width now: what the person chose, as far as this window has room for it. */
-  const devWidth = (): number => (dev.drag ? devFit(dev.drag.width) : dev.wide ? devMaxWidth() : devFit(dev.width));
+  const devWidth = (): number => devFit(dev.drag ? dev.drag.width : dev.width);
 
   /**
    * Lays the panel and the page out side by side, as things are now: the only place that shows or hides the panel.
-   * The room it takes is two custom properties of the document (shell.css): the page's frame, the comment views and
+   * The room it takes is a custom property of the document (shell.css): the page's frame, the comment views and
    * all this shell draws over the page keep to what is left, so a point of the page stays where its frame says. The
    * page hears of a change of its area, but not of each step of a drag (its own `resize` says those).
    */
   function layoutDev(): void {
-    if (!dev.panel || !dev.edge || !dev.sideButton || !dev.wideButton || !dev.smaller || !dev.larger || !dev.close) return;
+    if (!dev.panel || !dev.edge || !dev.close) return;
     const narrow = devNarrow();
     const width = devWidth();
     const max = devMaxWidth();
     // While a place is pointed at, a panel that covers the page is out of the way; one beside it stays, so nothing moves.
     dev.panel.hidden = !dev.open || (narrow && dev.pointing !== null);
-    dev.panel.dataset.side = dev.side;
     if (narrow) dev.panel.dataset.narrow = '';
     else delete dev.panel.dataset.narrow;
     dev.panel.style.width = narrow ? '' : `${width}px`;
-    dev.panel.style.fontSize = `${DEV_FONTS[dev.font]}px`;
 
     const at = document.activeElement;
-    // What only makes sense beside the page is not there when the panel covers it, and leaves no focus behind.
-    if (narrow && (at === dev.edge || at === dev.sideButton || at === dev.wideButton)) dev.panel.focus();
-    dev.edge.hidden = dev.sideButton.hidden = dev.wideButton.hidden = narrow;
+    // The edge only makes sense beside the page: it is not there when the panel covers it, and leaves no focus behind.
+    if (narrow && at === dev.edge) dev.panel.focus();
+    dev.edge.hidden = narrow;
     // The page came to be behind the panel, with the focus in it: the keyboard goes to what is seen.
     const covers = !dev.panel.hidden && narrow;
     if (covers && !dev.covers && document.hasFocus() && at !== dev.panel && !dev.panel.contains(at)) dev.panel.focus();
@@ -2268,20 +2252,11 @@ type Any = any;
     dev.edge.setAttribute('aria-valuemax', String(max));
     dev.edge.setAttribute('aria-valuenow', String(width));
     dev.edge.setAttribute('aria-valuetext', `${width} pixels`);
-    devName(dev.sideButton, dev.side === 'right' ? 'Passar o painel para a esquerda' : 'Passar o painel para a direita');
-    devName(dev.wideButton, dev.wide ? 'Voltar à largura anterior' : 'Expandir o painel ao máximo');
-    // Not `disabled`, which would take the focus from the one just pressed.
-    dev.wideButton.setAttribute('aria-disabled', String(!dev.wide && width >= max));
-    dev.smaller.setAttribute('aria-disabled', String(dev.font === 0));
-    dev.larger.setAttribute('aria-disabled', String(dev.font === DEV_FONTS.length - 1));
 
     const room = dev.open && !narrow ? `${width}px` : '0px';
-    const left = dev.side === 'left' ? room : '0px';
-    const right = dev.side === 'right' ? room : '0px';
-    document.documentElement.style.setProperty('--dock-left', left);
-    document.documentElement.style.setProperty('--dock-right', right);
-    if (dev.drag || dev.docked === `${left} ${right}`) return;
-    dev.docked = `${left} ${right}`;
+    document.documentElement.style.setProperty('--dock-right', room);
+    if (dev.drag || dev.docked === room) return;
+    dev.docked = room;
     toPage(viewportMessage());
   }
 
@@ -2291,18 +2266,10 @@ type Any = any;
     el.setAttribute('aria-label', name);
   }
 
-  /** The person set the width: at the most there is, it follows the window; the last smaller one is what it goes back to. */
+  /** The person set the width. Still the most this window has room for: a larger one chosen before stays chosen. */
   function setDevWidth(width: number): void {
-    dev.wide = devFit(width) >= devMaxWidth();
-    if (!dev.wide) dev.width = devFit(width);
-    layoutDev();
-    saveDev();
-  }
-
-  /** As wide as it may be, or back to the width chosen before, which a window with less room for it does not change. */
-  function toggleDevWide(): void {
-    if (!dev.wide && devWidth() >= devMaxWidth()) return;
-    dev.wide = !dev.wide;
+    const now = devFit(width);
+    if (now < devMaxWidth() || dev.width < now) dev.width = now;
     layoutDev();
     saveDev();
   }
@@ -2346,7 +2313,7 @@ type Any = any;
     edge.addEventListener('pointermove', (ev) => {
       const e = ev as PointerEvent;
       if (!dev.drag || e.pointerId !== dev.drag.pointer) return;
-      const by = dev.side === 'right' ? dev.drag.x - e.clientX : e.clientX - dev.drag.x;
+      const by = dev.drag.x - e.clientX;
       if (!by && !dev.drag.moved) return;
       dev.drag.moved = true;
       dev.drag.width = dev.drag.from + by;
@@ -2359,17 +2326,14 @@ type Any = any;
     }
     edge.addEventListener('dblclick', () => {
       dev.width = DEV_WIDTH.start;
-      dev.wide = false;
       layoutDev();
       saveDev();
     });
     edge.addEventListener('keydown', (ev) => {
       const e = ev as KeyboardEvent;
       if (e.altKey || e.ctrlKey || e.metaKey || dev.drag) return;
-      // The arrows move the edge itself, so which one widens the panel depends on its side.
-      const wider = dev.side === 'right' ? 'ArrowLeft' : 'ArrowRight';
-      const smaller = dev.side === 'right' ? 'ArrowRight' : 'ArrowLeft';
-      const to = e.key === wider ? devWidth() + DEV_WIDTH.step : e.key === smaller ? devWidth() - DEV_WIDTH.step : e.key === 'Home' ? DEV_WIDTH.min : e.key === 'End' ? devMaxWidth() : null;
+      // The arrows move the edge itself: to the left the panel is wider.
+      const to = e.key === 'ArrowLeft' ? devWidth() + DEV_WIDTH.step : e.key === 'ArrowRight' ? devWidth() - DEV_WIDTH.step : e.key === 'Home' ? DEV_WIDTH.min : e.key === 'End' ? devMaxWidth() : null;
       if (to === null) return;
       e.preventDefault();
       setDevWidth(to);
@@ -2386,23 +2350,6 @@ type Any = any;
     path.setAttribute('d', d);
     svg.append(path);
     return svg;
-  }
-
-  /** One of the panel's own buttons: an icon, or a letter with its sign. */
-  function devTool(id: string, face: string | { icon: string }, press: () => void): HTMLButtonElement {
-    const button = devEl('button', 'dev-tool', typeof face === 'string' ? face : undefined) as HTMLButtonElement;
-    button.id = id;
-    button.type = 'button';
-    if (typeof face !== 'string') button.append(devIcon(face.icon));
-    button.addEventListener('click', press);
-    return button;
-  }
-
-  function stepDevFont(by: number): void {
-    if (DEV_FONTS[dev.font + by] === undefined) return;
-    dev.font += by;
-    layoutDev();
-    saveDev();
   }
 
   /** Makes the button and the panel (closed, as the person last had it), once; says whether they had it open. */
@@ -2426,22 +2373,12 @@ type Any = any;
     const head = devEl('div', 'dev-head');
     const title = devEl('h2', '', 'Dev');
     title.id = 'devTitle';
-    dev.smaller = devTool('devSmaller', 'A−', () => stepDevFont(-1));
-    devName(dev.smaller, 'Diminuir a letra');
-    dev.larger = devTool('devLarger', 'A+', () => stepDevFont(1));
-    devName(dev.larger, 'Aumentar a letra');
-    dev.sideButton = devTool('devSide', { icon: DEV_ICONS.side }, () => {
-      dev.side = dev.side === 'right' ? 'left' : 'right';
-      layoutDev();
-      saveDev();
-    });
-    dev.wideButton = devTool('devWide', { icon: DEV_ICONS.wide }, toggleDevWide);
     const close = devEl('button', '') as HTMLButtonElement;
     close.id = 'devClose';
     close.type = 'button';
     dev.close = close;
     close.addEventListener('click', () => dismissDev(true));
-    head.append(title, dev.smaller, dev.larger, dev.sideButton, dev.wideButton, close);
+    head.append(title, close);
     const counts = devEl('div', 'dev-counts');
     counts.setAttribute('role', 'group');
     counts.setAttribute('aria-label', 'Resumo');
@@ -3075,7 +3012,7 @@ type Any = any;
     // An answer was just written: its card is gone, and the next one takes the focus the panel kept meanwhile.
     const next = document.activeElement === dev.panel ? dev.next.find((id) => items.some((item) => item.id === id)) : undefined;
     dev.next = [];
-    if (dev.note) dev.note.textContent = items.some((item) => !!item.sha256) ? DEV_NOTE_ANSWER : DEV_NOTE_READ;
+    if (dev.note) dev.note.textContent = !items.length ? '' : items.some((item) => !!item.sha256) ? DEV_NOTE_ANSWER : DEV_NOTE_READ;
     for (const id of [...dev.drafts.keys()]) if (!items.some((item) => item.id === id)) dev.drafts.delete(id);
     dev.keys.clear();
     dev.rows.clear();
