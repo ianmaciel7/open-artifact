@@ -25,6 +25,7 @@ import { deriveModel } from '../state/model.ts';
 import { session } from './session.ts';
 import { deleteFiles, flush, moveFile, publishAssetMove, writeFiles } from './sync.ts';
 import { addFontFiles, ensureFamily, guessFontFace, removeFontFile } from '../lib/type-edit.ts';
+import { prepareFontImport } from '../lib/font-import.ts';
 
 const INDEX = 'design-system.json';
 
@@ -312,7 +313,10 @@ const FONT = /\.(woff2?|ttf|otf|ttc)$/i;
 /**
  * Uploads font files to `fonts/` and lists them in `type.fonts` (family,
  * weight and style read from the file name), adding a family stack for
- * each new family. Returns the families added.
+ * each new family. Each file is read first (lib/font-import.ts): one that is
+ * no loadable font, or whose licence forbids embedding, is refused with the
+ * reason, and one already in `fonts/` (same bytes) is not added again.
+ * Returns the families added.
  */
 export async function uploadFonts(files: readonly File[], added?: ImportedFile[]): Promise<string[]> {
   const fonts = files.filter((file) => FONT.test(file.name));
@@ -321,13 +325,21 @@ export async function uploadFonts(files: readonly File[], added?: ImportedFile[]
     toast.add({ title: 'Choose .woff2, .woff, .ttf or .otf files' });
     return [];
   }
-  const taken = Object.keys(useFiles.getState().listing);
-  const entries = fonts.map((file) => {
-    const wanted = `fonts/${file.name.replace(/[/\\\s]+/g, '-')}`;
-    const path = freeName(taken, wanted);
-    taken.push(path);
-    return { path, file, face: guessFontFace(file.name) };
-  });
+  const plan = await prepareFontImport(fonts, useFiles.getState().listing);
+  if (plan.rejected.length) {
+    toast.add({
+      title: plan.rejected.length === 1 ? `${plan.rejected[0]!.name} was not added` : `${plan.rejected.length} font files were not added`,
+      description: plan.rejected.map(({ name, reason }) => (plan.rejected.length === 1 ? `It cannot be used: ${reason}.` : `${name}: ${reason}.`)).join('\n'),
+    });
+  }
+  if (plan.duplicates.length) {
+    toast.add({
+      title: plan.duplicates.length === 1 ? 'This font is already in the system' : `${plan.duplicates.length} fonts are already in the system`,
+      description: plan.duplicates.map(({ name, path }) => `${name} is ${path}`).join('\n'),
+    });
+  }
+  if (!plan.add.length) return [];
+  const entries = plan.add.map(({ name, path, index }) => ({ path, file: fonts[index]!, face: guessFontFace(name) }));
   if (!(await writeFiles(entries.map((entry) => ({ path: entry.path, data: entry.file }))))) return [];
   for (const { file, path } of entries) added?.push({ file, fontPath: path });
   const families = [...new Set(entries.map((entry) => entry.face.family))];
@@ -339,7 +351,7 @@ export async function uploadFonts(files: readonly File[], added?: ImportedFile[]
     for (const family of families) next = ensureFamily(next, family, `"${family}", sans-serif`).raw;
     return next;
   });
-  toast.add({ title: `Added ${fonts.length} font ${fonts.length === 1 ? 'file' : 'files'}`, description: families.join(', ') });
+  toast.add({ title: `Added ${entries.length} font ${entries.length === 1 ? 'file' : 'files'}`, description: families.join(', ') });
   return families;
 }
 
