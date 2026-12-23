@@ -262,4 +262,4 @@ PNG，或者重画；数据看板按它的数据来源重做成一个 `data` 作
 
 如果当前 MCP 目录提供 `ArtifactImportFile`，并且客户端能通过附件输入提供用户选中的 ChatGPT 文件，可以将原生 ZIP 或 TAR.GZ（压缩后最多 8 MiB）导入自己拥有的私有文件夹。传入 `library_folder` 和真实的 `file`，重试时复用 `idempotency_key`。可选的 `expected_sha256` 校验压缩归档字节，可选的 `type` 必须匹配检测结果。保存首次调用返回的 `sha256`，每次重试都作为 `expected_sha256` 传入：已提交的导入会直接返回同一作品（`replayed: true`、`operation.status: "replayed"`），不会再次下载附件，即使其临时链接已过期；若同一键用于不同的字节、文件夹、类型或标题，会在下载前被拒绝。同一键绝不会创建第二个作品，即使第一个已被删除。仍在进行中的键返回冲突并说明何时重试；崩溃的尝试留下的占用在 10 分钟后过期，之后的重试会清理其残留并只导入一次。被拒绝或失败的导入不会发布任何内容，错误信息也不会回显附件链接或其字节。不要代填本地路径、Library ID、公开 Release 或上传地址，或虚构链接。客户端无法传递附件时，用已登录的作品库上传。此功能不会转换任意项目，也不表示支持 Claude 附件传输：在 Claude 中，只使用平台向工具公开的文件交接方式，否则由用户直接私密上传到作品库。
 
-对于本地 Design 文件夹，`open-artifacts-type-server design-sections <dir>` 会以 JSON 列出分区边界、页面和成员画板。
+对于本地 Design 文件夹，`open-artifacts-type-server design-sections <dir>` 会以 JSON 列出分区边界、页面和成员画板。对于已在本地类型服务器中打开的 Design 作品，可使用 `design-section-move`、`design-section-add`、`design-section-detach` 和 `design-section-remove`（以及 `design-section-rename` 和 `-resize`），按该命令输出的修订值编辑分区；详见 [Design 指南](types/design.zh-CN.md)。
