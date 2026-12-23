@@ -16,14 +16,27 @@ const MODULE_MESSAGE = 'bundle.js must be one classic script: no import or expor
  * exactly once: `reported` is what that check already said, and its line-start test misses minified module syntax
  * (`var a=1;export{a};`), which acorn finds, so the error is added here only when it is not already there.
  */
-export function bundleSyntaxFindings(files: ReadonlyMap<string, string>, reported: readonly CheckFinding[] = []): CheckFinding[] {
+export function bundleSyntaxFindings(
+  files: ReadonlyMap<string, string>,
+  reported: readonly CheckFinding[] = [],
+  parser: (source: string, options: { ecmaVersion: 'latest'; sourceType: 'script' }) => unknown = parse,
+): CheckFinding[] {
   const bundle = files.get(BUNDLE);
   if (bundle === undefined || new TextEncoder().encode(bundle).length > MAX_PARSED_BYTES) return [];
   try {
-    parse(bundle, { ecmaVersion: 'latest', sourceType: 'script' });
+    parser(bundle, { ecmaVersion: 'latest', sourceType: 'script' });
     return [];
   } catch (error) {
-    if (!(error instanceof SyntaxError)) return [];
+    // Not the parser's refusal of the source (a stack overflow on deep nesting, a parser bug): no answer either way,
+    // which must not read as a pass.
+    if (!(error instanceof SyntaxError)) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return [{
+        file: BUNDLE,
+        level: 'warning',
+        message: `bundle.js could not be validated (${reason}): check does not know whether it is one classic script that parses. Check that previews load its components.`,
+      }];
+    }
     const line = (error as SyntaxError & { loc?: { line?: unknown } }).loc?.line;
     if (moduleSyntax.test(error.message)) {
       if (reported.some((x) => x.file === BUNDLE && x.message === MODULE_MESSAGE)) return [];

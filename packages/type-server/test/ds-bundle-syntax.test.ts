@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { bundleSyntaxFindings } from '../src/ds-bundle-check.ts';
 import { TYPES } from '../src/types.ts';
 
 const header = '/* @ds-bundle: {"format":4,"namespace":"Acme","components":[{"name":"Button"}]} */\n';
@@ -60,4 +61,23 @@ test('a minified module bundle (import or export not at a line start followed by
   // Line-start module syntax is reported by the Design System check itself, still once.
   const lineStart = TYPES['design-system'].check(system(`${header}import x from "y";\nexport default x;\n`)).filter((x) => /no import or export/.test(x.message));
   assert.equal(lineStart.length, 1);
+});
+
+test('a classic script with a dynamic import() alone on a line gets no bundle error at all', () => {
+  for (const body of ['window.Acme={};\nimport ("./fixture.js");\n', 'window.Acme={};\nimport("./fixture.js");\n']) {
+    const found = TYPES['design-system'].check(system(`${header}${body}`)).filter((x) => x.file === 'components/bundle.js' && x.level === 'error');
+    assert.deepEqual(found, [], JSON.stringify(body));
+  }
+});
+
+test('a parser failure that is not a syntax error is a warning that the bundle was not validated, not a pass', () => {
+  const files = system(good);
+  const parser = () => { throw new RangeError('Maximum call stack size exceeded'); };
+  const found = bundleSyntaxFindings(files, [], parser);
+  assert.equal(found.length, 1);
+  assert.equal(found[0]!.file, 'components/bundle.js');
+  assert.equal(found[0]!.level, 'warning');
+  assert.match(found[0]!.message, /could not be validated/);
+  assert.match(found[0]!.message, /Maximum call stack size exceeded/);
+  assert.deepEqual(bundleSyntaxFindings(files), [], 'the real parser passes the same bundle');
 });
