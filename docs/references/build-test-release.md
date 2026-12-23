@@ -17,6 +17,7 @@ npm run build                  # Full build: cli, support, editors, types, shell
 node scripts/build-skill.mjs   # The skill (skills/open-artifacts/) and its OMP rendering (plugins/omp/skills/)
 node scripts/build-plugins.mjs # Build unified skill + dist/plugins/<name>/ + marketplace manifests
 node scripts/build-action-matrix.mjs   # docs/references/mcp-action-matrix.md (--check: fail when stale, write nothing)
+node scripts/editor-typography.mjs --write   # the chrome typography table in docs/references/editor-typography-audit.md
 ```
 
 `docs/references/mcp-action-matrix.md` (which tools and actions the local daemon and a hosted server offer, and what
@@ -25,6 +26,11 @@ the protocol's tool definitions, the host's `definitions()`, `HOSTED_ARGS` and `
 actions per type). After changing a tool, an action, a hosted argument list or a refusal, run
 `node scripts/build-action-matrix.mjs` and commit the file: `packages/host/test/action-matrix.test.ts` fails when it is
 stale or when an action is neither handled nor refused by the host.
+
+The chrome typography table in `docs/references/editor-typography-audit.md` (each page's first body and monospace
+family, whether the page declares that face, its `font-control` weight) is compiled from the stylesheets with Tailwind.
+After changing a font token or an editor's stylesheet, run `node scripts/editor-typography.mjs --write` and commit the
+file: `scripts/editor-typography.test.mjs` fails when it is stale.
 
 `scripts/build.mjs` keeps existing editor outputs in place while rebuilding each editor (cleaning only unknown folders under `dist/server/editors/`) and verifies every server-backed type in `dist/server/` at the end of a full build. `scripts/vendor-types.mjs`, `scripts/build-skill.mjs`, `scripts/build-plugins.mjs`, `scripts/build-npm.mjs`, `scripts/build-sea.mjs`, `plugins/dsh/scripts/build.mjs`, and `apps/desktop/scripts/build-runtime.ts` all fail fast if any built-in editor (`editors/<type>/index.html`) or required runtime file is missing, so partial or concurrent builds cannot produce broken skills, plugins, npm packages, or desktop runtimes.
 
