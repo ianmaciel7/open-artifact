@@ -315,3 +315,18 @@ test('folders.update pins references by role; the list resolves them by id after
   assert.deepEqual(daemon.store.get(spec.id), record, 'the unpinned artifact is untouched');
   assert.equal((await listed(spec.id))?.folderId, away.id);
 });
+
+test('folders.update records a checkpoint over HTTP, answers its sources as they are now, and refuses one that is not a reference', async () => {
+  const overview = (await post<FolderResponse>('folders.create', { name: 'Checkpoint overview' })).body.folder;
+  const spec = await artifact('Checkpoint spec');
+  const other = await artifact('Not referenced');
+  const pinned = await post<FolderResponse>('folders.update', { id: overview.id, etag: overview.etag, refs: [{ artifact: spec.id, role: 'specification' }] });
+  assert.equal(pinned.status, 200, JSON.stringify(pinned.body));
+  const recorded = await post<FolderResponse>('folders.update', { id: overview.id, etag: pinned.body.folder.etag, checkpoint: { next: 'Open the spec.', decisions: ['Keep it small'], sources: [spec.url] } });
+  assert.equal(recorded.status, 200, JSON.stringify(recorded.body));
+  assert.deepEqual(recorded.body.folder.checkpoint?.sources, [{ artifact: spec.id, role: 'specification', state: 'available', title: 'Checkpoint spec', folderId: null, revision: 'current' }]);
+  const listedNow = (await get<FoldersResponse>('folders')).folders.find((f) => f.id === overview.id)!;
+  assert.equal(listedNow.checkpoint?.next, 'Open the spec.');
+  const refused = await post<{ code: string }>('folders.update', { id: overview.id, checkpoint: { next: 'x', sources: [other.id] } });
+  assert.deepEqual([refused.status, refused.body.code], [400, 'folder_checkpoint_invalid']);
+});

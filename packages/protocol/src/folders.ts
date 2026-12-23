@@ -57,6 +57,11 @@ export interface FolderRecord {
    * filed in it, so a referenced artifact may be anywhere in the library. Absent or empty: none.
    */
   refs?: FolderRef[];
+  /**
+   * The handoff checkpoint ({@link FolderCheckpoint}): what was decided, what is still open, the next concrete test and
+   * the references the next collaborator is meant to open. Absent: none recorded.
+   */
+  checkpoint?: FolderCheckpoint;
   /** Where its artifacts come from by themselves: a project or an agent session. */
   source?: FolderSource;
   /** What happens to a new artifact of {@link source}; absent: `suggest`. */
@@ -113,6 +118,8 @@ export interface FolderView {
   home?: string | null;
   /** This computer's library: {@link FolderRecord.refs} as they resolve now ({@link FolderRefView}); absent: none. */
   refs?: FolderRefView[];
+  /** This computer's library: {@link FolderRecord.checkpoint} with its sources as they resolve now; absent: none. */
+  checkpoint?: FolderCheckpointView;
   /** This computer's library: {@link FolderRecord.source}. */
   source?: FolderSource;
   /** This computer's library: {@link FolderRecord.follow}, `suggest` when unset. */
@@ -194,6 +201,59 @@ export interface FolderRefView extends FolderRef {
 export interface FolderRefRequest {
   artifact: string;
   role: FolderRefRole;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Handoff checkpoint
+
+/** A checkpoint's limits: items in `decisions` and in `questions` each, and code points in one text. */
+export const FOLDER_CHECKPOINT_LIMITS = { items: 20, text: 500 } as const;
+
+/**
+ * Where a folder's work stands, for whoever picks it up next ({@link FolderRecord.checkpoint}). It records what people
+ * wrote, nothing more: it does not say that anyone read its sources, and it pins no revision of them.
+ */
+export interface FolderCheckpoint {
+  /** What was decided, in order. */
+  decisions: string[];
+  /** What is still open, in order. */
+  questions: string[];
+  /** The next concrete test: what to try, and what should happen. */
+  next: string;
+  /** The references the next collaborator is meant to open, by artifact id: each one of the folder's references when recorded. */
+  sources: string[];
+  /** ISO; when it was recorded. */
+  at: string;
+}
+
+/**
+ * One of a checkpoint's sources as lists show it: resolved by id when the list is made, as {@link FolderRefView} is.
+ * `revision` is always `current`: no revision is pinned, so it opens as it is now.
+ */
+export interface FolderCheckpointSourceView {
+  artifact: string;
+  /** Its role while it is still one of the folder's references. */
+  role?: FolderRefRole;
+  state: FolderRefState;
+  /** `available` only. */
+  title?: string;
+  /** `available` only. */
+  folderId?: string | null;
+  revision: 'current';
+}
+
+/** A {@link FolderCheckpoint} as the folder's view answers it. */
+export interface FolderCheckpointView extends Omit<FolderCheckpoint, 'sources'> {
+  sources: FolderCheckpointSourceView[];
+}
+
+/** A checkpoint as `folders.update` takes it ({@link UpdateFolderRequest.checkpoint}); `at` is the daemon's. */
+export interface FolderCheckpointRequest {
+  next: string;
+  decisions?: string[];
+  questions?: string[];
+  /** Artifact ids or urls, each one of the folder's references (after this change's `refs`). */
+  sources?: string[];
 }
 
 /**
@@ -508,6 +568,11 @@ export interface UpdateFolderRequest {
    * or gone; a new one names an artifact of the library. Else `folder_refs_invalid`.
    */
   refs?: FolderRefRequest[] | null;
+  /**
+   * This computer's library: the handoff checkpoint, whole ({@link FolderCheckpointRequest}), or `null` to clear it.
+   * Else `folder_checkpoint_invalid`.
+   */
+  checkpoint?: FolderCheckpointRequest | null;
   /** `auto` is the person's to set: refused inside an agent's session. */
   follow?: FolderFollow;
 }
@@ -684,6 +749,12 @@ export const FOLDER_ERRORS = {
    * twice, more than {@link FOLDER_REFS_MAX}, or a new reference to an artifact the library does not have.
    */
   refsInvalid: 'folder_refs_invalid',
+  /**
+   * 400: a `checkpoint` that is not `{ next, decisions?, questions?, sources? }`, has no next test, a text that is empty,
+   * too long or holds a control character, more than {@link FOLDER_CHECKPOINT_LIMITS} items, or a source that is not
+   * one of the folder's references.
+   */
+  checkpointInvalid: 'folder_checkpoint_invalid',
   /** 409, this computer: deleting a folder that is shared to a site, or holds one that is; its sharing is stopped first. */
   shared: 'folder_shared',
   /** 400, this computer: sharing a folder to a site that does not take folders (`SyncCaps.folders`). */
