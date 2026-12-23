@@ -520,6 +520,21 @@ describe('MCP tools', () => {
     assert.equal(next.changed_files, undefined);
   });
 
+  it('keeps the change notice for the next read when a read fails', async () => {
+    const artifact = await host.artifact(ada, { 'index.html': '<h1>Original</h1>' });
+    const url = `open-artifacts://artifact/${artifact.id}`;
+    const read = (args: Record<string, unknown>) => host.tool(adaToken, 'Artifact', { action: 'read', url, ...args });
+    await read({ path: 'index.html' });
+    const failing = [{ path: 'missing.txt' }, { cursor: 'not-a-cursor' }, { paths: [] }, { path: 'index.html', paths: ['index.html'] }];
+    for (const [i, args] of failing.entries()) {
+      await writeFile(join(host.dataDir, 'artifacts', artifact.id, 'index.html'), `<h1>Changed ${i}</h1>`);
+      assert.ok((await read(args)).error, JSON.stringify(args));
+      const next = await read({ path: 'index.html' });
+      assert.deepEqual(next.changed_files, ['index.html'], JSON.stringify(args));
+      assert.equal((await read({ path: 'index.html' })).changed_files, undefined);
+    }
+  });
+
   it('files hosted MCP creation in the requested private library folder and reports its placement', async () => {
     const folder = await host.catalog.createFolder({ name: 'Templates', createdBy: ada.id });
     const nested = await host.catalog.createFolder({ name: 'Pages', parentId: folder.id, createdBy: ada.id });

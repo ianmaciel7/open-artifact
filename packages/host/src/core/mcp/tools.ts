@@ -1595,10 +1595,13 @@ export class HostTools {
     const id = artifact.id;
     const manifest = await this.#s.files.manifest(id);
     const { etags, changed } = await this.#changes(id);
-    const tracked = await this.#store.sawForRead(this.#agent.id, id, etags);
-    const notes = changed.length ? [changedNote(changed.length)] : [];
-    if (!tracked) notes.push('D1 daily write quota exceeded: read succeeded, but manifest tracking was deferred. Change notices may repeat and feedback registration may be delayed until tracking succeeds.');
-    const seen = { ...(changed.length ? { changed_files: changed } : {}), ...(notes.length ? { notes } : {}) };
+    // Seen only once there is an answer to return: a read that throws must leave the change notice for the next one.
+    const seen = async (result: ToolCallResult): Promise<ToolCallResult> => {
+      const tracked = await this.#store.sawForRead(this.#agent.id, id, etags);
+      const notes = changed.length ? [changedNote(changed.length)] : [];
+      if (!tracked) notes.push('D1 daily write quota exceeded: read succeeded, but manifest tracking was deferred. Change notices may repeat and feedback registration may be delayed until tracking succeeds.');
+      return { ...result, ...(changed.length ? { changed_files: changed } : {}), ...(notes.length ? { notes } : {}) };
+    };
     if (args.paths !== undefined) {
       if (args.path !== undefined || args.limit !== undefined || args.cursor !== undefined) throw invalid('paths is a separate multi-file read; do not combine with path or pagination.');
       if (!Array.isArray(args.paths) || !args.paths.length || args.paths.some((p) => typeof p !== 'string' || !p)) throw invalid('paths: a list of files of the artifact.');
@@ -1614,14 +1617,14 @@ export class HostTools {
           files.push({ path, error: errorBody(error) });
         }
       }
-      return { url: artifactUrl(id), files, ...seen };
+      return seen({ url: artifactUrl(id), files });
     }
     const page = readPage(args);
-    if (args.path) return { ...(await this.#readOne(id, args.path, MAX_READ, manifest, page)), ...seen };
+    if (args.path) return seen(await this.#readOne(id, args.path, MAX_READ, manifest, page));
     const type = this.#s.types.get(artifact.type);
     const folderId = await this.#ctx.catalog.artifactFolderId(id);
     const folderVisible = folderId && (await folderRoleOf(this.#ctx, this.#agent, folderId)).role;
-    return {
+    return seen({
       url: artifactUrl(id),
       library_folder: folderVisible ? folderId : null,
       title: artifact.title,
@@ -1635,8 +1638,7 @@ export class HostTools {
       updatedAt: artifact.updatedAt,
       ...pagedFiles(Object.entries(manifest), page),
       ...(type ? { actions: this.#actions(type) } : {}),
-      ...seen,
-    };
+    });
   }
 
   async #readType(url: string): Promise<ToolCallResult> {
