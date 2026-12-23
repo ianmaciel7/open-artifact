@@ -135,3 +135,51 @@ test('folders.requests: in pages of at most 50, by id; a bad limit or cursor is 
     await app.close();
   }
 });
+
+/** Moves a folder where the move changes who may open it: the preview is asked for first, then confirmed. */
+async function moveFolder(app: TestApp, cookie: string | undefined, id: string, to: string | null): Promise<void> {
+  const move = { kind: 'folder', id, to };
+  const preview = expect(await call(app, 'folders.move', cookie, move), 409, 'move_preview_required').preview as { digest: string };
+  expect(await call(app, 'folders.move', cookie, { ...move, confirm: preview.digest }), 200);
+}
+
+test('folders.requests: renaming a folder keeps what it holds; moving a subfolder out and back works the access out again', async () => {
+  const app = await makeApp();
+  try {
+    const { ada, bob, project, inner, board, doc, notes } = await setUp(app);
+    expect(await call(app, 'folder.share', ada.cookie, { id: project.id, members: { [`user:${bob.user.id}`]: 'editor' } }), 200);
+    await app.catalog.setArtifactSettings(notes.id, { editorsCanAskAgent: true });
+    app.ctx.access.invalidate(notes.id);
+    // No invalidate from here on: the moves themselves have to drop the role the access cache holds.
+    const bobOnNotes = async (): Promise<string | undefined> => (await app.ctx.access.role(notes.id, { kind: 'user', id: bob.user.id }))?.role;
+    const notesRow = { id: notes.id, folderId: inner.id, counts: { ...ZEROS, waiting: 1 } };
+    assert.equal(await bobOnNotes(), 'editor');
+    assert.deepEqual((await counts(app, bob.cookie, `id=${project.id}`)).artifacts, [notesRow]);
+    assert.deepEqual((await counts(app, bob.cookie, `id=${inner.id}`)).artifacts, [notesRow]);
+
+    const adaBefore = (await counts(app, ada.cookie, `id=${project.id}`)).artifacts;
+    const renamed = expect(await call(app, 'folders.update', ada.cookie, { id: project.id, name: 'Renamed', etag: project.etag }), 200).folder as FolderView;
+    assert.deepEqual([renamed.id, renamed.name], [project.id, 'Renamed']);
+    assert.deepEqual((await counts(app, ada.cookie, `id=${project.id}`)).artifacts, adaBefore);
+    assert.deepEqual((await counts(app, bob.cookie, `id=${project.id}`)).artifacts, [notesRow]);
+
+    await moveFolder(app, ada.cookie, inner.id, null);
+    assert.equal(await bobOnNotes(), undefined);
+    const left = [
+      { id: board.id, folderId: project.id, counts: { ...ZEROS, waiting: 2 } },
+      { id: doc.id, folderId: project.id, counts: ZEROS },
+    ].sort((a, b) => (a.id < b.id ? -1 : 1));
+    assert.deepEqual((await counts(app, ada.cookie, `id=${project.id}`)).artifacts, left);
+    assert.deepEqual((await counts(app, ada.cookie, `id=${inner.id}`)).artifacts, [notesRow]);
+    assert.deepEqual((await counts(app, bob.cookie, `id=${project.id}`)).artifacts, []);
+    expect(await call(app, `folders.requests?id=${inner.id}`, bob.cookie), 404, 'not_found');
+
+    await moveFolder(app, ada.cookie, inner.id, project.id);
+    assert.equal(await bobOnNotes(), 'editor');
+    assert.deepEqual((await counts(app, ada.cookie, `id=${project.id}`)).artifacts, adaBefore);
+    assert.deepEqual((await counts(app, bob.cookie, `id=${project.id}`)).artifacts, [notesRow]);
+    assert.deepEqual((await counts(app, bob.cookie, `id=${inner.id}`)).artifacts, [notesRow]);
+  } finally {
+    await app.close();
+  }
+});
