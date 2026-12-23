@@ -223,12 +223,19 @@ interface Shell {
   key(ev: Record<string, unknown>): void;
   /** An event of the stream. */
   event(m: Record<string, unknown>): void;
+  /** Ready answers waiting to be sent; and the four seconds go by for every one. */
+  waits(): number;
+  elapse(): void;
+  /** The page is left. */
+  leave(): void;
   /** Waits until `done` holds. */
   until(done: () => boolean, what: string): Promise<void>;
 }
 
 type Route = (url: URL) => Response | Promise<Response>;
 
+/** How long a ready answer waits before it is sent (shell.ts, DEV_WAIT_MS): held by the harness, which lets it go by. */
+const WAIT = 4000;
 const OUTER = 'http://127.0.0.1:5000';
 
 interface ShellOptions {
@@ -270,6 +277,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
   const root = new El('html', doc);
   const kept = opts.kept === undefined ? new Map<string, string>() : opts.kept;
   const sockets: Any[] = [];
+  const waits = new Map<unknown, () => void>();
   const location = new URL(`${HERE}/f/art_x/${opts.outer ? `?open_artifacts_shell=${encodeURIComponent(OUTER)}` : ''}`);
   const own: Record<string | symbol, unknown> = {
 
@@ -365,8 +373,13 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     matchMedia: () => ({ matches: false, addEventListener: () => undefined }),
     addEventListener: (type: string, fn: (event: unknown) => void) => void (winListeners.get(type) ?? winListeners.set(type, []).get(type)!).push(fn),
     removeEventListener: () => undefined,
-    setTimeout: (...args: Parameters<typeof setTimeout>) => setTimeout(...args).unref(),
-    clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t),
+    setTimeout: (...args: Parameters<typeof setTimeout>) => {
+      if (args[1] !== WAIT) return setTimeout(...args).unref();
+      const held = { held: true };
+      waits.set(held, args[0] as () => void);
+      return held;
+    },
+    clearTimeout: (t: ReturnType<typeof setTimeout>) => void (waits.delete(t) || clearTimeout(t)),
     setInterval: () => 0,
     clearInterval: () => undefined,
     requestAnimationFrame: () => 0,
@@ -433,6 +446,13 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
       docListeners.get('keydown')?.forEach((fn) =>
         fn({ altKey: false, metaKey: false, ctrlKey: false, shiftKey: false, isComposing: false, keyCode: 0, code: '', repeat: false, target: doc.activeElement, preventDefault: () => undefined, ...ev }),
       ),
+    waits: () => waits.size,
+    elapse: () => {
+      const due = [...waits.values()];
+      waits.clear();
+      for (const fn of due) fn();
+    },
+    leave: () => winListeners.get('pagehide')?.forEach((fn) => fn({})),
     event: (m) => sockets.at(-1)?.onmessage?.({ data: JSON.stringify(m) }),
     until,
   };
@@ -918,13 +938,15 @@ describe('the Dev panel: answering a question', () => {
     assert.deepEqual(posts(shell), [], 'drawing it wrote nothing');
   });
 
-  it('pressing a ready answer writes it once, with the version that was read; the question then leaves the list', async () => {
+  it('a ready answer, once its four seconds went by, is written once, with the version that was read; the question then leaves the list', async () => {
     const list = { now: [ask(1, { sha256: SHA(1) }), ask(2, { sha256: SHA(2) })] };
     const shell = await opened(list);
     const row = asks(shell)[0]!;
     const pick = picks(row)[1]!;
     pick.focus();
     pick.click();
+    assert.deepEqual(posts(shell), [], 'nothing is sent yet');
+    shell.elapse();
     // While it is on its way: nothing of the row can be pressed again, and the focus stays in the panel.
     assert.equal(said(row), 'Gravando…');
     assert.deepEqual([...picks(row), field(row), sendButton(row)].map((c) => c.disabled), [true, true, true, true]);
@@ -948,10 +970,10 @@ describe('the Dev panel: answering a question', () => {
   it('the card: what it is, the question, how sure the agent is, then the answers and the field, in the order of the Tab key', async () => {
     const shell = await opened({ now: [ask(1, { sha256: SHA(1) }), ask(2, { sha256: SHA(2), options: [], conf: 'talvez', why: '' })] });
     const [row, bare] = asks(shell) as [El, El];
-    assert.deepEqual((row.children as El[]).map((e) => e.className || e.tagName), ['dev-kind', 'H3', 'dev-about', 'dev-why', 'dev-opts', 'dev-answer', 'dev-said']);
+    assert.deepEqual((row.children as El[]).map((e) => e.className || e.tagName), ['dev-kind', 'H3', 'dev-about', 'dev-why', 'dev-opts', 'dev-wait', 'dev-answer', 'dev-said']);
     assert.equal(row.byClass('dev-kind')[0]!.textContent, 'Pergunta');
     assert.equal(row.getAttribute('aria-labelledby'), row.all().find((e) => e.tagName === 'H3')!.id);
-    assert.deepEqual(row.all().filter((e) => e.tagName === 'BUTTON' || e.tagName === 'TEXTAREA').map((e) => e.className || e.tagName), ['dev-toggle', 'dev-pick', 'dev-pick', 'TEXTAREA', 'dev-send']);
+    assert.deepEqual(row.all().filter((e) => e.shown && (e.tagName === 'BUTTON' || e.tagName === 'TEXTAREA')).map((e) => e.className || e.tagName), ['dev-toggle', 'dev-pick', 'dev-pick', 'TEXTAREA', 'dev-send']);
     const any = field(row) as Any;
     assert.equal(any.placeholder, 'Outra resposta (se quiser)');
     assert.equal(sendButton(row).getAttribute('aria-disabled'), 'true', 'nothing written yet');
@@ -1003,6 +1025,7 @@ describe('the Dev panel: answering a question', () => {
     assert.equal(stopped, 1);
     assert.match(picks(row)[1]!.title, /^Tecla 2/);
     press(row, '2');
+    shell.elapse();
     await shell.until(() => asks(shell).length === 0, 'the empty list');
     assert.equal(shell.answers[0].answer, 'Yes 1');
   });
@@ -1015,6 +1038,7 @@ describe('the Dev panel: answering a question', () => {
       const left = list.now.length;
       picks(row)[0]!.focus();
       picks(row)[0]!.click();
+      shell.elapse();
       then(row);
       await shell.until(() => list.now.length === left - 1 && asks(shell).length === left - 1, 'the shorter list');
     };
@@ -1028,6 +1052,119 @@ describe('the Dev panel: answering a question', () => {
     const close = shell.panel()!.all().find((e) => e.id === 'devClose')!;
     await answer(0, () => close.focus());
     assert.equal(shell.doc.activeElement, close);
+  });
+
+  const wait = (row: El): string => row.byClass('dev-wait')[0]!.children.map((c) => (c as El).hidden ? '' : (c as El).textContent).join('|');
+  const pressed = (row: El): (string | null)[] => picks(row).map((b) => b.getAttribute('aria-pressed'));
+  const cancel = (row: El): El => row.byClass('dev-wait')[0]!.all().find((e) => e.tagName === 'BUTTON')!;
+
+  it('a ready answer waits four seconds: marked as chosen and said, another one takes its place, and Cancelar takes it back', async () => {
+    const shell = await opened({ now: [ask(1, { sha256: SHA(1) })] });
+    const row = asks(shell)[0]!;
+    assert.deepEqual([pressed(row), wait(row)], [['false', 'false'], '|']);
+    picks(row)[0]!.focus();
+    picks(row)[0]!.click();
+    assert.deepEqual([pressed(row), wait(row), shell.waits()], [['true', 'false'], '“No 1” será enviada em 4 segundos.|Cancelar', 1]);
+    assert.equal((row.byClass('dev-wait')[0]!.children[0] as El).getAttribute('role'), 'status');
+    assert.equal(shell.doc.activeElement, picks(row)[0], 'the focus stays');
+    // Pressed again it changes nothing; the other one starts the wait again.
+    picks(row)[0]!.click();
+    assert.equal(shell.waits(), 1);
+    picks(row)[1]!.click();
+    assert.deepEqual([pressed(row), wait(row), shell.waits()], [['false', 'true'], '“Yes 1” será enviada em 4 segundos.|Cancelar', 1]);
+    cancel(row).focus();
+    cancel(row).click();
+    assert.deepEqual([pressed(row), wait(row), shell.waits()], [['false', 'false'], '|', 0]);
+    assert.equal(shell.doc.activeElement, picks(row)[1], 'the focus is back on the answer');
+    shell.elapse();
+    assert.deepEqual(shell.answers, []);
+  });
+
+  it('writing another answer, or sending it, stops the one that waits', async () => {
+    const shell = await opened({ now: [ask(1, { sha256: SHA(1) })] });
+    const row = asks(shell)[0]!;
+    picks(row)[0]!.click();
+    field(row).type_('Mine');
+    assert.deepEqual([shell.waits(), wait(row)], [0, '|']);
+    assert.match(said(row), /não foi enviada/);
+    picks(row)[0]!.click();
+    assert.equal(said(row), '');
+    sendButton(row).click();
+    assert.equal(shell.waits(), 0);
+    await shell.until(() => asks(shell).length === 0, 'the empty list');
+    assert.deepEqual(shell.answers.map((a) => a.answer), ['Mine']);
+  });
+
+  it('the wait outlives the list being drawn again, and two questions are written one after the other', async () => {
+    const list = { now: [1, 2].map((n) => ask(n, { sha256: SHA(n) })) };
+    const shell = await opened(list);
+    picks(asks(shell)[0]!)[0]!.click();
+    picks(asks(shell)[1]!)[1]!.click();
+    list.now = [...list.now, ask(3, { sha256: SHA(3) })];
+    shell.event({ t: 'db', paths: ['duvidas/q3'] });
+    await shell.until(() => asks(shell).length === 3, 'the longer list');
+    assert.deepEqual([pressed(asks(shell)[0]!), pressed(asks(shell)[1]!), shell.waits()], [['true', 'false'], ['false', 'true'], 2]);
+    shell.elapse();
+    await shell.until(() => asks(shell).length === 1, 'both written');
+    assert.deepEqual(shell.answers.map((a) => [a.id, a.answer]), [['q1', 'No 1'], ['q2', 'Yes 2']]);
+  });
+
+  it('a question that changed, or was answered elsewhere, while its answer waited: nothing is sent, and it is said', async () => {
+    const list = { now: [ask(1, { sha256: SHA(1) }), ask(2, { sha256: SHA(2) })] };
+    const shell = await opened(list);
+    picks(asks(shell)[0]!)[0]!.click();
+    list.now = [ask(1, { sha256: SHA(7), q: 'Reworded?' }), ask(2, { sha256: SHA(2) })];
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => /Reworded/.test(shell.panel()!.textContent), 'the new wording');
+    assert.match(state(shell), /^Uma dúvida mudou antes de a resposta sair, e nada foi enviado\./);
+    assert.deepEqual([shell.waits(), pressed(asks(shell)[0]!)], [0, ['false', 'false']]);
+    shell.elapse();
+    assert.deepEqual(shell.answers, []);
+  });
+
+  it('it goes with the panel closed, and when the page is left; a failure meanwhile is said in the card later', async () => {
+    let fail = true;
+    const list = { now: [ask(1, { sha256: SHA(1) })] };
+    const shell = await opened(list, () => (fail ? json({ error: { code: 'upstream_error', message: 'down' } }, 500) : json({ id: 'q1', answeredAt: 1 })));
+    picks(asks(shell)[0]!)[0]!.click();
+    shell.key(ESC);
+    shell.elapse();
+    await shell.until(() => shell.answers.length === 1, 'the answer');
+    await new Promise((r) => setTimeout(r, 20));
+    shell.button()!.click();
+    await shell.until(() => asks(shell).length === 1, 'the list');
+    assert.equal(said(asks(shell)[0]!), 'A resposta não foi gravada. Escolha de novo.');
+    fail = false;
+    picks(asks(shell)[0]!)[1]!.click();
+    assert.equal(said(asks(shell)[0]!), '');
+    shell.leave();
+    assert.deepEqual([shell.waits(), shell.answers.length], [0, 2]);
+    assert.equal(shell.answers[1].answer, 'Yes 1');
+  });
+
+  it('the panel taken away while an answer waits: it is not sent', async () => {
+    const shell = await opened({ now: [ask(1, { sha256: SHA(1) })] });
+    picks(asks(shell)[0]!)[0]!.click();
+    delete shell.session.dev;
+    shell.event({ t: 'rewired', brokerGen: 4, caps: [], reason: 'files' });
+    await shell.until(() => !shell.panel()!.shown, 'the panel to close');
+    assert.equal(shell.waits(), 0);
+    assert.deepEqual(shell.answers, []);
+  });
+
+  it('a message: three quick answers and no field, in the same wait; how many there are is said apart from the questions', async () => {
+    const list = { now: [ask(1, { kind: 'recado', sha256: SHA(1), q: 'The names became icons', options: ['ignored'], conf: null }), ask(2, { sha256: SHA(2) })] };
+    const shell = await opened(list);
+    const row = asks(shell)[0]!;
+    assert.equal(state(shell), '1 dúvida aberta e 1 recado');
+    assert.equal(row.byClass('dev-kind')[0]!.textContent, 'Recado');
+    assert.deepEqual(picks(row).map((b) => b.textContent), ['Pode seguir', 'Não', 'Depois']);
+    assert.equal(field(row), undefined);
+    assert.equal(row.byClass('dev-toggle')[0]!.textContent, 'Ver detalhes');
+    picks(row)[0]!.click();
+    shell.elapse();
+    await shell.until(() => asks(shell).length === 1, 'the shorter list');
+    assert.deepEqual(shell.answers, [{ id: 'q1', answer: 'Pode seguir', if_match: SHA(1) }]);
   });
 
   it('typed text is sent trimmed by Enviar and by Ctrl+Enter; a blank answer is not sent', async () => {
@@ -1068,11 +1205,13 @@ describe('the Dev panel: answering a question', () => {
       return json({ error: { code: 'conflict', message: 'changed' } }, 409);
     });
     picks(asks(shell)[0]!)[0]!.click();
+    shell.elapse();
     await shell.until(() => /reworded/.test(shell.panel()!.textContent), 'the list read again');
     assert.match(state(shell), /^Uma dúvida mudou antes de a resposta chegar, e nada foi gravado\./);
     assert.doesNotMatch(state(shell), /Resposta gravada/);
     // The next press carries the new version.
     picks(asks(shell)[0]!)[0]!.click();
+    shell.elapse();
     await shell.until(() => shell.answers.length === 2, 'the second answer');
     assert.equal(shell.answers[1].if_match, SHA(7));
   });
@@ -1080,6 +1219,7 @@ describe('the Dev panel: answering a question', () => {
   it('the server refusing the viewer (403) takes the panel and the button away; a write the artifact does not allow is said in the row', async () => {
     const gone = await opened({ now: [ask(1, { sha256: SHA(1) })] }, () => json({ error: { code: 'forbidden', message: 'no' } }, 403));
     picks(asks(gone)[0]!)[0]!.click();
+    gone.elapse();
     await gone.until(() => !gone.panel()!.shown, 'the panel to close');
     assert.equal(gone.button()!.shown, false);
     assert.doesNotMatch(gone.panel()!.textContent, /Question/);
@@ -1087,6 +1227,7 @@ describe('the Dev panel: answering a question', () => {
     const kept = await opened({ now: [ask(1, { sha256: SHA(1) })] }, () => json({ error: { code: 'not_granted', message: 'db' } }, 403));
     const row = asks(kept)[0]!;
     picks(row)[0]!.click();
+    kept.elapse();
     await kept.until(() => /não deixa gravar/.test(said(row)), 'the refusal in the row');
     assert.equal(kept.panel()!.shown, true);
     assert.equal(asks(kept).length, 1, 'the question is still there');

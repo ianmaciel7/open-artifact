@@ -2002,6 +2002,8 @@ type Any = any;
   const DEV_ANSWER_MAX = 4000;
   /** How long what an answer got (written, or why not) is said above the list, however often it is drawn again. */
   const DEV_NOTICE_MS = 8000;
+  /** How long a ready answer waits once chosen, so the person can take it back: nothing reopens an answered question. */
+  const DEV_WAIT_MS = 4000;
   /** The agent's confidence words, as the panel says them (a map: a word that is not one of these says nothing). */
   const DEV_CONF = new Map([
     ['certo', { word: 'Tenho certeza', icon: DEV_ICONS.ok }],
@@ -2139,6 +2141,10 @@ type Any = any;
     keys: new Map<string, HTMLElement>(),
     /** The questions around the one just answered, nearest first: the next list gives the focus to the card of one. */
     next: [] as string[],
+    /** The ready answers chosen and not sent yet ({@link DEV_WAIT_MS}), by question: they go even if the panel is closed. */
+    waiting: new Map<string, { item: DevDuvida; at: number; text: string; timer: ReturnType<typeof setTimeout> }>(),
+    /** Why an answer was not written, by question, when its card was not there to say it. */
+    failed: new Map<string, string>(),
     /** The question whose answer is on its way; no other is sent meanwhile. */
     sending: null as string | null,
     /**
@@ -2630,6 +2636,8 @@ type Any = any;
   /** Shows or hides the button as the session says; a panel left open closes when the session takes it away. */
   function syncDev(): void {
     if (!devShown()) {
+      for (const id of [...dev.waiting.keys()]) dropDevWait(id);
+      dev.failed.clear();
       closeDev(false);
       if (dev.button) dev.button.hidden = true;
       return devTell();
@@ -2761,6 +2769,9 @@ type Any = any;
     /** The ready answers, in the order shown. */
     picks: HTMLButtonElement[];
     controls: (HTMLButtonElement | HTMLTextAreaElement)[];
+    /** That a ready answer was chosen and is about to go (read out), and the button that takes it back. */
+    wait: HTMLElement;
+    cancel: HTMLButtonElement;
     /** What became of the last try. */
     said: HTMLElement;
   }
@@ -2778,7 +2789,17 @@ type Any = any;
     const busy = dev.sending === item.id;
     const said = devEl('p', 'dev-said');
     said.setAttribute('role', 'alert');
-    const out: DevRow = { row, field: null, picks: [], controls: [], said };
+    const wait = devEl('span', '');
+    wait.setAttribute('role', 'status');
+    const cancel = devKeep(devEl('button', '', 'Cancelar') as HTMLButtonElement, `cancel:${item.id}`);
+    cancel.type = 'button';
+    cancel.title = 'Não enviar esta resposta';
+    cancel.addEventListener('click', () => {
+      const chosen = dev.waiting.get(item.id);
+      dropDevWait(item.id);
+      if (chosen) out.picks[chosen.at]?.focus();
+    });
+    const out: DevRow = { row, field: null, picks: [], controls: [], wait, cancel, said };
     const kind = devEl('p', 'dev-kind');
     kind.append(devIcon(message ? DEV_ICONS.message : DEV_ICONS.ask), message ? 'Recado' : 'Pergunta');
     const title = devEl('h3', '', item.q);
@@ -2839,6 +2860,11 @@ type Any = any;
         options.append(option);
       });
       row.append(options);
+      if (canAnswer) {
+        const line = devEl('div', 'dev-wait');
+        line.append(wait, cancel);
+        row.append(line);
+      }
     }
     if (canAnswer && !message) {
       const form = devEl('div', 'dev-answer');
@@ -2861,6 +2887,8 @@ type Any = any;
         if (field.value) dev.drafts.set(item.id, field.value);
         else dev.drafts.delete(item.id);
         written();
+        // Another answer is being written: the one chosen before does not go over it.
+        if (dropDevWait(item.id)) said.textContent = 'A resposta pronta não foi enviada, porque você começou a escrever outra.';
       });
       field.addEventListener('keydown', (ev) => {
         // Enter alone is a new line; with Ctrl or ⌘ it sends, as the button does.
@@ -2876,7 +2904,9 @@ type Any = any;
       form.append(field, submit);
       row.append(form);
     }
+    said.textContent = dev.failed.get(item.id) ?? '';
     if (canAnswer) row.append(said);
+    drawDevWait(item.id, out);
     row.addEventListener('keydown', (ev) => {
       const key = ev as KeyboardEvent;
       if ((key.target as HTMLElement | null)?.tagName === 'TEXTAREA' || key.ctrlKey || key.metaKey || key.altKey) return;
@@ -2890,9 +2920,41 @@ type Any = any;
     return out;
   }
 
-  /** A ready answer was pressed. */
-  function chooseDev(item: DevDuvida, _at: number, text: string): void {
-    void answerDev(item, text, dev.rows.get(item.id) ?? null);
+  /** Shows in a question's card the ready answer that is about to go, or that none is. */
+  function drawDevWait(id: string, made = dev.rows.get(id)): void {
+    if (!made) return;
+    const chosen = dev.waiting.get(id);
+    made.picks.forEach((pick, i) => pick.setAttribute('aria-pressed', String(i === chosen?.at)));
+    made.wait.textContent = chosen ? `“${chosen.text}” será enviada em ${DEV_WAIT_MS / 1000} segundos.` : '';
+    made.cancel.hidden = !chosen;
+  }
+
+  /** A ready answer was pressed: it goes shortly after, unless it is taken back or another one is chosen meanwhile. */
+  function chooseDev(item: DevDuvida, at: number, text: string): void {
+    if (dev.sending === item.id || dev.waiting.get(item.id)?.at === at) return;
+    dropDevWait(item.id);
+    dev.failed.delete(item.id);
+    const made = dev.rows.get(item.id);
+    if (made) made.said.textContent = '';
+    const send = (): void => {
+      const chosen = dev.waiting.get(item.id);
+      if (!chosen) return;
+      // One at a time: another answer is still on its way.
+      if (dev.sending !== null) return void (chosen.timer = setTimeout(send, 200));
+      void answerDev(item, text, dev.rows.get(item.id) ?? null);
+    };
+    dev.waiting.set(item.id, { item, at, text, timer: setTimeout(send, DEV_WAIT_MS) });
+    drawDevWait(item.id);
+  }
+
+  /** The ready answer chosen for a question does not go (or goes now); says whether there was one. */
+  function dropDevWait(id: string): boolean {
+    const chosen = dev.waiting.get(id);
+    if (!chosen) return false;
+    clearTimeout(chosen.timer);
+    dev.waiting.delete(id);
+    drawDevWait(id);
+    return true;
   }
 
   /** How many wait for the owner, in words. */
@@ -2907,6 +2969,12 @@ type Any = any;
 
   function drawDev(items: DevDuvida[], total: number, more: boolean): void {
     if (!dev.body) return;
+    // A question that changed, or was answered elsewhere, is not answered with what was chosen for the one before.
+    for (const [id, { item }] of [...dev.waiting]) {
+      if (items.some((now) => now.id === id && now.sha256 === item.sha256)) continue;
+      dropDevWait(id);
+      devSay('Uma dúvida mudou antes de a resposta sair, e nada foi enviado. Confira a lista.');
+    }
     const said = dev.notice && Date.now() < dev.noticeUntil ? `${dev.notice} ` : '';
     const was = devFocused();
     // An answer was just written: its card is gone, and the next one takes the focus the panel kept meanwhile.
@@ -3522,6 +3590,24 @@ type Any = any;
     dev.noticeUntil = Date.now() + DEV_NOTICE_MS;
   }
 
+  function postDevAnswer(item: DevDuvida, answer: string, keepalive = false): Promise<Response> {
+    return fetch(api('dev/duvidas/answer'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      keepalive,
+      body: JSON.stringify({ id: item.id, answer, if_match: item.sha256 }),
+    });
+  }
+
+  // The page is left with a ready answer still waiting: it was not taken back, so it goes now.
+  window.addEventListener('pagehide', () => {
+    for (const [id, { item, text }] of [...dev.waiting]) {
+      dropDevWait(id);
+      void postDevAnswer(item, text, true).catch(() => undefined);
+    }
+  });
+
   /**
    * Writes the owner's answer to one question, then reads the list again. The server checks everything again (who,
    * the document, that it is still the one read): what it refuses is said in the card (`made`; none while it is not
@@ -3537,6 +3623,8 @@ type Any = any;
     if (dev.sending !== null) return say('A outra resposta ainda está sendo gravada. Espere um instante e tente de novo.');
     dev.sending = item.id;
     dev.notice = '';
+    dropDevWait(item.id);
+    dev.failed.delete(item.id);
     const read = dev.read;
     const at = document.activeElement as HTMLElement | null;
     const focused = made && at && made.row.contains(at) ? (at.dataset.devKey ?? '') : null;
@@ -3549,12 +3637,7 @@ type Any = any;
     let status = 0;
     let code = '';
     try {
-      const r = await fetch(api('dev/duvidas/answer'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ id: item.id, answer, if_match: item.sha256 }),
-      });
+      const r = await postDevAnswer(item, answer);
       status = r.status;
       if (!r.ok) code = String(((await r.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code ?? '');
     } catch {
@@ -3562,9 +3645,13 @@ type Any = any;
     }
     dev.sending = null;
     if (status === 403 && code !== 'not_granted') return devRefused();
-    if (!dev.open) return;
+    if (status === 200) dev.drafts.delete(item.id);
+    // Its list is not shown now (the panel closed, or another tab): only a failure is kept, for when it is.
+    if (!dev.open || dev.tab !== 'voce') {
+      if (status !== 200) dev.failed.set(item.id, 'A resposta não foi gravada. Escolha de novo.');
+      return;
+    }
     if (status === 200) {
-      dev.drafts.delete(item.id);
       dev.next = focused !== null ? around : [];
       devSay('Resposta gravada.');
       return void loadDev();

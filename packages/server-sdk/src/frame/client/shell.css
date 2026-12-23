@@ -233,6 +233,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-panel .dev-pick { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
 .dev-pick span { min-width: 0; }
 .dev-opts small { flex: none; font-size: 0.8462em; font-weight: 400; color: var(--muted); }
+/* The one chosen, while it waits to be sent: the look of a pressed button, and a check, not colour alone. */
+.dev-panel .dev-pick[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.dev-panel .dev-pick[aria-pressed="true"] small { color: inherit; }
+.dev-pick[aria-pressed="true"]::before {
+  content: ""; flex: none; width: 0.35em; height: 0.7em; margin: -0.15em 0.2em 0 0.1em; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.dev-wait { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 0.9231em; }
+.dev-wait span { overflow-wrap: anywhere; }
+.dev-wait span:not(:empty), .dev-panel .dev-wait button { margin-top: 8px; }
 .dev-answer { display: flex; align-items: flex-end; gap: 8px; margin-top: 8px; }
 .dev-answer textarea {
   flex: 1; min-width: 0; min-height: 2.4615em; max-height: 40vh; field-sizing: content; resize: vertical; font: inherit; color: inherit;
