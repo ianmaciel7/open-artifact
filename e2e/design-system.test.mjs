@@ -7,11 +7,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { it } from 'node:test';
 import { buttonNamed, clickOn, editorSuite, serverRecord, startWait, textIn } from './lib/editor.mjs';
+import { screenshots } from './lib/browser.mjs';
 import { png, until } from './lib/http.mjs';
 import { copyFixture, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 90000 };
 const README = 'project/README.md';
+const shots = screenshots();
 const indexOf = root => JSON.parse(fs.readFileSync(path.join(root, 'project', 'design-system.json'), 'utf8'));
 
 editorSuite({
@@ -236,6 +238,63 @@ editorSuite({
         // The badge takes the comment up again, with its words, beside the token.
         await page.evaluateAll(`${parked}?.click()`);
         assert.ok(await page.waitFor(`${itemLayer}?.querySelector('[data-comment-card] textarea')?.value === 'Darker ink' && !${parked}`, 5000), 'the comment set aside did not come back with its words');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page?.close();
+        daemon.close();
+      }
+    });
+
+    it('a comment whose place cannot be read opens its card in full view, beside or over the open All comments panel', T, async (t) => {
+      const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
+      const workspace = tmpDir('ds-unplaced');
+      const root = path.join(workspace, 'system');
+      copyFixture('design-system', root);
+      const at = '2026-12-23T12:00:00.000Z';
+      const thread = (id, anchor, text) => ({ id, anchor, label: 'Comment', location: {}, status: 'open', createdAt: at, updatedAt: at, messages: [{ id: `m_${id}`, author: { kind: 'person', name: 'Sam' }, text, at }] });
+      fs.writeFileSync(path.join(root, 'comments.json'), JSON.stringify({ version: 1, threads: [thread('c_0000000001', '{"kind":"hologram","name":"ink"}', 'Where was this?'), ...[2, 3, 4, 5].map((n) => thread(`c_000000000${n}`, '{}', `About the system ${n}`))] }));
+      const previous = process.env.OPEN_ARTIFACTS_HOME;
+      process.env.OPEN_ARTIFACTS_HOME = path.join(workspace, 'daemon');
+      t.after(() => {
+        if (previous === undefined) delete process.env.OPEN_ARTIFACTS_HOME;
+        else process.env.OPEN_ARTIFACTS_HOME = previous;
+      });
+      const daemon = await startDaemon({ port: 0, quiet: true, builtinTypesDir: ctx.work });
+      const browser = await ctx.browser();
+      let page;
+      try {
+        const artifact = await daemon.tools.call('Artifact', { action: 'adopt', folder: root, type_url: 'open-artifacts://type/design-system' }, { harness: 'cli', session: null, workspace });
+        page = await browser.load(artifact.view_url, { ready: "document.querySelector('[data-comments-button]')" });
+        const panel = "document.querySelector('[data-comments-panel-layer]')?.shadowRoot?.querySelector('[data-comments-panel]')";
+        const card = "document.querySelector('[data-comments-layer]')?.shadowRoot?.querySelector('[data-comment-card]')";
+        // The page draws the card on top at every corner of the card and of its note.
+        const seen = `(() => {
+          const card = ${card};
+          const note = card?.querySelector('[data-cds-part=footnote]');
+          if (!note?.textContent.includes('cannot be read')) return false;
+          const layer = document.querySelector('[data-comments-layer]');
+          return [card, note].every((el) => {
+            const r = el.getBoundingClientRect();
+            const inset = el === card ? 14 : 1;
+            return [r.left + inset, r.right - inset].every((x) => [r.top + inset, r.bottom - inset].every((y) => document.elementFromPoint(x, y) === layer));
+          });
+        })()`;
+        assert.ok(await page.waitFor("document.querySelector('.ds-pages')"));
+        await clickOn(page, buttonNamed('Comment options'));
+        await clickOn(page, "[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.includes('Show all comments'))");
+        assert.ok(await page.waitFor(`${panel}?.textContent.includes('Where was this?')`, 5000), 'the panel does not list the comment');
+        const row = `[...(${panel}?.querySelectorAll('[data-cds=CommentCard]') ?? [])].find((el) => el.textContent.includes('Where was this?'))`;
+        await page.evaluateAll(`${row}?.click()`);
+        assert.ok(await page.waitFor(card, 5000), 'the card did not open');
+        await shots(page, 'unplaced-wide.png');
+        assert.ok(await page.waitFor(seen, 5000), 'the open panel covers the card');
+        assert.ok(await page.waitFor(`${card} && ${panel} && ${card}.getBoundingClientRect().right <= ${panel}.getBoundingClientRect().left`, 5000), 'the card is not beside the panel');
+        // Too narrow for both side by side: the card is over the panel.
+        await page.cdp('Emulation.setDeviceMetricsOverride', { width: 480, height: 800, deviceScaleFactor: 1, mobile: false });
+        assert.ok(await page.waitFor(`window.innerWidth <= 480 && ${card}`, 5000));
+        await page.waitFor(seen, 5000);
+        await shots(page, 'unplaced-narrow.png');
+        assert.ok((await page.evaluateAll(seen)).includes(true), 'the open panel covers the card in a narrow window');
         assert.deepEqual(page.problems, []);
       } finally {
         await page?.close();

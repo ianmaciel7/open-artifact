@@ -43,6 +43,14 @@ describe('a comment whose place cannot be read', () => {
     assert.deepEqual(view.useView.getState().focus, { kind: 'style', name: 'body' });
   });
 
+  it('opens the card of a name no page address can hold', () => {
+    const raw = '{"kind":"token","family":"color","name":"\\ud800"}';
+    view.useView.getState().setFocus({ kind: 'style', name: 'body' });
+    service.revealThread(thread(raw));
+    assert.deepEqual(service.useCommentScope.getState().scope, { kind: 'unavailable', raw });
+    assert.deepEqual(view.useView.getState().focus, { kind: 'style', name: 'body' });
+  });
+
   it('still goes to an item it can read', () => {
     service.revealThread(thread('{"kind":"component","name":"Button"}'));
     assert.equal(view.useView.getState().section, 'components');

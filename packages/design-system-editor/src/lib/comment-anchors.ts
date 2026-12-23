@@ -12,7 +12,7 @@
  * - a brand-book section or an asset group's note: `{"kind":"section","name":"README.md"}`
  *   (`assets/<group>` for a group)
  * - a file: `{"kind":"file","name":"components/Button/README.md"}`
- * - the whole system: `{}` (or the empty string)
+ * - the whole system: `{}` (or the empty string, or `null`, which the host stores for a comment made with no anchor)
  *
  * Anything else (damaged, or of a kind this version does not know) is `unavailable`: the thread keeps its stored text
  * and says its place cannot be shown, and is never taken for a comment on the whole system.
@@ -45,6 +45,16 @@ export function serializeAnchor(anchor: SystemAnchor): string {
   return JSON.stringify(anchor.family ? { kind: anchor.kind, family: anchor.family, name: anchor.name } : { kind: anchor.kind, name: anchor.name });
 }
 
+/** Whether `text` can go in a page address: half a surrogate pair cannot, and opening such an item would throw. */
+function encodable(text: string): boolean {
+  try {
+    encodeURIComponent(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Reads a stored anchor; one that names no item it can read is `unavailable`, not the whole system. */
 export function parseAnchor(text: string): SystemAnchor {
   if (text === '') return null;
@@ -55,12 +65,13 @@ export function parseAnchor(text: string): SystemAnchor {
   } catch {
     return unavailable;
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return unavailable;
+  if (value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return unavailable;
   if (Object.keys(value).length === 0) return null;
   const { kind, name, family } = value as Partial<SystemItem>;
-  if (!KINDS.has(kind as SystemItem['kind']) || typeof name !== 'string' || name.length > 512) return unavailable;
+  if (!KINDS.has(kind as SystemItem['kind']) || typeof name !== 'string' || name.length > 512 || !encodable(name)) return unavailable;
   // A family that cannot be read is not left out: a token without one is shown among the colors.
-  if (family !== undefined && (typeof family !== 'string' || family.length > 64)) return unavailable;
+  if (family !== undefined && (typeof family !== 'string' || family === '' || family.length > 64 || !encodable(family))) return unavailable;
   return { kind: kind as SystemItem['kind'], name, ...(family === undefined ? {} : { family }) };
 }
 

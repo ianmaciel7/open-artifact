@@ -14,18 +14,24 @@ describe('comment anchors', () => {
     assert.equal(serializeAnchor(null), '{}');
   });
 
-  it('reads only the empty object and the empty string as the whole system', () => {
+  it('reads only the empty object, the empty string and null as the whole system', () => {
     assert.equal(parseAnchor('{}'), null);
     assert.equal(parseAnchor(''), null);
+    // What the host stores for a comment made with no anchor.
+    assert.equal(parseAnchor('null'), null);
   });
 
   it('keeps an anchor it cannot read as unavailable, with its text as stored', () => {
-    for (const raw of ['not json', 'null', '[]', '"ink"', '{"kind":"element","name":"x"}', '{"kind":"token"}', `{"kind":"style","name":"${'x'.repeat(513)}"}`, '{"kind":"token","family":7,"name":"ink"}', '{ "kind": "hologram" }']) {
+    for (const raw of ['not json', '[]', '"ink"', '{"kind":"element","name":"x"}', '{"kind":"token"}', `{"kind":"style","name":"${'x'.repeat(513)}"}`, '{"kind":"token","family":7,"name":"ink"}', '{"kind":"token","family":"","name":"ink"}', '{"kind":"token","family":"color","name":"\\ud800"}', '{"kind":"token","family":"\\ud800","name":"ink"}', '{ "kind": "hologram" }']) {
       const anchor = parseAnchor(raw);
       assert.deepEqual(anchor, { kind: 'unavailable', raw });
       assert.equal(serializeAnchor(anchor), raw);
       assert.equal(anchorLabel(anchor), 'Location unavailable');
     }
+  });
+
+  it('reads a family it does not know and a name in any script', () => {
+    assert.deepEqual(parseAnchor('{"kind":"token","family":"brand","name":"tinta \\ud83d\\ude00"}'), { kind: 'token', family: 'brand', name: 'tinta \u{1f600}' });
   });
 
   it('labels anchors', () => {
@@ -45,9 +51,10 @@ describe('comment anchors', () => {
   });
 
   it('does not count an unreadable anchor among the whole system’s', () => {
-    const map = threadsByAnchor([thread('{}'), thread('not json'), thread('not json')]);
+    const map = threadsByAnchor([thread('{}'), thread('not json'), thread('not json'), thread('{"kind":"token","family":"","name":"ink"}')]);
     assert.equal(map.get('{}')?.length, 1);
     assert.equal(map.get('not json')?.length, 2);
+    assert.equal(map.has(serializeAnchor({ kind: 'token', name: 'ink' })), false);
   });
 });
 
