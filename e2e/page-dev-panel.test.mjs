@@ -224,12 +224,12 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     await waitShell("document.getElementById('devPanel').hidden");
     assert.ok(await ctx.page.waitFor(`window === top && document.activeElement === ${BAR}`, 5000), 'the focus is not on the bar’s button');
     assert.equal(await barExpanded(), 'false');
-    // Enter opens it again, Tab goes through its edge and tools to its Close button, Enter there closes it: the focus is
+    // Enter opens it again, Tab goes through its edge and "Comentar na página" to its Close button, Enter there closes it: the focus is
     // back on the Dev button.
     await ctx.page.press('Enter');
     await waitShell("!document.getElementById('devPanel').hidden");
     assert.equal(await focusId(), 'devPanel');
-    for (const id of ['devEdge', 'devClose']) {
+    for (const id of ['devEdge', 'devComment', 'devClose']) {
       await ctx.page.press('Tab');
       assert.equal(await focusId(), id);
     }
