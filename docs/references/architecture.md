@@ -1565,7 +1565,9 @@ start it; this kit reads either entry and either field, and keeps the old runtim
 Shell-side, `packages/shell/src/shell/bridge.ts`, `view-channel.ts` and `lib/host-origins.ts` speak the host messages
 of `packages/protocol/src/shell.ts`. `bridge.ts` relays the page's `saved` and `leaveLosesWork` to the host as `saved`
 (deduplicated, `null` while a page loads); `caps.switcher` (`offersSwitch` in `shell/model.ts`) drops the title menu's
-Switch artifact.
+Switch artifact. Its list (`shell/library-list.ts`) is read one request at a time; a read that started before an
+`artifacts/changed` is not shown, and a failed read says so instead of showing an empty list. A list with one malformed
+item (no id of its own, or a title, owner or time the menu cannot read) counts as a failed read (`lib/api.ts`).
 
 Names from before the rename are kept in `packages/protocol/src/legacy-wire.ts` (browser storage keys also in
 `packages/runtime/src/legacy-storage.ts` and `packages/shell/src/lib/legacy-storage.ts`): the subprotocol
@@ -1600,7 +1602,9 @@ reports by then is the new one.
 Between the Shell and its framed page, `bridge.ts` speaks the chrome messages of the same file (`chrome_hello`,
 `chrome_report`, `chrome_cmd`). The Shell covers the frame while its document loads and lifts the cover on the page's
 first report, on `load` for a static page, or `FRAME_READY_FALLBACK_MS` after `load`. A static page never reports, so
-a document it navigates to shows at once, with no cover. A page that reports `ready: false` keeps the cover until it
+a document it navigates to shows at once, with no cover. A new frame that gets neither `load` nor a report within
+`FRAME_LOAD_TIMEOUT_MS` of visible time gives way to the problem state, whose Try again asks for the page anew (nothing
+retries by itself). A page that reports `ready: false` keeps the cover until it
 reports otherwise, for at most `CHROME_READY_TIMEOUT_MS`; once the page has been shown, `ready: false` is ignored until
 the frame loads another document. When the Shell itself reloads the frame (Refresh, or files changed under a static
 page), reports that come before the next `load` are the old document's and are ignored: the new one answers that

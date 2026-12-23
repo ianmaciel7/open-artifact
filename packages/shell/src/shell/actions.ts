@@ -36,6 +36,7 @@ import { installVitals, mark, takePrefetch, type Phase } from './preboot.ts';
 import { filesChanged, openExternal, renameInPage, toHost } from './bridge.ts';
 import { hostPickThumbnail, hostRename } from './details-host.ts';
 import { useShell, type WebShareState } from './store.ts';
+import { forgetLibrary } from './library-list.ts';
 import { onSampleUsed } from './usage-actions.ts';
 import { selectionLink, shareFragment } from './place.ts';
 import { refreshShares, showSnapshotProgress } from './share-actions.ts';
@@ -208,15 +209,6 @@ export async function refreshArtifact(): Promise<void> {
     followSent(artifact.requests);
   } catch {
     // Keep what we had: the bar still works on the boot.
-  }
-}
-
-/** Loads every artifact for Switch artifact. */
-export async function loadLibrary(): Promise<void> {
-  try {
-    useShell.getState().setLibrary(await api.artifacts());
-  } catch {
-    if (!useShell.getState().library) useShell.getState().setLibrary([]);
   }
 }
 
@@ -1164,7 +1156,7 @@ export function startEvents(): () => void {
     if (!boot) return;
     switch (event.type) {
       case 'artifacts/changed':
-        useShell.getState().setLibrary(null);
+        forgetLibrary();
         if (event.id !== boot.id) return;
         void refreshArtifact();
         // Handed to a session and written since: the page takes the empty state's place.
