@@ -12,7 +12,7 @@
 - **Living brand book**: Author `project/README.md` plus up to 24 extra Markdown guideline sections, topped by a live visual cover (`components/Cover/preview.html`).
 - **Live component previews & API props**: Showcase real components via `components/<Comp>/preview.html` alongside usage guidelines (`README.md`) and TypeScript prop tables (`<Comp>.d.ts`), loaded from a local component bundle (`components/bundle.js` + `bundle.css`).
 - **Organized brand asset library**: Group logos, icons, illustrations, videos, and PDFs under `project/assets/<Group>/` with configurable tile sizes (`xl` to `xs`).
-- **Auto-generated outputs**: Every save (or `open-artifacts generate`) automatically regenerates `tokens.css`, `manifest.json`, `api/` cards, and the README usage block from `tokens.json`—keeping one source of truth.
+- **Auto-generated outputs**: Every save (or `open-artifacts generate`) automatically regenerates `tokens.css`, `manifest.json`, `api/` cards, and the README usage block from `tokens.json`—keeping one source of truth. While `tokens.json` does not parse, `tokens.css`, `api/tokens.md` and the README keep describing the last tokens that did (and `generate` says why, exiting 1).
 - **Built from real sources**: Extract exact tokens, fonts, and exported components directly from an existing code repository, design tool export, or brand folder—or start lean from scratch.
 - **Cross-artifact reuse**: Other artifacts (`design`, `slides`, `data`, `motion`) install a Design System so their color/type menus, fonts, and components stay synced with your brand.
 

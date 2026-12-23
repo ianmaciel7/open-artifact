@@ -43,7 +43,7 @@ import { createTypeServer, detectType, type OpenResult } from './server.ts';
 import { ArtifactStore, writeAtomic } from './store.ts';
 import { listDesignSections, parseCanvas } from '@openartifactsai/design-core';
 import { groupUploadRecord, prepareSystemUpload } from './design-system-upload.ts';
-import { assetKey, generateSystemFiles, hasMarker, normalizeSystemIndex } from '@openartifactsai/design-system-core';
+import { assetKey, generateSystemFiles, hasMarker, normalizeSystemIndex, parseTokensFile } from '@openartifactsai/design-system-core';
 import { TYPES, contentDirOf, isTypeName, type TypeName } from './types.ts';
 import { cmdReadDb, cmdWriteDb } from './db-cli.ts';
 import { cmdShare, formatShare, sharedPort } from './share-cli.ts';
@@ -255,6 +255,7 @@ async function cmdGenerate(args: Args): Promise<number> {
     console.log('project/design-system.json is missing or not valid JSON; nothing generated.');
     return 1;
   }
+  const { error: tokensError } = parseTokensFile(files.get('tokens.json'));
   let changed = 0;
   for (const [path, content] of Object.entries(out)) {
     if (content === (files.get(path) ?? null)) continue;
@@ -263,6 +264,10 @@ async function cmdGenerate(args: Args): Promise<number> {
     else await writeAtomic(file, content);
     console.log(`${content === null ? 'removed' : 'wrote  '} project/${path}`);
     changed++;
+  }
+  if (tokensError) {
+    console.log(`project/${tokensError} Kept tokens.css, api/tokens.md and the README as they were; fix it and generate again.`);
+    return 1;
   }
   if (!changed) console.log('Generated files are up to date.');
   return 0;
