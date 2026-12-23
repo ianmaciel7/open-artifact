@@ -147,6 +147,19 @@ describe('system', () => {
     assert.ok(findings.filter((f) => f.level === 'error').every((f) => f.file === 'tokens.json'));
     assert.ok(findings.some((f) => f.file === 'components/Badge/preview.html' && f.message.includes('marker')));
   });
+
+  it('reports a font the tokens name but the system has no file for, until the file is there', () => {
+    const typed = (extra: [string, string][] = []) => new Map<string, string>([
+      ['design-system.json', JSON.stringify(emptySystemIndex('Acme UI'))],
+      ['tokens.json', JSON.stringify({ type: { fonts: [{ family: 'Acme Sans', file: 'AcmeSans.woff2', weight: '400' }] } })],
+      ['README.md', '# Acme UI\n'],
+      ...extra,
+    ]);
+    const missing = (findings: ReturnType<typeof checkDesignSystem>) =>
+      findings.filter((f) => f.level === 'error' && f.file === 'tokens.json' && f.message.includes('fonts/AcmeSans.woff2'));
+    assert.equal(missing(checkDesignSystem(typed())).length, 1);
+    assert.deepEqual(missing(checkDesignSystem(typed([['fonts/AcmeSans.woff2', 'wOF2']]))), []);
+  });
 });
 
 describe('generateSystemFiles', () => {
@@ -167,6 +180,35 @@ describe('generateSystemFiles', () => {
     assert.ok(Object.keys(out).some((path) => path.startsWith('api/components/Button')));
     assert.ok((out['README.md'] ?? '').startsWith('# Acme UI\n\nRules.'));
     assert.ok((out['README.md'] ?? '').includes(USAGE_START));
+  });
+
+  it('keeps the token card and the README block while tokens.json does not parse', async () => {
+    const { emptySystemIndex, generateSystemFiles } = await import('../src/index.ts');
+    const good = JSON.stringify({ color: { themes: [{ id: 'light', name: 'Light' }], tokens: [{ name: 'accent', value: '#c2410c', usage: 'Links' }] } });
+    const base: [string, string][] = [
+      ['design-system.json', JSON.stringify({ ...emptySystemIndex('Acme UI'), namespace: 'Acme' })],
+      ['README.md', '# Acme UI\n\nRules.\n'],
+      ['components/bundle.js', '/* @ds-bundle: {"format":1,"namespace":"Acme","components":[{"name":"Button"},{"name":"Card"}]} */\nwindow.Acme = {};\n'],
+      ['components/Button/preview.html', '<!-- @dsCard height=120 group="Actions" -->\n<div></div>\n'],
+    ];
+    const first = generateSystemFiles({ files: new Map([...base, ['tokens.json', good]]) });
+    assert.match(first['api/tokens.md']!, /--accent/);
+    assert.match(first['README.md']!, /var\(--accent\)/);
+
+    // Mid-edit: a trailing comma. A component is added meanwhile.
+    const files = new Map<string, string>([...base, ['tokens.json', `${good.slice(0, -1)},`],
+      ['components/Card/preview.html', '<!-- @dsCard height=120 group="Layout" -->\n<div></div>\n']]);
+    for (const path of ['tokens.css', 'api/tokens.md', 'api/README.md', 'README.md', 'api/components/Button.md']) files.set(path, first[path]!);
+    const out = generateSystemFiles({ files });
+    // The last good tokens stay documented, like the last good tokens.css: no card that lists no tokens.
+    for (const path of ['tokens.css', 'api/tokens.md', 'README.md']) assert.ok(!(path in out), `${path} rewritten: ${out[path]}`);
+    // The rest is generated as usual.
+    assert.match(out['api/components/Card.md'] ?? '', /# Card/);
+    assert.match(out['api/README.md'] ?? '', /api\/tokens\.md/);
+    // Listed cards whose text was not read: the token card is kept, a gone component's card removed.
+    const listed = generateSystemFiles({ files: new Map([...base, ['tokens.json', '{']]), listed: ['api/tokens.md', 'api/components/Gone.md'] });
+    assert.ok(!('api/tokens.md' in listed));
+    assert.equal(listed['api/components/Gone.md'], null);
   });
 
   it('generates nothing without a readable index', async () => {

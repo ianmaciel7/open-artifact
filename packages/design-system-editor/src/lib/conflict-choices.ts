@@ -9,7 +9,10 @@ import { useFiles } from '../state/files.ts';
 export interface ConflictEffects {
   /** Saves soon (after Keep mine). */
   schedule(): void;
-  /** Tells the viewer where their version went (after Keep as copy). */
+  /**
+   * Tells the viewer where their version went (after Keep as copy). The copy is only in the working copy then: it
+   * is saved by the next save, which confirms it.
+   */
   savedCopy(path: string): void;
 }
 

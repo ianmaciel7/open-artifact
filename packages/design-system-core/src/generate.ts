@@ -304,13 +304,16 @@ function assetsCard({ index, files }: GenerateInput): string {
   return `${lines.join('\n').trimEnd()}\n`;
 }
 
+/** The token card's project path. */
+const TOKENS_CARD = 'api/tokens.md';
+
 /** Generates every `api/` card, keyed by project path. */
 export function buildApiCards(input: GenerateInput): Record<string, string> {
   const cards: Record<string, string> = {};
   const components = listComponents(input.files).filter((component) => component.name !== 'Cover');
   const groups = listAssets(input.index, input.files.keys()).filter((group) => group.items.length);
   const hasAssets = groups.length > 0;
-  cards['api/tokens.md'] = tokensCard(input);
+  cards[TOKENS_CARD] = tokensCard(input);
   for (const component of components) cards[`api/components/${component.name}.md`] = componentCard(input, component.name);
   if (hasAssets) cards['api/assets.md'] = assetsCard(input);
   const groupPaths = new Set<string>();
@@ -384,6 +387,12 @@ export interface GenerateFilesInput {
   files: ReadonlyMap<string, string>;
   /** Title used when the index has none (the folder name). */
   fallbackTitle?: string;
+  /**
+   * Paths known to exist whose text `files` may lack (the page lists every
+   * file but reads `api/` cards only when opened). Stale `api/` cards among
+   * them are removed too.
+   */
+  listed?: Iterable<string>;
 }
 
 /**
@@ -396,10 +405,14 @@ export interface GenerateFilesInput {
  * reads ({@link isGeneratableIndex}): nothing is written over a legacy
  * system before its clean-up, nor over a newer one.
  *
+ * While `tokens.json` does not parse, the files that document it
+ * (`tokens.css`, `api/tokens.md`, the README with its usage block) are left
+ * out, so they keep describing the last tokens that did instead of none.
+ *
  * The page calls this on every save; `open-artifacts generate` calls it for
  * agents that edited files with the page closed. Both write the same bytes.
  */
-export function generateSystemFiles({ files, fallbackTitle }: GenerateFilesInput): Record<string, string | null> {
+export function generateSystemFiles({ files, fallbackTitle, listed = [] }: GenerateFilesInput): Record<string, string | null> {
   const out: Record<string, string | null> = {};
   const indexText = files.get('design-system.json');
   if (indexText === undefined) return out;
@@ -428,8 +441,12 @@ export function generateSystemFiles({ files, fallbackTitle }: GenerateFilesInput
   out['manifest.json'] = `${JSON.stringify(buildManifest(index, files, previous), null, 2)}\n`;
 
   const cards = buildApiCards(input);
-  for (const path of files.keys()) if (isGeneratedPath(path) && path.startsWith('api/') && !(path in cards)) out[path] = null;
+  for (const path of [...files.keys(), ...listed]) if (isGeneratedPath(path) && path.startsWith('api/') && !(path in cards)) out[path] = null;
   Object.assign(out, cards);
+  if (error) {
+    delete out[TOKENS_CARD];
+    return out;
+  }
 
   const { readme } = listSections(files);
   if (readme) out[readme.path] = withUsageBlock(files.get(readme.path) ?? '', usageBlock(input, cards));
