@@ -11,6 +11,7 @@ import { useModel } from '../state/model.ts';
 import { useView } from '../state/view.ts';
 import { REQUESTS, sendPrepared, sendToAgent, useAgent } from '../services/agent.ts';
 import { keepMine, saveMineAsCopy, takeTheirs } from '../services/sync.ts';
+import { redo, undo } from '../services/edit.ts';
 import { maybeSession } from '../services/session.ts';
 import { systemComments, useComments } from '../services/comments.ts';
 import { changesSinceSync, useHistory, type SyncChange } from '../services/history.ts';
@@ -58,8 +59,8 @@ export function TopBar() {
       {/* Outside a Shell the page offers its own Comments and History buttons. */}
       {commentsAvailable && !inShell ? <CommentsButton comments={systemComments} /> : null}
       {!inShell ? <HistoryButton /> : null}
-      <IconButton label="Undo" shortcut={`${MOD}Z`} icon={<Undo2 className="size-4" />} disabled={!canUndo} onClick={() => useFiles.getState().undoStep()} />
-      <IconButton label="Redo" shortcut={`${MOD}⇧Z`} icon={<Redo2 className="size-4" />} disabled={!canRedo} onClick={() => useFiles.getState().redoStep()} />
+      <IconButton label="Undo" shortcut={`${MOD}Z`} icon={<Undo2 className="size-4" />} disabled={!canUndo} onClick={undo} />
+      <IconButton label="Redo" shortcut={`${MOD}⇧Z`} icon={<Redo2 className="size-4" />} disabled={!canRedo} onClick={redo} />
       {inShell ? null : (
         <span
           title={status.available ? (status.busy ? `${status.name} is working` : `${status.name} is connected`) : 'No agent connected'}
