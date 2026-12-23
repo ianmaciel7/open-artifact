@@ -110,7 +110,11 @@ function jsonReply(status: number, body: unknown): FrameReply {
   return { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': text.length, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }, body: text };
 }
 
-/** The owner, as every request on this computer is. */
+/**
+ * The owner, as every request on this computer is. With `canDev`: nobody but the owner reaches this computer's own
+ * view (a site's links and public access open the site's copy, never this one), so an artifact that turns its Dev
+ * panel on shows it here to its owner. A snapshot's viewer, made from this one, is told otherwise.
+ */
 export function localUser(): FrameViewer {
   let name = 'You';
   try {
@@ -118,7 +122,7 @@ export function localUser(): FrameViewer {
   } catch {
     // no passwd entry
   }
-  return { id: 'local', name, avatarUrl: null, color: colorOf('local'), email: null, level: 'owner', guest: false, canComment: true };
+  return { id: 'local', name, avatarUrl: null, color: colorOf('local'), email: null, level: 'owner', guest: false, canComment: true, canDev: true };
 }
 
 function typeConfig(typeDir: string): Record<string, unknown> {
@@ -465,7 +469,8 @@ export class FrameSite extends FrameCore implements Site {
    */
   beginSnapshot(): { url: string; end(): void } {
     const credential = randomBytes(24).toString('base64url');
-    const viewer: FrameViewer = { ...localUser() };
+    // A snapshot's picture has nothing of the shell's own on it: no Dev panel either.
+    const viewer: FrameViewer = { ...localUser(), canDev: false };
     snapshotViewers.add(viewer);
     this.visits.set(credential, viewer);
     return { url: `${this.shellOrigin}/snapshot/${credential}/`, end: () => void this.visits.delete(credential) };
@@ -486,7 +491,9 @@ export class FrameSite extends FrameCore implements Site {
   override session(viewer: FrameViewer): FrameSession {
     const session = super.session(viewer);
     if (!isSnapshotViewer(viewer)) return session;
-    return { ...session, snapshot: true, comments: { available: false, count: 0 }, agent: { available: false, name: null } };
+    // …and no Dev panel: a snapshot's picture has nothing of the shell's own on it.
+    const { dev: _dev, ...rest } = session;
+    return { ...rest, snapshot: true, comments: { available: false, count: 0 }, agent: { available: false, name: null } };
   }
 
   /** A snapshot's viewer reads only: every other call is refused before the core runs it. */

@@ -83,6 +83,10 @@ test('existing Ask pane sends, receives and acknowledges through the real SQLite
     await input.press('Enter');
     assert.equal(fallback, 0);
     await input.fill('@Cl');
+    await input.press('Enter');
+    assert.equal(await input.inputValue(), '@Claude ');
+    assert.equal(fallback, 0);
+    await input.fill('@Cl');
     await input.press('ArrowDown');
     await page.getByRole('button', { name: '@Claude · Claude' }).press('Enter');
     const group = '@Claude @ChatGPT @Gemini @Dot Teste de grupo';

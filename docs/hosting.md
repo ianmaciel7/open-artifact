@@ -56,7 +56,9 @@ The product and the code use different words for the same things. The guides use
   to your agent. If your computer is off, they wait on the site.
 - **Unpublish** moves the site's copy to the site's trash. The folder stays on your computer with the latest changes.
   The trash keeps it for `OA_TRASH_DAYS` days (30 by default; `0` keeps it until its owner deletes it forever), and
-  the home page's **Settings → Trash** says how long. **Upload**, at the top of the home page (or a `.zip` dropped on
+  the home page's **Settings → Trash** says how long. **Empty trash** there (or `open-artifacts trash empty [--site <site>]
+  --dry-run`, then `--confirm`) deletes for good exactly what its preview listed: an artifact restored or moved to the
+  trash after the preview is kept, and a restore while one is being deleted is refused instead of lost. **Upload**, at the top of the home page (or a `.zip` dropped on
   it), takes a `.zip` up to the site's limit (100 MiB on Node, 32 MiB on Cloudflare) and refuses a larger one before
   sending it.
 - The home page is the [library page](library.md), titled with the site's name (its plugins' brand, else "Open

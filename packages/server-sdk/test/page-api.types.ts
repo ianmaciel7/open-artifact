@@ -10,6 +10,9 @@ type Ref = ReturnType<Db['doc']>;
 type Query = Awaited<ReturnType<ReturnType<Db['collection']>['get']>>;
 type Lease = Awaited<ReturnType<Ref['acquire']>>;
 type Room = Extract<ReturnType<typeof at<'room'>>, { available: true }>;
+type SampleImport = ReturnType<typeof at<'sample'>>;
+// `sample` is called itself, before its grant as after it.
+type WaitingSample = Extract<SampleImport, { available: false }>;
 
 export type PageTypeChecks = [
   Expect<Equal<Awaited<ReturnType<typeof load<'db'>>>, DbImport>>,
@@ -23,5 +26,8 @@ export type PageTypeChecks = [
   Expect<Equal<ReturnType<Room['peers']>[number]['by'], string | null>>,
   Expect<Equal<ReturnType<typeof at<'self'>>, ReturnType<typeof at<'artifact'>>>>,
   Expect<Equal<ReturnType<typeof at<'unknown-service'>>['missingMethod'], unknown>>,
-  Expect<Equal<Awaited<ReturnType<FramePageRuntime['use']>>, Readonly<Record<string, unknown>> | null>>
+  Expect<Equal<Awaited<ReturnType<FramePageRuntime['use']>>, Readonly<Record<string, unknown>> | null>>,
+  Expect<Equal<ReturnType<WaitingSample>, ReturnType<Extract<SampleImport, { available: true }>>>>,
+  Expect<Equal<Parameters<WaitingSample>, Parameters<Extract<SampleImport, { available: true }>>>>,
+  Expect<Equal<Awaited<ReturnType<WaitingSample['json']>>, unknown>>
 ];

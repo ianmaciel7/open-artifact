@@ -1,0 +1,138 @@
+/**
+ * Settings → Trash → Empty trash on a site's home page: when the button can be pressed, what the confirmation and the
+ * result say (all of it, part of it with what was kept by name, nothing), and the store's flow through the host: a
+ * preview first (nothing deleted), the confirmation with its count, then exactly the preview's plan; a host that
+ * cannot delete for good stops offering it.
+ */
+
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import type { TrashEmptyPreview, TrashEmptyResult } from '@openartifactsai/protocol';
+import { createLibraryApi } from '../src/lib/api.ts';
+import { translate } from '../src/lib/i18n.ts';
+import { emptyTrashNote, emptyTrashTitle, offersEmptyTrash } from '../src/home/trash.ts';
+
+describe('Empty trash: what the Trash section offers and says', () => {
+  it('offers it only with something of one’s own in the trash, on a host that deletes for good, while nothing runs', () => {
+    assert.equal(offersEmptyTrash(null, false), false, 'not loaded yet');
+    assert.equal(offersEmptyTrash([], false), false, 'empty: disabled');
+    assert.equal(offersEmptyTrash([{ mine: false }], false), false, 'nothing of one’s own');
+    assert.equal(offersEmptyTrash([{ mine: true }], false), true);
+    assert.equal(offersEmptyTrash([{ mine: true }], true), false, 'the host said it cannot (501)');
+    assert.equal(offersEmptyTrash([{ mine: true }], false, true), false, 'a preview or deletion is under way');
+  });
+
+  it('titles the confirmation with the count, and says it cannot be undone, in both languages', () => {
+    const many = emptyTrashTitle(3);
+    assert.equal(translate('en', many.key, many.vars), 'Delete 3 artifacts forever?');
+    const one = emptyTrashTitle(1);
+    assert.equal(translate('en', one.key, one.vars), 'Delete 1 artifact forever?');
+    assert.match(translate('en', 'emptyTrashBody'), /cannot be undone/);
+    assert.equal(translate('zh-CN', many.key, many.vars), '永久删除这 3 个作品？');
+    assert.match(translate('zh-CN', 'emptyTrashBody'), /无法撤销/);
+  });
+
+  it('says how it went: all of it, part of it with each one kept by name, or nothing', () => {
+    const all = emptyTrashNote({ purged: 2, results: [{ id: 'a', title: 'A', status: 'purged' }, { id: 'b', title: 'B', status: 'purged' }] });
+    assert.deepEqual(all, { tone: 'success', said: { key: 'trashEmptied', vars: { count: 2 } } });
+    assert.deepEqual(emptyTrashNote({ purged: 1, results: [{ id: 'a', title: 'A', status: 'purged' }, { id: 'b', title: 'B', status: 'gone' }] }).said, { key: 'trashEmptiedOne' }, 'what was gone already is not counted, nor kept');
+    const partly = emptyTrashNote({
+      purged: 1,
+      results: [
+        { id: 'a', title: 'A', status: 'purged' },
+        { id: 'b', title: 'Back', status: 'conflict' },
+        { id: 'c', title: '', status: 'failed', message: 'disk' },
+      ],
+    });
+    assert.equal(partly.tone, 'danger');
+    assert.equal(translate('en', partly.said.key, partly.said.vars), 'Deleted 1 forever; 2 kept: "Back", c. Restored ones are back in your library; try again for the others.');
+    assert.deepEqual(emptyTrashNote({ purged: 0, results: [] }).said, { key: 'trashNothingToEmpty' });
+  });
+
+  it('the API previews with an empty body and confirms with the plan and confirm: true', async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    const api = createLibraryApi({
+      fetch: async (url, init) => {
+        calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+        return Response.json({});
+      },
+    });
+    await api.emptyTrash();
+    await api.emptyTrash('p1');
+    assert.deepEqual(calls, [
+      { url: '/api/open-artifacts.trash.empty', body: {} },
+      { url: '/api/open-artifacts.trash.empty', body: { plan: 'p1', confirm: true } },
+    ]);
+  });
+});
+
+describe('Empty trash: the home page store through the host', () => {
+  const realFetch = globalThis.fetch;
+  const g = globalThis as unknown as Record<string, unknown>;
+  let answers: Array<(body: Record<string, unknown>) => Response> = [];
+  const sent: Array<Record<string, unknown>> = [];
+  let actions: typeof import('../src/home/actions.ts');
+  let store: typeof import('../src/home/store.ts');
+
+  before(async () => {
+    // The home page's modules read the page's globals as they load: a bare stand-in for each.
+    if (!('window' in g)) g.window = {};
+    if (!('location' in g)) g.location = new URL('https://site.example/');
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('artifacts?trashed=1')) return Response.json({ artifacts: [] });
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      sent.push(body);
+      const next = answers.shift();
+      return next ? next(body) : Response.json({ code: 'error', message: 'unexpected' }, { status: 500 });
+    }) as typeof fetch;
+    store = await import('../src/home/store.ts');
+    actions = await import('../src/home/actions.ts');
+  });
+  after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  const preview = (count: number): TrashEmptyPreview => ({ dryRun: true, count, items: [], plan: count ? 'plan-1' : '', digest: 'd', expiresAt: '', more: false });
+
+  it('a preview opens the confirmation with its count; Cancel deletes nothing', async () => {
+    sent.length = 0;
+    answers = [() => Response.json(preview(2))];
+    await actions.startEmptyTrash();
+    assert.deepEqual(store.useHome.getState().emptying, { count: 2, plan: 'plan-1' });
+    assert.deepEqual(sent, [{}], 'only the preview: nothing deleted');
+    store.useHome.getState().setEmptying(null);
+    await actions.confirmEmptyTrash(() => undefined);
+    assert.equal(sent.length, 1, 'nothing sent once cancelled');
+  });
+
+  it('the confirmation sends exactly the preview’s plan and says what was kept', async () => {
+    sent.length = 0;
+    let restored = 0;
+    const result: TrashEmptyResult = { dryRun: false, digest: 'd', purged: 1, kept: 1, failed: 0, results: [{ id: 'a', title: 'A', status: 'purged' }, { id: 'b', title: 'B', status: 'conflict' }] };
+    answers = [() => Response.json(preview(2)), () => Response.json(result)];
+    await actions.startEmptyTrash();
+    await actions.confirmEmptyTrash(() => restored++);
+    assert.deepEqual(sent, [{}, { plan: 'plan-1', confirm: true }]);
+    const note = store.useHome.getState().trashNote;
+    assert.equal(note?.tone, 'danger');
+    assert.equal(note?.said.key, 'trashEmptiedPartly');
+    assert.equal(restored, 1, 'one kept because it was restored: the library is read again');
+    assert.equal(store.useHome.getState().emptying, null);
+    assert.equal(store.useHome.getState().emptyBusy, false);
+  });
+
+  it('an empty trash says so without a confirmation; a host that cannot delete for good (501) stops offering it', async () => {
+    answers = [() => Response.json(preview(0))];
+    await actions.startEmptyTrash();
+    assert.equal(store.useHome.getState().emptying, null);
+    assert.equal(store.useHome.getState().trashNote?.said.key, 'trashNothingToEmpty');
+    answers = [() => Response.json(preview(1)), () => Response.json({ code: 'unsupported', message: 'This host cannot delete artifacts for good.' }, { status: 501 })];
+    await actions.startEmptyTrash();
+    await actions.confirmEmptyTrash(() => undefined);
+    assert.equal(store.useHome.getState().purgeUnsupported, true);
+    answers = [() => Response.json({ code: 'error', message: 'Boom' }, { status: 500 })];
+    await actions.startEmptyTrash();
+    assert.equal(store.useHome.getState().trashNote?.said.key, 'couldNotEmptyTrash');
+  });
+});

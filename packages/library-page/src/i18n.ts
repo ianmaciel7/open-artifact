@@ -290,6 +290,8 @@ export const zh = {
   'bulk.movedToOne': '已将 1 项移到“{to}”。',
   'bulk.movedOut': '已将 {count} 项移出文件夹。',
   'bulk.movedOutOne': '已将 1 项移出文件夹。',
+  'bulk.movedSome': '已将 {total} 项中的 {count} 项移到“{to}”。{why}',
+  'bulk.movedSomeOut': '已将 {total} 项中的 {count} 项移出文件夹。{why}',
 };
 
 /** A key of the dictionaries. */
@@ -580,6 +582,8 @@ export const en: Record<Key, string> = {
   'bulk.movedToOne': 'Moved 1 item to {to}.',
   'bulk.movedOut': 'Moved {count} items to No folder.',
   'bulk.movedOutOne': 'Moved 1 item to No folder.',
+  'bulk.movedSome': 'Moved {count} of {total} items to {to}. {why}',
+  'bulk.movedSomeOut': 'Moved {count} of {total} items to No folder. {why}',
 };
 
 /** Words with `{name}` placeholders filled. */

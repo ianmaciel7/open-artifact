@@ -706,6 +706,44 @@ function cssThemed(text: string): string {
   return target ? `var(--${cssIdent(target)})` : text;
 }
 
+/**
+ * What a compiled `tokens.css` declares globally, by name: each custom
+ * property (`--brand`, `--space-2`, `--font-body`, `--text-h1`) and each
+ * type style class (`.h1`), with a text that is equal exactly when two
+ * stylesheets declare it alike (a themed value lists each theme's). Every
+ * name sits on `:root`, `[data-theme]` or a bare class, with no namespace, so
+ * two systems that declare one name differently collide in a page that
+ * loads both: the later stylesheet wins (#69).
+ */
+export function tokensCssDeclarations(tokens: NormalizedTokens): Map<string, string> {
+  const out = new Map<string, string>();
+  const first = tokens.themes[0]?.id;
+  for (const token of [...tokens.colors, ...tokens.shadows]) {
+    const base = first === undefined ? undefined : token.declared[first];
+    if (base === undefined) continue;
+    const themes = tokens.themes.map((theme) => [theme.id, cssThemed(token.declared[theme.id] ?? base)]);
+    out.set(`--${cssIdent(token.name)}`, JSON.stringify(themes));
+  }
+  for (const token of [...tokens.spacing, ...tokens.radius, ...tokens.extras.flatMap((family) => family.tokens)]) {
+    out.set(`--${cssIdent(token.name)}`, token.value);
+  }
+  for (const [key, stack] of Object.entries(tokens.families)) out.set(`--font-${cssIdent(key)}`, stack);
+  const declared = new Set([...tokens.colors, ...tokens.shadows, ...tokens.spacing, ...tokens.radius, ...tokens.extras.flatMap((family) => family.tokens)].map((token) => token.name));
+  for (const group of tokens.groups) {
+    for (const style of group.styles) {
+      const italic = style.fontStyle === 'italic' ? 'italic ' : '';
+      if (!declared.has('text-' + style.name)) {
+        out.set(`--text-${cssIdent(style.name)}`, `${italic}${style.fontWeight ?? '400'} ${style.fontSize}/${style.lineHeight ?? '1.4'} ${style.family ?? 'inherit'}`);
+      }
+      out.set(`.${cssIdent(style.name)}`, JSON.stringify([
+        style.family ?? null, style.fontSize, style.lineHeight ?? '1.4', style.fontWeight ?? '400', style.letterSpacing ?? '0',
+        style.fontStyle ?? null, style.textTransform ?? null, style.opticalSize ?? null,
+      ]));
+    }
+  }
+  return out;
+}
+
 /** Compiles normalized tokens to the `tokens.css` every consumer loads. */
 export function compileTokensCss(tokens: NormalizedTokens, options: CompileOptions = {}): string {
   const lines: string[] = [];

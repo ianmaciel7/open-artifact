@@ -26,6 +26,7 @@ import { savedIdeaPath, VERSION_OPTION_LIMITS } from './ideas.ts';
 import { MAX_SVG_DATA_URL_CHARS, MAX_SVG_SOURCE_CHARS, UPLOADED_BLOB_PATH_PATTERN, normalizeImageSource } from './image-source.ts';
 import { escapedJsonByteLength } from './json.ts';
 import { normalizeClaimedAreas, normalizeElement } from './normalize.ts';
+import { BOARD_PAGES_PATH, DEFAULT_BOARD_PAGE_ID, MAX_BOARD_PAGE_TITLE_LENGTH, MAX_BOARD_PAGES, readBoardPages } from './pages.ts';
 import {
   DRAWING_STYLES,
   ELEMENT_ID_PATTERN,
@@ -306,12 +307,39 @@ export function arrowFlowFindings(arrow: Record<string, unknown>): Array<[BoardC
   return [];
 }
 
+/**
+ * Why the board cannot read a `board/pages` document, or `undefined` when it
+ * can. Mirrors `readBoardPages`, which refuses the whole list on any of these.
+ */
+export function boardPagesProblem(value: unknown): string | undefined {
+  if (readBoardPages(value) !== null) return undefined;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return 'It must be {"v": 1, "pages": [{"id", "title"}, …]}.';
+  const record = value as Record<string, unknown>;
+  if (record.v !== 1) return `"v" is ${JSON.stringify(record.v)}; it must be 1.`;
+  if (!Array.isArray(record.pages)) return '"pages" must be an array of {"id", "title"}.';
+  if (!record.pages.length) return '"pages" must hold at least one page.';
+  if (record.pages.length > MAX_BOARD_PAGES) return `"pages" holds ${record.pages.length} pages; a board has at most ${MAX_BOARD_PAGES}.`;
+  const ids = new Set<string>();
+  for (const page of record.pages as unknown[]) {
+    const entry = (page !== null && typeof page === 'object' ? page : {}) as Record<string, unknown>;
+    if (typeof entry.id !== 'string' || !ELEMENT_ID_PATTERN.test(entry.id)) return `${JSON.stringify(entry.id)} is not a page id (1–40 of A–Z a–z 0–9 _ . ~ : @ + -).`;
+    if (ids.has(entry.id)) return `The page id ${entry.id} is listed more than once.`;
+    ids.add(entry.id);
+    const title = entry.title;
+    if (typeof title !== 'string' || !title.length || title.length > MAX_BOARD_PAGE_TITLE_LENGTH || title !== title.trim()) {
+      return `The page ${entry.id} needs a "title" of 1–${MAX_BOARD_PAGE_TITLE_LENGTH} characters, without spaces at either end.`;
+    }
+  }
+  return `"pages" must include the default page ${DEFAULT_BOARD_PAGE_ID}.`;
+}
+
 /** True for paths the board reads. */
 function isKnownPath(path: string): boolean {
   return (
     path === BOARD_META_PATH ||
     path === BOARD_TIMER_PATH ||
     path === BOARD_INKS_PATH ||
+    path === BOARD_PAGES_PATH ||
     path.startsWith(BOARD_CLAIM_PREFIX) ||
     path.startsWith(`${ELEMENTS_COLLECTION}/`) ||
     IDEA_DOCUMENT_PATTERN.test(path)
@@ -320,8 +348,8 @@ function isKnownPath(path: string): boolean {
 
 /**
  * Checks a board's documents (path → parsed value). Covers the meta
- * document, sync limits, element validity, drawing order, the element cap,
- * arrow ends, inks and agent claims.
+ * document, sync limits, the page list, element validity and pages, drawing
+ * order, the element cap, arrow ends, inks and agent claims.
  */
 export function checkBoardDocuments(
   documents: ReadonlyMap<string, DocumentValue>,
@@ -366,6 +394,14 @@ export function checkBoardDocuments(
     );
   }
 
+  // Pages: a list the board cannot read is ignored whole, never rewritten.
+  const storedPages = documents.get(BOARD_PAGES_PATH);
+  const pagesProblem = storedPages === undefined ? undefined : boardPagesProblem(storedPages);
+  if (pagesProblem !== undefined) {
+    add(BOARD_PAGES_PATH, 'error', `${pagesProblem} The board ignores the list and shows every element on one page.`);
+  }
+  const pageIds = new Set((storedPages === undefined ? null : readBoardPages(storedPages))?.pages.map((page) => page.id) ?? [DEFAULT_BOARD_PAGE_ID]);
+
   // Elements against the drawing order.
   const composed = composeBoard(documents);
   for (const path of composed.dangling) {
@@ -397,6 +433,9 @@ export function checkBoardDocuments(
     }
     if (stored?.type === 'arrow') {
       for (const [level, message] of arrowFlowFindings(stored)) add(path, level, message);
+    }
+    if (stored?.pageId !== undefined && pagesProblem === undefined && !(typeof stored.pageId === 'string' && pageIds.has(stored.pageId))) {
+      add(path, 'warning', `"pageId" is ${JSON.stringify(stored.pageId)}, which is not a page of ${describe(BOARD_PAGES_PATH)}: the board shows it on the default page ${DEFAULT_BOARD_PAGE_ID}.`);
     }
     const element = normalizeElement(raw, taken);
     if (element === undefined) {

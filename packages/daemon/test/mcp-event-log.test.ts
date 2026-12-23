@@ -6,7 +6,7 @@
 
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { appendFileSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { EventLog, eventCursor, parseEventCursor } from '../src/mcp-event-log.ts';
 
@@ -66,4 +66,21 @@ test('a log made again gets a new epoch; a torn line is skipped and does not swa
 test('cursors: epoch and position, anything else is not one', () => {
   assert.deepEqual(parseEventCursor(eventCursor('0123456789ab', 42)), { epoch: '0123456789ab', seq: 42 });
   for (const bad of ['', 'x', '0123456789ab', '0123456789ab:', '0123456789ab:-1', 'zzzzzzzzzzzz:1', '0123456789ab:1:2']) assert.equal(parseEventCursor(bad), null, bad);
+});
+
+test('a line that is JSON but not an object is skipped, as the header too', () => {
+  const dir = tempDir('open-artifacts-event-log-');
+  const log = new EventLog({ dir: () => dir });
+  log.append('k', [event(1)]);
+  const epoch = log.state('k').epoch;
+  appendFileSync(log.fileOf('k'), 'null\n7\n"text"\ntrue\n[]\n');
+  assert.deepEqual(log.append('k', [event(1), event(2)]).map((e) => e.seq), [2]);
+  const state = new EventLog({ dir: () => dir }).state('k');
+  assert.equal(state.epoch, epoch);
+  assert.deepEqual(state.entries.map((e) => e.eventId), ['fb_1', 'fb_2']);
+  // A file with no header left: a new one.
+  writeFileSync(log.fileOf('k'), 'null\n');
+  const again = log.state('k');
+  assert.notEqual(again.epoch, epoch);
+  assert.equal(again.head, 0);
 });

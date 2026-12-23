@@ -21,6 +21,7 @@ import { REMOTE_NOTE } from '../src/core/mcp/tools.ts';
 import { contentOriginOf, verifyPageToken } from '../src/core/page-token.ts';
 import type { UserRecord } from '../src/core/types.ts';
 import { copyArtifactFolder } from '../src/node/copy.ts';
+import { BlobStore, blobClaims } from '../../server-sdk/src/frame/files.ts';
 import { nodeMcpServices } from '../src/node/mcp.ts';
 import { makeMcpHost, type McpHost } from './mcp-fixture.ts';
 
@@ -141,6 +142,76 @@ describe('MCP tools', () => {
       assert.equal(replay.url, result.url);
     }
     assert.equal(made.length, 2, 'rotating file authorization must not unpack twice');
+  });
+
+  it('recovers a committed attachment import after its link expired, refuses a conflicting key unread, and never publishes a refused archive', async (t) => {
+    const folder = await host.catalog.createFolder({ name: 'Archive retry destination', createdBy: ada.id });
+    const fixture = fileURLToPath(new URL('../../../test-artifacts/whiteboard/elements', import.meta.url));
+    const chunks: Buffer[] = [];
+    await writeZip(await archiveEntries(fixture), async (chunk) => { chunks.push(chunk); });
+    const zip = Buffer.concat(chunks);
+    const evil: Buffer[] = [];
+    await writeZip([...(await archiveEntries(fixture)), { name: 'elements/../../outside.txt', file: '', data: Buffer.from('escape'), size: 6, mode: 0o644, mtime: new Date('2026-01-01T00:00:00Z') }], async (chunk) => { evil.push(chunk); });
+    const traversal = Buffer.concat(evil);
+    const digest = createHash('sha256').update(zip).digest('hex');
+    const made: string[] = [];
+    const oldServices = host.services.archiveImports;
+    host.services.archiveImports = {
+      events: host.services.events,
+      typeInfo: (type) => host.services.types.get(type),
+      removeArtifact: async (id) => { await rm(join(host.dataDir, 'artifacts', id), { recursive: true, force: true }); },
+      unpack: async (id, body, format) => {
+        made.push(id);
+        return importArtifactArchive(join(host.dataDir, 'artifacts', id), id, body, [], { tarGzip: format === 'tar.gz' });
+      },
+    };
+    t.after(() => { host.services.archiveImports = oldServices; });
+    const fetched: string[] = [];
+    let expired = false;
+    t.mock.method(host.services.cimd, 'fetch', async (input: string) => {
+      fetched.push(input);
+      if (expired) return new Response(null, { status: 403 });
+      return new Response(new Uint8Array(input.includes('evil') ? traversal : zip), { headers: { 'content-type': 'application/zip' } });
+    });
+    const secret = 'https://files.oaiusercontent.com/zip?signature=private-retry';
+    const chosen = { library_folder: folder.id, idempotency_key: 'native-retry-expired', file: { file_id: 'file_retry', download_url: secret, mime_type: 'application/zip' } };
+    const first = await host.tool(adaToken, 'ArtifactImportFile', chosen);
+    assert.equal(first.error, undefined, JSON.stringify(first));
+    assert.equal(first.sha256, digest);
+    assert.deepEqual(first.operation, { idempotency_key: chosen.idempotency_key, status: 'created' });
+    // The reply was lost and the attachment's temporary link has expired since.
+    expired = true;
+    const blind = await host.tool(adaToken, 'ArtifactImportFile', chosen);
+    const blindError = blind.error as { message: string; fix?: string };
+    assert.match(String(blindError.fix), /expected_sha256/);
+    assert.doesNotMatch(JSON.stringify(blind), /private-retry|signature/);
+    const seen = fetched.length;
+    const recovered = await host.tool(adaToken, 'ArtifactImportFile', { ...chosen, expected_sha256: digest.toUpperCase() });
+    assert.equal(recovered.error, undefined, JSON.stringify(recovered));
+    assert.equal(recovered.url, first.url);
+    assert.equal(recovered.replayed, true);
+    assert.deepEqual(recovered.operation, { idempotency_key: chosen.idempotency_key, status: 'replayed' });
+    assert.equal(fetched.length, seen, 'a committed import answers without downloading again');
+    const conflict = await host.tool(adaToken, 'ArtifactImportFile', { ...chosen, expected_sha256: '0'.repeat(64) });
+    assert.equal((conflict.error as { code: string }).code, 'conflict');
+    assert.equal(fetched.length, seen, 'a conflicting key is refused before any download');
+    // Bo cannot read Ada's receipt through her key and folder.
+    const stranger = await host.tool(boToken, 'ArtifactImportFile', { ...chosen, expected_sha256: digest });
+    assert.ok(stranger.error);
+    assert.doesNotMatch(JSON.stringify(stranger), new RegExp(idOf(first.url)));
+    assert.equal(made.length, 1);
+    // A path-traversal archive is refused, and nothing of it is published or left behind.
+    expired = false;
+    const refused = await host.tool(adaToken, 'ArtifactImportFile', { ...chosen, idempotency_key: 'native-retry-traversal', file: { ...chosen.file, download_url: 'https://files.oaiusercontent.com/evil?signature=x' } });
+    assert.ok(refused.error, JSON.stringify(refused));
+    const attempt = made.at(-1)!;
+    assert.equal(await host.catalog.getArtifact(attempt), undefined);
+    await assert.rejects(readFile(join(host.dataDir, 'artifacts', attempt, '.artifact.json')));
+    await assert.rejects(readFile(join(host.dataDir, 'artifacts', 'outside.txt')));
+    const listed = await host.catalog.listArtifactSummaries({ owner: ada.id, limit: 200 });
+    const inFolder = [];
+    for (const row of listed) if (await host.catalog.artifactFolderId(row.id) === folder.id) inFolder.push(row.id);
+    assert.deepEqual(inFolder, [idOf(first.url)]);
   });
 
   it('writes a package from a GitHub release in one batch, owner only, pinned by its SHA-256', async (t) => {
@@ -571,6 +642,45 @@ describe('MCP tools', () => {
     assert.equal(await file('notes.txt'), 'n2');
   });
 
+  // #136: a person's save that lands right after an agent's write (before the host recorded what the agent saw) was
+  // taken as the agent's own version, so its next write without if_match went silently over the person's change.
+  it('remembers the version it wrote, not one a person saved just after, so its next write cannot lose that save', async (t) => {
+    const row = await host.artifact(ada, { 'index.html': 'one', 'notes.txt': 'n1' });
+    const url = `open-artifacts://artifact/${row.id}`;
+    const path = (rel: string) => join(host.dataDir, 'artifacts', row.id, rel);
+    const file = (rel: string) => readFile(path(rel), 'utf8').catch(() => null);
+    await host.tool(adaToken, 'Artifact', { action: 'read', url });
+
+    // A person's save lands after the agent's write and before the host reads the manifest again.
+    const files = host.services.files;
+    const write = files.write.bind(files);
+    const mocked = t.mock.method(files, 'write', async (...args: Parameters<typeof files.write>) => {
+      const results = await write(...args);
+      await writeFile(path('index.html'), 'person');
+      await writeFile(path('notes.txt'), 'n-person');
+      return results;
+    });
+    const mine = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'index.html': 'agent' } });
+    mocked.mock.restore();
+    assert.ok(!mine.error, JSON.stringify(mine.error));
+    assert.deepEqual(mine.written, [{ path: 'index.html', bytes: 5, sha256: sha('agent') }]);
+    assert.equal(await file('index.html'), 'person');
+
+    // The agent never saw the person's version of the file it wrote: its next write is refused, the save kept.
+    const next = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'index.html': 'agent 2' } });
+    assert.equal((next.error as { code?: string } | undefined)?.code, 'conflict', JSON.stringify(next));
+    assert.deepEqual(next.checked_against_last_read, ['index.html']);
+    assert.equal(((next.current as Record<string, { content: string }>)['index.html']).content, 'person');
+    assert.equal(await file('index.html'), 'person');
+
+    // A read shows the person's version as changed, and a write after it goes through.
+    const read = await host.tool(adaToken, 'Artifact', { action: 'read', url });
+    assert.ok((read.changed_files as string[]).includes('index.html'), JSON.stringify(read.changed_files));
+    const merged = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'index.html': 'person+agent' } });
+    assert.ok(!merged.error, JSON.stringify(merged.error));
+    assert.equal(await file('index.html'), 'person+agent');
+  });
+
   it('refuses doc/ and sheet/ writes with a fix, and the artifact\'s bookkeeping', async () => {
     const row = await host.artifact(ada, { 'doc/tabs.json': '{}' }, { type: 'docs', title: 'Doc' });
     const url = `open-artifacts://artifact/${row.id}`;
@@ -763,6 +873,41 @@ describe('MCP tools', () => {
       assert.notEqual(id, source.id);
       assert.equal((await host.catalog.getArtifact(id))?.type, 'design-system');
       assert.equal((await host.catalog.getArtifact(source.id))?.title, 'Source system');
+    } finally {
+      delete host.services.copyPage;
+      delete host.services.removeArtifact;
+    }
+  });
+
+  it('a Design System copy does not inherit the original\'s grants or general access (#73)', async () => {
+    const source = await host.artifact(ada, undefined, { type: 'design-system', title: 'Shared system' });
+    await host.catalog.upsertGrant({ artifactId: source.id, subjectKind: 'user', subject: bo.id, role: 'editor', createdBy: ada.id });
+    await host.catalog.setGeneralAccess(source.id, 'link');
+    host.services.copyPage = async ({ id, title, type }) => {
+      await host.services.create({ id, type: type ?? 'design-system', title });
+      return { files: 1, bytes: 128 };
+    };
+    host.services.removeArtifact = async () => undefined;
+    try {
+      const boRead = await host.tool(boToken, 'Artifact', { action: 'read', url: `open-artifacts://artifact/${source.id}` });
+      assert.ok(!boRead.error, 'the grantee reads the original');
+      // A grantee, even an editor, cannot copy someone else's design system.
+      const boCopy = await host.tool(boToken, 'Artifact', { action: 'copy', url: `open-artifacts://artifact/${source.id}`, copy_key: 'ds-acl-bo-01' });
+      assert.equal((boCopy.error as { code: string }).code, 'not_granted');
+      const copied = await host.tool(adaToken, 'Artifact', { action: 'copy', url: `open-artifacts://artifact/${source.id}`, copy_key: 'ds-acl-ada-01' });
+      assert.ok(!copied.error, JSON.stringify(copied));
+      const id = idOf(copied.url);
+      assert.deepEqual(await host.catalog.listGrants(id), [], 'no grant travels with the copy');
+      assert.equal((await host.catalog.getArtifact(id))?.generalAccess, 'restricted', 'the link access stays on the original');
+      const boReadsCopy = await host.tool(boToken, 'Artifact', { action: 'read', url: `open-artifacts://artifact/${id}` });
+      assert.ok(boReadsCopy.error, 'the original\'s editor cannot open the copy');
+      // Revoking on the original changes nothing on the copy, and the original stops answering the grantee.
+      await host.catalog.removeGrant(source.id, 'user', bo.id);
+      await host.catalog.setGeneralAccess(source.id, 'restricted');
+      const revoked = await host.tool(boToken, 'Artifact', { action: 'read', url: `open-artifacts://artifact/${source.id}` });
+      assert.ok(revoked.error, 'revocation is effective on the original');
+      const own = await host.tool(adaToken, 'Artifact', { action: 'read', url: `open-artifacts://artifact/${id}` });
+      assert.ok(!own.error, 'the copy\'s owner keeps it');
     } finally {
       delete host.services.copyPage;
       delete host.services.removeArtifact;
@@ -1126,6 +1271,76 @@ describe('MCP tools', () => {
       assert.equal(removed.length >= 1, true);
       assert.equal(await host.catalog.countOwnedArtifacts(ada.id), beforeOwned);
       await assert.rejects(readFile(join(rootOf(removed[removed.length - 1]), '.artifact.json')));
+    } finally {
+      delete host.services.copyPage;
+      delete host.services.removeArtifact;
+    }
+  });
+
+  it('copies assets of a design system, a whiteboard and a page with their bytes and ids, without the source\'s uploader claims', async () => {
+    const rootOf = (id: string): string => join(host.dataDir, 'artifacts', id);
+    host.services.copyPage = ({ source, id, title, type }) =>
+      copyArtifactFolder({ rooms: { rootOf }, files: host.services.files, source, id, title, type: type ?? 'page', pages: true });
+    host.services.removeArtifact = async (id: string) => {
+      await rm(rootOf(id), { recursive: true, force: true });
+    };
+    try {
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+      const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+      for (const type of ['design-system', 'whiteboard', 'page']) {
+        const source = await host.artifact(ada, { 'index.html': '<h1>Assets</h1>' }, { type, title: `Assets ${type}` });
+        const store = new BlobStore(rootOf(source.id));
+        // Two people claim the same bytes (one asset); an older record names a single uploader; one record has no claim.
+        const shared = store.upload(png, 'image/png', 'user-a');
+        store.upload(png, 'image/png', 'user-b');
+        assert.deepEqual(blobClaims(store.meta(shared.id)!), ['user-a', 'user-b']);
+        const legacy = store.upload(svg, 'image/svg+xml');
+        const legacyRecord = join(rootOf(source.id), '_blobs', `${legacy.id}.json`);
+        await writeFile(legacyRecord, `${JSON.stringify({ ...JSON.parse(await readFile(legacyRecord, 'utf8')), uploader: 'user-c' })}\n`);
+        const unclaimed = Buffer.from('{"contentType":"image/png","sizeBytes":3}\n');
+        const unclaimedId = 'ab'.repeat(16);
+        await writeFile(join(rootOf(source.id), '_blobs', unclaimedId), Buffer.from([1, 2, 3]));
+        await writeFile(join(rootOf(source.id), '_blobs', `${unclaimedId}.json`), unclaimed);
+        const brokenId = 'cd'.repeat(16);
+        await writeFile(join(rootOf(source.id), '_blobs', brokenId), Buffer.from([4]));
+        await writeFile(join(rootOf(source.id), '_blobs', `${brokenId}.json`), '{not json');
+        await writeFile(join(rootOf(source.id), '.artifact.json'), JSON.stringify({ id: source.id, type, title: `Assets ${type}` }));
+        const sourceRecords = new Map<string, string>();
+        for (const id of [shared.id, legacy.id, unclaimedId, brokenId]) sourceRecords.set(id, await readFile(join(rootOf(source.id), '_blobs', `${id}.json`), 'utf8'));
+
+        const copied = await host.tool(adaToken, 'Artifact', { action: 'copy', url: `open-artifacts://artifact/${source.id}`, copy_key: `assets-${type}-1` });
+        assert.ok(!copied.error, JSON.stringify(copied));
+        const copyId = idOf(copied.url);
+        assert.notEqual(copyId, source.id);
+        const copyStore = new BlobStore(rootOf(copyId));
+        // The same asset ids and bytes (content-addressed), so every /_blob/<id> reference still renders.
+        assert.deepEqual(await readFile(join(rootOf(copyId), '_blobs', shared.id)), png);
+        assert.deepEqual(await readFile(join(rootOf(copyId), '_blobs', legacy.id)), svg);
+        assert.deepEqual(copyStore.list().assets.map((a) => a.id).sort(), store.list().assets.map((a) => a.id).sort());
+        // No claim travels: the copy's owner holds every asset, and the source's uploaders cannot delete one as their own.
+        for (const id of [shared.id, legacy.id]) {
+          const meta = copyStore.meta(id)!;
+          assert.deepEqual(blobClaims(meta), [], `${type} ${id}`);
+          assert.equal('uploaders' in meta || 'uploader' in meta, false);
+          const before = JSON.parse(sourceRecords.get(id)!);
+          assert.equal(meta.contentType, before.contentType);
+          assert.equal(meta.sizeBytes, before.sizeBytes);
+          assert.equal(meta.createdAt, before.createdAt);
+        }
+        assert.throws(() => copyStore.delete(shared.id, 'user-a'), /Only whoever uploaded/);
+        assert.throws(() => copyStore.delete(legacy.id, 'user-c'), /Only whoever uploaded/);
+        // A record with no claim, and one the assets capability cannot read, are copied byte for byte.
+        assert.equal(await readFile(join(rootOf(copyId), '_blobs', `${unclaimedId}.json`), 'utf8'), sourceRecords.get(unclaimedId));
+        assert.equal(await readFile(join(rootOf(copyId), '_blobs', `${brokenId}.json`), 'utf8'), sourceRecords.get(brokenId));
+        // The source keeps its claims.
+        assert.deepEqual(blobClaims(store.meta(shared.id)!), ['user-a', 'user-b']);
+        assert.deepEqual(blobClaims(store.meta(legacy.id)!), ['user-c']);
+        for (const [id, text] of sourceRecords) assert.equal(await readFile(join(rootOf(source.id), '_blobs', `${id}.json`), 'utf8'), text);
+        // A retry of the same request is the same copy.
+        const retried = await host.tool(adaToken, 'Artifact', { action: 'copy', url: `open-artifacts://artifact/${source.id}`, copy_key: `assets-${type}-1` });
+        assert.equal(retried.reused, true);
+        assert.equal(retried.url, copied.url);
+      }
     } finally {
       delete host.services.copyPage;
       delete host.services.removeArtifact;

@@ -255,7 +255,7 @@ describe('types on a Node site', () => {
 
   it('says it keeps types in hello, and who may publish', async () => {
     const hello = (await (await link('hello', { as: 'member' })).json()) as LinkHello;
-    assert.deepEqual(hello.features, { requests: 1, pages: 1, types: 1, share: 1, folders: 1 });
+    assert.deepEqual(hello.features, { requests: 1, trash: 1, pages: 1, types: 1, share: 1, folders: 1 });
     assert.equal(hello.typesPublish, 'admins');
   });
 

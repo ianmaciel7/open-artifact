@@ -19,7 +19,8 @@
 }
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans", "Microsoft YaHei", sans-serif;
+  /* The chrome: the bundled Inter (editor-kit declares it as "Inter Variable"), then the cells' stack. */
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-weight-control: 500;
   --radius-chip: calc(var(--ui-h-control-nested) / 4);
@@ -197,7 +198,9 @@
 
   /* Type. */
   --ui-font-sans: var(--font-sans);
-  --ui-font-sans-display: var(--font-sans);
+  /* Cell text, as drawn and measured (grid/cell-faces.ts): the workbook's content, so it keeps this stack whatever the chrome asks for. */
+  --ui-font-cells: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans", "Microsoft YaHei", sans-serif;
+  --ui-font-sans-display: var(--ui-font-cells);
   --ui-font-mono: var(--font-mono);
   --ui-font-size-caption: calc(0.6875rem * var(--ui-rem-scale));
   --ui-font-size-footnote: calc(0.75rem * var(--ui-rem-scale));

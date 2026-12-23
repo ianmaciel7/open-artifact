@@ -21,6 +21,8 @@ import {
   FOLDER_FOLLOWS,
   FOLDER_ID,
   FOLDER_LIMITS,
+  FOLDER_REF_ROLES,
+  FOLDER_REFS_MAX,
   MOVE_REFUSAL_ERRORS,
   OpenArtifactsError,
   artifactIdOf,
@@ -39,6 +41,9 @@ import {
   type FolderCan,
   type FolderFollow,
   type FolderRecord,
+  type FolderRef,
+  type FolderRefRole,
+  type FolderRefView,
   type FolderShare,
   type FolderShareEnded,
   type FolderSource,
@@ -76,7 +81,7 @@ function notFound(what: string): OpenArtifactsError {
 }
 
 function refused(code: string, message: string, fix?: string): OpenArtifactsError {
-  const bad: string[] = [FOLDER_ERRORS.nameInvalid, FOLDER_ERRORS.homeInvalid, FOLDER_ERRORS.descriptionInvalid];
+  const bad: string[] = [FOLDER_ERRORS.nameInvalid, FOLDER_ERRORS.homeInvalid, FOLDER_ERRORS.descriptionInvalid, FOLDER_ERRORS.refsInvalid];
   return new OpenArtifactsError(code, message, { status: bad.includes(code) ? 400 : 409, ...(fix ? { fix } : {}) });
 }
 
@@ -104,6 +109,52 @@ function descriptionOf(raw: unknown): string {
   return checked.description;
 }
 
+const isRefRole = (value: unknown): value is FolderRefRole => FOLDER_REF_ROLES.includes(value as FolderRefRole);
+
+/** The references the file gives, as far as they are ones: a bad entry, or a second one of an artifact, is left out. */
+function refsInFile(raw: unknown): FolderRef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: FolderRef[] = [];
+  const seen = new Set<string>();
+  for (const one of raw) {
+    if (!isObject(one) || typeof one.artifact !== 'string' || !ARTIFACT_ID.test(one.artifact) || !isRefRole(one.role) || seen.has(one.artifact)) continue;
+    seen.add(one.artifact);
+    out.push({ artifact: one.artifact, role: one.role, addedAt: typeof one.addedAt === 'string' ? one.addedAt : '' });
+  }
+  return out;
+}
+
+/**
+ * The references a request gives, checked against those the folder keeps (`current`): the whole list, in order. A
+ * reference kept already stays whatever became of its artifact (so one in the trash or gone can still be reordered or
+ * removed) and keeps its `addedAt`; a new one must name an artifact of the library (`exists`).
+ */
+function refsOf(raw: unknown, current: readonly FolderRef[], exists: (id: string) => boolean, now: string): FolderRef[] {
+  if (raw === null) return [];
+  const bad = (message: string) =>
+    refused(FOLDER_ERRORS.refsInvalid, message, `refs is the whole list, in order: [{ "artifact": "<art_… id or url>", "role": "${FOLDER_REF_ROLES.join('" | "')}" }], or null to clear it.`);
+  if (!Array.isArray(raw)) throw bad('refs is a list of references, or null.');
+  if (raw.length > FOLDER_REFS_MAX) throw bad(`A folder keeps ${FOLDER_REFS_MAX} references at most.`);
+  const kept = new Map(current.map((ref) => [ref.artifact, ref]));
+  const out: FolderRef[] = [];
+  const seen = new Set<string>();
+  for (const one of raw) {
+    if (!isObject(one)) throw bad('Each reference is { artifact, role }.');
+    const artifact = typeof one.artifact === 'string' ? artifactIdOf(one.artifact) : null;
+    if (!artifact) throw bad(`${JSON.stringify(one.artifact)} is not an artifact's id or url.`);
+    if (!isRefRole(one.role)) throw bad(`${JSON.stringify(one.role)} is not a role: ${FOLDER_REF_ROLES.join(', ')}.`);
+    if (seen.has(artifact)) throw bad(`${artifact} is named twice: a folder references an artifact once.`);
+    seen.add(artifact);
+    const before = kept.get(artifact);
+    if (!before && !exists(artifact)) throw bad(`The library has no artifact ${artifact} to reference.`);
+    out.push({ artifact, role: one.role, addedAt: before?.addedAt || now });
+  }
+  return out;
+}
+
+const sameRefs = (a: readonly FolderRef[], b: readonly FolderRef[]): boolean =>
+  a.length === b.length && a.every((ref, i) => ref.artifact === b[i]!.artifact && ref.role === b[i]!.role);
+
 /** The checked `follow`, or the refusal. */
 function followOf(raw: unknown): FolderFollow {
   if (!FOLDER_FOLLOWS.includes(raw as FolderFollow)) throw new OpenArtifactsError('invalid_argument', 'follow: off, suggest or auto.');
@@ -115,6 +166,8 @@ function sharingPartsOf(r: Record<string, unknown>): Partial<FolderRecord> {
   const out: Partial<FolderRecord> = {};
   if (typeof r.description === 'string' && r.description) out.description = r.description;
   if (typeof r.home === 'string' && r.home) out.home = r.home;
+  const refs = refsInFile(r.refs);
+  if (refs.length) out.refs = refs;
   const source = sourceOf(r.source);
   if (source) out.source = source;
   if (FOLDER_FOLLOWS.includes(r.follow as FolderFollow)) out.follow = r.follow as FolderFollow;
@@ -157,6 +210,8 @@ export interface FolderChange {
   description?: unknown;
   /** `null` clears it. */
   home?: unknown;
+  /** The whole list of references, in order; `null` or empty clears them. */
+  refs?: unknown;
   follow?: unknown;
 }
 
@@ -295,6 +350,18 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
     return this.artifacts.list().map((artifact) => ({ id: artifact.id, folderId: artifact.folderId ?? null }));
   }
 
+  /**
+   * A folder's references as they resolve now, by id: an artifact of the library shows its title and folder; one in the
+   * trash or gone shows only that, nothing of what it was.
+   */
+  refViews(record: FolderRecord): FolderRefView[] {
+    return (record.refs ?? []).map((ref): FolderRefView => {
+      const artifact = this.artifacts.get(ref.artifact);
+      if (artifact) return { ...ref, state: 'available', title: artifact.title, folderId: this.liveId(artifact.folderId) };
+      return { ...ref, state: this.artifacts.trashed(ref.artifact) ? 'trashed' : 'missing' };
+    });
+  }
+
   /** Tells the pages that something a view shows changed without a write (a new suggestion). */
   touch(): void {
     this.emit('changed');
@@ -328,6 +395,7 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
       can: [...LOCAL_CAN],
       ...(record.description ? { description: record.description } : {}),
       home: folderHomeOf(record, artifacts),
+      ...(record.refs?.length ? { refs: this.refViews(record) } : {}),
       ...(record.source ? { source: record.source } : {}),
       follow: record.follow ?? 'suggest',
       ...(sharedBy.length ? { sharedBy } : {}),
@@ -381,8 +449,8 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
   }
 
   /**
-   * Renames, pins or unpins a folder, or changes its description, home page or `follow`. A rename and a change of the
-   * description or the home page move `updatedAt`; pinning and `follow` do not (they are not changes of what the
+   * Renames, pins or unpins a folder, or changes its description, home page, references or `follow`. A rename and a
+   * change of the description, the home page or the references move `updatedAt`; pinning and `follow` do not (they are not changes of what the
    * folder shows, and the order by time stays put). Nothing to change answers the folder as it is, unwritten.
    */
   update(id: string, change: FolderChange, etag?: unknown): FolderRecord {
@@ -406,18 +474,20 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
       home = artifact;
     }
     const follow = change.follow === undefined ? undefined : followOf(change.follow);
+    const now = new Date().toISOString();
+    const refs = change.refs === undefined ? undefined : refsOf(change.refs, record.refs ?? [], (artifact) => !!this.artifacts.get(artifact), now);
     if (stale(record, etag)) throw staleError(record);
     const renamed = name !== undefined && name !== record.name;
     const pin = typeof change.pinned === 'boolean' && change.pinned !== !!record.pinnedAt ? change.pinned : undefined;
     const described = description !== undefined && description !== (record.description ?? '');
     const homed = home !== undefined && home !== (record.home ?? null);
     const followed = follow !== undefined && follow !== (record.follow ?? 'suggest');
-    if (!renamed && pin === undefined && !described && !homed && !followed) return record;
-    const now = new Date().toISOString();
+    const referenced = refs !== undefined && !sameRefs(refs, record.refs ?? []);
+    if (!renamed && pin === undefined && !described && !homed && !followed && !referenced) return record;
     const next: FolderRecord = {
       ...record,
       ...(renamed ? { name: name! } : {}),
-      ...(renamed || described || homed ? { updatedAt: now } : {}),
+      ...(renamed || described || homed || referenced ? { updatedAt: now } : {}),
       ...(pin !== undefined ? { pinnedAt: pin ? now : null } : {}),
       ...(followed ? { follow } : {}),
       etag: record.etag + 1,
@@ -429,6 +499,10 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
     if (homed) {
       if (home) next.home = home;
       else delete next.home;
+    }
+    if (referenced) {
+      if (refs!.length) next.refs = refs;
+      else delete next.refs;
     }
     this.write(loaded, loaded.folders.map((folder) => (folder.id === id ? next : folder)));
     return next;
