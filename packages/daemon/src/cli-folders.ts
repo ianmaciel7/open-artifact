@@ -106,7 +106,8 @@ const everyValueOf = (args: string[], name: string): string[] => {
 /** One checkpoint source as text: one that is not available shows by id only, and says it is not. */
 function sourceLine(source: FolderCheckpointSourceView, at: number): string {
   const role = source.role ? `, ${source.role}` : ', no longer a reference';
-  if (source.state === 'available') return `  ${at}. ${source.title ?? source.artifact} (${source.artifact})${role}`;
+  const since = source.sinceCheckpoint === 'changed' ? ', changed since this checkpoint was recorded' : source.sinceCheckpoint === 'unchanged' ? ', unchanged since this checkpoint was recorded' : ', not known whether it changed since';
+  if (source.state === 'available') return `  ${at}. ${source.title ?? source.artifact} (${source.artifact})${role}${since}`;
   return `  ${at}. ${source.artifact}${role}: ${source.state === 'trashed' ? 'in the trash' : 'no longer in the library'}, not available`;
 }
 
@@ -125,7 +126,7 @@ export function folderHandoffText(view: FolderView): string {
     ...list('Decisions', c.decisions),
     ...list('Open questions', c.questions),
     ...(c.sources.length ? ['Open these as they are now (no revision is pinned):', ...c.sources.map((s, i) => sourceLine(s, i + 1))] : ['Sources: none selected.']),
-    'Unknown: whether anyone has opened or read these sources, and what changed in them since the checkpoint; it records only what was written here.',
+    'Unknown: whether anyone has opened or read these sources, and what changed in a source marked changed (unchanged means the same file paths, sizes and modification times, not that what they hold was compared); it records only what was written here.',
   ].join('\n');
 }
 

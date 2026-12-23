@@ -27,8 +27,8 @@
  * half-written.
  */
 
-import { randomUUID } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { CheckFinding, TypeName } from './types.ts';
 
@@ -76,6 +76,53 @@ export interface SystemDiff {
 export interface SyncResult extends SystemDiff {
   copied: string[];
 }
+
+/** A source system's folder as it is on disk (links resolved), for showing and confirming. */
+export function sourceFolder(source: string): string {
+  try {
+    return realpathSync(source);
+  } catch {
+    return resolve(source);
+  }
+}
+
+/**
+ * A short, stable token for what a sync of one copy would do now: the source
+ * folder (links resolved), the sorted files it would copy with the sha256 of
+ * each source file's bytes, and the sorted files gone from the source. A sync
+ * that names it copies only while all of that is still the same. `bytes`:
+ * the source bytes a comparison read for each changed file, hashed in place
+ * of reading the file again, so the token covers what a sync would write.
+ */
+export function syncToken(diff: SystemDiff, bytes?: ReadonlyMap<string, Buffer>): string {
+  const project = diff.source ? join(diff.source, 'project') : '';
+  const changed = [...diff.changed].sort().map((rel) => {
+    let sha = '';
+    try {
+      sha = createHash('sha256').update(bytes?.get(rel) ?? readFileSync(join(project, ...rel.split('/')))).digest('hex');
+    } catch {
+      // Unreadable now: the empty fingerprint still changes the token once it is readable again.
+    }
+    return [rel, sha];
+  });
+  const removed = [...diff.removed].sort();
+  return createHash('sha256').update(JSON.stringify({ source: diff.source ? sourceFolder(diff.source) : null, changed, removed })).digest('hex').slice(0, 32);
+}
+
+/** The title in a source system's `project/design-system.json`, when it has one. */
+export function sourceTitle(source: string): string | undefined {
+  const index = join(source, 'project', SYSTEM_INDEX);
+  if (!plain(index, 'file')) return undefined;
+  try {
+    const title = (JSON.parse(readFileSync(index, 'utf8')) as { title?: unknown } | null)?.title;
+    return typeof title === 'string' && title.trim() ? title.trim().slice(0, 200) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A sync named a source folder or changes other than the ones it would copy now: nothing was copied. */
+export class SourceChangedError extends Error {}
 
 /** The index's `designSystems` entries that name a usable folder. */
 export function readRecords(project: string, indexFile: string): SystemRecord[] {
@@ -280,13 +327,22 @@ function stamp(project: string, indexFile: string, updates: Map<string, { copied
  * are), then stamps the records that changed and records which of the copy's
  * files came from the source (`files`). A record whose files and copy are unchanged is left as
  * it is, and so is a system with an `invalid` file: nothing of it is copied
- * or stamped. `check`: only compare.
+ * or stamped. `check`: only compare. `sourceToken`: copy only when every copy's
+ * {@link syncToken} is that token (the same source folder, files to copy,
+ * their source bytes and files gone from the source), taken over the bytes it
+ * compared and would write; otherwise throw {@link SourceChangedError} before
+ * copying or stamping anything.
  */
-export function syncSystems(root: string, type: TypeName, opts: { namespace?: string; from?: string; check?: boolean } = {}): SyncResult[] {
+export function syncSystems(root: string, type: TypeName, opts: { namespace?: string; from?: string; check?: boolean; sourceToken?: string } = {}): SyncResult[] {
   const indexFile = SYSTEM_RECORD_INDEX[type];
   if (!indexFile) throw new Error(`ds-sync works on designs and decks; this is a ${type}.`);
   const project = join(root, 'project');
   const comparisons = compareAll(project, root, indexFile, opts.namespace, opts.from);
+  if (!opts.check && opts.sourceToken !== undefined) {
+    for (const { diff, bytes } of comparisons) {
+      if (!diff.source || syncToken(diff, bytes) !== opts.sourceToken) throw new SourceChangedError(`The source of ds/${diff.namespace}/ or its changes are not the ones that were confirmed${diff.source ? ` (it is now ${sourceFolder(diff.source)}, ${diff.changed.length} changed)` : ''}. Nothing was copied.`);
+    }
+  }
   const results: SyncResult[] = [];
   const updates = new Map<string, { copiedAt?: string; files?: string[] }>();
   const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');

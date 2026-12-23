@@ -12,7 +12,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { LINK_API_PREFIX, OpenArtifactsError, adoptLegacyPath, titleInHtml, withLegacyMarker, type DaemonHealth, type OpenArtifactsErrorCode } from '@openartifactsai/protocol';
-import { archiveEntries, ArchiveTooLarge, attachmentHeader, HttpError, importArchive, isTypeName, readArtifactTitle, TYPES, withoutDevNotes, writeZip } from '@openartifactsai/type-server';
+import { archiveEntries, ArchiveNameClash, ArchiveTooLarge, attachmentHeader, checkArchiveNames, HttpError, importArchive, isTypeName, readArtifactTitle, TYPES, withoutDevNotes, writeZip } from '@openartifactsai/type-server';
 import { APP_MAX_BODY_BYTES, appRouter, createAppHandler, siteTypeRoutes, guardAppOrigin, IMPORT_MAX_BYTES, isPotentiallyTrustworthyOrigin, type AppCtx, type AppServices } from '../core/app/index.ts';
 import { ensureOwnerKey } from '../core/auth/owner-key.ts';
 import type { ProviderDeps } from '../core/auth/provider.ts';
@@ -219,8 +219,11 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
       try {
         entries = await archiveEntries(root);
         if (options?.forOthers) entries = await withoutDevNotes(entries);
+        // Before the 200: a clash found by `writeZip` would only break the stream it had started.
+        checkArchiveNames(entries);
       } catch (error) {
         if (error instanceof ArchiveTooLarge) return json({ code: 'too_large', message: error.message }, { status: 413 });
+        if (error instanceof ArchiveNameClash) return json({ code: 'conflict', message: error.message }, { status: 409 });
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw httpError('not_found', 'The artifact\'s folder is missing on this host.', { status: 404 });
         throw error;
       }

@@ -51,7 +51,9 @@ test('the startup line says how sample is answered', () => {
 test("connect-src: the listed endpoints, else https (and this computer's http), nothing when off", async () => {
   assert.equal(sampleConnectSrc({ appOrigin: 'https://a.example.com', sample: { mode: 'off' } }), '');
   assert.equal(sampleConnectSrc({ appOrigin: 'https://a.example.com', sample: { mode: 'viewer-key', endpoints: ['https://api.example.com', 'https://m.example.net'] } }), 'https://api.example.com https://m.example.net');
-  assert.equal(sampleConnectSrc({ appOrigin: 'https://a.example.com', sample: { mode: 'viewer-key' } }), 'https: http://localhost:* http://127.0.0.1:* http://[::1]:*');
+  assert.equal(sampleConnectSrc({ appOrigin: 'https://a.example.com', sample: { mode: 'viewer-key' } }), 'https: http://localhost:* http://127.0.0.1:*');
+  // A CSP source cannot be an IPv6 address: a browser ignores one and warns in the console on every page.
+  assert.doesNotMatch(sampleConnectSrc({ appOrigin: 'https://a.example.com' }), /\[/);
   assert.equal(sampleConnectSrc({ appOrigin: 'http://localhost:4900', sample: { mode: 'viewer-key' } }), 'https: http:');
   const config = { appOrigin: 'https://a.example.com', contentOrigin: 'https://{id}.content.example.net' };
   assert.match(connectSrc(await pageCsp('', { ...config, sample: { mode: 'viewer-key', endpoints: ['https://api.example.com'] } }, 'art_0123456789')), /'self' https:\/\/art-0123456789\.content\.example\.net wss:\/\/art-0123456789\.content\.example\.net https:\/\/api\.example\.com$/);

@@ -458,6 +458,57 @@ describe('type server', () => {
     await assert.rejects(cli('design-section-move', folder, 'flow', '1', '1'), /design-section-move <dir> <id> <x> <y> <sha256>/);
   });
 
+  it('creates a section through the local CLI on a page, without moving or adopting artboards', async () => {
+    const folder = join(dir, 'Section create');
+    const opened = await server.open({ root: folder, type: 'design' });
+    const canvasPath = join(folder, 'project', 'canvas.json');
+    const seed = JSON.parse(await readFile(canvasPath, 'utf8'));
+    seed.extra = { retained: true };
+    seed.pages = [{ id: 'home', name: 'Home' }, { id: 'flows', name: 'Flows' }];
+    seed.boards = {
+      'a.dc.html': { x: 10, y: 20, w: 100, h: 80, page: 'flows', future: 1 },
+      'b.dc.html': { x: 200, y: 40, w: 120, h: 90 },
+    };
+    seed.order = ['a.dc.html', 'b.dc.html'];
+    delete seed.sections;
+    await writeFile(canvasPath, JSON.stringify(seed));
+    const state = join(dir, 'section-create-cli-state');
+    await mkdir(state);
+    await writeFile(join(state, 'server.json'), JSON.stringify({ pid: process.pid, url: new URL(opened.url).origin, secret, version: 1 }));
+    const cli = (...args: string[]) => promisify(execFile)(process.execPath, [fileURLToPath(new URL('../src/cli.ts', import.meta.url)), ...args], {
+      env: { ...process.env, OPEN_ARTIFACTS_TYPE_SERVER_HOME: state },
+    });
+    type Listed = { id: string; title: string; page: string | null; x: number; y: number; w: number; h: number; artboards: string[] };
+    const list = async () => JSON.parse((await cli('design-sections', folder)).stdout) as { sha256: string; sections: Listed[] };
+    const onDisk = async () => JSON.parse(await readFile(canvasPath, 'utf8'));
+    const expected = structuredClone(seed);
+
+    // A frame on a named page; artboards inside its bounds do not become members, and nothing moves.
+    let read = await list();
+    const created = JSON.parse((await cli('design-section-create', folder, 'flow', 'Checkout flow', '0', '0', '400', '200', '--page', 'flows', read.sha256)).stdout) as { id: string; sha256: string };
+    assert.deepEqual(created, { id: 'flow', sha256: sha256(await readFile(canvasPath)) });
+    expected.sections = { v: 1, items: { flow: { title: 'Checkout flow', x: 0, y: 0, w: 400, h: 200, page: 'flows' } } };
+    assert.deepEqual(await onDisk(), expected, 'Only the new frame was written');
+    assert.deepEqual((await list()).sections, [{ id: 'flow', title: 'Checkout flow', page: 'flows', x: 0, y: 0, w: 400, h: 200, artboards: [] }]);
+    await assert.rejects(cli('design-section-create', folder, 'other', 'Other', '0', '0', '100', '100', read.sha256), /Canvas changed/);
+
+    // Refused: an id in use, an unknown page, a frame below the minimum size. Nothing is written.
+    read = await list();
+    await assert.rejects(cli('design-section-create', folder, 'flow', 'Again', '0', '0', '100', '100', read.sha256), /invalid canvas or values/);
+    await assert.rejects(cli('design-section-create', folder, 'lost', 'Lost', '0', '0', '100', '100', '--page', 'missing', read.sha256), /invalid canvas or values/);
+    await assert.rejects(cli('design-section-create', folder, 'tiny', 'Tiny', '0', '0', '12', '100', read.sha256), /invalid canvas or values/);
+    assert.equal(sha256(await readFile(canvasPath)), read.sha256);
+
+    // Without --page the frame lands on the first page, and design-section-add then fills it.
+    const second = JSON.parse((await cli('design-section-create', folder, 'home-row', 'Home row', '180', '0', '300', '200', read.sha256)).stdout) as { sha256: string };
+    expected.sections.items['home-row'] = { title: 'Home row', x: 180, y: 0, w: 300, h: 200 };
+    assert.deepEqual(await onDisk(), expected);
+    await assert.rejects(cli('design-section-add', folder, 'home-row', 'a.dc.html', second.sha256), /invalid canvas or values/, 'A member stays on the section page');
+    await cli('design-section-add', folder, 'home-row', 'b.dc.html', second.sha256);
+    assert.deepEqual((await list()).sections.find(item => item.id === 'home-row'), { id: 'home-row', title: 'Home row', page: 'home', x: 180, y: 0, w: 300, h: 200, artboards: ['b.dc.html'] });
+    await assert.rejects(cli('design-section-create', folder, 'x', 'X', '0', '0', '100'), /design-section-create <dir> <id> <title> <x> <y> <width> <height> \[--page <page>\] <sha256>/);
+  });
+
   it('carries what the agent asks to show to the open pages, once per request', async () => {
     const call = (args: Record<string, unknown>): Promise<Response> =>
       fetch(new URL('/__open-artifacts/actions/show', page), {

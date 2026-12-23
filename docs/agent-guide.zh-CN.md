@@ -117,6 +117,7 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
 5. **校验**
    - 对支持校验的类型运行 `Artifact {action: "call", url, name: "check"}`，修复所有报错。
    - 需要视觉检查且环境支持看图时，可调用 `Artifact {action: "call", url, name: "snapshot"}`（Motion 支持 `stills`）。自由页面和所有页面型类型可以带 `args: {width, height, scheme}`（`scheme` 为 `light` 或 `dark`），该操作只读。请查看本地截图，或在获准的情况下用浏览器打开临时只读预览链接。不要公开该链接。在站点上，page 作品只把该链接给所有者和编辑者，以匿名查看者的身份显示，写入一律拒绝，也没有可以代替的 `check`。若无法查看，请明确说明未进行视觉验证。
+   - 说做完之前，如果该类型有 `check`，且它的说明没有另作规定，在最后一次写入（包括返工）之后再运行一次。
 6. **向用户展示页面**
    - 若创建结果已返回 `open: "after_first_write"`，写入后宿主会自动打开页面。
    - 否则，在内容就绪后（对于 `motion` 粗剪或 `docs` 骨架等支持实时观看进度的类型，在第一批可播放/可预览内容写入后立即展示），只要应用提供内置浏览器（浏览器面板、标签页或 `browser` 子代理），**默认在内置浏览器中打开 `view_url`**。不要用 `ShowArtifact` 替代内置浏览器（`ShowArtifact` 只会在对话中渲染一张内联卡片，不会打开浏览器标签页，且长任务中容易折叠或被后续步骤淹没）。
@@ -124,7 +125,7 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
    - 人在 Open Artifacts Desktop 的设置里打开了 **agent 做的作品在这个 App 里打开**（默认关）时，`Artifact {action: "open"}` 原本打开浏览器的那一步改交给这个 App：在 App 里开一个标签页（App 没在运行时，用作品的 `open-artifacts://` 链接启动它；启动失败就回到浏览器）。这时结果里是 `opened_in: "desktop"`。自己显示页面的应用不受影响。这个设置只有人能改：在 agent 的会话里，daemon 会拒绝。
    - daemon 打不开这台电脑的浏览器（没有屏幕，比如在服务器上），或者你在 Orca 服务器（有屏幕的也算）的终端里，而这里有 Orca 的命令行时，`Artifact {action: "open"}` 会在包含你工作文件夹的 Orca 工作区里把页面开成一个标签页，已经开着就切到前面。用 Remote Orca Server 时，这个标签页显示在和它配对的 Orca 桌面端上。这时结果里是 `opened_in: "orca"`。`OPEN_ARTIFACTS_BROWSER=orca` 让有屏幕的电脑也这样做，`OPEN_ARTIFACTS_BROWSER=none` 关掉所有自动打开，`OPEN_ARTIFACTS_ORCA` 指定 Orca 的命令行（或写 `off`）。
 7. **简短汇报**
-   - 用一两句话说明做了什么，并提醒用户可以直接在页面编辑、留评论并点 **Send to agent**。无论页面是否已自动打开，最终回复中都应附上 `view_url` 链接，方便用户随时打开或回到页面。
+   - 用几句简短的话说明做了什么，并提醒用户可以直接在页面编辑、留评论并点 **Send to agent**。无论页面是否已自动打开，最终回复中都应附上 `view_url` 链接，方便用户随时打开或回到页面。然后只在确有内容时说明：下一步、需要用户提供什么、你做了哪些假设、哪些没有核实（类型说明要求检查而你无法检查的内容，以及你没有把握的数字或链接）。
 
 ## 4. 修改已有作品与防止覆盖
 
@@ -160,7 +161,7 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
 在评论框里（新评论、回复或编辑时）可以输入 `@` 点名房间里的人；有会话在等这份作品时也可以点名 agent。点名 agent 的评论会像 **Send to agent** 一样发给你，被点名的人记在消息的 `to` 里。在 Docs 的已有线程里，只要提交时勾选 **Send to agent**，用户直接写下的追问也会发给你。评论可以编辑，每种类型的 All comments 面板里都有 **Add comment** 输入框。
 
 标准处理步骤：
-1. 读取评论线程：`ArtifactComments {action: "read", url}`。指定单条线程时，可以用完整 ID，也可以用至少三个字符的唯一前缀。两种写法遵循相同的回复和状态变更规则。
+1. 读取评论线程：`ArtifactComments {action: "read", url}`。指定单条线程时，可以用完整 ID，也可以用至少三个字符的唯一前缀。两种写法遵循相同的回复和状态变更规则。动手修改之前先读完发给你的所有未处理线程；某条不清楚时，先在它的线程里询问（不带 `resolve`），再做依赖它的部分。
 2. 如果评论指代当前画面（“这个卡片”“把它加宽”）而锚点不够明确，调用 `Artifact {action: "call", url, name: "context"}` 查看用户当前视角和选中项。
 3. 重新读取作品最新内容（用户可能在留评论的同时手动改了页面）。
 4. 完成修改，必要时运行 `check`。
@@ -264,6 +265,6 @@ PNG，或者重画；数据看板按它的数据来源重做成一个 `data` 作
 
 仅在用户要求时使用 `ArtifactFolders` 列出、读取、创建、重命名、移动或删除空文件夹。移动到根目录明确传入 `to: null`。更改访问权限的移动需要用户确认预览。创建作品使用 `library_folder` 和稳定的 `idempotency_key`，重试时复用同一键；完成后独立读取确认实际位置，未完成的创建应核对原 ID，避免重复创建。
 
-如果当前 MCP 目录提供 `ArtifactImportFile`，并且客户端能通过附件输入提供用户选中的 ChatGPT 文件，可以将原生 ZIP 或 TAR.GZ（压缩后最多 8 MiB）导入自己拥有的私有文件夹。传入 `library_folder` 和真实的 `file`，重试时复用 `idempotency_key`。可选的 `expected_sha256` 校验压缩归档字节，可选的 `type` 必须匹配检测结果。保存首次调用返回的 `sha256`，每次重试都作为 `expected_sha256` 传入：已提交的导入会直接返回同一作品（`replayed: true`、`operation.status: "replayed"`），不会再次下载附件，即使其临时链接已过期；若同一键用于不同的字节、文件夹、类型或标题，会在下载前被拒绝。同一键绝不会创建第二个作品，即使第一个已被删除。仍在进行中的键返回冲突并说明何时重试；崩溃的尝试留下的占用在 10 分钟后过期，之后的重试会清理其残留并只导入一次。被拒绝或失败的导入不会发布任何内容，错误信息也不会回显附件链接或其字节。不要代填本地路径、Library ID、公开 Release 或上传地址，或虚构链接。客户端无法传递附件时，用已登录的作品库上传：如果 `file` 缺失、是普通字符串（链接、路径或 ID），或是没有宿主提供的 `download_url` 的对象，调用会在下载任何内容之前返回 `unsupported`（"did not forward a selected file"），其 `fix` 建议由用户私密上传。已提交的导入仍可仅凭 `idempotency_key` 和 `expected_sha256` 找回，无需文件；唯一的例外是已用过的键在既没有 `file` 也没有 `expected_sha256` 时调用，会返回 `invalid_argument`，其 `fix` 说明改用 `expected_sha256` 重试。为了让按列出的 schema 校验参数的客户端仍能发出这些调用，两个工具的 `required` 列表都不含 `file`（除上述找回外，由工具自身要求提供）；这类客户端仍可能在工具运行前自行拒绝不是对象的 `file`。此功能不会转换任意项目，也不表示支持 Claude 附件传输：在 Claude 中，只使用平台向工具公开的文件交接方式，否则由用户直接私密上传到作品库。
+如果当前 MCP 目录提供 `ArtifactImportFile`，并且客户端能通过附件输入提供用户选中的 ChatGPT 文件，可以将原生 ZIP 或 TAR.GZ（压缩后最多 8 MiB；两种格式解压后都最多 1000 个文件、16 MiB）导入自己拥有的私有文件夹。目录声明超出此限制的 ZIP 会在解压任何内容之前返回 `too_large`，该键仍可再用；其 `fix` 建议由用户通过作品库私密上传，那里接受更大的归档。传入 `library_folder` 和真实的 `file`，重试时复用 `idempotency_key`。可选的 `expected_sha256` 校验压缩归档字节，可选的 `type` 必须匹配检测结果。保存首次调用返回的 `sha256`，每次重试都作为 `expected_sha256` 传入：已提交的导入会直接返回同一作品（`replayed: true`、`operation.status: "replayed"`），不会再次下载附件，即使其临时链接已过期；若同一键用于不同的字节、文件夹、类型或标题，会在下载前被拒绝。同一键绝不会创建第二个作品，即使第一个已被删除。仍在进行中的键返回冲突并说明何时重试；崩溃的尝试留下的占用在 10 分钟后过期，之后的重试会清理其残留并只导入一次。被拒绝或失败的导入不会发布任何内容，错误信息也不会回显附件链接或其字节。不要代填本地路径、Library ID、公开 Release 或上传地址，或虚构链接。客户端无法传递附件时，用已登录的作品库上传：如果 `file` 缺失、是普通字符串（链接、路径或 ID），或是没有宿主提供的 `download_url` 的对象，调用会在下载任何内容之前返回 `unsupported`（"did not forward a selected file"），其 `fix` 建议由用户私密上传。已提交的导入仍可仅凭 `idempotency_key` 和 `expected_sha256` 找回，无需文件；唯一的例外是已用过的键在既没有 `file` 也没有 `expected_sha256` 时调用，会返回 `invalid_argument`，其 `fix` 说明改用 `expected_sha256` 重试。为了让按列出的 schema 校验参数的客户端仍能发出这些调用，两个工具的 `required` 列表都不含 `file`（除上述找回外，由工具自身要求提供）；这类客户端仍可能在工具运行前自行拒绝不是对象的 `file`。此功能不会转换任意项目，也不表示支持 Claude 附件传输：在 Claude 中，只使用平台向工具公开的文件交接方式，否则由用户直接私密上传到作品库。
 
-对于本地 Design 文件夹，`open-artifacts-type-server design-sections <dir>` 会以 JSON 列出分区边界、页面和成员画板。对于已在本地类型服务器中打开的 Design 作品，可使用 `design-section-move`、`design-section-add`、`design-section-detach` 和 `design-section-remove`（以及 `design-section-rename` 和 `-resize`），按该命令输出的修订值编辑分区；详见 [Design 指南](types/design.zh-CN.md)。
+对于本地 Design 文件夹，`open-artifacts-type-server design-sections <dir>` 会以 JSON 列出分区边界、页面和成员画板。对于已在本地类型服务器中打开的 Design 作品，可使用 `design-section-create`、`design-section-move`、`design-section-add`、`design-section-detach` 和 `design-section-remove`（以及 `design-section-rename` 和 `-resize`），按该命令输出的修订值编辑分区；详见 [Design 指南](types/design.zh-CN.md)。

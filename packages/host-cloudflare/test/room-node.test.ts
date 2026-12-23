@@ -325,6 +325,19 @@ describe('the room in Node, on the SQLite file system', { skip: POSIX_ROOM }, ()
     for (const [path, file] of Object.entries(a)) assert.equal(b[path]!.etag, file.etag, path);
   });
 
+  test('an export whose names would land on one file is refused with 409 before a byte of zip', { skip: process.platform === 'linux' ? false : 'only a case-sensitive disk holds both names' }, async () => {
+    const made = makeRoom(undefined, 'slides6');
+    live.push(made);
+    const { room } = made;
+    await room.seed('slides6', { ...folderFiles(SLIDES), 'project/Logo.svg': Buffer.from('<svg/>'), 'project/logo.svg': Buffer.from('<svg></svg>') });
+    const refused = (error: { code?: string; status?: number; message: string }): boolean =>
+      error.code === 'conflict' && error.status === 409 && /Logo\.svg/.test(error.message) && /logo\.svg/.test(error.message);
+    // The Export tab's check (HEAD) and the download (GET) both answer it, so no 200 starts a stream that breaks.
+    await assert.rejects(room.archive({ head: true }), refused);
+    await assert.rejects(room.archive(), refused);
+    await assert.rejects(room.archive({ folder: 'Deck' }), refused);
+  });
+
   test('the archive for someone who is not the owner has no Dev panel note', async () => {
     const made = makeRoom(undefined, 'slides5');
     live.push(made);
