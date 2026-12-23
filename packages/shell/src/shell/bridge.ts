@@ -47,8 +47,8 @@ import { t } from '../lib/i18n.ts';
 import { call as brokerCall, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
 import { browserClipboard, createClipboardRelay } from './clipboard.ts';
 import {
-  FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, exportRequestId, frameDeniedReason,
-  hostOf, hostVerdict, inlineView, normalizeReport, readyOnLoad, renameAnswer, sheetPageFragment, showsComments,
+  FRAME_LOAD_TIMEOUT_MS, FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, exportRequestId, frameDeniedReason,
+  hostOf, hostVerdict, inlineView, normalizeReport, problemBoot, readyOnLoad, renameAnswer, sheetPageFragment, showsComments,
   savedMessage, toHostMessage, unansweredRename, type ExportEntry, type HostInfo,
 } from './model.ts';
 import { gotoCommand, placeOf } from './place.ts';
@@ -75,6 +75,8 @@ let hasReport = false;
 let readyTimer: ReturnType<typeof setTimeout> | undefined;
 /** Shows a page that reported `ready: false` and never followed up ({@link CHROME_READY_TIMEOUT_MS}). */
 let coverTimer: ReturnType<typeof setTimeout> | undefined;
+/** Ends the watch of a new frame whose first document has neither loaded nor reported ({@link FRAME_LOAD_TIMEOUT_MS}). */
+let endLoadWatch: (() => void) | undefined;
 /** The frame's current document has been shown: a later `ready: false` no longer covers it. */
 let shown = false;
 /**
@@ -117,6 +119,44 @@ function clearReadyTimers(): void {
   readyTimer = coverTimer = undefined;
 }
 
+function stopLoadWatch(): void {
+  endLoadWatch?.();
+  endLoadWatch = undefined;
+}
+
+/**
+ * Watches a new frame: with no `load` and no report there is nothing else to lift its cover. Only time the tab is
+ * visible counts, on the monotonic clock: hiding the tab keeps what is left for later. Then the problem state takes
+ * the frame's place, and its Try again asks for the page anew.
+ */
+function watchLoad(): void {
+  let left = FRAME_LOAD_TIMEOUT_MS;
+  /** When the running stretch of visible time began; `undefined` while the tab is hidden. */
+  let since: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expire = (): void => {
+    // Hidden with `visibilitychange` still to come: that pauses, and the rest runs out once the tab shows.
+    if (document.visibilityState === 'hidden') return;
+    stopLoadWatch();
+    const store = useShell.getState();
+    if (store.boot) store.setBoot(problemBoot(store.boot, t('frameTimedOut')), null, true);
+  };
+  const follow = (): void => {
+    clearTimeout(timer);
+    if (since !== undefined) left -= performance.now() - since;
+    since = undefined;
+    if (document.visibilityState === 'hidden') return;
+    since = performance.now();
+    timer = setTimeout(expire, Math.max(left, 0));
+  };
+  document.addEventListener('visibilitychange', follow);
+  endLoadWatch = () => {
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', follow);
+  };
+  follow();
+}
+
 /** A new document is coming into the frame: forget the old one's report and, unless `cover` is false, cover it. */
 function beginNavigation(cover = true): void {
   clearReadyTimers();
@@ -129,6 +169,7 @@ function beginNavigation(cover = true): void {
 /** Shows the frame's document: the cover goes, and stays gone until a new document comes. */
 function showPage(): void {
   clearReadyTimers();
+  stopLoadWatch();
   shown = true;
   leaving = false;
   useShell.getState().setPageReady(true);
@@ -143,11 +184,14 @@ export function frameSize(): { width: number; height: number } | null {
 export function attachFrame(element: HTMLIFrameElement | null, origin: string): void {
   if (frame === element && origin === pageOrigin) return;
   clearReadyTimers();
+  stopLoadWatch();
   leaving = false;
   frame = element;
   pageOrigin = origin;
-  if (element) beginNavigation();
-  else resetTranslation();
+  if (element) {
+    beginNavigation();
+    watchLoad();
+  } else resetTranslation();
 }
 
 /**
@@ -162,6 +206,7 @@ export function frameLoaded(): void {
   const store = useShell.getState();
   const showsOnLoad = readyOnLoad(store.boot?.pageKind ?? null);
   if (loaded) beginNavigation(!showsOnLoad);
+  stopLoadWatch();
   loaded = true;
   leaving = false;
   formatsWaiting.clear();
@@ -466,6 +511,7 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       if (message.report && typeof message.report === 'object') {
         clearTimeout(readyTimer);
         readyTimer = undefined;
+        stopLoadWatch();
         hasReport = true;
         store.setReport(normalizeReport(message.report));
         // The page draws itself: the cover goes, unless it asks for a moment more before it is first shown

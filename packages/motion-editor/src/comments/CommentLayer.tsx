@@ -7,7 +7,7 @@ import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useUi } from '../stores/ui.ts';
 import { useWorking } from '../stores/working.ts';
-import { anchorShowsAt, anchorWorldBox, boxAnchorAt, filmMomentOf, movedPointAnchor, pinWorldPoint, pointAnchorAt, stageCamera, type VideoAnchor } from './anchor-place.ts';
+import { anchorOnFilm, anchorShowsAt, anchorWorldBox, boxAnchorAt, filmMomentOf, movedPointAnchor, pinWorldPoint, pointAnchorAt, stageCamera, type VideoAnchor } from './anchor-place.ts';
 import { maybeSession } from '../host/session.ts';
 import { filmComments, useComments, useRangeMark } from './comments.ts';
 import { formatPlaybackTime } from '../transport/time-format.ts';
@@ -35,6 +35,7 @@ export function CommentLayer(): ReactElement | null {
   const viewport = useUi((s) => s.playerSize);
   const clock = useFilm((s) => s.clock);
   const time = usePlayback((s) => s.time);
+  const total = useFilm((s) => s.meta?.duration ?? null);
   const film = useFilmSize();
   const agent = useAgentBadge();
   const camera = useMemo(() => (box === null ? NO_CAMERA : stageCamera(box, film)), [box, film]);
@@ -46,10 +47,12 @@ export function CommentLayer(): ReactElement | null {
     (anchor: VideoAnchor): PinPlace | null => {
       const world = pinWorldPoint(anchor, film);
       if (world === null) return null;
+      // A thread whose moment the film no longer plays has no pin; a comment being written keeps its own.
+      if (anchor !== draft && anchor !== parked?.anchor && !anchorOnFilm(anchor, clock, total)) return null;
       const open = anchor === draft || anchor === parked?.anchor || anchor === activeAnchor || (activeAnchor !== null && sameAnchor(anchor, activeAnchor));
       return open || anchorShowsAt(anchor, time, clock) ? { world, state: 'ok' } : null;
     },
-    [film, draft, parked, activeAnchor, time, clock],
+    [film, draft, parked, activeAnchor, time, clock, total],
   );
   const highlight = useCallback((anchor: VideoAnchor): Box | null => anchorWorldBox(anchor, film), [film]);
   const anchorAt = useCallback((world: Point): VideoAnchor => pointAnchorAt(world, film, filmMomentOf(clock, usePlayback.getState().time)), [film, clock]);
@@ -67,7 +70,7 @@ export function CommentLayer(): ReactElement | null {
   if (!available || box === null) return null;
   const found = active === null ? undefined : threads.find((t) => t.id === active);
   // One on the whole animation opens by the list (`AllComments`).
-  const unplaced = found !== undefined && !filmComments.isWhole(found) && pinWorldPoint(filmComments.anchorOf(found), film) === null && !listOpen ? found : undefined;
+  const unplaced = found !== undefined && !filmComments.isWhole(found) && (pinWorldPoint(filmComments.anchorOf(found), film) === null || !anchorOnFilm(filmComments.anchorOf(found), clock, total)) && !listOpen ? found : undefined;
   const close = (): void => {
     const state = useComments.getState();
     state.setDraft(null);
