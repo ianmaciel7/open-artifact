@@ -94,7 +94,8 @@ Update: steps 1 to 4 again. The files land at the paths its README now gives and
 replaced; a copy never changes by itself. When only the system's files changed (same paths), `open-artifacts
 ds-sync <root> <namespace>` copies the changed ones again and stamps `copiedAt` (`--check` lists them first;
 `--from <system folder>` when the record's `artifact` is not found); `check` warns "Stale copy" while a copy is
-behind. When the update removes a script or stylesheet an artboard names,
+behind. It also writes the record's `files`, the copy's files it found in the system, so a file the system later
+drops is reported as removed while a note added to the copy is not; never write or edit `files` yourself. When the update removes a script or stylesheet an artboard names,
 change that artboard's tag to the file its README now names in its place, or take the tag out if it names none.
 An open canvas takes the new files in at once.
 

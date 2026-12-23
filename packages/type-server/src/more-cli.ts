@@ -74,6 +74,7 @@ export async function cmdDsSync(positional: string[], flags: Flags): Promise<num
       else if (check) console.log(`behind   ${head}: ${r.changed.length} file(s) differ from ${r.source}: ${r.changed.join(', ')}`);
       else console.log(`synced   ${head}: copied ${r.copied.join(', ')}${r.copiedAt ? `; copiedAt ${r.copiedAt}` : ''}`);
       if (r.removed.length) console.log(`         gone from the source (kept in the copy): ${r.removed.join(', ')}`);
+      if (r.unrecorded.length) console.log(`         not in the source and not recorded as copied from it (kept): ${r.unrecorded.join(', ')}`);
     }
     if (check && results.some((r) => r.changed.length)) console.log(`\nRun without --check to copy the changed files.`);
     return check && behind ? 1 : 0;
