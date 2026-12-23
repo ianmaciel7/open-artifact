@@ -14,7 +14,7 @@
  */
 
 import { styleDeclarations, styleTag, type NormalizedStyle, type NormalizedTokens } from '@openartifactsai/design-system-core';
-import { createSystemsLoader } from '@openartifactsai/editor-kit';
+import { createSystemsLoader, type SystemsRead } from '@openartifactsai/editor-kit';
 import {
   parseColor,
   parseFontFamily,
@@ -60,10 +60,21 @@ export interface InstalledSystem {
 
 interface DesignSystemsState {
   systems: InstalledSystem[];
+  /**
+   * Whether a read of the installed systems has finished. Until then
+   * `systems` is empty only because nothing was read yet, so a look the deck
+   * wears cannot be called gone.
+   */
+  loaded: boolean;
 }
 
 /** The installed systems, as last read. */
-export const useDesignSystems = create<DesignSystemsState>()(() => ({ systems: [] }));
+export const useDesignSystems = create<DesignSystemsState>()(() => ({ systems: [], loaded: false }));
+
+/** Stores a finished read of the installed systems (the loader's `loaded`). */
+export function storeSystems({ systems }: SystemsRead<InstalledSystem>): void {
+  useDesignSystems.setState({ systems, loaded: true });
+}
 
 /** Prefix of design-system text style ids. */
 export const SYSTEM_STYLE_PREFIX = 'ds:';
@@ -147,7 +158,7 @@ const loader = createSystemsLoader<DesignSystemRecord, InstalledSystem>({
   records: () => useDeck.getState().index.designSystems,
   subscribe: (listener) => useDeck.subscribe(listener),
   read: systemFromTokens,
-  loaded: ({ systems }) => useDesignSystems.setState({ systems }),
+  loaded: storeSystems,
 });
 
 /** Loads the installed systems and keeps them current (`createSystemsLoader`, `@openartifactsai/editor-kit`). Call once the deck is loaded. */
