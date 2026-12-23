@@ -174,6 +174,8 @@ const json = (body: unknown, status = 200): Response => new Response(JSON.string
 interface Ask {
   id: string;
   order: number;
+  /** `recado`: a message, not a question. */
+  kind?: string;
   q: string;
   why: string;
   options: string[];
@@ -503,7 +505,7 @@ describe('the Dev panel: opening, the list, keyboard and focus', () => {
     const first = asks(shell)[0]!;
     assert.match(first.byClass('dev-why')[0]!.textContent, /Because of 1\./);
     const options = first.byClass('dev-opts')[0]!.children as El[];
-    assert.deepEqual(options.map((o) => o.textContent), ['No 1', 'Yes 1 (recomendo)']);
+    assert.deepEqual(options.map((o) => o.textContent), ['No 1', 'Yes 1 recomendo'], 'recommended is a word beside the answer');
     assert.deepEqual(options.map((o) => o.className), ['', 'rec']);
     assert.match(first.byClass('dev-conf')[0]!.textContent, /Acho provável/);
     // The second has no reason, no options, no confidence: none is drawn.
@@ -512,8 +514,8 @@ describe('the Dev panel: opening, the list, keyboard and focus', () => {
     assert.equal(asks(shell)[1]!.byClass('dev-conf').length, 0);
     // The third recommends its first option.
     assert.deepEqual((asks(shell)[2]!.byClass('dev-opts')[0]!.children as El[]).map((o) => o.className), ['rec', '']);
-    // Read only: nothing in the list can be pressed.
-    assert.deepEqual(panel.byClass('dev-list')[0]!.all().filter((e) => e.tagName === 'BUTTON' || e.tagName === 'TEXTAREA' || e.tagName === 'INPUT'), []);
+    // Read only: nothing in the list can be pressed but what shows a reason.
+    assert.deepEqual(panel.byClass('dev-list')[0]!.all().filter((e) => (e.tagName === 'BUTTON' && e.className !== 'dev-toggle') || e.tagName === 'TEXTAREA' || e.tagName === 'INPUT'), []);
 
     const made = shell.fetched.slice(before);
     assert.deepEqual(made.map((f) => f.method), ['GET', 'GET', 'GET'], 'opening only reads');
@@ -527,7 +529,7 @@ describe('the Dev panel: opening, the list, keyboard and focus', () => {
     shell.button()!.click();
     await shell.until(() => asks(shell).length === 7, 'the seven questions');
     for (const [i, word] of words.entries()) assert.equal(asks(shell)[i]!.byClass('dev-conf').length, 0, word);
-    assert.equal(asks(shell)[6]!.byClass('dev-conf')[0]!.textContent, 'Certeza: É um chute');
+    assert.equal(asks(shell)[6]!.byClass('dev-conf')[0]!.textContent, 'Certeza do agente: É um chute');
     assert.doesNotMatch(shell.panel()!.textContent, /function|native code|object Object/);
   });
 
@@ -898,12 +900,12 @@ describe('the Dev panel: answering a question', () => {
     const list = { now: [ask(1, { sha256: SHA(1) }), ask(2)] };
     const shell = await opened(list);
     const [mine, shownOnly] = asks(shell) as [El, El];
-    assert.deepEqual(picks(mine).map((b) => [b.tagName, b.type, b.textContent]), [['BUTTON', 'button', 'No 1'], ['BUTTON', 'button', 'Yes 1 (recomendo)']]);
+    assert.deepEqual(picks(mine).map((b) => [b.tagName, b.type, b.textContent]), [['BUTTON', 'button', 'No 1'], ['BUTTON', 'button', 'Yes 1 recomendo']]);
     assert.deepEqual((mine.byClass('dev-opts')[0]!.children as El[]).map((o) => o.className), ['', 'rec'], 'the recommended one is still marked');
     assert.equal(field(mine).getAttribute('aria-label'), 'Sua resposta para: Question 1?');
     assert.equal(sendButton(mine).textContent, 'Enviar');
     assert.equal(mine.byClass('dev-said')[0]!.getAttribute('role'), 'alert');
-    assert.deepEqual(shownOnly.all().filter((e) => e.tagName === 'BUTTON' || e.tagName === 'TEXTAREA'), [], 'nothing to press on the other');
+    assert.deepEqual(shownOnly.all().filter((e) => (e.tagName === 'BUTTON' && e.className !== 'dev-toggle') || e.tagName === 'TEXTAREA'), [], 'nothing to press on the other');
     assert.match(shell.panel()!.byClass('dev-note')[0]!.textContent, /Clique numa resposta pronta ou escreva a sua\./);
     assert.deepEqual(posts(shell), [], 'drawing it wrote nothing');
   });
@@ -933,6 +935,91 @@ describe('the Dev panel: answering a question', () => {
     await shell.until(() => shell.fetched.length > reads, 'the list read again');
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(state(shell), 'Resposta gravada. 1 dúvida aberta');
+  });
+
+  it('the card: what it is, the question, how sure the agent is, then the answers and the field, in the order of the Tab key', async () => {
+    const shell = await opened({ now: [ask(1, { sha256: SHA(1) }), ask(2, { sha256: SHA(2), options: [], conf: 'talvez', why: '' })] });
+    const [row, bare] = asks(shell) as [El, El];
+    assert.deepEqual((row.children as El[]).map((e) => e.className || e.tagName), ['dev-kind', 'H3', 'dev-about', 'dev-why', 'dev-opts', 'dev-answer', 'dev-said']);
+    assert.equal(row.byClass('dev-kind')[0]!.textContent, 'Pergunta');
+    assert.equal(row.getAttribute('aria-labelledby'), row.all().find((e) => e.tagName === 'H3')!.id);
+    assert.deepEqual(row.all().filter((e) => e.tagName === 'BUTTON' || e.tagName === 'TEXTAREA').map((e) => e.className || e.tagName), ['dev-toggle', 'dev-pick', 'dev-pick', 'TEXTAREA', 'dev-send']);
+    const any = field(row) as Any;
+    assert.equal(any.placeholder, 'Outra resposta (se quiser)');
+    assert.equal(sendButton(row).getAttribute('aria-disabled'), 'true', 'nothing written yet');
+    field(row).type_('x');
+    assert.equal(sendButton(row).getAttribute('aria-disabled'), 'false');
+    // No sure word, no reason, no ready answer: none of them leaves an empty place.
+    assert.deepEqual((bare.children as El[]).map((e) => e.className || e.tagName), ['dev-kind', 'H3', 'dev-answer', 'dev-said']);
+    assert.equal((field(bare) as Any).placeholder, 'Sua resposta');
+  });
+
+  it('the reason is folded behind "Ver explicação", stays open while the list is read again, and is folded once the panel closed', async () => {
+    const list = { now: [ask(1, { sha256: SHA(1) }), ask(2, { sha256: SHA(2) })] };
+    const shell = await opened(list);
+    const toggle = (i: number): El => asks(shell)[i]!.byClass('dev-toggle')[0]!;
+    const why = (i: number): El => asks(shell)[i]!.byClass('dev-why')[0]!;
+    assert.equal(toggle(0).textContent, 'Ver explicação');
+    assert.equal(toggle(0).getAttribute('aria-controls'), why(0).id);
+    assert.deepEqual([why(0).hidden, toggle(0).getAttribute('aria-expanded')], [true, 'false']);
+    toggle(0).focus();
+    toggle(0).click();
+    assert.deepEqual([why(0).hidden, toggle(0).getAttribute('aria-expanded'), why(1).hidden], [false, 'true', true]);
+    list.now = [...list.now, ask(3)];
+    shell.event({ t: 'db', paths: ['duvidas/q3'] });
+    await shell.until(() => asks(shell).length === 3, 'the longer list');
+    assert.deepEqual([why(0).hidden, toggle(0).getAttribute('aria-expanded'), why(1).hidden], [false, 'true', true]);
+    assert.equal(shell.doc.activeElement, toggle(0), 'the focus is on the same button');
+    toggle(0).click();
+    assert.equal(why(0).hidden, true);
+    toggle(0).click();
+    shell.key(ESC);
+    shell.button()!.click();
+    await shell.until(() => asks(shell).length === 3, 'the list again');
+    assert.equal(why(0).hidden, true);
+  });
+
+  it('the number keys press an answer of the card with the focus, not while typing, nor with another key held', async () => {
+    const shell = await opened({ now: [ask(1, { sha256: SHA(1) })] });
+    const row = asks(shell)[0]!;
+    let stopped = 0;
+    const press = (target: El, key: string, more: Record<string, unknown> = {}): void => row.fire('keydown', { key, target, preventDefault: () => stopped++, ...more });
+    press(field(row), '1');
+    press(row, '1', { ctrlKey: true });
+    press(row, '1', { repeat: true });
+    press(row, '3');
+    press(row, '0');
+    assert.deepEqual([shell.answers.length, stopped], [0, 0]);
+    // A held Enter presses a button once.
+    press(picks(row)[0]!, 'Enter', { repeat: true });
+    assert.equal(stopped, 1);
+    assert.match(picks(row)[1]!.title, /^Tecla 2/);
+    press(row, '2');
+    await shell.until(() => asks(shell).length === 0, 'the empty list');
+    assert.equal(shell.answers[0].answer, 'Yes 1');
+  });
+
+  it('once a question is answered from the keyboard the next card has the focus; the one before, after the last; never taken from elsewhere', async () => {
+    const list = { now: [1, 2, 3].map((n) => ask(n, { sha256: SHA(n) })) };
+    const shell = await opened(list);
+    const answer = async (i: number, then: (row: El) => void = () => undefined): Promise<void> => {
+      const row = asks(shell)[i]!;
+      const left = list.now.length;
+      picks(row)[0]!.focus();
+      picks(row)[0]!.click();
+      then(row);
+      await shell.until(() => list.now.length === left - 1 && asks(shell).length === left - 1, 'the shorter list');
+    };
+    await answer(1);
+    assert.equal(shell.doc.activeElement, asks(shell)[1], 'the third question’s card');
+    await answer(1);
+    assert.equal(shell.doc.activeElement, asks(shell)[0], 'the first one’s');
+    list.now = [1, 2].map((n) => ask(n, { sha256: SHA(n) }));
+    shell.event({ t: 'db', paths: ['duvidas/q2'] });
+    await shell.until(() => asks(shell).length === 2, 'two questions');
+    const close = shell.panel()!.all().find((e) => e.id === 'devClose')!;
+    await answer(0, () => close.focus());
+    assert.equal(shell.doc.activeElement, close);
   });
 
   it('typed text is sent trimmed by Enviar and by Ctrl+Enter; a blank answer is not sent', async () => {
@@ -1888,7 +1975,8 @@ describe('the Dev panel docked beside the page', () => {
     assert.match(by(shell, 'devClose').getAttribute('aria-label')!, /^Ver o app/);
     assert.equal(shell.doc.activeElement, shell.panel(), 'the focus is not left on what went');
     shell.resize(760);
-    assert.equal(by(shell, 'devClose').textContent, 'Fechar');
+    assert.equal(by(shell, 'devClose').textContent, '', 'the cross alone');
+    assert.equal(by(shell, 'devClose').getAttribute('aria-label'), 'Fechar o painel Dev');
     assert.deepEqual(dock(shell), ['0px', '420px']);
     assert.equal(edge(shell).shown, true);
   });
@@ -1896,14 +1984,14 @@ describe('the Dev panel docked beside the page', () => {
   it('five text sizes, and no further at either end; the button pressed keeps the focus', async () => {
     const shell = await open();
     const size = (): string => shell.panel()!.style.fontSize;
-    assert.equal(size(), '14px');
+    assert.equal(size(), '13px');
     const seen = [];
     by(shell, 'devLarger').focus();
     for (let i = 0; i < 5; i++) {
       by(shell, 'devLarger').click();
       seen.push(size());
     }
-    assert.deepEqual(seen, ['16px', '18px', '20px', '20px', '20px']);
+    assert.deepEqual(seen, ['15px', '17px', '19px', '19px', '19px']);
     assert.equal(by(shell, 'devLarger').getAttribute('aria-disabled'), 'true');
     assert.equal(shell.doc.activeElement, by(shell, 'devLarger'));
     for (let i = 0; i < 6; i++) by(shell, 'devSmaller').click();
@@ -1931,7 +2019,7 @@ describe('the Dev panel docked beside the page', () => {
     const again = await start({ kept });
     await again.until(() => again.panel()?.shown === true, 'the panel');
     assert.deepEqual(dock(again), ['444px', '0px']);
-    assert.equal(again.panel()!.style.fontSize, '16px');
+    assert.equal(again.panel()!.style.fontSize, '15px');
     assert.equal(by(again, 'devTab-notas').getAttribute('aria-selected'), 'true');
     assert.equal(again.doc.activeElement, null, 'the page being loaded keeps the focus');
     by(again, 'devClose').click();
@@ -1994,7 +2082,7 @@ describe('the Dev panel docked beside the page', () => {
       assert.equal(shell.panel()!.shown, false, bad);
       shell.button()!.click();
       assert.deepEqual(dock(shell), ['0px', '420px'], bad);
-      assert.equal(shell.panel()!.style.fontSize, '14px', bad);
+      assert.equal(shell.panel()!.style.fontSize, '13px', bad);
       assert.equal(by(shell, 'devTab-voce').getAttribute('aria-selected'), 'true', bad);
     }
   });
