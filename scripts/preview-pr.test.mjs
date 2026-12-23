@@ -155,13 +155,26 @@ main(process.argv.slice(2), { repo: ${JSON.stringify(repo)}, view: () => pr, run
           child.kill();
           await gone;
         }
-        try {
-          if (server) process.kill(server);
-        } catch {
-          // already gone with its parent
+        // The server holds its folder until it is really gone: on Windows, removing it sooner fails.
+        for (let tries = 0; server && tries < 200; tries++) {
+          try {
+            process.kill(server, tries === 0 ? 'SIGKILL' : 0);
+          } catch {
+            break;
+          }
+          await new Promise((done) => setTimeout(done, 50));
         }
       }
-      rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      // `maxRetries` does not cover a folder still held deep in the tree, so try the whole removal again.
+      for (let tries = 0; ; tries++) {
+        try {
+          rmSync(base, { recursive: true, force: true });
+          return;
+        } catch (error) {
+          if (error.code !== 'EBUSY' || tries === 100) throw error;
+          await new Promise((done) => setTimeout(done, 100));
+        }
+      }
     },
   };
 }
