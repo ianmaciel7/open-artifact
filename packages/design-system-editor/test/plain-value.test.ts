@@ -41,27 +41,37 @@ beforeEach(() => {
 
 describe('typing a scale value', () => {
   it('writes a number as a number and a length as text', () => {
-    edit.editPlainValue('spacing', 'md', ' 20 ');
+    assert.notEqual(edit.editPlainValue('spacing', 'md', ' 20 '), false, 'the field keeps what was saved');
     assert.equal(JSON.parse(tokens()!).spacing.tokens[1].value, 20);
-    edit.editPlainValue('radius', 'card', 'full');
+    assert.notEqual(edit.editPlainValue('radius', 'card', 'full'), false);
     assert.equal(JSON.parse(tokens()!).radius.tokens[0].value, 'full');
     assert.equal(toasts.length, 0);
   });
 
-  it('ignores an empty value', () => {
-    edit.editPlainValue('spacing', 'md', '   ');
+  it('ignores an empty value, and the field shows the stored value again', () => {
+    assert.equal(edit.editPlainValue('spacing', 'md', '   '), false);
     assert.equal(tokens(), TOKENS);
     assert.equal(toasts.length, 0);
   });
 
-  for (const [family, name, value] of [['spacing', 'md', '16 px'], ['radius', 'card', 'round']] as const) {
-    it(`refuses ${family}.${name} = ${value} with the reason and leaves tokens.json as it was`, () => {
-      edit.editPlainValue(family, name, value);
+  for (const [family, name, value, accepted] of [
+    ['spacing', 'md', '16 px', 'A spacing must be a length such as 16px or 1.5rem, or 0.'],
+    ['radius', 'card', 'round', 'A radius must be a length such as 16px or 1.5rem, 0, or full.'],
+  ] as const) {
+    it(`refuses ${family}.${name} = ${value}, says what is accepted, and leaves tokens.json as it was`, () => {
+      // CommitInput puts the stored value back in the field only when its onCommit returns false.
+      assert.equal(edit.editPlainValue(family, name, value), false, 'the field shows the stored value again');
       assert.equal(tokens(), TOKENS, 'nothing was written');
       assert.equal(useFiles.getState().undo.length, 0, 'no undo step for an edit that did not happen');
       assert.equal(toasts.length, 1);
       assert.equal(toasts[0]!.title, `${value} was not saved`);
-      assert.match(toasts[0]!.description ?? '', new RegExp(`^${family}: "${name}" = "${value}" dropped`));
+      assert.equal(toasts[0]!.description, accepted);
     });
   }
+
+  it('gives the field back its stored value when tokens.json cannot be edited', () => {
+    useFiles.getState().load({ title: 'T', readOnly: false, listing: { 'tokens.json': { hash: 'h1', size: 3 } }, server: { 'tokens.json': '{x' } });
+    assert.equal(edit.editPlainValue('spacing', 'md', '20px'), false);
+    assert.equal(tokens(), '{x');
+  });
 });

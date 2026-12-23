@@ -7,7 +7,7 @@
  * never mutates its input, so the caller can keep the old one for undo.
  */
 
-import { aliasTarget, cleanName, normalizeTokens, storedTokenList, type ThemedValue } from './tokens.ts';
+import { TOKEN_LIMITS, aliasTarget, cleanName, normalizeTokens, storedTokenList, type ThemedValue } from './tokens.ts';
 
 /** A parsed `tokens.json` (any JSON object). */
 export type RawTokens = Record<string, unknown>;
@@ -156,20 +156,31 @@ export function themedValueProblem(raw: RawTokens, family: 'color' | 'shadow', n
 }
 
 /**
+ * What a value of a list family accepts, said to the person whose value was
+ * refused: the same rules the normalizer applies (`length`, the radius
+ * reader, `plainValue`).
+ */
+function acceptedPlainValue(family: ListFamily): string {
+  if (family === 'spacing') return 'A spacing must be a length such as 16px or 1.5rem, or 0.';
+  if (family === 'radius') return 'A radius must be a length such as 16px or 1.5rem, 0, or full.';
+  return `Values in ${JSON.stringify(family)} must be a number or plain text of up to ${TOKEN_LIMITS.plainValue} characters (letters, digits, spaces and # % ( ) , . / + _ -, with every parenthesis closed), and may not use var() or url().`;
+}
+
+/**
  * Why setting a list-family token (`spacing`, `radius`, `opacity`, …) to
  * `value` would not be kept, or `null` when it would. The normalizer drops an
  * entry whose value its family cannot use (a length that is not one, a
  * radius other than a length or `full`, a value with `var()`), and the token
- * with it, so the edit is read back the same way and the normalizer's note
- * for that token is the reason. A wrong value of another token is not
- * blamed on the edit.
+ * with it, so the edit is read back the same way; when it would drop this
+ * token, the reason says what the family accepts. A wrong value of another
+ * token is not blamed on the edit.
  */
 export function plainValueProblem(raw: RawTokens, family: ListFamily, name: string, value: unknown): string | null {
   if (family === 'color' || family === 'shadow' || family === 'type') return null;
   if (!familyEntries(raw, family).some((entry) => cleanName(entry.name) === name)) return null;
   const next = updateEntry(raw, family, name, { value });
   const head = `${family}: ${JSON.stringify(name)} = `;
-  return normalizeTokens(next).notes.find((note) => note.message.startsWith(head))?.message ?? null;
+  return normalizeTokens(next).notes.some((note) => note.message.startsWith(head)) ? acceptedPlainValue(family) : null;
 }
 
 /** Restores inheritance for one secondary theme, keeping all other overrides. */

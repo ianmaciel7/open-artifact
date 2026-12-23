@@ -70,7 +70,8 @@ interface Row extends PlainToken {
 function TokenRow({ family, visual, token, editable }: { family: string; visual: Visual; token: Row; editable: boolean }) {
   const focus = useFocusProps({ kind: 'token', family, name: token.name });
   const themes = useModel().tokens.themes;
-  const commitValue = (value: string): void => editPlainValue(family, token.name, value);
+  // `false` (refused or ignored) has CommitInput show the stored value again.
+  const commitValue = (value: string): boolean => editPlainValue(family, token.name, value);
   return (
     <div
       id={anchorId('token', token.name)}

@@ -90,10 +90,11 @@ function Swatch({ token, theme, first, editable, against }: SwatchProps) {
       <span className="absolute inset-0" style={{ background: resolved }} />
     </button>
   );
-  const write = (value: string, key?: string): void => {
+  /** `false` when nothing was saved, so the value field shows the stored value again. */
+  const write = (value: string, key?: string): boolean => {
     const text = value.trim();
-    if (!text && theme !== first) editTokens((raw) => clearThemeOverride(raw, 'color', token.name, theme));
-    if (text) editThemedValue('color', token.name, text, theme, key);
+    if (text) return editThemedValue('color', token.name, text, theme, key);
+    return theme !== first && editTokens((raw) => clearThemeOverride(raw, 'color', token.name, theme));
   };
   return (
     <div className="flex min-w-0 flex-col gap-1">

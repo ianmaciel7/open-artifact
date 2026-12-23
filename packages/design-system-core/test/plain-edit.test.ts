@@ -13,6 +13,8 @@ const RAW: RawTokens = {
   opacity: { tokens: [{ name: 'muted', value: 0.6 }] },
 };
 
+const SPACING_REASON = 'A spacing must be a length such as 16px or 1.5rem, or 0.';
+
 describe('plainValueProblem', () => {
   for (const [family, name, value] of [
     ['spacing', 'md', '24px'],
@@ -27,16 +29,16 @@ describe('plainValueProblem', () => {
     });
   }
 
-  for (const [family, name, value] of [
-    ['spacing', 'md', '16 px'],
-    ['spacing', 'md', 'wide'],
-    ['radius', 'card', 'round'],
-    ['opacity', 'muted', 'var(--x)'],
+  const RADIUS = 'A radius must be a length such as 16px or 1.5rem, 0, or full.';
+  const PLAIN = 'Values in "opacity" must be a number or plain text of up to 200 characters (letters, digits, spaces and # % ( ) , . / + _ -, with every parenthesis closed), and may not use var() or url().';
+  for (const [family, name, value, accepted] of [
+    ['spacing', 'md', '16 px', SPACING_REASON],
+    ['spacing', 'md', 'wide', SPACING_REASON],
+    ['radius', 'card', 'round', RADIUS],
+    ['opacity', 'muted', 'var(--x)', PLAIN],
   ] as const) {
-    it(`refuses ${family}.${name} = ${JSON.stringify(value)} with the normalizer's note`, () => {
-      const problem = plainValueProblem(RAW, family, name, value);
-      assert.ok(problem, 'a reason');
-      assert.match(problem, new RegExp(`^${family}: "${name}" = ${JSON.stringify(JSON.stringify(value)).slice(1, -1).replace(/[()]/g, '\\$&')} dropped`));
+    it(`refuses ${family}.${name} = ${JSON.stringify(value)} and says what the family accepts`, () => {
+      assert.equal(plainValueProblem(RAW, family, name, value), accepted);
       // What it predicts is what the page would read: the token is gone after that edit.
       const after = normalizeTokens(updateEntry(RAW, family, name, { value }));
       const list = family === 'spacing' ? after.tokens.spacing : family === 'radius' ? after.tokens.radius : after.tokens.extras.find((f) => f.key === family)!.tokens;
@@ -47,7 +49,7 @@ describe('plainValueProblem', () => {
   it('does not blame the edit for another token already dropped', () => {
     const raw: RawTokens = { spacing: { tokens: [{ name: 'sm', value: 'wide' }, { name: 'md', value: '16px' }] } };
     assert.equal(plainValueProblem(raw, 'spacing', 'md', '20px'), null);
-    assert.match(plainValueProblem(raw, 'spacing', 'sm', 'wide') ?? '', /spacing: "sm" = "wide" dropped/, 'typing the same wrong value again is still refused');
+    assert.equal(plainValueProblem(raw, 'spacing', 'sm', 'wide'), SPACING_REASON, 'typing the same wrong value again is still refused');
   });
 
   it('says nothing for a token that does not exist', () => {
