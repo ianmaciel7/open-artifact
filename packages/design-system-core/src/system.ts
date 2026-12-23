@@ -456,7 +456,7 @@ export function parseBundleHeader(bundle: string): BundleHeader | null {
 export interface ComponentInfo {
   name: string;
   group?: string;
-  /** First sentence of its README. */
+  /** First sentence of its README's prose ({@link firstSentence}). */
   summary?: string;
   page?: boolean;
   hasPreview: boolean;
@@ -464,16 +464,77 @@ export interface ComponentInfo {
   marker: CardMarker | null;
 }
 
-/** First sentence of a markdown text (skipping a leading heading). */
+/** The first paragraph of prose of a markdown text: no headings, front matter, comments, code, tables or rules. */
+function firstParagraph(markdown: string): string[] {
+  let text = markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  text = text.replace(/^---\n[\s\S]*?\n---[ \t]*(?:\n|$)/, '');
+  text = text.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  const lines = text.split('\n');
+  const out: string[] = [];
+  let fence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const opener = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence !== null) {
+      if (opener && opener[1]![0] === fence[0] && opener[1]!.length >= fence.length && !line.slice(opener[0].length).trim()) fence = null;
+      continue;
+    }
+    if (opener) {
+      if (out.length) break;
+      fence = opener[1]!;
+      continue;
+    }
+    const next = lines[i + 1] ?? '';
+    // A setext heading: its text, then a line of = or -.
+    const setext = out.length === 0 && line.trim() !== '' && /^ {0,3}(=+|-+)[ \t]*$/.test(next);
+    const skipped =
+      setext ||
+      /^ {0,3}#{1,6}(\s|$)/.test(line) ||
+      /^ {0,3}(?:[-*_][ \t]*){3,}$/.test(line) ||
+      /^ {0,3}(=+|-+)[ \t]*$/.test(line) ||
+      /^ {0,3}\|/.test(line) ||
+      /^ {0,3}!\[[^\]]*\]\([^)]*\)\s*$/.test(line) ||
+      /^ {0,3}<[^>]+>\s*$/.test(line);
+    if (setext) i++;
+    if (skipped || !line.trim()) {
+      if (out.length) break;
+      continue;
+    }
+    out.push(line.replace(/^ {0,3}(?:>[ \t]?)+/, '').replace(/^\s*(?:[-*+]|\d{1,9}[.)])[ \t]+/, ''));
+  }
+  return out;
+}
+
+/** A markdown line as plain text: links keep their text, images and markup characters go. */
+function plainText(line: string): string {
+  return line
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
+    .replace(/`+([^`]*)`+/g, '$1')
+    .replace(/(\*\*|__)(?=\S)([^\n]*?\S)\1/g, '$2')
+    .replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, '$1$2')
+    .replace(/(^|[^\w])_(?=\S)([^_\n]*?\S)_(?!\w)/g, '$1$2')
+    .replace(/<[^>]+>/g, '');
+}
+
+/**
+ * The first sentence of a markdown text's prose: the usage note's summary. The first paragraph of prose is read as
+ * plain text (headings, front matter, comments, code blocks, tables and rules are not prose; a link keeps its text);
+ * it ends at the first `.`, `!` or `?` followed by a space (not the one of `e.g.` or `i.e.`), or with the paragraph.
+ * At most 280 characters; undefined when there is no prose.
+ */
 export function firstSentence(markdown: string): string | undefined {
-  const body = markdown
-    .replace(/^\s*#[^\n]*\n/, '')
-    .replace(/```[\s\S]*?```/g, '')
-    .replace(/[*_`>#]/g, '')
-    .trim();
-  const match = /^([\s\S]*?[.!?])(\s|$)/.exec(body);
-  const sentence = (match ? match[1]! : body.split('\n')[0] ?? '').replace(/\s+/g, ' ').trim();
-  return sentence ? sentence.slice(0, 280) : undefined;
+  const body = firstParagraph(markdown).map(plainText).join(' ').replace(/\s+/g, ' ').trim();
+  if (!body) return undefined;
+  let sentence = body;
+  for (const match of body.matchAll(/[.!?](?=\s|$)/g)) {
+    const end = match.index + 1;
+    if (/\b(?:e\.g|i\.e)\.$/i.test(body.slice(0, end))) continue;
+    sentence = body.slice(0, end);
+    break;
+  }
+  return sentence.slice(0, 280).trim() || undefined;
 }
 
 /**
