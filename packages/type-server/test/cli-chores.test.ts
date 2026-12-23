@@ -183,19 +183,73 @@ describe('CLI chores', () => {
     const kept = join(design, 'project', 'ds', 'acme', 'custom-notes.md');
     await writeFile(kept, 'Custom notes, do not overwrite.');
     const beforeReview = await readFile(canvasFile, 'utf8');
+    // A note added to the copy was never in the source: it is not "gone from the source", and the copy is not behind.
     const review = await run('ds-sync', design, 'acme', '--check');
-    assert.equal(review.code, 1);
-    assert.match(review.out.join('\n'), /review.*files absent from the source were kept/);
-    assert.doesNotMatch(review.out.join('\n'), /current|Run without --check/);
+    assert.equal(review.code, 0, 'a note only the copy has does not put the copy behind');
+    assert.match(review.out.join('\n'), /not in the source and not recorded as copied from it \(kept\): custom-notes\.md/);
+    assert.doesNotMatch(review.out.join('\n'), /gone from the source|Run without --check/);
     const jsonReview = await run('ds-sync', design, 'acme', '--check', '--json');
-    assert.equal(jsonReview.code, 1);
-    assert.deepEqual(JSON.parse(jsonReview.out.join('\n')).systems[0].removed, ['custom-notes.md']);
+    assert.equal(jsonReview.code, 0);
+    const reviewed = JSON.parse(jsonReview.out.join('\n')).systems[0];
+    assert.deepEqual(reviewed.removed, []);
+    assert.deepEqual(reviewed.unrecorded, ['custom-notes.md']);
+    assert.ok(!(await runCheck(design, 'design')).findings.some((f) => f.message.startsWith('Stale copy')), 'nor does check call it stale');
     const noOp = await run('ds-sync', design, 'acme');
     assert.equal(noOp.code, 0);
     assert.equal(await readFile(kept, 'utf8'), 'Custom notes, do not overwrite.');
     assert.equal(await readFile(canvasFile, 'utf8'), beforeReview, 'a no-op refresh leaves the revision/index intact');
     assert.equal((await run('ds-sync', design, 'nope')).code, 1);
     assert.equal((await run('ds-sync', board)).code, 1);
+  });
+
+  it('tells a file the source retired from one only the copy has, by the files a sync recorded', async () => {
+    const system = join(dir, 'Retire');
+    const copy = join(dir, 'RetireDesign');
+    await writeFiles(system, {
+      'project/design-system.json': '{"v":1,"title":"Retire"}',
+      'project/tokens.json': '{"color":"new"}',
+      'project/components/Old/README.md': 'Old',
+    });
+    const project = join(copy, 'project');
+    await writeFiles(project, TYPES.design.scaffold('Copy', project));
+    await writeFiles(project, { 'ds/retire/tokens.json': '{"color":"old"}', 'ds/retire/components/Old/README.md': 'Old', 'ds/retire/ours.md': 'Ours' });
+    const index = join(project, 'canvas.json');
+    const canvas = JSON.parse(await readFile(index, 'utf8'));
+    canvas.designSystems = [{ title: 'Retire', namespace: 'retire', artifact: system, version: null, copiedAt: '2026-01-01T00:00:00Z' }];
+    await writeFile(index, `${JSON.stringify(canvas, null, 2)}\n`);
+
+    // An older record names no files: what the source lacks has no known origin, and nothing is called removed.
+    await rm(join(system, 'project/components/Old'), { recursive: true });
+    const unknown = JSON.parse((await run('ds-sync', copy, 'retire', '--check', '--json')).out.join('\n')).systems[0];
+    assert.deepEqual(unknown.removed, []);
+    assert.deepEqual(unknown.unrecorded.sort(), ['components/Old/README.md', 'ours.md']);
+    await writeFiles(system, { 'project/components/Old/README.md': 'Old' });
+
+    // A sync records which files of the copy came from the source, and only those.
+    assert.equal((await run('ds-sync', copy, 'retire')).code, 0);
+    const record = JSON.parse(await readFile(index, 'utf8')).designSystems[0];
+    assert.deepEqual(record.files, ['components/Old/README.md', 'tokens.json']);
+    assert.equal(record.version, null, 'the record keeps its other keys');
+
+    // The source retires a component it gave the copy: that one is removed, the copy's own note is not.
+    await rm(join(system, 'project/components/Old'), { recursive: true });
+    const check = await run('ds-sync', copy, 'retire', '--check', '--json');
+    assert.equal(check.code, 1, 'a retired source file puts the copy behind');
+    const retired = JSON.parse(check.out.join('\n')).systems[0];
+    assert.deepEqual(retired.removed, ['components/Old/README.md']);
+    assert.deepEqual(retired.unrecorded, ['ours.md']);
+    const text = (await run('ds-sync', copy, 'retire', '--check')).out.join('\n');
+    assert.match(text, /gone from the source \(kept in the copy\): components\/Old\/README\.md/);
+    assert.match(text, /not recorded as copied from it \(kept\): ours\.md/);
+    const stale = (await runCheck(copy, 'design')).findings.find((f) => f.file === 'ds/retire/');
+    assert.match(stale?.message ?? '', /1 gone from the source/);
+
+    // Syncing again keeps the retired file in the copy and in the record, so it is still reported, not forgotten.
+    const before = await readFile(index, 'utf8');
+    assert.equal((await run('ds-sync', copy, 'retire')).code, 0);
+    assert.equal(await readFile(join(project, 'ds/retire/components/Old/README.md'), 'utf8'), 'Old');
+    assert.equal(await readFile(index, 'utf8'), before, 'nothing new to record leaves the index as it was');
+    assert.deepEqual(JSON.parse((await run('ds-sync', copy, 'retire', '--check', '--json')).out.join('\n')).systems[0].removed, ['components/Old/README.md']);
   });
 
   it('keeps an existing deck on its copy when the source and a different consumer are updated', async () => {

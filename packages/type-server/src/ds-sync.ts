@@ -11,6 +11,13 @@
  * {@link syncSystems} copies them again and stamps the record's `copiedAt`.
  * Only files the copy already has are compared and copied: what to bring
  * over is the system README's call, made at install time.
+ *
+ * A file the copy has and the source lacks is either one the source retired
+ * or one only the copy ever had (a note added there). The two look the same
+ * on disk, so a sync records in the record's `files` which of the copy's
+ * files it found in the source: a recorded file the source no longer has is
+ * `removed`; any other the source lacks is `unrecorded`, its origin unknown,
+ * and never reported as gone from the source. Neither is deleted.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -32,6 +39,8 @@ export interface SystemRecord {
   namespace: string;
   artifact: string;
   copiedAt?: string;
+  /** The copy's files a sync found in the source (`/`-separated, below `ds/<namespace>/`), sorted. */
+  files?: string[];
 }
 
 /** How one installed copy compares with its source. */
@@ -44,8 +53,10 @@ export interface SystemDiff {
   skipped?: string;
   /** Files whose bytes differ from the source's. */
   changed: string[];
-  /** Files the source no longer has: they stay in the copy until someone removes them. */
+  /** Files a sync recorded as copied from the source, which it no longer has: they stay in the copy until someone removes them. */
   removed: string[];
+  /** Files the source does not have and no sync recorded as copied from it (added to the copy, or copied before syncs kept a record): kept. */
+  unrecorded: string[];
   /** The copy has no folder at all. */
   missing?: boolean;
   /** When the record says it was copied. */
@@ -69,13 +80,14 @@ export function readRecords(project: string, indexFile: string): SystemRecord[] 
   const records = Array.isArray(list) ? list : list && typeof list === 'object' ? Object.values(list) : [];
   const out: SystemRecord[] = [];
   for (const raw of records) {
-    const r = raw as { namespace?: unknown; title?: unknown; artifact?: unknown; copiedAt?: unknown } | null;
+    const r = raw as { namespace?: unknown; title?: unknown; artifact?: unknown; copiedAt?: unknown; files?: unknown } | null;
     if (typeof r?.namespace !== 'string' || !FOLDER.test(r.namespace)) continue;
     out.push({
       namespace: r.namespace,
       title: typeof r.title === 'string' ? r.title : r.namespace,
       artifact: typeof r.artifact === 'string' ? r.artifact : '',
       ...(typeof r.copiedAt === 'string' ? { copiedAt: r.copiedAt } : {}),
+      ...(Array.isArray(r.files) ? { files: r.files.filter((f): f is string => typeof f === 'string') } : {}),
     });
   }
   return out;
@@ -132,33 +144,50 @@ function sourceProject(artifact: string, root: string, from: string | undefined)
   return { reason: `its source folder ${given} was not found${from ? '' : ` (tried from ${process.cwd()} and the folders above the artifact); pass --from <system folder>`}` };
 }
 
-/** One system: which of the copy's files differ from the source's. */
-export function compareSystem(project: string, root: string, record: SystemRecord, from?: string): SystemDiff {
-  const diff: SystemDiff = { namespace: record.namespace, title: record.title, changed: [], removed: [], ...(record.copiedAt ? { copiedAt: record.copiedAt } : {}) };
+/** A comparison, and the copy's files a sync would record as from the source (the ones it has, and recorded ones still in the copy). */
+interface Comparison {
+  diff: SystemDiff;
+  record: SystemRecord;
+  files?: string[];
+}
+
+function compare(project: string, root: string, record: SystemRecord, from?: string): Comparison {
+  const diff: SystemDiff = { namespace: record.namespace, title: record.title, changed: [], removed: [], unrecorded: [], ...(record.copiedAt ? { copiedAt: record.copiedAt } : {}) };
   const found = sourceProject(record.artifact, root, from);
-  if (!found.project) return { ...diff, skipped: found.reason };
+  if (!found.project) return { diff: { ...diff, skipped: found.reason }, record };
   diff.source = dirname(found.project);
   const copy = join(project, 'ds', record.namespace);
-  if (!plain(project, 'dir') || !plain(join(project, 'ds'), 'dir') || !plain(copy, 'dir')) return { ...diff, missing: true };
+  if (!plain(project, 'dir') || !plain(join(project, 'ds'), 'dir') || !plain(copy, 'dir')) return { diff: { ...diff, missing: true }, record };
+  const recorded = new Set(record.files ?? []);
+  const files: string[] = [];
   for (const rel of walk(copy)) {
     const mine = join(copy, rel);
     const theirs = join(found.project, rel);
     if (!plain(mine, 'file')) continue;
     const parents = rel.split('/').slice(0, -1);
     if (parents.some((_, i) => !plain(join(found.project!, ...parents.slice(0, i + 1)), 'dir')) || !plain(theirs, 'file')) {
-      diff.removed.push(rel);
+      if (recorded.has(rel)) {
+        diff.removed.push(rel);
+        files.push(rel);
+      } else diff.unrecorded.push(rel);
       continue;
     }
+    files.push(rel);
     const a = statSync(mine);
     const b = statSync(theirs);
     if (a.size > MAX_FILE_BYTES || b.size > MAX_FILE_BYTES) continue;
     if (a.size !== b.size || !readFileSync(mine).equals(readFileSync(theirs))) diff.changed.push(rel);
   }
-  return diff;
+  return { diff, record, files: files.sort() };
+}
+
+/** One system: which of the copy's files differ from the source's. */
+export function compareSystem(project: string, root: string, record: SystemRecord, from?: string): SystemDiff {
+  return compare(project, root, record, from).diff;
 }
 
 /** Every record, or the one of `namespace`. */
-export function compareSystems(project: string, root: string, indexFile: string, namespace?: string, from?: string): SystemDiff[] {
+function compareAll(project: string, root: string, indexFile: string, namespace?: string, from?: string): Comparison[] {
   const records = readRecords(project, indexFile);
   if (namespace !== undefined) {
     const one = records.filter((r) => r.namespace === namespace);
@@ -166,9 +195,14 @@ export function compareSystems(project: string, root: string, indexFile: string,
       const names = records.map((r) => r.namespace);
       throw new Error(`No designSystems record has namespace ${JSON.stringify(namespace)}${names.length ? ` (it has: ${names.join(', ')})` : ' (it has none)'}.`);
     }
-    return one.map((r) => compareSystem(project, root, r, from));
+    return one.map((r) => compare(project, root, r, from));
   }
-  return records.map((r) => compareSystem(project, root, r, from));
+  return records.map((r) => compare(project, root, r, from));
+}
+
+/** Every record, or the one of `namespace`. */
+export function compareSystems(project: string, root: string, indexFile: string, namespace?: string, from?: string): SystemDiff[] {
+  return compareAll(project, root, indexFile, namespace, from).map((c) => c.diff);
 }
 
 /**
@@ -193,16 +227,17 @@ export function staleCopyFindings(root: string, type: TypeName): CheckFinding[] 
   return findings;
 }
 
-/** Sets `copiedAt` of the records in `namespaces`, keeping the index's layout and every other key. */
-function stamp(project: string, indexFile: string, namespaces: Set<string>, now: string): void {
+/** Sets the given keys of the records named, keeping the index's layout and every other key. */
+function stamp(project: string, indexFile: string, updates: Map<string, { copiedAt?: string; files?: string[] }>): void {
   const file = join(project, indexFile);
   const text = readFileSync(file, 'utf8');
   const index = JSON.parse(text) as { designSystems?: unknown };
   const list = index.designSystems;
   const records = Array.isArray(list) ? list : list && typeof list === 'object' ? Object.values(list) : [];
   for (const r of records) {
-    const record = r as { namespace?: unknown; copiedAt?: unknown } | null;
-    if (record && typeof record.namespace === 'string' && namespaces.has(record.namespace)) record.copiedAt = now;
+    const record = r as Record<string, unknown> | null;
+    const update = record && typeof record.namespace === 'string' ? updates.get(record.namespace) : undefined;
+    if (record && update) Object.assign(record, update);
   }
   const indent = /^\{\n/.test(text) ? (/\n( +|\t)"/.exec(text)?.[1] ?? 2) : undefined;
   const out = JSON.stringify(index, null, indent);
@@ -211,16 +246,21 @@ function stamp(project: string, indexFile: string, namespaces: Set<string>, now:
   renameSync(temp, file);
 }
 
-/** Copies every changed file again (bytes as they are), then stamps the records that changed. `check`: only compare. */
+/**
+ * Copies every changed file again (bytes as they are), then stamps the
+ * records that changed and records which of the copy's files came from the
+ * source (`files`). A record whose files and copy are unchanged is left as
+ * it is. `check`: only compare.
+ */
 export function syncSystems(root: string, type: TypeName, opts: { namespace?: string; from?: string; check?: boolean } = {}): SyncResult[] {
   const indexFile = SYSTEM_RECORD_INDEX[type];
   if (!indexFile) throw new Error(`ds-sync works on designs and decks; this is a ${type}.`);
   const project = join(root, 'project');
-  const diffs = compareSystems(project, root, indexFile, opts.namespace, opts.from);
+  const comparisons = compareAll(project, root, indexFile, opts.namespace, opts.from);
   const results: SyncResult[] = [];
-  const synced = new Set<string>();
+  const updates = new Map<string, { copiedAt?: string; files?: string[] }>();
   const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
-  for (const diff of diffs) {
+  for (const { diff, record, files } of comparisons) {
     const result: SyncResult = { ...diff, copied: [] };
     if (!opts.check && diff.source && !diff.missing) {
       for (const rel of diff.changed) {
@@ -230,13 +270,19 @@ export function syncSystems(root: string, type: TypeName, opts: { namespace?: st
         renameSync(temp, target);
         result.copied.push(rel);
       }
-      if (diff.changed.length) synced.add(diff.namespace);
+      const update: { copiedAt?: string; files?: string[] } = {};
+      if (diff.changed.length) update.copiedAt = now;
+      if (files && JSON.stringify(files) !== JSON.stringify(record.files ? [...record.files].sort() : undefined)) update.files = files;
+      if (update.copiedAt || update.files) updates.set(diff.namespace, update);
     }
     results.push(result);
   }
-  if (synced.size) {
-    stamp(project, indexFile, synced, now);
-    for (const r of results) if (synced.has(r.namespace)) r.copiedAt = now;
+  if (updates.size) {
+    stamp(project, indexFile, updates);
+    for (const r of results) {
+      const copiedAt = updates.get(r.namespace)?.copiedAt;
+      if (copiedAt) r.copiedAt = copiedAt;
+    }
   }
   return results;
 }
