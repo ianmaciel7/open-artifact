@@ -16,10 +16,11 @@ function fakeFetch(answers: Record<string, { status?: number; body: unknown }>) 
 
 describe('createLibraryApi', () => {
   it('reads with GET and no-store, and unwraps the artifact list', async () => {
-    const { fetch, calls } = fakeFetch({ '/api/open-artifacts.artifacts': { body: { artifacts: [{ id: 'art_1' }] } } });
+    const item = { id: 'art_1', title: 'Deck', typeTitle: 'Slides', owner: null, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' };
+    const { fetch, calls } = fakeFetch({ '/api/open-artifacts.artifacts': { body: { artifacts: [item] } } });
     const api = createLibraryApi({ fetch });
     const list = await api.artifacts();
-    assert.deepEqual(list, [{ id: 'art_1' }]);
+    assert.deepEqual(list, [item]);
     assert.equal(calls[0]!.init?.method, undefined);
     assert.equal(calls[0]!.init?.cache, 'no-store');
   });

@@ -169,6 +169,8 @@ export interface ShellState {
   host: HostInfo | null;
   /** Every artifact, for Switch artifact; `null` until loaded or after a change. */
   library: ArtifactView[] | null;
+  /** The list could not be read: Switch artifact says so instead of showing it. */
+  libraryFailed: boolean;
   /** The whole bar is hidden (`?toolbar=0`). */
   barHidden: boolean;
   /** The artifact menu is open. */
@@ -230,6 +232,7 @@ export interface ShellActions {
   setFrameLoading(): void;
   setHost(host: HostInfo | null): void;
   setLibrary(library: ArtifactView[] | null): void;
+  setLibraryFailed(failed: boolean): void;
   setBarHidden(hidden: boolean): void;
   setMenuOpen(open: boolean): void;
   /**
@@ -286,6 +289,7 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   rememberedChrome: {},
   host: null,
   library: null,
+  libraryFailed: false,
   barHidden: false,
   menuOpen: false,
   shareOpen: false,
@@ -341,6 +345,7 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   }),
   setHost: (host) => set({ host }),
   setLibrary: (library) => set({ library }),
+  setLibraryFailed: (libraryFailed) => set({ libraryFailed }),
   setBarHidden: (barHidden) => set({ barHidden }),
   setMenuOpen: (menuOpen) => set(menuOpen ? { menuOpen, shareOpen: false } : { menuOpen }),
   openShare: (tab, options) =>

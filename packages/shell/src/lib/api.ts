@@ -122,6 +122,24 @@ export interface OpenResult {
   shownInHarness?: boolean;
 }
 
+/** Whether every item has what Switch artifact reads, under an id of its own (no id would be a broken link). */
+function isArtifactList(items: unknown[]): items is ArtifactView[] {
+  const ids = new Set<string>();
+  const text = (value: unknown) => typeof value === 'string';
+  return items.every((item) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) return false;
+    const { id, title, typeTitle, owner, createdAt, updatedAt, openedAt, contentAt } = item as Record<string, unknown>;
+    if (typeof id !== 'string' || !id || ids.has(id)) return false;
+    ids.add(id);
+    // A legacy answer may leave the owner out.
+    if (owner != null) {
+      const { harness, session } = owner as Record<string, unknown>;
+      if (!text(harness) || !text(session)) return false;
+    }
+    return [title, typeTitle, createdAt, updatedAt].every(text) && [openedAt, contentAt].every((at) => at == null || text(at));
+  });
+}
+
 /** The Library API calls the Shell and the home page make. */
 export interface LibraryApi {
   /** `GET artifacts`: every artifact. */
@@ -398,8 +416,11 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
 
   return {
     async artifacts() {
-      const out = await call<{ artifacts?: ArtifactView[] }>(LIBRARY_ROUTES.artifacts);
-      return Array.isArray(out.artifacts) ? out.artifacts : [];
+      const out = await call<{ artifacts?: unknown }>(LIBRARY_ROUTES.artifacts);
+      // An answer cut off or not JSON reads as `{}`: a failed read, not an empty library. One malformed item fails the
+      // whole read: a list with it left out would look complete.
+      if (!Array.isArray(out.artifacts) || !isArtifactList(out.artifacts)) throw new ApiError('error', 'The daemon sent no artifact list.', 200);
+      return out.artifacts;
     },
     artifact: (id) => call<ArtifactDetail>(LIBRARY_ROUTES.artifact, { query: { id } }),
     async types() {
