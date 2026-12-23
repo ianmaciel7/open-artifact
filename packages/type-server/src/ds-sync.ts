@@ -239,10 +239,12 @@ function stamp(project: string, indexFile: string, updates: Map<string, { copied
     const update = record && typeof record.namespace === 'string' ? updates.get(record.namespace) : undefined;
     if (record && update) Object.assign(record, update);
   }
-  const indent = /^\{\n/.test(text) ? (/\n( +|\t)"/.exec(text)?.[1] ?? 2) : undefined;
-  const out = JSON.stringify(index, null, indent);
+  // Keep the file's own layout: one line or indented (by its own indent), LF or CRLF, and its final newline or none.
+  const eol = /\r\n/.test(text) ? '\r\n' : '\n';
+  const indent = /^\{\r?\n/.test(text) ? (/\n([ \t]+)"/.exec(text)?.[1] ?? 2) : undefined;
+  const out = JSON.stringify(index, null, indent).replace(/\n/g, eol);
   const temp = `${file}.${randomUUID()}.tmp`;
-  writeFileSync(temp, text.endsWith('\n') ? `${out}\n` : out);
+  writeFileSync(temp, /\r?\n$/.test(text) ? `${out}${eol}` : out);
   renameSync(temp, file);
 }
 

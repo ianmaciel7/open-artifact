@@ -252,6 +252,35 @@ describe('CLI chores', () => {
     assert.deepEqual(JSON.parse((await run('ds-sync', copy, 'retire', '--check', '--json')).out.join('\n')).systems[0].removed, ['components/Old/README.md']);
   });
 
+  it('records files on a legacy CRLF, indented canvas and deck without changing their layout', async () => {
+    const source = join(dir, 'LayoutSource');
+    await writeFiles(source, { 'project/design-system.json': '{"v":1,"title":"Layout"}', 'project/tokens.json': '{"color":"same"}' });
+    const cases = [
+      { root: join(dir, 'LayoutDesign'), type: 'design', index: 'canvas.json', indent: '    ', end: '\r\n' },
+      { root: join(dir, 'LayoutDeck'), type: 'slides', index: 'deck.json', indent: '\t', end: '' },
+    ] as const;
+    for (const { root, type, index, indent, end } of cases) {
+      const project = join(root, 'project');
+      await writeFiles(project, TYPES[type].scaffold('Copy', project));
+      const file = join(project, index);
+      const data = JSON.parse(await readFile(file, 'utf8'));
+      // A record from before syncs kept `files`, the source identical to the copy.
+      data.designSystems = [{ title: 'Layout', namespace: 'layout', artifact: source, copiedAt: '2026-01-01T00:00:00Z' }];
+      const crlf = (value: unknown) => JSON.stringify(value, null, indent).replace(/\n/g, '\r\n') + end;
+      await writeFile(file, crlf(data));
+      await writeFiles(project, { 'ds/layout/tokens.json': '{"color":"same"}' });
+
+      const first = await run('ds-sync', root, 'layout', '--json');
+      assert.equal(first.code, 0, first.err.join('\n'));
+      assert.deepEqual(JSON.parse(first.out.join('\n')).systems[0].copied, [], `${index}: nothing to copy`);
+      data.designSystems[0].files = ['tokens.json'];
+      assert.equal(await readFile(file, 'utf8'), crlf(data), `${index}: recording files keeps CRLF, indentation and the trailing newline`);
+      const recorded = await readFile(file);
+      assert.equal((await run('ds-sync', root, 'layout')).code, 0);
+      assert.deepEqual(await readFile(file), recorded, `${index}: a second sync leaves the index byte for byte`);
+    }
+  });
+
   it('keeps an existing deck on its copy when the source and a different consumer are updated', async () => {
     const source = join(dir, 'RefreshSource');
     const designCopy = join(dir, 'RefreshDesign');
