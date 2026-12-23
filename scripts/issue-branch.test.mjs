@@ -22,13 +22,14 @@ test('a title with nothing to keep leaves only the issue number', () => {
   assert.equal(branchName(7, 'Fix it'), 'issue/7-fix-it');
 });
 
-function fakeGh({ title = 'Fix it', linked = [], refs = [] } = {}) {
+function fakeGh({ title = 'Fix it', linked = [], pulls = [], refs = [] } = {}) {
   const calls = [];
   const gh = (args) => {
     calls.push(args);
     if (args[1] === 'graphql') {
       const nodes = linked.map((name) => ({ ref: { name } }));
-      return JSON.stringify({ data: { repository: { issue: { title, linkedBranches: { nodes } } } } });
+      const issue = { title, linkedBranches: { nodes }, closedByPullRequestsReferences: { nodes: pulls.map((number) => ({ number })) } };
+      return JSON.stringify({ data: { repository: { issue } } });
     }
     return args[0] === 'api' ? JSON.stringify(refs.map((ref) => ({ ref }))) : '';
   };
@@ -52,6 +53,12 @@ test('does nothing when a branch is already linked or already there', () => {
     go('12', fake);
     assert.deepEqual(issueCommands(fake), []);
   }
+});
+
+test('does nothing when a pull request already took over the link', () => {
+  const fake = fakeGh({ pulls: [205] });
+  go('12', fake);
+  assert.equal(fake.calls.length, 1);
 });
 
 test("another issue's branch does not count", () => {

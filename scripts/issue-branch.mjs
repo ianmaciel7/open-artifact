@@ -1,7 +1,7 @@
 // Gives one issue its linked branch, `issue/<number>-<slug>` from `main`, and comments on the issue with its name.
 // Run by .github/workflows/issue-branch.yml with ISSUE_NUMBER, GITHUB_REPOSITORY and GH_TOKEN set, inside a checkout
-// (`gh issue develop` needs a git directory). Does nothing when the issue already has a linked branch or an
-// `issue/<number>` branch already exists.
+// (`gh issue develop` needs a git directory). Does nothing when the issue already has a linked branch or an open
+// pull request, or an `issue/<number>` branch already exists.
 //
 // The issue title is untrusted text: it is read here from the API, never passed through a shell, and only its slug
 // (a-z, 0-9 and hyphens) reaches a command. Node built-ins only, so the job needs no `npm ci`.
@@ -31,7 +31,11 @@ export function branchName(number, title) {
 
 const QUERY = `query ($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
-    issue(number: $number) { title linkedBranches(first: 10) { nodes { ref { name } } } }
+    issue(number: $number) {
+      title
+      linkedBranches(first: 10) { nodes { ref { name } } }
+      closedByPullRequestsReferences(first: 10) { nodes { number } }
+    }
   }
 }`;
 
@@ -45,6 +49,10 @@ export function run({ number, repository, gh, log = console.log }) {
 
   const linked = issue.linkedBranches.nodes.flatMap((node) => (node.ref ? [node.ref.name] : []));
   if (linked.length) return log(`Issue #${number} already has a linked branch: ${linked.join(', ')}`);
+
+  // Opening a pull request from a linked branch moves the link from the branch to the pull request.
+  const pulls = issue.closedByPullRequestsReferences.nodes.map((node) => `#${node.number}`);
+  if (pulls.length) return log(`Issue #${number} already has an open pull request: ${pulls.join(', ')}`);
 
   // By prefix, so a title edited since the first run does not make a second branch.
   const refs = JSON.parse(gh(['api', `repos/${repository}/git/matching-refs/heads/issue/${number}`]));

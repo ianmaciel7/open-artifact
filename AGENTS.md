@@ -60,11 +60,16 @@ When you take an issue:
 2. **Say who has it.** Assign the account you work as (`gh issue edit N --add-assignee @me`) and comment on the issue
    which agent took it.
 3. **Link the pull request to the issue**: open it from the linked branch, or write `Closes #N` in its description.
-   `Refs #N` alone links nothing.
+   `Refs #N` alone links nothing. Still mention the
+   issue in the description (`Refs #N` when the pull request does not finish it): the auto-resolve workflow reads that
+   text, not the `issue/N-…` branch name, to see that the issue is taken.
 4. **Merging a linked pull request into `main` closes the issue**, with or without a closing keyword. So write a keyword
    only when the pull request finishes the issue, and for one part of an issue open a sub-issue and branch from that.
 
 Post review findings as comments on the pull request before anyone merges it.
+
+Two workflows back this up: `issue-branch.yml` creates `issue/N-…` when an issue is opened (run it by hand with a number
+for an older one), and the **Linked issue** check (`pr-linked-issue.yml`) fails a pull request linked to no issue.
 
 ## Documentation sync rule (mandatory)
 
