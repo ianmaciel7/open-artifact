@@ -18,7 +18,7 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { styleSelection } from '../services/commands.ts';
-import { conflictingTokens, readmePath, swatchValue, systemStylePatch, useDesignSystems, type InstalledSystem } from '../services/design-systems.ts';
+import { conflictingTokens, readmePath, swatchValue, syncConfirmation, systemStylePatch, useDesignSystems, type InstalledSystem } from '../services/design-systems.ts';
 import { session } from '../services/session.ts';
 import { announce } from '../services/announce.ts';
 import { PButton, PNote, PRow, PSection, PSegments } from './fields.tsx';
@@ -67,6 +67,7 @@ function ReadmeDialog({ system, onClose }: { system: InstalledSystem | null; onC
 function CopyStatus({ system }: { system: InstalledSystem }) {
   const copy = session().artifact.systemCopy;
   const [status, setStatus] = useState<SystemCopyStatus | null>(null);
+  const [confirm, setConfirm] = useState<SystemCopyStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const readOnly = useDocument(s => s.readOnly);
@@ -81,19 +82,48 @@ function CopyStatus({ system }: { system: InstalledSystem }) {
     return () => { active = false; window.removeEventListener('focus', refresh); };
   }, [copy, system.namespace, system.copiedAt]);
   if (!copy) return null;
-  const sync = async () => {
+  // Sync asks first: it checks the source again and names the folder and the changes it would copy.
+  const ask = async () => {
+    setBusy(true);
+    try {
+      const value = await copy(system.namespace, 'status');
+      setStatus(value);
+      setError('');
+      if (value.changed && syncConfirmation(system.namespace, value)) setConfirm(value);
+    } catch { setError('Could not check the source.'); }
+    finally { setBusy(false); }
+  };
+  const sync = async (confirmed: SystemCopyStatus) => {
+    setConfirm(null);
     setBusy(true);
     try {
       await flush();
-      setStatus(await copy(system.namespace, 'sync'));
+      setStatus(await copy(system.namespace, 'sync', confirmed.sourceToken));
       setError('');
-    } catch { setError('Could not sync this copy.'); }
+    } catch (e) {
+      setError((e as { code?: unknown }).code === 'conflict' ? 'The source changed since it was checked. Sync again to check it.' : 'Could not sync this copy.');
+      copy(system.namespace, 'status').then(setStatus, () => undefined);
+    }
     finally { setBusy(false); }
   };
+  const text = confirm ? syncConfirmation(system.namespace, confirm) : null;
   return <div className="flex items-center justify-between gap-2 px-3 py-1 text-[12px] text-chrome-secondary">
     <span role="status">{error || (status?.state === 'behind' ? [status.changed ? 'Behind source' : '', status.removed ? `${status.removed} removed from source` : ''].filter(Boolean).join(' · ')
       : status?.state === 'current' ? 'Up to date' : status?.state === 'missing' ? 'Installed copy missing' : status ? 'Source not found' : 'Checking source…')}</span>
-    {status?.changed && !readOnly ? <PButton disabled={busy} onClick={() => void sync()}>{busy ? 'Syncing…' : 'Sync'}</PButton> : null}
+    {status?.changed && !readOnly ? <PButton disabled={busy} onClick={() => void ask()}>{busy ? 'Syncing…' : 'Sync'}</PButton> : null}
+    <Dialog
+      open={confirm !== null}
+      onOpenChange={(open) => !open && setConfirm(null)}
+      title={text?.title ?? ''}
+      description={text?.description}
+      footer={<><Button onClick={() => setConfirm(null)}>Cancel</Button><Button variant="primary" onClick={() => confirm && void sync(confirm)}>Sync</Button></>}
+    >
+      {text ? <div className="rounded-[8px] bg-surface-2 p-3">
+        <p className="text-[13px]">{text.system}</p>
+        <p className="break-all font-mono text-[12px] leading-5 text-fg-muted">{text.folder}</p>
+      </div> : null}
+      {text?.note ? <p className="mt-2 text-[12px] text-fg-muted">{text.note}</p> : null}
+    </Dialog>
   </div>;
 }
 

@@ -1,12 +1,15 @@
 /**
- * The left navigation's search: tokens, text styles, components, brand-book
- * sections, assets and files. Results whose name is the query come first,
+ * The left navigation's search: tokens, text styles, components (by name,
+ * catalog group, summary, card subtitle, and the props and variants their
+ * type declares), brand-book sections, assets and files. Results whose name is the query come first,
  * then those whose name contains it, then those that only mention it; each
  * group keeps the catalog's order. At most {@link SEARCH_LIMIT} are listed,
  * and the total says how many matched.
  */
 
-import { familyTitle } from '@openartifactsai/design-system-core';
+import { componentProps, familyTitle, type ComponentInfo } from '@openartifactsai/design-system-core';
+import { catalogGroup } from './component-groups.ts';
+import { controlFor } from './live-props.ts';
 import type { SystemModel } from '../state/model.ts';
 import { anchorId, type Focus, type SectionId } from '../state/view.ts';
 
@@ -58,8 +61,11 @@ export function searchSystem(model: SystemModel, query: string): SearchResult {
     }
   }
   for (const component of model.components) {
-    if (match(component.name, component.group, component.summary))
-      hits.push({ section: 'components', anchor: anchorId('component', component.name), label: component.name, detail: component.group ?? 'Component', focus: { kind: 'component', name: component.name } });
+    const group = catalogGroup(component);
+    const shown = match(component.name, group, component.summary, component.marker?.subtitle);
+    const through = shown ? null : declaredMatch(model, component, q);
+    if (shown || through !== null)
+      hits.push({ section: 'components', anchor: anchorId('component', component.name), label: component.name, detail: through ? `${group} · ${through}` : group, focus: { kind: 'component', name: component.name } });
   }
   for (const section of [model.readme, ...model.sections]) {
     if (!section) continue;
@@ -83,6 +89,24 @@ export function searchSystem(model: SystemModel, query: string): SearchResult {
   };
   const ranked = hits.map((hit, index) => ({ hit, index, rank: rank(hit) })).sort((a, b) => a.rank - b.rank || a.index - b.index).map((entry) => entry.hit);
   return { hits: ranked.slice(0, SEARCH_LIMIT), total: ranked.length };
+}
+
+/**
+ * The prop or variant of a component's type declaration (its `.d.ts`, or
+ * `components/index.d.ts`) that holds the query, as the hit's detail says it
+ * (`variant: ghost`, `size`), or `null`. A variant is a literal of a prop's
+ * union, as the live props popover offers it. Only declarations the page has
+ * read are searched.
+ */
+function declaredMatch(model: SystemModel, component: ComponentInfo, q: string): string | null {
+  const declared = componentProps((path) => model.files.get(path), component.name);
+  for (const prop of declared?.props ?? []) {
+    if (prop.name.toLowerCase().includes(q)) return prop.name;
+    const control = controlFor(prop);
+    const option = control?.kind === 'select' ? control.options.find((value) => String(value).toLowerCase().includes(q)) : undefined;
+    if (option !== undefined) return `${prop.name}: ${String(option)}`;
+  }
+  return null;
 }
 
 /** What picking a hit needs from the view. */

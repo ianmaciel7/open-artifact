@@ -4,8 +4,9 @@
  * has one of four statuses and a kind of evidence, every Claude behavior names a first-party source listed with its
  * page revision and the date it was reviewed, the standalone product is never a source, a "present" row points at a
  * test, every scenario of the #55 test matrix has a result, the test run it reports names the version and commit it
- * was made at, every runtime observation records its revision, environment, fixture and result, a hosted or
- * production row and a paired scenario rest on such observations, and every file and heading it links to exists.
+ * was made at, the commands of that run cover every test a row cites, every runtime observation records its revision,
+ * environment, fixture and result, a hosted or production row and a paired scenario rest on such observations, and every
+ * file and heading it links to exists.
  */
 
 import assert from 'node:assert/strict';
@@ -73,6 +74,22 @@ const OBSERVATION_COLUMNS = ['ID', 'Rows', 'Product', 'Version or revision', 'En
 const OBSERVED_PRODUCTS = new Map([['Claude', 'production'], ['Open Artifacts host', 'hosted'], ['Open Artifacts local', 'local']]);
 /** Scenarios that compare both products at run time, so they pass only with observations of both. */
 const PAIRED_SCENARIOS = new Set(['T55-2', 'T55-3', 'T55-4']);
+
+/**
+ * The paired scenarios marked passed without observations of their own: among the observations a scenario's Evidence
+ * cites, one of Claude and one of Open Artifacts on the same fixture. A pair recorded for another flow does not count.
+ */
+const unpairedPasses = (scenarios: Record<string, string>[], observations: Record<string, string>[]): string[] =>
+  scenarios
+    .filter((row) => PAIRED_SCENARIOS.has(row['ID']!) && row['Result'] === 'passed')
+    .filter((row) => {
+      const cited = new Set([...row['Evidence']!.matchAll(/\[(O-\d+)\]\(#observations\)/g)].map((m) => m[1]!));
+      const own = observations.filter((o) => cited.has(o['ID']!));
+      const fixtures = (pick: (product: string) => boolean) => new Set(own.filter((o) => pick(o['Product']!)).map((o) => o['Fixture']!));
+      const ours = fixtures((product) => product.startsWith('Open Artifacts'));
+      return ![...fixtures((product) => product === 'Claude')].some((fixture) => ours.has(fixture));
+    })
+    .map((row) => row['ID']!);
 
 const links = (cell: string): string[] => [...cell.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]!);
 const withoutFragment = (url: string) => url.split('#')[0]!;
@@ -229,18 +246,24 @@ describe('design system evidence matrix', () => {
     }
   });
 
-  it('passes a paired scenario only with observations of both products on the same fixture', () => {
+  it('passes a paired scenario only when it cites observations of both products on the same fixture', () => {
     // Local tests of themes, focus and editing are not an audit of Claude (#55): T55-2, -3 and -4 compare the two
-    // products at run time, so they pass only when Observations holds Claude and Open Artifacts on one fixture.
+    // products at run time, so each passes only when it cites observations of Claude and Open Artifacts on one fixture.
     const doc = text();
     const observations = tableMaybeEmpty(section(doc, 'Observations')).rows;
-    const fixtures = (pick: (product: string) => boolean) => new Set(observations.filter((o) => pick(o['Product']!)).map((o) => o['Fixture']!));
-    const claude = fixtures((product) => product === 'Claude');
-    const ours = fixtures((product) => product.startsWith('Open Artifacts'));
-    const paired = [...claude].some((fixture) => ours.has(fixture));
-    for (const row of table(section(doc, 'Test scenarios'))) {
-      if (PAIRED_SCENARIOS.has(row['ID']!) && row['Result'] === 'passed') assert.ok(paired, `${row['ID']} passed, so Observations pairs Claude and Open Artifacts on one fixture`);
-    }
+    assert.deepEqual(unpairedPasses(table(section(doc, 'Test scenarios')), observations), []);
+  });
+
+  it('pairs each passed scenario with observations of its own, not with any pair in the table', () => {
+    // One Claude and one Open Artifacts observation of an unrelated flow must not let every paired scenario pass.
+    const observation = (id: string, product: string, fixture: string) => ({ ID: id, Rows: 'DS-09', Product: product, Fixture: fixture });
+    const observations = [observation('O-1', 'Claude', 'fixture A'), observation('O-2', 'Open Artifacts local', 'fixture A'), observation('O-3', 'Claude', 'fixture B')];
+    const scenario = (id: string, evidence: string) => ({ ID: id, Result: 'passed', Evidence: evidence });
+    assert.deepEqual(unpairedPasses([scenario('T55-2', '[O-1](#observations), [O-2](#observations)')], observations), [], 'its own pair on one fixture');
+    assert.deepEqual(unpairedPasses([scenario('T55-3', 'Local tests only.')], observations), ['T55-3'], 'a pair it does not cite');
+    assert.deepEqual(unpairedPasses([scenario('T55-4', '[O-2](#observations), [O-3](#observations)')], observations), ['T55-4'], 'two products on different fixtures');
+    assert.deepEqual(unpairedPasses([scenario('T55-2', '[O-1](#observations), [O-3](#observations)')], observations), ['T55-2'], 'Claude twice, no Open Artifacts');
+    assert.deepEqual(unpairedPasses([{ ...scenario('T55-3', ''), Result: 'not run' }], observations), [], 'a scenario not passed needs none');
   });
 
   it('names as audited the revision of its newest version', () => {
@@ -289,6 +312,28 @@ describe('design system evidence matrix', () => {
     const history = table(section(doc, 'Version history'));
     const current = history.find((row) => row['Version'] === version)!;
     assert.equal(current['Revision audited'], `\`${audited}\``, 'the version history gives the current version the revision audited');
+  });
+
+  it('runs every test a row cites with the commands its recorded run names', () => {
+    // A run that reports "passed M tests" certifies only the files it ran (#55, #106): a row citing a test outside the
+    // command would borrow a pass that never covered it, and an E2E suite outside --only was never run with the rest.
+    const doc = text();
+    const commands = section(doc, 'Repeatable comparison');
+    const unit = commands.match(/^\s*node --import \.\/scripts\/test-env\.mjs --test (.+)$/m);
+    assert.ok(unit, 'a "node --import ./scripts/test-env.mjs --test <files>" command');
+    const globs = unit[1]!.trim().split(/\s+/).map((glob) => new RegExp(`^${glob.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}$`));
+    const e2e = commands.match(/^\s*npm run e2e -- --only (\S+)$/m);
+    assert.ok(e2e, 'an "npm run e2e -- --only <suites>" command');
+    const suites = new Set(e2e[1]!.split(','));
+    const base = dirname(resolve(repo, FILE));
+    for (const row of table(section(doc, 'Matrix'))) {
+      for (const url of links(row['Open Artifacts entry point and evidence']!).map(withoutFragment)) {
+        const path = resolve(base, decodeURI(url)).slice(repo.length + 1).replace(/\\/g, '/');
+        if (/^packages\/[^/]+\/test\/.+\.test\.ts$/.test(path)) assert.ok(globs.some((glob) => glob.test(path)), `${row['ID']} cites ${path}, which the recorded command runs`);
+        const suite = /^e2e\/([^/]+)\.test\.mjs$/.exec(path)?.[1];
+        if (suite) assert.ok(suites.has(suite), `${row['ID']} cites the E2E suite ${suite}, which --only names`);
+      }
+    }
   });
 
   it('links only files and headings that exist in this repository', () => {
