@@ -30,9 +30,19 @@ test('attachment import rejects redirects, oversized, incomplete and mismatched 
 
 test('archive tool describes a selected ChatGPT file, not a plain URL input', () => {
   assert.deepEqual(artifactImportFileTool._meta['openai/fileParams'], ['file']);
-  assert.deepEqual(artifactImportFileTool.inputSchema.properties.file, artifactUploadFileTool.inputSchema.properties.file);
+  // The same file object in both tools (each with its own description).
+  const { description: importNote, ...importFile } = artifactImportFileTool.inputSchema.properties.file;
+  const { description: uploadNote, ...uploadFile } = artifactUploadFileTool.inputSchema.properties.file;
+  assert.deepEqual(importFile, uploadFile);
+  assert.equal(importFile.type, 'object');
+  assert.equal(importFile.additionalProperties, false);
   assert.deepEqual(artifactImportFileTool.inputSchema.properties.file.required, ['download_url', 'file_id']);
-  assert.deepEqual(artifactImportFileTool.inputSchema.required, ['library_folder', 'idempotency_key', 'file']);
+  // file is optional in the schema: a replay by idempotency_key + expected_sha256 needs none, and a client that cannot
+  // forward files must still reach the tool to be told so; the handler requires it otherwise.
+  assert.deepEqual(artifactImportFileTool.inputSchema.required, ['library_folder', 'idempotency_key']);
+  assert.deepEqual(artifactUploadFileTool.inputSchema.required, ['url', 'filename']);
+  assert.match(importNote, /expected_sha256/);
+  assert.match(uploadNote, /cannot forward files/);
   assert.ok(!('url' in artifactImportFileTool.inputSchema.properties));
   assert.equal(artifactImportFileTool.annotations.destructiveHint, false);
 });

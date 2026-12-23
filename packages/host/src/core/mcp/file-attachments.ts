@@ -31,9 +31,11 @@ export const artifactUploadFileTool = {
     properties: {
       url: { type: 'string', description: 'Existing artifact URL.' },
       filename: { type: 'string', description: 'Destination name, e.g. dataprev-2026-cartao-de-respostas-tipo-1.pdf.' },
-      file: fileInput,
+      // Optional in the schema so a client without a file input still reaches the tool, which answers that the file
+      // was not forwarded (code unsupported) instead of the client refusing the call unseen.
+      file: { ...fileInput, description: 'The selected attachment, as the app forwards it. Required to save anything; a call without it is answered as a client that cannot forward files.' },
     },
-    required: ['url', 'filename', 'file'],
+    required: ['url', 'filename'],
     additionalProperties: false,
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -50,12 +52,14 @@ export const artifactImportFileTool = {
     properties: {
       library_folder: { type: 'string', description: 'Existing destination folder ID.' },
       idempotency_key: { type: 'string', description: 'Stable per-import key; reuse on retries.' },
-      file: fileInput,
+      // Optional in the schema: a retry with idempotency_key and expected_sha256 recovers a committed import without
+      // it, and a client without a file input still reaches the tool, which answers code unsupported.
+      file: { ...fileInput, description: 'The selected archive, as the app forwards it. Required for a first import; may be left out only on a retry with the same idempotency_key and expected_sha256 of a committed import. Without it otherwise, the call is answered as a client that cannot forward files (or, for a key already used, with how to retry using expected_sha256).' },
       type: { type: 'string', description: 'Require the detected type to match this installed native type.' },
       title: { type: 'string', description: 'Optional title for the new artifact.' },
       expected_sha256: { type: 'string', description: 'Optional expected SHA-256 of the compressed archive; on a retry, the sha256 the first call returned.' },
     },
-    required: ['library_folder', 'idempotency_key', 'file'],
+    required: ['library_folder', 'idempotency_key'],
     additionalProperties: false,
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },

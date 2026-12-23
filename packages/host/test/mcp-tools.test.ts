@@ -28,6 +28,33 @@ import { makeMcpHost, type McpHost } from './mcp-fixture.ts';
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
 const idOf = (url: unknown): string => String(url).replace('open-artifacts://artifact/', '');
 
+/**
+ * What a client that checks tool arguments against the listed `inputSchema` before calling refuses (a strict subset
+ * of JSON Schema: type, required, properties, additionalProperties: false, enum, items), so a test can show a call is
+ * one such a client sends at all. The host itself does not validate here; the handler does.
+ */
+function strictSchemaErrors(schema: unknown, value: unknown, at = 'arguments'): string[] {
+  if (!schema || typeof schema !== 'object') return [];
+  const s = schema as { type?: string | string[]; properties?: Record<string, unknown>; required?: string[]; additionalProperties?: unknown; enum?: unknown[]; items?: unknown };
+  const types = s.type === undefined ? [] : Array.isArray(s.type) ? s.type : [s.type];
+  const is = (type: string): boolean => type === 'object' ? !!value && typeof value === 'object' && !Array.isArray(value)
+    : type === 'array' ? Array.isArray(value) : type === 'null' ? value === null : type === 'integer' ? Number.isInteger(value) : typeof value === type;
+  if (types.length && !types.some(is)) return [`${at} must be ${types.join(' or ')}`];
+  if (s.enum && !s.enum.includes(value)) return [`${at} must be one of ${JSON.stringify(s.enum)}`];
+  const errors: string[] = [];
+  if (Array.isArray(value) && s.items) value.forEach((item, i) => errors.push(...strictSchemaErrors(s.items, item, `${at}[${i}]`)));
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    for (const key of s.required ?? []) if (record[key] === undefined) errors.push(`${at}.${key} is required`);
+    for (const [key, item] of Object.entries(record)) {
+      if (item === undefined) continue;
+      if (s.properties && Object.hasOwn(s.properties, key)) errors.push(...strictSchemaErrors(s.properties[key], item, `${at}.${key}`));
+      else if (s.additionalProperties === false) errors.push(`${at}.${key} is not allowed`);
+    }
+  }
+  return errors;
+}
+
 
 describe('MCP tools', () => {
   let host: McpHost;
@@ -270,6 +297,16 @@ describe('MCP tools', () => {
       return new Response(new Uint8Array(zip), { headers: { 'content-type': 'application/zip' } });
     });
     const base = { library_folder: folder.id, idempotency_key: 'native-no-file-input' };
+    // The schemas a client reads from tools/list must let it send these calls at all: a client that checks arguments
+    // against them would otherwise refuse the call without file, and the replay without file, before the handler runs.
+    const listed = (await host.rpc(adaToken, 'tools/list')).body.result as { tools: Array<{ name: string; inputSchema: unknown; _meta?: Record<string, unknown> }> };
+    const schemaOf = (name: string): unknown => listed.tools.find((tool) => tool.name === name)?.inputSchema;
+    const sendable = (name: string, args: Record<string, unknown>): void => assert.deepEqual(strictSchemaErrors(schemaOf(name), args), [], `${name} ${JSON.stringify(args)}`);
+    assert.deepEqual(listed.tools.find((tool) => tool.name === 'ArtifactImportFile')?._meta?.['openai/fileParams'], ['file']);
+    assert.deepEqual(listed.tools.find((tool) => tool.name === 'ArtifactUploadFile')?._meta?.['openai/fileParams'], ['file']);
+    sendable('ArtifactImportFile', base);
+    sendable('ArtifactImportFile', { ...base, expected_sha256: digest });
+    sendable('ArtifactImportFile', { ...base, file: { file_id: 'file_nofile', download_url: 'https://files.oaiusercontent.com/zip?signature=once', mime_type: 'application/zip' } });
     // A client without a file input: the model left file out or filled in a URL, a local path or a Library ID.
     for (const file of [undefined, 'https://files.oaiusercontent.com/zip?signature=no-echo', '/tmp/no-echo-kit.zip', 'lib_no-echo']) {
       const refused = await host.tool(adaToken, 'ArtifactImportFile', file === undefined ? base : { ...base, file });
@@ -282,6 +319,10 @@ describe('MCP tools', () => {
     const page = await host.artifact(ada, {}, { type: 'design' });
     const upload = await host.tool(adaToken, 'ArtifactUploadFile', { url: `open-artifacts://artifact/${page.id}`, filename: 'kit.pdf', file: 'https://files.oaiusercontent.com/kit.pdf?signature=no-echo' });
     assert.equal((upload.error as { code: string }).code, 'unsupported', JSON.stringify(upload));
+    const noFileUpload = { url: `open-artifacts://artifact/${page.id}`, filename: 'kit.pdf' };
+    sendable('ArtifactUploadFile', noFileUpload);
+    const uploadWithout = await host.tool(adaToken, 'ArtifactUploadFile', noFileUpload);
+    assert.equal((uploadWithout.error as { code: string }).code, 'unsupported', JSON.stringify(uploadWithout));
     assert.equal(fetched.length, 0, 'nothing is downloaded for a file the client did not forward');
     assert.deepEqual(made, [], 'nothing is unpacked or published');
     // A committed import is recovered by key and SHA-256 alone, so a retry from a client that lost the file still works.
@@ -291,6 +332,11 @@ describe('MCP tools', () => {
     assert.equal(replay.error, undefined, JSON.stringify(replay));
     assert.equal(replay.url, first.url);
     assert.equal(replay.replayed, true);
+    // The one exception: no file and no expected_sha256 for a key already used is a fixable argument, with how to replay.
+    const keyOnly = await host.tool(adaToken, 'ArtifactImportFile', base);
+    const keyError = keyOnly.error as { code: string; fix?: string };
+    assert.equal(keyError.code, 'invalid_argument', JSON.stringify(keyOnly));
+    assert.match(String(keyError.fix), /expected_sha256/);
     assert.equal(made.length, 1);
   });
 

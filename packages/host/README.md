@@ -639,7 +639,9 @@ streamable HTTP.
   It does not accept a local path, a Library ID, a public release, or an invented link. If the client cannot pass the file object, use
   the signed-in library upload. A `file` that is missing, a plain string or an object without the host's
   `download_url` is a missing client capability: `ArtifactImportFile` and `ArtifactUploadFile` answer `unsupported`
-  before any download, name nothing they were given, and their `fix` offers the person's private upload. A host offering the tool does not imply support in every connector or in Claude.
+  before any download, name nothing they were given, and their `fix` offers the person's private upload. `file` is left
+  out of both tools' schema `required` lists, so a client that checks arguments against the schema still sends the
+  call (and the import's replay by `idempotency_key` + `expected_sha256`, which needs no file). A host offering the tool does not imply support in every connector or in Claude.
 - A browser-based client must call from the app origin or from one listed in `OA_MCP_ORIGINS`.
 - **Feedback as events** (Beta, `OA_MCP_EVENTS`): a client that speaks MCP revision `2026-07-28` with the Events
   extension gets the comments and requests sent to the agent as `artifact.feedback` events, by `events/poll`, on an
