@@ -59,7 +59,7 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./brand     # 放
 - **存储结构**：项目文件位于 `<root>/project/`：
   - `project/design-system.json` — 索引文件（`v: 3`、`layout: "files"`、`createdOnFiles`、`title`、`namespace`、`libraries`、`groups`、`assetGroups`、`lastChange`）。**务必最后再写此文件。**
   - `project/tokens.json` — 列表结构的令牌文件（每个族为 `{"tokens": [{"name","value","usage"}]}`，`type` 使用 `fonts`/`families`/`groups`）。*注意：若输入是 W3C DTCG 键值映射格式，必须先转换为列表结构。*
-  - `project/README.md`（及可选 `*.md` 章节）— 品牌手册；不要改动 `<!-- open-artifacts:usage -->` 自动生成块内部。保存时只替换完整的块（开始与结束标记各占一行，且不在代码围栏内）；缺少结束标记的开始标记之后的文字会原样保留，`check` 会对此给出警告。
+  - `project/README.md`（及可选 `*.md` 章节）— 品牌手册；不要改动 `<!-- open-artifacts:usage -->` 自动生成块内部。保存时只替换完整的块（开始与结束标记各占一行，且不在代码围栏或缩进代码块内）；缺少结束标记的开始标记之后的文字会原样保留，`check` 会对此给出警告。若 README 中有未闭合的代码围栏，保存时会原样保留 README（否则生成块会落入围栏内），`check` 会一直警告，直到围栏闭合。
   - `project/components/<Comp>/` — `preview.html`、`README.md`、`<Comp>.d.ts`，以及 `components/bundle.js`、`bundle.css`、`index.d.ts`、`lib/*.js` 和 `components/Cover/preview.html`。
   - `project/assets/<Group>/<file>` 与 `project/fonts/<file>` — 优先保存为真实文件而非上传项，便于其他作品安装时完整复制。
   - **自动生成文件（禁止手写）**：`tokens.css`、`manifest.json`、`api/*`。

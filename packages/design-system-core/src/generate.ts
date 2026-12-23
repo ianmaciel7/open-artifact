@@ -31,18 +31,36 @@ const MARKERS = [
 
 /** A code fence's opening or closing line: up to three spaces, then three or more backticks or tildes. */
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+/** A line that can be a marker: up to three spaces before it, as four or a tab make it indented code. */
+const MARKER_LINE = /^ {0,3}(\S.*?)\s*$/;
+/** The rule and heading that start the generated tail of a published system's README, which has no markers. */
+const LEGACY_RULE = /^---\s*$/;
+const LEGACY_HEADING = /^ {0,3}## Consuming this system \(generated — do not edit\)\s*$/;
+
+interface UsageScan {
+  /** The generated blocks, as `[from, to)` ranges. */
+  blocks: Array<[number, number]>;
+  /** Opening markers that never close. */
+  unclosed: number;
+  /** Whether the README ends inside a code fence that never closes. */
+  openFence: boolean;
+  /** Where a published system's markerless tail starts (its rule line), if there is one outside fences. */
+  legacy: number | null;
+}
 
 /**
  * The generated blocks of a README, as `[from, to)` ranges: an opening marker on a line of its own, outside any code
- * fence, up to the first closing marker of the same pair after it with no other opening marker between, also on a line
- * of its own and outside a fence. An opening marker with no closing marker is not a block, so the author's text after
- * it is never cut; neither is a marker quoted in prose or in a fenced example.
+ * fence or indented code block, up to the first closing marker of the same pair after it with no other opening marker
+ * between, also on a line of its own and outside code. An opening marker with no closing marker is not a block, so the
+ * author's text after it is never cut; neither is a marker quoted in prose or in an example.
  */
-function usageBlocks(readme: string): { blocks: Array<[number, number]>; unclosed: number } {
+function scanUsage(readme: string): UsageScan {
   const blocks: Array<[number, number]> = [];
   let unclosed = 0;
   let fence: { char: string; size: number } | null = null;
   let open: { at: number; end: string } | null = null;
+  let rule: number | null = null;
+  let legacy: number | null = null;
   let at = 0;
   while (at < readme.length) {
     const next = readme.indexOf('\n', at);
@@ -53,9 +71,10 @@ function usageBlocks(readme: string): { blocks: Array<[number, number]>; unclose
       if (fenced && fenced[1]![0] === fence.char && fenced[1]!.length >= fence.size && !fenced[2]!.trim()) fence = null;
     } else if (fenced && !(fenced[1]![0] === '`' && fenced[2]!.includes('`'))) {
       fence = { char: fenced[1]![0]!, size: fenced[1]!.length };
+      rule = null;
     } else {
-      const text = line.trim();
-      const pair = MARKERS.find((marker) => marker.start === text);
+      const text = MARKER_LINE.exec(line)?.[1] ?? null;
+      const pair = text === null ? undefined : MARKERS.find((marker) => marker.start === text);
       // A later opening marker starts the block afresh: the one before it never closed, and stays the author's text.
       if (pair) {
         if (open) unclosed += 1;
@@ -64,15 +83,28 @@ function usageBlocks(readme: string): { blocks: Array<[number, number]>; unclose
         blocks.push([open.at, at + line.length]);
         open = null;
       }
+      if (LEGACY_RULE.test(line)) rule = at;
+      else if (rule !== null && LEGACY_HEADING.test(line)) {
+        legacy ??= rule;
+        rule = null;
+      } else if (line.trim()) rule = null;
     }
     at = lineEnd;
   }
-  return { blocks, unclosed: unclosed + (open ? 1 : 0) };
+  return { blocks, unclosed: unclosed + (open ? 1 : 0), openFence: fence !== null, legacy };
 }
 
 /** How many opening markers of the README's generated block never close (the page leaves their text as written). */
 export function unclosedUsageMarkers(readme: string): number {
-  return usageBlocks(readme).unclosed;
+  return scanUsage(readme).unclosed;
+}
+
+/**
+ * Whether the README ends inside a code fence that never closes. The page then leaves the README as written, since a
+ * block appended there would be part of the author's fence, and `check` warns until the fence is closed.
+ */
+export function unclosedCodeFence(readme: string): boolean {
+  return scanUsage(readme).openFence;
 }
 
 /**
@@ -80,12 +112,12 @@ export function unclosedUsageMarkers(readme: string): number {
  * back exactly as it was.
  */
 export function stripUsageBlock(readme: string): string {
-  const { blocks } = usageBlocks(readme);
+  const { blocks, openFence, legacy } = scanUsage(readme);
   if (!blocks.length) {
     if (MARKERS.some((marker) => readme.includes(marker.start))) return readme;
-    // Published systems delimit the generated tail with a rule and these exact headings.
-    const marker = /(?:^|\r?\n)---\r?\n\s*## Consuming this system \(generated — do not edit\)\s*(?:\r?\n|$)/.exec(readme);
-    return marker ? readme.slice(0, marker.index).trimEnd() + '\n' : readme;
+    // Published systems delimit the generated tail with a rule and that heading, and it runs to the end. It is cut only
+    // outside code, and only when the README does not end inside an open fence: then its end is not known.
+    return legacy === null || openFence ? readme : readme.slice(0, legacy).trimEnd() + '\n';
   }
   let out = readme.slice(0, blocks[0]![0]).trimEnd();
   blocks.forEach(([, to], i) => {
@@ -95,8 +127,12 @@ export function stripUsageBlock(readme: string): string {
   return `${out}\n`;
 }
 
-/** The README with `block` as its generated block (replacing any previous one). */
+/**
+ * The README with `block` as its generated block (replacing any previous one). A README that ends inside a code fence
+ * that never closes comes back as it was: the block would land inside the fence, and the fence is the author's to close.
+ */
 export function withUsageBlock(readme: string, block: string): string {
+  if (unclosedCodeFence(readme)) return readme;
   const body = stripUsageBlock(readme).trimEnd();
   return `${body ? `${body}\n\n` : ''}${USAGE_START}\n${block.trim()}\n${USAGE_END}\n`;
 }

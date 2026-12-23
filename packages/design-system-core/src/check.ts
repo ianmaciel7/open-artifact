@@ -4,7 +4,7 @@
  * their paths matter here.
  */
 
-import { unclosedUsageMarkers } from './generate.ts';
+import { unclosedCodeFence, unclosedUsageMarkers } from './generate.ts';
 import { normalizeTokens } from './tokens.ts';
 import {
   COMPONENT_NAME,
@@ -180,6 +180,9 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
   const readmeText = readme ? files.get(readme.path) : undefined;
   if (readme && readmeText !== undefined && unclosedUsageMarkers(readmeText)) {
     add(readme.path, 'warning', 'An "open-artifacts:usage" opening marker has no closing marker; the text after it is kept as written. Delete that marker line.');
+  }
+  if (readme && readmeText !== undefined && unclosedCodeFence(readmeText)) {
+    add(readme.path, 'warning', 'A code fence never closes, so the generated "How to use this system" block cannot be placed and the README is kept as written. Close the fence with a matching ``` line.');
   }
   if (overflow.length) add(overflow[0]!, 'info', `More than ${MAX_SECTIONS} sections; ${overflow.length} stay files.`);
   if (!files.has('components/Cover/preview.html')) add('components/Cover/preview.html', 'info', 'No cover: Overview opens with the brand book.');

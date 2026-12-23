@@ -16,6 +16,8 @@ import {
   renameEntry,
   setThemedValue,
   stripUsageBlock,
+  unclosedCodeFence,
+  unclosedUsageMarkers,
   updateStyle,
   withUsageBlock,
   USAGE_END,
@@ -183,6 +185,45 @@ describe('generated files', () => {
     assert.equal(next.split(USAGE_START).length, 2);
     assert.ok(!next.includes('Stale') && !next.includes('Old') && next.includes('Middle note.') && next.includes('Last note.'));
     assert.equal(withUsageBlock(next, 'Fresh'), next);
+  });
+
+  it('leaves a README whose code fence never closes as written, every time, and check says why', () => {
+    const readme = '# Acme\n\n```md\nexample\n';
+    assert.equal(stripUsageBlock(readme), readme);
+    const once = withUsageBlock(readme, 'Block');
+    assert.equal(once, readme, 'the fence is not closed for the author, and no block lands inside it');
+    assert.equal(withUsageBlock(once, 'Block'), once);
+    assert.equal(unclosedCodeFence(readme), true);
+    assert.equal(unclosedCodeFence('# Acme\n\n```md\nexample\n```\n'), false);
+    const index = JSON.stringify({ ...emptySystemIndex('Acme'), createdOnFiles: true });
+    const findings = checkDesignSystem(new Map([['design-system.json', index], ['README.md', readme]]));
+    assert.ok(findings.some((finding) => finding.file === 'README.md' && finding.level === 'warning' && /code fence/.test(finding.message)));
+    const closed = checkDesignSystem(new Map([['design-system.json', index], ['README.md', withUsageBlock('# Acme\n\n```md\nexample\n```\n', 'Block')]]));
+    assert.ok(!closed.some((finding) => /code fence/.test(finding.message)));
+  });
+
+  it('leaves complete markers in an indented code block to the author', () => {
+    const readme = `# Acme\n\nNotes before.\n\n    ${USAGE_START}\n    Example\n    ${USAGE_END}\n\nNotes after.\n`;
+    assert.equal(stripUsageBlock(readme), readme);
+    assert.equal(unclosedUsageMarkers(readme), 0);
+    const once = withUsageBlock(readme, 'Real block');
+    assert.ok(once.includes('    Example') && once.includes('Notes before.') && once.includes('Notes after.') && once.includes('Real block'));
+    assert.equal(stripUsageBlock(once), readme);
+    assert.equal(withUsageBlock(once, 'Real block'), once);
+  });
+
+  it('applies the fence boundary to the legacy tail, and keeps everything when it has no reliable end', () => {
+    const fenced = '# Acme\n\n```md\n---\n## Consuming this system (generated — do not edit)\nExample.\n```\n\nKeep this note.\n';
+    assert.equal(stripUsageBlock(fenced), fenced);
+    const once = withUsageBlock(fenced, 'Block');
+    assert.ok(once.startsWith(fenced.trimEnd()) && once.includes('Block'));
+    assert.equal(withUsageBlock(once, 'Block'), once);
+    const open = '# Acme\n\n---\n## Consuming this system (generated — do not edit)\n\n```html\nexample\n';
+    assert.equal(stripUsageBlock(open), open, 'a tail that ends inside an open fence is not cut');
+    const indented = '# Acme\n\n    ---\n    ## Consuming this system (generated — do not edit)\n    Example.\n\nKeep this note.\n';
+    assert.equal(stripUsageBlock(indented), indented);
+    const published = '# Acme\n\nRules.\n\n---\n\n## Consuming this system (generated — do not edit)\n\n```html\n<link rel="stylesheet" href="tokens.css">\n```\n';
+    assert.equal(stripUsageBlock(published), '# Acme\n\nRules.\n', 'a published tail outside fences is still removed');
   });
 
   it('writes token and component cards', () => {

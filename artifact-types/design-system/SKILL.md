@@ -87,6 +87,8 @@ Uploads). Text (md json csv txt, js/css) is a file, not an upload. Paths: relati
 - `README.md` is your text; the page appends a generated "How to use this system" block between
   `<!-- open-artifacts:usage (generated, do not edit) -->` and `<!-- /open-artifacts:usage -->`: never write
   inside it, and never delete one marker without the other (`check` warns; text after a lone opening marker is kept).
+  Markers in fenced or indented code are examples, not markers. Close every code fence: while one stays open the
+  block is not written and `check` warns.
 - The index: `namespace` = the bundle's global (a JS identifier); `libraries` lists what previews load (set when
   adding a bundle; none: `[]`); `groups` orders the asset groups and each `assetGroups` entry's `tile` (`"xl"`,
   `"l"` … `"xs"`) sizes its tiles; `lastChange` `{"by","at" (ISO-8601),"via","note"}`: set it on every change you
