@@ -1,5 +1,9 @@
-// End-to-end tests, in Chrome, of what shares the page with the Dev panel: the frame's comment views beside it, and the
-// Chat pane that closes for it. Both are bundled here from source, so only Chrome is needed, and nothing built.
+// End-to-end tests, in Chrome, of the Dev panel's own cards and counters, and of what shares the page with the panel: the
+// frame's comment views beside it, and the Chat pane that closes for it. All are bundled here from source, so only
+// Chrome is needed, and nothing built.
+//
+// The cards and counters are the frame's real shell, on a session and two lists served here: how they fit (every text
+// size, the least width, a narrow window, both sides), and what the keyboard and the mouse do to them.
 //
 // The comment views are mounted as the frame's shell mounts them, under its own stylesheet, with the room the panel
 // takes on the left, on the right or on neither side: the list of names an @ opens is at the @, inside the page's area,
@@ -26,7 +30,7 @@ const shots = screenshots();
 async function serve(files, api) {
   const server = http.createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://localhost');
-    if (api && pathname.startsWith('/api/')) {
+    if (api && pathname.includes('/api/')) {
       let body = '';
       for await (const part of req) body += part;
       const { status = 200, json } = await api(pathname, JSON.parse(body || '{}'));
@@ -143,6 +147,238 @@ describe('the comment views beside the Dev panel', { skip }, () => {
       }
     });
   }
+});
+
+describe('the cards and counters of the Dev panel', { skip }, () => {
+  const ctx = {};
+  const run = expression => ctx.page.evaluate(expression);
+  const until = async expression => assert.ok(await ctx.page.waitFor(expression, 10000), `not so: ${expression}`);
+  const press = async selector => {
+    const at = await run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }; })()`);
+    await ctx.page.click(at.x, at.y);
+  };
+  const focus = () => run("(e => e.dataset.devKey ?? e.id)(document.activeElement)");
+  const windowIs = async (width, height = 800) => {
+    await ctx.page.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await until(`innerWidth === ${width}`);
+  };
+  const scheme = value => ctx.page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
+  const open = async () => {
+    await run('localStorage.clear(), window.before = true');
+    await ctx.page.cdp('Page.reload');
+    await until("!window.before && !!document.getElementById('devOpen')");
+    await run("document.getElementById('devOpen').click()");
+    await until(`document.querySelectorAll('.dev-ask').length === ${ctx.asks.length} && document.querySelector('#devCount-feito b').textContent === '6'`);
+  };
+  /** What of the panel is out of it, or of its body's width: nothing should be. */
+  const OUT = `(() => {
+    const p = document.getElementById('devPanel').getBoundingClientRect();
+    const body = document.getElementById('devBody');
+    const out = [...document.querySelectorAll('#devPanel button, #devPanel textarea, #devPanel h3, #devPanel p, #devPanel li, .dev-conf')]
+      .filter(el => { const r = el.getBoundingClientRect(); return r.width && (r.left < p.left - 0.5 || r.right > p.right + 0.5); }).map(el => el.id || el.className || el.textContent);
+    if (body.scrollWidth > body.clientWidth) out.push('the body scrolls sideways');
+    return out;
+  })()`;
+
+  before(async () => {
+    const { outputFiles } = await build({ entryPoints: [path.join(repoRoot, 'packages/server-sdk/src/frame/client/shell.ts')], write: false, target: 'es2022', logLevel: 'silent' });
+    const source = name => fs.readFileSync(path.join(repoRoot, 'packages/server-sdk/src/frame/client', name), 'utf8');
+    const long = 'Uma resposta bem mais comprida, que precisa quebrar em mais de uma linha dentro do cartão sem sair dele';
+    ctx.reset = () => {
+      ctx.answers = [];
+      ctx.asks = [
+        { id: 'q1', order: 1, q: 'Como a lista deve abrir?', why: 'Na tela pequena ela esconde parte da tabela.', options: ['Aberta', 'Fechada', 'Como ficou'], rec: 2, conf: 'certo', sha256: '1' },
+        { id: 'q2', order: 2, q: 'Qual gráfico usar?', why: '', options: [long, 'Linhas'], rec: 0, conf: 'provavel', sha256: '2' },
+        { id: 'r1', order: 3, kind: 'recado', q: 'Troquei os nomes das abas por ícones.', why: 'Dá para desfazer.', options: [], rec: null, conf: null, sha256: '3' },
+        { id: 'q3', order: 4, q: 'UmaPalavraSemNenhumEspaçoQueNãoCabeNaLarguraMenorDoPainelENãoPodeSairDele', why: '', options: [], rec: null, conf: 'chute', sha256: '4' },
+      ];
+    };
+    ctx.reset();
+    const card = (status, n) => ({ id: `${status}${n}`, order: n, status, title: `Trabalho ${n}`, detail: 'Detalhe.', who: 'agente', updatedAt: null });
+    const cards = [card('fazendo', 1), card('fila', 1), card('fila', 2), ...[1, 2, 3, 4, 5, 6].map(n => card('feito', n))];
+    const files = {
+      '/f/art_x/': ['text/html', source('shell.html')], '/f/art_x/shell.css': ['text/css', source('shell.css')],
+      '/f/art_x/shell.js': ['text/javascript', outputFiles[0].text], '/f/art_x/comments.css': ['text/css', ''], '/f/art_x/comments.js': ['text/javascript', ''],
+    };
+    ctx.server = await serve(files, async (pathname, body) => {
+      const name = pathname.split('/api/frame/')[1];
+      if (name === 'session') return { json: {
+        id: 'art_x', title: 'Fixture', key: null, ver: 'v1', contract: '0.2.92', contentOrigin: ctx.server.origin, shellOrigin: ctx.server.origin, brokerGen: 1, grants: [], stubs: {}, configs: {},
+        capabilities: {}, flags: {}, readyTimeoutS: 600, me: { id: 'u', name: 'Me', avatarUrl: null, color: '#000' }, comments: { available: false, count: 0 }, agent: { available: false, name: null }, dev: { duvidas: true },
+      } };
+      if (name === 'dev/duvidas') return { json: { items: ctx.asks, total: ctx.asks.length, documents: 9 } };
+      if (name === 'dev/andamento') return { json: { items: cards, total: cards.length, counts: { voce: 1, fazendo: 1, fila: 2, feito: 6 }, documents: cards.length, read: null } };
+      if (name === 'dev/notes') return { json: { open: [], history: [], total: { open: 0, history: 0 }, write: 'yes', photos: true } };
+      if (name === 'dev/duvidas/answer') {
+        ctx.answers.push({ ...body, at: Date.now() });
+        ctx.asks = ctx.asks.filter(a => a.id !== body.id);
+        return { json: { id: body.id, answeredAt: 1 } };
+      }
+      return { status: 404, json: { error: { code: 'not_found', message: name } } };
+    });
+    ctx.browser = await launch({ width: 1280, height: 800 });
+    ctx.page = await ctx.browser.load(`${ctx.server.origin}/f/art_x/`, { ready: "!!document.getElementById('devOpen')", ignore: [/favicon\.ico/, /WebSocket/, /Failed to load resource/] });
+  });
+  after(async () => { try { await ctx.browser?.close(); } finally { await ctx.server?.close(); } });
+
+  it('the ready answers are side by side, the recommended one does not look chosen, and the reason is folded', T, async () => {
+    await windowIs(1280);
+    await scheme('light');
+    await open();
+    const tops = await run("[...document.querySelectorAll('.dev-ask')[0].querySelectorAll('.dev-pick')].map(b => Math.round(b.getBoundingClientRect().top))");
+    assert.equal(new Set(tops.slice(0, 2)).size, 1, 'the first two share a line');
+    const looks = await run("[...document.querySelectorAll('.dev-ask')[0].querySelectorAll('.dev-pick')].map(b => { const s = getComputedStyle(b); return [s.backgroundColor, s.borderColor, s.borderWidth, s.color].join(); })");
+    assert.equal(new Set(looks).size, 1, 'the recommended one has the look of the others');
+    assert.equal(await run("document.querySelector('.dev-ask .dev-opts .rec small').textContent"), 'recomendo');
+    assert.equal(await run("document.querySelector('.dev-why').getBoundingClientRect().height"), 0);
+    // The certainty is above the answers.
+    assert.ok(await run("document.querySelector('.dev-conf').getBoundingClientRect().bottom <= document.querySelector('.dev-opts').getBoundingClientRect().top"));
+    await shots(ctx.page, 'dev-cards-1.png');
+    await press('.dev-toggle');
+    assert.ok(await run("document.querySelector('.dev-why').getBoundingClientRect().height > 0"));
+    await shots(ctx.page, 'dev-cards-2-open.png');
+  });
+
+  it('nothing leaves the panel: each text size at the least width, on both sides, with a reason open and an answer waiting', T, async () => {
+    await run("document.getElementById('devEdge').focus()");
+    await ctx.page.press('Home');
+    await press('.dev-ask:nth-child(2) .dev-pick');
+    for (let i = 0; i < 6; i++) await run("document.getElementById('devSmaller').click()");
+    const sizes = [];
+    const tops = [];
+    for (let i = 0; i < 5; i++) {
+      sizes.push(await run("getComputedStyle(document.getElementById('devPanel')).fontSize"));
+      assert.equal(await run("document.getElementById('devPanel').getBoundingClientRect().width"), 320);
+      assert.deepEqual(await run(OUT), [], `text size ${sizes.at(-1)}`);
+      tops.push(await run("Math.round(document.getElementById('devBody').getBoundingClientRect().top)"));
+      assert.ok(await run("Math.min(...[...document.querySelectorAll('.dev-toggle, .dev-count')].map(b => b.getBoundingClientRect().height)) >= 24"), 'big enough to press');
+      await shots(ctx.page, `dev-cards-3-size-${i}.png`);
+      await run("document.getElementById('devSide').click(), document.getElementById('devLarger').click()");
+    }
+    assert.deepEqual(sizes, ['12px', '13px', '15px', '17px', '19px']);
+    assert.ok(tops.at(-1) <= 280, `what stays above the list leaves it most of the window: ${tops}`);
+    await press('.dev-ask:nth-child(2) .dev-wait button');
+    assert.deepEqual(ctx.answers, []);
+  });
+
+  it('a narrow window: the cards take its width, and nothing leaves it', T, async () => {
+    for (const width of [500, 320]) {
+      await windowIs(width);
+      await until(`document.getElementById('devPanel').getBoundingClientRect().width === ${width}`);
+      assert.deepEqual(await run(OUT), [], String(width));
+      await shots(ctx.page, `dev-cards-4-narrow-${width}.png`);
+    }
+    await windowIs(1280);
+  });
+
+  it('a counter takes the person to its part of the work, and back to the first card', T, async () => {
+    await open();
+    assert.deepEqual(await run("[...document.querySelectorAll('.dev-count')].map(b => b.textContent)"), ['4 Para você', '1 Esperando você', '1 Fazendo', '2 Na fila', '6 Feito']);
+    assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 4', 'Notas', 'Andamento 1']);
+    await press('#devCount-feito');
+    await until("document.querySelectorAll('.dev-group').length === 4");
+    assert.equal(await focus(), 'group:feito');
+    assert.ok(await run("(() => { const h = document.activeElement.getBoundingClientRect(), b = document.getElementById('devBody').getBoundingClientRect(); return h.top >= b.top - 1 && h.bottom <= b.bottom; })()"), 'and it is in view');
+    assert.equal(await run('document.scrollingElement.scrollTop'), 0, 'only the list scrolled');
+    await shots(ctx.page, 'dev-cards-5-work.png');
+    await press('#devCount-voce');
+    await until("document.querySelectorAll('.dev-ask').length === 4");
+    assert.equal(await focus(), 'card:q1');
+  });
+
+  it('by keyboard: a number chooses, Tab reaches Cancelar, and it takes the answer back', T, async () => {
+    for (const type of ['keyDown', 'keyUp']) await ctx.page.cdp('Input.dispatchKeyEvent', { type, key: '1', code: 'Digit1', windowsVirtualKeyCode: 49 });
+    assert.equal(await run("document.querySelector('.dev-pick').getAttribute('aria-pressed')"), 'true');
+    await run("document.querySelector('.dev-ask:first-child .dev-opts li:last-child .dev-pick').focus()");
+    await ctx.page.press('Tab');
+    assert.equal(await focus(), 'cancel:q1');
+    await shots(ctx.page, 'dev-cards-6-waiting.png');
+    await ctx.page.press('Enter');
+    assert.equal(await focus(), 'pick:0:q1');
+    assert.equal(await run("document.querySelector('.dev-wait button').getBoundingClientRect().width"), 0);
+    await new Promise(resolve => setTimeout(resolve, 4500));
+    assert.deepEqual(ctx.answers, [], 'nothing was sent');
+  });
+
+  it('left alone it goes after four seconds, and the next card has the focus', T, async () => {
+    const chosen = Date.now();
+    await press('.dev-ask:first-child .dev-opts li:nth-child(2) .dev-pick');
+    await until("document.querySelectorAll('.dev-ask').length === 3");
+    assert.deepEqual(ctx.answers.map(({ at, ...a }) => a), [{ id: 'q1', answer: 'Fechada', if_match: '1' }]);
+    assert.ok(ctx.answers[0].at - chosen >= 3900, `it waited ${ctx.answers[0].at - chosen} ms`);
+    assert.equal(await focus(), 'card:q2');
+    assert.equal(await run("document.querySelector('#devCount-voce b').textContent"), '3');
+  });
+
+  it('closed, or scrolled away, before it goes: nothing is sent, the choice is there, and it goes when sent on purpose', T, async () => {
+    ctx.reset();
+    await open();
+    await press('.dev-ask:first-child .dev-pick');
+    await ctx.page.press('Escape');
+    await until("document.getElementById('devPanel').hidden");
+    await new Promise(resolve => setTimeout(resolve, 4300));
+    await run("document.getElementById('devOpen').click()");
+    await until("document.querySelectorAll('.dev-ask').length === 4");
+    assert.equal(await run("document.querySelector('.dev-said').textContent"), '“Aberta” não foi enviada: o painel foi fechado antes.');
+    assert.equal(await run("document.querySelector('.dev-pick').getAttribute('aria-pressed')"), 'true');
+    await shots(ctx.page, 'dev-cards-8-not-sent.png');
+    // The same with the card out of view: the list is longer than a low window.
+    await press('.dev-ask:first-child .dev-opts li:nth-child(2) .dev-pick');
+    await windowIs(1280, 420);
+    await run("document.getElementById('devBody').scrollTop = 9999");
+    await until("document.querySelector('.dev-said').textContent.includes('saiu da tela')");
+    await windowIs(1280);
+    assert.deepEqual(ctx.answers, []);
+    await run("document.getElementById('devBody').scrollTop = 0");
+    await press('.dev-ask:first-child .dev-wait button:last-child');
+    await until("document.querySelectorAll('.dev-ask').length === 3");
+    assert.deepEqual(ctx.answers.map(a => a.answer), ['Fechada']);
+  });
+
+  it('by keyboard it waits while the focus is in the card, and goes once the focus has left it', T, async () => {
+    ctx.reset();
+    await open();
+    await run("document.querySelector('.dev-pick').focus()");
+    await ctx.page.press('Tab');
+    await ctx.page.press('Enter');
+    assert.equal(await run("document.querySelector('.dev-wait span').textContent"), '“Fechada” será enviada quando você sair deste cartão.');
+    for (let i = 0; i < 2; i++) await ctx.page.press('Tab');
+    assert.equal(await focus(), 'cancel:q1');
+    await new Promise(resolve => setTimeout(resolve, 4600));
+    assert.deepEqual(ctx.answers, [], 'four seconds passed with the focus on Cancelar');
+    for (let i = 0; i < 4; i++) await ctx.page.press('Tab');
+    assert.equal(await run("document.querySelector('.dev-ask').contains(document.activeElement)"), false);
+    const left = Date.now();
+    await until("document.querySelectorAll('.dev-ask').length === 3");
+    assert.ok(ctx.answers[0].at - left >= 3800, `it waited ${ctx.answers[0].at - left} ms more`);
+  });
+
+  it('the answer chosen has enough contrast, light and dark', T, async () => {
+    for (const value of ['light', 'dark']) {
+      ctx.reset();
+      await scheme(value);
+      await open();
+      await press('.dev-pick');
+      const ratio = await run(`(() => {
+        const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const over = (...colours) => { for (const x of colours) { c.fillStyle = x; c.fillRect(0, 0, 1, 1); } return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+        const light = rgb => rgb.map(v => v / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const s = getComputedStyle(document.querySelector('.dev-pick')), panel = getComputedStyle(document.getElementById('devPanel')).backgroundColor;
+        const [a, b] = [light(over(panel, s.backgroundColor)), light(over(panel, s.backgroundColor, s.color))];
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      })()`);
+      assert.ok(ratio >= 4.5, `${value}: ${ratio}`);
+      await press('.dev-ask:first-child .dev-wait button');
+    }
+  });
+
+  it('dark: the same cards on the Shell’s dark colours', T, async () => {
+    ctx.reset();
+    await scheme('dark');
+    await open();
+    assert.equal(await run("getComputedStyle(document.getElementById('devPanel')).backgroundColor"), 'rgb(36, 36, 35)');
+    await shots(ctx.page, 'dev-cards-7-dark.png');
+  });
 });
 
 describe('the Chat pane that closes for the Dev panel', { skip }, () => {

@@ -4,11 +4,18 @@
  * Fetch only from approved file hosts and enforce a bounded response. A
  * purpose-specific caller still authorizes the destination and validates bytes.
  */
+import { NATIVE_TAR_FILE_BYTES, NATIVE_TAR_FILES } from '@openartifactsai/protocol/tar';
 import { httpError } from '../http.ts';
 import { isPrivateAddress } from './config.ts';
 import type { CimdDeps } from './cimd.ts';
 
 export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+/**
+ * What an archive attachment may unpack to, whatever its format: the native TAR.GZ's bounds, so a ZIP of a few KiB
+ * can no longer inflate to gigabytes because it is a ZIP.
+ */
+export const MAX_ARCHIVE_ATTACHMENT_UNPACKED_BYTES = NATIVE_TAR_FILE_BYTES;
+export const MAX_ARCHIVE_ATTACHMENT_FILES = NATIVE_TAR_FILES;
 const TIMEOUT_MS = 20_000;
 const fileInput = {
   type: 'object',
@@ -118,7 +125,44 @@ export async function fetchArchiveAttachment(file: unknown, deps: AttachmentDeps
   if (!zip && !gzip) throw reject('Attachment bytes are not a ZIP or gzip archive.');
   const accepted = zip ? ZIP_MIMES : GZIP_MIMES;
   if (!mimeMatches(declaredMime, accepted) || !mimeMatches(contentType, accepted)) throw reject('Archive attachment MIME type does not match the archive format.');
+  if (zip) checkZipBounds(bytes);
   return { bytes, format: zip ? 'zip' : 'gzip' };
+}
+
+const tooLarge = (message: string): Error => httpError('too_large', message, {
+  fix: 'Nothing was unpacked or imported. Ask the person to import it with the private upload on the Open Artifacts library page, which takes larger archives.',
+});
+
+/**
+ * The ZIP's central directory, as the importer reads it (the end record nearest the end whose comment fits, then each
+ * entry from the directory's offset), bounded before a byte is inflated: the entry count and the sum of the sizes the
+ * entries declare. The importer inflates no entry past its declared size, so the declared sum bounds what it writes.
+ * A directory this cannot find is left to the importer, which refuses it. ZIP64 is never read, so its markers are refused.
+ */
+function checkZipBounds(bytes: Uint8Array): void {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = (at: number): number => view.getUint16(at, true);
+  const u32 = (at: number): number => view.getUint32(at, true);
+  let end = -1;
+  for (let at = bytes.byteLength - 22, first = Math.max(0, bytes.byteLength - 22 - 0xffff); at >= first; at--) {
+    if (u32(at) !== 0x06054b50) continue;
+    const after = bytes.byteLength - at - 22;
+    if (u16(at + 20) === after) { end = at; break; }
+    if (u16(at + 20) < after && end < 0) end = at;
+  }
+  if (end < 0) return;
+  const declared = u16(end + 10);
+  const limit = `${MAX_ARCHIVE_ATTACHMENT_FILES} files and ${MAX_ARCHIVE_ATTACHMENT_UNPACKED_BYTES / (1024 * 1024)} MiB unpacked`;
+  if (declared === 0xffff || u32(end + 16) === 0xffffffff) throw tooLarge(`The ZIP attachment uses ZIP64, which this import does not read. A chat attachment may hold at most ${limit}.`);
+  if (declared > MAX_ARCHIVE_ATTACHMENT_FILES) throw tooLarge(`The ZIP attachment holds ${declared} entries, more than ${MAX_ARCHIVE_ATTACHMENT_FILES} files. A chat attachment may hold at most ${limit}.`);
+  let total = 0;
+  for (let index = 0, at = u32(end + 16); index < declared && at + 46 <= bytes.byteLength && u32(at) === 0x02014b50; index++) {
+    const size = u32(at + 24);
+    if (size === 0xffffffff || u32(at + 20) === 0xffffffff) throw tooLarge(`The ZIP attachment uses ZIP64, which this import does not read. A chat attachment may hold at most ${limit}.`);
+    total += size;
+    if (total > MAX_ARCHIVE_ATTACHMENT_UNPACKED_BYTES) throw tooLarge(`The ZIP attachment unpacks to more than ${MAX_ARCHIVE_ATTACHMENT_UNPACKED_BYTES / (1024 * 1024)} MiB. A chat attachment may hold at most ${limit}.`);
+    at += 46 + u16(at + 28) + u16(at + 30) + u16(at + 32);
+  }
 }
 
 function mimeMatches(value: unknown, allowed: string[]): boolean {

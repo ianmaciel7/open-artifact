@@ -628,7 +628,8 @@ streamable HTTP.
   client connected. Used later, it revokes the client's access, as a stolen refresh token would be.
 - **Chat file import:** On clients that populate the actual `openai/fileParams` input, `ArtifactImportFile` turns an
   explicitly selected ChatGPT ZIP or TAR.GZ (8 MiB packed maximum) into a new native artifact in an owned private
-  folder. The call requires an idempotency key; it accepts an optional expected SHA-256 and detected type constraint.
+  folder. Either format unpacks to at most 1000 files and 16 MiB (the native TAR.GZ bounds): a ZIP whose central
+  directory declares more, or uses ZIP64, is answered `too_large` before a byte is inflated, without claiming the key. The call requires an idempotency key; it accepts an optional expected SHA-256 and detected type constraint.
   With the key and the SHA-256 (the `sha256` a first call returned), a committed import answers before any download,
   so a retry after a lost reply works once the attachment link has expired; a conflicting key is refused unread. The
   key's claim (`archive_import_requests`) is pending for at most 10 minutes: a retry after that takes it over, removes

@@ -19,6 +19,8 @@
  *   its `answer` holds one ({@link isAnswer}): text that is not blank, `true` or `false`, or a finite number (`0`
  *   included). Anything else (none, `null`, `''`, spaces only, an object, a list) leaves it open: a question is never
  *   hidden on an answer that cannot be read as one;
+ *   One whose `kind` is `recado` is a message that asks for no more than an acknowledgement: it is listed, answered
+ *   and closed as a question is, and the panel draws it with three quick answers;
  * - pages ({@link pageOfDuvidas}): the cursor names the last question of the page before (its order and id) and the
  *   revision of the open list it was cut from (a digest of what the viewer is shown). A read whose list is no longer
  *   that revision (a question answered, added, edited or moved between two reads) is refused with `stale_cursor`
@@ -151,6 +153,7 @@ export function openDuvidas(docs: readonly { id: string; data: unknown }[]): Dev
     out.push({
       id: doc.id,
       order: orderOf(data),
+      ...(data.kind === 'recado' ? { kind: 'recado' as const } : {}),
       q: data.q as string,
       why: typeof data.why === 'string' ? data.why : '',
       options,
@@ -234,16 +237,18 @@ const timeOf = (value: unknown): number | null => (typeof value === 'number' && 
  * The agent's work among a collection's documents (see the file's note): the documents with a `title` that is not
  * blank and a `status` of the four, in order, each with the fields the panel shows and no other (never `mark`,
  * `seenAt`, `result` or anything else a document holds). `items` holds at most {@link DEV_CARDS_MAX}; `total` counts
- * every card.
+ * every card, and `counts` those of each status.
  */
-export function cardsOf(docs: readonly { id: string; data: unknown }[]): Pick<DevAndamento, 'items' | 'total'> {
+export function cardsOf(docs: readonly { id: string; data: unknown }[]): Pick<DevAndamento, 'items' | 'total' | 'counts'> {
   const out: DevCard[] = [];
+  const counts: DevAndamento['counts'] = { voce: 0, fazendo: 0, fila: 0, feito: 0 };
   for (const doc of docs) {
     const data = doc.data;
     if (!isObject(data)) continue;
     const title = textOf(data.title, DEV_CARD_TITLE_MAX);
     const status = CARD_STATUS.find((word) => word === data.status);
     if (!title || !status) continue;
+    counts[status]++;
     out.push({
       id: doc.id,
       order: orderOf(data),
@@ -255,7 +260,7 @@ export function cardsOf(docs: readonly { id: string; data: unknown }[]): Pick<De
     });
   }
   out.sort((a, b) => CARD_STATUS.indexOf(a.status) - CARD_STATUS.indexOf(b.status) || before(a, b));
-  return { items: out.slice(0, DEV_CARDS_MAX), total: out.length };
+  return { items: out.slice(0, DEV_CARDS_MAX), total: out.length, counts };
 }
 
 /** When an agent last read what the owner wrote, from the `meta/leitura` document: `{at, by}`, or null when it holds no time. */

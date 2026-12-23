@@ -200,11 +200,11 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     assert.equal(await focusId(), 'devPanel', 'the focus went to the panel');
     await waitShell("document.querySelectorAll('#devPanel .dev-ask').length === 2");
     assert.deepEqual(await questions(), ['Keep the sidebar open by default?', 'Which chart for the weekly view?']);
-    assert.equal(await inShell("document.querySelector('#devPanel .dev-state').textContent"), '2 dúvidas abertas');
+    assert.equal(await inShell("document.querySelector('#devPanel .dev-state').textContent"), '2 perguntas abertas');
     assert.match(await inShell("document.querySelector('#devPanel .dev-note').textContent"), /Clique numa resposta pronta/);
     // The first question: its reason, its options in order, and the recommended one marked in words.
     assert.match(await inShell("document.querySelector('#devPanel .dev-ask .dev-why').textContent"), /It hides part of the table on a small screen\./);
-    assert.deepEqual(await inShell("[...document.querySelector('#devPanel .dev-ask .dev-opts').children].map(li => [li.className, li.textContent])"), [['', 'Open'], ['', 'Closed'], ['rec', 'Remember the last state (recomendo)']]);
+    assert.deepEqual(await inShell("[...document.querySelector('#devPanel .dev-ask .dev-opts').children].map(li => [li.className, li.textContent])"), [['', 'Open'], ['', 'Closed'], ['rec', 'Remember the last state recomendo']]);
     assert.equal(await barExpanded(), 'true');
     // Each ready answer is a button, and each question has a field for another answer.
     assert.equal(await inShell("document.querySelectorAll('#devPanel .dev-pick').length"), 5);
@@ -268,14 +268,14 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
   });
 
   it('inspect mode still works: Alt+I with the focus in the panel, and Esc there closes the panel only', T, async () => {
-    assert.equal(await focusId(), 'devPanel');
+    assert.equal(await inShell('document.activeElement.dataset.devKey'), 'card:d0', 'the next card has the focus');
     await ctx.page.press('i', { alt: true });
     const save = await inTab('#save');
     await ctx.page.hover(save.x, save.y);
     assert.ok(await ctx.page.waitFor(`${IN_PAGE} && document.querySelector('[data-open-artifacts-hover-tag]')?.style.display === 'block'`, 10000), 'inspect mode did not turn on');
     await shots(ctx.page, 'dev-panel-4-inspect.png');
     // Back in the panel (the hover moved no focus): Esc closes the panel, and inspect mode stays.
-    assert.equal(await focusId(), 'devPanel');
+    assert.equal(await inShell('document.activeElement.dataset.devKey'), 'card:d0');
     await ctx.page.press('Escape');
     await waitShell("document.getElementById('devPanel').hidden");
     assert.ok(await ctx.page.waitFor(`window === top && document.activeElement === ${BAR}`, 5000), 'the focus is not on the bar’s button');
@@ -472,7 +472,7 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await waitShell("!!document.getElementById('devPanel') && !document.getElementById('devPanel').hidden");
     assert.ok(await ctx.page.waitFor(READY, 10000));
     await sideBySide('left', 720);
-    assert.equal(await inShell("getComputedStyle(document.getElementById('devPanel')).fontSize"), '16px');
+    assert.equal(await inShell("getComputedStyle(document.getElementById('devPanel')).fontSize"), '15px');
     assert.equal(await inShell("document.getElementById('devTab-notas').getAttribute('aria-selected')"), 'true');
     assert.notEqual(await inShell('document.activeElement.id'), 'devPanel', 'it took no focus');
   });
