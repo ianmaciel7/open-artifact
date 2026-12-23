@@ -74,7 +74,7 @@ function Preview({ artifact }: { artifact: PageArtifact }) {
     <span className="oa-preview" data-stack={shown && artifact.type === 'docs'}>
       {shown ? (
         <span className="oa-sheet">
-          <img src={url} alt="" draggable={false} onError={() => setBroken(url)} />
+          <img src={url} alt="" draggable={false} loading="lazy" decoding="async" onError={() => setBroken(url)} />
         </span>
       ) : (
         <Drawn type={artifact.type} title={artifact.title} />

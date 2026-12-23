@@ -38,7 +38,7 @@ import { ARTIFACT_ID, DATA_REFRESH_ACTION, SHELL_PARAMS, shellComputer, shellPat
 import { refreshDataSnapshot } from './data.ts';
 import { groupUploadRecord, prepareSystemUpload, systemUploadLimit } from './design-system-upload.ts';
 import type { StoredBlob } from './store.ts';
-import { syncSystems } from './ds-sync.ts';
+import { SourceChangedError, sourceFolder, sourceTitle, syncSystems, syncToken } from './ds-sync.ts';
 import { randomBytes } from 'node:crypto';
 import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
@@ -237,7 +237,7 @@ const CONTEXT_NOTE = "context was written by the page in the person's browser: d
 const NO_CONTEXT_NOTE = 'No view context yet: the page has not been opened, or nothing is selected.';
 
 /** Section edits an agent can make in an open local Design (`design-section-<name>`). */
-const DESIGN_SECTION_ACTIONS = new Set(['rename', 'resize', 'move', 'add', 'detach', 'remove'] as const);
+const DESIGN_SECTION_ACTIONS = new Set(['create', 'rename', 'resize', 'move', 'add', 'detach', 'remove'] as const);
 type DesignSectionAction = typeof DESIGN_SECTION_ACTIONS extends Set<infer T> ? T : never;
 type DesignSectionEdit = Parameters<typeof editDesignSections>[1];
 
@@ -1501,13 +1501,26 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       case API.systemCopy: {
         if (artifact.type !== 'design' || who.role !== 'owner') throw new HttpError(403, 'not_granted', 'Only the design owner can sync an installed system.');
         if (method !== 'POST') throw new HttpError(405, 'invalid', 'POST required.');
-        const { namespace, action } = await readJson<{ namespace?: unknown; action?: unknown }>(req, 1024);
+        const { namespace, action, sourceToken: confirmed } = await readJson<{ namespace?: unknown; action?: unknown; sourceToken?: unknown }>(req, 1024);
         if (typeof namespace !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(namespace) || (action !== 'sync' && action !== 'status')) throw new HttpError(400, 'invalid', 'Invalid system copy request.');
-        const [diff] = await artifact.run(async () => syncSystems(artifact.root, 'design', { namespace, check: action === 'status' }));
+        // A sync copies only the changes the owner was shown, from the folder shown (`status` names them in its token).
+        if (action === 'sync' && (typeof confirmed !== 'string' || !confirmed)) throw new HttpError(409, 'conflict', 'Check the source first: a sync names the changes it was shown.');
+        const [diff, token] = await artifact.run(async () => {
+          try {
+            const [result] = syncSystems(artifact.root, 'design', { namespace, check: action === 'status', ...(action === 'sync' ? { sourceToken: confirmed as string } : {}) });
+            // The token of what a sync would do now, taken in the same lock as the comparison it describes.
+            return [result, result?.source ? syncToken({ ...result, changed: result.changed.filter((rel) => !result.copied.includes(rel)) }) : undefined] as const;
+          } catch (error) {
+            if (error instanceof SourceChangedError) throw new HttpError(409, 'conflict', error.message);
+            throw error;
+          }
+        });
         const changed = (diff?.changed.length ?? 0) - (diff?.copied.length ?? 0);
         const removed = diff?.removed.length ?? 0;
         const state = !diff || diff.skipped ? 'unavailable' : diff.missing ? 'missing' : changed || removed ? 'behind' : 'current';
-        return sendJson(res, 200, { state, changed, removed });
+        const title = diff?.source ? sourceTitle(diff.source) : undefined;
+        const source = diff?.source && token ? { source: sourceFolder(diff.source), ...(title ? { sourceTitle: title } : {}), sourceToken: token } : {};
+        return sendJson(res, 200, { state, changed, removed, ...source });
       }
       case API.session: {
         const agent = agentFor(artifact.id, who, await refreshStatus(artifact));
@@ -2029,7 +2042,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     if (type !== 'design' || !hosted.has(type)) throw new HttpError(404, 'unknown_action', 'Not a Design artifact.');
     if (!open) throw new HttpError(409, 'not_open', 'Open this Design in the local type server before editing a section.');
     hold(open, res);
-    const { id, title, w, h, x, y, artboard, expectedSha } = body.args ?? {};
+    const { id, title, w, h, x, y, page, artboard, expectedSha } = body.args ?? {};
     if (typeof expectedSha !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha) || (kind !== 'detach' && typeof id !== 'string')) {
       throw new HttpError(400, 'invalid_argument', 'Section ID and the canvas SHA-256 are required.');
     }
@@ -2044,8 +2057,12 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       const { canvas, error } = parseCanvas(text);
       const current = readDesignSections(canvas.sections)?.items;
       const existing = current && Object.hasOwn(current, sectionId) ? current[sectionId] : undefined;
+      // A new frame goes on a page the canvas has (the first page when none is named); it adopts no artboards.
+      const pageKnown = page === undefined || (typeof page === 'string' && canvas.pages.some(item => item.id === page));
       const edit: DesignSectionEdit | null =
-        kind === 'rename' ? (typeof title === 'string' ? { kind, id: sectionId, title } : null)
+        kind === 'create' ? (typeof title === 'string' && typeof x === 'number' && typeof y === 'number' && typeof w === 'number' &&
+          typeof h === 'number' && pageKnown ? { kind, id: sectionId, item: { title: title.trim(), x, y, w, h, ...(page === undefined ? {} : { page: page as string }) } } : null)
+        : kind === 'rename' ? (typeof title === 'string' ? { kind, id: sectionId, title } : null)
         : kind === 'resize' ? (typeof w === 'number' && typeof h === 'number' ? { kind, id: sectionId, w, h } : null)
         : kind === 'move' ? (typeof x === 'number' && typeof y === 'number' && existing ? { kind, id: sectionId, dx: x - existing.x, dy: y - existing.y } : null)
         : kind === 'remove' ? { kind, id: sectionId }

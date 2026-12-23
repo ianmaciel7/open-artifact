@@ -4,7 +4,7 @@
  * | Route | |
  * |---|---|
  * | `GET /oauth/authorize` | the consent page for a signed-in person (else sign-in first, coming back here) |
- * | `POST /oauth/authorize` | `decision=approve\|deny` (same origin only) → back to the client with a code or `access_denied` |
+ * | `POST /oauth/authorize` | `decision=approve\|deny` (same origin only) → back to the client with a code or `access_denied` (an https client from a page that goes on by itself) |
  * | `POST /oauth/token` | `authorization_code` (PKCE S256, one-time code bound to client and redirect URI) and `refresh_token` (rotating) |
  * | `POST /oauth/revoke` | RFC 7009: an access or refresh token stops working |
  * | `POST /oauth/register` | RFC 7591 dynamic registration, public clients only, rate-limited |
@@ -211,6 +211,8 @@ interface Words {
   badClient: string;
   badRedirect: string;
   signedOut: string;
+  goingBack(host: string): string;
+  goOn: string;
 }
 
 const EN: Words = {
@@ -232,6 +234,8 @@ const EN: Words = {
   badClient: 'This app is not known here, or its description could not be read.',
   badRedirect: 'This app asked to come back to an address it did not register. Nothing was shared.',
   signedOut: 'Sign in first.',
+  goingBack: (host) => `Taking you back to ${host}. If nothing happens, press Continue.`,
+  goOn: 'Continue',
 };
 
 const ZH: Words = {
@@ -253,14 +257,20 @@ const ZH: Words = {
   badClient: '这个应用在这里未知，或无法读取它的描述。',
   badRedirect: '这个应用要求回到一个它没有登记的地址。没有分享任何东西。',
   signedOut: '请先登录。',
+  goingBack: (host) => `正在带你回到 ${host}。如果没有反应，请按“继续”。`,
+  goOn: '继续',
 };
 
 const wordsOf = (lang: PageLanguage): Words => (lang === 'zh' ? ZH : EN);
 
-/** The CSP source of a redirect URI, so the consent form may land there. */
-function formTarget(uri: string): string {
-  const url = new URL(uri);
-  return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : url.protocol;
+/** Whether the consent form's answer is a page of this site that goes on to the client ({@link backToClient}), not a redirect. */
+const goesOnFromPage = (redirectUri: string): boolean => new URL(redirectUri).protocol === 'https:';
+
+/** What the consent page's `form-action` allows: this site, and the client's address when the form's answer redirects there. */
+function formAction(redirectUri: string): string {
+  if (goesOnFromPage(redirectUri)) return "form-action 'self'";
+  const url = new URL(redirectUri);
+  return `form-action 'self' ${url.protocol === 'http:' ? url.origin : url.protocol}`;
 }
 
 /** The host a person is sent back to, as the page names it. */
@@ -293,10 +303,25 @@ async function consentPage(lang: PageLanguage, request: AuthorizeRequest, person
     `<button type="submit" name="decision" value="approve">${escapeHtml(w.allow)}</button>` +
     `<button type="submit" name="decision" value="deny" class="button secondary">${escapeHtml(w.deny)}</button></form>`;
   const response = await htmlPage({ title: w.title, body, lang });
-  // The form's answer redirects to the client: the page's form-action must allow that address.
   const csp = response.headers.get('content-security-policy') ?? '';
-  response.headers.set('content-security-policy', csp.replace("form-action 'self'", `form-action 'self' ${formTarget(request.redirectUri)}`));
+  response.headers.set('content-security-policy', csp.replace("form-action 'self'", formAction(request.redirectUri)));
   return response;
+}
+
+/**
+ * The answer to the consent form that sends the person back to the client at `redirectUri` (checked already) with
+ * `params`. A browser holds every redirect that follows a form to the page's `form-action`, the client's own ones
+ * included: a web client whose callback redirects to another origin (a sign-in broker, then the app) was stopped there,
+ * with the consent page still showing (#107). So an https client is reached from a page of this site, which is a new
+ * navigation that `form-action` does not cover: it goes on by itself (`Refresh`, no script) and has a link for a browser
+ * that does not. An app on the person's computer (loopback http, a scheme of its own) gets the redirect as before.
+ */
+async function backToClient(lang: PageLanguage, redirectUri: string, params: Record<string, string | null>): Promise<Response> {
+  const target = withParams(redirectUri, params);
+  if (!goesOnFromPage(redirectUri)) return redirect(target);
+  const w = wordsOf(lang);
+  const body = `<h1>${escapeHtml(w.title)}</h1><p>${escapeHtml(w.goingBack(hostOf(redirectUri)))}</p><a class="button" href="${escapeHtml(target)}">${escapeHtml(w.goOn)}</a>`;
+  return htmlPage({ title: w.title, body, lang, headers: { refresh: `0;url=${target}` } });
 }
 
 function notePage(lang: PageLanguage, text: string, status: number): Promise<Response> {
@@ -345,7 +370,7 @@ export function mcpOAuthRoutes<C extends BaseCtx>(router: Router<C>, deps: McpOA
     const store = new McpStore(ctx.catalog, ctx.now);
     const checked = await checkAuthorize(form, ctx, store, deps, w);
     if ('page' in checked) return notePage(lang, checked.page, checked.status);
-    if ('back' in checked) return redirect(withParams(checked.redirectUri, { error: checked.error, error_description: checked.description, state: checked.state, iss }));
+    if ('back' in checked) return backToClient(lang, checked.redirectUri, { error: checked.error, error_description: checked.description, state: checked.state, iss });
     const { person } = await pagePerson(request, ctx);
     if (!person) return notePage(lang, w.signedOut, 401);
     const decision = form.get('decision');
@@ -353,7 +378,7 @@ export function mcpOAuthRoutes<C extends BaseCtx>(router: Router<C>, deps: McpOA
     const { client, redirectUri, state } = checked.ok;
     if (decision === 'deny') {
       await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, action: 'mcp.consent_denied', detail: { client: client.id } });
-      return redirect(withParams(redirectUri, { error: 'access_denied', error_description: 'The person refused.', state, iss }));
+      return backToClient(lang, redirectUri, { error: 'access_denied', error_description: 'The person refused.', state, iss });
     }
     const refusal = ctx.plugins ? await guardSentence(() => guards.mcpConnect(ctx, person, { client: { id: client.id, name: client.name } })) : null;
     if (refusal !== null) return notePage(lang, refusal, 403);
@@ -367,7 +392,7 @@ export function mcpOAuthRoutes<C extends BaseCtx>(router: Router<C>, deps: McpOA
       ttlMs: MCP_CODE_TTL_MS,
     });
     await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, action: 'mcp.consent_approved', detail: { client: client.id, scopes: checked.ok.scopes } });
-    return redirect(withParams(redirectUri, { code, state, iss }));
+    return backToClient(lang, redirectUri, { code, state, iss });
   });
 
   router.post(OAUTH_PATHS.token, async (request, ctx) => {

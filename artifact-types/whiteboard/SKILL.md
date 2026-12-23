@@ -123,7 +123,8 @@ the board fresh, then `reference/ideas.md`.
 ## Writing to a board
 
 **Write a new board at once**, unless you must ask first, and work its layout out as you write: a person
-is waiting. Still put in every part, step, label and arrow the ask needs.
+is waiting. Still put in every part, step, label and arrow the ask needs. You are done when each of them is on the
+board and every write answered without an error.
 
 Every check delays the answer they are waiting for, so don't verify your work with a screenshot or a
 read-back unless the person asks or you don't know how a write turned out. Standalone, `open-artifacts check` once

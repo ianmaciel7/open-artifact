@@ -4,7 +4,8 @@ import { resolve } from 'node:path';
 import { it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  auditTable, chromeTypographyRows, compileStyles, controlWeight, declaredFaces, families, familyOf, lastValue, renderChromeTypography, repo, resolveFamilies,
+  auditTable, bodyMetrics, chromeTypographyRows, compileStyles, controlWeight, declaredFaces, families, familyOf, lastValue, renderChromeTypography, repo, resolveFamilies,
+  toPx,
 } from './editor-typography.mjs';
 
 const shared = ['data', 'design', 'design-system', 'docs', 'motion', 'slides', 'whiteboard'];
@@ -109,4 +110,24 @@ it('every page bundles the face its chrome asks for first', async () => {
     assert.ok(row.sansBundled, `${row.surface} asks for ${row.sans}`);
     assert.ok(row.sans && row.mono && row.weight, `${row.surface} has a body family, a mono family and a control weight`);
   }
+});
+
+// Size, line height and tracking are what the body sets (or inherits from html) in the page's default context, with
+// custom properties taken from :root, where the body reads them; a density or theme scope further down is not the body's.
+it('reads each page body size, line height and tracking from the compiled stylesheet', async () => {
+  assert.equal(toPx('13px'), 13);
+  assert.equal(toPx('0.8125rem'), 13);
+  assert.equal(toPx('calc(0.8125rem * 1)'), 13);
+  assert.equal(toPx('1.5'), undefined, 'a unitless line height is a factor, not a length');
+  const synthetic = 'html, :host { line-height: 1.5; }\n:root, .scope { --scale: 1; --size: calc(0.875rem * var(--scale)); }\n' +
+    '.dense { --size: 99px; }\nbody { font-size: var(--size); letter-spacing: -0.01em; }';
+  assert.deepEqual(bodyMetrics(synthetic), { size: '14px', lineHeight: '1.5 (21px)', tracking: '-0.01em' });
+  assert.deepEqual(bodyMetrics('body { font-size: 13px; line-height: 1.25rem; }'), { size: '13px', lineHeight: '20px', tracking: 'normal' });
+
+  const rows = new Map((await chromeTypographyRows()).map((row) => [row.surface, row]));
+  for (const surface of ['Data', 'Design', 'Design System', 'Docs', 'Motion', 'Slides', 'Whiteboard', 'Frame comments', 'Shell']) {
+    assert.deepEqual(rows.get(surface)?.body, { size: '13px', lineHeight: '1.5 (19.5px)', tracking: 'normal' }, surface);
+  }
+  // Sheets sets its own body size and leading through its type tokens (0.8125rem at --ui-rem-scale 1, 1.25rem).
+  assert.deepEqual(rows.get('Sheets')?.body, { size: '13px', lineHeight: '20px', tracking: 'normal' });
 });

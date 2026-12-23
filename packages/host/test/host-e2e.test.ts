@@ -359,4 +359,36 @@ describe('host end to end (P1)', () => {
     assert.equal((await at('POST', '/api/open-artifacts.artifacts.restore', owner, { id })).status, 200);
     assert.equal((await at('GET', `/a/${id}`, owner)).status, 200);
   });
+  it('refuses with 409 an export whose names would land on one file, before it starts the zip', { skip: process.platform === 'linux' ? false : 'only a case-sensitive disk holds both names' }, async () => {
+    const signIn = await at('POST', '/auth/owner-key', undefined, new URLSearchParams({ key: OWNER_KEY, return_to: '/' }).toString(), { 'content-type': 'application/x-www-form-urlencoded' });
+    assert.equal(signIn.status, 303, signIn.body);
+    const owner = cookieOf(signIn);
+    const chunks: Buffer[] = [];
+    await writeZip(await archiveEntries(SAMPLE), async (chunk) => {
+      chunks.push(chunk);
+    });
+    const archive = new Uint8Array(Buffer.concat(chunks));
+    const imported = await at('POST', '/api/open-artifacts.artifacts.import', owner, archive, {
+      'content-type': 'application/zip', 'x-open-artifacts-sha256': createHash('sha256').update(archive).digest('hex'),
+    });
+    assert.equal(imported.status, 201, imported.body);
+    const { id } = json<ArtifactView>(imported);
+    assert.equal((await at('GET', `/api/open-artifacts.artifact.archive?id=${id}`, owner)).status, 200);
+    // Someone (or a sync from a Linux disk) leaves two names that differ only in case: the import would refuse the zip.
+    const root = host.rooms.rootOf(id);
+    await mkdir(join(root, 'project'), { recursive: true });
+    await writeFile(join(root, 'project', 'Logo.svg'), '<svg/>');
+    await writeFile(join(root, 'project', 'logo.svg'), '<svg></svg>');
+    for (const method of ['HEAD', 'GET']) {
+      const answer = await at(method, `/api/open-artifacts.artifact.archive?id=${id}`, owner);
+      assert.equal(answer.status, 409, `${method}: ${answer.body}`);
+      assert.notEqual(answer.headers['content-type'], 'application/zip', method);
+      if (method === 'GET') {
+        const body = json<{ code: string; message: string }>(answer);
+        assert.equal(body.code, 'conflict');
+        assert.match(body.message, /Logo\.svg/);
+        assert.match(body.message, /logo\.svg/);
+      }
+    }
+  });
 });
