@@ -4,7 +4,21 @@
  * uploads are written at once.
  */
 
-import { assetGroupKey, assetGroupOf, assetKey, isAssetGroupName, pathProblem, serializeTokens, type AssetGroup, type AssetItem, type RawTokens } from '@openartifactsai/design-system-core';
+import {
+  AssetIndexError,
+  addAssetRecord,
+  assetGroupKey,
+  assetGroupOf,
+  isAssetGroupName,
+  pathProblem,
+  removeAssetRecord,
+  renameAssetRecord,
+  sameAssetName,
+  serializeTokens,
+  type AssetGroup,
+  type AssetItem,
+  type RawTokens,
+} from '@openartifactsai/design-system-core';
 import { toast } from '@openartifactsai/ui';
 import { isDirty, useFiles } from '../state/files.ts';
 import { deriveModel } from '../state/model.ts';
@@ -56,11 +70,13 @@ function groupsOf(index: Record<string, unknown>): Groups {
 
 /** A name not taken in the group. */
 function freeName(names: readonly string[], name: string): string {
-  if (!names.includes(name)) return name;
+  // `Café` typed and `Café` decomposed (as macOS names files) are one name.
+  const taken = (candidate: string) => names.some((existing) => sameAssetName(existing, candidate));
+  if (!taken(name)) return name;
   const dot = name.lastIndexOf('.');
   const stem = dot > 0 ? name.slice(0, dot) : name;
   const ext = dot > 0 ? name.slice(dot) : '';
-  for (let n = 2; ; n++) if (!names.includes(`${stem}-${n}${ext}`)) return `${stem}-${n}${ext}`;
+  for (let n = 2; ; n++) if (!taken(`${stem}-${n}${ext}`)) return `${stem}-${n}${ext}`;
 }
 
 /** Names in a group, uploads and files together. */
@@ -124,11 +140,16 @@ export async function uploadAssets(group: string, files: readonly File[], keepFo
     const groups = groupsOf(index);
     const key = assetGroupKey(groups, group);
     const current: AssetGroup = groups[key] ?? { name: group, order: [], files: {} };
-    const filesByKey = { ...current.files };
+    let next: AssetGroup = current;
     const names = namesIn(group);
     for (const { file, ...record } of records) {
       const name = freeName(names, record.name);
-      filesByKey[assetKey(name)] = { ...record, name };
+      try {
+        next = addAssetRecord(next, { ...record, name });
+      } catch (error) {
+        toast.add({ title: `Could not upload ${file.name}`, description: error instanceof Error ? error.message : String(error) });
+        continue;
+      }
       added?.push({ file, asset: { ...record, name, group } });
       names.push(name);
     }
@@ -137,7 +158,7 @@ export async function uploadAssets(group: string, files: readonly File[], keepFo
       ...index,
       groups: order.includes(key) ? order : [...order, key],
       // New uploads go last, after everything shown now (file-backed tiles included).
-      assetGroups: { ...groups, [key]: { ...current, order: names, files: filesByKey } },
+      assetGroups: { ...groups, [key]: { ...next, order: names } },
     };
   });
   return written + records.length;
@@ -153,49 +174,72 @@ export function reorderAssets(group: string, names: readonly string[]): void {
   });
 }
 
-/** Renames an asset; a file-backed one is moved on disk. */
+/** The group's index entry as stored now, if any. */
+function storedGroup(group: string): AssetGroup | undefined {
+  try {
+    const groups = groupsOf(JSON.parse(useFiles.getState().texts[INDEX] ?? '{}') as Record<string, unknown>);
+    return groups[assetGroupKey(groups, group)];
+  } catch {
+    return undefined;
+  }
+}
+
+/** Runs an index edit of one group, or explains why it was refused; `false` when refused. */
+function checkGroupEdit(group: string, edit: (current: AssetGroup) => AssetGroup): boolean {
+  const current = storedGroup(group);
+  try {
+    if (current) edit(current);
+    return true;
+  } catch (error) {
+    if (!(error instanceof AssetIndexError)) throw error;
+    toast.add({ title: error.message });
+    return false;
+  }
+}
+
+function editGroup(group: string, edit: (current: AssetGroup) => AssetGroup): void {
+  editIndex((index) => {
+    const groups = groupsOf(index);
+    const key = assetGroupKey(groups, group);
+    const current = groups[key];
+    if (!current) return index;
+    try {
+      return { ...index, assetGroups: { ...groups, [key]: edit(current) } };
+    } catch (error) {
+      if (!(error instanceof AssetIndexError)) throw error;
+      toast.add({ title: error.message });
+      return index;
+    }
+  });
+}
+
+/** Renames an asset; a file-backed one is moved on disk. The index is checked before anything moves. */
 export async function renameAsset(item: AssetItem, to: string): Promise<void> {
   const name = to.replace(/[/\\]/g, '-').trim();
   if (!name || name === item.name) return;
-  if (namesIn(item.group).includes(name)) {
+  if (namesIn(item.group).some((taken) => taken !== item.name && sameAssetName(taken, name))) {
     toast.add({ title: `${name} already exists in ${item.group}` });
     return;
   }
+  const edit = (current: AssetGroup) => renameAssetRecord(current, item.name, name);
+  if (!checkGroupEdit(item.group, edit)) return;
   if (item.path) {
     const target = `${item.path.slice(0, item.path.length - item.name.length)}${name}`;
     if (!(await moveFile(item.path, target))) return;
   }
-  editIndex((index) => {
-    const groups = groupsOf(index);
-    const key = assetGroupKey(groups, item.group);
-    const current = groups[key];
-    if (!current) return index;
-    const files = { ...current.files };
-    const record = files[assetKey(item.name)];
-    if (record) {
-      delete files[assetKey(item.name)];
-      files[assetKey(name)] = { ...record, name };
-    }
-    return { ...index, assetGroups: { ...groups, [key]: { ...current, files, order: (current.order ?? []).map((n) => (n === item.name ? name : n)) } } };
-  });
+  editGroup(item.group, edit);
 }
 
 /** Removes an asset: an upload leaves the index; a file moves to `archived/`. */
 export async function removeAsset(item: AssetItem): Promise<boolean> {
+  const edit = (current: AssetGroup) => removeAssetRecord(current, item.name);
+  if (!checkGroupEdit(item.group, edit)) return false;
   if (item.path) {
     let target = `archived/${item.path}`;
     for (let n = 2; target in useFiles.getState().listing; n++) target = `archived/${item.path}.${n}`;
     if (!(await moveFile(item.path, target))) return false;
   }
-  editIndex((index) => {
-    const groups = groupsOf(index);
-    const key = assetGroupKey(groups, item.group);
-    const current = groups[key];
-    if (!current) return index;
-    const files = { ...current.files };
-    delete files[assetKey(item.name)];
-    return { ...index, assetGroups: { ...groups, [key]: { ...current, files, order: (current.order ?? []).filter((n) => n !== item.name) } } };
-  });
+  editGroup(item.group, edit);
   return true;
 }
 
@@ -216,7 +260,7 @@ export async function relocateAssets(from: string, to: string | null, selection?
     return false;
   }
   const chosen = new Set(selection ?? source.items.map((item) => item.name));
-  if (dest && (!selection || dest.items.some((item) => chosen.has(item.name)))) {
+  if (dest && (!selection || dest.items.some((item) => [...chosen].some((name) => sameAssetName(name, item.name))))) {
     toast.add({ title: 'A group or file with that name already exists.' });
     return false;
   }
@@ -240,6 +284,10 @@ export async function relocateAssets(from: string, to: string | null, selection?
     const files = { ...destGroup.files };
     for (const [id, record] of Object.entries(srcFiles)) {
       if (!selection || chosen.has(record.name)) {
+        if (selection && Object.hasOwn(files, id)) {
+          toast.add({ title: `${to} already has an upload record at ${id}.` });
+          return false;
+        }
         files[id] = record;
         delete srcFiles[id];
       }

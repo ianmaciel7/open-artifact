@@ -417,6 +417,17 @@ function normalizeSubject(kind: GrantSubjectKind, subject: string): string {
 /** The statement that invalidates an artifact's page tokens. */
 export { isD1WriteQuotaError };
 
+/** How long a permanent deletion's claim holds before a later deletion may take it over (`Catalog.claimPurge`). */
+export const PURGE_CLAIM_STALE_MS = 10 * 60_000;
+
+/** A restore refused because a permanent deletion has claimed the artifact. */
+function purgeInProgress(): Error {
+  return httpError('conflict', 'This artifact is being deleted for good, so it can no longer be restored.', {
+    status: 409,
+    fix: 'Delete it forever (or empty the trash) again to finish deleting it.',
+  });
+}
+
 function bump(artifactId: string): SqlStatement {
   return { sql: 'UPDATE artifacts SET grants_version = grants_version + 1 WHERE id = ?', params: [artifactId] };
 }
@@ -933,7 +944,8 @@ export class Catalog {
    * Takes an artifact out of the trash, back into the folder it was in; false when missing or not trashed. With
    * `privateOwner`, only when that owner owns it and its folder chain is still theirs, restricted and granted to no one,
    * checked in the same statement that restores it: a folder shared while the artifact sat in the trash would otherwise
-   * show it to new people.
+   * show it to new people. Refused (409 `conflict`) while a permanent deletion has claimed it ({@link claimPurge}): the
+   * deletion may already have removed its files, and it would delete the restored artifact anyway.
    */
   async restoreArtifact(id: string, options: { privateOwner?: string } = {}): Promise<boolean> {
     const artifact = await this.getArtifact(id);
@@ -942,21 +954,60 @@ export class Catalog {
       const updated = await this.driver.run(
         `WITH RECURSIVE ${chainCte('SELECT folder_id, 0 FROM artifacts WHERE id = ? AND folder_id IS NOT NULL')}
          UPDATE artifacts SET trashed_at = NULL, grants_version = grants_version + 1
-         WHERE id = ? AND owner_user = ? AND trashed_at IS NOT NULL
+         WHERE id = ? AND owner_user = ? AND trashed_at IS NOT NULL AND purge_claim IS NULL
            AND NOT EXISTS (SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id
              WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted'
                OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id))`,
         [id, id, options.privateOwner, options.privateOwner],
       );
       if (updated.changes === 1) return true;
-      if ((await this.getArtifact(id))?.trashedAt === null) return false;
+      const now = await this.getArtifact(id);
+      if (!now || now.trashedAt === null) return false;
+      if (await this.purgeClaimOf(id)) throw purgeInProgress();
       throw httpError('not_granted', 'Its folder is no longer private, so restoring it would show it to more people.', {
         status: 403,
         fix: 'Restore it from the Library, where the owner sees who will get access.',
       });
     }
-    await this.driver.batch([{ sql: 'UPDATE artifacts SET trashed_at = NULL WHERE id = ?', params: [id] }, bump(id)]);
-    return true;
+    // One conditional statement (it raises `grants_version` as `bump` does): a deletion that claimed it in between wins.
+    const updated = await this.driver.run('UPDATE artifacts SET trashed_at = NULL, grants_version = grants_version + 1 WHERE id = ? AND trashed_at IS NOT NULL AND purge_claim IS NULL', [id]);
+    if (updated.changes === 1) return true;
+    const now = await this.getArtifact(id);
+    if (!now || now.trashedAt === null) return false;
+    throw purgeInProgress();
+  }
+
+  /**
+   * Claims a trashed artifact for permanent deletion: answers the claim's token, or null when it is not (or no longer)
+   * that artifact in the trash. `expect` binds the claim to what the caller saw: its owner, the `trashedAt` and
+   * `grantsVersion` of the trashed artifact it planned to delete (a restore and a new trip to the trash change both,
+   * so a plan made before them deletes nothing). One claim at a time; a claim older than {@link PURGE_CLAIM_STALE_MS},
+   * or one given back with {@link retryPurge} after a failure, may be taken over by a later deletion. While claimed,
+   * {@link restoreArtifact} is refused.
+   */
+  async claimPurge(id: string, expect: { owner?: string; trashedAt?: string; grantsVersion?: number } = {}): Promise<string | null> {
+    const token = randomId('pc', 16);
+    const where = ['id = ?', 'trashed_at IS NOT NULL', '(purge_claim IS NULL OR purge_claimed_at < ?)'];
+    const params: SqlValue[] = [token, this.#iso(), id, this.#iso(-PURGE_CLAIM_STALE_MS)];
+    if (expect.owner !== undefined) where.push('owner_user = ?'), params.push(expect.owner);
+    if (expect.trashedAt !== undefined) where.push('trashed_at = ?'), params.push(expect.trashedAt);
+    if (expect.grantsVersion !== undefined) where.push('grants_version = ?'), params.push(expect.grantsVersion);
+    const claimed = await this.driver.run(`UPDATE artifacts SET purge_claim = ?, purge_claimed_at = ? WHERE ${where.join(' AND ')}`, params);
+    return claimed.changes === 1 ? token : null;
+  }
+
+  /**
+   * After a deletion failed: the claim stays (its files may be partly gone, so it is not restored), but the next
+   * deletion may take it over at once.
+   */
+  async retryPurge(id: string, token: string): Promise<void> {
+    await this.driver.run("UPDATE artifacts SET purge_claimed_at = '' WHERE id = ? AND purge_claim = ?", [id, token]);
+  }
+
+  /** The permanent deletion claiming an artifact now (its token and when), or null. */
+  async purgeClaimOf(id: string): Promise<{ token: string; claimedAt: string } | null> {
+    const row = await this.driver.get<{ purge_claim: string | null; purge_claimed_at: string | null }>('SELECT purge_claim, purge_claimed_at FROM artifacts WHERE id = ?', [id]);
+    return row?.purge_claim ? { token: row.purge_claim, claimedAt: row.purge_claimed_at ?? '' } : null;
   }
 
   /** Trashed artifacts whose `trashed_at` is before `cutoff` (ISO), oldest first, at most `limit`. */
@@ -967,10 +1018,12 @@ export class Catalog {
 
   /**
    * Deletes an artifact's record with its grants, links, guests, pins, outbox entries (and the webhook deliveries of
-   * them still to make) and what MCP agents saw of it (its files are the caller's).
+   * them still to make) and what MCP agents saw of it (its files are the caller's). With `claim`, only while that
+   * permanent deletion still holds it ({@link claimPurge}), every statement checked in the same transaction; answers
+   * whether the record went.
    */
-  async deleteArtifact(id: string): Promise<void> {
-    await this.driver.batch([
+  async deleteArtifact(id: string, options: { claim?: string } = {}): Promise<boolean> {
+    const statements: SqlStatement[] = [
       { sql: 'DELETE FROM guests WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM links WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM grants WHERE artifact_id = ?', params: [id] },
@@ -984,7 +1037,14 @@ export class Catalog {
       { sql: 'DELETE FROM artifact_chat_messages WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM artifact_chat_members WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM artifacts WHERE id = ?', params: [id] },
-    ]);
+    ];
+    const claim = options.claim;
+    await this.driver.batch(
+      claim === undefined
+        ? statements
+        : statements.map((st) => ({ sql: `${st.sql} AND EXISTS (SELECT 1 FROM artifacts oa_c WHERE oa_c.id = ? AND oa_c.purge_claim = ?)`, params: [...(st.params ?? []), id, claim] })),
+    );
+    return (await this.getArtifact(id)) === undefined;
   }
 
   async setGeneralAccess(id: string, access: GeneralAccess): Promise<ArtifactRow | undefined> {

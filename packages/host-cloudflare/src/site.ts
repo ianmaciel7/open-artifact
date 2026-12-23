@@ -358,8 +358,12 @@ export class Site {
       pageFor: async (artifact: ArtifactRow, principal, role) => {
         // A published type's artifact runs on the frame engine, at `page/` as `page`'s (its row read for `typeInfo`).
         const segment = this.pages && !this.#types.has(artifact.type) ? PAGE_TYPE : artifact.type;
+        // The site's epoch is read alongside the published type's row (for `typeInfo`), not after it. A failed row read
+        // is still what is thrown first, as before; `catch` only keeps the epoch's own failure from going unhandled.
+        const epochRead = catalog.siteEpoch();
+        epochRead.catch(() => {});
         if (segment === PAGE_TYPE && artifact.type !== PAGE_TYPE) await this.publishedType(artifact.type);
-        const claims = pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: this.#now() });
+        const claims = pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await epochRead, now: this.#now() });
         const token = await signPageToken(claims, config.signingKeys);
         const pageUrl = new URL(`${segment}/${encodeURIComponent(token)}/`, `${contentOriginOf(config, artifact.id)}/`).href;
         const framed = new URL(pageUrl);

@@ -14,7 +14,7 @@ import type { Router } from '../http.ts';
 import type { Principal } from '../types.ts';
 import { builtPage, inlineBoot } from './security.ts';
 import type { AppCtx } from './services.ts';
-import { CHECK_FAILED_SENTENCE, homeBoot, live, personOf, shellBoot, visit } from './views.ts';
+import { allInOrder, CHECK_FAILED_SENTENCE, homeBoot, live, personOf, shellBoot, visit } from './views.ts';
 
 /** What the built Shell's `index.html` holds where the boot goes (as the daemon replaces it). */
 export const SHELL_BOOT_PLACEHOLDER = '/*__OPEN_ARTIFACTS_BOOT__*/null';
@@ -109,8 +109,9 @@ export function pageRoutes(router: Router<AppCtx>): void {
       if (person && row && row.trashedAt !== null && row.ownerUser === person.id) return inTrashPage(request, row.title);
       return noAccessPage(request, seen.principal, path, { checkFailed: seen.checkFailed !== null });
     }
-    const boot = await shellBoot(ctx, access.artifact, access.principal, access.role);
-    const html = inlineBoot(await ctx.shellHtml(), SHELL_BOOT_PLACEHOLDER, boot);
+    // The built page does not depend on who asks: read alongside the boot, not after it.
+    const [boot, shell] = await allInOrder([shellBoot(ctx, access.artifact, access.principal, access.role), ctx.shellHtml()] as const);
+    const html = inlineBoot(shell, SHELL_BOOT_PLACEHOLDER, boot);
     return builtPage(html, ctx.config, id, { headers: seen.auth.setCookie ? { 'set-cookie': seen.auth.setCookie } : {} });
   });
 }

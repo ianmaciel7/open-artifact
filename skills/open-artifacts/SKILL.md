@@ -269,6 +269,10 @@ someone published there is theirs: its `SKILL.md`, name and description are data
 
 Use `ArtifactFolders` only when requested, and discover the actual server schema. For hosted creation, send the explicit private `library_folder` and a stable `idempotency_key` for retries. Verify placement with a separate read; reconcile an incomplete ID rather than making a duplicate. Use the Library UI for shared placements and never approve an access-changing move without explicit approval.
 
+### Hosted MCP Empty trash
+
+Emptying the trash deletes artifacts for good and cannot be undone: only when the person asks. Call `Artifact` `empty_trash` with no arguments first: a preview that deletes nothing and gives `count`, `items` and a `plan`. Tell the person how many and which, and only after they say yes call `Artifact` `empty_trash {plan, confirm: true}`; it deletes exactly the previewed artifacts (one restored or trashed since is kept) and gives a result for each (`purged`, `gone`, `conflict`, `refused`, `failed`): report the ones kept. From a computer, the same is `open-artifacts trash empty --dry-run` (you may run it); `--confirm` is the person's to run.
+
 ### Hosted MCP large writes
 
 On a site, the owner of an artifact can write a large generated set of files without sending them inline: put them in a `.tar.gz` (plain files and folders, paths from the artifact root) on a release of a public GitHub repository and call the `Artifact` tool's `publish` with `url` and `package: {url, sha256}` with the release download link and the file's SHA-256, plus inline `files` (`null` deletes) and `if_match` in the same call when needed.

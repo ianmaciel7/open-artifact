@@ -40,7 +40,7 @@ import { canDuplicateSiteArtifact, siteApi, siteCopySupport, siteCopyPage, type 
 import { useHome } from '../store.ts';
 import { archiveAccept, dragHasFiles, uploadBusy, uploadPercent } from '../upload.ts';
 import { FolderShareDialog } from './FolderShareDialog.tsx';
-import { PurgeDialog, siteSettingsSections } from './SiteSettings.tsx';
+import { EmptyTrashDialog, PurgeDialog, siteSettingsSections } from './SiteSettings.tsx';
 
 const cloud = homeBoot.cloud;
 const signedIn = !!cloud?.user;
@@ -397,6 +397,7 @@ export function SiteHome() {
           <UploadStatus />
           <SiteLinks />
           {signedIn && <PurgeDialog />}
+          {signedIn && <EmptyTrashDialog />}
           {duplicate && <DuplicateDialog key={duplicate.artifact.id} artifact={duplicate.artifact} returnFocus={duplicate.anchor} onClose={() => setDuplicate(null)} />}
         </StoreProvider>
       </EnvProvider>
