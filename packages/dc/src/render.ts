@@ -32,14 +32,66 @@ export interface RenderHost {
    * `null` when it failed (the error is reported by the host).
    */
   importComponent(name: string): ComponentType<Record<string, unknown>> | null | undefined;
-  /** Resolves `<x-import component-from-global-scope="Ns.Comp">`. */
+  /** Resolves `<x-import component-from-global-scope="Ns.Comp">` ({@link resolveGlobalComponent}). */
   globalComponent(path: string): ComponentType<Record<string, unknown>> | null;
+  /**
+   * An `<x-import>` named a component that {@link globalComponent} did not
+   * find; its slot draws a "Missing component" placeholder. Called on every
+   * render that draws one: the host reports it once.
+   */
+  missingGlobal?(path: string): void;
   /** Where `<helmet>` content goes; `null` drops it. */
   head: Element | null;
   /** Stamp {@link TID_ATTRIBUTE} on elements (off inside imported children). */
   stamp: boolean;
   /** Values are still arriving: unresolved loops and branches use their `hint-*` placeholders. */
   streaming: boolean;
+}
+
+/** Attribute of the placeholder an `<x-import>` draws when its component is missing: the name it gave. */
+export const MISSING_ATTRIBUTE = 'data-dc-missing';
+
+/**
+ * The component a dotted global name (`Cds.Button`, `Cds.Field.TextInput`)
+ * reaches from `scope` (the artboard's `window`), or null. Only what React can
+ * render counts: a function (a component or a class) or one of React's
+ * element-type objects (`memo`, `forwardRef`, `lazy`, which carry
+ * `$$typeof`). A namespace object (`Cds`), a plain object or any other value
+ * is null, so it draws the missing placeholder instead of breaking the
+ * artboard's render.
+ */
+export function resolveGlobalComponent(scope: unknown, path: string): ComponentType<Record<string, unknown>> | null {
+  const keys = path.split('.');
+  if (keys.some((key) => !key.trim())) return null;
+  let value: unknown = scope;
+  for (const key of keys) {
+    if (value == null || (typeof value !== 'object' && typeof value !== 'function')) return null;
+    value = (value as Record<string, unknown>)[key];
+  }
+  if (typeof value === 'function') return value as ComponentType<Record<string, unknown>>;
+  if (value && typeof value === 'object' && typeof (value as { $$typeof?: unknown }).$$typeof === 'symbol') return value as ComponentType<Record<string, unknown>>;
+  return null;
+}
+
+/** The error an `<x-import>` whose component is missing reports, as the board runtime words it ({@link RenderHost.missingGlobal}). */
+export function missingGlobalMessage(path: string): string {
+  return `x-import "${path}": no component of that name on the page. Link the design system's bundle (ds/<folder>/…) after support.js, and check the name against its README.`;
+}
+
+/** What an `<x-import>` whose component is missing draws: its name, plainly a stand-in. */
+function missingPlaceholder(path: string): ReactNode {
+  return createElement(
+    'span',
+    {
+      [MISSING_ATTRIBUTE]: path,
+      style: {
+        display: 'inline-flex', alignItems: 'center', boxSizing: 'border-box', minHeight: 24, padding: '2px 8px',
+        border: '1px dashed #dc2626', borderRadius: 4, background: '#fef2f2', color: '#991b1b',
+        font: '12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace', whiteSpace: 'nowrap',
+      },
+    },
+    `Missing component: ${path || '(no name)'}`,
+  );
 }
 
 /** HTML attribute names React spells differently. */
@@ -267,7 +319,11 @@ function renderElement(
       const path = attributeValue(element, 'component-from-global-scope') ?? '';
       const Component = host.globalComponent(path);
       const boundary = { key, style: { display: 'contents' }, [BOUNDARY_ATTRIBUTE]: 'x-import', ...(host.stamp ? { [TID_ATTRIBUTE]: String(tid) } : {}) };
-      if (!Component) return createElement('div', boundary);
+      if (!Component) {
+        // A stand-in that says so, never an empty slot that reads as a finished design.
+        host.missingGlobal?.(path);
+        return createElement('div', boundary, missingPlaceholder(path));
+      }
       // Content between the tags is the component's children (`<x-import …>Save</x-import>`).
       const children = renderNodes(model, element.children, element, scopes, host, helmet);
       return createElement('div', boundary, createElement(Component, importProps(element, scopes, ['component-from-global-scope']), ...children));

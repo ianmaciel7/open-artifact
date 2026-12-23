@@ -8,7 +8,7 @@ import { Component as ReactComponent, type ComponentType, type ErrorInfo, type R
 import { createRoot, type Root } from 'react-dom/client';
 import { parseDcDocument, type DcDocument } from '../document.ts';
 import { defaultProps } from '../props.ts';
-import { TID_ATTRIBUTE, renderTemplate, type RenderHost } from '../render.ts';
+import { TID_ATTRIBUTE, missingGlobalMessage, renderTemplate, resolveGlobalComponent, type RenderHost } from '../render.ts';
 import { parseTemplate, type TemplateModel } from '../template.ts';
 import type {
   BoardApi,
@@ -266,11 +266,8 @@ class Board implements BoardApi {
       stamp: depth === 0,
       streaming: false,
       importComponent: (name) => this.importComponent(unit, name, depth),
-      globalComponent: (path) => {
-        let value: unknown = window;
-        for (const key of path.split('.')) value = value == null ? undefined : (value as Record<string, unknown>)[key];
-        return typeof value === 'function' || (value && typeof value === 'object') ? (value as ComponentType<Record<string, unknown>>) : null;
-      },
+      globalComponent: (path) => resolveGlobalComponent(window, path),
+      missingGlobal: (path) => this.noteChildError(missingGlobalMessage(path)),
     };
   }
 
