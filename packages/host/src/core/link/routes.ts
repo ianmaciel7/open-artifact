@@ -35,6 +35,7 @@ import { linkDeviceRoutes, linkUserOf, type DeviceRateLimit } from './device.ts'
 import { LINK_AUTHOR, linkEventOf } from './outbox.ts';
 import { linkFolderRoutes } from './folders.ts';
 import { linkTypeRoutes } from './types-routes.ts';
+import { emptyTrash, previewTrashEmpty, type TrashEmptyDeps } from '../app/trash-empty.ts';
 import { LINK_JSON_BYTES, LINK_MAX_BODY_BYTES, LINK_MAX_FILE_BYTES, LINK_MAX_WRITES, LINK_SCOPE, LINK_SHARE_SCOPE, type LinkServices } from './services.ts';
 
 /** How often a comment keeps an event stream open through proxies, ms. */
@@ -122,6 +123,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     withAgent<C>(async (_request, ctx, agent) => {
       const features: NonNullable<LinkHello['features']> = {
         requests: 1,
+        trash: 1,
         ...(services.pages ? { pages: 1 as const } : {}),
         ...(services.siteTypes ? { types: 1 as const } : {}),
         ...(services.share ? { share: 1 as const, folders: 1 as const } : {}),
@@ -188,8 +190,17 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
       const askedType = existing && replaces ? (query.get('type') ?? '').trim() || existing.type : undefined;
       if (existing && replaces && askedType) await guards.linkPublish(ctx, agent, existing, { type: askedType, bytes: bytes.byteLength, replaces: true });
       if (existing && replaces) {
-        await services.removeArtifact(id);
-        await ctx.catalog.deleteArtifact(id);
+        // The same claim as any permanent deletion (`purgeArtifact`): a restore meanwhile is refused, and one made
+        // before it (or another deletion under way) keeps the old one and refuses the publish.
+        const claim = await ctx.catalog.claimPurge(id, { owner: agent.user.id, trashedAt: existing.trashedAt ?? undefined, grantsVersion: existing.grantsVersion });
+        if (!claim) throw httpError('conflict', `The id ${id} is in use on this host.`, { status: 409, fix: 'Mint another id and import again.' });
+        try {
+          await services.removeArtifact(id);
+        } catch (error) {
+          await ctx.catalog.retryPurge(id, claim).catch(() => undefined);
+          throw error;
+        }
+        if (!(await ctx.catalog.deleteArtifact(id, { claim }))) throw httpError('conflict', `The id ${id} is in use on this host.`, { status: 409, fix: 'Mint another id and import again.' });
         await ctx.catalog.appendAudit({ actorKind: 'agent', actorId: agent.id, artifactId: id, action: 'link.import_replaced', detail: { title: existing.title, trashedAt: existing.trashedAt, user: agent.user.id } });
         await services.refreshAccess(id);
       }
@@ -316,6 +327,29 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
       services.events.emit('access-changed', { id: artifact.id });
       emitEvent(ctx, 'artifact.trashed', eventBase(artifact, agent));
       return json({});
+    }),
+  );
+
+  router.post(
+    route(LINK_ROUTES.trashEmpty),
+    withAgent<C>(async (request, ctx, agent) => {
+      const body = await readJson<unknown>(request, LINK_JSON_BYTES);
+      if (!isRecord(body)) throw invalid('The body is {plan?, confirm?}.');
+      const deps: TrashEmptyDeps = {
+        catalog: ctx.catalog,
+        now: () => ctx.now(),
+        log: (line) => ctx.log(line),
+        ...(ctx.plugins ? { plugins: ctx.plugins } : {}),
+        ...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
+        removeArtifact: (id) => services.removeArtifact(id),
+        gone: (id) => {
+          void services.refreshAccess(id).catch(() => undefined);
+          services.events.emit('artifact-changed', { id, author: LINK_AUTHOR });
+          services.events.emit('access-changed', { id });
+        },
+      };
+      if (body.plan === undefined) return json(await previewTrashEmpty(deps, agent.user.id));
+      return json(await emptyTrash(deps, agent, { plan: body.plan, confirm: body.confirm }));
     }),
   );
 

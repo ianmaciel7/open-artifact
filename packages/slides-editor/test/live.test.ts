@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { emptySlide, type Slide } from '@openartifactsai/slides-core';
-import { captureOrder, hashText, lookKey, slideHash, snapshotKey, snapshotSize, wantedLive, type PlacedThumb } from '../src/services/live-plan.ts';
+import { captureOrder, hashText, lookKey, nextCapture, slideHash, snapshotKey, snapshotSize, wantedLive, type NextCapture, type PlacedThumb } from '../src/services/live-plan.ts';
 
 const look = { width: 1920, faces: {}, fontEpoch: 0 };
 
@@ -110,6 +110,100 @@ describe('captureOrder', () => {
 
   it('drops slides not in the deck', () => {
     assert.deepEqual(captureOrder(['gone', 's2'], order, new Set(['s0'])), ['s2']);
+  });
+});
+
+/** What the capture pump did before {@link nextCapture}: walk the whole {@link captureOrder} for the first settled slide. */
+function walkOrder(due: readonly string[], order: readonly string[], visible: ReadonlySet<string>, wait: (id: string) => number): NextCapture {
+  let waitMs = Infinity;
+  for (const id of captureOrder(due, order, visible)) {
+    const ms = wait(id);
+    if (ms > 0) {
+      waitMs = Math.min(waitMs, ms);
+      continue;
+    }
+    return { id };
+  }
+  return waitMs < Infinity ? { waitMs } : null;
+}
+
+/** A small seeded generator (mulberry32): the same scenarios on every run. */
+function random(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Counts the comparisons every `Array.prototype.sort` makes while `run` runs. */
+function countSortComparisons<T>(run: () => T): { result: T; comparisons: number } {
+  const sort = Array.prototype.sort;
+  let comparisons = 0;
+  Array.prototype.sort = function <U>(this: U[], compare?: (a: U, b: U) => number) {
+    const by = compare ?? ((a: U, b: U) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0));
+    return sort.call(this, (a: U, b: U) => {
+      comparisons++;
+      return by(a, b);
+    }) as U[];
+  } as typeof sort;
+  try {
+    return { result: run(), comparisons };
+  } finally {
+    Array.prototype.sort = sort;
+  }
+}
+
+describe('nextCapture', () => {
+  const order = Array.from({ length: 10 }, (_, i) => `s${i}`);
+
+  it('takes the first settled slide in capture order', () => {
+    // Capture order from s5: s5, s4, s6, s3, … ; s5 and s4 still settling.
+    const wait = (id: string) => (id === 's5' ? 100 : id === 's4' ? 40 : 0);
+    assert.deepEqual(nextCapture(order, order, new Set(['s5']), wait), { id: 's6' });
+  });
+
+  it('waits for the soonest slide to settle when none has', () => {
+    const waits: Record<string, number> = { s1: 300, s3: 120, s7: 250 };
+    assert.deepEqual(nextCapture(['s7', 's1', 's3'], order, new Set(['s0']), (id) => waits[id] ?? 0), { waitMs: 120 });
+  });
+
+  it('answers null with nothing due, or only slides not in the deck', () => {
+    assert.equal(nextCapture([], order, new Set(['s0']), () => 0), null);
+    assert.equal(nextCapture(['gone'], order, new Set(['s0']), () => 0), null);
+  });
+
+  it('breaks a tie in distance by deck order', () => {
+    assert.deepEqual(nextCapture(['s6', 's4'], order, new Set(['s5']), () => 0), { id: 's4' });
+  });
+
+  it('answers as walking captureOrder does, in 2000 seeded scenarios', () => {
+    const next = random(94);
+    for (let run = 0; run < 2000; run++) {
+      const n = 1 + Math.floor(next() * 60);
+      const deck = Array.from({ length: n }, (_, i) => `s${i}`);
+      const due = [...deck.filter(() => next() < 0.6), ...(next() < 0.2 ? ['gone'] : [])].sort(() => next() - 0.5);
+      const visible = new Set([...deck.filter(() => next() < 0.15), ...(next() < 0.1 ? ['gone-too'] : [])]);
+      const waits = new Map(due.map((id) => [id, next() < 0.5 ? 0 : Math.floor(next() * 1000) + 1]));
+      const wait = (id: string) => waits.get(id) ?? 0;
+      assert.deepEqual(nextCapture(due, deck, visible, wait), walkOrder(due, deck, visible, wait), `scenario ${run}`);
+    }
+  });
+
+  it('does not sort the due slides: its comparisons grow with the slides on screen, not with the deck', () => {
+    const deck = Array.from({ length: 2000 }, (_, i) => `s${i}`);
+    const visible = new Set(['s1000', 's1001', 's1002', 's1003']);
+    const wait = (id: string) => (id === 's0' ? 0 : 50);
+    const walked = countSortComparisons(() => walkOrder(deck, deck, visible, wait));
+    const picked = countSortComparisons(() => nextCapture(deck, deck, visible, wait));
+    assert.deepEqual(picked.result, walked.result);
+    assert.deepEqual(picked.result, { id: 's0' });
+    // Only the 4 slides on screen are sorted (at most 4·3/2 comparisons); the walk sorts all 2000.
+    assert.ok(picked.comparisons <= 6, `nextCapture made ${picked.comparisons} comparisons`);
+    assert.ok(walked.comparisons >= 2000, `the walk made ${walked.comparisons} comparisons`);
   });
 });
 

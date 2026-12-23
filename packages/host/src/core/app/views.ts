@@ -40,6 +40,20 @@ export async function visit(request: Request, ctx: AppCtx, artifactId: string): 
   return { auth, principal: auth.principal, access, checkFailed };
 }
 
+/**
+ * `Promise.all` that, when several fail, rejects with the first failure in the list's order (not the first to settle),
+ * as the same awaits one after another would: what a caller sees does not depend on which answer came back first.
+ */
+export async function allInOrder<T extends readonly unknown[]>(promises: { readonly [K in keyof T]: Promise<T[K]> }): Promise<T> {
+  const settled = await Promise.allSettled(promises);
+  const values: unknown[] = [];
+  for (const result of settled) {
+    if (result.status === 'rejected') throw result.reason;
+    values.push(result.value);
+  }
+  return values as unknown as T;
+}
+
 /** The access when the artifact is not in the trash. */
 export function live(access: CachedAccess | null): CachedAccess | null {
   return access && access.artifact.trashedAt === null ? access : null;
@@ -182,7 +196,19 @@ export function homeBoot(ctx: AppCtx, principal: Principal, returnTo = '/'): Hom
  * away, else an MCP client used within {@link MCP_PRESENT_MS}, else none. Each named by its own token's label.
  */
 export async function cloudAgent(ctx: AppCtx, userId: string): Promise<CloudAgentView> {
-  const [tokens, online] = await Promise.all([ctx.catalog.listAgentTokens(userId), Promise.resolve(ctx.linkOnline?.(userId) ?? false).catch(() => false)]);
+  const [tokens, online] = await Promise.all([ctx.catalog.listAgentTokens(userId), linkOnlineOf(ctx, userId)]);
+  return cloudAgentOf(ctx, tokens, online);
+}
+
+/** Whether the user's linked computer is connected now; a presence check that fails reads as not connected. */
+function linkOnlineOf(ctx: AppCtx, userId: string): Promise<boolean> {
+  return Promise.resolve(ctx.linkOnline?.(userId) ?? false).catch(() => false);
+}
+
+type AgentTokens = Awaited<ReturnType<AppCtx['catalog']['listAgentTokens']>>;
+
+/** {@link cloudAgent} from the owner's agent tokens and whether their computer is connected. */
+function cloudAgentOf(ctx: AppCtx, tokens: AgentTokens, online: boolean): CloudAgentView {
   const live = tokens.filter((t) => t.revokedAt === null);
   const latest = (list: typeof live) => [...list].sort((a, b) => (b.usedAt ?? b.createdAt).localeCompare(a.usedAt ?? a.createdAt))[0];
   const computer = latest(live.filter((t) => t.harness !== MCP_HARNESS));
@@ -195,8 +221,8 @@ export async function cloudAgent(ctx: AppCtx, userId: string): Promise<CloudAgen
 }
 
 /** The label of the owner's most recently used agent token, else {@link DEFAULT_AGENT_NAME}. */
-async function agentNameOf(ctx: AppCtx, userId: string): Promise<string> {
-  const tokens = (await ctx.catalog.listAgentTokens(userId)).filter((t) => t.revokedAt === null);
+function agentNameOf(all: AgentTokens): string {
+  const tokens = all.filter((t) => t.revokedAt === null);
   tokens.sort((a, b) => (b.usedAt ?? b.createdAt).localeCompare(a.usedAt ?? a.createdAt));
   return tokens[0]?.label || DEFAULT_AGENT_NAME;
 }
@@ -206,8 +232,15 @@ async function agentNameOf(ctx: AppCtx, userId: string): Promise<string> {
  * `typeServer`: that is the type server's own guest Shell; a host's Shell reads `cloud.role`.
  */
 export async function shellBoot(ctx: AppCtx, artifact: ArtifactRow, principal: Principal, role: ArtifactRole): Promise<ShellBoot> {
-  const page = await ctx.pageFor(artifact, principal, role);
-  const owner = await ctx.catalog.getUser(artifact.ownerUser);
+  // Independent reads, asked for together (one round trip each to the catalog, the page host and the presence
+  // registry, not one after another); the owner's agent tokens are read once for both the agent's name and state.
+  const [page, owner, tokens, online] = await allInOrder([
+    ctx.pageFor(artifact, principal, role),
+    ctx.catalog.getUser(artifact.ownerUser),
+    ctx.catalog.listAgentTokens(artifact.ownerUser),
+    linkOnlineOf(ctx, artifact.ownerUser),
+  ] as const);
+  // After `pageFor`: a published type's row, which it reads, names the type.
   const type = ctx.typeInfo(artifact.type);
   return {
     id: artifact.id,
@@ -223,14 +256,14 @@ export async function shellBoot(ctx: AppCtx, artifact: ArtifactRow, principal: P
     empty: false,
     prompt: null,
     owner: null,
-    agentName: await agentNameOf(ctx, artifact.ownerUser),
+    agentName: agentNameOf(tokens),
     userName: owner?.name ?? 'Owner',
     version: ctx.version,
     cloud: {
       ...cloudAccount(ctx, principal, shellPath(artifact.id)),
       role,
       settings: { ...artifact.settings },
-      agent: await cloudAgent(ctx, artifact.ownerUser),
+      agent: cloudAgentOf(ctx, tokens, online),
       ...sitePeople(ctx.config.sharePeople),
     },
   };

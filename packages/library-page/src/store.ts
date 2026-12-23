@@ -29,7 +29,7 @@ import { createFailure, deleteFailure, folderHolds, folderIndex, folderLabel, mo
 import type { Translate } from './i18n.ts';
 import { importFailure, sharedLinkIn } from './import-link.ts';
 import { errorCode, errorPreview, type ImportedArtifact, type OpenAnswer, type PageArtifact, type PageFolder, type TypeTile } from './library/routes.ts';
-import { pruneSelection, rangeSelection, selectionKey, toggleSelection, type SelectionSubject } from './selection.ts';
+import { outermostSubjects, pruneSelection, rangeSelection, selectionKey, toggleSelection, type SelectionSubject } from './selection.ts';
 
 /** Where the list stands. */
 export type LoadStatus = 'loading' | 'ready' | 'error';
@@ -399,7 +399,21 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
   /** The filters came from storage and nobody has changed them yet: the first list drops the choices it lacks. */
   let checkSavedFilters = isFiltered(savedFilters);
   let sayTimer: ReturnType<typeof setTimeout> | undefined;
-  let pendingBulkMove: { remaining: SelectionSubject[]; to: string | null; moved: number } | null = null;
+  /** Snapshots the page has shown: a move that saw one land while it was on its way reads again once it is made. */
+  let snapshots = 0;
+  /** Folders opened: a bulk move that ends after the person went elsewhere leaves that folder's selection alone. */
+  let views = 0;
+  /** A bulk move is waiting for its current item's move to answer (not for the person to confirm one). */
+  let bulkSending = false;
+  /** Where a bulk move is: how many of how many moved (and which), for the person's words and a retry of the rest. */
+  interface BulkProgress {
+    to: string | null;
+    moved: number;
+    total: number;
+    done: string[];
+    view: number;
+  }
+  let pendingBulkMove: (BulkProgress & { remaining: SelectionSubject[] }) | null = null;
 
   return createStore<PageStore>()((set, get) => {
     const patch = (id: string, change: Partial<PageArtifact>) =>
@@ -447,12 +461,18 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
      * Sends a move, the page showing it done at once and back where it was when it fails. A site's library that wants
      * the person to agree first (or again, the preview having changed) opens the dialog that asks (`moveConfirm`).
      */
-    const send = async (move: Pick<MoveConfirmState, 'what' | 'to' | 'from' | 'title' | 'quiet'>, confirm?: string, publish?: boolean): Promise<'ok' | 'confirm' | 'error'> => {
+    const send = async (
+      move: Pick<MoveConfirmState, 'what' | 'to' | 'from' | 'title' | 'quiet'>,
+      confirm?: string,
+      publish?: boolean,
+      batch?: Pick<BulkProgress, 'moved' | 'total'>,
+    ): Promise<'ok' | 'confirm' | 'error'> => {
       const folders = api.folders;
       if (!folders) return 'error';
       const { what, to, from, title, quiet } = move;
       const { limits } = get();
       const name = (id: string | null) => folderLabel(get().folders.find((f) => f.id === id), t);
+      const seen = snapshots;
       placeAt(what, to);
       try {
         if (confirm === undefined) await folders.move(what, to, from);
@@ -466,63 +486,97 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           return 'confirm';
         }
         set({ moveConfirm: null });
-        get().showToast(moveFailure(error, t, title, limits), 'error');
+        const why = moveFailure(error, t, title, limits);
+        get().showToast(batch !== undefined && batch.moved > 0 ? movedSome(batch, to, why) : why, 'error');
         if (code === 'moved_elsewhere' || code === 'not_found') void get().reload();
         return 'error';
       }
+      // The move is made: a read taken before it holds the old place. One still on its way reads again; one shown
+      // while the move was on its way is read again now.
+      if (loading) snapshotVersion++;
+      else if (snapshots !== seen) void get().reload();
       set({ moveConfirm: null });
       say(to === null ? t('folder.saidOut', { what: title, from: name(from) }) : t('folder.saidTo', { what: title, to: name(to) }));
       if (!quiet) get().showToast(to === null ? t('folder.movedOut', { from: name(from) }) : t('folder.movedTo', { to: name(to) }));
       return 'ok';
     };
 
-    const runBulkMove = async (subjects: readonly SelectionSubject[], to: string | null, initialMoved = 0): Promise<void> => {
-      const foldersApi = api.folders;
-      if (!foldersApi) return;
-      let moved = initialMoved;
+    /** How many of a bulk move's items moved before one did not, and why that one did not. */
+    const movedSome = ({ moved, total }: Pick<BulkProgress, 'moved' | 'total'>, to: string | null, why: string) =>
+      to === null
+        ? t('bulk.movedSomeOut', { count: String(moved), total: String(total), why })
+        : t('bulk.movedSome', { count: String(moved), total: String(total), to: folderLabel(get().folders.find((f) => f.id === to), t), why });
+    const movedAll = (moved: number, to: string | null) =>
+      to === null
+        ? t(moved === 1 ? 'bulk.movedOutOne' : 'bulk.movedOut', { count: String(moved) })
+        : t(moved === 1 ? 'bulk.movedToOne' : 'bulk.movedTo', { count: String(moved), to: folderLabel(get().folders.find((f) => f.id === to), t) });
+    /**
+     * A bulk move ends. What did not move (`left`: the item that failed or was declined, and those not tried) stays
+     * selected, so trying again sends only those; what moved leaves the selection. Another folder opened meanwhile keeps
+     * its own selection, less what moved.
+     */
+    const endBulkMove = (progress: BulkProgress, left: readonly SelectionSubject[]) => {
+      pendingBulkMove = null;
+      bulkSending = false;
+      const done = new Set(progress.done);
+      let selected: string[];
+      if (progress.view !== views) selected = get().selected.filter((key) => !done.has(key));
+      else {
+        const there = new Set([...get().artifacts.map((a) => selectionKey({ kind: 'artifact', id: a.id })), ...get().folders.map((f) => selectionKey({ kind: 'folder', id: f.id }))]);
+        selected = pruneSelection(left.map(selectionKey).filter((key) => !done.has(key)), there);
+      }
+      const anchor = get().selectionAnchor;
+      set({ bulkBusy: false, selected, selectionAnchor: anchor !== null && selected.includes(anchor) ? anchor : (selected[0] ?? null) });
+      if (progress.moved > 0 || left.length > 0) void get().reload();
+    };
+
+    const runBulkMove = async (subjects: readonly SelectionSubject[], progress: BulkProgress): Promise<void> => {
+      if (!api.folders) return;
+      const { to } = progress;
       set({ bulkBusy: true });
-      for (let i = 0; i < subjects.length; i++) {
-        const what = subjects[i]!;
+      /** Why `what` cannot go to `to` now; 'skip' when it is not there, may not be moved, or is there already. */
+      const check = (what: SelectionSubject): 'skip' | Exclude<ReturnType<typeof refusalOf>, 'here' | null> | null => {
         const { artifacts, folders, limits } = get();
         const artifact = what.kind === 'artifact' ? artifacts.find((a) => a.id === what.id) : undefined;
         const folder = what.kind === 'folder' ? folders.find((f) => f.id === what.id) : undefined;
-        if (!artifact && !folder) continue;
-        if ((artifact && !artifactActs(artifact).move) || (folder && !folder.can.includes('move'))) continue;
-        const from = placeOf(what, folders, artifacts);
+        if (!artifact && !folder) return 'skip';
+        if ((artifact && !artifactActs(artifact).move) || (folder && !folder.can.includes('move'))) return 'skip';
         const refusal = refusalOf(what, to, folders, artifacts, limits);
-        if (refusal === 'here') continue;
-        if (refusal !== null) {
-          pendingBulkMove = null;
-          set({ bulkBusy: false });
-          get().showToast(refusalWords(refusal, t, limits, to === null), 'error');
-          void get().reload();
-          return;
-        }
-        const title = what.kind === 'artifact' ? (artifact?.title ?? '') : folderLabel(folder, t);
-        const outcome = await send({ what, to, from, title, quiet: true });
+        return refusal === 'here' ? 'skip' : refusal;
+      };
+      const refuse = (refusal: Exclude<ReturnType<typeof check>, 'skip' | null>, left: readonly SelectionSubject[]) => {
+        const why = refusalWords(refusal, t, get().limits, to === null);
+        get().showToast(progress.moved > 0 ? movedSome(progress, to, why) : why, 'error');
+        endBulkMove(progress, left);
+      };
+      // Every item is checked before any moves: a destination one of them cannot go to (one of the selected folders,
+      // or inside one) moves none of them, rather than those before it.
+      for (const what of subjects) {
+        const refusal = check(what);
+        if (refusal !== null && refusal !== 'skip') return refuse(refusal, subjects);
+      }
+      for (let i = 0; i < subjects.length; i++) {
+        const what = subjects[i]!;
+        const refusal = check(what);
+        if (refusal === 'skip') continue;
+        // Something changed while the items before it moved (the destination went, say).
+        if (refusal !== null) return refuse(refusal, subjects.slice(i));
+        const { artifacts, folders } = get();
+        const from = placeOf(what, folders, artifacts);
+        const title = what.kind === 'artifact' ? (artifacts.find((a) => a.id === what.id)?.title ?? '') : folderLabel(folders.find((f) => f.id === what.id), t);
+        bulkSending = true;
+        const outcome = await send({ what, to, from, title, quiet: true }, undefined, undefined, progress);
+        bulkSending = false;
         if (outcome === 'confirm') {
-          pendingBulkMove = { remaining: subjects.slice(i + 1), to, moved };
+          pendingBulkMove = { ...progress, remaining: subjects.slice(i + 1) };
           return;
         }
-        if (outcome === 'error') {
-          pendingBulkMove = null;
-          set({ bulkBusy: false });
-          void get().reload();
-          return;
-        }
-        moved++;
+        // The failure says how many moved before it (send's notice).
+        if (outcome === 'error') return endBulkMove(progress, subjects.slice(i));
+        progress = { ...progress, moved: progress.moved + 1, done: [...progress.done, selectionKey(what)] };
       }
-      pendingBulkMove = null;
-      set({ selected: [], selectionAnchor: null, bulkBusy: false });
-      if (moved > 0) {
-        const targetName = to === null ? '' : folderLabel(get().folders.find((f) => f.id === to), t);
-        get().showToast(
-          to === null
-            ? t(moved === 1 ? 'bulk.movedOutOne' : 'bulk.movedOut', { count: String(moved) })
-            : t(moved === 1 ? 'bulk.movedToOne' : 'bulk.movedTo', { count: String(moved), to: targetName }),
-        );
-        void get().reload();
-      }
+      if (progress.moved > 0) get().showToast(movedAll(progress.moved, to));
+      endBulkMove(progress, []);
     };
 
     /** One of the folder routes of this computer's library (`FolderApi.call`). */
@@ -625,6 +679,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
                   api.folders ? api.folders.list().catch((error: unknown) => error as Error) : null,
                 ]);
                 if (version !== snapshotVersion) continue;
+                snapshots++;
                 if (folders instanceof Error) {
                   if (!foldersFailed) get().showToast(t('folder.loadFailed'), 'error');
                   foldersFailed = true;
@@ -945,8 +1000,11 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
 
       openFolder(id) {
         if (id === get().folder) return;
-        pendingBulkMove = null;
-        set({ folder: id, query: '', menuFor: null, dialog: null, folderDialog: null, bulkDialog: null, bulkBusy: false, selected: [], selectionAnchor: null });
+        views++;
+        if (!bulkSending) pendingBulkMove = null;
+        // A bulk move whose item is on its way goes on (and no other starts meanwhile); one waiting for the person to
+        // confirm an item ends here.
+        set({ folder: id, query: '', menuFor: null, dialog: null, folderDialog: null, bulkDialog: null, bulkBusy: bulkSending, selected: [], selectionAnchor: null });
       },
       openFolderDialog: (folderDialog) => set({ folderDialog, menuFor: null, dialog: null, bulkDialog: null }),
       closeFolderDialog: () => set({ folderDialog: null }),
@@ -1067,31 +1125,28 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         const waiting = get().moveConfirm;
         if (waiting === null || waiting.busy) return;
         set({ moveConfirm: { ...waiting, busy: true } });
-        const outcome = await send(waiting, waiting.preview.digest, publish);
-        if (outcome === 'ok' && pendingBulkMove !== null) {
-          const pending = pendingBulkMove;
+        const pending = pendingBulkMove;
+        if (pending !== null) bulkSending = true;
+        const outcome = await send(waiting, waiting.preview.digest, publish, pending ?? undefined);
+        if (pending === null) return;
+        bulkSending = false;
+        if (pendingBulkMove !== pending) return;
+        const { remaining, ...progress } = pending;
+        if (outcome === 'ok') {
           pendingBulkMove = null;
-          await runBulkMove(pending.remaining, pending.to, pending.moved + 1);
-        } else if (outcome === 'error') {
-          pendingBulkMove = null;
-          set({ bulkBusy: false });
-        }
+          await runBulkMove(remaining, { ...progress, moved: progress.moved + 1, done: [...progress.done, selectionKey(waiting.what)] });
+        } else if (outcome === 'error') endBulkMove(progress, [waiting.what, ...remaining]);
       },
       cancelMove() {
+        const waiting = get().moveConfirm;
         const pending = pendingBulkMove;
         pendingBulkMove = null;
         set({ moveConfirm: null, bulkBusy: false });
-        if (pending && pending.moved > 0) {
-          set({ selected: [], selectionAnchor: null });
-          const to = pending.to;
-          const targetName = to === null ? '' : folderLabel(get().folders.find((f) => f.id === to), t);
-          get().showToast(
-            to === null
-              ? t(pending.moved === 1 ? 'bulk.movedOutOne' : 'bulk.movedOut', { count: String(pending.moved) })
-              : t(pending.moved === 1 ? 'bulk.movedToOne' : 'bulk.movedTo', { count: String(pending.moved), to: targetName }),
-          );
-          void get().reload();
-        }
+        if (pending === null) return;
+        // Declined part way: what moved stays moved (this is no undo), the rest stays where it was, and selected.
+        const { remaining, ...progress } = pending;
+        if (progress.moved > 0) get().showToast(movedAll(progress.moved, progress.to));
+        endBulkMove(progress, waiting !== null ? [waiting.what, ...remaining] : remaining);
       },
 
       shareFolder(folder) {
@@ -1313,7 +1368,8 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       async bulkMove(subjects, to) {
         if (!api.folders || get().bulkBusy || subjects.length === 0) return;
         set({ bulkDialog: null });
-        await runBulkMove(subjects, to, 0);
+        const items = outermostSubjects(subjects, get().folders, get().artifacts);
+        await runBulkMove(items, { to, moved: 0, total: items.length, done: [], view: views });
       },
 
       async bulkRemove(subjects) {

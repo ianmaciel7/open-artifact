@@ -175,3 +175,35 @@ export function bulkMoveOptions(
     return { ...option, refusal };
   });
 }
+
+/**
+ * What a bulk action on `subjects` acts on: each item once, in the order given, without the items inside a selected
+ * folder (they go wherever that folder goes, rather than being pulled out of it).
+ */
+export function outermostSubjects(
+  subjects: readonly SelectionSubject[],
+  folders: readonly PageFolder[],
+  artifacts: readonly PageArtifact[],
+): SelectionSubject[] {
+  const parents = new Map(folders.map((f) => [f.id, f.parentId]));
+  const chosen = new Set(subjects.filter((s) => s.kind === 'folder').map((s) => s.id));
+  /** Whether a folder from `start` up holds a selected folder. */
+  const inChosen = (start: string | null) => {
+    const seen = new Set<string>();
+    for (let at = start; at !== null && at !== undefined && !seen.has(at); at = parents.get(at) ?? null) {
+      if (chosen.has(at)) return true;
+      seen.add(at);
+    }
+    return false;
+  };
+  const out: SelectionSubject[] = [];
+  const keys = new Set<string>();
+  for (const subject of subjects) {
+    const key = selectionKey(subject);
+    if (keys.has(key)) continue;
+    keys.add(key);
+    const above = subject.kind === 'folder' ? (parents.get(subject.id) ?? null) : (artifacts.find((a) => a.id === subject.id)?.folderId ?? null);
+    if (!inChosen(above)) out.push({ kind: subject.kind, id: subject.id });
+  }
+  return out;
+}

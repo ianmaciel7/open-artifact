@@ -21,6 +21,8 @@ import {
   TYPE_PUBLISHER_HEADER,
   type LinkArtifact,
   type LinkArtifactsResult,
+  type TrashEmptyPreview,
+  type TrashEmptyResult,
   LINK_FOLDER_ROUTES,
   type FolderShareRequest,
   type FolderShareView,
@@ -798,6 +800,14 @@ export class LinkClient {
 
   async unpublish(id: string): Promise<void> {
     await this.json<unknown>(LINK_ROUTES.unpublish, { method: 'POST', json: { id } });
+  }
+
+  /**
+   * `POST link.trash.empty` (`features.trash`): Empty trash on the host for the person who connected. Without `plan`, a
+   * preview that deletes nothing; with the preview's `plan` and `confirm: true`, those artifacts are deleted for good.
+   */
+  trashEmpty(body: { plan?: string; confirm?: boolean }): Promise<TrashEmptyPreview | TrashEmptyResult> {
+    return this.json<TrashEmptyPreview | TrashEmptyResult>(LINK_ROUTES.trashEmpty, { method: 'POST', json: body, timeoutMs: 300_000 });
   }
 
   /** `GET link.share`: the artifact's sharing on the site, as its own Share panel reads it (`features.share`, the `share` scope). */

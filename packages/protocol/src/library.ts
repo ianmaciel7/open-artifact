@@ -750,6 +750,14 @@ export const LIBRARY_ROUTES = {
    */
   thumbnailView: 'artifacts.thumbnail.view',
   restore: 'artifacts.restore',
+  /**
+   * `POST` {@link TrashEmptyRequest}: Empty trash. On a site (`/api/open-artifacts.trash.empty`): without `plan`, a
+   * preview ({@link TrashEmptyPreview}: the caller's own trashed artifacts and a `plan` bound to exactly those); with
+   * `plan` and `confirm: true`, deletes those for good ({@link TrashEmptyResult}, one result each). Only the owner's own,
+   * only from the trash; 501 where the host cannot delete for good. On this daemon, the same with `site`: relayed to
+   * that site (the command line's `open-artifacts trash empty`); the person's to do, refused inside an agent's session.
+   */
+  trashEmpty: 'trash.empty',
   open: 'artifacts.open',
   /** `GET ?id=`: the finished {@link ShellBoot} of an artifact (waits for its page to open; never `pending`). */
   boot: 'artifacts.boot',
@@ -1151,4 +1159,66 @@ export interface DaemonHealth {
    * (plain Node.js) or `electron` (how Electron runs the daemon). Since 0.14.1: an older daemon leaves it out.
    */
   nodeChildren?: { mode: 'process' | 'threads'; reason: 'env' | 'node' | 'electron'; detail: string };
+}
+
+
+/** The body of `trash.empty` ({@link LIBRARY_ROUTES.trashEmpty}). */
+export interface TrashEmptyRequest {
+  /** The `plan` of a preview: what to delete. Without it, the call is a preview (a dry run) and deletes nothing. */
+  plan?: string;
+  /** Must be `true` with `plan`: deleting for good cannot be undone. */
+  confirm?: boolean;
+  /** On the daemon only: the site whose trash it is (`open-artifacts site list`); omitted, the default one. */
+  site?: string;
+}
+
+/** One trashed artifact of an Empty trash preview. */
+export interface TrashEmptyItem {
+  id: string;
+  title: string;
+  type: string;
+  /** When it went to the trash (ISO). */
+  trashedAt: string;
+}
+
+/**
+ * A preview of Empty trash: what a confirmation of `plan` would delete for good. `plan` names exactly these artifacts
+ * as they are now: one put back, sent to the trash again or added to the trash after the preview is not deleted by it.
+ */
+export interface TrashEmptyPreview {
+  dryRun: true;
+  count: number;
+  items: TrashEmptyItem[];
+  /** Pass back with `confirm: true` to delete them; it expires at `expiresAt`. Empty when the trash is. */
+  plan: string;
+  /** SHA-256 of the plan's artifacts and their trash times: the same preview twice has the same digest. */
+  digest: string;
+  expiresAt: string;
+  /** More are in the trash than one plan takes: empty it again after this one. */
+  more: boolean;
+}
+
+/** How one artifact of an Empty trash went. */
+export interface TrashEmptyItemResult {
+  id: string;
+  title: string;
+  /**
+   * `purged`: deleted for good. `gone`: not there any more (deleted already): nothing done, not counted. `conflict`:
+   * restored, sent to the trash again or being deleted by another call since the preview: kept. `refused`: a site
+   * plugin refused it. `failed`: deleting it failed (kept in the trash, it can no longer be restored; try again).
+   */
+  status: 'purged' | 'gone' | 'conflict' | 'refused' | 'failed';
+  message?: string;
+}
+
+/** What a confirmed Empty trash did. */
+export interface TrashEmptyResult {
+  dryRun: false;
+  digest: string;
+  /** How many were deleted for good. */
+  purged: number;
+  /** How many were not (`conflict`, `refused`, `failed`; `gone` ones are neither). */
+  kept: number;
+  failed: number;
+  results: TrashEmptyItemResult[];
 }
