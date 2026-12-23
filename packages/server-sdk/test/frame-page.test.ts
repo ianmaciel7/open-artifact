@@ -242,7 +242,7 @@ describe('frame-host page mode', () => {
     assert.deepEqual([...(await session(BARE)).grants].sort(), ['artifact', 'permissions']);
   });
 
-  it('this computer shows no Dev panel, even for a page that declares `dev` and holds open questions: a site offers it', async () => {
+  it('this computer shows its owner the Dev panel of a page that declares `dev`, and none once it stops declaring it', async () => {
     const id = 'art_pagedev001';
     const root = join(tmp, 'dev');
     mkdirSync(join(root, 'db', 'duvidas'), { recursive: true });
@@ -255,13 +255,21 @@ describe('frame-host page mode', () => {
 
     const s = await session(id);
     assert.equal(s.me.isOwner, true, 'every request on this computer is the owner\'s');
-    assert.equal('dev' in s, false, 'the session names no panel, so the shell shows no button');
-    assert.deepEqual(s.capabilities, { db: true }, 'nor is the declaration\'s `dev` told to the shell');
+    assert.deepEqual(s.dev, { duvidas: true }, 'the session names the panel, with documents, so the shell shows its button');
+    assert.deepEqual(s.capabilities, { db: true }, 'but the declaration\'s `dev` is not told to the shell as a capability');
     assert.equal(s.grants.includes('dev'), false, 'and the page is granted nothing by that name');
     const r = await shellApi(id, 'dev/duvidas');
-    assert.equal(r.status, 403, r.text);
-    assert.equal(r.json?.error?.code, 'forbidden');
-    assert.doesNotMatch(r.text, /Which one|items|total/);
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual(r.json.items.map((d: { q: string }) => d.q), ['Which one?']);
+    assert.equal(r.json.total, 1);
+
+    // Taken out of the declaration, the panel is off here too: no word of it in the session, and the list refused.
+    marker(root, { db: true });
+    const off = await shellApi(id, 'dev/duvidas');
+    assert.equal(off.status, 403, off.text);
+    assert.equal(off.json?.error?.code, 'forbidden');
+    assert.doesNotMatch(off.text, /Which one|items|total/);
+    assert.equal('dev' in (await session(id)), false);
   });
 
   it("artifact.publish(html) replaces the root index.html; a stale ver is a conflict and writes nothing", async () => {
