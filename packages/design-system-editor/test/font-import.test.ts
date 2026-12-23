@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { deflateSync } from 'node:zlib';
 import { prepareFontImport } from '../src/lib/font-import.ts';
 
 const u16 = (...values: number[]): number[] => values.flatMap((value) => [(value >> 8) & 0xff, value & 0xff]);
@@ -31,6 +32,27 @@ function truetype(fsType = 0): Uint8Array {
     offset += bytes.length;
   }
   return Uint8Array.from([...u32(0x00010000), ...u16(tables.length, 0, 0, 0), ...directory, ...data]);
+}
+
+/** The same font as a WOFF 1.0 file, every table zlib-compressed as font tools write them. */
+function woff(font: Uint8Array): Uint8Array {
+  const view = new DataView(font.buffer, font.byteOffset, font.byteLength);
+  const count = view.getUint16(4);
+  const tables = Array.from({ length: count }, (_, i) => {
+    const at = 12 + i * 16;
+    const data = font.subarray(view.getUint32(at + 8), view.getUint32(at + 8) + view.getUint32(at + 12));
+    return { tag: [...font.subarray(at, at + 4)], data, packed: [...deflateSync(data)] };
+  });
+  let offset = 44 + count * 20;
+  const directory: number[] = [];
+  const body: number[] = [];
+  for (const { tag, data, packed } of tables) {
+    directory.push(...tag, ...u32(offset, packed.length, data.length, 0));
+    const padded = [...packed, ...new Array((4 - (packed.length % 4)) % 4).fill(0)];
+    body.push(...padded);
+    offset += padded.length;
+  }
+  return Uint8Array.from([0x77, 0x4f, 0x46, 0x46, ...u32(0x00010000, offset), ...u16(count, 0), ...u32(font.length), ...u16(1, 0), ...u32(0, 0, 0, 0, 0), ...directory, ...body]);
 }
 
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
@@ -73,6 +95,13 @@ describe('uploading font files (issue #34)', () => {
       { name: 'brand copy.woff2', path: 'fonts/Brand-Regular.woff2' },
       { name: 'Mono-Regular (1).ttf', path: 'fonts/Mono-Regular.ttf' },
     ]);
+  });
+
+  it('reads the licence of a WOFF font too, with its tables compressed (T34-2)', async () => {
+    const plan = await prepareFontImport([file(woff(truetype(0x0002)), 'Restricted.woff'), file(woff(truetype(0x0008)), 'Editable.woff')], LISTING);
+    assert.deepEqual(plan.rejected.map((entry) => entry.name), ['Restricted.woff']);
+    assert.match(plan.rejected[0]!.reason, /fsType/);
+    assert.deepEqual(paths(plan), ['fonts/Editable.woff']);
   });
 
   it('gives a different font with a taken name a free path', async () => {

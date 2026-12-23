@@ -21,7 +21,7 @@
  * Pure: loads in `node --test`.
  */
 
-import { inspectFontFile } from '@openartifactsai/export-kit';
+import { inspectFontFile, readFontFile, type FontFileInspection } from '@openartifactsai/export-kit';
 
 /** A chosen font file, read. */
 export interface FontCandidate {
@@ -29,6 +29,8 @@ export interface FontCandidate {
   bytes: Uint8Array;
   /** Hex SHA-256 of `bytes`, as the file listing gives it. */
   sha256: string;
+  /** What `readFontFile` found (it reads a WOFF file's licence too); read again with `inspectFontFile` when absent. */
+  inspection?: FontFileInspection;
 }
 
 /** What {@link planFontImport} decided. */
@@ -70,7 +72,7 @@ export async function prepareFontImport(files: readonly File[], listing: Readonl
     files.map(async (file) => {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes));
-      return { name: file.name, bytes, sha256: Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('') };
+      return { name: file.name, bytes, sha256: Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join(''), inspection: await readFontFile(bytes) };
     }),
   );
   return planFontImport(candidates, listing);
@@ -86,7 +88,7 @@ export function planFontImport(candidates: readonly FontCandidate[], listing: Re
   for (const [path, file] of Object.entries(listing)) if (path.startsWith('fonts/') && file.hash) byHash.set(file.hash.toLowerCase(), path);
   const taken = new Set(Object.keys(listing).map(key));
   for (const [index, candidate] of candidates.entries()) {
-    const found = inspectFontFile(candidate.bytes);
+    const found = candidate.inspection ?? inspectFontFile(candidate.bytes);
     if (!found.ok) {
       plan.rejected.push({ name: candidate.name, reason: found.problem });
       continue;
