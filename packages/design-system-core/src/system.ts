@@ -540,9 +540,39 @@ function scanLine(line: string, state: { comment: boolean }, code: string[]): st
   return out;
 }
 
+/** A GFM table's delimiter row (`--- | :-:`, with or without outer pipes), checked without a regex over the line. */
+function delimiterCells(line: string): number {
+  if (!line.includes('|')) return 0;
+  let row = line.trim();
+  if (row.startsWith('|')) row = row.slice(1);
+  if (row.endsWith('|')) row = row.slice(0, -1);
+  const cells = row.split('|');
+  return cells.every((cell) => /^:?-+:?$/.test(cell.trim())) ? cells.length : 0;
+}
+
+/** The number of cells in a table row (outer pipes optional). */
+function rowCells(line: string): number {
+  let row = line.trim();
+  if (row.startsWith('|')) row = row.slice(1);
+  if (row.endsWith('|')) row = row.slice(0, -1);
+  return row.split('|').length;
+}
+
 /**
- * The first paragraph of prose of a markdown text: no headings, front matter, comments, code, tables or rules. Its code
- * spans are set aside into `code` (see {@link scanLine}).
+ * The first paragraph of prose of a markdown text: no headings, front matter, comments, code, tables, rules, image-only
+ * lines or link reference definitions. Its code spans are set aside into `code` (see {@link scanLine}).
+ *
+ * This is not a full CommonMark/GFM parser (the package has no markdown dependency, and a summary needs only the first
+ * paragraph). It reads this limited grammar, one line at a time and in linear time:
+ * - front matter: `---` on the first line, `key: value` lines, then `---`;
+ * - blocks that are not prose: ATX (`#`) and setext (`===`/`---` under a line) headings, fenced code (``` or ~~~),
+ *   indented code (4 spaces or a tab, where it can start a block: not inside a paragraph), HTML comments, thematic
+ *   breaks, tables (a row with `|` above a delimiter row such as `--- | ---`, outer pipes optional, and the rows after
+ *   it up to a blank line; a line that starts with `|`), lines with only images or a tag, and link reference
+ *   definitions (`[label]: destination`, before any prose);
+ * - prose lines lose quote markers (`>`) and one list marker (`-`, `*`, `+`, `1.`, `1)`).
+ * Containers are not nested beyond that: a list item's own blocks, lazy quote continuations and HTML blocks other than
+ * a single-tag line are read as prose lines.
  */
 function firstParagraph(markdown: string, code: string[]): string[] {
   const text = markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(CODE_MARK, '');
@@ -554,8 +584,13 @@ function firstParagraph(markdown: string, code: string[]): string[] {
   const out: string[] = [];
   const state = { comment: false };
   let fence: string | null = null;
+  let table = false;
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]!;
+    if (table) {
+      if (raw.trim()) continue;
+      table = false;
+    }
     const opener = /^ {0,3}(`{3,}|~{3,})/.exec(raw);
     if (fence !== null) {
       if (opener && opener[1]![0] === fence[0] && opener[1]!.length >= fence.length && !raw.slice(opener[0].length).trim()) fence = null;
@@ -566,8 +601,19 @@ function firstParagraph(markdown: string, code: string[]): string[] {
       fence = opener[1]!;
       continue;
     }
+    // Indented code: 4 spaces or a tab, where a block can start (it cannot interrupt a paragraph).
+    if (out.length === 0 && !state.comment && /^(?: {4}| {0,3}\t)/.test(raw) && raw.trim()) continue;
     const line = scanLine(raw, state, code);
     const next = lines[i + 1] ?? '';
+    // A table: a row with a pipe over a delimiter row with as many cells.
+    if (line.includes('|') && delimiterCells(next) > 0 && delimiterCells(next) === rowCells(line)) {
+      if (out.length) break;
+      table = true;
+      i++;
+      continue;
+    }
+    // A link reference definition: `[label]: destination`, which cannot interrupt a paragraph either.
+    if (out.length === 0 && /^ {0,3}\[[^\][]+\]:/.test(line)) continue;
     // A setext heading: its text, then a line of = or -.
     const setext = out.length === 0 && line.trim() !== '' && /^ {0,3}(=+|-+)[ \t]*$/.test(next);
     const skipped =
@@ -576,7 +622,7 @@ function firstParagraph(markdown: string, code: string[]): string[] {
       /^ {0,3}(?:[-*_][ \t]*){3,}$/.test(line) ||
       /^ {0,3}(=+|-+)[ \t]*$/.test(line) ||
       /^ {0,3}\|/.test(line) ||
-      /^ {0,3}!\[[^\][]*\]\([^()]*\)\s*$/.test(line) ||
+      (/^ {0,3}!\[/.test(line) && !plainText(line).trim()) ||
       /^ {0,3}<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>\s*$/.test(line);
     if (setext) i++;
     if (skipped || !line.trim()) {
@@ -588,15 +634,93 @@ function firstParagraph(markdown: string, code: string[]): string[] {
   return out;
 }
 
+/** Paren nesting allowed in a link destination, as in cmark; it also keeps a failed destination scan short. */
+const MAX_LINK_PARENS = 32;
+
+/**
+ * Where an inline link's `(destination "title")` that opens at `open` ends (the index after its `)`), or -1. The
+ * destination is `<…>` or has no spaces and balanced parentheses (at most {@link MAX_LINK_PARENS} deep); the title is
+ * quoted with `"` or `'`.
+ */
+function inlineLinkEnd(line: string, open: number): number {
+  let i = open + 1;
+  while (line[i] === ' ' || line[i] === '\t') i++;
+  if (line[i] === '<') {
+    // Up to the `>`, stopping at the next `<` (a destination cannot hold one), so a missing `>` costs one scan.
+    let close = i + 1;
+    while (close < line.length && line[close] !== '>' && line[close] !== '<') close++;
+    if (line[close] !== '>') return -1;
+    i = close + 1;
+  } else {
+    let depth = 0;
+    for (; i < line.length; i++) {
+      const ch = line[i]!;
+      if (ch === '\\' && i + 1 < line.length) i++;
+      else if (ch === '(') {
+        if (++depth > MAX_LINK_PARENS) return -1;
+      } else if (ch === ')') {
+        if (depth === 0) break;
+        depth--;
+      } else if (ch === ' ' || ch === '\t') break;
+    }
+    if (depth !== 0) return -1;
+  }
+  const spaced = line[i] === ' ' || line[i] === '\t';
+  while (line[i] === ' ' || line[i] === '\t') i++;
+  const quote = line[i];
+  if (spaced && (quote === '"' || quote === "'")) {
+    const close = line.indexOf(quote, i + 1);
+    if (close < 0) return -1;
+    i = close + 1;
+    while (line[i] === ' ' || line[i] === '\t') i++;
+  }
+  return line[i] === ')' ? i + 1 : -1;
+}
+
+/**
+ * A line with its links read in one pass: an inline (`[text](…)`) or full/collapsed reference (`[text][ref]`) link
+ * keeps its text, an image of either kind goes. Link text has no brackets of its own. Each `[` looks ahead only to
+ * the next bracket, and a destination stops at a space or {@link MAX_LINK_PARENS} open parentheses, so the pass is
+ * linear.
+ */
+function readLinks(line: string): string {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    const image = line[i] === '!' && line[i + 1] === '[';
+    const at = image ? i + 1 : i;
+    if (line[at] !== '[') {
+      out += line[i];
+      i++;
+      continue;
+    }
+    const label = /[^\][]*\]/y;
+    label.lastIndex = at + 1;
+    const end = label.exec(line) ? label.lastIndex : -1;
+    let after = -1;
+    if (end > 0 && line[end] === '(') after = inlineLinkEnd(line, end);
+    else if (end > 0 && line[end] === '[') {
+      const ref = /[^\][]*\]/y;
+      ref.lastIndex = end + 1;
+      if (ref.exec(line)) after = ref.lastIndex;
+    }
+    if (after < 0) {
+      out += line.slice(i, at + 1);
+      i = at + 1;
+      continue;
+    }
+    if (!image) out += line.slice(at + 1, end - 1);
+    i = after;
+  }
+  return out;
+}
+
 /**
  * A markdown line (its code spans set aside) as plain text: links keep their text, images, markup characters and
  * tags go. Each pattern stops at the next delimiter of its kind, so unclosed markup costs linear time.
  */
 function plainText(line: string): string {
-  return line
-    .replace(/!\[[^\][]*\]\([^()]*\)/g, '')
-    .replace(/\[([^\][]*)\]\([^()]*\)/g, '$1')
-    .replace(/\[([^\][]+)\]\[[^\][]*\]/g, '$1')
+  return readLinks(line)
     .replace(/<((?:https?|mailto):[^\s<>]*)>/g, '$1')
     .replace(/(\*\*|__)(?=\S)((?:(?!\1)[^\n])*?\S)\1/g, '$2')
     .replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, '$1$2')

@@ -76,8 +76,38 @@ describe('firstSentence', () => {
     assert.equal(firstSentence('Intro text.\n\n---\ntitle: x\n---\n'), 'Intro text.');
   });
 
+  it('skips an indented code block, with spaces or a tab, but not an indented line that continues the paragraph', () => {
+    assert.equal(firstSentence('# Button\n\n    <Button a.b="c" />. Not prose.\n\nUse it for actions. More.\n'), 'Use it for actions.');
+    assert.equal(firstSentence('# Button\n\n\tconst x = 1. y\n\nUse it for actions.\n'), 'Use it for actions.');
+    assert.equal(firstSentence('Use it for\n    primary actions. More.\n'), 'Use it for primary actions.');
+  });
+
+  it('skips a table without leading pipes', () => {
+    assert.equal(firstSentence('# Button\n\nVariant | Use\n--- | ---\nprimary | The main action.\n\nButtons trigger actions. More.\n'), 'Buttons trigger actions.');
+    assert.equal(firstSentence('Variant | Use\n:-- | --:\n\nButtons trigger actions.\n'), 'Buttons trigger actions.');
+    assert.equal(firstSentence('Use a | b here.\n\nMore.\n'), 'Use a | b here.');
+  });
+
+  it('takes out a reference image and keeps a reference link\'s text', () => {
+    assert.equal(firstSentence('![Preview][shot]\n\nCards group content.\n\n[shot]: shot.png\n'), 'Cards group content.');
+    assert.equal(firstSentence('Cards ![icon][i] group content. More.\n'), 'Cards group content.');
+    assert.equal(firstSentence('Read [the guide][guide] first. More.\n'), 'Read the guide first.');
+  });
+
+  it('skips a link reference definition', () => {
+    assert.equal(firstSentence('[guide]: https://example.com/docs\n\nRead the guide first.\n'), 'Read the guide first.');
+    assert.equal(firstSentence('# Button\n\n[guide]: https://example.com/docs "The guide"\n[shot]: <shot one.png>\n\nUse it for actions.\n'), 'Use it for actions.');
+  });
+
+  it('reads a link whose address has balanced parentheses, or a title', () => {
+    assert.equal(firstSentence('Read [the docs](https://example.com/wiki/A_(B)). More.\n'), 'Read the docs.');
+    assert.equal(firstSentence('![Shot](a_(1).png)\n\nCards group content.\n'), 'Cards group content.');
+    assert.equal(firstSentence('Read [the docs](https://x.y/a "The docs") first. More.\n'), 'Read the docs first.');
+    assert.equal(firstSentence('Read [the docs](<https://x.y/a b>) first.\n'), 'Read the docs first.');
+  });
+
   it('reads a 64 KB note of unclosed markup in linear time', () => {
-    for (const unit of ['__a ', '[a ', '**a ', '*a ', '_a ', '![a ', '[a](', '`a ', '<a ', '<!-- ', 'e.g. ', '``a ` ']) {
+    for (const unit of ['__a ', '[a ', '**a ', '*a ', '_a ', '![a ', '[a](', '`a ', '<a ', '<!-- ', 'e.g. ', '``a ` ', '[a](b(', '[a](<', '[a](b "', '![a][', '[a]: ', 'a | ', '    a\n', '|-|']) {
       const text = unit.repeat(Math.ceil(65536 / unit.length));
       const start = performance.now();
       firstSentence(text);
