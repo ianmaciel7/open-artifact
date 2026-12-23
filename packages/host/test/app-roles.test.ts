@@ -135,6 +135,10 @@ describe('app roles', () => {
     assert.equal(zip.status, 200);
     assert.equal(zip.headers.get('content-type'), 'application/zip');
     assert.equal(await zip.text(), 'PK-fake');
+    // The whole folder is the owner's alone; anyone else's zip is made without the owner's notes.
+    const bodyFor = async (cookie: string): Promise<string> => (await app.fetch(`/api/open-artifacts.artifact.archive?id=${board.id}`, { cookie })).text();
+    assert.equal(await bodyFor(ada.cookie), 'PK-fake-whole');
+    for (const as of [eve.cookie, cam.cookie, guestCookieHeader]) assert.equal(await bodyFor(as), 'PK-fake');
     const head = await app.fetch(`/api/open-artifacts.artifact.archive?id=${board.id}`, { cookie: vic.cookie, method: 'HEAD' });
     assert.equal(head.status, 200);
     assert.equal(await head.text(), '');
