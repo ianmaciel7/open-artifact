@@ -9,7 +9,8 @@
  *   between looks and apply them as they go.
  * - Recent: the deck remembers its last two looks, to switch straight back.
  * - A look whose system is no longer installed (or whose copy cannot be
- *   read) is named in a note; the list's tab stop then goes to its first tile.
+ *   read) is named in a note, once the installed systems have been read; the
+ *   list's tab stop then goes to its first tile.
  * - Slides still wearing an earlier look (added in the old palette) are
  *   pointed out, with "Apply to all slides".
  * - Fonts: the heading and body typefaces across the deck.
@@ -78,6 +79,7 @@ export function ThemePanel(): ReactNode {
   const index = useDeck((s) => s.index);
   const readOnly = useDeck((s) => s.readOnly);
   const systems = useDesignSystems((s) => s.systems);
+  const systemsLoaded = useDesignSystems((s) => s.loaded);
   const agent = useAgent((s) => s.status);
   const list = useRef<HTMLDivElement>(null);
 
@@ -144,7 +146,7 @@ export function ThemePanel(): ReactNode {
 
   const shown = options.filter((o) => o.id !== ORIGINAL_LOOK || memory);
   const tabStop = lookTabStop(shown.map((o) => o.id), current);
-  const gone = lookGone(shown.map((o) => o.id), current);
+  const gone = lookGone(shown.map((o) => o.id), current, systemsLoaded);
   const recent = memory?.recent.slice(1).filter((r) => r.look !== current) ?? [];
   const disabled = readOnly;
 
@@ -167,7 +169,11 @@ export function ThemePanel(): ReactNode {
             ) : null}
           </>
         ) : null}
-        {gone ? <Note>This deck wears {titleOf(current)}, which no installed design system offers now. Pick another look, or Original look to go back.</Note> : null}
+        {gone ? (
+          <Note>
+            This deck wears {titleOf(current)}, which no installed design system offers now.{readOnly ? null : ' Pick another look, or Original look to go back.'}
+          </Note>
+        ) : null}
         {!memory && analysis.over ? (
           <Note>
             This deck uses {analysis.distinct} colors (at most {MAX_RESTYLE_COLORS} can be restyled automatically). Ask {agent.name} to redo its look instead.

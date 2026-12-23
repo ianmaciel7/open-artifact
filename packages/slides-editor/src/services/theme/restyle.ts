@@ -85,10 +85,12 @@ export function currentLook(memory: ThemeMemory | null): string {
 /**
  * Whether the deck wears a design system's look that the Looks list (`shown`,
  * the ids of its tiles) no longer offers: its system was removed, or its copy
- * cannot be read. The deck's own look is never gone.
+ * cannot be read. The deck's own look is never gone, and no look is gone
+ * before the installed systems were first read (`loaded`): until then the
+ * list is empty only because nothing was read yet.
  */
-export function lookGone(shown: readonly string[], current: string): boolean {
-  return current !== ORIGINAL_LOOK && !shown.includes(current);
+export function lookGone(shown: readonly string[], current: string, loaded: boolean): boolean {
+  return loaded && current !== ORIGINAL_LOOK && !shown.includes(current);
 }
 
 /**
