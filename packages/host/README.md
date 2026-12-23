@@ -785,6 +785,10 @@ backup stop working.
   - Check the wildcard record: `dig +short anything.oa-content.example.net` should print your server's address.
   - With on-demand TLS, `docker compose logs caddy` shows whether the ask endpoint refused the name. It refuses names
     of artifacts that do not exist or are in the trash.
+- **An artifact takes long to open.**
+  - Its page (`/a/<id>`, from `core/app/pages.ts` with `core/server-timing.ts`) answers a `Server-Timing` header:
+    `access`, `boot` and `shell` (the last two at once) and `total`, in milliseconds, names and durations only. The
+    browser's network panel shows them. A refused or signed-out request has none. A proxy that strips the header hides it.
 - **Live editing or presence does not work behind your own proxy.**
   - The proxy is not passing WebSocket upgrades (`Upgrade` and `Connection` headers).
 - **The library or Link updates arrive late.**

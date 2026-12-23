@@ -92,6 +92,48 @@ describe('opening an artifact', () => {
     assert.equal(state.peak, 2);
   });
 
+  it('the Shell page says how long each phase took in Server-Timing, with names and durations only', async () => {
+    const parse = (header: string | null): Record<string, number> => {
+      assert.ok(header, 'a Server-Timing header');
+      const phases: Record<string, number> = {};
+      for (const part of header.split(',')) {
+        const [name, ...params] = part.trim().split(';');
+        assert.deepEqual(params.length, 1, `only a duration: ${part}`);
+        const match = /^dur=(\d+(?:\.\d)?)$/.exec(params[0]!);
+        assert.ok(match, `a duration rounded to 0.1 ms: ${part}`);
+        phases[name!] = Number(match[1]);
+      }
+      return phases;
+    };
+    const { pageFor } = app.ctx;
+    // The page address takes at least 30 ms, so the boot phase does too, and the total holds every phase.
+    app.ctx.pageFor = async (...args) => {
+      await new Promise((done) => setTimeout(done, 30));
+      return pageFor(...args);
+    };
+    let response: Response;
+    try {
+      response = await app.fetch(`/a/${board.id}`, { cookie: ada.cookie });
+    } finally {
+      app.ctx.pageFor = pageFor;
+    }
+    assert.equal(response.status, 200);
+    const header = response.headers.get('server-timing');
+    const phases = parse(header);
+    assert.deepEqual(Object.keys(phases), ['access', 'boot', 'shell', 'total']);
+    assert.ok(phases.boot! >= 25, `boot ${phases.boot}`);
+    for (const name of ['access', 'boot', 'shell'] as const) assert.ok(phases.total! >= phases[name]!, `total ${phases.total} holds ${name} ${phases[name]}`);
+    assert.doesNotMatch(String(header), new RegExp(`${board.id}|Plan|Ada|desc=`));
+    await response.text();
+    // A page that opens nothing says nothing about how long finding out took.
+    const bo = await app.person('Bo');
+    const refused = await app.fetch(`/a/${board.id}`, { cookie: bo.cookie });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.headers.get('server-timing'), null);
+    const signedOut = await app.fetch(`/a/${board.id}`);
+    assert.equal(signedOut.headers.get('server-timing'), null);
+  });
+
   it("the artifact's detail reads its view, its requests and the owner's agent together", async () => {
     const before = await (await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie: ada.cookie })).json();
     const { state, wrap } = tracker();

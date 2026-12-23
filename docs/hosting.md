@@ -428,6 +428,12 @@ To tell an account something different (live sharing only on a paid plan, an upg
 [`capabilities` hook](plugins.md#what-a-linked-computers-share-panel-shows-capabilities); the full reference for the
 document is [Site discovery](spec/site-discovery.md).
 
+When an artifact opens slowly, its page (`/a/<id>`) says where the time went in a `Server-Timing` header: `access`
+(signing the person in and checking their role), `boot` (what the Shell starts with), `shell` (the built page) and
+`total`, in milliseconds. `boot` and `shell` run at the same time. The browser's network panel shows them, and
+`performance.getEntriesByType('navigation')[0].serverTiming` reads them on the page. Only the names and durations go
+out, and only on a page that opens: a refused or signed-out request has no such header.
+
 ## What the site does not do
 
 - **It never runs a browser.** Pictures, PDFs and videos of an artifact are made on someone's own computer: people
