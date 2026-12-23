@@ -25,6 +25,7 @@ import { dirtyPaths, fromDisk, isDirty, toDisk, useFiles, type AckFile, type Fil
 import { deriveModel } from '../state/model.ts';
 import { startRecovery } from './recovery.ts';
 import { autoMerge } from '../lib/merge.ts';
+import { keepMine as keepMineIn, saveMineAsCopy as saveMineAsCopyIn, takeTheirs, type ConflictEffects } from '../lib/conflict-choices.ts';
 import { createFileReader } from '../lib/read-retry.ts';
 import { readListedText } from '../lib/listed-text.ts';
 import { artifactPath, projectPath, session } from './session.ts';
@@ -401,40 +402,21 @@ export async function exitPreview(): Promise<void> {
 /* Conflict choices                                                            */
 /* -------------------------------------------------------------------------- */
 
-/** Takes their version and drops ours. */
-export function takeTheirs(path: string): void {
-  const state = useFiles.getState();
-  const conflict = state.conflicts.find((c) => c.path === path);
-  if (!conflict) return;
-  state.acknowledge({ [path]: conflict.theirs === null ? { hash: null, adopt: true } : { text: conflict.theirs, hash: conflict.theirsHash, adopt: true } });
-  state.resolveConflict(path);
-}
+const conflictEffects: ConflictEffects = {
+  schedule: () => schedule(0),
+  savedCopy: (copy) => toast.add({ title: 'Your version was saved as a copy', description: copy }),
+};
+
+export { takeTheirs };
 
 /** Keeps ours: the next save overwrites theirs. */
 export function keepMine(path: string): void {
-  const state = useFiles.getState();
-  const conflict = state.conflicts.find((c) => c.path === path);
-  if (!conflict) return;
-  state.acknowledge({ [path]: conflict.theirs === null ? { hash: null } : { text: conflict.theirs, hash: conflict.theirsHash } });
-  // A deleted file comes back: make sure the working copy is still ours.
-  if (conflict.mine !== null) useFiles.setState({ texts: { ...useFiles.getState().texts, [path]: conflict.mine } });
-  state.resolveConflict(path);
-  schedule(0);
+  keepMineIn(path, conflictEffects);
 }
 
-/** Saves ours next to theirs (`name (mine).ext`) and takes theirs. */
+/** Saves ours next to theirs (`name-mine.ext`) and takes theirs. */
 export function saveMineAsCopy(path: string): void {
-  const state = useFiles.getState();
-  const conflict = state.conflicts.find((c) => c.path === path);
-  if (!conflict || conflict.mine === null) return;
-  const dot = path.lastIndexOf('.');
-  const stem = dot > path.lastIndexOf('/') ? path.slice(0, dot) : path;
-  const ext = dot > path.lastIndexOf('/') ? path.slice(dot) : '';
-  let copy = `${stem}-mine${ext}`;
-  for (let n = 2; copy in state.listing || typeof state.texts[copy] === 'string'; n++) copy = `${stem}-mine-${n}${ext}`;
-  takeTheirs(path);
-  useFiles.getState().edit({ [copy]: conflict.mine });
-  toast.add({ title: 'Your version was saved as a copy', description: copy });
+  saveMineAsCopyIn(path, conflictEffects);
 }
 
 /* -------------------------------------------------------------------------- */

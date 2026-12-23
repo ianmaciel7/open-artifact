@@ -770,6 +770,41 @@ describe('MCP tools', () => {
     }
   });
 
+  it('a Design System copy does not inherit the original\'s grants or general access (#73)', async () => {
+    const source = await host.artifact(ada, undefined, { type: 'design-system', title: 'Shared system' });
+    await host.catalog.upsertGrant({ artifactId: source.id, subjectKind: 'user', subject: bo.id, role: 'editor', createdBy: ada.id });
+    await host.catalog.setGeneralAccess(source.id, 'link');
+    host.services.copyPage = async ({ id, title, type }) => {
+      await host.services.create({ id, type: type ?? 'design-system', title });
+      return { files: 1, bytes: 128 };
+    };
+    host.services.removeArtifact = async () => undefined;
+    try {
+      const boRead = await host.tool(boToken, 'Artifact', { action: 'read', url: `open-artifacts://artifact/${source.id}` });
+      assert.ok(!boRead.error, 'the grantee reads the original');
+      // A grantee, even an editor, cannot copy someone else's design system.
+      const boCopy = await host.tool(boToken, 'Artifact', { action: 'copy', url: `open-artifacts://artifact/${source.id}`, copy_key: 'ds-acl-bo-01' });
+      assert.equal((boCopy.error as { code: string }).code, 'not_granted');
+      const copied = await host.tool(adaToken, 'Artifact', { action: 'copy', url: `open-artifacts://artifact/${source.id}`, copy_key: 'ds-acl-ada-01' });
+      assert.ok(!copied.error, JSON.stringify(copied));
+      const id = idOf(copied.url);
+      assert.deepEqual(await host.catalog.listGrants(id), [], 'no grant travels with the copy');
+      assert.equal((await host.catalog.getArtifact(id))?.generalAccess, 'restricted', 'the link access stays on the original');
+      const boReadsCopy = await host.tool(boToken, 'Artifact', { action: 'read', url: `open-artifacts://artifact/${id}` });
+      assert.ok(boReadsCopy.error, 'the original\'s editor cannot open the copy');
+      // Revoking on the original changes nothing on the copy, and the original stops answering the grantee.
+      await host.catalog.removeGrant(source.id, 'user', bo.id);
+      await host.catalog.setGeneralAccess(source.id, 'restricted');
+      const revoked = await host.tool(boToken, 'Artifact', { action: 'read', url: `open-artifacts://artifact/${source.id}` });
+      assert.ok(revoked.error, 'revocation is effective on the original');
+      const own = await host.tool(adaToken, 'Artifact', { action: 'read', url: `open-artifacts://artifact/${id}` });
+      assert.ok(!own.error, 'the copy\'s owner keeps it');
+    } finally {
+      delete host.services.copyPage;
+      delete host.services.removeArtifact;
+    }
+  });
+
   it('copies all built-in and custom artifact types via Node host copy with idempotency, folder checks, sanitization, and rollback', async () => {
     const removed: string[] = [];
     const rootOf = (id: string): string => join(host.dataDir, 'artifacts', id);
