@@ -38,7 +38,7 @@ import { ARTIFACT_ID, DATA_REFRESH_ACTION, SHELL_PARAMS, shellComputer, shellPat
 import { refreshDataSnapshot } from './data.ts';
 import { groupUploadRecord, prepareSystemUpload, systemUploadLimit } from './design-system-upload.ts';
 import type { StoredBlob } from './store.ts';
-import { syncSystems } from './ds-sync.ts';
+import { SourceChangedError, sourceFolder, sourceTitle, sourceToken, syncSystems } from './ds-sync.ts';
 import { randomBytes } from 'node:crypto';
 import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
@@ -1501,13 +1501,24 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       case API.systemCopy: {
         if (artifact.type !== 'design' || who.role !== 'owner') throw new HttpError(403, 'not_granted', 'Only the design owner can sync an installed system.');
         if (method !== 'POST') throw new HttpError(405, 'invalid', 'POST required.');
-        const { namespace, action } = await readJson<{ namespace?: unknown; action?: unknown }>(req, 1024);
+        const { namespace, action, sourceToken: confirmed } = await readJson<{ namespace?: unknown; action?: unknown; sourceToken?: unknown }>(req, 1024);
         if (typeof namespace !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(namespace) || (action !== 'sync' && action !== 'status')) throw new HttpError(400, 'invalid', 'Invalid system copy request.');
-        const [diff] = await artifact.run(async () => syncSystems(artifact.root, 'design', { namespace, check: action === 'status' }));
+        // A sync copies only from the source folder the owner was shown (`status` names it and its token).
+        if (action === 'sync' && (typeof confirmed !== 'string' || !confirmed)) throw new HttpError(409, 'conflict', 'Check the source first: a sync names the source folder it was shown.');
+        const [diff] = await artifact.run(async () => {
+          try {
+            return syncSystems(artifact.root, 'design', { namespace, check: action === 'status', ...(action === 'sync' ? { sourceToken: confirmed as string } : {}) });
+          } catch (error) {
+            if (error instanceof SourceChangedError) throw new HttpError(409, 'conflict', error.message);
+            throw error;
+          }
+        });
         const changed = (diff?.changed.length ?? 0) - (diff?.copied.length ?? 0);
         const removed = diff?.removed.length ?? 0;
         const state = !diff || diff.skipped ? 'unavailable' : diff.missing ? 'missing' : changed || removed ? 'behind' : 'current';
-        return sendJson(res, 200, { state, changed, removed });
+        const title = diff?.source ? sourceTitle(diff.source) : undefined;
+        const source = diff?.source ? { source: sourceFolder(diff.source), ...(title ? { sourceTitle: title } : {}), sourceToken: sourceToken(diff.source) } : {};
+        return sendJson(res, 200, { state, changed, removed, ...source });
       }
       case API.session: {
         const agent = agentFor(artifact.id, who, await refreshStatus(artifact));

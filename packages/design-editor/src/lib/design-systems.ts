@@ -217,3 +217,24 @@ export function styleById(systems: readonly InstalledSystem[], id: string): Syst
   }
   return undefined;
 }
+
+/** What the Theme tab's Sync shows before it copies anything: the source folder and system the files come from. */
+export interface SyncConfirmation {
+  title: string;
+  description: string;
+  /** The source system's title, as its own design-system.json gives it. */
+  system: string;
+  /** The source folder on this computer. */
+  folder: string;
+}
+
+/** The confirmation for syncing `ds/<namespace>/`, or null when no source folder (and its token) was found. */
+export function syncConfirmation(namespace: string, status: { changed: number; source?: string; sourceTitle?: string; sourceToken?: string }): SyncConfirmation | null {
+  if (!status.source || !status.sourceToken) return null;
+  return {
+    title: 'Sync from source?',
+    description: `Copies ${status.changed} changed file${status.changed === 1 ? '' : 's'} into project/ds/${namespace}/ from this design system:`,
+    system: status.sourceTitle || 'Untitled design system',
+    folder: status.source,
+  };
+}

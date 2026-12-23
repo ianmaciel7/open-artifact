@@ -20,8 +20,8 @@
  * and never reported as gone from the source. Neither is deleted.
  */
 
-import { randomUUID } from 'node:crypto';
-import { constants, copyFileSync, lstatSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants, copyFileSync, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { CheckFinding, TypeName } from './types.ts';
 
@@ -67,6 +67,35 @@ export interface SystemDiff {
 export interface SyncResult extends SystemDiff {
   copied: string[];
 }
+
+/** A source system's folder as it is on disk (links resolved), for showing and confirming. */
+export function sourceFolder(source: string): string {
+  try {
+    return realpathSync(source);
+  } catch {
+    return resolve(source);
+  }
+}
+
+/** A short, stable token for a source system's folder: a sync that names it copies from that folder only. */
+export function sourceToken(source: string): string {
+  return createHash('sha256').update(sourceFolder(source)).digest('hex').slice(0, 32);
+}
+
+/** The title in a source system's `project/design-system.json`, when it has one. */
+export function sourceTitle(source: string): string | undefined {
+  const index = join(source, 'project', SYSTEM_INDEX);
+  if (!plain(index, 'file')) return undefined;
+  try {
+    const title = (JSON.parse(readFileSync(index, 'utf8')) as { title?: unknown } | null)?.title;
+    return typeof title === 'string' && title.trim() ? title.trim().slice(0, 200) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A sync named a source other than the one the record now leads to: nothing was copied. */
+export class SourceChangedError extends Error {}
 
 /** The index's `designSystems` entries that name a usable folder. */
 export function readRecords(project: string, indexFile: string): SystemRecord[] {
@@ -252,13 +281,20 @@ function stamp(project: string, indexFile: string, updates: Map<string, { copied
  * Copies every changed file again (bytes as they are), then stamps the
  * records that changed and records which of the copy's files came from the
  * source (`files`). A record whose files and copy are unchanged is left as
- * it is. `check`: only compare.
+ * it is. `check`: only compare. `sourceToken`: copy only when every source
+ * found has that {@link sourceToken}; otherwise throw
+ * {@link SourceChangedError} before copying anything.
  */
-export function syncSystems(root: string, type: TypeName, opts: { namespace?: string; from?: string; check?: boolean } = {}): SyncResult[] {
+export function syncSystems(root: string, type: TypeName, opts: { namespace?: string; from?: string; check?: boolean; sourceToken?: string } = {}): SyncResult[] {
   const indexFile = SYSTEM_RECORD_INDEX[type];
   if (!indexFile) throw new Error(`ds-sync works on designs and decks; this is a ${type}.`);
   const project = join(root, 'project');
   const comparisons = compareAll(project, root, indexFile, opts.namespace, opts.from);
+  if (!opts.check && opts.sourceToken !== undefined) {
+    for (const { diff } of comparisons) {
+      if (!diff.source || sourceToken(diff.source) !== opts.sourceToken) throw new SourceChangedError(`The source of ds/${diff.namespace}/ is not the one that was confirmed${diff.source ? ` (it is now ${sourceFolder(diff.source)})` : ''}. Nothing was copied.`);
+    }
+  }
   const results: SyncResult[] = [];
   const updates = new Map<string, { copiedAt?: string; files?: string[] }>();
   const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
