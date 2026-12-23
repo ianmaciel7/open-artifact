@@ -1,7 +1,8 @@
 /**
  * Version history of the design: the Design adapter of the shared history
  * controller (`@openartifactsai/editor-kit`, history.ts). A preview of a version is its
- * canvas.json and its artboards' files (drawn by `HistoryPreview`). One
+ * canvas.json and its artboards' files (drawn by `HistoryPreview`, alone or
+ * beside another version). One
  * artboard can be restored on its own, with its place on the canvas when
  * it is no longer there.
  */
@@ -11,7 +12,7 @@ import { useCapability } from '@openartifactsai/runtime';
 import { toast } from '@openartifactsai/ui';
 import { createHistory } from '@openartifactsai/editor-kit';
 import { useDocument } from '../state/document.ts';
-import { artifactPath, session } from './session.ts';
+import { artifactPath } from './session.ts';
 import { settle } from './sync.ts';
 
 /** A version loaded for preview. */
@@ -59,19 +60,14 @@ export async function startHistory(): Promise<void> {
   designHistory.start(await useCapability('history'));
 }
 
-/** Reads another artboard of the previewed version (`<dc-import>`), else the current one. */
-export async function previewSource(path: string): Promise<string> {
-  const preview = useHistory.getState().preview;
+/**
+ * Reads an artboard's source as version `n` left it (`<dc-import>`). One that version did not have is an error, as it
+ * was then: the current file never stands in for it.
+ */
+export async function versionSource(n: number, path: string): Promise<string> {
   const history = historyCapability();
-  if (preview?.boards[path] != null) return preview.boards[path]!;
-  if (preview && history) {
-    try {
-      return await history.read(preview.n, artifactPath(path));
-    } catch {
-      // Not in that version: the current file, if any.
-    }
-  }
-  return session().artifact.readText(artifactPath(path));
+  if (!history) throw new Error('The version history is not available.');
+  return history.read(n, artifactPath(path));
 }
 
 /**

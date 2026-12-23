@@ -31,7 +31,7 @@ import { CrashBoundary } from './components/CrashBoundary.tsx';
 import { FollowChip } from './components/FollowChip.tsx';
 import { CollabAside, CollabCard, useCollabAside } from './components/Collab.tsx';
 import { CommentList } from './components/comments/CommentList.tsx';
-import { HistoryPreview } from './components/HistoryPreview.tsx';
+import { HistoryCompare, HistoryPreview } from './components/HistoryPreview.tsx';
 import { VideoShrinkNotice } from '@openartifactsai/editor-kit/video-shrink/notice';
 import { startCollab } from './services/collab.ts';
 import { viewportCenter } from './services/commands.ts';
@@ -242,6 +242,7 @@ export function App() {
             {pendingPaste.boards.map(board => board.entry.title).join(', ')}
           </Dialog> : null}
           <HistoryPreview />
+          <HistoryCompare />
           <CommentList />
           <Announcer />
           <VideoShrinkNotice />

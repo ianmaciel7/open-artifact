@@ -177,6 +177,60 @@ describe('collab glue', () => {
 });
 
 describe('history controller', () => {
+  it('compares two versions by reading only: nothing is restored, noted, dismissed or written out first', async () => {
+    const log: string[] = [];
+    const refuse = (what: string) => async (): Promise<never> => {
+      log.push(what);
+      throw new Error(what);
+    };
+    const history = createHistory<string>({ loadPreview: (h, n) => h.read(n, 'project/a'), settle: refuse('settle') });
+    const comments = createComments(adapter({}).adapter);
+    const collab = createCollab({ comments, history, adapter: { onSurface: () => true, showSurface: () => undefined, readOnly: () => false } });
+    history.start({
+      list: async () => ({ canRestore: true, versions: [{ n: 5 }, { n: 2 }] }),
+      onChange: () => () => undefined,
+      read: async (n: number, path: string) => (log.push(`read ${n} ${path}`), `v${n}`),
+      restore: refuse('restore'),
+      note: refuse('note'),
+      dismissNotice: refuse('dismiss'),
+    } as unknown as HistoryCapability);
+    await history.preview(2);
+    log.length = 0;
+    await history.compare({ before: 2, after: 5 });
+    const state = history.store.getState();
+    assert.deepEqual(state.compared, { before: { n: 2, preview: 'v2' }, after: { n: 5, preview: 'v5' } });
+    assert.equal(state.previewing, null, 'a preview gives way');
+    assert.deepEqual(state.versions.map((v) => v.n), [5, 2]);
+    assert.deepEqual(log, ['read 2 project/a', 'read 5 project/a']);
+    // The editor under it takes no keys: Delete would change the design no one sees.
+    assert.equal(collab.runShortcut({ key: 'Delete', meta: false, shift: false, alt: false }), true);
+    await history.preview(5);
+    assert.equal(history.store.getState().comparing, null, 'a comparison gives way');
+    await history.compare({ before: 2, after: 5 });
+    await history.compare(null);
+    assert.equal(history.store.getState().compared, null);
+    assert.equal(collab.runShortcut({ key: 'Delete', meta: false, shift: false, alt: false }), false);
+    assert.ok(log.every((entry) => entry.startsWith('read ')), log.join(', '));
+  });
+
+  it('keeps only the latest pair asked for, and says when one cannot be read', async () => {
+    let release: (() => void) | null = null;
+    const history = createHistory<string>({
+      loadPreview: (_h, n) => (n === 1 ? new Promise<string>((resolve) => (release = () => resolve('v1'))) : n === 9 ? Promise.reject(new Error('too old')) : Promise.resolve(`v${n}`)),
+    });
+    history.start({ list: async () => ({ canRestore: false }), onChange: () => () => undefined } as unknown as HistoryCapability);
+    const slow = history.compare({ before: 1, after: 3 });
+    await history.compare({ before: 2, after: 3 });
+    release!();
+    await slow;
+    assert.equal(history.store.getState().compared?.before.preview, 'v2');
+    await history.compare({ before: 2, after: 9 });
+    assert.equal(history.store.getState().error, 'too old');
+    assert.equal(history.store.getState().loading, false);
+    history.store.getState().setOpen(false);
+    assert.equal(history.store.getState().comparing, null);
+  });
+
   it('keeps only the latest preview request', async () => {
     let release: (() => void) | null = null;
     const history = createHistory<string>({

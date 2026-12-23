@@ -1,7 +1,7 @@
 /**
  * Version history for any editor: the `history` capability, the panel's
- * open state, a read-only preview of a past version, and restores (whole,
- * or some files of it).
+ * open state, a read-only preview of a past version, two versions side by
+ * side, and restores (whole, or some files of it).
  *
  * Editor-agnostic: what a preview
  * holds (`P`) and how it is read from a version is the editor's
@@ -10,7 +10,7 @@
  * other change.
  */
 
-import type { HistoryCapability } from '@openartifactsai/runtime';
+import type { HistoryCapability, HistoryVersion } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 
 /** What an editor tells history. `P` is its loaded preview of one version. */
@@ -29,6 +29,18 @@ export interface HistoryAdapter<P> {
   settle?(): Promise<void>;
 }
 
+/** The versions side by side: the older one, and the newer one. */
+export interface ComparedVersions {
+  before: number;
+  after: number;
+}
+
+/** A version loaded for one side of a comparison. */
+export interface LoadedVersion<P> {
+  n: number;
+  preview: P;
+}
+
 /** The history store. */
 export interface HistoryState<P> {
   available: boolean;
@@ -36,6 +48,12 @@ export interface HistoryState<P> {
   /** The version previewed (`null`: the current files). */
   previewing: number | null;
   preview: P | null;
+  /** The versions side by side (`null`: none). Never at the same time as a preview. */
+  comparing: ComparedVersions | null;
+  /** What was last read for them: a side whose `n` is not the one in `comparing` is still loading. */
+  compared: { before: LoadedVersion<P>; after: LoadedVersion<P> } | null;
+  /** The kept versions, newest first. */
+  versions: HistoryVersion[];
   loading: boolean;
   error: string | null;
   canRestore: boolean;
@@ -51,6 +69,8 @@ export interface HistoryController<P> {
   toggle(open?: boolean): void;
   /** Shows version `n` read-only (`null`: back to the current files). */
   preview(n: number | null): Promise<void>;
+  /** Shows two versions side by side (`null`: back to the current files). Only reads: nothing is written or restored. */
+  compare(versions: ComparedVersions | null): Promise<void>;
   /** Restores the whole of version `n`. */
   restore(n: number): Promise<void>;
   /** Restores some artifact paths of version `n`; resolves to the paths that changed, or `null` when it failed. */
@@ -66,16 +86,17 @@ export function createHistory<P>(adapter: HistoryAdapter<P>): HistoryController<
   let capability: HistoryCapability | null = null;
   let request = 0;
 
+  const nothingShown = { previewing: null, preview: null, comparing: null, compared: null, loading: false, error: null };
+
   const store = create<HistoryState<P>>()((set) => ({
     available: false,
     open: false,
-    previewing: null,
-    preview: null,
-    loading: false,
-    error: null,
+    ...nothingShown,
+    versions: [],
     canRestore: false,
     setOpen(open) {
-      set(open ? { open } : { open, previewing: null, preview: null, error: null, loading: false });
+      if (!open) request++;
+      set(open ? { open } : { open, ...nothingShown });
     },
   }));
 
@@ -87,7 +108,7 @@ export function createHistory<P>(adapter: HistoryAdapter<P>): HistoryController<
       store.setState({ available: true });
       const refresh = (): void => {
         found.list().then(
-          (listing) => store.setState({ canRestore: listing.canRestore }),
+          (listing) => store.setState({ canRestore: listing.canRestore, versions: listing.versions ?? [] }),
           () => undefined,
         );
       };
@@ -103,13 +124,28 @@ export function createHistory<P>(adapter: HistoryAdapter<P>): HistoryController<
     async preview(n) {
       const id = ++request;
       if (n === null || !capability) {
-        store.setState({ previewing: null, preview: null, loading: false, error: null });
+        store.setState(nothingShown);
         return;
       }
-      store.setState({ previewing: n, loading: true, error: null });
+      store.setState({ previewing: n, comparing: null, compared: null, loading: true, error: null });
       try {
         const preview = await adapter.loadPreview(capability, n);
         if (id === request) store.setState({ preview, loading: false });
+      } catch (error) {
+        if (id === request) store.setState({ loading: false, error: message(error) });
+      }
+    },
+    async compare(versions) {
+      const id = ++request;
+      if (!versions || !capability) {
+        store.setState(nothingShown);
+        return;
+      }
+      const { before, after } = versions;
+      store.setState({ comparing: { before, after }, previewing: null, preview: null, loading: true, error: null });
+      try {
+        const [older, newer] = await Promise.all([adapter.loadPreview(capability, before), adapter.loadPreview(capability, after)]);
+        if (id === request) store.setState({ compared: { before: { n: before, preview: older }, after: { n: after, preview: newer } }, loading: false });
       } catch (error) {
         if (id === request) store.setState({ loading: false, error: message(error) });
       }
