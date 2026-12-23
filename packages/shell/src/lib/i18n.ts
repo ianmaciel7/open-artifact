@@ -347,7 +347,7 @@ const EN = {
   bootFailed: 'The page did not open: {error}',
   frameNotOpen: 'The page is not open any more (its server may have restarted), and opening it again did not work.',
   frameNotGranted: 'This page is not open to you here any more.',
-  frameTimedOut: 'The page did not finish loading.',
+  frameSlow: 'The page is taking a long time to load. It is still loading.',
 
   // ---- the home page
   homeTitle: 'Open Artifacts',
@@ -1315,7 +1315,7 @@ const ZH: Partial<Record<MessageKey, string>> = {
   bootFailed: '页面没有打开：{error}',
   frameNotOpen: '页面已经不在打开状态（它的服务可能重启过），重新打开也没成功。',
   frameNotGranted: '这个页面在这里已经不对你开放了。',
-  frameTimedOut: '页面没有加载完成。',
+  frameSlow: '页面加载时间较长，仍在加载中。',
   homeTitle: 'Open Artifacts',
   artifacts: '作品',
   types: '类型',

@@ -1607,8 +1607,9 @@ sends `dev_refocus`. The button only places the panel; who may read and answer i
 (`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`). The Shell covers the frame while its document loads and lifts the cover on the page's
 first report, on `load` for a static page, or `FRAME_READY_FALLBACK_MS` after `load`. A static page never reports, so
 a document it navigates to shows at once, with no cover. A new frame that gets neither `load` nor a report within
-`FRAME_LOAD_TIMEOUT_MS` of visible time gives way to the problem state, whose Try again asks for the page anew (nothing
-retries by itself). A page that reports `ready: false` keeps the cover until it
+`FRAME_LOAD_TIMEOUT_MS` of visible time keeps loading under its cover, with a notice over it that says so and offers
+Try again, which asks for the page anew (nothing retries by itself); a `load` or a report that comes later shows the
+page. A page that reports `ready: false` keeps the cover until it
 reports otherwise, for at most `CHROME_READY_TIMEOUT_MS`; once the page has been shown, `ready: false` is ignored until
 the frame loads another document. When the Shell itself reloads the frame (Refresh, or files changed under a static
 page), reports that come before the next `load` are the old document's and are ignored: the new one answers that

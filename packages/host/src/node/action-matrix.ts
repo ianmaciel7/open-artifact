@@ -8,6 +8,8 @@
  *   {@link HOSTED_REFUSALS}, which `tools.ts` enforces;
  * - type actions (`Artifact call`): the type server's list per type ({@link actionsOfType}) against what the host
  *   offers ({@link mcpActionsOf} and {@link SNAPSHOT_LINK_ACTION});
+ * - `page` actions: the frame host's {@link localFrameActions} against what the host lists for a page, the visible
+ *   {@link frameActions} and {@link SNAPSHOT_PAGE_ACTION};
  * - what the daemon refuses because only a hosted server has it: the protocol's {@link LOCAL_REFUSALS}, which
  *   `packages/daemon/src/tools.ts` enforces.
  *
@@ -16,9 +18,11 @@
  */
 
 import { LOCAL_REFUSALS, TOOL_DEFINITIONS, TOOL_SCHEMAS, type LocalRefusal, type ToolName } from '@openartifactsai/protocol';
+import { frameActions } from '@openartifactsai/server-sdk/frame/core';
+import { localFrameActions } from '@openartifactsai/server-sdk/frame/snapshot-action';
 import { actionsOfType, TYPES, type TypeName } from '@openartifactsai/type-server';
 import { LINK_REFUSED_ACTIONS } from '../core/link/routes.ts';
-import { HOSTED_ARGS, HOSTED_REFUSALS, HOSTED_URL_ARGS, HostTools, MCP_WAIT_CAP_MS, SNAPSHOT_LINK_ACTION, type HostedRefusal, type HostToolsOptions } from '../core/mcp/tools.ts';
+import { HOSTED_ARGS, HOSTED_REFUSALS, HOSTED_URL_ARGS, HostTools, MCP_WAIT_CAP_MS, SNAPSHOT_LINK_ACTION, SNAPSHOT_PAGE_ACTION, type HostedRefusal, type HostToolsOptions } from '../core/mcp/tools.ts';
 import type { McpServices } from '../core/mcp/services.ts';
 import { mcpActionsOf } from './mcp.ts';
 
@@ -163,6 +167,19 @@ function whereOf(refusal: HostedRefusal): string {
   return Object.entries(refusal.where ?? {}).map(([action, where]) => (refusal.action === action ? ` ${where}` : ` (in \`${action}\`: ${where})`)).join('');
 }
 
+/** The `page` type's action rows: the frame host's visible actions, on this computer and hosted. */
+function pageActionRows(): string[][] {
+  const visible = (actions: typeof frameActions): string[] => Object.keys(actions).filter((name) => !actions[name]!.hidden);
+  const local = visible(localFrameActions);
+  const hosted = [...visible(frameActions), SNAPSHOT_PAGE_ACTION.name];
+  return [...new Set([...local, ...hosted])].map((name) => {
+    const isSnapshot = name === SNAPSHOT_PAGE_ACTION.name;
+    const hostedText = !hosted.includes(name) ? 'no' : isSnapshot ? 'yes, differs' : 'yes';
+    const diff = isSnapshot ? `Local: ${localFrameActions[name]!.title}. Hosted: ${SNAPSHOT_PAGE_ACTION.title}; returns \`page_url\`, \`expires_at\` and \`read_only\`, no image.` : '';
+    return [`\`${name}\``, local.includes(name) ? 'yes' : 'no', hostedText, diff];
+  });
+}
+
 /** The matrix as Markdown: deterministic, `\n` line ends, ending in one newline. */
 export function renderActionMatrix(): string {
   const local = toolsOf(TOOL_DEFINITIONS as unknown as ReadonlyArray<Record<string, unknown>>);
@@ -239,9 +256,15 @@ export function renderActionMatrix(): string {
     '## Type actions (`Artifact call`)',
     '',
     `By the type server's list for each built-in type (${code(typeNames)}). The \`page\` type's actions come from the`,
-    'frame host and are not listed here. Reserved actions (`open-artifacts.*`) are never called directly.',
+    'frame host: see "Page actions". Reserved actions (`open-artifacts.*`) are never called directly.',
     '',
     ...table(['Action', 'Types (local)', 'Hosted', 'What differs on hosted'], typeRows),
+    '',
+    '## Page actions (`Artifact call` on a `page`)',
+    '',
+    "The frame host's actions. The Hosted column is for a server that runs pages; reserved actions are left out.",
+    '',
+    ...table(['Action', 'Local', 'Hosted', 'What differs on hosted'], pageActionRows()),
     '',
     '## Refused on hosted',
     '',

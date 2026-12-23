@@ -19,6 +19,7 @@
     "./frame/page-api": "./src/frame/page-api.ts",
     "./frame/core": "./src/frame/core.ts",
     "./frame/env": "./src/frame/env.ts",
+    "./frame/snapshot-action": "./src/frame/snapshot-action.ts",
     "./frame/sample-relay": "./src/frame/sample-relay.ts",
     "./connectors": "./src/connectors/index.ts",
     "./connectors/connectors": "./src/connectors/connectors.ts",
