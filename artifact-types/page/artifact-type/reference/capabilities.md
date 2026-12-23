@@ -296,8 +296,18 @@ same dialog and kept in their browser. A viewer may have none, and a site may tu
 
 `{"dev": true}` in `capabilities` gives the page nothing: `use('dev')` resolves to `null`. It turns on the Dev panel of
 the page's frame for this artifact. The artifact's owner then gets a Dev button in the top bar; it lists the open
-questions of the `duvidas` collection (documents with a question `q` and no `answer`, by `order`, with
-`why`, `options`, the recommended `rec` and `conf`). An `answer` is text that is not blank, `true` or `false`, or a
+questions of the `duvidas` collection (documents with a question `q` and no `answer`, by `order`, a number: without
+one it counts as 0). The other fields of a question:
+
+| Field | Format |
+| --- | --- |
+| `q` | the question, text that is not blank |
+| `why` | text: why you ask |
+| `options` | a list of texts, the ready answers |
+| `rec` | the recommended option as a **number, its place in `options` starting at 0** (`0` is the first). A text, a number out of range, or an `options` list holding anything but text shows no recommendation, with no error |
+| `conf` | `certo` (sure), `provavel` (likely) or `chute` (a guess), written exactly so, without accents. Any other word shows nothing |
+
+An `answer` is text that is not blank, `true` or `false`, or a
 number (`0` included); a missing, `null`, blank, object or list `answer` leaves the question open. With `db` declared too, and where its rules
 let the owner write the document, the owner answers in the panel: a ready answer or their own words (up to 4000
 characters) are written as `answer`, with `answeredAt` (the server's clock, milliseconds), and nothing else changes; a
@@ -323,5 +333,43 @@ A note is the owner's: never change `text`, and never delete one. The tab needs 
 not let the owner write `dev_notes`, it shows no field. Whatever the rules say, only the owner's level reads or writes
 `dev_notes` through the page's `db`; the page's own script still acts as the owner while the owner has it open, so never
 make the page write there.
+
+### Andamento: your work, and when you last read
+
+The Andamento tab shows what you are doing. It only reads: you keep it, with `ArtifactData`. One piece of work is one
+document of `andamento`:
+
+| Field | Format |
+| --- | --- |
+| `title` | text, not blank; past 300 characters it is cut |
+| `status` | `voce` (waits for the owner), `fazendo` (being done), `fila` (queued) or `feito` (done). A card without a title or with another word is not shown |
+| `detail` | text; past 2000 characters it is cut; line breaks are kept |
+| `who` | text, the agent that has it; past 100 characters it is cut |
+| `updatedAt` | a number, milliseconds since 1970 (a date written as text counts as none) |
+| `order` | a number; without one, 0 |
+
+The groups show in that order of `status`, each by `order` then id, five cards before "Ver mais", 200 at most in all, so `feito` cards are the first left out.
+`meta/leitura` says when an agent last read what the owner wrote: `{"at": <milliseconds>, "by": "<agent>"}`, `at` a
+number. To write it, whether or not it is there yet:
+
+```json
+ArtifactData {"action": "set", "url": "<url>", "path": "meta/leitura", "data": {"at": 1798000000000, "by": "Agent"}, "if_match": "*"}
+```
+
+### How to work with the owner in the panel
+
+- **Ask only at a real fork**, where the owner alone can decide. Never ask what you can read yourself. In `why`, say
+  the reason and whether it holds up the work; give `conf`, and `rec` when the question has `options`. For a choice that can be undone, `why`
+  also says "if you do not answer, I will do X"; deleting, sharing or spending always needs a fresh yes.
+- **When you come back,** read the new answers and notes and the cards in `fazendo`, check that what they say still
+  holds, write `meta/leitura`, and say in 2 or 3 lines the last thing you verified and the next step.
+- **Say how you checked.** A note's `done`, and the `detail` of a card in `feito`, say one of three things: tested (how), only read the
+  code, or not tested.
+- **One card in `fazendo` for each agent.** Its title starts with a verb, and the first line of its `detail` is the
+  next step. Work that waits for the owner moves to `voce`.
+- **Three failed tries at the same fix:** stop, say what you know, and ask with options.
+- **A side idea is not lost:** make it a card in `fila` titled "Later: …", and mention it once, at the end.
+- **No blame.** Never "overdue" or "you forgot"; after a mistake, say the cause (only one you know) and the fix. Give
+  a time as a range.
 
 Any other name is unknown here: `use()` resolves to `null`, and `publish` says so in its `notes`.
