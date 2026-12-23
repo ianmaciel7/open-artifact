@@ -39,7 +39,10 @@ export interface FileChange {
 /** One undo step. */
 export interface HistoryEntry {
   changes: FileChange[];
-  /** Consecutive edits with the same key within {@link COALESCE_MS} merge into one step. */
+  /**
+   * Consecutive edits with the same key within {@link COALESCE_MS} merge into one step. A step left on top by an
+   * undo, or put back by a redo, takes no more edits (`at: 0`).
+   */
   key?: string;
   at: number;
 }
@@ -214,7 +217,11 @@ export const useFiles = create<FilesState>()((set, get) => ({
     if (!entry || state.readOnly || state.preview !== null) return 'empty';
     const planned = replay(state.texts, entry.changes.map((change) => ({ path: change.path, from: change.after, to: change.before })));
     if (!planned) return 'conflict';
-    set({ texts: planned.texts, undo: state.undo.slice(0, -1), redo: [...state.redo, { ...entry, changes: planned.changes }], edits: state.edits + 1 });
+    // The step now on top takes no more edits: the next one starts a step of its own (`at: 0`), as after a redo.
+    const rest = state.undo.slice(0, -1);
+    const top = rest[rest.length - 1];
+    const undo = top ? [...rest.slice(0, -1), { ...top, at: 0 }] : rest;
+    set({ texts: planned.texts, undo, redo: [...state.redo, { ...entry, changes: planned.changes }], edits: state.edits + 1 });
     return 'done';
   },
 
