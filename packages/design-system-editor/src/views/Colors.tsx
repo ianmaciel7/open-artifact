@@ -22,7 +22,6 @@ import {
   contrastGrade,
   contrastPairs,
   contrastRatio,
-  setThemedValue,
   updateEntry,
   type RawTokens,
   type ThemedToken,
@@ -33,7 +32,7 @@ import { anchorId, useView } from '../state/view.ts';
 import { parseCssColor } from '../lib/color.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { askToFixContrast, type ContrastIssue } from '../services/agent.ts';
-import { editTokens } from '../services/edit.ts';
+import { editThemedValue, editTokens } from '../services/edit.ts';
 import { AddTokenButton, InlineText, PageHeader, TokenMenu, TokenNotes, useEditable, useFocusProps } from './common.tsx';
 import { titleWhenCut } from '../lib/cut-title.ts';
 
@@ -94,7 +93,7 @@ function Swatch({ token, theme, first, editable, against }: SwatchProps) {
   const write = (value: string, key?: string): void => {
     const text = value.trim();
     if (!text && theme !== first) editTokens((raw) => clearThemeOverride(raw, 'color', token.name, theme));
-    if (text) editTokens((raw) => setThemedValue(raw, 'color', token.name, text, theme), key);
+    if (text) editThemedValue('color', token.name, text, theme, key);
   };
   return (
     <div className="flex min-w-0 flex-col gap-1">

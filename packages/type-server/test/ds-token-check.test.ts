@@ -201,3 +201,48 @@ test('a commented-out, data-href or script-text link does not make a collision',
     assert.deepEqual(installedTokenFindings(pair(alpha + beta)).filter(x => x.message.startsWith('Token collision')), [], beta);
   }
 });
+
+/* Two installed copies whose bundles assign the same global (#69). */
+const bundle = (namespace: string, component = 'Button') => `/* @ds-bundle: {"format":1,"namespace":"${namespace}","components":[{"name":"${component}"}]} */\nwindow.${namespace} = {};\n`;
+function bundles(artboard: string, alpha = bundle('Acme'), beta = bundle('Acme', 'Card')) {
+  const files = pair(artboard, sourceA);
+  files.set('ds/alpha/components/bundle.js', alpha);
+  files.set('ds/beta/components/bundle.js', beta);
+  return files;
+}
+const bothScripts = '<script src="ds/alpha/components/bundle.js"></script><script src="ds/beta/components/bundle.js"></script>';
+const collisions = (files: Map<string, string>) => TYPES.design.check(files).filter(x => x.message.startsWith('Bundle collision'));
+test('an artboard that loads two copies whose bundles assign the same global is warned', () => {
+  const files = bundles(bothScripts);
+  const before = [...files];
+  const found = collisions(files);
+  assert.equal(found.length, 1);
+  assert.equal(found[0]!.file, 'board.html');
+  assert.equal(found[0]!.level, 'warning');
+  assert.match(found[0]!.message, /window\.Acme/);
+  assert.match(found[0]!.message, /ds\/alpha\/ and ds\/beta\//);
+  assert.deepEqual([...files], before, 'check changes nothing');
+});
+test('the warning does not depend on which copy is loaded first, nor on folders above the artboard', () => {
+  const reversed = collisions(bundles('<script src="ds/beta/components/bundle.js"></script><script src="ds/alpha/components/bundle.js"></script>'));
+  assert.equal(reversed.length, 1);
+  assert.match(reversed[0]!.message, /ds\/alpha\/ and ds\/beta\//);
+  const files = bundles('');
+  files.delete('board.html');
+  files.set('pages/board.html', '<script src="../ds/alpha/components/bundle.js"></script><script src="../ds/beta/components/bundle.js"></script>');
+  assert.equal(collisions(files)[0]?.file, 'pages/board.html');
+});
+test('distinct globals, one bundle, separate artboards, headerless or unrecorded bundles are not warned', () => {
+  assert.deepEqual(collisions(bundles(bothScripts, bundle('Alpha'), bundle('Beta'))), []);
+  assert.deepEqual(collisions(bundles('<script src="ds/alpha/components/bundle.js"></script>')), []);
+  const apart = bundles('<script src="ds/alpha/components/bundle.js"></script>');
+  apart.set('other.html', '<script src="ds/beta/components/bundle.js"></script>');
+  assert.deepEqual(collisions(apart), []);
+  assert.deepEqual(collisions(bundles(bothScripts, 'window.Acme = {};\n', bundle('Acme'))), [], 'no header: the global is not known');
+  const unrecorded = bundles(bothScripts);
+  const index = JSON.parse(unrecorded.get('canvas.json')!);
+  index.designSystems = index.designSystems.slice(0, 1);
+  unrecorded.set('canvas.json', JSON.stringify(index));
+  assert.deepEqual(collisions(unrecorded), []);
+  assert.deepEqual(collisions(bundles(`<!-- ${bothScripts} -->`)), [], 'scripts in a comment are not loaded');
+});

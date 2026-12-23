@@ -30,9 +30,19 @@ test('attachment import rejects redirects, oversized, incomplete and mismatched 
 
 test('archive tool describes a selected ChatGPT file, not a plain URL input', () => {
   assert.deepEqual(artifactImportFileTool._meta['openai/fileParams'], ['file']);
-  assert.deepEqual(artifactImportFileTool.inputSchema.properties.file, artifactUploadFileTool.inputSchema.properties.file);
+  // The same file object in both tools (each with its own description).
+  const { description: importNote, ...importFile } = artifactImportFileTool.inputSchema.properties.file;
+  const { description: uploadNote, ...uploadFile } = artifactUploadFileTool.inputSchema.properties.file;
+  assert.deepEqual(importFile, uploadFile);
+  assert.equal(importFile.type, 'object');
+  assert.equal(importFile.additionalProperties, false);
   assert.deepEqual(artifactImportFileTool.inputSchema.properties.file.required, ['download_url', 'file_id']);
-  assert.deepEqual(artifactImportFileTool.inputSchema.required, ['library_folder', 'idempotency_key', 'file']);
+  // file is optional in the schema: a replay by idempotency_key + expected_sha256 needs none, and a client that cannot
+  // forward files must still reach the tool to be told so; the handler requires it otherwise.
+  assert.deepEqual(artifactImportFileTool.inputSchema.required, ['library_folder', 'idempotency_key']);
+  assert.deepEqual(artifactUploadFileTool.inputSchema.required, ['url', 'filename']);
+  assert.match(importNote, /expected_sha256/);
+  assert.match(uploadNote, /cannot forward files/);
   assert.ok(!('url' in artifactImportFileTool.inputSchema.properties));
   assert.equal(artifactImportFileTool.annotations.destructiveHint, false);
 });
@@ -131,5 +141,29 @@ test('refusals name no attachment URL or file bytes', async () => {
   ];
   for (const run of cases) {
     await assert.rejects(run(), (error: Error) => !/do-not-echo|oaiusercontent|evil\.example/.test(`${error.message} ${JSON.stringify(error)}`));
+  }
+});
+
+test('a client that forwards no selected file gets a capability refusal offering the private upload, before any download', async () => {
+  // What a client without a file input sends: nothing, or a value the model filled in by itself.
+  const secret = 'https://files.oaiusercontent.com/private?sig=do-not-echo';
+  const notForwarded: unknown[] = [undefined, null, secret, '/home/someone/kit-do-not-echo.zip', 'lib_do-not-echo', [], {}, { file_id: 'file_do-not-echo' }, { file_id: 'file_x', download_url: 42 }];
+  let fetched = 0;
+  const deps = { fetch: async () => { fetched += 1; return new Response(pdf); } };
+  for (const value of notForwarded) {
+    for (const run of [() => fetchAttachment(value, path, deps), () => fetchArchiveAttachment(value, deps)]) {
+      await assert.rejects(run(), (error: Error & { code?: string; fix?: string }) => {
+        assert.equal(error.code, 'unsupported', JSON.stringify(value));
+        assert.match(error.message, /did not forward a selected file/);
+        assert.match(String(error.fix), /private upload/);
+        assert.doesNotMatch(`${error.message} ${error.fix} ${JSON.stringify(error)}`, /do-not-echo|oaiusercontent/);
+        return true;
+      });
+    }
+  }
+  assert.equal(fetched, 0);
+  // A forwarded file object that is malformed stays an invalid argument, not a missing capability.
+  for (const value of [{ file_id: 'not-a-file-id', download_url: file.download_url }, { download_url: file.download_url }]) {
+    await assert.rejects(fetchArchiveAttachment(value, deps), (error: Error & { code?: string }) => error.code === 'invalid_argument');
   }
 });

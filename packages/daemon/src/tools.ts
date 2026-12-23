@@ -63,6 +63,8 @@ import {
   restrictedTypeNotice,
   webShareAccountUrl,
   isReservedActionName,
+  pageDependencies,
+  pageDependencyNotes,
 } from '@openartifactsai/protocol';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import type { HarnessHub } from './harness.ts';
@@ -1405,7 +1407,11 @@ export class Tools {
     if (record.remote || record.autoPublish === 'pending') this.o.link?.wrote(record);
     const offline = this.o.link?.offlineNote(record) ?? null;
     const auto = this.o.link?.autoPending?.(record) === true ? autoNote(this.o.link?.autoTarget?.() ?? null) : null;
-    const notes = [...(changed.length ? [changedNote(changed.length)] : []), ...(offline ? [offline] : []), ...(auto ? [auto] : [])];
+    // A page runs with no build step: say what its HTML loads from other sites, and which of those versions float (#114).
+    const loads = isPageType(type)
+      ? plan.flatMap(({ clean, bytes }) => (bytes !== null && /\.html?$/i.test(clean) ? pageDependencyNotes(clean, pageDependencies(bytes.toString('utf8'))) : []))
+      : [];
+    const notes = [...(changed.length ? [changedNote(changed.length)] : []), ...(offline ? [offline] : []), ...(auto ? [auto] : []), ...loads];
     const result: ToolCallResult = {
       url: artifactUrl(record.id),
       written,

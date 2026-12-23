@@ -347,7 +347,9 @@ const LATER_ITEMS = [
   \`Artifact {action: "list"}\` gives each filed artifact's \`library_folder\` (its id and path locally, its id on a host). Hosted MCP creates in the person's explicitly selected private folder; shared destinations require the Library's Move action. You may make folders, file
   artifacts in them (\`folder create <name> [--in <folder>] [<artifact>…]\`, \`folder move <artifact|folder> <folder>|top\`),
   rename them and give them a description, a home page or references (\`folder ref <id> <artifact> --role <role>\`,
-  \`folder unref\`: artifacts it points to by id, wherever they are filed), when the person asks. What you file in a folder that is
+  \`folder unref\`: artifacts it points to by id, wherever they are filed), when the person asks. A handoff checkpoint
+  (\`folder checkpoint <id> --next <test> [--decision …] [--question …] [--source <reference>]\`, read with
+  \`folder handoff <id>\`) records what was decided and what to test next; it never says a source was read. What you file in a folder that is
   shared to a site waits there, not sent, until the person sends it. Sharing a folder, stopping it, leaving things out
   of its share and \`follow auto\` are the person's (\`open-artifacts folder share\` refuses inside your session); a
   shared folder is not deleted.`,

@@ -11,6 +11,7 @@ import { escapeHtml, htmlPage, pageLanguage } from '../auth/pages.ts';
 import { redirect } from '../auth/flow.ts';
 import { SIGN_IN_PATH, SIGN_OUT_PATH } from '../auth/routes.ts';
 import type { Router } from '../http.ts';
+import { serverTiming } from '../server-timing.ts';
 import type { Principal } from '../types.ts';
 import { builtPage, inlineBoot } from './security.ts';
 import type { AppCtx } from './services.ts';
@@ -98,7 +99,9 @@ export function pageRoutes(router: Router<AppCtx>): void {
   router.get('/a/:id', async (request, ctx) => {
     const id = ctx.params.id!;
     const path = ARTIFACT_ID.test(id) ? shellPath(id) : '/';
-    const seen = await visit(request, ctx, id);
+    // Phase times go out only on the page that opens: a refusal says nothing about how long finding out took.
+    const timing = serverTiming();
+    const seen = await timing.time('access', () => visit(request, ctx, id));
     const access = live(seen.access);
     if (!access) {
       // Anonymous: maybe signing in gives access. Everyone else: the same page whether or not it exists.
@@ -110,8 +113,13 @@ export function pageRoutes(router: Router<AppCtx>): void {
       return noAccessPage(request, seen.principal, path, { checkFailed: seen.checkFailed !== null });
     }
     // The built page does not depend on who asks: read alongside the boot, not after it.
-    const [boot, shell] = await allInOrder([shellBoot(ctx, access.artifact, access.principal, access.role), ctx.shellHtml()] as const);
+    const [boot, shell] = await allInOrder([
+      timing.time('boot', () => shellBoot(ctx, access.artifact, access.principal, access.role)),
+      timing.time('shell', () => ctx.shellHtml()),
+    ] as const);
     const html = inlineBoot(shell, SHELL_BOOT_PLACEHOLDER, boot);
-    return builtPage(html, ctx.config, id, { headers: seen.auth.setCookie ? { 'set-cookie': seen.auth.setCookie } : {} });
+    const response = await builtPage(html, ctx.config, id, { headers: seen.auth.setCookie ? { 'set-cookie': seen.auth.setCookie } : {} });
+    response.headers.set('server-timing', timing.header());
+    return response;
   });
 }

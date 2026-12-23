@@ -50,6 +50,28 @@ release workflows' version), on Ubuntu, for every pull request and every push to
 workflow of its own. The Linux Check workflow can run `visual-audit` on manual opt-in only. Tests must pass on both: see "Tests that also run on Windows" in
 `docs/references/build-test-release.md`.
 
+## Issues, branches and pull requests (mandatory)
+
+When you take an issue:
+
+1. **Branch from the issue.** `gh issue develop --list N` shows its linked branch: use that one, brought up to date with
+   `main`. Once a pull request is open the issue lists that instead of the branch, so look for one too.
+   With neither, `gh issue develop N --name issue/N-short-title --base main` creates it.
+2. **Say who has it.** Assign the account you work as (`gh issue edit N --add-assignee @me`) and comment on the issue
+   which agent took it.
+3. **Link the pull request to the issue**: open it from the linked branch, or write `Closes #N` in its description.
+   `Refs #N` alone links nothing. Still mention the
+   issue in the description (`Refs #N` when the pull request does not finish it): the auto-resolve workflow reads that
+   text, not the `issue/N-…` branch name, to see that the issue is taken.
+4. **Merging a linked pull request into `main` closes the issue**, with or without a closing keyword. So write a keyword
+   only when the pull request finishes the issue, and for one part of an issue open a sub-issue and branch from that.
+
+Post review findings as comments on the pull request before anyone merges it.
+
+Two workflows back this up: `issue-branch.yml` creates `issue/N-…` when the owner, a member or a collaborator opens an
+issue (run it by hand with a number for any other one), and the **Linked issue** check (`pr-linked-issue.yml`) fails
+their pull requests that are linked to no issue, except those opened before the rule (`RULE_START` in that file).
+
 ## Documentation sync rule (mandatory)
 
 Whenever you **add, remove, or modify** a user-facing or agent-facing feature, you MUST update the corresponding
