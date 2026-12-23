@@ -3882,7 +3882,9 @@ type Any = any;
 
   $('problemReload').onclick = () => {
     hideProblem();
-    reloadPage(ver);
+    // No session yet: it failed, and there is no page to load again. Start over, which ends in the page or this card.
+    if (session) reloadPage(ver);
+    else void start();
   };
   $('problemAgent').onclick = async () => {
     const b = $<HTMLButtonElement>('problemAgent');
@@ -3932,7 +3934,7 @@ type Any = any;
 
   // ---- start --------------------------------------------------------------------------------------------------------
 
-  void (async () => {
+  async function start(): Promise<void> {
     try {
       const r = await fetch(api('session'), { credentials: 'same-origin' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -3962,5 +3964,6 @@ type Any = any;
     for (const m of early) fromOuter(m as ShellToPage);
     // After the outer Shell's early hello: where its bar has the Dev button, this shell's own is never shown.
     syncDev();
-  })();
+  }
+  void start();
 })();
