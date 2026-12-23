@@ -2,7 +2,7 @@
  * The product Worker's app origin (`site.ts`):
  *
  * - the host core's own app suites (`app-security`, `app-share`, `app-roles`, `plugins-host`, `plugins-recheck`,
- *   `admin-audit`, `app-access`, and the library folders' `app-folders`, `app-folders-cost` in `packages/host/test/`), unchanged,
+ *   `admin-audit`, `app-access`, Empty trash's `app-trash-empty`, and the library folders' `app-folders`, `app-folders-cost` in `packages/host/test/`), unchanged,
  *   with the Worker behind their fixture (`site-app-fixture.ts`, put in place by `site-app-hooks.ts`). Skipped: the
  *   three roles tests that read the core fixture's made-up token text (the Worker mints real tokens), and
  *   `app-bearer` (it mounts its own router);
@@ -49,7 +49,7 @@ const NODE_ONLY_PLUGIN_TESTS = [
 ];
 
 /** The core suites run against the Worker, and how many of their tests pass at least. */
-const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-access': 1, 'app-folders': 7, 'app-folders-cost': 1, 'app-folders-api': 4, 'app-folders-share': 8, 'app-folder-page': 7, 'app-folder-guests': 7 };
+const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-access': 1, 'app-folders': 7, 'app-folders-cost': 1, 'app-folders-api': 4, 'app-folders-share': 8, 'app-folder-page': 7, 'app-folder-guests': 7, 'app-trash-empty': 7 };
 
 for (const [suite, least] of Object.entries(CORE_SUITES)) {
   test(`the core's ${suite} tests pass against the Worker`, () => {

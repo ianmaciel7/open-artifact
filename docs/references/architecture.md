@@ -1388,7 +1388,16 @@ sent, becomes local only (the owner is told). An artifact nobody changed is aske
 `OPEN_ARTIFACTS_LINK_HOST_CHECK_MS` (1 h: the event stream says what changed); the 30 s rescan reads only the folder.
 A Link's list (`link.artifacts`) reads the owner's artifacts by the owner index, and a stream's outbox queries read
 the partial index `outbox_pending` (messages not yet acknowledged), not every message ever sent; the hourly upkeep's
-list of trash past its time (`listTrashedBefore`) reads the partial index `artifacts_trashed`, not every artifact. A host whose D1 daily quota is spent
+list of trash past its time (`listTrashedBefore`) reads the partial index `artifacts_trashed`, not every artifact.
+Every permanent deletion (Delete forever, the trash's timer, Empty trash, a Link republish replacing an unpublished
+artifact) first claims the row (`Catalog.claimPurge`, migration 23's `purge_claim`/`purge_claimed_at`, bound to the
+`owner`, `trashed_at` and `grants_version` the caller saw), removes the bytes, then deletes the rows in one batch
+guarded by that claim (`deleteArtifact({claim})`); `restoreArtifact` refuses a claimed row (409), and a failed deletion
+gives its claim back for a retry, not for a restore. Empty trash (`core/app/trash-empty.ts`) is one operation for the
+Library's `trash.empty`, the Link's `trash.empty` (`features.trash`; the daemon's `trash.empty` relays
+`open-artifacts trash empty`) and MCP `Artifact empty_trash`: a preview's `plan` names the owner's trashed artifacts
+with their `trashed_at` and `grants_version` (30 min), and its confirmation deletes each through `purgeArtifact` with
+a result per artifact and one `trash.empty` audit entry. A host whose D1 daily quota is spent
 answers 503 `quota_exceeded` with `Retry-After` (`packages/host/src/core/quota.ts`, `http.ts`); `LinkClient` then refuses
 its own writes to that host without a request until `writesPausedUntil`, reads still go, and syncs, the offline copy and
 the event stream wait for it (with up to two minutes of jitter) instead of backing off every minute; `RemoteErrorCode`
