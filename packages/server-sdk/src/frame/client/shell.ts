@@ -2525,10 +2525,8 @@ type Any = any;
     dev.notice = '';
     layoutDev();
     dev.body?.replaceChildren();
-    // It opens again on the same tab, but keeps nothing of what it showed.
+    // It opens again on the same tab, with the same parts of its lists open, but keeps nothing of what it showed.
     dev.cards = null;
-    dev.more.clear();
-    dev.history = false;
     if (dev.note) dev.note.textContent = DEV_NOTE_OF[dev.tab];
     dev.button.setAttribute('aria-expanded', 'false');
     dev.button.hidden = !devShown() || devInBar();
@@ -3053,6 +3051,9 @@ type Any = any;
       return;
     }
     const hadFocus = devHasFocus();
+    // Still asking for its place (the panel stays in view meanwhile): the note goes without one, and a place chosen
+    // later must not land in the next note.
+    stopPointing(false);
     made.sending = true;
     syncDevCompose(made);
     drawDevPhotos(made);

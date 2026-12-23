@@ -93,6 +93,13 @@ describe('the Dev panel and the Chat pane: one at a time', () => {
     assert.deepEqual(devCommands(), [false]);
   });
 
+  it('with no bar no Chat pane is drawn, so the panel is left alone', () => {
+    useShell.getState().setBarHidden(true);
+    useShell.getState().setAskOpen(true, { byPerson: true });
+    report(true);
+    assert.deepEqual(devCommands(), []);
+  });
+
   it('the panel closed by the Chat pane does not take the focus from it', () => {
     const refocus = (): void => onMessage.forEach((fn) => fn({ data: { openArtifacts: 'dev_refocus' }, source: page, origin: ORIGIN }));
     report(true);

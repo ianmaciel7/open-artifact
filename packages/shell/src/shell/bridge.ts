@@ -267,7 +267,8 @@ export function showDev(open: boolean): void {
  * it closes a Chat pane that opened by itself, and gives way to one the person (or the address) opened.
  */
 function keepOneOpen(state: ReturnType<typeof useShell.getState>, before: ReturnType<typeof useShell.getState>): void {
-  if (!state.askOpen || !state.report.dev?.open) return;
+  // With no bar the Chat pane is not drawn, whatever the store says of it.
+  if (state.barHidden || !state.askOpen || !state.report.dev?.open) return;
   if (!before.askOpen || state.askByPerson) {
     // Once for each of the two that opened, not for every report meanwhile.
     if (!before.askOpen || !before.report.dev?.open) command({ cmd: 'dev', open: false });

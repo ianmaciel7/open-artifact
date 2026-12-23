@@ -1641,6 +1641,20 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     assert.equal(pointBar(shell)!.shown, false);
   });
 
+  it('a note sent while its place is being asked for goes without one, and the asking is over', async () => {
+    const sent: Any[] = [];
+    const shell = await opened({ notes: () => notes([]), note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })) });
+    field(shell)!.type_('It jumps');
+    const nonce = point(shell);
+    submit(shell).click();
+    assert.equal(asked(shell).on, false);
+    assert.equal(pointBar(shell)!.shown, false);
+    await shell.until(() => field(shell)!.value === '', 'the note sent');
+    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: PLACE });
+    assert.deepEqual(sent, [{ text: 'It jumps' }]);
+    assert.doesNotMatch(form(shell).textContent, /Onde:/, 'the next note starts with no place');
+  });
+
   it('pointing ends with Esc, Cancelar, the page’s own Esc, a reload, or the panel’s close; no place is taken and links stay shut meanwhile', async () => {
     const shell = await opened({ notes: () => notes([]) });
     const ended = (why: string): void => {
