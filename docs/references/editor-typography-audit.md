@@ -18,7 +18,7 @@ All file paths below refer to the pinned baseline. Chrome and document content a
 
 | Editor | Chrome / content evidence | Picker / persistence | Export evidence and gap | Claude comparison |
 |---|---|---|---|---|
-| Shared UI | `packages/ui/src/theme.css`: Inter/system sans; JetBrains Mono/system mono; `styles.css` body 13px | `fonts.ts` catalog, categories, weights, italics, variable axes and detection; `font-picker.tsx` reusable chooser | Shared parser, embedding and subsetting in export-kit are not proof every format uses them | Exact chrome not verifiable |
+| Shared UI | `packages/ui/src/theme.css`: Inter Variable (bundled), then installed Inter, then system sans; JetBrains Mono/system mono; `styles.css` body 13px | `fonts.ts` catalog, categories, weights, italics, variable axes and detection; `font-picker.tsx` reusable chooser | Shared parser, embedding and subsetting in export-kit are not proof every format uses them | Exact chrome not verifiable |
 | Design | `packages/design-editor/src/styles.css` overrides mono with SF Mono and control weight 435; artboard HTML/CSS independent | `lib/fonts.ts` duplicates availability measurement; `PropertiesPanel.tsx` consumes it | `lib/export-fonts.ts` fetches Google CSS/WOFF sources with notices; validate failure and licensing | Font popup/design-system support confirmed; exact families unknown |
 | Whiteboard | `packages/whiteboard-editor/src/lib/fonts.ts` and `styles.css`: Inter/system stack, display same, separate code/emoji; canvas measurement must match CSS | Shared font loading remeasure exists; fixed family stack, not a persisted per-object family picker | PNG uses measured board stack; verify any new schema against collaboration and export | Native board confirmed; family picker unknown |
 | Docs | `packages/docs-editor/src/styles.css` and `editor/text.css`: Inter Variable/system, serif and mono content stacks | `page/font-lists.ts`: six device fonts plus semantic sans/serif/mono; constrained DocFont schema | Preserve format-specific fallback; DOCX/PDF/HTML fidelity requires fixtures | Living Docs and exports confirmed; exact families unknown |
@@ -65,7 +65,7 @@ Use only synthetic fixtures and record artifact type, editor surface (chrome or 
 
 For each selected element, record `fontFamily`, `fontSize`, `fontWeight`, `lineHeight` and `letterSpacing` from `getComputedStyle(element)` alongside its dimensions. A CSS family list is not necessarily the face that rendered a glyph; record the browser's rendered-font report when available, including fallback glyphs. Keep the candidate and baseline captures paired and label missing evidence explicitly.
 
-Scope note: shared `--font-sans` now keeps its baseline fallback order; `--font-sans-roboto` preserves the pre-existing Roboto choice for Data and Motion only. Docs and Whiteboard retain their own existing stacks. Sheets keeps its language fallback and density tokens; don't interpret these overrides as drift.
+Scope note: shared `--font-sans` keeps its baseline fallback order after the bundled `Inter Variable` (see below); `--font-sans-roboto` preserves the pre-existing Roboto choice for Data and Motion only. Docs and Whiteboard retain their own existing stacks. Sheets keeps its language fallback and density tokens; don't interpret these overrides as drift.
 
 ### Verified on 2026-12-16
 
@@ -74,5 +74,13 @@ Chromium 158.0.8127.0, offline, baseline `4f6321b` vs this candidate: **40** mat
 ### Actual Data editor smoke, 2026-12-16
 
 Built the Data bundle and served a synthetic dashboard through the native local artifact route in Chromium 158.0.8127.0. `e2e/data.test.mjs` checks the real Sources toolbar control: Inter-to-Roboto fallback, weight 435, matching size in light and dark, an actual background color change, positive bounds at 720 CSS pixels and a 2× visual viewport scale, and opening the Sources list by keyboard Enter. The existing PDF case also passed: a real download with a PDF signature and three pages, preserved off-screen scroll content, and unchanged live layout. This verifies one editor and one rendered/raster PDF path, not embedded font identity, browser-menu zoom, or the other editors' interactions.
+
+### Declared versus bundled Inter, 2026-12-23
+
+The only Inter face the editor pages declare is editor-kit's `@import "@fontsource-variable/inter/wght.css"`, whose `@font-face` rules name the family `Inter Variable`. The shared chrome stacks `--font-sans` and `--font-sans-roboto` started with `"Inter"`, which matches only a copy installed on the computer, so on a machine without Inter the chrome of Data, Design, Design System, Docs (its controls that use `font-sans`), Motion, Slides and Whiteboard rendered in `ui-sans-serif`/`system-ui` although the bundled file was on the page. Docs content (`--doc-sans`) and the collaboration comments (`--cds-font-sans`) already named `Inter Variable` first.
+
+Both shared stacks now start with `"Inter Variable", "Inter"` and keep the rest of their baseline fallback order. `scripts/editor-typography.test.mjs` compiles each of the seven editor stylesheets with Tailwind and checks that the first family of each shared stack is one an `@font-face` rule on that page declares, and that an installed `Inter` stays the second choice.
+
+Not changed, and still open: Sheets' own `--font-sans` (it also drives canvas cell drawing and measurement, so it needs its own visual check), Whiteboard's `--wb-face`/`BOARD_SANS_FONT_STACK` (deliberately resolved locally so the PNG exporter measures the same face), the Shell and host folder page (they do not load the bundled face), and `--font-mono`: no editor page declares a `JetBrains Mono` face, so monospace chrome renders the installed copy or the system monospace. Not verified: no browser run of this change (no rendered-font report), no comparison with Claude's own editors.
 
 **Status:** source inventory, two initial chrome family substitutions and shared control-weight token; no complete visual audit, picker rollout, export validation, or issue closure.
