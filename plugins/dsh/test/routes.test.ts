@@ -343,6 +343,13 @@ describe('folder routes', () => {
     assert.equal(seen[0]!.auth, `Bearer ${TOKEN}`);
   });
 
+  it('passes a folder’s instructions on', async () => {
+    answers['/api/open-artifacts.folders.update'] = () => ({ json: { folder: folder('fld_bbbbbbbbbb', { instructions: 'Dummy rule' }) } });
+    const answer = await routesWith(TOKEN).call(PATHS.foldersUpdate, { method: 'POST', body: JSON.stringify({ id: 'fld_bbbbbbbbbb', instructions: 'Dummy rule', root: '/x' }) });
+    assert.deepEqual(sent('/api/open-artifacts.folders.update'), { id: 'fld_bbbbbbbbbb', instructions: 'Dummy rule' });
+    assert.equal(((await answer.json()) as { instructions?: string }).instructions, 'Dummy rule');
+  });
+
   it('creates, renames, deletes and moves with only the fields a page may send', async () => {
     answers['/api/open-artifacts.folders.create'] = () => ({ json: { folder: folder('fld_bbbbbbbbbb', { name: 'New' }) } });
     answers['/api/open-artifacts.folders.update'] = () => ({ json: { folder: folder('fld_bbbbbbbbbb', { name: 'Renamed', etag: '2' }) } });
@@ -355,8 +362,6 @@ describe('folder routes', () => {
     assert.equal(((await made.json()) as { name: string }).name, 'New');
     assert.deepEqual(sent('/api/open-artifacts.folders.create'), { name: 'New', parentId: null });
 
-    await post(PATHS.foldersUpdate, { id: 'fld_bbbbbbbbbb', instructions: 'Dummy rule', root: '/x' });
-    assert.deepEqual(sent('/api/open-artifacts.folders.update'), { id: 'fld_bbbbbbbbbb', instructions: 'Dummy rule' });
     const renamed = await post(PATHS.foldersUpdate, { id: 'fld_bbbbbbbbbb', name: 'Renamed', etag: '1', root: '/x' });
     assert.equal(((await renamed.json()) as { name: string }).name, 'Renamed');
     assert.deepEqual(sent('/api/open-artifacts.folders.update'), { id: 'fld_bbbbbbbbbb', name: 'Renamed', etag: '1' });
