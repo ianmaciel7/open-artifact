@@ -74,8 +74,8 @@ let hasReport = false;
 let readyTimer: ReturnType<typeof setTimeout> | undefined;
 /** Shows a page that reported `ready: false` and never followed up ({@link CHROME_READY_TIMEOUT_MS}). */
 let coverTimer: ReturnType<typeof setTimeout> | undefined;
-/** Gives up on a new frame whose first document neither loads nor reports ({@link FRAME_LOAD_TIMEOUT_MS}). */
-let loadTimer: ReturnType<typeof setInterval> | undefined;
+/** Ends the watch of a new frame whose first document has neither loaded nor reported ({@link FRAME_LOAD_TIMEOUT_MS}). */
+let endLoadWatch: (() => void) | undefined;
 /** The frame's current document has been shown: a later `ready: false` no longer covers it. */
 let shown = false;
 /**
@@ -119,24 +119,41 @@ function clearReadyTimers(): void {
 }
 
 function stopLoadWatch(): void {
-  clearInterval(loadTimer);
-  loadTimer = undefined;
+  endLoadWatch?.();
+  endLoadWatch = undefined;
 }
 
 /**
  * Watches a new frame: with no `load` and no report there is nothing else to lift its cover. Only time the tab is
- * visible counts. Then the problem state takes the frame's place, and its Try again asks for the page anew.
+ * visible counts, on the monotonic clock: hiding the tab keeps what is left for later. Then the problem state takes
+ * the frame's place, and its Try again asks for the page anew.
  */
 function watchLoad(): void {
-  let visibleMs = 0;
-  loadTimer = setInterval(() => {
+  let left = FRAME_LOAD_TIMEOUT_MS;
+  /** When the running stretch of visible time began; `undefined` while the tab is hidden. */
+  let since: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expire = (): void => {
+    // Hidden with `visibilitychange` still to come: that pauses, and the rest runs out once the tab shows.
     if (document.visibilityState === 'hidden') return;
-    visibleMs += 1000;
-    if (visibleMs < FRAME_LOAD_TIMEOUT_MS) return;
     stopLoadWatch();
     const store = useShell.getState();
     if (store.boot) store.setBoot(problemBoot(store.boot, t('frameTimedOut')), null, true);
-  }, 1000);
+  };
+  const follow = (): void => {
+    clearTimeout(timer);
+    if (since !== undefined) left -= performance.now() - since;
+    since = undefined;
+    if (document.visibilityState === 'hidden') return;
+    since = performance.now();
+    timer = setTimeout(expire, Math.max(left, 0));
+  };
+  document.addEventListener('visibilitychange', follow);
+  endLoadWatch = () => {
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', follow);
+  };
+  follow();
 }
 
 /** A new document is coming into the frame: forget the old one's report and, unless `cover` is false, cover it. */
