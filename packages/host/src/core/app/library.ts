@@ -20,7 +20,7 @@ import type { GrantSubjectQuery } from '../catalog/catalog.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { userInfo } from '../plugins/registry.ts';
 import { IMPORT_MAX_BYTES, type AppCtx } from './services.ts';
-import { artifactView, artifactViewFor, cloudAgent, noArtifact, personOf, reach, shellBoot, signedIn, visit } from './views.ts';
+import { allInOrder, artifactView, artifactViewFor, cloudAgent, noArtifact, personOf, reach, shellBoot, signedIn, visit } from './views.ts';
 
 /** Cap on a Library write's JSON body. */
 export const LIBRARY_BODY_BYTES = 64 * 1024;
@@ -200,11 +200,15 @@ export function libraryRoutes(router: Router<AppCtx>): void {
   router.get('/api/open-artifacts.artifact', async (request, ctx) => {
     const id = new URL(request.url).searchParams.get('id') ?? '';
     const { access, principal } = await reach(request, ctx, id);
-    const view = await artifactViewFor(ctx, access.artifact, access.role, personOf(principal));
+    // Independent reads, asked for together. Where what its pages sent to the owner's agent stands: the Ask pane
+    // follows its own requests by id.
+    const [view, requests, agent] = await allInOrder([
+      artifactViewFor(ctx, access.artifact, access.role, personOf(principal)),
+      mayAsk(access.role, access.artifact) ? ctx.catalog.requestsOf(id) : Promise.resolve([]),
+      cloudAgent(ctx, access.artifact.ownerUser),
+    ] as const);
     // The folder's size is the platform's; the catalog does not keep it.
-    // Where what its pages sent to the owner's agent stands: the Ask pane follows its own requests by id.
-    const requests = mayAsk(access.role, access.artifact) ? await ctx.catalog.requestsOf(id) : [];
-    const detail: ArtifactDetail = { ...view, bytes: 0, agent: await cloudAgent(ctx, access.artifact.ownerUser), ...(requests.length ? { requests } : {}) };
+    const detail: ArtifactDetail = { ...view, bytes: 0, agent, ...(requests.length ? { requests } : {}) };
     return json(detail);
   });
 
