@@ -200,6 +200,7 @@ open-artifacts share <id|url> --stop --keep-in-folders | --own-link on|off [--si
 open-artifacts folder list | show <id> | create <name> [--in <folder>] [--description <text>] [--project [<dir>]]
                      [--session <id> --harness <app>] [--follow off|suggest|auto] [<artifact>…]   library folders
 open-artifacts folder rename <id> <name> | describe <id> <text> | home <id> <artifact>|none | follow <id> off|suggest|auto
+open-artifacts folder ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>…   artifacts it points to
 open-artifacts folder move <folder|artifact> <folder>|top [--yes] [--publish] | delete <id> [--up]
 open-artifacts folder suggestions <id> | dismiss <id> <artifact>…   its source's artifacts suggested for it
 open-artifacts folder share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes]

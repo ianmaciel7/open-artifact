@@ -619,8 +619,12 @@ at a file that exists in this repository.
   `packages/shell/src/home/library/page.ts`). The user guide is `docs/library.md`; `e2e/library-folders.test.mjs` drives it.
 - **Folders shared from this computer** (`packages/protocol/src/folder-shares.ts`, `packages/daemon/src/folder-shares.ts`,
   `cli-folders.ts`): a `FolderRecord` also keeps `description`, `home`, `source` (a project or a session), `follow`
-  (`suggest`, `auto`, `off`), `dismissed`, `shares` (by site: `FolderShare`) and `ended`. `FolderStore.view` adds the
-  rule-derived fields (`shared`, `sharedBy`, `home` through `folderHomeOf`), and `FolderShares.extendView` (wired as
+  (`suggest`, `auto`, `off`), `dismissed`, `shares` (by site: `FolderShare`), `ended` and `refs` (`FolderRef`: an
+  artifact id, a `FOLDER_REF_ROLES` role and `addedAt`, at most `FOLDER_REFS_MAX`; `folders.update`'s `refs` replaces
+  the list whole, keeps a listed one whatever became of its artifact and refuses a new one the library lacks with 400
+  `folder_refs_invalid`; the view resolves each by id to `available` with its title and folder, or `trashed` /
+  `missing` with neither; never sent to a site; `folder ref` / `unref` in `cli-folders.ts`). `FolderStore.view` adds the
+  rule-derived fields (`shared`, `sharedBy`, `home` through `folderHomeOf`, `refs` through `FolderStore.refViews`), and `FolderShares.extendView` (wired as
   `FolderStore.extend`) the share state (`shares` with `behind`, `behindBy`, `unsent`, `suggested`, `can` `share`). A
   share covers the folder's tree minus `excluded` (`folderShareContent`). To a share service (`snapshot.folders`) it
   uploads each artifact not there as a share with `visibility: 'folder'` (through `WebShareHub`, so the artifact's
