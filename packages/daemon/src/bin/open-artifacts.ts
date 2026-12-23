@@ -29,6 +29,7 @@
  *   open-artifacts site list | status | add <url> | remove | default | login | logout | enable | disable   the sites (cli-share.ts)
  *   open-artifacts share <id> --site <site> [...] | --update | --status | --stop [--site <site>]   shares on any site (cli-share.ts)
  *   open-artifacts folder list | show | create | rename | describe | home | follow | move | delete | share   library folders (cli-folders.ts)
+ *   open-artifacts trash empty [--site <site>] [--dry-run | --confirm] [--json]   Empty trash on a site (cli-trash.ts)
  *   open-artifacts --version | -v                         print this runtime's version (as the single-file executable does)
  */
 
@@ -62,6 +63,7 @@ import { runtimeCommand } from '../cli-runtime.ts';
 import { agentsCommand } from '../agent-apps/cli.ts';
 import { accountCommand, shareCommand, siteCommand, type ShareCommandIo } from '../cli-share.ts';
 import { folderCommand } from '../cli-folders.ts';
+import { trashCommand } from '../cli-trash.ts';
 import { doctorText, runDoctor } from '../doctor.ts';
 import { DOCTOR_CHECKS } from '../doctor-checks.ts';
 import { runStdioBridge } from '../stdio-bridge.ts';
@@ -202,12 +204,14 @@ open-artifacts folder move <folder|artifact> <folder>|top [--yes] [--publish] | 
 open-artifacts folder suggestions <id> | dismiss <id> <artifact>…   its source's artifacts suggested for it
 open-artifacts folder share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes]
                      | --status | --stop | --exclude|--include <item>… [--site <site>]   share a folder on a site: one link
+open-artifacts trash empty [--site <site>] [--dry-run | --confirm] [--json]   Empty trash on a site: --dry-run lists what
+                                                     would go; --confirm deletes exactly that for good (cannot be undone)
 open-artifacts --version | -v                         print this runtime's version
 publish, unpublish and remote add / remove / default / auto are the person's decisions: run inside an agent's session,
 they are refused, and the agent asks the person instead (so are harness add / remove, runtime update / pin / policy,
 types enable / disable / trust / untrust / install / update / uninstall, agents, except list, guide and skill list,
 account login, site add / remove / default / login / logout / enable / disable, share, except --status, --refresh and
-share list, folder share, except --status, and folder follow auto). Inside an agent's session, what is filed in a
+share list, folder share, except --status, folder follow auto, and trash empty, except --dry-run). Inside an agent's session, what is filed in a
 shared folder waits there, not sent, for the person.`;
 
 /** Takes `--name <value>` out of the arguments. */
@@ -1450,6 +1454,8 @@ async function main(): Promise<void> {
     case 'folder':
     case 'folders':
       return folderCommand(sub, { ...shareIo(), agent: AGENT ? { harness: AGENT.harness, session: AGENT.session } : null, cwd: process.cwd() }).catch(shareFailed);
+    case 'trash':
+      return trashCommand(sub, shareIo()).catch(shareFailed);
     case 'publish':
       return publish(sub);
     case 'import':

@@ -38,7 +38,7 @@ import { create } from 'zustand';
 import { SLIDE_WIDTH } from '@openartifactsai/slides-core';
 import { deckOrder, useDeck } from '../state/deck.ts';
 import { railWanted, useView } from '../state/view.ts';
-import { lookKey, snapshotKey, wantedLive, captureOrder, type PlacedThumb, type Rect } from './live-plan.ts';
+import { lookKey, snapshotKey, wantedLive, captureOrder, nextCapture, type PlacedThumb, type Rect } from './live-plan.ts';
 import { resolveSrc } from './session.ts';
 import { snapshotSlide } from './snapshot.ts';
 
@@ -291,9 +291,8 @@ function start(): Engine {
     return view.textEdit !== null || view.editingSection !== null || performance.now() - lastKeyAt < TYPING_MS;
   };
 
-  /** Slides with a thumbnail and no current snapshot, in capture order. */
-  const due = (): string[] => {
-    const deck = useDeck.getState();
+  /** Slides with a thumbnail and no current snapshot, in no particular order. */
+  const dueIds = (deck: ReturnType<typeof useDeck.getState>): string[] => {
     const { snapshots } = useLive.getState();
     const key = look();
     const out: string[] = [];
@@ -303,7 +302,13 @@ function start(): Engine {
       const k = snapshotKey(entry.slide, key);
       if (snapshots[id]?.key !== k && failed.get(id) !== k) out.push(id);
     }
-    return captureOrder(out, deckOrder(deck), visible);
+    return out;
+  };
+
+  /** Slides with a thumbnail and no current snapshot, in capture order. */
+  const due = (): string[] => {
+    const deck = useDeck.getState();
+    return captureOrder(dueIds(deck), deckOrder(deck), visible);
   };
 
   /** Starts the next capture that is due. */
@@ -320,18 +325,19 @@ function start(): Engine {
       return;
     }
     const now = performance.now();
-    let waitMs = Infinity;
-    for (const id of due()) {
+    // The first due slide in capture order that has settled (one pass, no sort: this runs after every capture).
+    const deck = useDeck.getState();
+    const next = nextCapture(dueIds(deck), deckOrder(deck), visible, (id) => {
       const quiet = now - (changedAt.get(id) ?? 0);
-      if (quiet < SETTLE_MS) {
-        waitMs = Math.min(waitMs, SETTLE_MS - quiet);
-        continue;
-      }
-      void capture(id);
-      if (capturing.size < CONCURRENCY) schedulePump(0);
+      return quiet < SETTLE_MS ? SETTLE_MS - quiet : 0;
+    });
+    if (next === null) return;
+    if ('waitMs' in next) {
+      schedulePump(next.waitMs);
       return;
     }
-    if (waitMs < Infinity) schedulePump(waitMs);
+    void capture(next.id);
+    if (capturing.size < CONCURRENCY) schedulePump(0);
   };
 
   const capture = async (id: string): Promise<void> => {
