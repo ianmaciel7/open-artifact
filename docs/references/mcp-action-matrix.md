@@ -64,7 +64,7 @@ broken down here; their own descriptions list what they take.
 ## Type actions (`Artifact call`)
 
 By the type server's list for each built-in type (`design`, `design-system`, `slides`, `whiteboard`, `data`, `sheets`, `docs`, `motion`). The `page` type's actions come from the
-frame host and are not listed here. Reserved actions (`open-artifacts.*`) are never called directly.
+frame host: see "Page actions". Reserved actions (`open-artifacts.*`) are never called directly.
 
 | Action | Types (local) | Hosted | What differs on hosted |
 | --- | --- | --- | --- |
@@ -86,6 +86,15 @@ frame host and are not listed here. Reserved actions (`open-artifacts.*`) are ne
 | `delete` | `docs` | yes |  |
 | `import` | `docs` | no (`unsupported`) | `import is not available on a hosted server.` |
 | `upgrade` | `motion` | yes |  |
+
+## Page actions (`Artifact call` on a `page`)
+
+The frame host's actions. The Hosted column is for a server that runs pages; reserved actions are left out.
+
+| Action | Local | Hosted | What differs on hosted |
+| --- | --- | --- | --- |
+| `info` | yes | yes |  |
+| `snapshot` | yes | yes, differs | Local: A PNG of the page as it draws now, to look at your own work; returns its path as image, with an outline of what it shows and the problems a person would see. Hosted: A short-lived, read-only address of the page, to open with your own browser tool and look at your work (the server takes no pictures). For its owner and editors only; the page runs as an anonymous viewer: every write is refused, and data only editors may read is not there; returns `page_url`, `expires_at` and `read_only`, no image. |
 
 ## Refused on hosted
 
