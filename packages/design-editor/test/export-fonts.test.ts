@@ -107,3 +107,24 @@ it('leaves a font file whose flags forbid embedding linked, and names its family
   // The answer is kept for the export: the same file is not downloaded or embedded later.
   assert.equal(await fonts.inline(sheetLink('Restricted'), points), sheetLink('Restricted'));
 });
+
+// #34: one link can name several families. Only the family whose own file forbids embedding is named as not embedded;
+// the others in that link stay linked with it, so they need a network connection.
+it('names only the blocked family of a stylesheet link that names several', async () => {
+  const fonts = new ExportFonts(async (input) => {
+    const url = new URL(String(input));
+    if (url.host === 'fonts.googleapis.com') {
+      return new Response([
+        "@font-face{font-family:'Open Sans';src:url(https://fonts.gstatic.com/open.ttf);unicode-range:U+0020-007F}",
+        "@font-face{font-family:'Locked';src:url(https://fonts.gstatic.com/locked.ttf);unicode-range:U+0020-007F}",
+        '@font-face{font-family:"Bitmap Only";src:url(https://fonts.gstatic.com/bitmap.ttf);unicode-range:U+0020-007F}',
+      ].join(''));
+    }
+    return new Response({ '/open.ttf': truetype(0), '/locked.ttf': truetype(0x0002), '/bitmap.ttf': truetype(0x0200) }[url.pathname]);
+  });
+  const link = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans&amp;family=Locked&amp;family=Bitmap+Only:wght@400">';
+  assert.equal(await fonts.inline(link, points), link, 'the link is kept');
+  assert.deepEqual([...fonts.notEmbeddable], ['Locked', 'Bitmap Only']);
+  assert.deepEqual([...fonts.missing], ['Open Sans'], 'left linked with them');
+  assert.equal(await fonts.notice(), '');
+});

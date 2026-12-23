@@ -2,8 +2,22 @@ import { decodeEntities } from '@openartifactsai/dc';
 import { blockUnicodeRange, cssUrls, fontCaptureEmbedding, fontFaceBlocks, parseUnicodeRange, rangeCovers } from '@openartifactsai/export-kit';
 import { dataUrl } from './export-html.ts';
 
-/** A downloaded font file that its OS/2 flags do not let an export embed, or that cannot be read. */
-class NotEmbeddable extends Error {}
+/**
+ * A downloaded font file that its OS/2 flags do not let an export embed, or that cannot be read. `families` names the
+ * `font-family` of each `@font-face` block whose file it was, once the stylesheet is read.
+ */
+class NotEmbeddable extends Error {
+  readonly families: string[];
+  constructor(families: string[] = []) {
+    super('Font does not allow embedding');
+    this.families = families;
+  }
+}
+
+/** The `font-family` an `@font-face` block declares, unquoted. */
+function blockFamily(block: string): string | undefined {
+  return /font-family\s*:\s*(?:'([^']*)'|"([^"]*)"|([^;}]*))/i.exec(block)?.slice(1).find(value => value !== undefined)?.trim() || undefined;
+}
 
 interface Notices { texts: [string, string][]; families: Record<string, [number, string]> }
 
@@ -19,11 +33,16 @@ export class ExportFonts {
   private sheets = new Map<string, Promise<string>>();
   private binaries = new Map<string, Promise<string>>();
   private families = new Set<string>();
-  /** Families left linked because their font could not be downloaded: the export needs a network connection for them. */
+  /**
+   * Families left linked because their font could not be downloaded, or because their stylesheet link also names a
+   * family in {@link notEmbeddable}: the export needs a network connection for them.
+   */
   readonly missing = new Set<string>();
   /**
    * Families left linked because a font file's embedding flags (Restricted License, bitmap only) forbid embedding it,
    * or the file cannot be read: the export loads them from Google Fonts too, and the notice does not list them.
+   * Only TTF, OTF and WOFF files are read: WOFF2 files, which Google Fonts serves to current browsers, are embedded
+   * without this check, so a family lands here only when its file is one of the other formats.
    */
   readonly notEmbeddable = new Set<string>();
   /** Hosts that sent no response in time. Later fonts from them fail at once instead of waiting again. */
@@ -70,17 +89,26 @@ export class ExportFonts {
           data = this.load(url).then(async response => {
             const bytes = new Uint8Array(await response.arrayBuffer());
             // The same check as a capture's (export-kit): flags are evidence of the font's licence, not the licence itself.
-            if ((await fontCaptureEmbedding(bytes)) === 'blocked') throw new NotEmbeddable('Font does not allow embedding');
+            // fontCaptureEmbedding does not read WOFF2 (it answers 'default'), so a WOFF2 file is embedded unchecked.
+            if ((await fontCaptureEmbedding(bytes)) === 'blocked') throw new NotEmbeddable();
             return dataUrl(new URL(url).pathname, bytes);
           });
           this.binaries.set(url, data);
         }
-        const embedded = await data;
+        let embedded: string;
+        try {
+          embedded = await data;
+        } catch (error) {
+          if (error instanceof NotEmbeddable) return { blocked: blockFamily(block) ?? '' };
+          throw error;
+        }
         rule = rule.replace(match, () => 'url("' + embedded + '")');
       }
       return rule;
     }));
-    return rules.join('\n');
+    const blocked = rules.flatMap(rule => typeof rule === 'string' ? [] : [rule.blocked]);
+    if (blocked.length) throw new NotEmbeddable(blocked);
+    return (rules as string[]).join('\n');
   }
 
   async inline(source: string, points: Set<number>): Promise<string> {
@@ -93,7 +121,14 @@ export class ExportFonts {
         source = source.replace(tag, () => link ? '<style>' + css + '</style>' : css);
         for (const family of families) this.families.add(family);
       } catch (error) {
-        for (const family of families) (error instanceof NotEmbeddable ? this.notEmbeddable : this.missing).add(family);
+        if (!(error instanceof NotEmbeddable)) {
+          for (const family of families) this.missing.add(family);
+          continue;
+        }
+        // Name only the families whose own file was blocked; if the blocks name none of the link's families, name them all.
+        const blocked = new Set(error.families.map(family => family.toLowerCase()));
+        const named = families.filter(family => blocked.has(family.toLowerCase()));
+        for (const family of families) (!named.length || named.includes(family) ? this.notEmbeddable : this.missing).add(family);
       }
     }
     return source;
