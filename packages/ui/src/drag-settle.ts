@@ -1,0 +1,21 @@
+/**
+ * The delayed cleanup after a drag ends. Only the last one stands: a new drag cancels the pending timer, so that an
+ * older one cannot clear the state of the drag in progress.
+ */
+export function createDragSettle() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  return {
+    schedule(fn: () => void, ms: number) {
+      cancel();
+      timer = setTimeout(() => {
+        timer = undefined;
+        fn();
+      }, ms);
+    },
+    cancel,
+  };
+}
