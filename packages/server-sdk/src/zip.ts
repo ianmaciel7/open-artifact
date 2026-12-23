@@ -9,7 +9,8 @@
  * `project/` (or `db/`), `_blobs/`, `comments.json`, `history/` and `.artifact.json`. Left out is what belongs to this
  * computer or to nobody: the agent channel (`_agent/`: inbox, waiting, view context), dot files (a server's state and
  * log, share links, temp files of atomic writes), `node_modules`, `.git` and the OS's `.DS_Store` / `Thumbs.db`.
- * Symbolic links are not followed. At most 65 535 files and 4 GiB, checked before the first byte goes out. Names are
+ * Symbolic links are not followed. At most 65 535 files and 4 GiB, and no two names that one disk or another would
+ * take for the same file, checked before the first byte goes out. Names are
  * UTF-8 (flag bit 11), Unix permissions ride in the external attributes, and each file is deflated unless it is a
  * format that is compressed already or deflate would not shrink it.
  */
@@ -238,6 +239,47 @@ export class ArchiveTooLarge extends Error {
   readonly code = 'TOO_LARGE';
 }
 
+/**
+ * A folder whose files would make a zip that does not unpack on every computer: two names the same once case and
+ * Unicode form are ignored (`Logo.svg` and `logo.svg`, `café` composed and decomposed), or a file whose name is also
+ * a folder's. The import ({@link checkZip}) refuses such a zip, so the export refuses to write it.
+ */
+export class ArchiveNameClash extends Error {
+  readonly code = 'NAME_CLASH';
+}
+
+/**
+ * Throws {@link ArchiveNameClash} when two of `entries` would land on one file on a disk that ignores case and Unicode
+ * form, or a file's name is a folder of another's, by the rules {@link checkZip} applies on import. The message names
+ * both files by their path under the top folder.
+ */
+export function checkArchiveNames(entries: readonly ArchiveEntry[]): void {
+  const shown = (name: string): string => name.slice(name.indexOf('/') + 1);
+  const clash = (a: string, b: string, how: string): ArchiveNameClash => new ArchiveNameClash(
+    `${shown(a)} and ${shown(b)} ${how}, so the zip would not unpack on every computer and its import would be refused. Rename one of them and export again.`,
+  );
+  const files = new Map<string, string>();
+  const folders = new Map<string, string>();
+  for (const { name } of entries) {
+    const key = foldedName(name);
+    const other = files.get(key);
+    if (other !== undefined) {
+      if (other === name) throw new ArchiveNameClash(`${shown(name)} is listed twice; a zip holds each file once.`);
+      throw clash(other, name, 'differ only in case or Unicode form');
+    }
+    files.set(key, name);
+    const parts = key.split('/');
+    for (let index = 1; index < parts.length; index++) {
+      const folder = parts.slice(0, index).join('/');
+      if (!folders.has(folder)) folders.set(folder, name);
+    }
+  }
+  for (const [key, name] of files) {
+    const inside = folders.get(key);
+    if (inside !== undefined) throw clash(name, inside, 'name a file and a folder the same');
+  }
+}
+
 /** The files to zip, sorted by path. `skip`: absolute paths to leave out too (the zip itself, written inside the folder). */
 export async function archiveEntries(root: string, skip: string[] = []): Promise<ArchiveEntry[]> {
   const top = resolve(root);
@@ -311,9 +353,11 @@ const UTF8 = 1 << 11;
  * Writes the zip of `entries` through `write`, one file at a time: its local
  * header and data, then the central directory. A file gone since the listing
  * is left out (an entry with its `data` is always written). Resolves with the
- * number of bytes written.
+ * number of bytes written. Names that clash ({@link checkArchiveNames}) are
+ * refused before the first byte.
  */
 export async function writeZip(entries: ArchiveEntry[], write: (chunk: Buffer) => Promise<void>): Promise<{ bytes: number; files: number }> {
+  checkArchiveNames(entries);
   const central: Buffer[] = [];
   let offset = 0;
   let files = 0;
@@ -434,7 +478,8 @@ export function attachmentHeader(name: string): string {
 /**
  * Answers `GET|HEAD /__open-artifacts/archive`: the folder's zip, streamed as
  * it is written (no length: each file is deflated on the way). `HEAD` lists
- * the files only, so a folder over plain zip's limits answers 413 before
+ * the files only, so a folder over plain zip's limits answers 413, and one
+ * whose names clash ({@link checkArchiveNames}) 409 `conflict`, before
  * anything is zipped. A connection that closes stops the zipping.
  */
 export async function sendArchive(req: IncomingMessage, res: ServerResponse, root: string): Promise<void> {
@@ -447,10 +492,12 @@ export async function sendArchive(req: IncomingMessage, res: ServerResponse, roo
   let entries: ArchiveEntry[];
   try {
     entries = await archiveEntries(root);
+    checkArchiveNames(entries);
   } catch (error) {
-    if (error instanceof ArchiveTooLarge) {
-      const body = JSON.stringify({ code: 'too_large', message: error.message });
-      res.writeHead(413, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(method === 'HEAD' ? undefined : body);
+    const refusal = error instanceof ArchiveTooLarge ? { status: 413, code: 'too_large' } : error instanceof ArchiveNameClash ? { status: 409, code: 'conflict' } : null;
+    if (refusal) {
+      const body = JSON.stringify({ code: refusal.code, message: (error as Error).message });
+      res.writeHead(refusal.status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(method === 'HEAD' ? undefined : body);
       return;
     }
     throw error;
