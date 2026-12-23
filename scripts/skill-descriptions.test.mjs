@@ -51,7 +51,7 @@ describe('skill descriptions', () => {
   for (const file of skills) {
     it(`${file}: the description holds at most ${LIMIT} characters`, () => {
       const found = descriptionOf(readFileSync(join(REPO, file), 'utf8'));
-      if (!found) return;
+      assert.ok(found, `${file}: no description could be read from its front matter`);
       const size = [...found.value].length;
       assert.ok(size <= LIMIT, `${file}: the description holds ${size} characters, over ${LIMIT}`);
       // An unquoted value cannot hold ": " or " #": a YAML reader would fail on it or cut it short.

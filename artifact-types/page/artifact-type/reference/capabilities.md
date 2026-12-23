@@ -334,6 +334,8 @@ not let the owner write `dev_notes`, it shows no field. Whatever the rules say, 
 `dev_notes` through the page's `db`; the page's own script still acts as the owner while the owner has it open, so never
 make the page write there.
 
+Any other name is unknown here: `use()` resolves to `null`, and `publish` says so in its `notes`.
+
 ### Andamento: your work, and when you last read
 
 The Andamento tab shows what you are doing. It only reads: you keep it, with `ArtifactData`. One piece of work is one
@@ -350,7 +352,7 @@ document of `andamento`:
 
 The groups show in that order of `status`, each by `order` then id, five cards before "Ver mais", 200 at most in all.
 `meta/leitura` says when an agent last read what the owner wrote: `{"at": <milliseconds>, "by": "<agent>"}`, `at` a
-number. `update` does not create a document, so write it with `set`:
+number. To write it, whether or not it is there yet:
 
 ```json
 ArtifactData {"action": "set", "url": "<url>", "path": "meta/leitura", "data": {"at": 1798000000000, "by": "Agent"}, "if_match": "*"}
@@ -371,5 +373,3 @@ ArtifactData {"action": "set", "url": "<url>", "path": "meta/leitura", "data": {
 - **A side idea is not lost:** make it a card in `fila` titled "Later: …", and mention it once, at the end.
 - **No blame.** Never "overdue" or "you forgot"; after a mistake, say the cause (only one you know) and the fix. Give
   a time as a range.
-
-Any other name is unknown here: `use()` resolves to `null`, and `publish` says so in its `notes`.
