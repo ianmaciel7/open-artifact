@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { addExamples, childEnv, freePort, howToSee, parseArgs, removeCheckout, report, runningServer } from './preview-pr.mjs';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { addExamples, checkFolder, childEnv, claimFolder, freePort, howToSee, lockFolder, parseArgs, removeCheckout, report, runningServer, verifyCheckout } from './preview-pr.mjs';
 
 const PR = { number: 7, title: 'A change', body: '', headRefOid: 'abcdef0123456789', isCrossRepository: false, files: [] };
 
@@ -74,15 +76,261 @@ test('runningServer needs a live process and an address that answers', async () 
   }
 });
 
-test('removeCheckout deletes only a folder this script made', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'oa-preview-'));
+const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'preview-pr.mjs');
+/** A pid no system hands out. */
+const GONE = 2 ** 30;
+
+function git(cwd, ...args) {
+  const result = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, env: childEnv(), encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+/**
+ * A real repository that is its own `origin`, with one "pull request" (7), and a harness that runs the script's
+ * `main` against it in a process of its own: only `gh` and `npm` are stood in for.
+ */
+function world() {
+  const base = mkdtempSync(path.join(tmpdir(), 'oa-preview-'));
+  const repo = path.join(base, 'repo');
+  mkdirSync(path.join(repo, 'test-artifacts'), { recursive: true });
+  writeFileSync(path.join(repo, 'package-lock.json'), '{}\n');
+  writeFileSync(
+    path.join(repo, 'test-artifacts/home.mjs'),
+    "import { createServer } from 'node:http';\nconst port = Number(process.argv[3]);\ncreateServer((request, response) => response.end()).listen(port, '127.0.0.1', () => console.log(`Test artifacts (0): http://127.0.0.1:${port}/`));\n",
+  );
+  git(base, 'init', '--quiet', 'repo');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '--quiet', '-m', 'one');
+  const head = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'update-ref', 'refs/pull/7/head', head);
+  git(repo, 'remote', 'add', 'origin', repo);
+  const harness = path.join(base, 'harness.mjs');
+  writeFileSync(
+    harness,
+    `import { main } from ${JSON.stringify(pathToFileURL(SCRIPT).href)};
+const pr = { number: 7, title: 't', body: '', headRefOid: ${JSON.stringify(head)}, isCrossRepository: false, files: [] };
+const run = async () => {
+  if (process.env.T_STEP === 'fail') throw new Error('the build broke');
+  if (process.env.T_STEP === 'interrupt') { process.emit('SIGINT'); await new Promise((done) => setTimeout(done, 30000)); }
+  if (process.env.T_STEP === 'wait') { console.log('BUILDING'); await new Promise((done) => setTimeout(done, 60000)); }
+};
+main(process.argv.slice(2), { repo: ${JSON.stringify(repo)}, view: () => pr, run }).catch((error) => { console.error(error.message); process.exit(1); });
+`,
+  );
+  const env = (folder, more) => ({ ...childEnv(), OA_PREVIEW_DIR: folder, ...more });
+  const running = [];
+  return {
+    base,
+    repo,
+    head,
+    folder: path.join(base, 'preview'),
+    run: (folder, args = ['7', '--no-open'], more = {}) => spawnSync(process.execPath, [harness, ...args], { env: env(folder, more), encoding: 'utf8', timeout: 60000 }),
+    /** Starts a preview and resolves when it prints `until`. */
+    async start(folder, until, more = {}) {
+      const child = spawn(process.execPath, [harness, '7', '--no-open'], { env: env(folder, more), stdio: ['ignore', 'pipe', 'pipe'] });
+      running.push({ child, folder });
+      let output = '';
+      await new Promise((done, fail) => {
+        const read = (chunk) => {
+          output += chunk;
+          if (output.includes(until)) done();
+        };
+        child.stdout.on('data', read);
+        child.stderr.on('data', read);
+        child.once('exit', (code) => fail(new Error(`ended with ${code}:\n${output}`)));
+      });
+      return child;
+    },
+    async remove() {
+      for (const { child, folder } of running) {
+        let server = null;
+        try {
+          server = JSON.parse(readFileSync(path.join(folder, 'lock'), 'utf8')).server;
+        } catch {
+          // no lock left
+        }
+        if (child.exitCode === null && child.signalCode === null) {
+          const gone = new Promise((done) => child.once('exit', done));
+          child.kill();
+          await gone;
+        }
+        try {
+          if (server) process.kill(server);
+        } catch {
+          // already gone with its parent
+        }
+      }
+      rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    },
+  };
+}
+
+/** Someone's repository with work that is not committed, where the preview would put its checkout. */
+function someonesWork(folder) {
+  const checkout = path.join(folder, 'checkout');
+  mkdirSync(path.join(checkout, 'test-artifacts'), { recursive: true });
+  git(checkout, 'init', '--quiet');
+  writeFileSync(path.join(checkout, 'test-artifacts/notes.txt'), 'not committed');
+  writeFileSync(path.join(folder, 'built'), 'mine');
+  return () => {
+    assert.equal(readFileSync(path.join(checkout, 'test-artifacts/notes.txt'), 'utf8'), 'not committed');
+    assert.equal(readFileSync(path.join(folder, 'built'), 'utf8'), 'mine');
+    assert.deepEqual(readdirSync(folder).sort(), ['built', 'checkout']);
+  };
+}
+
+test('a folder the script did not mark is refused, and nothing in it changes', async () => {
+  const w = world();
   try {
-    assert.equal(removeCheckout(root), false);
-    mkdirSync(path.join(root, 'checkout/node_modules'), { recursive: true });
-    assert.throws(() => removeCheckout(root), /not made by this script/);
-    writeFileSync(path.join(root, 'preview-folder'), '');
-    assert.equal(removeCheckout(root), true);
-    assert.ok(!existsSync(path.join(root, 'checkout')));
+    const untouched = someonesWork(w.folder);
+    for (const args of [['7', '--no-open'], ['--clean']]) {
+      const result = w.run(w.folder, args);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /did not create it.*Nothing was changed/);
+      untouched();
+    }
+    // The empty marker an earlier version wrote does not count.
+    writeFileSync(path.join(w.folder, 'preview-folder'), '');
+    assert.match(w.run(w.folder, ['--clean']).stderr, /not written by this script/);
+  } finally {
+    await w.remove();
+  }
+});
+
+test('the repository, what contains it, its other checkouts, the home folder and a drive root are refused', async () => {
+  const w = world();
+  try {
+    const other = path.join(w.base, 'other');
+    git(w.repo, 'worktree', 'add', '--quiet', '--detach', other);
+    assert.throws(() => checkFolder(w.repo, w.repo), /repository this script runs from/);
+    assert.throws(() => checkFolder(w.base, w.repo), /repository this script runs from/);
+    assert.throws(() => checkFolder(other, w.repo), /inside the checkout/);
+    assert.throws(() => checkFolder(path.join(other, 'preview'), w.repo), /inside the checkout/);
+    assert.throws(() => checkFolder(homedir(), w.repo), /home folder|contains/);
+    assert.throws(() => checkFolder(path.parse(w.base).root, w.repo), /root of a drive/);
+    assert.match(w.run(w.repo).stderr, /Refusing to use/);
+    assert.deepEqual(readdirSync(w.repo).sort(), ['.git', 'package-lock.json', 'test-artifacts']);
+  } finally {
+    await w.remove();
+  }
+});
+
+test('a marked folder is still refused when its checkout is a link or has a branch checked out', async () => {
+  const w = world();
+  try {
+    const work = path.join(w.base, 'work');
+    mkdirSync(work);
+    writeFileSync(path.join(work, 'a.txt'), 'a');
+    const { checkout } = claimFolder(w.folder, w.repo);
+    symlinkSync(work, checkout, 'junction');
+    assert.throws(() => removeCheckout(w.folder, w.repo), /link or a file/);
+    assert.ok(existsSync(path.join(work, 'a.txt')));
+    rmSync(checkout, { recursive: true, force: true });
+    git(w.repo, 'worktree', 'add', '--quiet', '-b', 'work', checkout);
+    writeFileSync(path.join(checkout, 'package-lock.json'), 'edited');
+    assert.match(w.run(w.folder).stderr, /branch checked out/);
+    assert.equal(readFileSync(path.join(checkout, 'package-lock.json'), 'utf8'), 'edited');
+  } finally {
+    await w.remove();
+  }
+});
+
+test('verifyCheckout wants a working tree of this repository', async () => {
+  const w = world();
+  try {
+    const checkout = path.join(w.base, 'checkout');
+    mkdirSync(checkout);
+    assert.throws(() => verifyCheckout(checkout, w.repo), /not a preview checkout/);
+    writeFileSync(path.join(checkout, '.git'), 'gitdir: nowhere\n');
+    assert.throws(() => verifyCheckout(checkout, w.repo), /not a preview checkout/);
+  } finally {
+    await w.remove();
+  }
+});
+
+test('removeCheckout deletes the checkout of a folder the script made, and keeps the folder its own', async () => {
+  const w = world();
+  try {
+    assert.equal(removeCheckout(w.folder, w.repo), false);
+    const { checkout, marker } = claimFolder(w.folder, w.repo);
+    mkdirSync(path.join(checkout, 'node_modules'), { recursive: true });
+    assert.equal(removeCheckout(w.folder, w.repo), true);
+    assert.ok(!existsSync(checkout));
+    assert.ok(existsSync(marker));
+  } finally {
+    await w.remove();
+  }
+});
+
+test('a second run is refused while the first is building, and --clean too', async () => {
+  const w = world();
+  try {
+    const first = await w.start(w.folder, 'BUILDING', { T_STEP: 'wait' });
+    for (const args of [['7', '--no-open'], ['--clean']]) {
+      const second = w.run(w.folder, args);
+      assert.equal(second.status, 1, second.stdout);
+      assert.match(second.stderr, new RegExp(`already being prepared or shown.*process ${first.pid} `));
+    }
+    assert.ok(existsSync(path.join(w.folder, 'checkout/package-lock.json')));
+  } finally {
+    await w.remove();
+  }
+});
+
+test('a second run is refused while the first is serving', async () => {
+  const w = world();
+  try {
+    await w.start(w.folder, 'Ready in');
+    assert.ok(JSON.parse(readFileSync(path.join(w.folder, 'lock'), 'utf8')).server > 0);
+    assert.match(w.run(w.folder).stderr, /already being prepared or shown/);
+  } finally {
+    await w.remove();
+  }
+});
+
+test('a lock left by processes that are gone is replaced', async () => {
+  const w = world();
+  try {
+    claimFolder(w.folder, w.repo);
+    writeFileSync(path.join(w.folder, 'lock'), JSON.stringify({ token: 'old', pid: GONE, server: null }));
+    await w.start(w.folder, 'Ready in');
+    assert.notEqual(JSON.parse(readFileSync(path.join(w.folder, 'lock'), 'utf8')).token, 'old');
+    assert.ok(!existsSync(path.join(w.folder, 'lock.takeover')));
+  } finally {
+    await w.remove();
+  }
+});
+
+test('the lock is released when a step fails and when the run is interrupted', async () => {
+  const w = world();
+  try {
+    const failed = w.run(w.folder, undefined, { T_STEP: 'fail' });
+    assert.match(failed.stderr, /the build broke/);
+    assert.ok(existsSync(path.join(w.folder, 'preview-folder')));
+    assert.ok(!existsSync(path.join(w.folder, 'lock')));
+    const interrupted = w.run(w.folder, undefined, { T_STEP: 'interrupt' });
+    assert.equal(interrupted.status, 130, interrupted.stderr);
+    assert.ok(!existsSync(path.join(w.folder, 'lock')));
+  } finally {
+    await w.remove();
+  }
+});
+
+test('lockFolder keeps a lock with a live server or unreadable content, and releases only its own', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'oa-preview-'));
+  const file = path.join(root, 'lock');
+  try {
+    writeFileSync(file, JSON.stringify({ token: 'x', pid: GONE, server: process.pid }));
+    assert.throws(() => lockFolder(root), /already being prepared/);
+    writeFileSync(file, '');
+    assert.throws(() => lockFolder(root), /delete it/);
+    rmSync(file);
+    const lock = lockFolder(root);
+    writeFileSync(file, JSON.stringify({ token: 'someone else', pid: process.pid }));
+    lock.release();
+    assert.ok(existsSync(file));
+    assert.deepEqual(readdirSync(root), ['lock']);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
