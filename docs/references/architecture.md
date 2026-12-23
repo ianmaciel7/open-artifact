@@ -1223,7 +1223,8 @@ at a file that exists in this repository.
   inner shell at `/snapshot/<one-time credential>/` (`FrameSite.beginSnapshot`, claimed only while the visit lasts):
   a viewer of its own with the owner's level whose calls pass a read list (`SNAPSHOT_READS`) and are refused
   otherwise, with a quiet event stream (`hello` only, never the core's `connect()`: no peer, no reload). The shell
-  marks `<html data-open-artifacts-shell="revealed|problem">`, which is what the camera waits for. Pictures go to
+  marks `<html data-open-artifacts-shell="revealed|problem">`, which is what the camera waits for; until then
+  `shell.html` says "Loading the page…" (the Shell's cover is gone at the first report, before the page). Pictures go to
   `<root>/_agent/snapshots/`, which is never served, archived, duplicated, synced or counted as content.
   A hosted site takes no pictures; its MCP answers `snapshot` with an address (`core/mcp/tools.ts`, `#snapshotLink`: a
   page token with `s: 1`). For a `page` artifact both frame engines place that token as `snapshotViewer()` (`core.ts`):
