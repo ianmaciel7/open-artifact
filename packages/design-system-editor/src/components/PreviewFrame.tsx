@@ -27,6 +27,7 @@ import { useHostedFonts } from '../services/fonts.ts';
 import { liveScript, LivePropsLink } from '../lib/live-props.ts';
 import { previewErrorScript } from '../lib/preview-errors.ts';
 import { PREVIEW_FOCUS_HOLD } from '../lib/preview-focus.ts';
+import { previewFrameState, previewMarkup } from '../lib/preview-frame-state.ts';
 
 /** A library's script: its file, else the pinned CDN build of React 16–18 at an exact version, else none. */
 function libraryUrl(library: Library): string | null {
@@ -43,7 +44,7 @@ function previewDocument(component: string, preview: string, head: string, id: s
   const report = previewErrorScript(id);
   const reset = '<style>html,body{margin:0}</style>';
   const inject = `${base}${report}${PREVIEW_FOCUS_HOLD}${reset}${head}`;
-  const body = preview.replace(/^\s*<!--\s*@dsCard[\s\S]*?-->\s*/, '');
+  const body = previewMarkup(preview);
   const match = /<head(\s[^>]*)?>/i.exec(body);
   if (match) return `${body.slice(0, match.index + match[0].length)}${inject}${body.slice(match.index + match[0].length)}`;
   return `<!doctype html><html><head><meta charset="utf-8">${inject}</head><body>${body}</body></html>`;
@@ -112,7 +113,7 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
   const layoutWidth = designWidth ?? marker?.width;
   const minHeight = height ?? marker?.height ?? 120;
   const [contentHeight, setContentHeight] = useState(0);
-  const rowHeight = Math.max(minHeight, contentHeight);
+  const { hasPreview, shouldMount, rowHeight } = previewFrameState(preview, visible, minHeight, contentHeight);
   const observer = useRef<ResizeObserver | null>(null);
   useEffect(() => () => observer.current?.disconnect(), []);
   const fit = () => {
@@ -120,6 +121,8 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
     const body = frame.current?.contentDocument?.body;
     if (!body) return;
     const measure = () => {
+      // A body that is no longer the frame's (the markup was replaced or removed) says nothing.
+      if (frame.current?.contentDocument?.body !== body) return;
       const bottom = Math.ceil(body.getBoundingClientRect().height);
       setContentHeight(Math.min(4000, bottom));
     };
@@ -161,8 +164,14 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
     return () => window.removeEventListener('message', onMessage);
   }, [id]);
 
-  const srcDoc = useMemo(() => (preview && visible ? previewDocument(component, preview, head, id) : null), [preview, visible, component, head, id]);
+  const srcDoc = useMemo(() => (preview && shouldMount ? previewDocument(component, preview, head, id) : null), [preview, shouldMount, component, head, id]);
   useEffect(() => setError(null), [srcDoc]);
+  // Markup that is gone takes its measured height with it.
+  useEffect(() => {
+    if (hasPreview) return;
+    observer.current?.disconnect();
+    setContentHeight(0);
+  }, [hasPreview]);
 
   const scale = layoutWidth && width ? Math.min(1, width / layoutWidth) : 1;
   const frameWidth = layoutWidth && width ? layoutWidth : width;
@@ -180,7 +189,7 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
           style={{ width: frameWidth, height: rowHeight, transform: `scale(${scale})`, transformOrigin: '0 0' }}
         />
       ) : null}
-      {preview === undefined ? <div className="flex size-full items-center justify-center text-[12px] text-fg-subtle">No preview</div> : null}
+      {!hasPreview ? <div className="flex size-full items-center justify-center text-[12px] text-fg-subtle">No preview</div> : null}
       {error ? (
         <div className="absolute inset-x-2 bottom-2 flex items-center gap-2 rounded-lg bg-surface/95 px-2 py-1.5 text-[12px] text-fg shadow-popup">
           <AlertTriangle className="size-3.5 shrink-0 text-danger" />
