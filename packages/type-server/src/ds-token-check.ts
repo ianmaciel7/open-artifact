@@ -13,6 +13,8 @@ export function installedTokenFindings(files: ReadonlyMap<string, string>): Chec
   } catch {
     return []; // The main design check reports a malformed canvas index.
   }
+  // No designSystems key at all means no installed systems; an artboard can still load a removed copy.
+  if (records === undefined) records = [];
   if (!Array.isArray(records)) return [];
   const findings: CheckFinding[] = [];
   const seen = new Set<string>();
@@ -257,7 +259,7 @@ function missingCopyFindings(files: ReadonlyMap<string, string>, namespaces: rea
         level: 'warning',
         message: gone
           ? `Removed design system in use: this artboard loads ${listed}, but the design no longer has the ds/${folder}/ copy or its designSystems record, so its styles and components do not load. Install the system again, or ask the person before taking those tags out of this artboard; check did not change any files.`
-          : `Missing design system file: this artboard loads ${listed}, which the ds/${folder}/ copy does not have, so it does not load. Copy the file from the system again (open-artifacts ds-sync), or change the tag to the file its README now names; check did not change any files.`,
+          : `Missing design system file: this artboard loads ${listed}, which the ds/${folder}/ copy does not have, so it does not load. Copy the file from the system's own folder into ds/${folder}/ again, install the system again, or change the tag to the file its README now names; check did not change any files.`,
       });
     }
   }

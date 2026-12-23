@@ -284,6 +284,20 @@ test('one file the copy no longer has is named on the artboard that loads it, al
   assert.match(found[0]!.message, /^Missing design system file: /);
   assert.match(found[0]!.message, /ds\/acme\/components\/bundle\.js/);
   assert.doesNotMatch(found[0]!.message, /tokens\.css/);
+  // ds-sync only compares the files a copy still has, so it cannot bring this one back.
+  assert.doesNotMatch(found[0]!.message, /ds-sync/);
+  assert.match(found[0]!.message, /from the system's own folder/);
+  assert.match(found[0]!.message, /install the system again/);
+});
+test('a canvas.json with no designSystems key still warns about an artboard that loads a removed copy', () => {
+  const files = inUse();
+  for (const path of [...files.keys()]) if (path.startsWith('ds/')) files.delete(path);
+  const { designSystems: _, ...canvas } = JSON.parse(files.get('canvas.json')!);
+  files.set('canvas.json', JSON.stringify(canvas));
+  const found = removed(files);
+  assert.equal(found.length, 1);
+  assert.match(found[0]!.message, /^Removed design system in use: /);
+  assert.match(found[0]!.message, /ds\/acme\/tokens\.css/);
 });
 test('an artboard whose design system files are all there, or that loads none, is not warned', () => {
   assert.deepEqual(removed(inUse()), []);
