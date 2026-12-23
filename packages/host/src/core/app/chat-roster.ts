@@ -1,6 +1,7 @@
 import { randomId } from '../crypto.ts';
 import { httpError } from '../http.ts';
 import type { SqlDriver } from '../types.ts';
+import { ACTIVE_CHAT_MEMBER } from '../mcp/chat.ts';
 
 const aliasPattern = /^[a-z][a-z0-9_-]{0,31}$/i;
 const invalid = (message: string) => httpError('invalid_argument', message, { status: 400 });
@@ -44,7 +45,8 @@ export async function manageChatRoster(
     .filter(g => { try { return (JSON.parse(g.scopes) as unknown[]).includes('comments'); } catch { return false; } })
     .map(async g => ({ ...g, ref: await reference(artifactId, g.grant_id) })));
   const members = await driver.all<Member>(
-    "SELECT participant_id AS id, alias, label, client_id FROM artifact_chat_members WHERE artifact_id = ? AND disabled_at IS NULL ORDER BY alias",
+    'SELECT m.participant_id AS id, m.alias, m.label, m.client_id FROM artifact_chat_members m WHERE m.artifact_id = ? AND ' +
+    ACTIVE_CHAT_MEMBER + ' ORDER BY m.alias',
     [artifactId],
   );
   if (body.action === 'roster_options') {
@@ -58,6 +60,12 @@ export async function manageChatRoster(
   const alias = body.alias;
   const selected = candidates.find(g => g.ref === body.connection);
   if (typeof alias !== 'string' || !aliasPattern.test(alias) || !selected) throw invalid('Choose an authorized connection and a valid @alias.');
+  // A member whose grant was revoked is no longer listed, so the owner could not remove it: release its alias here.
+  await driver.run(
+    "UPDATE artifact_chat_members AS m SET disabled_at = ? WHERE m.artifact_id = ? AND m.client_id <> '' AND m.disabled_at IS NULL " +
+    'AND NOT (' + ACTIVE_CHAT_MEMBER + ')',
+    [now, artifactId],
+  );
   const { changes } = await driver.run(
     'INSERT INTO artifact_chat_members (artifact_id, participant_id, alias, label, user_id, client_id, grant_id) ' +
     'SELECT ?, ?, ?, ?, g.user_id, g.client_id, g.token_id FROM oauth_grants g JOIN agent_tokens t ON t.id = g.token_id ' +
