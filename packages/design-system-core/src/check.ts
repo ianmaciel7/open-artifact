@@ -4,6 +4,7 @@
  * their paths matter here.
  */
 
+import { unclosedUsageMarkers } from './generate.ts';
 import { normalizeTokens } from './tokens.ts';
 import {
   COMPONENT_NAME,
@@ -175,7 +176,11 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
     if (role === 'font' && !/\.(woff2?|ttf|otf|ttc)$/i.test(path)) add(path, 'warning', 'fonts/ holds font binaries only.');
   }
 
-  const { overflow } = listSections(files);
+  const { readme, overflow } = listSections(files);
+  const readmeText = readme ? files.get(readme.path) : undefined;
+  if (readme && readmeText !== undefined && unclosedUsageMarkers(readmeText)) {
+    add(readme.path, 'warning', 'An "open-artifacts:usage" opening marker has no closing marker; the text after it is kept as written. Delete that marker line.');
+  }
   if (overflow.length) add(overflow[0]!, 'info', `More than ${MAX_SECTIONS} sections; ${overflow.length} stay files.`);
   if (!files.has('components/Cover/preview.html')) add('components/Cover/preview.html', 'info', 'No cover: Overview opens with the brand book.');
   return out;

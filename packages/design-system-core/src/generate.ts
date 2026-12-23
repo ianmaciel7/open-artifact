@@ -24,19 +24,75 @@ export const USAGE_END = '<!-- /open-artifacts:usage -->';
  */
 const LEGACY_USAGE = { start: '<!-- open-artifact:usage (generated, do not edit) -->', end: '<!-- /open-artifact:usage -->' } as const;
 
-/** The README without its generated block. */
+const MARKERS = [
+  { start: USAGE_START, end: USAGE_END },
+  LEGACY_USAGE,
+] as const;
+
+/** A code fence's opening or closing line: up to three spaces, then three or more backticks or tildes. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+/**
+ * The generated blocks of a README, as `[from, to)` ranges: an opening marker on a line of its own, outside any code
+ * fence, up to the first closing marker of the same pair after it with no other opening marker between, also on a line
+ * of its own and outside a fence. An opening marker with no closing marker is not a block, so the author's text after
+ * it is never cut; neither is a marker quoted in prose or in a fenced example.
+ */
+function usageBlocks(readme: string): { blocks: Array<[number, number]>; unclosed: number } {
+  const blocks: Array<[number, number]> = [];
+  let unclosed = 0;
+  let fence: { char: string; size: number } | null = null;
+  let open: { at: number; end: string } | null = null;
+  let at = 0;
+  while (at < readme.length) {
+    const next = readme.indexOf('\n', at);
+    const lineEnd = next < 0 ? readme.length : next + 1;
+    const line = readme.slice(at, lineEnd).replace(/\r?\n$/, '');
+    const fenced = FENCE.exec(line);
+    if (fence) {
+      if (fenced && fenced[1]![0] === fence.char && fenced[1]!.length >= fence.size && !fenced[2]!.trim()) fence = null;
+    } else if (fenced && !(fenced[1]![0] === '`' && fenced[2]!.includes('`'))) {
+      fence = { char: fenced[1]![0]!, size: fenced[1]!.length };
+    } else {
+      const text = line.trim();
+      const pair = MARKERS.find((marker) => marker.start === text);
+      // A later opening marker starts the block afresh: the one before it never closed, and stays the author's text.
+      if (pair) {
+        if (open) unclosed += 1;
+        open = { at, end: pair.end };
+      } else if (open && text === open.end) {
+        blocks.push([open.at, at + line.length]);
+        open = null;
+      }
+    }
+    at = lineEnd;
+  }
+  return { blocks, unclosed: unclosed + (open ? 1 : 0) };
+}
+
+/** How many opening markers of the README's generated block never close (the page leaves their text as written). */
+export function unclosedUsageMarkers(readme: string): number {
+  return usageBlocks(readme).unclosed;
+}
+
+/**
+ * The README without its generated blocks. Text outside them is kept; a README whose only marker never closes comes
+ * back exactly as it was.
+ */
 export function stripUsageBlock(readme: string): string {
-  const legacy = !readme.includes(USAGE_START) && readme.includes(LEGACY_USAGE.start);
-  const [startMark, endMark] = legacy ? [LEGACY_USAGE.start, LEGACY_USAGE.end] : [USAGE_START, USAGE_END];
-  const start = readme.indexOf(startMark);
-  if (start < 0) {
+  const { blocks } = usageBlocks(readme);
+  if (!blocks.length) {
+    if (MARKERS.some((marker) => readme.includes(marker.start))) return readme;
     // Published systems delimit the generated tail with a rule and these exact headings.
     const marker = /(?:^|\r?\n)---\r?\n\s*## Consuming this system \(generated — do not edit\)\s*(?:\r?\n|$)/.exec(readme);
     return marker ? readme.slice(0, marker.index).trimEnd() + '\n' : readme;
   }
-  const end = readme.indexOf(endMark, start);
-  const tail = end < 0 ? '' : readme.slice(end + endMark.length);
-  return `${readme.slice(0, start).trimEnd()}${tail.trim() ? `\n\n${tail.trim()}` : ''}\n`;
+  let out = readme.slice(0, blocks[0]![0]).trimEnd();
+  blocks.forEach(([, to], i) => {
+    const rest = readme.slice(to, blocks[i + 1]?.[0] ?? readme.length).trim();
+    if (rest) out += `\n\n${rest}`;
+  });
+  return `${out}\n`;
 }
 
 /** The README with `block` as its generated block (replacing any previous one). */

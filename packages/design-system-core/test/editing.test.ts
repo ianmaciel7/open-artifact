@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   addEntry,
   buildApiCards,
+  checkDesignSystem,
   contrastPairs,
   contrastRatio,
   emptySystemIndex,
@@ -17,6 +18,7 @@ import {
   stripUsageBlock,
   updateStyle,
   withUsageBlock,
+  USAGE_END,
   USAGE_START,
 } from '../src/index.ts';
 
@@ -131,6 +133,56 @@ describe('generated files', () => {
     assert.ok(!next.includes('Old block') && !next.includes('open-artifact:usage'));
     assert.equal(next.split(USAGE_START).length, 2);
     assert.ok(next.includes('New block'));
+  });
+
+  it('keeps the author\'s text after an opening marker that has no closing marker, byte for byte', () => {
+    const legacyStart = '<!-- open-artifact:usage (generated, do not edit) -->';
+    for (const eol of ['\n', '\r\n']) {
+      for (const start of [USAGE_START, legacyStart]) {
+        const readme = ['# Acme', '', 'Rules.', '', start, 'Half a block', '', '## Voice', '', 'Short sentences.', ''].join(eol);
+        assert.equal(stripUsageBlock(readme), readme, 'nothing is cut when the block never closes');
+        const once = withUsageBlock(readme, 'Block one');
+        assert.ok(once.includes('Short sentences.') && once.includes('Block one'));
+        const twice = withUsageBlock(once, 'Block one');
+        assert.equal(twice, once, 'a second generate writes the same bytes');
+        // The README's last line break is written as \n before the block, as for any README.
+        assert.equal(stripUsageBlock(twice), `${readme.trimEnd()}\n`, 'and the notes survive every later generate');
+      }
+    }
+  });
+
+  it('warns about an opening marker that never closes, and only then', () => {
+    const index = JSON.stringify({ ...emptySystemIndex('Acme'), createdOnFiles: true });
+    const warned = (readme: string): boolean => checkDesignSystem(new Map([['design-system.json', index], ['README.md', readme]]))
+      .some((finding) => finding.file === 'README.md' && finding.level === 'warning' && /closing marker/.test(finding.message));
+    assert.equal(warned(`# Acme\n\n${USAGE_START}\nNotes.\n`), true);
+    assert.equal(warned(withUsageBlock(`# Acme\n\n${USAGE_START}\nNotes.\n`, 'Block')), true, 'the block written after it does not close it');
+    assert.equal(warned(withUsageBlock('# Acme\n\nNotes.\n', 'Block')), false);
+    assert.equal(warned(`# Acme\n\n\`\`\`\n${USAGE_START}\n\`\`\`\n`), false, 'a fenced example is not a marker');
+  });
+
+  it('leaves a usage block quoted inside a code fence to the author', () => {
+    const readme = `# Acme\n\nThe page writes this block:\n\n\`\`\`md\n${USAGE_START}\nExample\n${USAGE_END}\n\`\`\`\n\nKeep it.\n`;
+    assert.equal(stripUsageBlock(readme), readme);
+    const once = withUsageBlock(readme, 'Real block');
+    assert.equal(stripUsageBlock(once), readme);
+    assert.equal(withUsageBlock(once, 'Real block'), once);
+  });
+
+  it('leaves a marker written inside a line of prose to the author', () => {
+    const readme = `# Acme\n\nNever edit below \`${USAGE_START}\` by hand.\n`;
+    assert.equal(stripUsageBlock(readme), readme);
+  });
+
+  it('removes every generated block, current and legacy, and keeps the notes between them', () => {
+    const legacy = '<!-- open-artifact:usage (generated, do not edit) -->\nOld\n<!-- /open-artifact:usage -->';
+    const current = `${USAGE_START}\nStale\n${USAGE_END}`;
+    const readme = `# Acme\n\nRules.\n\n${legacy}\n\nMiddle note.\n\n${current}\n\nLast note.\n\n${current}\n`;
+    assert.equal(stripUsageBlock(readme), '# Acme\n\nRules.\n\nMiddle note.\n\nLast note.\n');
+    const next = withUsageBlock(readme, 'Fresh');
+    assert.equal(next.split(USAGE_START).length, 2);
+    assert.ok(!next.includes('Stale') && !next.includes('Old') && next.includes('Middle note.') && next.includes('Last note.'));
+    assert.equal(withUsageBlock(next, 'Fresh'), next);
   });
 
   it('writes token and component cards', () => {
