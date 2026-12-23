@@ -60,7 +60,7 @@ function CellPicture({ cell }: { cell: Cell }) {
   return (
     <span className="oa-folder-cell" data-kind="artifact" style={typeStyle(artifact.type)}>
       {url !== null && !broken ? (
-        <img src={url} alt="" draggable={false} loading="lazy" onError={() => setBroken(true)} />
+        <img src={url} alt="" draggable={false} loading="lazy" decoding="async" onError={() => setBroken(true)} />
       ) : (
         <span className="oa-folder-cell-glyph">
           <TypeIcon type={artifact.type} size={16} />

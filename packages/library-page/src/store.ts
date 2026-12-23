@@ -614,8 +614,15 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
               const url = await api.preview(next.id);
               if (typeof url !== 'string') throw new Error('no address');
               const jpeg = await capture(url, next.type, signal);
+              // Still the page that was pictured: watched, listed, the same revision, its picture not chosen since.
+              // Otherwise the picture is not saved (a changed revision is taken again on the next turn).
+              const current = () => {
+                const now = get().artifacts.find((a) => a.id === next.id);
+                return !signal.aborted && now !== undefined && !now.picked && now.updatedAt === next.updatedAt;
+              };
+              if (!current()) continue;
               const saved = await api.saveThumbnail(next.id, next.updatedAt, jpeg);
-              patch(next.id, { thumbnail: saved ?? next.updatedAt });
+              if (current()) patch(next.id, { thumbnail: saved ?? next.updatedAt });
             } catch (error) {
               if (!signal.aborted) console.warn(`Open Artifacts page: no thumbnail for ${next.root}:`, error);
             }
