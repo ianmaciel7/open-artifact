@@ -1977,6 +1977,8 @@ type Any = any;
   const DEV_RESTARTS = 3;
   /** The longest answer the field takes (the server's limit, dev.ts). */
   const DEV_ANSWER_MAX = 4000;
+  /** How long what an answer got (written, or why not) is said above the list, however often it is drawn again. */
+  const DEV_NOTICE_MS = 8000;
   /** The agent's confidence words, as the panel says them (a map: a word that is not one of these says nothing). */
   const DEV_CONF = new Map([
     ['certo', 'Tenho certeza'],
@@ -2002,8 +2004,12 @@ type Any = any;
     drafts: new Map<string, string>(),
     /** The question whose answer is on its way; no other is sent meanwhile. */
     sending: null as string | null,
-    /** Said once above the next list (an answer was written, or the question changed under it). */
+    /**
+     * Said above the list (an answer was written, or the question changed under it) until `noticeUntil`: the write's
+     * own `db` event draws the list again right away.
+     */
     notice: '',
+    noticeUntil: 0,
   };
 
   /** An element with a class and, when given, its text (always as text, never as markup). */
@@ -2232,8 +2238,7 @@ type Any = any;
   function drawDev(items: DevDuvida[], total: number, more: boolean): void {
     if (!dev.body) return;
     dev.drawn = true;
-    const said = dev.notice ? `${dev.notice} ` : '';
-    dev.notice = '';
+    const said = dev.notice && Date.now() < dev.noticeUntil ? `${dev.notice} ` : '';
     const field = devFieldInFocus();
     const inBody = devHasFocus() && document.activeElement !== dev.panel && !!dev.body.contains(document.activeElement);
     if (dev.note) dev.note.textContent = items.some((item) => !!item.sha256) ? DEV_NOTE_ANSWER : DEV_NOTE_READ;
@@ -2271,6 +2276,12 @@ type Any = any;
     dev.body.replaceChildren(devState('Não foi possível carregar as dúvidas.'), retry);
   }
 
+  /** Has `text` said above the next lists ({@link DEV_NOTICE_MS}). */
+  function devSay(text: string): void {
+    dev.notice = text;
+    dev.noticeUntil = Date.now() + DEV_NOTICE_MS;
+  }
+
   /**
    * Writes the owner's answer to one question, then reads the list again. The server checks everything again (who,
    * the document, that it is still the one read): what it refuses is said in the row, or takes the panel away.
@@ -2283,6 +2294,7 @@ type Any = any;
       return;
     }
     dev.sending = item.id;
+    dev.notice = '';
     const read = dev.read;
     const hadFocus = devHasFocus();
     const inField = hadFocus && document.activeElement === made.field;
@@ -2309,12 +2321,12 @@ type Any = any;
     if (!dev.open) return;
     if (status === 200) {
       dev.drafts.delete(item.id);
-      dev.notice = 'Resposta gravada.';
+      devSay('Resposta gravada.');
       return void loadDev();
     }
     if (status === 409 || status === 404) {
       // Someone else answered or changed it meanwhile: nothing was written over it.
-      dev.notice = 'Uma dúvida mudou antes de a resposta chegar, e nada foi gravado. Confira a lista.';
+      devSay('Uma dúvida mudou antes de a resposta chegar, e nada foi gravado. Confira a lista.');
       return void loadDev();
     }
     const why =
@@ -2325,7 +2337,7 @@ type Any = any;
           : 'Não foi possível gravar a resposta. Tente de novo.';
     // The list was read again while this was on its way: its rows are new ones, so it is said above them.
     if (read !== dev.read) {
-      dev.notice = why;
+      devSay(why);
       return void loadDev();
     }
     for (const c of made.controls) c.disabled = false;

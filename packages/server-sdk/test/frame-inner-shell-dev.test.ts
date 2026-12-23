@@ -865,6 +865,12 @@ describe('the Dev panel: answering a question', () => {
     assert.equal(state(shell), 'Resposta gravada. 1 dúvida aberta');
     assert.equal(asks(shell)[0]!.all().find((e) => e.tagName === 'H3')!.textContent, 'Question 2?');
     assert.deepEqual(picks(asks(shell)[0]!).map((b) => b.disabled), [false, false], 'the next question can be answered');
+    // The write's own db event draws the list again right after: what was said stays.
+    const reads = shell.fetched.length;
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => shell.fetched.length > reads, 'the list read again');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(state(shell), 'Resposta gravada. 1 dúvida aberta');
   });
 
   it('typed text is sent trimmed by Enviar and by Ctrl+Enter; a blank answer is not sent', async () => {
