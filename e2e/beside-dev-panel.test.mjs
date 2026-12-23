@@ -3,7 +3,7 @@
 //
 // The comment views are mounted as the frame's shell mounts them, under its own stylesheet, with the room the panel
 // takes on the left, on the right or on neither side: the list of names an @ opens is at the @, inside the page's area,
-// and the menu and tooltips of a card stay in it too.
+// and the menu and tooltips of a card stay in it too; a pin that is dragged lands at the page's own point.
 //
 // The Chat pane talks to an API that answers when the test says so. Closed while a message is on its way and opened
 // again, it sends it once; a directed reply comes back as the reply it was, and tried again it is the same message; an
@@ -72,9 +72,10 @@ describe('the comment views beside the Dev panel', { skip }, () => {
         const at = '2026-01-01T00:00:00Z';
         const ui = window.__openArtifactsFrameComments.mount(document.getElementById('comments-ui'), {
           cap: async () => ({}), sendToAgent: async () => ({}), refresh: async () => {}, agent: () => ({ available: true, name: 'Helper', wakesIdle: true }),
-          activeChanged() {}, listChanged() {}, modeChanged() {}, composingChanged() {}, reveal() {}, toast() {},
+          activeChanged() {}, listChanged() {}, modeChanged() {}, composingChanged() {}, reveal() {}, toast() {}, move: (id, to) => { window.moved = { id, ...to }; },
         }, {});
         ui.setMode(true);
+        ui.setMovable(true);
         ui.setThreads([{ id: 't1', anchor: { a: 1 }, label: 'Title', resolved: false, agent: null, messages: [{ id: 'm1', author: { kind: 'person', name: 'Ana' }, text: 'Look', at }] }]);
       </script>`),
       '/app.js': ['text/javascript', app],
@@ -105,6 +106,20 @@ describe('the comment views beside the Dev panel', { skip }, () => {
         await ctx.page.press('Escape');
         await run('(ui.close(), true)');
       }
+    });
+
+    it(`the panel ${name}: a pin dragged is moved to the page's own point under it`, T, async () => {
+      await dock(left, right);
+      await run("(window.moved = null, ui.setPlaced({ t1: { x: 100, y: 300 } }), true)");
+      await shown('[data-comment-pin="t1"]');
+      const pin = await rect('[data-comment-pin="t1"]');
+      const from = [(pin.left + pin.right) / 2, (pin.top + pin.bottom) / 2];
+      inside(pin, left, left + 140, 'the pin');
+      await ctx.page.dragMouse(from, [from[0] + 60, from[1] + 40]);
+      await until('!!window.moved');
+      const { id, x, y } = await run('window.moved');
+      assert.equal(id, 't1');
+      assert.ok(Math.abs(x - 160) <= 1 && Math.abs(y - 340) <= 1, `moved to ${x}, ${y}`);
     });
 
     it(`the panel ${name}: a card's menu and tooltips stay in the page's area`, T, async () => {

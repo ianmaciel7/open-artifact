@@ -289,6 +289,28 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     assert.ok(await ctx.page.waitFor(`${IN_PAGE} && document.querySelector('[data-open-artifacts-hover-tag]')?.style.display !== 'block'`, 10000), 'Esc did not leave inspect mode');
   });
 
+  it('loaded again with the panel open, it is open again beside the page; on a narrow window it is closed, its button there', T, async () => {
+    const at = await barPoint();
+    await ctx.page.click(at.x, at.y);
+    await waitShell("!document.getElementById('devPanel').hidden");
+    const reload = async width => {
+      await ctx.page.cdp('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+      await inBar('(window.before = true)');
+      await ctx.page.cdp('Page.reload');
+      assert.ok(await ctx.page.waitFor(`window === top && !window.before && !!${BAR}`, 15000), 'the page did not load again');
+      await waitShell("!!document.getElementById('devPanel')");
+    };
+    await reload(1280);
+    await waitShell("!document.getElementById('devPanel').hidden");
+    assert.equal(await inShell("document.getElementById('devPanel').getBoundingClientRect().width"), 420);
+    assert.equal(await barExpanded(), 'true');
+    await reload(500);
+    await sleep(1000);
+    assert.equal(await panelOpen(), false);
+    assert.equal(await barExpanded(), 'false');
+    await ctx.page.cdp('Emulation.clearDeviceMetricsOverride');
+  });
+
   it('a page with no `duvidas` has the Dev button all the same (a note can be written), and its panel closed', T, async () => {
     const plain = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.daemon.store.require(ctx.plainUrl).id}`, { ready: `${IN_PAGE} && !!document.getElementById('save')`, ignore: [/favicon\.ico/] });
     await sleep(500);
