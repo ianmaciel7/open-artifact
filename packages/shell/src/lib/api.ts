@@ -122,7 +122,7 @@ export interface OpenResult {
   shownInHarness?: boolean;
 }
 
-/** Whether every item has what Switch artifact reads, under an id of its own (no id would be a broken link). */
+/** Whether every item has what Switch artifact and the Trash read, under an id of its own (no id would be a broken link). */
 function isArtifactList(items: unknown[]): items is ArtifactView[] {
   const ids = new Set<string>();
   const text = (value: unknown) => typeof value === 'string';
@@ -450,8 +450,10 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     remove: (id) => call<DeleteResult>(LIBRARY_ROUTES.delete, { body: { id } }),
     restore: (id) => call<ArtifactView>(LIBRARY_ROUTES.restore, { body: { id } }),
     async trashed() {
-      const out = await call<{ artifacts?: ArtifactView[] }>(LIBRARY_ROUTES.artifacts, { query: { trashed: '1' } });
-      return Array.isArray(out.artifacts) ? out.artifacts : [];
+      const out = await call<{ artifacts?: unknown }>(LIBRARY_ROUTES.artifacts, { query: { trashed: '1' } });
+      // As `artifacts`: a failed read is not an empty trash.
+      if (!Array.isArray(out.artifacts) || !isArtifactList(out.artifacts)) throw new ApiError('error', 'The site sent no trash list.', 200);
+      return out.artifacts;
     },
     purge: (id) => call<{ purged: string }>('artifacts.purge', { body: { id } }),
     emptyTrash: (plan) => call<TrashEmptyPreview | TrashEmptyResult>(LIBRARY_ROUTES.trashEmpty, { body: plan === undefined ? {} : { plan, confirm: true } }),

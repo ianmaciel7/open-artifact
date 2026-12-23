@@ -20,3 +20,15 @@ export const REQUESTS = {
   resyncFromCode:
     'Resync this design system from its code (it has `editing: "code"`) using the design-system skill’s reference/from-code.md. Tell me which repository, ref and package tokens.json `meta` recorded last time (provenance only, not a source to read), then ask me once which repository, branch and package to read now. Update tokens, text styles, fonts and components to match, and keep the README and notes. Running the repository’s install or build needs my separate go-ahead, asked for again for this code: an earlier go-ahead does not carry over, and this request is not that go-ahead. List what changed since the last sync.',
 } as const;
+
+/**
+ * What the page says before it sends {@link REQUESTS.finishSetup}, as Claude's help article says it of the same
+ * button ("Move from standalone Claude Design to Claude"): the reorganization can't be undone, the system's own
+ * navigation or interactive pages may not come back as they were, and a duplicate made first keeps a copy.
+ */
+export const FINISH_SETUP_NOTICE = {
+  title: 'Finish setting up?',
+  description:
+    'This asks the agent to reorganize the files of this design system so you can preview and edit its sections. Undo can’t take it back, and your own navigation or interactive pages may not come back as they were. To keep a copy, duplicate the design system first.',
+  confirmLabel: 'Finish setting up',
+} as const;

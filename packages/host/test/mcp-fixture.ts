@@ -36,6 +36,18 @@ export function pkce(): { verifier: string; challenge: string } {
   return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
 }
 
+/**
+ * Where the consent form's answer sends the browser: a loopback client's redirect (`Location`), an https client's page
+ * that goes on by itself (`Refresh`). Never both.
+ */
+export function sentBackTo(answer: Response): URL {
+  const location = answer.headers.get('location');
+  const refresh = /^0;url=(.+)$/.exec(answer.headers.get('refresh') ?? '')?.[1];
+  if (answer.status === 303 && location && !refresh) return new URL(location);
+  if (answer.status === 200 && refresh && !location) return new URL(refresh);
+  throw new Error(`not sent back to the client: ${answer.status}, location ${location}, refresh ${refresh}`);
+}
+
 const TYPES: McpTypeInfo[] = [
   {
     id: 'whiteboard',
@@ -293,7 +305,7 @@ export async function makeMcpHost(
       const page = await host.fetch(`/oauth/authorize?${new URLSearchParams(params)}`, { cookie });
       if (page.status !== 200) throw new Error(`consent page: ${page.status} ${await page.text()}`);
       const approved = await host.fetch('/oauth/authorize', { cookie, origin: APP, form: { ...params, decision: 'approve' } });
-      const location = new URL(approved.headers.get('location') ?? '');
+      const location = sentBackTo(approved);
       const code = location.searchParams.get('code');
       if (!code) throw new Error(`no code: ${location.href}`);
       const token = await host.fetch('/oauth/token', { form: { grant_type: 'authorization_code', code, client_id: clientId, redirect_uri: redirectUri, code_verifier: verifier, resource: mcp.resource } });

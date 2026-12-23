@@ -625,8 +625,11 @@ at a file that exists in this repository.
   `folder_refs_invalid`; the view resolves each by id to `available` with its title and folder, or `trashed` /
   `missing` with neither; never sent to a site; `folder ref` / `unref` in `cli-folders.ts`), and `checkpoint`
   (`FolderCheckpoint`: `next`, `decisions`, `questions`, `sources` chosen among `refs`, `at`; `FOLDER_CHECKPOINT_LIMITS`;
-  refused with 400 `folder_checkpoint_invalid`; `FolderStore.checkpointView` resolves each source as `refs` are, with
-  `revision: 'current'`; never sent to a site; `folder checkpoint` / `handoff` and `folderHandoffText`). `FolderStore.view` adds the
+  refused with 400 `folder_checkpoint_invalid`; `contentPrint`, each source's fingerprint when recorded (`contentPrint`
+  in `content-print.ts`: a hash of each content file's path, size and modification time, `null` when a listing or a stat
+  fails or the walk's bounds are passed), read fresh through the `contentOf` the daemon gives `FolderStore`;
+  `FolderStore.checkpointView` resolves each source as `refs` are, with `revision: 'current'` and `sinceCheckpoint`
+  (`unchanged` / `changed` / `unknown`), never the recorded fingerprints; never sent to a site; `folder checkpoint` / `handoff` and `folderHandoffText`). `FolderStore.view` adds the
   rule-derived fields (`shared`, `sharedBy`, `home` through `folderHomeOf`, `refs` through `FolderStore.refViews`), and `FolderShares.extendView` (wired as
   `FolderStore.extend`) the share state (`shares` with `behind`, `behindBy`, `unsent`, `suggested`, `can` `share`). A
   share covers the folder's tree minus `excluded` (`folderShareContent`). To a share service (`snapshot.folders`) it
@@ -1613,7 +1616,10 @@ How the person has it is kept in that origin's `localStorage` (`open-artifacts.d
 `bridge.ts` closes the Chat pane or the panel when the other opens; on a page with the panel the Chat draft
 outlives its pane (`ask-draft.ts`). The button only places the panel; who may read and answer is the frame server's rule
 (`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`; the owner's notes, `frame/dev-notes.ts`:
-`GET` and `POST api/frame/dev/notes`). The Shell covers the frame while its document loads and lifts the cover on the page's
+`GET` and `POST api/frame/dev/notes`). The panel's counters come from the same reads: the `total` of the open questions
+and the `counts` by status of `GET api/frame/dev/andamento` (whole, where `items` is cut). Its colours, sizes and controls
+are the Shell's (`packages/ui` `styles.css` and `button.tsx`) copied into `client/shell.css`, whose document does not load
+that package; a test compares the colours. The Shell covers the frame while its document loads and lifts the cover on the page's
 first report, on `load` for a static page, or `FRAME_READY_FALLBACK_MS` after `load`. A static page never reports, so
 a document it navigates to shows at once, with no cover. A new frame that gets neither `load` nor a report within
 `FRAME_LOAD_TIMEOUT_MS` of visible time keeps loading under its cover, with a notice over it that says so and offers
