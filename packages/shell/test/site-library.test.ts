@@ -252,6 +252,13 @@ describe('site library: the home page', () => {
     assert.ok(env(null, (folder) => shared.push(folder.id)).host.shareFolder);
   });
 
+  it("gives a menu's Open in new tab its address on the site, and none inside an app", () => {
+    const { host } = env(null);
+    assert.equal(host.newTabLink!({ kind: 'artifact', id: 'art_1' }), 'https://site.test/a/art_1');
+    assert.equal(host.newTabLink!({ kind: 'folder', id: 'fld_aaaaaaaaaa' }), 'https://site.test/f/fld_aaaaaaaaaa');
+    assert.equal(env({ caps: { artifacts: true } } as HomeHost).host.newTabLink!({ kind: 'artifact', id: 'art_1' }), null);
+  });
+
   it("opens an artifact at its Shell's address, or in the app that frames the page when it shows artifacts", async () => {
     const plain = env(null);
     await plain.host.show({ url: '/a/art_1?panel=share', sessionId: '', title: 'Deck' }, null);

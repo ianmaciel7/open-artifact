@@ -11,7 +11,7 @@
 import type { PageApi, PageHost, SettingsApi } from '@openartifactsai/library-page';
 import { deleteAnswer, folderList, pageView, typeTiles, RouteError, type PageArtifact, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
 import { en, zh, fill, type Key } from '@openartifactsai/library-page/words';
-import { isHostedFileCopyType, isHostedPortableCopyType, LIBRARY_ROUTES, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent, type TypeView } from '@openartifactsai/protocol';
+import { isHostedFileCopyType, isHostedPortableCopyType, LIBRARY_ROUTES, shellPath, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent, type TypeView } from '@openartifactsai/protocol';
 import type { MessageKey } from '../lib/i18n.ts';
 import type { ModelsApi } from '../lib/models-backend.ts';
 import type { HomeHost } from './host.ts';
@@ -160,6 +160,8 @@ export function siteHost(env: SiteHostEnv): PageHost {
     canCreate: () => !!env.create,
     create: (type, into) => env.create?.(type, into),
     folderLink: (id) => `${env.appOrigin}${pathOfFolder(id)}`,
+    // Not inside an app: it shows artifacts in its own tabs.
+    newTabLink: ({ kind, id }) => (env.app() ? null : `${env.appOrigin}${kind === 'folder' ? pathOfFolder(id) : shellPath(id)}`),
     ...(env.shareFolder ? { shareFolder: (folder: PageFolder) => env.shareFolder!(folder) } : {}),
     away: () => false,
     pendingWindow: () => null,
