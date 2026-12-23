@@ -89,7 +89,10 @@ canvas) or the change (a canvas that exists).
 Removing a system from the canvas: first list the artboards that link or load its `ds/<folder>/` files and ask the
 person (they chose it); then take its record out of `designSystems`, its folder out of `project/ds/`, and its tags out
 of those artboards, in one message. `check` warns "Removed design system in use" on an artboard that still loads a
-copy the canvas no longer has, and "Missing design system file" for one file a copy lacks.
+copy the canvas no longer has, and "Missing design system file" for one file a copy lacks, or has only under another
+case (`BUNDLE.js` for `bundle.js`: it loads on macOS and Windows but not on Linux or in a hosted copy). Only tags that
+load count: not ones inside a `<template>`, nor the `src` of a script whose `type` does not run (`application/json`,
+`importmap` …).
 
 A font the system keeps as an upload (`url("/_blob/…")` in its `tokens.css`) has no file under `project/`: it is
 `<its root>/_blobs/<id>.<ext>`. `open-artifacts upload` it into this canvas and give each artboard that uses it `@font-face`
