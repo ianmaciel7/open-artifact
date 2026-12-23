@@ -7,7 +7,7 @@ import { Bot, ChevronRight, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { componentProps, type ComponentInfo, type PropInfo } from '@openartifactsai/design-system-core';
 import { Button, cn, CommitInput, Popover, Segmented, SelectInput, SwitchInput, TextInput } from '@openartifactsai/ui';
-import { groupComponents } from '../lib/component-groups.ts';
+import { collapsedGroups, groupComponents } from '../lib/component-groups.ts';
 import { useGroups } from '../state/groups.ts';
 import { controlFor, initialProps, type PropControl } from '../lib/live-props.ts';
 import { CommentBadge } from '../components/Comments.tsx';
@@ -235,7 +235,8 @@ export function Components() {
   const theme = useView((s) => s.theme);
   const readOnly = useFiles((s) => s.readOnly);
   const groups = useMemo(() => groupComponents(components), [components]);
-  const collapsed = useGroups((s) => s.collapsed);
+  const stored = useGroups((s) => s.collapsed);
+  const collapsed = collapsedGroups(groups, stored);
   return (
     <div>
       <PageHeader
@@ -260,12 +261,12 @@ export function Components() {
       />
       {components.length ? (
         groups.map(({ name, components: list }) => {
-          // A single group has no heading to open it again, so it never collapses.
+          // A single group has no heading (and never collapses, see collapsedGroups).
           const headed = groups.length > 1;
-          const hidden = headed && collapsed.includes(name);
+          const hidden = collapsed.includes(name);
           const listId = anchorId('group-list', name);
           return (
-            <section key={name} data-component-group={name} className={hidden ? 'mb-3' : 'mb-10'}>
+            <section key={name} data-component-group={headed ? name : undefined} className={hidden ? 'mb-3' : 'mb-10'}>
               {headed ? (
                 <h2 className={cn('text-[13px] font-semibold uppercase tracking-wide text-fg-subtle', !hidden && 'mb-3')}>
                   <button

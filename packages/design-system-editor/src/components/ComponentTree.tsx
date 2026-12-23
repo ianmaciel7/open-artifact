@@ -4,7 +4,7 @@ import { ChevronRight } from 'lucide-react';
 import { useMemo } from 'react';
 import type { ComponentInfo } from '@openartifactsai/design-system-core';
 import { cn } from '@openartifactsai/ui';
-import { groupComponents } from '../lib/component-groups.ts';
+import { collapsedGroups, groupComponents } from '../lib/component-groups.ts';
 import { useGroups } from '../state/groups.ts';
 import { anchorId, useView } from '../state/view.ts';
 
@@ -12,15 +12,20 @@ const ROW = 'rounded-md text-[13px] text-fg-muted hover:bg-hover hover:text-fg';
 
 export function ComponentTree({ components, onPick }: { components: ComponentInfo[]; onPick(anchor: string, keyboard: boolean): void }) {
   const groups = useMemo(() => groupComponents(components), [components]);
-  const collapsed = useGroups((s) => s.collapsed);
+  const stored = useGroups((s) => s.collapsed);
+  const collapsed = collapsedGroups(groups, stored);
+  // With a single group there is nothing to collapse, and nothing here may change the stored choice.
+  const collapsible = groups.length > 1;
   const focus = useView((s) => s.focus);
   const { toggle, expandAll, collapseAll } = useGroups.getState();
   return (
     <div className="ml-4 border-l border-line pl-1">
-      <div className="flex gap-2 px-1 py-1 text-[11px] text-fg-subtle">
-        <button type="button" className="rounded hover:text-fg" onClick={expandAll}>Expand all</button>
-        <button type="button" className="rounded hover:text-fg" onClick={() => collapseAll(groups.map((group) => group.name))}>Collapse all</button>
-      </div>
+      {collapsible ? (
+        <div className="flex gap-2 px-1 py-1 text-[11px] text-fg-subtle">
+          <button type="button" className="rounded hover:text-fg" onClick={expandAll}>Expand all</button>
+          <button type="button" className="rounded hover:text-fg" onClick={() => collapseAll(groups.map((group) => group.name))}>Collapse all</button>
+        </div>
+      ) : null}
       <ul aria-label="Component groups" className="flex flex-col gap-px">
         {groups.map((group) => {
           const open = !collapsed.includes(group.name);
@@ -28,30 +33,33 @@ export function ComponentTree({ components, onPick }: { components: ComponentInf
             if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
             event.preventDefault();
             // ← on a component goes back to its group, as in a tree.
-            const chevron = event.currentTarget.closest('[data-tree-group]')!.querySelector<HTMLElement>('button[aria-expanded]')!;
+            // The group's first button: its chevron, or its row when there is none.
+            const parent = event.currentTarget.closest('[data-tree-group]')!.querySelector<HTMLElement>('button')!;
             if (event.currentTarget.hasAttribute('data-tree-item')) {
-              if (event.key === 'ArrowLeft') chevron.focus();
-            } else toggle(group.name, event.key === 'ArrowRight');
+              if (event.key === 'ArrowLeft') parent.focus();
+            } else if (collapsible) toggle(group.name, event.key === 'ArrowRight');
           };
           return (
             <li key={group.name} data-tree-group={group.name}>
               <div className="flex items-center">
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  aria-label={`${group.name} group`}
-                  onClick={() => toggle(group.name)}
-                  onKeyDown={arrows}
-                  className="flex size-6 shrink-0 items-center justify-center rounded text-fg-subtle hover:text-fg"
-                >
-                  <ChevronRight aria-hidden="true" className={cn('size-3.5', open && 'rotate-90')} />
-                </button>
+                {collapsible ? (
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    aria-label={`${group.name} group`}
+                    onClick={() => toggle(group.name)}
+                    onKeyDown={arrows}
+                    className="flex size-6 shrink-0 items-center justify-center rounded text-fg-subtle hover:text-fg"
+                  >
+                    <ChevronRight aria-hidden="true" className={cn('size-3.5', open && 'rotate-90')} />
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={(event) => {
-                    toggle(group.name, true);
+                    if (collapsible) toggle(group.name, true);
                     // A single group has no heading in the view: go to its first component.
-                    const anchor = groups.length > 1 ? anchorId('group', group.name) : anchorId('component', group.components[0]!.name);
+                    const anchor = collapsible ? anchorId('group', group.name) : anchorId('component', group.components[0]!.name);
                     onPick(anchor, event.detail === 0);
                   }}
                   onKeyDown={arrows}

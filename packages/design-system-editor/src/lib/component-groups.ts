@@ -18,3 +18,8 @@ export function groupComponents(components: readonly ComponentInfo[]): Component
   }
   return [...out].map(([name, list]) => ({ name, components: list }));
 }
+
+/** The groups shown collapsed. A single group has nothing to collapse: a stored choice is kept but not applied. */
+export function collapsedGroups(groups: readonly ComponentGroup[], stored: readonly string[]): readonly string[] {
+  return groups.length > 1 ? stored : [];
+}

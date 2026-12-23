@@ -428,6 +428,55 @@ editorSuite({
       }
     });
 
+    it('never collapses a single group, in the tree or the view, and keeps the stored choice for a second one', T, async () => {
+      const { root, url } = await ctx.openNew('one-component-group');
+      // The fixture's Button is in the Actions group; this adds a second one.
+      const extra = path.join(root, 'project', 'components', 'Extra');
+      const addExtra = () => {
+        fs.mkdirSync(extra, { recursive: true });
+        fs.writeFileSync(path.join(extra, 'preview.html'), '<!-- @dsCard group="Extra group" -->\n<p>Extra</p>\n');
+      };
+      addExtra();
+      const browser = await ctx.browser();
+      let page = await browser.load(url, { ready: textIn('Warm paper surfaces') });
+      const reload = async () => {
+        await page.close();
+        page = await browser.load(url, { ready: textIn('Warm paper surfaces') });
+      };
+      const shown = `document.getElementById('ds-component-Button')?.checkVisibility({ visibilityProperty: true }) === true`;
+      const listed = `!!document.querySelector('[data-tree-item]')`;
+      const treeButtons = `[...document.querySelectorAll('[data-ds-nav] button')].filter(b => b.textContent === 'Collapse all' || b.textContent === 'Expand all' || b.getAttribute('aria-label') === 'Actions group').length`;
+      const stored = `Object.entries(localStorage).find(([key]) => key.startsWith('open-artifacts-design-system:groups:'))?.[1]`;
+      const components = `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Components'))`;
+      try {
+        await clickOn(page, `document.querySelector('[data-ds-tree-toggle]')`, 'Component groups');
+        await clickOn(page, `[...document.querySelectorAll('[data-ds-nav] button')].find(b => b.textContent === 'Collapse all')`, 'Collapse all');
+        await clickOn(page, components, 'Components');
+        assert.ok(await page.waitFor(`document.getElementById('ds-component-Button') && !(${shown}) && !(${listed})`, 8000));
+        fs.rmSync(extra, { recursive: true });
+        await reload();
+        await clickOn(page, components, 'Components');
+        assert.ok(await page.waitFor(`${shown} && ${listed}`, 8000), 'tree and view both show the only group');
+        assert.equal(await page.evaluate(treeButtons), 0, 'nothing to collapse it with');
+        // ← on a component goes to its group row; neither it nor picking the row touches the stored choice.
+        await page.evaluate(`document.querySelector('[data-tree-item]').focus()`);
+        await page.press('ArrowLeft');
+        assert.equal(await page.evaluate(`document.activeElement?.textContent`), 'Actions1');
+        await page.press('ArrowLeft');
+        await page.press('Enter');
+        await new Promise(done => setTimeout(done, 500));
+        assert.ok(await page.evaluate(`${shown} && ${listed}`));
+        assert.match(await page.evaluate(stored), /"Actions"/, 'the stored choice is not erased');
+        addExtra();
+        await reload();
+        await clickOn(page, components, 'Components');
+        assert.ok(await page.waitFor(`document.getElementById('ds-component-Button') && !(${shown}) && !(${listed})`, 8000), 'restored with two groups');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
     it('creates from selected brand files after the asset record is saved', T, async () => {
       const root = path.join(tmpDir('ds-intake'), 'Brand intake');
       fs.mkdirSync(root);

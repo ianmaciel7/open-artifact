@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { groupComponents } from '../src/lib/component-groups.ts';
+import { collapsedGroups, groupComponents } from '../src/lib/component-groups.ts';
 import { createGroupsStore } from '../src/state/groups.ts';
 
 const component = (name: string, group?: string, page = false) => ({ name, group, page }) as never;
@@ -54,4 +54,23 @@ test('corrupt or blocked storage starts expanded and still toggles', () => {
   blocked.getState().load('a');
   blocked.getState().toggle('Forms');
   assert.deepEqual(blocked.getState().collapsed, ['Forms']);
+});
+
+test('a single group never shows as collapsed; the stored choice survives and returns with a second group', () => {
+  const storage = memory();
+  const two = groupComponents([component('A', 'Forms'), component('B', 'Nav')]);
+  const one = groupComponents([component('A', 'Forms')]);
+  const first = createGroupsStore(() => storage);
+  first.getState().load('a');
+  assert.deepEqual(collapsedGroups(one, first.getState().collapsed), []);
+  first.getState().collapseAll(['Forms', 'Nav']);
+  assert.deepEqual(collapsedGroups(two, first.getState().collapsed), ['Forms', 'Nav']);
+  // Two groups become one, then the page is reopened on the old state.
+  const second = createGroupsStore(() => storage);
+  second.getState().load('a');
+  assert.deepEqual(collapsedGroups(one, second.getState().collapsed), []);
+  second.getState().setOpen(true); // saving something else keeps the choice
+  const third = createGroupsStore(() => storage);
+  third.getState().load('a');
+  assert.deepEqual(collapsedGroups(two, third.getState().collapsed), ['Forms', 'Nav']);
 });
