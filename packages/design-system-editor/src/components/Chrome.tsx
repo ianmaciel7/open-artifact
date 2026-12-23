@@ -5,13 +5,14 @@
 
 import { Bot, GitCompare, Loader2, Lock, Redo2, RefreshCw, Send, Undo2, Wrench, Workflow, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Button, Dialog, IconButton, ScrollBody, cn, diffLines, isComposingKey } from '@openartifactsai/ui';
+import { Button, ConfirmDialog, Dialog, IconButton, ScrollBody, cn, diffLines, isComposingKey } from '@openartifactsai/ui';
 import { useFiles, type Conflict } from '../state/files.ts';
 import { useModel } from '../state/model.ts';
 import { useView } from '../state/view.ts';
 import { REQUESTS, sendPrepared, sendToAgent, useAgent } from '../services/agent.ts';
 import { keepMine, saveMineAsCopy, takeTheirs } from '../services/sync.ts';
 import { canKeepMine } from '../lib/conflict-choices.ts';
+import { FINISH_SETUP_NOTICE } from '../lib/requests.ts';
 import { redo, undo } from '../services/edit.ts';
 import { maybeSession } from '../services/session.ts';
 import { systemComments, useComments } from '../services/comments.ts';
@@ -85,6 +86,7 @@ export function ReadOnlyBar() {
   const historyAvailable = useHistory((s) => s.available);
   const [sent, setSent] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
+  const [confirmSetup, setConfirmSetup] = useState(false);
   if (!readOnly || previewing) return null;
   const s = maybeSession();
   const role = s?.viewer.role;
@@ -120,11 +122,22 @@ export function ReadOnlyBar() {
         </Button>
       ) : null}
       {reason === 'off' && owner ? (
-        <Button size="sm" variant="primary" icon={<Wrench className="size-3.5" />} disabled={sent} onClick={() => void request(REQUESTS.finishSetup)}>
+        <Button size="sm" variant="primary" icon={<Wrench className="size-3.5" />} disabled={sent} onClick={() => setConfirmSetup(true)}>
           {sent ? 'Sent to the agent' : 'Finish setting up'}
         </Button>
       ) : null}
       {diffOpen ? <SyncDiffDialog onClose={() => setDiffOpen(false)} /> : null}
+      {reason === 'off' && owner ? (
+        <ConfirmDialog
+          open={confirmSetup}
+          onOpenChange={setConfirmSetup}
+          title={FINISH_SETUP_NOTICE.title}
+          description={FINISH_SETUP_NOTICE.description}
+          confirmLabel={FINISH_SETUP_NOTICE.confirmLabel}
+          initialFocus="cancel"
+          onConfirm={() => void request(REQUESTS.finishSetup)}
+        />
+      ) : null}
     </div>
   );
 }
