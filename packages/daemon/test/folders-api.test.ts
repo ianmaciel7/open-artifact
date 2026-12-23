@@ -284,3 +284,34 @@ test('artifacts.duplicate honors custom name and optional target folderId', asyn
   assert.equal(daemon.store.list().length, beforeCount);
 });
 
+
+test('folders.update pins references by role; the list resolves them by id after a rename and a move, and a removal changes no artifact', async () => {
+  const overview = await folder('Overview');
+  const away = await folder('Away');
+  const spec = await artifact('Spec', overview.id);
+  const plan = await artifact('Plan');
+  let pinned!: { status: number; body: FolderResponse };
+  const said = await eventsOf(async () => {
+    pinned = await post<FolderResponse>('folders.update', { id: overview.id, etag: overview.etag, refs: [{ artifact: plan.id, role: 'validation' }, { artifact: spec.url, role: 'specification' }] });
+  });
+  assert.equal(pinned.status, 200, JSON.stringify(pinned.body));
+  assert.deepEqual(said, ['folders/changed']);
+  assert.deepEqual(pinned.body.folder.refs?.map((r) => [r.artifact, r.role, r.state, r.title]), [
+    [plan.id, 'validation', 'available', 'Plan'],
+    [spec.id, 'specification', 'available', 'Spec'],
+  ]);
+
+  assert.equal((await post('artifacts.update', { id: spec.id, title: 'Spec v2' })).status, 200);
+  assert.equal((await post('folders.move', { kind: 'artifact', id: spec.id, to: away.id })).status, 200);
+  const listedNow = (await get<FoldersResponse>('folders')).folders.find((f) => f.id === overview.id)!;
+  assert.deepEqual(listedNow.refs?.[1], { artifact: spec.id, role: 'specification', addedAt: pinned.body.folder.refs![1]!.addedAt, state: 'available', title: 'Spec v2', folderId: away.id });
+
+  const refused = await post<{ code: string }>('folders.update', { id: overview.id, refs: [{ artifact: plan.id, role: 'boss' }] });
+  assert.deepEqual([refused.status, refused.body.code], [400, 'folder_refs_invalid']);
+
+  const record = daemon.store.get(spec.id)!;
+  const removed = await post<FolderResponse>('folders.update', { id: overview.id, refs: [{ artifact: plan.id, role: 'validation' }] });
+  assert.deepEqual(removed.body.folder.refs?.map((r) => r.artifact), [plan.id]);
+  assert.deepEqual(daemon.store.get(spec.id), record, 'the unpinned artifact is untouched');
+  assert.equal((await listed(spec.id))?.folderId, away.id);
+});

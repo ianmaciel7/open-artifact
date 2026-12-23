@@ -1496,6 +1496,14 @@ export class HostTools {
       emitEvent(this.#ctx, 'artifact.changed', { ...eventBase(renamed ? { ...artifact, title: renamed } : artifact, this.#agent), changes: { files: paths, ...(renamed ? { title: renamed } : {}) } });
     }
     const { etags, changed } = await this.#changes(id, new Set(paths));
+    // What this connection saw of the files it wrote is what it wrote (the sha256 in `written`), never what the folder
+    // holds a moment later: a person's save that lands in between is then a change it has not seen, so its next write
+    // without if_match is refused instead of going over that save.
+    for (const result of results) {
+      if ('conflict' in result) continue;
+      if (result.etag === null) delete etags[result.path];
+      else etags[result.path] = result.etag;
+    }
     await this.#store.saw(this.#agent.id, id, etags);
     if (capabilities) {
       try { await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR); }
