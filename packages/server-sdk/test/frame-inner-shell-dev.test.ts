@@ -215,6 +215,8 @@ interface ShellOptions {
   notes?: () => Response | Promise<Response>;
   /** Answers `POST dev/notes`, given the body sent. */
   note?: (body: Any) => Response | Promise<Response>;
+  /** Answers `POST upload`, given the picture sent. */
+  upload?: (file: Blob, url: URL) => Response | Promise<Response>;
   /** Answers `POST dev/duvidas/answer`, given the body sent. */
   answer?: (body: Any) => Response | Promise<Response>;
   /** Inside an outer Shell (on this computer) that says hello with these `draws`; `null`: it never says hello. */
@@ -300,6 +302,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     if (path === 'dev/andamento' && opts.andamento) return opts.andamento();
     if (path === 'dev/notes' && init?.method === 'POST' && opts.note) return opts.note(JSON.parse(String(init.body)));
     if (path === 'dev/notes' && opts.notes) return opts.notes();
+    if (path.startsWith('upload?') && opts.upload) return opts.upload(init!.body as Blob, url);
     return json({ error: { code: 'not_found', message: path } }, 404);
   };
   class FakeSocket {
@@ -1265,7 +1268,7 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     press({ ctrlKey: true, keyCode: 229 });
     assert.deepEqual(posts(shell), []);
     press({ ctrlKey: true });
-    assert.equal(posts(shell).length, 1);
+    await shell.until(() => posts(shell).length === 1, 'the note sent');
   });
 
   it('the agent marks it seen, then fixed: both show without a reload, and what is being typed stays as it is', async () => {
@@ -1346,5 +1349,118 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     submit(shell).click();
     await shell.until(() => !shell.panel()!.shown, 'the panel to go');
     assert.equal(shell.button()!.shown, false);
+  });
+
+  // ---- pictures ----
+
+  const png = (name: string, more: { type?: string; size?: number } = {}): File => {
+    const file = new File([name], name, { type: more.type ?? 'image/png' });
+    if (more.size) Object.defineProperty(file, 'size', { value: more.size });
+    return file;
+  };
+  const form = (shell: Shell): El => body(shell).byClass('dev-compose')[0]!;
+  const chosen = (shell: Shell): El[] => form(shell).byClass('dev-photo');
+  /** Pastes; whether the browser's own paste was prevented. */
+  const paste = (shell: Shell, files: File[]): boolean => {
+    let prevented = false;
+    form(shell).fire('paste', { clipboardData: { files }, preventDefault: () => (prevented = true) });
+    return prevented;
+  };
+  const drop = (shell: Shell, files: File[], types = ['Files']): boolean => {
+    let prevented = false;
+    shell.panel()!.fire('drop', { dataTransfer: { files, types }, preventDefault: () => (prevented = true) });
+    return prevented;
+  };
+  const ID = (n: number): string => String(n).repeat(32);
+
+  it('pictures from the button, the clipboard and a drop go up when the note is sent, and with it', async () => {
+    const sent: Any[] = [];
+    const up: string[] = [];
+    let list: unknown[] = [];
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const shell = await opened({
+      notes: () => notes(list, [], { photos: true }),
+      upload: async (file, url) => {
+        assert.equal(url.searchParams.get('type'), 'image/png');
+        up.push(await file.text());
+        if (up.length === 1) await held;
+        return json({ result: { id: ID(up.length) } });
+      },
+      note: (b) => {
+        sent.push(b);
+        list = [note(1, { text: b.text, photos: b.photos })];
+        return json({ id: 'n1', createdAt: 1 });
+      },
+    });
+    const pick = form(shell).all().find((e) => e.tagName === 'INPUT')! as El & { files: File[] };
+    pick.files = [png('a')];
+    pick.fire('change');
+    assert.equal(paste(shell, [png('b')]), true);
+    assert.equal(paste(shell, []), false, 'text pastes as ever');
+    assert.equal(drop(shell, [png('gone')]), true);
+    assert.equal(drop(shell, [png('d')]), true);
+    assert.equal(chosen(shell).length, 4);
+    // One removed: it is never sent.
+    chosen(shell)[2]!.all().find((e) => e.tagName === 'BUTTON')!.click();
+    assert.equal(chosen(shell).length, 3);
+    assert.deepEqual(posts(shell), [], 'nothing goes up before the note is sent');
+
+    field(shell)!.type_('See the pictures');
+    submit(shell).click();
+    await shell.until(() => up.length === 1, 'the first upload');
+    assert.match(chosen(shell)[0]!.textContent, /Enviando…/);
+    assert.equal(submit(shell).disabled, true);
+    release();
+    await shell.until(() => rows(shell).length === 1, 'the note');
+    assert.deepEqual(up, ['a', 'b', 'd']);
+    assert.deepEqual(sent, [{ text: 'See the pictures', photos: [ID(1), ID(2), ID(3)] }]);
+    assert.equal(chosen(shell).length, 0, 'the form is empty again');
+    const shown = rows(shell)[0]!.all().filter((e) => e.tagName === 'IMG');
+    assert.deepEqual(shown.map((e) => e.src), [1, 2, 3].map((n) => `${HERE}/f/art_x/_blob/${ID(n)}`));
+  });
+
+  it('a picture that fails stops the note, is said, and the next try uploads only what is missing', async () => {
+    const sent: Any[] = [];
+    let tries = 0;
+    const shell = await opened({
+      notes: () => notes([], [], { photos: true }),
+      // The second fails once, the way this route refuses: 200 with an error.
+      upload: () => (++tries === 2 ? json({ error: { code: 'quota_exceeded', message: 'full' } }) : json({ result: { id: ID(tries) } })),
+      note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })),
+    });
+    paste(shell, [png('a'), png('b')]);
+    field(shell)!.type_('Two');
+    submit(shell).click();
+    await shell.until(() => /Não foi possível enviar a foto 2/.test(said(shell)), 'the failure');
+    assert.deepEqual(sent, []);
+    assert.equal(field(shell)!.value, 'Two');
+    assert.equal(chosen(shell).length, 2);
+    submit(shell).click();
+    await shell.until(() => sent.length === 1, 'the note');
+    assert.equal(tries, 3, 'the first was not sent again');
+    assert.deepEqual(sent[0].photos, [ID(1), ID(3)]);
+  });
+
+  it('only pictures, not too big and not too many; where the artifact keeps no files it says so and the text still goes', async () => {
+    const shell = await opened({ notes: () => notes([], [], { photos: true }) });
+    paste(shell, [png('x.svg', { type: 'image/svg+xml' })]);
+    assert.match(said(shell), /PNG, JPEG, GIF ou WebP/);
+    paste(shell, [png('big', { size: 20 * 1024 * 1024 + 1 })]);
+    assert.match(said(shell), /20 MB/);
+    paste(shell, Array.from({ length: 11 }, (_, i) => png(`p${i}`)));
+    assert.match(said(shell), /no máximo 10 fotos/);
+    assert.equal(chosen(shell).length, 10);
+
+    const sent: Any[] = [];
+    const plain = await opened({ notes: () => notes([]), note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })) });
+    assert.equal(form(plain).all().find((e) => e.id === 'devPhotoAdd')!.shown, false);
+    assert.ok(form(plain).all().some((e) => e.shown && /não dá para pôr fotos/.test(e.textContent)));
+    paste(plain, [png('a')]);
+    assert.equal(chosen(plain).length, 0);
+    field(plain)!.type_('Only words');
+    submit(plain).click();
+    await plain.until(() => sent.length === 1, 'the note');
+    assert.deepEqual(sent, [{ text: 'Only words' }]);
   });
 });

@@ -312,6 +312,7 @@ them with `ArtifactData`, and say what became of each by updating the same docum
 | Field | Written by | Meaning |
 | --- | --- | --- |
 | `text`, `createdAt` | the panel | the owner's words, and when (milliseconds) |
+| `photos` | the panel | ids of the note's pictures, among the artifact's assets (the file is `_blobs/<id>`); only with `assets` declared |
 | `status` | the panel: `"new"`; then you | `"seen"` once you read it, `"fixing"` while you work on it, `"fixed"` when it is done (it moves to the history) |
 | `understood` | you | one line: how you read the note |
 | `done` | you | what you did |

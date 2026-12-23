@@ -1998,6 +1998,10 @@ type Any = any;
   const DEV_NOTES = 'dev_notes';
   /** The longest note the field takes (the server's limit, dev-notes.ts). */
   const DEV_NOTE_MAX = 4000;
+  /** The pictures a note takes: how many, of what kinds and how big (the server's limits, dev-notes.ts and files.ts). */
+  const DEV_PHOTOS_MAX = 10;
+  const DEV_PHOTO_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+  const DEV_PHOTO_BYTES = 20 * 1024 * 1024;
   /** What each tab says above its list, before anything of it is read. */
   const DEV_NOTE_OF: Record<DevTab, string> = { voce: DEV_NOTE_READ, notas: 'O que você achou de errado, e o que o agente fez com cada nota.', andamento: DEV_NOTE_WORK };
   const DEV_FAILED: Record<DevTab, string> = {
@@ -2137,6 +2141,17 @@ type Any = any;
     body.id = 'devBody';
     body.setAttribute('role', 'tabpanel');
     panel.append(head, tabs, note, body);
+    // A picture dropped anywhere on the panel joins the note; any other file does nothing (the browser would open it here).
+    const holdsFiles = (ev: Event): boolean => [...((ev as DragEvent).dataTransfer?.types ?? [])].includes('Files');
+    panel.addEventListener('dragover', (ev) => {
+      if (holdsFiles(ev)) ev.preventDefault();
+    });
+    panel.addEventListener('drop', (ev) => {
+      if (!holdsFiles(ev)) return;
+      ev.preventDefault();
+      const made = dev.compose;
+      if (dev.tab === 'notas' && made && dev.body?.contains(made.form)) addDevPhotos(made, [...((ev as DragEvent).dataTransfer?.files ?? [])]);
+    });
 
     document.body.append(button, panel);
     dev.button = button;
@@ -2472,8 +2487,27 @@ type Any = any;
     field: HTMLTextAreaElement;
     submit: HTMLButtonElement;
     said: HTMLElement;
+    /** The pictures chosen so far, their list, and the button that adds one (with the file field it opens). */
+    photos: DevPhoto[];
+    strip: HTMLElement;
+    add: HTMLButtonElement;
+    file: HTMLInputElement;
+    /** Says pictures cannot be added here, where they cannot. */
+    noPhotos: HTMLElement;
+    /** The server's word on whether a note may hold pictures here. */
+    photosOn: boolean;
     /** A note is on its way: no other is sent meanwhile. */
     sending: boolean;
+  }
+
+  /** A picture chosen for the note being written: uploaded only when the note is sent, so a removed one leaves nothing behind. */
+  interface DevPhoto {
+    file: File;
+    /** The picture as shown here, until it is dropped. */
+    url: string;
+    /** Its id once uploaded: a note sent again after a failure does not upload it twice. */
+    id: string;
+    state: string;
   }
 
   function makeDevCompose(): DevCompose {
@@ -2488,7 +2522,33 @@ type Any = any;
     submit.type = 'button';
     const said = devEl('p', 'dev-said');
     said.setAttribute('role', 'alert');
-    const out: DevCompose = { form, field, submit, said, sending: false };
+    const strip = devEl('ul', 'dev-photos');
+    strip.setAttribute('aria-label', 'Fotos da nota');
+    strip.hidden = true;
+    const add = devEl('button', '', 'Adicionar foto') as HTMLButtonElement;
+    add.type = 'button';
+    add.id = 'devPhotoAdd';
+    const file = devEl('input', '') as HTMLInputElement;
+    file.type = 'file';
+    file.accept = DEV_PHOTO_TYPES.join(',');
+    file.multiple = true;
+    // Opened by the button, which is what the keyboard and a screen reader reach.
+    file.hidden = true;
+    const noPhotos = devEl('p', 'dev-meta', 'Aqui não dá para pôr fotos: este artefato não guarda arquivos (assets). A nota vai só com o texto.');
+    const out: DevCompose = { form, field, submit, said, photos: [], strip, add, file, noPhotos, photosOn: false, sending: false };
+    add.addEventListener('click', () => file.click());
+    file.addEventListener('change', () => {
+      addDevPhotos(out, [...(file.files ?? [])]);
+      // The same file can be chosen again after it is removed.
+      file.value = '';
+    });
+    form.addEventListener('paste', (ev) => {
+      // Text pastes as ever; only a picture is taken.
+      const files = [...((ev as ClipboardEvent).clipboardData?.files ?? [])];
+      if (!files.length) return;
+      ev.preventDefault();
+      addDevPhotos(out, files);
+    });
     field.addEventListener('input', () => {
       said.textContent = '';
     });
@@ -2502,9 +2562,92 @@ type Any = any;
     });
     submit.addEventListener('click', () => void sendDevNote(out));
     const row = devEl('div', 'dev-compose-row');
-    row.append(submit);
-    form.append(field, row, said);
+    row.append(add, submit);
+    form.append(field, strip, row, noPhotos, file, said);
+    syncDevCompose(out);
     return out;
+  }
+
+  /** The form's controls as they are now: off while a note is on its way, and the picture button only where pictures are taken. */
+  function syncDevCompose(made: DevCompose): void {
+    made.field.disabled = made.submit.disabled = made.add.disabled = made.sending;
+    made.add.hidden = !made.photosOn;
+    made.noPhotos.hidden = made.photosOn;
+  }
+
+  /** Adds pictures to the note being written. One that cannot be taken is left out, and it is said why. */
+  function addDevPhotos(made: DevCompose, files: readonly File[]): void {
+    if (made.sending || !files.length) return;
+    if (!made.photosOn) {
+      made.said.textContent = 'Este artefato não guarda fotos.';
+      return;
+    }
+    let why = '';
+    for (const file of files) {
+      if (!DEV_PHOTO_TYPES.includes(file.type)) why = 'Só entram fotos PNG, JPEG, GIF ou WebP.';
+      else if (file.size > DEV_PHOTO_BYTES) why = 'Uma foto pode ter no máximo 20 MB.';
+      else if (made.photos.length >= DEV_PHOTOS_MAX) why = `Uma nota leva no máximo ${DEV_PHOTOS_MAX} fotos.`;
+      else made.photos.push({ file, url: URL.createObjectURL(file), id: '', state: '' });
+    }
+    made.said.textContent = why;
+    drawDevPhotos(made);
+  }
+
+  function drawDevPhotos(made: DevCompose): void {
+    made.strip.hidden = !made.photos.length;
+    made.strip.replaceChildren(
+      ...made.photos.map((photo, i) => {
+        const item = devEl('li', 'dev-photo');
+        const img = devEl('img', '') as HTMLImageElement;
+        img.src = photo.url;
+        img.alt = `Foto ${i + 1}: ${photo.file.name}`;
+        const remove = devEl('button', '', 'Remover') as HTMLButtonElement;
+        remove.type = 'button';
+        remove.disabled = made.sending;
+        remove.setAttribute('aria-label', `Remover a foto ${i + 1}`);
+        remove.addEventListener('click', () => {
+          if (made.sending) return;
+          URL.revokeObjectURL(photo.url);
+          made.photos.splice(made.photos.indexOf(photo), 1);
+          drawDevPhotos(made);
+          // The button pressed is gone: the focus stays in the form.
+          made.add.focus();
+        });
+        item.append(img, photo.state ? devEl('span', 'dev-meta', photo.state) : remove);
+        return item;
+      }),
+    );
+  }
+
+  /** Empties the form's pictures. */
+  function dropDevPhotos(made: DevCompose): void {
+    for (const photo of made.photos) URL.revokeObjectURL(photo.url);
+    made.photos = [];
+    drawDevPhotos(made);
+  }
+
+  /** Uploads the pictures not uploaded yet, one after the other. False when one failed: which one is said. */
+  async function uploadDevPhotos(made: DevCompose): Promise<boolean> {
+    for (const [i, photo] of made.photos.entries()) {
+      if (photo.id) continue;
+      photo.state = 'Enviando…';
+      drawDevPhotos(made);
+      made.said.textContent = `Enviando a foto ${i + 1} de ${made.photos.length}…`;
+      try {
+        const r = await fetch(api(`upload?type=${encodeURIComponent(photo.file.type)}`), { method: 'POST', body: photo.file, headers: { 'Content-Type': 'application/octet-stream' }, credentials: 'same-origin' });
+        // This route says some refusals with a 200 and an `error`.
+        const out = (await r.json().catch(() => null)) as { result?: { id?: unknown } } | null;
+        const id = r.ok ? out?.result?.id : null;
+        if (typeof id === 'string') photo.id = id;
+      } catch {
+        // said below
+      }
+      photo.state = photo.id ? 'Enviada' : '';
+      if (photo.id) continue;
+      made.said.textContent = `Não foi possível enviar a foto ${i + 1}. A nota ainda não foi gravada: tente de novo ou remova a foto.`;
+      return false;
+    }
+    return true;
   }
 
   /** Writes the note. What the server refuses is said below the field, and nothing typed is lost. */
@@ -2518,23 +2661,36 @@ type Any = any;
     }
     const hadFocus = devHasFocus();
     made.sending = true;
-    made.field.disabled = made.submit.disabled = true;
+    syncDevCompose(made);
+    drawDevPhotos(made);
     // A disabled control keeps no focus: it stays in the panel, where Esc still closes it.
     if (hadFocus) dev.panel?.focus();
     made.said.textContent = 'Enviando…';
+    const uploaded = await uploadDevPhotos(made);
     let status = 0;
     let code = '';
-    try {
-      const r = await fetch(api('dev/notes'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ text }) });
-      status = r.status;
-      if (!r.ok) code = String(((await r.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code ?? '');
-    } catch {
-      status = 0;
+    if (uploaded) {
+      const photos = made.photos.map((photo) => photo.id);
+      try {
+        const r = await fetch(api('dev/notes'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ text, ...(photos.length ? { photos } : {}) }) });
+        status = r.status;
+        if (!r.ok) code = String(((await r.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code ?? '');
+      } catch {
+        status = 0;
+      }
     }
     made.sending = false;
-    made.field.disabled = made.submit.disabled = false;
+    for (const photo of made.photos) photo.state = '';
+    syncDevCompose(made);
     if (status === 403 && code !== 'not_granted') return devRefused();
-    if (status === 200) made.field.value = '';
+    if (status === 200) {
+      made.field.value = '';
+      dropDevPhotos(made);
+    } else drawDevPhotos(made);
+    if (!uploaded) {
+      if (hadFocus && document.activeElement === dev.panel) made.field.focus();
+      return;
+    }
     made.said.textContent =
       status === 200
         ? 'Nota enviada.'
@@ -2556,6 +2712,24 @@ type Any = any;
     const head = devEl('p', 'dev-meta');
     head.append(devEl('b', `dev-status dev-status-${note.status}`, DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new), when ? ` · escrita em ${when}` : '');
     row.append(head, devEl('p', 'dev-detail', note.text));
+    if (note.photos.length) {
+      const strip = devEl('ul', 'dev-photos');
+      strip.setAttribute('aria-label', 'Fotos da nota');
+      note.photos.forEach((id, i) => {
+        const link = devEl('a', '') as HTMLAnchorElement;
+        link.href = new URL(`_blob/${encodeURIComponent(id)}`, location.href).href;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        const img = devEl('img', '') as HTMLImageElement;
+        img.src = link.href;
+        img.alt = `Foto ${i + 1} da nota (abre em outra aba)`;
+        link.append(img);
+        const item = devEl('li', 'dev-photo');
+        item.append(link);
+        strip.append(item);
+      });
+      row.append(strip);
+    }
     for (const [label, text] of [
       ['Entendi assim: ', note.understood],
       ['O que foi feito: ', note.done],
@@ -2618,6 +2792,10 @@ type Any = any;
           : devEl('p', 'dev-locked', out.write === 'no_db' ? 'Aqui não dá para escrever notas: este artefato não tem banco de dados ligado (db). Peça ao agente para ligar.' : 'Você pode ler as notas, mas as regras deste artefato não deixam você escrever.');
       dev.body.replaceChildren(head, box);
       if (inBody) dev.panel?.focus();
+    }
+    if (dev.compose) {
+      dev.compose.photosOn = out.photos === true;
+      syncDevCompose(dev.compose);
     }
     if (inHistory) (toggle ?? dev.panel)?.focus();
   }
@@ -2725,6 +2903,7 @@ type Any = any;
   function devRefused(): void {
     if (session) delete session.dev;
     dev.drafts.clear();
+    if (dev.compose) dropDevPhotos(dev.compose);
     dev.compose = null;
     syncDev();
   }

@@ -1542,4 +1542,31 @@ describe('the Dev panel’s notes, through the core', () => {
       m.core.close();
     }
   });
+
+  it('with `assets`: a note holds the pictures uploaded here, still there in a new core, and nothing that is not a picture', async () => {
+    const m = mount({ assets: {} });
+    try {
+      assert.equal((await readNotes(m.core)).body.photos, true);
+      const upload = async (type: string, bytes: string): Promise<string> => {
+        const r = await answer(m.core, post('owner', bytes, { url: `/api/frame/upload?type=${encodeURIComponent(type)}`, headers: { 'content-type': 'application/octet-stream' } }));
+        assert.equal(r.status, 200, r.text);
+        return r.body.result.id as string;
+      };
+      const photo = await upload('image/png', 'png bytes');
+      const text = await upload('text/plain', 'just words');
+      for (const id of [text, 'f'.repeat(32)]) assert.equal((await sendNote(m.core, 'owner', { text: 'x', photos: [id] })).status, 400);
+      assert.equal((await readNotes(m.core)).body.total.open, 0, 'nothing written');
+      const r = await sendNote(m.core, 'owner', { text: 'Look', photos: [photo] });
+      assert.equal(r.status, 200, r.text);
+      const again = mount({ root: m.root, assets: {} });
+      try {
+        assert.deepEqual((await readNotes(again.core)).body.open.map((n) => [n.text, n.photos]), [['Look', [photo]]]);
+        assert.equal((await answer(again.core, get('owner', `/_blob/${photo}`))).status, 200);
+      } finally {
+        again.core.close();
+      }
+    } finally {
+      m.core.close();
+    }
+  });
 });
