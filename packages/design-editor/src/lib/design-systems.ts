@@ -9,7 +9,9 @@
  *
  * - its colors, as swatches. A swatch writes `var(--<token>, <literal>)`:
  *   the artboard follows the system when it links the system's
- *   `tokens.css`, and still renders the literal when it does not;
+ *   `tokens.css`, and still renders the literal when it does not. A token
+ *   another installed system declares differently is written as the literal
+ *   alone ({@link conflictingTokens});
  * - its type styles, as text styles: plain declarations (size, line height,
  *   weight, letter spacing, family), never a token reference
  *   (`styleDeclarations`, `@openartifactsai/design-system-core`);
@@ -150,9 +152,36 @@ export function installedRecords(records: readonly DesignSystemRecord[] | undefi
   return out;
 }
 
-/** What a swatch writes: the token with its literal as fallback. */
-export function swatchValue(color: SystemColor): string {
+/**
+ * What a swatch writes: the token with its literal as fallback, or the
+ * literal alone for a token in `conflicting` ({@link conflictingTokens}).
+ */
+export function swatchValue(color: SystemColor, conflicting?: ReadonlySet<string>): string {
+  if (conflicting?.has(color.name)) return color.value;
   return `var(--${color.name}, ${color.value})`;
+}
+
+/**
+ * The color tokens two installed systems declare differently (any theme). Each
+ * copy's `tokens.css` declares its variables on `:root` with no namespace, so
+ * an artboard that links both resolves `var(--<token>)` to the copy linked
+ * last, whichever system the swatch came from: a swatch of such a token
+ * writes its literal instead (#69). A token one system has, or several
+ * declare alike, keeps its reference.
+ */
+export function conflictingTokens(systems: readonly InstalledSystem[]): Set<string> {
+  const seen = new Map<string, string>();
+  const out = new Set<string>();
+  for (const system of systems) {
+    for (const color of system.colors) {
+      const themes = system.looks.map((look) => [look.id, look.colors.find((c) => c.name === color.name)?.value ?? null]);
+      const signature = JSON.stringify([color.value, themes]);
+      const earlier = seen.get(color.name);
+      if (earlier === undefined) seen.set(color.name, signature);
+      else if (earlier !== signature) out.add(color.name);
+    }
+  }
+  return out;
 }
 
 /** The token a written color names (`var(--x)` or `var(--x, …)`), or null. */

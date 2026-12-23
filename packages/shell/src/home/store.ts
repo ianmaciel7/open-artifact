@@ -26,6 +26,10 @@ export interface HomeState {
   purgeUnsupported: boolean;
   /** The trashed artifact the "Delete forever" confirmation is about, while it is open. */
   purging: { id: string; title: string } | null;
+  /** The Empty trash confirmation, while it is open: how many the preview found, and its plan. */
+  emptying: { count: number; plan: string } | null;
+  /** An Empty trash preview or deletion is under way (the button waits). */
+  emptyBusy: boolean;
   /** The upload of a zip. */
   upload: UploadState;
   /** The library folder whose Share dialog is open (the library page asked for it). */
@@ -47,6 +51,8 @@ export interface HomeActions {
   setTrashNote(note: TrashNote | null): void;
   setPurgeUnsupported(): void;
   setPurging(purging: HomeState['purging']): void;
+  setEmptying(emptying: HomeState['emptying']): void;
+  setEmptyBusy(busy: boolean): void;
   uploadEvent(event: UploadEvent): void;
   setSharingFolder(folder: SharingFolder | null): void;
 }
@@ -59,6 +65,8 @@ export const useHome = create<HomeState & HomeActions>()((set) => ({
   trashNote: null,
   purgeUnsupported: false,
   purging: null,
+  emptying: null,
+  emptyBusy: false,
   upload: { kind: 'idle' },
   sharingFolder: null,
 
@@ -68,6 +76,8 @@ export const useHome = create<HomeState & HomeActions>()((set) => ({
   setTrashNote: (trashNote) => set({ trashNote }),
   setPurgeUnsupported: () => set({ purgeUnsupported: true }),
   setPurging: (purging) => set({ purging }),
+  setEmptying: (emptying) => set({ emptying }),
+  setEmptyBusy: (emptyBusy) => set({ emptyBusy }),
   uploadEvent: (event) => set((state) => ({ upload: uploadStep(state.upload, event) })),
   setSharingFolder: (sharingFolder) => set({ sharingFolder }),
 }));

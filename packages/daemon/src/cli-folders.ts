@@ -7,6 +7,7 @@
  *                 [--follow off|suggest|auto] [<artifact>…]     a new folder; with a source and no artifact named, the
  *                                                               source's artifacts that are in no folder yet go in
  *   folder rename <id> <name> | describe <id> <text> | home <id> <artifact>|none | follow <id> off|suggest|auto
+ *   folder ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>…   its references, by id and role
  *   folder move <folder|artifact> <folder>|top [--yes] [--publish]   a move into or out of a shared folder asks first
  *   folder delete <id> [--up]                                   only an empty folder, unless --up moves what it holds up a level
  *   folder suggestions <id> | dismiss <id> <artifact>…           the source's artifacts suggested for it
@@ -28,6 +29,7 @@ import {
   type FolderShareFacts,
   type FolderShareStatus,
   type FolderSuggestionsResponse,
+  type FolderRefView,
   type FolderView,
   type FoldersResponse,
   type ArtifactView,
@@ -77,13 +79,24 @@ const looksLikeArtifact = (value: string): boolean => /^art_|^open-artifacts:\/\
 const looksLikeFolder = (value: string): boolean => /^fld_/.test(value);
 
 const USAGE =
-  'folder list | show <id> | create <name> [--in <folder>] [--description <text>] [--project [<dir>]] [--session <id> --harness <app>] [--follow off|suggest|auto] [<artifact>…] | rename <id> <name> | describe <id> <text> | home <id> <artifact>|none | follow <id> off|suggest|auto | move <folder|artifact> <folder>|top [--yes] [--publish] | delete <id> [--up] | suggestions <id> | dismiss <id> <artifact>… | share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes] | share <id> --status|--stop|--exclude <item>…|--include <item>… [--site <site>]';
+  'folder list | show <id> | create <name> [--in <folder>] [--description <text>] [--project [<dir>]] [--session <id> --harness <app>] [--follow off|suggest|auto] [<artifact>…] | rename <id> <name> | describe <id> <text> | home <id> <artifact>|none | follow <id> off|suggest|auto | ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>… | move <folder|artifact> <folder>|top [--yes] [--publish] | delete <id> [--up] | suggestions <id> | dismiss <id> <artifact>… | share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes] | share <id> --status|--stop|--exclude <item>…|--include <item>… [--site <site>]';
 
 /** Where a folder's source is, in words. */
 function sourceText(view: FolderView): string | null {
   if (!view.source) return null;
   return view.source.kind === 'project' ? `the project ${view.source.project}` : `the session ${view.source.harness} ${view.source.session}`;
 }
+
+/** One reference as text: an artifact the library no longer lists shows by id only. */
+function refText(ref: FolderRefView, at: number): string {
+  if (ref.state === 'available') return `  ${at}. ${ref.title ?? ref.artifact} (${ref.artifact}), ${ref.role}`;
+  return `  ${at}. ${ref.artifact}, ${ref.role}: ${ref.state === 'trashed' ? 'in the trash' : 'no longer in the library'}`;
+}
+
+/** A folder's references as `folders.update` takes them back. */
+const refsBody = (refs: readonly FolderRefView[] | undefined) => (refs ?? []).map((ref) => ({ artifact: ref.artifact, role: ref.role }));
+
+const artifactId = (value: string): string => value.replace(/^open-artifacts:\/\/artifact\//, '');
 
 /** One folder as text; `artifacts` are those directly in it. */
 export function folderText(view: FolderView, artifacts: Array<{ id: string; title: string; type: string }> = [], children: FolderView[] = []): string {
@@ -92,6 +105,7 @@ export function folderText(view: FolderView, artifacts: Array<{ id: string; titl
   const source = sourceText(view);
   if (source) lines.push(`Follows ${source}: ${view.follow ?? 'suggest'}.`);
   if (view.home) lines.push(`Home page: ${view.home}`);
+  if (view.refs?.length) lines.push(['References:', ...view.refs.map((ref, i) => refText(ref, i + 1))].join('\n'));
   for (const [site, share] of Object.entries(view.shares ?? {})) {
     const behind = share.behind
       ? `; behind: ${[share.behindBy?.list ? 'the tree' : '', share.behindBy?.members.length ? `${share.behindBy.members.length} artifact(s) changed` : ''].filter(Boolean).join(', ') || 'changed'} (folder share ${view.id} --update --site ${site})`
@@ -244,6 +258,30 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
       if (!id || !artifact || args.length > 2) throw usage('folder home <id> <artifact>|none');
       const home = artifact === 'none' ? null : artifact.replace(/^open-artifacts:\/\/artifact\//, '');
       return update({ id, home }, home ? `${home} is its home page.` : 'No home page.');
+    }
+    case 'ref': {
+      const role = valueOf(args, 'role') ?? 'reference';
+      const at = valueOf(args, 'at');
+      const [id, artifact] = args;
+      const line = 'folder ref <id> <artifact> [--role memory|specification|design_system|implementation|validation|reference] [--at <position>]';
+      if (!id || !artifact || args.length > 2) throw usage(line);
+      const folder = await find(id);
+      const target = artifactId(artifact);
+      const refs = refsBody(folder.refs).filter((ref) => ref.artifact !== target);
+      const position = at === undefined ? refs.length + 1 : Number(at);
+      if (!Number.isInteger(position) || position < 1 || position > refs.length + 1) throw usage(`${line}: --at is from 1 to ${refs.length + 1}.`);
+      refs.splice(position - 1, 0, { artifact: target, role: role as FolderRefView['role'] });
+      return update({ id, etag: folder.etag, refs }, `${target} is referenced as ${role}, at ${position}.`);
+    }
+    case 'unref': {
+      const [id, ...named] = args;
+      if (!id || !named.length) throw usage('folder unref <id> <artifact>…');
+      const folder = await find(id);
+      const gone = new Set(named.map(artifactId));
+      const refs = refsBody(folder.refs);
+      const left = refs.filter((ref) => !gone.has(ref.artifact));
+      if (left.length === refs.length) return out(json ? { folder } : `${[...gone].join(', ')}: not one of its references. Nothing changed.`);
+      return update({ id, etag: folder.etag, refs: left }, 'Removed from its references (the artifacts are not changed).');
     }
     case 'follow': {
       const [id, follow] = args;

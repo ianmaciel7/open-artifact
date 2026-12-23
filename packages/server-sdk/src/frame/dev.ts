@@ -1,0 +1,166 @@
+/**
+ * The Dev panel's read side (step 1 of 4): the open questions an agent left for the person who owns an artifact, kept
+ * in its document store as `duvidas/<id>` (`{order, q, why, options[], rec, conf, answer, …}`), as the inner shell
+ * lists them (`GET /api/frame/dev/duvidas`). Pure functions, so every rule is tested without a core:
+ *
+ * - where it is on ({@link devDeclared}): a page artifact that declares `dev` among its capabilities (`Artifact`
+ *   publish's `capabilities`, kept in `.artifact.json`). Off everywhere else, so nothing changes for an artifact
+ *   nobody turned it on for. The page itself gets nothing from the name: it only switches the shell's panel;
+ * - who may use it ({@link mayUseDev}): the artifact's owner, and nobody else: not an editor, never a guest (a share
+ *   link's or an anonymous visit, whatever its level), never the page's read-only token, never a snapshot's view.
+ *   The environment must also say so for that request ({@link FrameViewer.canDev}): it alone knows whether the viewer
+ *   is the artifact's own owner and whether a link or public access reaches the artifact (this computer's own view is
+ *   its owner's), and without its word the answer is no. The core
+ *   also keeps each document to what the declaration's db rules let that viewer read, so this route never shows more
+ *   than the db capability would;
+ * - which questions are open ({@link openDuvidas}): a question (`q`) and no answer yet, in `order` (a document
+ *   without a number sorts as 0), then by id, so the order is the same on every read. A question is answered when
+ *   its `answer` holds one ({@link isAnswer}): text that is not blank, `true` or `false`, or a finite number (`0`
+ *   included). Anything else (none, `null`, `''`, spaces only, an object, a list) leaves it open: a question is never
+ *   hidden on an answer that cannot be read as one;
+ * - pages ({@link pageOfDuvidas}): the cursor names the last question of the page before (its order and id) and the
+ *   revision of the open list it was cut from (a digest of what the viewer is shown). A read whose list is no longer
+ *   that revision (a question answered, added, edited or moved between two reads) is refused with `stale_cursor`
+ *   (409) instead of a page that could repeat a question or pass one over, and the reader starts again from the top.
+ *
+ * Reading only: nothing here writes, and the route that answers with it writes nothing either.
+ */
+
+import { createHash } from 'node:crypto';
+import { FRAME_DEV_CAPABILITY } from '@openartifactsai/protocol';
+import type { FrameViewer } from './env.ts';
+import { FrameError } from './files.ts';
+import type { DevDuvida, DevDuvidasPage } from './wire.ts';
+
+/** The name a page artifact declares among its capabilities to turn its Dev panel on. */
+export const DEV_CAPABILITY = FRAME_DEV_CAPABILITY;
+/** The collection the questions are kept in. */
+export const DEV_DUVIDAS = 'duvidas';
+/** Questions in a page when the request names no limit, and the most it may ask for. */
+export const DEV_PAGE_DEFAULT = 50;
+export const DEV_PAGE_MAX = 200;
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Whether a declaration's capabilities turn the Dev panel on (see the file's note): `dev`, not `false`. */
+export function devDeclared(capabilities: Readonly<Record<string, unknown>> | null | undefined): boolean {
+  const value = capabilities?.[DEV_CAPABILITY];
+  return value === true || isObject(value);
+}
+
+/**
+ * Whether a viewer may use the Dev panel of an artifact that has it on (see the file's note): the owner, on the
+ * environment's word, and nobody else.
+ */
+export function mayUseDev(viewer: Pick<FrameViewer, 'level' | 'guest' | 'readOnly' | 'canDev' | 'snapshot'>): boolean {
+  return viewer.canDev === true && viewer.level === 'owner' && !viewer.guest && !viewer.readOnly && !viewer.snapshot;
+}
+
+/** A document's `order`: its number, or 0. */
+const orderOf = (data: Record<string, unknown>): number => (typeof data.order === 'number' && Number.isFinite(data.order) ? data.order : 0);
+
+/**
+ * Whether a document's `answer` is one (see the file's note): text that is not blank, a boolean, or a finite number.
+ * `false` and `0` are answers; `''`, spaces only, `null`, an object or a list are not.
+ */
+export function isAnswer(value: unknown): boolean {
+  if (typeof value === 'string') return value.trim() !== '';
+  if (typeof value === 'boolean') return true;
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** Whether a question still waits: it asks something and holds no answer. */
+function isOpen(data: Record<string, unknown>): boolean {
+  return typeof data.q === 'string' && data.q.trim() !== '' && !isAnswer(data.answer);
+}
+
+/** `(order, id)` of a before `(order, id)` of b. */
+const before = (a: { order: number; id: string }, b: { order: number; id: string }): number => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/**
+ * The open questions among a collection's documents, in order, each with the fields the panel shows and no other
+ * (never `answer`, `mentions` or anything else a document holds). `rec` is the recommended option's index when it
+ * names one of `options`; `conf` the agent's confidence word, as written.
+ */
+export function openDuvidas(docs: readonly { id: string; data: unknown }[]): DevDuvida[] {
+  const out: DevDuvida[] = [];
+  for (const doc of docs) {
+    const data = doc.data;
+    if (!isObject(data) || !isOpen(data)) continue;
+    const options = Array.isArray(data.options) ? data.options.filter((o): o is string => typeof o === 'string') : [];
+    // The index counts the options as written: one dropped for not being text would shift it.
+    const kept = Array.isArray(data.options) && options.length === data.options.length;
+    const rec = kept && typeof data.rec === 'number' && Number.isInteger(data.rec) && data.rec >= 0 && data.rec < options.length ? data.rec : null;
+    out.push({
+      id: doc.id,
+      order: orderOf(data),
+      q: data.q as string,
+      why: typeof data.why === 'string' ? data.why : '',
+      options,
+      rec,
+      conf: typeof data.conf === 'string' && data.conf ? data.conf : null,
+    });
+  }
+  return out.sort(before);
+}
+
+function limitOf(raw: unknown): number {
+  if (raw === undefined || raw === null || raw === '') return DEV_PAGE_DEFAULT;
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d{1,4}$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isInteger(n) || n < 1 || n > DEV_PAGE_MAX) throw new FrameError('invalid_argument', `limit is 1 to ${DEV_PAGE_MAX}.`);
+  return n;
+}
+
+/**
+ * The revision of an open list: a digest of exactly what the viewer is shown, in its order. Two reads of the same
+ * revision cut the same pages; any change a viewer could see (a question answered, added, edited, moved) changes it.
+ */
+export function revisionOf(open: readonly DevDuvida[]): string {
+  return createHash('sha256').update(JSON.stringify(open)).digest('base64url').slice(0, 22);
+}
+
+interface Cursor {
+  order: number;
+  id: string;
+  rev: string;
+}
+
+const cursorOf = (item: { order: number; id: string }, rev: string): string => Buffer.from(JSON.stringify([item.order, item.id, rev]), 'utf8').toString('base64url');
+
+function afterOf(raw: unknown): Cursor | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  try {
+    const parsed: unknown = typeof raw === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(raw) ? JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) : null;
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 3 &&
+      typeof parsed[0] === 'number' &&
+      Number.isFinite(parsed[0]) &&
+      typeof parsed[1] === 'string' &&
+      typeof parsed[2] === 'string' &&
+      /^[A-Za-z0-9_-]{1,64}$/.test(parsed[2])
+    ) {
+      return { order: parsed[0], id: parsed[1], rev: parsed[2] };
+    }
+  } catch {
+    // not one of ours: refused below
+  }
+  throw new FrameError('invalid_argument', 'cursor is the next_cursor of an earlier read.');
+}
+
+/**
+ * One page of open questions (already in order): `limit` of them (1 to {@link DEV_PAGE_MAX}, default
+ * {@link DEV_PAGE_DEFAULT}) after `cursor` (the `next_cursor` of the page before; none: from the start). `total`
+ * counts every open question, whatever the page. Throws `invalid_argument` (400) for a limit or a cursor that is not
+ * one, and `stale_cursor` (409) for a cursor cut from another revision of the list: read again from the start.
+ */
+export function pageOfDuvidas(open: readonly DevDuvida[], opts: { limit?: unknown; cursor?: unknown } = {}): Omit<DevDuvidasPage, 'documents'> {
+  const limit = limitOf(opts.limit);
+  const after = afterOf(opts.cursor);
+  const rev = revisionOf(open);
+  if (after && after.rev !== rev) throw new FrameError('stale_cursor', 'The open questions changed since that page: read them again from the start.', 409);
+  const rest = after ? open.filter((item) => before(item, after) > 0) : open;
+  const items = rest.slice(0, limit);
+  const last = items.at(-1);
+  return { items, total: open.length, ...(last && rest.length > items.length ? { next_cursor: cursorOf(last, rev) } : {}) };
+}

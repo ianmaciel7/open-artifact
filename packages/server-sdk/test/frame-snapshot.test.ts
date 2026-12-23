@@ -179,7 +179,8 @@ describe('frame-host snapshot', () => {
       if (html !== undefined) writeFileSync(join(root, 'index.html'), html);
       roots.set(id, root);
     };
-    make(MAIN, all, '<!doctype html><html><head><title>Main</title></head><body><p>main</p></body></html>');
+    // MAIN also turns its Dev panel on, so the owner's own view is told of it and a snapshot's must not be.
+    make(MAIN, { ...all, dev: true }, '<!doctype html><html><head><title>Main</title></head><body><p>main</p></body></html>');
     mkdirSync(join(tmp, MAIN, 'db', 'votes'), { recursive: true });
     writeFileSync(join(tmp, MAIN, 'db', 'votes', 'first.json'), JSON.stringify({ choice: 'noodles' }));
     make(OTHER, all, '<!doctype html><html><head><title>Other</title></head><body>other</body></html>');
@@ -317,6 +318,13 @@ describe('frame-host snapshot', () => {
       // The owner's level and name, so the page draws as the person sees it.
       const own = await api(pages.get(MAIN)!, 'session');
       assert.equal(own.json.snapshot, undefined, 'an ordinary view is not one');
+      // The owner's own view is told of the Dev panel (no `duvidas` here, so no button); a snapshot's is not, and the
+      // panel's list is refused to it.
+      assert.deepEqual(own.json.dev, { duvidas: false });
+      assert.equal('dev' in s.json, false, 'nothing of the shell’s own is on a snapshot’s picture');
+      assert.equal('dev' in s.json.capabilities, false, 'the shell’s own switch is told to nobody');
+      assert.equal((await api(prefix, 'dev/duvidas')).status, 403, 'a snapshot’s visit reads no Dev list');
+      assert.equal((await api(pages.get(MAIN)!, 'dev/duvidas')).status, 200, 'the owner’s own view does');
       assert.deepEqual(s.json.grants, own.json.grants);
       assert.equal(s.json.me.name, own.json.me.name);
       // The inner shell's page itself answers under the credential.

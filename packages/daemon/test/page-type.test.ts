@@ -111,6 +111,12 @@ test('capabilities are refused for another type and for a bad shape', async () =
   assert.throws(() => capabilitiesOf({ db: true }, { id: 'slides', openArtifacts: {} } as never), /page artifacts only/);
   assert.deepEqual(capabilitiesOf({ db: true, comments: false }, { id: 'page', openArtifacts: { style: 'page' } } as never), { db: true, comments: false });
   assert.deepEqual(capabilityNotes({ db: true, comments: false, tts: true }), ['tts: declared, but on this computer it answers only with an error (tts: capability_disabled); the page should handle that.']);
+  // `dev` is the frame's own switch, not a name nobody knows: its note says what it turns on and where.
+  const devNotes = capabilityNotes({ db: true, dev: true, holo: true });
+  assert.equal(devNotes.length, 2);
+  assert.equal(devNotes[0], 'holo: no such capability here; use() gives the page null for it.');
+  assert.match(devNotes[1]!, /^dev: no capability of the page .*Dev panel: this computer's own view \(its owner's\) shows it.*owner alone.*no link or public access reaches the artifact\.$/);
+  assert.deepEqual(capabilityNotes({ db: true, dev: false }), [], 'dev: false declares nothing');
 });
 
 test("the page's <title> becomes the artifact's title when the agent writes index.html", async () => {

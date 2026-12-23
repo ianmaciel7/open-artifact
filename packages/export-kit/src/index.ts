@@ -16,12 +16,13 @@
  * - outline.ts: CSS outlines, which dom-to-svg leaves out, drawn into its SVG;
  * - canvas-area.ts: how large a canvas captures draw on, lowered once the browser would not make one;
  * - fonts.ts: reading font stylesheets for inlined `@font-face` rules;
+ * - font-file.ts: what a font file holds, checked before it is imported;
  * - font-embed.ts: the web fonts a rendered document uses, inlined for pictures of it;
  * - font-subset.ts: a TrueType font cut down to the ideographs and Hangul a document uses.
  *
  * It never imports an editor or a document model; each editor passes its
  * own limits and policies. The pure modules (text-layer.ts, pagination.ts,
- * pdf-text.ts, fonts.ts, font-subset.ts, canvas-area.ts, outline.ts's
+ * pdf-text.ts, fonts.ts, font-file.ts, font-subset.ts, canvas-area.ts, outline.ts's
  * geometry and content-bottom.ts's test of one element) load in `node --test`.
  */
 
@@ -30,6 +31,7 @@ export * from './capture.ts';
 export * from './content-bottom.ts';
 export * from './document-measure.ts';
 export * from './font-embed.ts';
+export * from './font-file.ts';
 export * from './font-subset.ts';
 export * from './fonts.ts';
 export * from './measure.ts';

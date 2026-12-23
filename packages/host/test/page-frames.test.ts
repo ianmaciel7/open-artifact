@@ -341,6 +341,84 @@ describe('page artifacts on the site', () => {
     assert.equal(hosts.size, 4, 'one page host per principal');
   });
 
+  it('the Dev panel: the artifact\'s own owner alone, only where the artifact declares it, never with a link or public access', async () => {
+    const made = await catalog.createArtifact({ type: 'page', title: 'Dev', ownerUser: ada.id });
+    const root = rooms.rootOf(made.id);
+    await mkdir(join(root, 'db', 'duvidas'), { recursive: true });
+    const declare = (capabilities: Record<string, unknown>): Promise<void> => writeFile(join(root, '.artifact.json'), JSON.stringify({ type: 'page', id: made.id, capabilities }));
+    await declare({ db: true, dev: true });
+    await writeFile(join(root, 'index.html'), '<!doctype html><title>Dev</title>');
+    await writeFile(join(root, 'db', 'duvidas', 'q1.json'), JSON.stringify({ order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo', answer: '' }));
+    await writeFile(join(root, 'db', 'duvidas', 'q2.json'), JSON.stringify({ order: 2, q: 'Done already', answer: 'Yes' }));
+    await catalog.upsertGrant({ artifactId: made.id, subjectKind: 'user', subject: eve.id, role: 'editor', createdBy: ada.id });
+    await catalog.upsertGrant({ artifactId: made.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
+    const sid = await catalog.createUser({ name: 'Sid', siteRole: 'admin' });
+
+    // The artifact as the catalog has it now (every sharing change below moves it).
+    const now = async (): Promise<ArtifactRow> => (await catalog.getArtifact(made.id))!;
+    const session = async (principal: Principal, role: ArtifactRole): Promise<Record<string, any>> => sessionOf(await now(), principal, role);
+    const read = async (principal: Principal, role: ArtifactRole): Promise<Answer> => at(contentHost(made.id), `${await shellPath(await now(), principal, role)}api/frame/dev/duvidas`);
+    /** The owner is offered the panel and reads the one open question. */
+    const on = async (why: string): Promise<void> => {
+      assert.deepEqual((await session(user(ada), 'owner')).dev, { duvidas: true }, why);
+      const answer = await read(user(ada), 'owner');
+      assert.equal(answer.status, 200, `${why}: ${answer.body}`);
+      assert.deepEqual(JSON.parse(answer.body), { items: [{ id: 'q1', order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo' }], total: 1, documents: 2 }, why);
+    };
+    /** Someone is told nothing of the panel, and the read is refused with nothing of the questions in it. */
+    const off = async (principal: Principal, role: ArtifactRole, why: string): Promise<void> => {
+      const seen = await session(principal, role);
+      assert.equal('dev' in seen, false, `${why}: the session names no panel`);
+      assert.equal('dev' in seen.capabilities, false, `${why}: nor the declaration`);
+      const answer = await read(principal, role);
+      assert.equal(answer.status, 403, `${why}: ${answer.body}`);
+      assert.doesNotMatch(answer.body, /Which one|items|total|documents/, why);
+    };
+
+    await on('the owner of a restricted artifact that declares dev');
+    // Only the owner: not an editor, not a viewer, and not a site admin, whom the site gives the owner role.
+    await off(user(eve), 'editor', 'an editor');
+    await off(user(bob), 'viewer', 'a viewer');
+    assert.equal((await session(user(sid), 'owner')).me.isOwner, true, 'a site admin is an owner to the page');
+    await off(user(sid), 'owner', 'a site admin who does not own the artifact');
+    await on('sharing it by name changed nothing for the owner');
+
+    // Only where the artifact declares it.
+    await declare({ db: true });
+    await off(user(ada), 'owner', 'the artifact does not declare dev');
+    await declare({ db: true, dev: false });
+    await off(user(ada), 'owner', 'dev: false');
+    await declare({ db: true, dev: true });
+    await on('declared again');
+
+    // Never on an artifact a link or public access reaches: not for its owner either.
+    for (const general of ['public', 'link'] as const) {
+      await catalog.setGeneralAccess(made.id, general);
+      await off(user(ada), 'owner', `general access ${general}: the owner`);
+      await off(user(eve), 'editor', `general access ${general}: an editor`);
+    }
+    await catalog.setGeneralAccess(made.id, 'public');
+    await off({ kind: 'anonymous' }, 'viewer', 'a public artifact\'s visitor');
+    await catalog.setGeneralAccess(made.id, 'restricted');
+    await on('restricted again');
+
+    // Nor in a folder a link opens, at any depth above it.
+    const outer = await catalog.createFolder({ name: 'Outer', createdBy: ada.id });
+    const inner = await catalog.createFolder({ name: 'Inner', parentId: outer.id, createdBy: ada.id });
+    await catalog.moveArtifactToFolder(made.id, inner.id);
+    await on('in restricted folders');
+    await catalog.setFolderGeneralAccess(outer.id, 'link');
+    await off(user(ada), 'owner', 'a folder above it is shared by a link');
+    await catalog.setFolderGeneralAccess(outer.id, 'restricted');
+    await on('the folder is restricted again');
+
+    // The page's own host reads files only: the route is not there.
+    const { host } = await pageHostFor(await now(), user(ada), 'owner');
+    const fromPage = await at(host, '/api/frame/dev/duvidas');
+    assert.ok(fromPage.status >= 400, `the page host answered ${fromPage.status}`);
+    assert.doesNotMatch(fromPage.body, /Which one/);
+  });
+
   it('serves the page on its page host, read only, with the network policy\'s CSP', async () => {
     const { host, ver } = await pageHostFor(page, user(bob), 'viewer');
     const index = await at(host, '/');

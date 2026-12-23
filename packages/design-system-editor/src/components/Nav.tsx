@@ -7,10 +7,10 @@
 import { Blocks, BookOpen, ChevronRight, Circle, Files, Image, Layers, Palette, Ruler, Search, Square, Type, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { familyTitle } from '@openartifactsai/design-system-core';
 import { cn, isComposingKey } from '@openartifactsai/ui';
 import { useModel, type SystemModel } from '../state/model.ts';
-import { anchorId, useView, type Focus, type SectionId } from '../state/view.ts';
+import { useView, type SectionId } from '../state/view.ts';
+import { pickHit, searchSystem } from '../lib/search.ts';
 import { focusSection } from './keys.ts';
 import { ComponentTree } from './ComponentTree.tsx';
 import { useGroups } from '../state/groups.ts';
@@ -44,73 +44,13 @@ function navItems(model: SystemModel): NavItem[] {
   return items;
 }
 
-/** A search hit. */
-interface Hit {
-  section: SectionId;
-  anchor: string;
-  label: string;
-  detail: string;
-  focus: Focus | null;
-}
-
-/** Searches the system. */
-function search(model: SystemModel, query: string): Hit[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [];
-  const hits: Hit[] = [];
-  const match = (...texts: (string | undefined)[]): boolean => texts.some((text) => text?.toLowerCase().includes(q));
-  const { tokens } = model;
-  for (const color of tokens.colors) {
-    if (match(color.name, color.usage, ...Object.values(color.declared)))
-      hits.push({ section: 'colors', anchor: anchorId('token', color.name), label: color.name, detail: 'Color', focus: { kind: 'token', family: 'color', name: color.name } });
-  }
-  for (const group of tokens.groups) {
-    for (const style of group.styles) {
-      if (match(style.name, style.usage, group.name))
-        hits.push({ section: 'typography', anchor: anchorId('style', style.name), label: style.name, detail: `Text style · ${group.name}`, focus: { kind: 'style', name: style.name } });
-    }
-  }
-  const plain: [SectionId, string, { name: string; value?: string; usage?: string }[]][] = [
-    ['spacing', 'spacing', tokens.spacing],
-    ['radius', 'radius', tokens.radius],
-    ['shadow', 'shadow', tokens.shadows],
-    ...tokens.extras.map((family) => [`family:${family.key}` as SectionId, family.key, family.tokens] as [SectionId, string, { name: string; usage?: string }[]]),
-  ];
-  for (const [section, family, list] of plain) {
-    for (const token of list) {
-      if (match(token.name, token.usage, token.value))
-        hits.push({ section, anchor: anchorId('token', token.name), label: token.name, detail: familyTitle(family), focus: { kind: 'token', family, name: token.name } });
-    }
-  }
-  for (const component of model.components) {
-    if (match(component.name, component.group, component.summary))
-      hits.push({ section: 'components', anchor: anchorId('component', component.name), label: component.name, detail: component.group ?? 'Component', focus: { kind: 'component', name: component.name } });
-  }
-  for (const section of [model.readme, ...model.sections]) {
-    if (!section) continue;
-    const text = model.files.get(section.path) ?? '';
-    if (match(section.title, text))
-      hits.push({ section: 'overview', anchor: anchorId('section', section.path), label: section.title, detail: section.path, focus: { kind: 'section', name: section.path } });
-  }
-  for (const group of model.assets) {
-    for (const item of group.items) {
-      if (match(item.name, group.name))
-        hits.push({ section: 'assets', anchor: anchorId('asset', `${item.group}/${item.name}`), label: item.name, detail: `Asset · ${group.name}`, focus: { kind: 'asset', name: `${item.group}/${item.name}` } });
-    }
-  }
-  for (const path of [...model.files.keys(), ...model.uploads.keys()]) {
-    if (match(path)) hits.push({ section: 'files', anchor: '', label: path.split('/').pop()!, detail: path, focus: { kind: 'file', name: path } });
-  }
-  return hits.slice(0, 80);
-}
-
 export function Nav() {
   const model = useModel();
   const section = useView((s) => s.section);
   const query = useView((s) => s.search);
   const { go, setSearch, setFocus, openFile } = useView.getState();
   const items = useMemo(() => navItems(model), [model]);
-  const hits = useMemo(() => search(model, query), [model, query]);
+  const { hits, total } = useMemo(() => searchSystem(model, query), [model, query]);
 
   const [expanded, setExpanded] = useState(false);
   const results = useRef<HTMLDivElement>(null);
@@ -176,11 +116,10 @@ export function Nav() {
                 <li key={`${hit.section}:${hit.anchor}:${index}`}>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (hit.section === 'files' && hit.focus) openFile(hit.focus.name);
-                      else go(hit.section, hit.anchor);
-                      setFocus(hit.focus);
+                    onClick={(event) => {
+                      const into = pickHit({ go, openFile, setFocus }, hit, event.detail === 0);
                       close();
+                      if (into) requestAnimationFrame(() => focusSection(into));
                     }}
                     className="flex w-full flex-col rounded-md px-2 py-1.5 text-left hover:bg-hover"
                   >
@@ -189,6 +128,7 @@ export function Nav() {
                   </button>
                 </li>
               ))}
+              {total > hits.length ? <li className="px-2 py-1.5 text-[11px] text-fg-subtle">Showing {hits.length} of {total} results. Type more to narrow them.</li> : null}
             </ul>
           ) : (
             <p className="px-2 py-4 text-[12px] text-fg-subtle">Nothing matches “{query}”.</p>

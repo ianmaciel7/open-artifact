@@ -307,3 +307,38 @@ export class AccessCache {
     }
   }
 }
+
+/**
+ * Whether an access is the artifact's own owner's, on an artifact nobody reaches by a link or as a public one: the
+ * user in `ownerUser` (not a site admin, whom the site also gives the `owner` role, and not an agent token), while
+ * the artifact's general access and that of every folder above it are `restricted`. People it is shared with by
+ * name do not change the answer. What a page's Dev panel asks of the site before it is offered
+ * (`FrameViewer.canDev`); a read that fails answers no.
+ *
+ * The folders above are read once per `grants_version` of the artifact: every write that changes who may open it
+ * (its own general access, a move, the general access of a folder above it) raises that version.
+ */
+export function privateOwnerLookup(catalog: Pick<Catalog, 'artifactFolderId' | 'folderChain'>, maxArtifacts = 2000): (access: CurrentAccess) => Promise<boolean> {
+  const kept = new Map<string, { grantsVersion: number; unlinked: Promise<boolean> }>();
+  const unlinked = async (artifactId: string): Promise<boolean> => {
+    const folderId = await catalog.artifactFolderId(artifactId);
+    if (folderId === undefined) return false;
+    return folderId === null || (await catalog.folderChain(folderId)).every((folder) => folder.generalAccess === 'restricted');
+  };
+  return async ({ role, principal, artifact }) => {
+    if (role !== 'owner' || principal.kind !== 'user' || principal.id !== artifact.ownerUser || artifact.generalAccess !== 'restricted') return false;
+    let entry = kept.get(artifact.id);
+    if (entry?.grantsVersion !== artifact.grantsVersion) {
+      entry = { grantsVersion: artifact.grantsVersion, unlinked: unlinked(artifact.id) };
+      kept.delete(artifact.id);
+      kept.set(artifact.id, entry);
+      while (kept.size > maxArtifacts) kept.delete(kept.keys().next().value!);
+    }
+    try {
+      return await entry.unlinked;
+    } catch {
+      if (kept.get(artifact.id) === entry) kept.delete(artifact.id);
+      return false;
+    }
+  };
+}

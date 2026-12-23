@@ -207,3 +207,24 @@ export function autoMerge(path: string, base: string, ours: string, theirs: stri
   }
   return mergeLines(base, ours, theirs);
 }
+
+/**
+ * Like {@link autoMerge}, but no side wins a part both changed: the index too is merged key by key and refused
+ * when both changed the same key. Used to undo or redo the viewer's own change on top of someone else's
+ * (`base`: the text the step left, `ours`: the text it brings back, `theirs`: the text now), where letting the
+ * step win would silently take back the other change.
+ */
+export function strictMerge(path: string, base: string, ours: string, theirs: string): string | null {
+  if (ours === theirs) return ours;
+  if (base === theirs) return ours;
+  if (base === ours) return theirs;
+  if (path === 'design-system.json') {
+    try {
+      const { value, conflicts } = mergeJsonValues(JSON.parse(base || '{}'), JSON.parse(ours), JSON.parse(theirs));
+      return conflicts.length ? null : `${JSON.stringify(value, null, 2)}\n`;
+    } catch {
+      return null;
+    }
+  }
+  return autoMerge(path, base, ours, theirs);
+}

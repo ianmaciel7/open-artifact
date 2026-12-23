@@ -65,7 +65,7 @@ too: no tool does it, and these commands refuse inside an agent's session (`site
 with the link" section or from their own terminal. Deleting a shared artifact keeps its link live, and the agent's
 delete answer says so (`web_share`). `site <name> --agent-may-publish on|off` is the person's as well, and so is `site <name> --mirror on|off` (`sharing.sites.<name>.mirror`: an offline copy on this computer of everything on that site; [Working offline, with a site in sync](../docs/offline-sync.md)); `open-artifacts remote sync [<name>]` (sync now) and `remote status` answer in an agent's session. A share that answers `scope_missing` needs the person to run `open-artifacts site
 login <site>`; one that answers `upgrade_required` carries the site's address, which the agent gives the person. So is
-sharing a library folder (`open-artifacts folder share`, but `--status`) and letting a folder file its source's new
+emptying a site's trash (`open-artifacts trash empty`, but `--dry-run`), sharing a library folder (`open-artifacts folder share`, but `--status`) and letting a folder file its source's new
 artifacts by itself (`folder follow <id> auto`); `folder list | show | create | rename | describe | home | move |
 delete` are an agent's when the person asks, and what it files in a shared folder waits for the person
 ([the library page and its folders](../docs/library.md)).
@@ -640,6 +640,6 @@ On a site, the owner of an artifact can write a large generated set of files wit
 
 ### Hosted MCP folder operations
 
-Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
+Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling. On the local daemon the hosted-only `Artifact` actions (`move`, `rename`, `pin`, `unpin`, `restore`, `empty_trash`, `copy`), `list {trashed}` and `publish {package}` answer `unsupported` with a `fix` for that computer.
 
-The local type-server CLI includes the read-only `design-sections <dir>` command for listing Design Canvas sections as JSON.
+The local type-server CLI includes the read-only `design-sections <dir>` command for listing Design Canvas sections as JSON, and `design-section-rename`, `-resize`, `-move`, `-add`, `-detach` and `-remove` for revision-checked edits of a Design open in the local type server.

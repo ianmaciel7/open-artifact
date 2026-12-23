@@ -4162,7 +4162,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         if (body.follow !== undefined) this.folderShares.checkFollow(body.follow, caller);
         const record = this.folders.update(
           String(body.id ?? ''),
-          { name: body.name, pinned: body.pinned, description: body.description, home: body.home, follow: body.follow },
+          { name: body.name, pinned: body.pinned, description: body.description, home: body.home, refs: body.refs, follow: body.follow },
           body.etag,
         );
         this.folderShares.personChanged([record.id], caller);
@@ -4453,6 +4453,23 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           await this.data.refresh(record.id, { reason: 'asked here' });
         }
         return sendJson(res, 200, this.data.status(record.id));
+      }
+      case R.trashEmpty: {
+        // Deleting for good is the person's to decide: from the command line or this daemon's own page, never from inside
+        // an agent's session (the header the CLI sends there) or another origin.
+        const refusal = this.originRefusal(req, name);
+        if (refusal) throw new OpenArtifactsError('not_granted', refusal);
+        const body = await readJsonBody<{ site?: unknown; plan?: unknown; confirm?: unknown }>(req);
+        const deleting = body.plan !== undefined;
+        if (deleting && req.headers['x-open-artifacts-agent']) {
+          throw new OpenArtifactsError('not_granted', 'Emptying the trash deletes artifacts for good: it is for the person to decide. They run open-artifacts trash empty --confirm in their own terminal, or use the site’s Settings → Trash.');
+        }
+        const site = typeof body.site === 'string' && body.site ? body.site : this.link.defaultRemote();
+        if (!site) throw new OpenArtifactsError('invalid_argument', 'Which site? Pass --site <name>.', { fix: 'open-artifacts remote list shows them.' });
+        if (body.plan !== undefined && typeof body.plan !== 'string') throw new OpenArtifactsError('invalid_argument', 'plan: the plan of a preview.');
+        const answer = await this.link.trashEmpty(site, { ...(typeof body.plan === 'string' ? { plan: body.plan } : {}), ...(body.confirm === true ? { confirm: true } : {}) });
+        if (!answer.dryRun) this.log(`audit: emptied the trash on ${site} (${answer.purged} deleted for good, ${answer.kept} kept), asked by ${this.askedBy(req, name)}`);
+        return sendJson(res, 200, answer);
       }
       case 'artifacts.unpublish': {
         const body = await readJsonBody<{ id: string; url: string }>(req);

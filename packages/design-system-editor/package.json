@@ -11,6 +11,7 @@
   "dependencies": {
     "@openartifactsai/design-system-core": "0.26.2",
     "@openartifactsai/editor-kit": "0.26.2",
+    "@openartifactsai/export-kit": "0.26.2",
     "@openartifactsai/runtime": "0.26.2",
     "@openartifactsai/ui": "0.26.2"
   },

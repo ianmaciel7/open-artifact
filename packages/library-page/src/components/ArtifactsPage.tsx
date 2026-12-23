@@ -47,7 +47,7 @@ import { FolderSharingDialog } from './FolderSharing.tsx';
 import { FolderStrips } from './FolderStrips.tsx';
 import { deleteBlocked, folderItemActs, folderItemMark } from '../folder-sharing.ts';
 import { artifactActs, folderAccess, folderActs, folderStatus, sharingKnown, type ListedIn } from '../access.ts';
-import { folderCells, folderHolds, folderIndex, folderLabel, folderTimes, listing, popupOn, type Entry, type HeldPopup, type Listing, type MoveSubject } from '../folders.ts';
+import { backgroundCreate, folderCells, folderHolds, folderIndex, folderLabel, folderTimes, listing, onBackground, popupOn, type Entry, type HeldPopup, type Listing, type MoveSubject } from '../folders.ts';
 import { bulkCapabilities, marqueeSelection, parseSelectionKey, pruneSelection, selectionKey, type BulkCapabilities, type SelectionSubject } from '../selection.ts';
 import { ago, useNow } from '../time.ts';
 
@@ -383,8 +383,10 @@ function ActionsMenu({
  * The New menu: a new session (when the host starts one with no type), then each type (while the app can start one),
  * then Import from link (with the host's `importLink`).
  */
-function CreateMenu({ anchor, tiles, canCreate, session, canImport, folder, t, onClose, create, importLink, newFolder }: {
+function CreateMenu({ anchor, point, tiles, canCreate, session, canImport, folder, t, onClose, create, importLink, newFolder }: {
   anchor: HTMLElement;
+  /** Where a right click on a folder's background opened it; left out, it hangs from `anchor`. */
+  point?: MenuPoint;
   tiles: readonly TypeTile[];
   /** The app can start a session here, and on a folder's page the folder takes artifacts. */
   canCreate: boolean;
@@ -410,7 +412,7 @@ function CreateMenu({ anchor, tiles, canCreate, session, canImport, folder, t, o
     </button>
   );
   return (
-    <Menu anchor={anchor} label={t('create.new')} onClose={onClose}>
+    <Menu anchor={anchor} {...(point ? { point } : {})} label={t('create.new')} onClose={onClose}>
       {sessionItem && (
         <button type="button" className="oa-menu-item" role="menuitem" onClick={() => create()}>
           <Icon d={ICON.chat} />
@@ -992,7 +994,11 @@ function SharedMarks({ artifact, t }: { artifact: PageArtifact; t: Translate }) 
 
 type Popup =
   | { kind: 'filter'; anchor: HTMLElement }
-  | { kind: 'create'; anchor: HTMLElement }
+  /**
+   * The New menu: from the New button, or (with `folder`) from a right click or the menu key on the blank background
+   * of folder `folder`'s page, which makes things in that folder only.
+   */
+  | { kind: 'create'; anchor: HTMLElement; point?: MenuPoint; folder?: string }
   | { kind: 'actions'; anchor: HTMLElement; id: string; point?: MenuPoint }
   | { kind: 'folder'; anchor: HTMLElement; id: string; point?: MenuPoint };
 
@@ -1174,7 +1180,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     if (scroller.current) scroller.current.scrollTop = 0;
   }, [inSettings, folderAt]);
   const {
-    reload, watchEvents, watchThumbnails, setFilters, setQuery, setLayout, openDialog, closeDialog, open, create, pin, rename, copyLink, duplicate, copyArtifact, pasteArtifact, share, remove,
+    reload, watchEvents, watchThumbnails, setFilters, setQuery, setLayout, openDialog, closeDialog, open, create, createIn, pin, rename, copyLink, duplicate, copyArtifact, pasteArtifact, share, remove,
     openFolder, openFolderDialog, closeFolderDialog, createFolder, renameFolder, pinFolder, removeFolder, move, copyFolderLink, shareFolder, confirmMove, cancelMove,
     describeFolder, setFolderHome, setFolderFollow, setExcluded, folderFromProject,
     setSelected, clearSelection, toggleSelected, selectRange, selectAllVisible, openBulkDialog, closeBulkDialog, bulkPin, bulkMove, bulkRemove,
@@ -1202,6 +1208,10 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const folderNow = useRef(folderAt);
   folderNow.current = folderAt;
   const popup = popupOn(held, folderAt);
+  // A menu of a folder's page left behind goes for good: back on that page, it does not show again.
+  useEffect(() => {
+    setHeld((before) => (before !== null && before.at !== folderAt ? null : before));
+  }, [folderAt]);
   const setPopup = useCallback((next: Popup | null | ((shown: Popup | null) => Popup | null)) => {
     setHeld((before) => {
       const value = typeof next === 'function' ? next(popupOn(before, folderNow.current)) : next;
@@ -1213,6 +1223,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   /** The New button, when its menu opened the import dialog; the keyboard goes back to it. */
   const importAnchor = useRef<HTMLElement | null>(null);
   const searchBox = useRef<HTMLInputElement>(null);
+  /** The heading's New button: a folder background's menu gives the keyboard back to it. */
+  const newButton = useRef<HTMLButtonElement>(null);
   const pageRef = useRef<HTMLElement>(null);
   const pasteTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pasteHandledRef = useRef(false);
@@ -1779,6 +1791,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           </button>
           {(newArtifacts || canImport || newFolders) && createButton && (
             <button
+              ref={newButton}
               type="button"
               className="oa-tool"
               aria-label={t('create.new')}
@@ -1801,6 +1814,19 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       )}
     </div>
   );
+
+  /** What the folder on screen's background menu offers (what it allows now), or null: no such menu. */
+  const background = inFolder && !inSettings && status === 'ready' ? backgroundCreate(current, { canCreate, hasFolders }) : null;
+  /** A right click (or the keyboard's menu key) on a folder's blank background: its New menu, for that folder. */
+  const onScrollerContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    // Only where the page has a New button (a host can leave it out): the menu is that button's, and gives it the focus back.
+    const anchor = newButton.current;
+    if (background === null || folderAt === null || anchor === null || !onBackground(event)) return;
+    if (dialog !== null || folderDialog !== null || importDialog !== null || bulkDialog !== null || moveConfirm !== null || changelogOpen || modalOpen()) return;
+    event.preventDefault();
+    const point = event.button === 2 || event.clientX !== 0 || event.clientY !== 0 ? { x: event.clientX, y: event.clientY } : undefined;
+    setPopup({ kind: 'create', anchor, ...(point ? { point } : {}), folder: folderAt });
+  };
 
   const onScrollerPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || event.isPrimary === false || event.pointerType === 'touch') return;
@@ -2040,6 +2066,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
         ref={scroller}
         {...(marqueeBox !== null ? { 'data-marquee': 'true' } : {})}
         onPointerDown={onScrollerPointerDown}
+        onContextMenu={onScrollerContextMenu}
         onClickCapture={(event) => {
           if (suppressNextClickRef.current) {
             suppressNextClickRef.current = false;
@@ -2238,7 +2265,30 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           {...(localFolders && newFolders ? { onFolderFromProject: (project: string) => void folderFromProject(project) } : {})}
         />
       )}
-      {popup?.kind === 'create' && (
+      {popup?.kind === 'create' && popup.folder !== undefined && background !== null && (
+        <CreateMenu
+          anchor={popup.anchor}
+          {...(popup.point ? { point: popup.point } : {})}
+          tiles={tiles}
+          canCreate={background.artifacts}
+          session={createSession}
+          canImport={false}
+          {...(background.folders ? { folder: 'in' as const } : {})}
+          t={t}
+          onClose={closePopup}
+          newFolder={() => {
+            dialogAnchor.current = popup.anchor;
+            setPopup(null);
+            openFolderDialog({ kind: 'new', parentId: popup.folder! });
+          }}
+          create={(type) => {
+            setPopup(null);
+            createIn(type, popup.folder!);
+          }}
+          importLink={() => {}}
+        />
+      )}
+      {popup?.kind === 'create' && popup.folder === undefined && (
         <CreateMenu
           anchor={popup.anchor}
           tiles={tiles}
