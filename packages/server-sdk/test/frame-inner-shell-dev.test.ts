@@ -1364,9 +1364,9 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
   const form = (shell: Shell): El => body(shell).byClass('dev-compose')[0]!;
   const chosen = (shell: Shell): El[] => form(shell).byClass('dev-photo');
   /** Pastes; whether the browser's own paste was prevented. */
-  const paste = (shell: Shell, files: File[]): boolean => {
+  const paste = (shell: Shell, files: File[], types = ['Files']): boolean => {
     let prevented = false;
-    form(shell).fire('paste', { clipboardData: { files }, preventDefault: () => (prevented = true) });
+    form(shell).fire('paste', { clipboardData: { files, types }, preventDefault: () => (prevented = true) });
     return prevented;
   };
   const drop = (shell: Shell, files: File[], types = ['Files']): boolean => {
@@ -1401,6 +1401,7 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     pick.fire('change');
     assert.equal(paste(shell, [png('b')]), true);
     assert.equal(paste(shell, []), false, 'text pastes as ever');
+    assert.equal(paste(shell, [png('sheet')], ['text/plain', 'Files']), false, 'text that comes with its picture too');
     assert.equal(drop(shell, [png('gone')]), true);
     assert.equal(drop(shell, [png('d')]), true);
     assert.equal(chosen(shell).length, 4);
@@ -1556,5 +1557,33 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     submit(shell).click();
     await shell.until(() => sent.length === 1, 'the note');
     assert.deepEqual(sent[0].place, { path: '', x: 0.5, y: 0.5, label: 'l'.repeat(200), detail: 'd'.repeat(1500) });
+  });
+
+  it('the notes read again, well or not, leave the form and the focus in it alone', async () => {
+    let fail = false;
+    const shell = await opened({ notes: () => (fail ? json({ error: { code: 'upstream_error', message: 'down' } }, 500) : notes([note(1)])) });
+    const at = field(shell)!;
+    at.type_('Half a note');
+    shell.fromPage({ __open_artifacts_pointed: true, nonce: point(shell), place: PLACE });
+    const drop1 = form(shell).byClass('dev-place')[0]!.all().find((e) => e.tagName === 'BUTTON')!;
+    drop1.focus();
+    let reads = shell.fetched.length;
+    shell.event({ t: 'db', paths: ['dev_notes/n1'] });
+    await shell.until(() => shell.fetched.length > reads, 'the read');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(form(shell).byClass('dev-place')[0]!.all().includes(drop1), true, 'the button in focus is still there');
+
+    at.focus();
+    fail = true;
+    shell.event({ t: 'db', paths: ['dev_notes/n1'] });
+    await shell.until(() => state(shell) === 'Não foi possível carregar as notas.', 'the failure');
+    assert.equal(field(shell), at);
+    assert.equal(at.value, 'Half a note');
+    assert.equal(shell.doc.activeElement, at);
+    fail = false;
+    reads = shell.fetched.length;
+    body(shell).all().find((e) => e.textContent === 'Tentar de novo' && e.tagName === 'BUTTON')!.click();
+    await shell.until(() => rows(shell).length === 1, 'the notes again');
+    assert.equal(field(shell), at);
   });
 });

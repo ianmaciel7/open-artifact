@@ -2408,7 +2408,13 @@ type Any = any;
       dev.panel?.focus();
       void loadDev();
     });
-    dev.body.replaceChildren(devState(DEV_FAILED[dev.tab]), retry);
+    const said = [devState(DEV_FAILED[dev.tab]), retry];
+    // The note being written stays where it is: only the lists below it could not be read.
+    const lists = dev.tab === 'notas' && dev.compose && dev.body.children[0] === dev.compose.form ? dev.body.children[1] : undefined;
+    if (lists) {
+      dev.drawn = true;
+      lists.replaceChildren(...said);
+    } else dev.body.replaceChildren(...said);
   }
 
   /** A time as the panel says it: day, month, hour and minute, in Portuguese. */
@@ -2565,9 +2571,10 @@ type Any = any;
       file.value = '';
     });
     form.addEventListener('paste', (ev) => {
-      // Text pastes as ever; only a picture is taken.
-      const files = [...((ev as ClipboardEvent).clipboardData?.files ?? [])];
-      if (!files.length) return;
+      // Text pastes as ever, also when it comes with a picture of itself (copied from a document or a sheet).
+      const data = (ev as ClipboardEvent).clipboardData;
+      const files = [...(data?.files ?? [])];
+      if (!files.length || [...(data?.types ?? [])].includes('text/plain')) return;
       ev.preventDefault();
       addDevPhotos(out, files);
     });
@@ -2902,8 +2909,9 @@ type Any = any;
       dev.body.replaceChildren(head, box);
       if (inBody) dev.panel?.focus();
     }
-    if (dev.compose) {
-      dev.compose.photosOn = out.photos === true;
+    // Only on a change: the form's own redraw would take the focus from a button in it.
+    if (dev.compose && dev.compose.photosOn !== (out.photos === true)) {
+      dev.compose.photosOn = !dev.compose.photosOn;
       syncDevCompose(dev.compose);
     }
     if (inHistory) (toggle ?? dev.panel)?.focus();
