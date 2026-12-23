@@ -222,7 +222,7 @@ export const useFiles = create<FilesState>()((set, get) => ({
     const state = get();
     const entry = state.redo[state.redo.length - 1];
     if (!entry || state.readOnly || state.preview !== null) return 'empty';
-    const planned = replay(state.texts, entry.changes.map((change) => ({ path: change.path, from: change.before, to: change.after })));
+    const planned = replay(state.texts, entry.changes.map((change) => ({ path: change.path, from: change.before, to: change.after })), true);
     if (!planned) return 'conflict';
     set({ texts: planned.texts, redo: state.redo.slice(0, -1), undo: [...state.undo, { ...entry, changes: planned.changes, at: 0 }], edits: state.edits + 1 });
     return 'done';
@@ -283,10 +283,11 @@ interface Move {
  * a file changed elsewhere since gets the step's own change reverted on top of the other change (three-way, with
  * `from` as the base); when that cannot be done cleanly the whole step is refused (`null`).
  *
- * The step is returned rebased on what the files hold now (`before`: the text the step starts from, `after`: the
- * text it leaves), so that the opposite move later starts from these texts and not from older ones.
+ * The step is returned rebased on what the files hold now, always oriented as the original edit (`before`: the text
+ * before the edit, `after`: the text it leaves), so that the opposite move later starts from these texts; `forward`
+ * says the moves redo the step rather than undo it.
  */
-function replay(current: Record<string, string | null>, moves: Move[]): { texts: Record<string, string | null>; changes: FileChange[] } | null {
+function replay(current: Record<string, string | null>, moves: Move[], forward = false): { texts: Record<string, string | null>; changes: FileChange[] } | null {
   const texts = { ...current };
   const changes: FileChange[] = [];
   for (const { path, from, to } of moves) {
@@ -300,7 +301,8 @@ function replay(current: Record<string, string | null>, moves: Move[]): { texts:
     } else return null;
     if (next === undefined) delete texts[path];
     else texts[path] = next;
-    changes.push({ path, before: next, after: now ?? null });
+    // An undo records the step for redo as it was (before → after); a redo records it again the same way for undo.
+    changes.push(forward ? { path, before: now ?? null, after: next ?? null } : { path, before: next, after: now ?? null });
   }
   return { texts, changes };
 }

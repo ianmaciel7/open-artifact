@@ -148,3 +148,58 @@ describe('undo after a remote change (issue #61)', () => {
     assert.equal(useFiles.getState().undoStep(), 'empty');
   });
 });
+
+describe('undo and redo cycles keep their direction', () => {
+  const text = (path: string) => useFiles.getState().texts[path];
+
+  it('edit: undo, redo, undo, redo give A, B, A, B', () => {
+    start({ 'tokens.json': BASE });
+    useFiles.getState().edit({ 'tokens.json': EDITED }, 'token:ink');
+    for (let round = 0; round < 2; round++) {
+      assert.equal(useFiles.getState().undoStep(), 'done');
+      assert.equal(text('tokens.json'), BASE, `undo ${round + 1}`);
+      assert.equal(useFiles.getState().redoStep(), 'done');
+      assert.equal(text('tokens.json'), EDITED, `redo ${round + 1}`);
+    }
+  });
+
+  it('create: undo removes the file, redo brings it back, twice', () => {
+    start({ 'tokens.json': BASE });
+    useFiles.getState().edit({ 'notes.md': 'hello\n' });
+    for (let round = 0; round < 2; round++) {
+      assert.equal(useFiles.getState().undoStep(), 'done');
+      assert.equal(text('notes.md') ?? null, null, `undo ${round + 1}`);
+      assert.equal(useFiles.getState().redoStep(), 'done');
+      assert.equal(text('notes.md'), 'hello\n', `redo ${round + 1}`);
+    }
+  });
+
+  it('delete: undo restores the file, redo deletes it again, twice', () => {
+    start({ 'tokens.json': BASE, 'notes.md': 'hello\n' });
+    useFiles.getState().edit({ 'notes.md': null });
+    for (let round = 0; round < 2; round++) {
+      assert.equal(useFiles.getState().undoStep(), 'done');
+      assert.equal(text('notes.md'), 'hello\n', `undo ${round + 1}`);
+      assert.equal(useFiles.getState().redoStep(), 'done');
+      assert.equal(text('notes.md') ?? null, null, `redo ${round + 1}`);
+    }
+  });
+
+  it('a remote change between cycles is kept through undo and redo', () => {
+    start({ 'tokens.json': BASE });
+    useFiles.getState().edit({ 'tokens.json': EDITED }, 'token:ink');
+    saved('tokens.json', 'h1');
+    useFiles.getState().undoStep();
+    useFiles.getState().redoStep();
+    saved('tokens.json', 'h2');
+    remote('tokens.json', tokens([
+      { name: 'ink', value: '#222222' },
+      { name: 'paper', value: '#ffffff', usage: 'Page background' },
+    ]), 'h3');
+    assert.equal(useFiles.getState().undoStep(), 'done');
+    assert.deepEqual(colors(), [
+      { name: 'ink', value: '#111111' },
+      { name: 'paper', value: '#ffffff', usage: 'Page background' },
+    ]);
+  });
+});
