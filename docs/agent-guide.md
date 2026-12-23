@@ -181,6 +181,16 @@ Standard loop:
    For an `[Artifact edit request sent to agent]` message from the Chat pane (`Request: ask_…`), pass its `ask_…` ID as `thread_id` (without `resolve`), or answer in your final response when your app's `Stop` hook is installed (the hook sends your final reply back to the Chat pane automatically).
 6. When you replied to pinned comment threads, briefly state in the main chat that you replied in the comment threads.
 
+### Reporting to the person
+
+The MCP instructions and the skill carry these rules:
+
+- A fix says what changed, where to see it and whether it is live; until the person has checked it, it is waiting for them.
+- Several requests in one message: list what you heard, what you are doing now and what waits (ranked P1, P2 or P3).
+- A name for something that should exist and matches nothing is confirmed before building.
+- Name work by what changes, not only by a number. Asked where things stand, answer Now, Waiting for you, Changed since last time.
+- A question stands on its own. In a page's Dev panel, `kind: "recado"` is a message that only needs an ok.
+
 ### Making a new artifact type (`/open-artifacts new-type`)
 
 When the person types `/open-artifacts new-type`, or wants a kind of artifact they will make again and again and no

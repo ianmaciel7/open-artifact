@@ -319,6 +319,20 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     assert.equal(await run("document.querySelector('#devCount-voce b').textContent"), '3');
   });
 
+  it('a second answer chosen right after the first is sent too, with nothing more to press', T, async () => {
+    ctx.reset();
+    await open();
+    await press('.dev-ask:nth-child(1) .dev-pick');
+    await press('.dev-ask:nth-child(2) .dev-opts li:nth-child(2) .dev-pick');
+    await press('.dev-ask:nth-child(1) .dev-wait button:last-child');
+    await until("document.querySelectorAll('.dev-ask').length === 3");
+    assert.equal(await run("document.querySelector('.dev-wait span').textContent"), '“Linhas” será enviada em instantes.');
+    assert.equal(await run("document.querySelector('.dev-said').textContent"), '');
+    await shots(ctx.page, 'dev-cards-9-second.png');
+    await until("document.querySelectorAll('.dev-ask').length === 2");
+    assert.deepEqual(ctx.answers.map(a => a.answer), ['Aberta', 'Linhas']);
+  });
+
   it('closed, or scrolled away, before it goes: nothing is sent, the choice is there, and it goes when sent on purpose', T, async () => {
     ctx.reset();
     await open();

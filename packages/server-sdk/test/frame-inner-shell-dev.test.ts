@@ -1113,21 +1113,43 @@ describe('the Dev panel: answering a question', () => {
     assert.deepEqual(shell.answers.map((a) => a.answer), ['Mine']);
   });
 
-  it('two answers chosen one after the other: the second waits for the first in view, and the list read again keeps it as not sent', async () => {
-    const list = { now: [1, 2].map((n) => ask(n, { sha256: SHA(n) })) };
+  it('answers chosen one after the other are all sent: the list read again after the first leaves the others waiting', async () => {
+    const list = { now: [1, 2, 3].map((n) => ask(n, { sha256: SHA(n) })) };
     const shell = await opened(list);
     picks(asks(shell)[0]!)[0]!.click();
+    again(asks(shell)[0]!).click();
     picks(asks(shell)[1]!)[1]!.click();
+    picks(asks(shell)[2]!)[0]!.click();
+    await shell.until(() => asks(shell).length === 2, 'the first one written');
+    assert.deepEqual(asks(shell).map(pressed), [['false', 'true'], ['true', 'false']], 'the choices are still marked');
+    assert.deepEqual(asks(shell).map(said), ['', '']);
+    assert.match(wait(asks(shell)[0]!), /^“Yes 2” será enviada.*Cancelar/);
+    assert.equal(shell.waits(), 2, 'both still wait, and can be taken back');
     shell.elapse();
-    await shell.until(() => asks(shell).length === 1, 'the first one written');
-    await new Promise((r) => setTimeout(r, 300));
-    assert.deepEqual(shell.answers.map((a) => a.id), ['q1']);
-    const row = asks(shell)[0]!;
-    assert.match(said(row), /^“Yes 2” não foi enviada/);
-    assert.deepEqual([pressed(row), shell.waits()], [['false', 'true'], 0]);
-    again(row).click();
-    await shell.until(() => asks(shell).length === 0, 'the second one written');
-    assert.deepEqual(shell.answers.map((a) => [a.id, a.answer]), [['q1', 'No 1'], ['q2', 'Yes 2']]);
+    await shell.until(() => asks(shell).length === 0, 'all written');
+    assert.deepEqual(shell.answers.map((a) => [a.id, a.answer]), [['q1', 'No 1'], ['q2', 'Yes 2'], ['q3', 'No 3']]);
+  });
+
+  it('chosen by keyboard and paused, it runs after the list is drawn again without the focus in its card', async () => {
+    const list = { now: [1, 2].map((n) => ask(n, { sha256: SHA(n) })) };
+    const shell = await opened(list);
+    const row = asks(shell)[1]!;
+    shell.key({ key: '1' });
+    picks(row)[0]!.focus();
+    picks(row)[0]!.click();
+    assert.equal(shell.waits(), 0);
+    // Drawn again with the focus still there: it still waits for the person to leave.
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => asks(shell)[1] !== row, 'the new list');
+    assert.equal(shell.doc.activeElement, picks(asks(shell)[1]!)[0]);
+    assert.equal(shell.waits(), 0);
+    // The focus went elsewhere without the card hearing it.
+    const close = shell.panel()!.all().find((e) => e.id === 'devClose')!;
+    close.focus();
+    const now = asks(shell)[1]!;
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => asks(shell)[1] !== now, 'the list once more');
+    assert.equal(shell.waits(), 1);
   });
 
   it('text typed while another answer is being written, then a ready answer pressed and Enviar: the text stays, and no other goes', async () => {
@@ -1174,15 +1196,6 @@ describe('the Dev panel: answering a question', () => {
         await shell.until(() => /^Não foi possível carregar/.test(state(shell)), 'the failure');
       },
       (shell) => shell.panel()!.byClass('dev-body')[0]!.all().find((e) => e.tagName === 'BUTTON')!.click(),
-    ],
-    [
-      'the list drawn again',
-      async (shell) => {
-        const before = asks(shell)[0];
-        shell.event({ t: 'db', paths: ['duvidas/q1'] });
-        await shell.until(() => asks(shell)[0] !== before, 'the new list');
-      },
-      () => undefined,
     ],
     [
       'the card scrolled away',

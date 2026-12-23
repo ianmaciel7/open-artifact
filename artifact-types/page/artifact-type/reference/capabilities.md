@@ -313,7 +313,10 @@ let the owner write the document, the owner answers in the panel: a ready answer
 characters) are written as `answer`, with `answeredAt` (the server's clock, milliseconds), and nothing else changes; a
 question that changed since it was read is not written over. For something the owner only has to acknowledge, write the
 same document with `kind: "recado"` (`q` what you have to say, `why` its details, no `options`): the panel shows it as a
-message with three quick answers, and `answer` becomes `Pode seguir`, `Não` or `Depois`. On this computer the
+message with three quick answers, and `answer` becomes `Pode seguir`, `Não` or `Depois`. Use it only when there is
+nothing to choose: `q` is one whole sentence that stands on its own, `why` what they may want to know first; read
+`answer` when you come back, and take `Não` and `Depois` as not to go on. Either closes the message, so keep what
+was answered `Depois` as a card in `fila`. On this computer the
 owner is whoever opens it. On a site only the owner gets it, and only while the artifact is private: not an editor, a
 viewer or a guest, and not the owner either while the artifact is public or shared by a link. A snapshot never shows
 it. Taking `dev` out of the declaration turns it off again.
@@ -328,7 +331,7 @@ them with `ArtifactData`, and say what became of each by updating the same docum
 | `place` | the panel | only when the owner pointed at one: `{path, x, y, label, detail}`, the element's CSS selector (empty when it has none), the point in it (0 to 1), its name and its size |
 | `status` | the panel: `"new"`; then you | `"seen"` once you read it, `"fixing"` while you work on it, `"fixed"` when it is done (it moves to the history) |
 | `understood` | you | one line: how you read the note |
-| `done` | you | what you did |
+| `done` | you | what you did, how to check it and whether it is live |
 | `statusAt` | you | when you last changed the status (milliseconds) |
 
 A note is the owner's: never change `text`, and never delete one. The tab needs `db`; without it, or where the rules do
@@ -361,16 +364,28 @@ ArtifactData {"action": "set", "url": "<url>", "path": "meta/leitura", "data": {
 ### How to work with the owner in the panel
 
 - **Ask only at a real fork**, where the owner alone can decide. Never ask what you can read yourself. In `why`, say
-  the reason and whether it holds up the work; give `conf`, and `rec` when the question has `options`. For a choice that can be undone, `why`
+  the reason and whether it holds up the work; give `conf`, and `rec` when the question has `options`. `q` is a
+  whole sentence with no acronym or issue number, and `why` starts with what the choice changes for them. For a choice that can be undone, `why`
   also says "if you do not answer, I will do X"; deleting, sharing or spending always needs a fresh yes.
 - **When you come back,** read the new answers and notes and the cards in `fazendo`, check that what they say still
   holds, write `meta/leitura`, and say in 2 or 3 lines the last thing you verified and the next step.
-- **Say how you checked.** A note's `done`, and the `detail` of a card in `feito`, say one of three things: tested (how), only read the
-  code, or not tested.
+- **A fix says how to check it.** A note's `done`, and the `detail` of its card, say what changed, where to see it
+  ("open X, press Y, Z should happen") and whether it is live, or not yet and what is missing. They also say one of
+  three things: tested (how), only read the code, or not tested.
+- **Theirs to accept.** A note still goes to `fixed`, its `done` saying how to check it; the card of a fix they can
+  try waits in `voce` until they have checked it, and only then moves to `feito`.
+- **Several requests in one message or note:** one card each in `andamento`, with their words in `detail`, then a
+  numbered list of what you heard; small, clear changes that fit in one go are all done now. A note that is an idea
+  and not a fault gets a `fila` card, and its `understood` says so.
 - **One card in `fazendo` for each agent.** Its title starts with a verb, and the first line of its `detail` is the
   next step. Work that waits for the owner moves to `voce`.
 - **Three failed tries at the same fix:** stop, say what you know, and ask with options.
-- **A side idea is not lost:** make it a card in `fila` titled "Later: …", and mention it once, at the end.
+- **A side idea is not lost:** make it a card in `fila` titled "Later (P2): …" (`P1`, `P2` or `P3`), and mention it
+  once, at the end. A `P1` comes next, and asks before it goes ahead of the card in `fazendo`; `P2` and `P3` wait
+  until the owner says. What they refused is not proposed again.
+- **Names.** A card's `title` says what changes for them, never only a number; `who` is a short name, the same every
+  time.
+- **"Where are we?"** Three lines: Now, Waiting for you, Changed since last time.
 - **No blame.** Never "overdue" or "you forgot"; after a mistake, say the cause (only one you know) and the fix. Give
   a time as a range.
 
