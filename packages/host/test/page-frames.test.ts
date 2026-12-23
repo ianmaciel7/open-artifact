@@ -358,6 +358,11 @@ describe('page artifacts on the site', () => {
     const now = async (): Promise<ArtifactRow> => (await catalog.getArtifact(made.id))!;
     const session = async (principal: Principal, role: ArtifactRole): Promise<Record<string, any>> => sessionOf(await now(), principal, role);
     const read = async (principal: Principal, role: ArtifactRole): Promise<Answer> => at(contentHost(made.id), `${await shellPath(await now(), principal, role)}api/frame/dev/duvidas`);
+    /** The sha256 the owner last read the open question with. */
+    let sha = '';
+    /** An answer to the open question, sent to the inner shell's own origin as its panel sends it. */
+    const write = async (principal: Principal, role: ArtifactRole, text: string): Promise<Answer> =>
+      call(port, `${await shellPath(await now(), principal, role)}api/frame/dev/duvidas/answer`, { host: contentHost(made.id), origin: contentOriginOf(config, made.id), 'content-type': 'application/json' }, { method: 'POST', body: JSON.stringify({ id: 'q1', answer: text, if_match: sha }) });
     /** The owner is offered the panel and reads the one open question. */
     const on = async (why: string): Promise<void> => {
       assert.deepEqual((await session(user(ada), 'owner')).dev, { duvidas: true }, why);
@@ -367,6 +372,7 @@ describe('page artifacts on the site', () => {
       // `db` is declared, so the owner may answer: the question carries the version an answer is written over.
       const [{ sha256, ...question }] = items;
       assert.match(sha256, /^[0-9a-f]{64}$/, why);
+      sha = sha256;
       assert.deepEqual({ items: [question, ...items.slice(1)], ...counts }, { items: [{ id: 'q1', order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo' }], total: 1, documents: 2 }, why);
     };
     /** Someone is told nothing of the panel, and the read is refused with nothing of the questions in it. */
@@ -377,6 +383,11 @@ describe('page artifacts on the site', () => {
       const answer = await read(principal, role);
       assert.equal(answer.status, 403, `${why}: ${answer.body}`);
       assert.doesNotMatch(answer.body, /Which one|items|total|documents/, why);
+      // Nor may they answer it, with the version its owner last read: refused the same way, and (the owner's next
+      // read still finds the question open) nothing is written.
+      const written = await write(principal, role, 'B');
+      assert.equal(written.status, 403, `${why}: ${written.body}`);
+      assert.doesNotMatch(written.body, /Which one|answeredAt/, why);
     };
 
     await on('the owner of a restricted artifact that declares dev');
@@ -421,6 +432,20 @@ describe('page artifacts on the site', () => {
     const fromPage = await at(host, '/api/frame/dev/duvidas');
     assert.ok(fromPage.status >= 400, `the page host answered ${fromPage.status}`);
     assert.doesNotMatch(fromPage.body, /Which one/);
+
+    // After every refusal above the question is as it was. Its owner answers it: the two fields are written, and
+    // it leaves the list.
+    await on('before the owner answers');
+    const before = JSON.parse(await readFile(join(root, 'db', 'duvidas', 'q1.json'), 'utf8')) as Record<string, unknown>;
+    assert.equal(before.answer, '', 'no refused answer was written');
+    assert.equal('answeredAt' in before, false);
+    const answered = await write(user(ada), 'owner', 'B');
+    assert.equal(answered.status, 200, answered.body);
+    const after = JSON.parse(await readFile(join(root, 'db', 'duvidas', 'q1.json'), 'utf8')) as Record<string, unknown>;
+    assert.deepEqual(after, { ...before, answer: 'B', answeredAt: (JSON.parse(answered.body) as { answeredAt: number }).answeredAt });
+    assert.deepEqual(JSON.parse((await read(user(ada), 'owner')).body), { items: [], total: 0, documents: 2 });
+    // The same answer again: the version it was read with is gone.
+    assert.equal((await write(user(ada), 'owner', 'A')).status, 409);
   });
 
   it('serves the page on its page host, read only, with the network policy\'s CSP', async () => {
