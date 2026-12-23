@@ -3,13 +3,13 @@
  * with a visual of its value, the value and usage editable in place.
  */
 
-import { clearThemeOverride, familyEntries, setFamilyNote, setThemedValue, updateEntry, type PlainToken } from '@openartifactsai/design-system-core';
+import { clearThemeOverride, familyEntries, setFamilyNote, updateEntry, type PlainToken } from '@openartifactsai/design-system-core';
 import { CommitInput, Popover, ShadowEditor, type ColorSwatch } from '@openartifactsai/ui';
 import { useMemo, type ReactNode } from 'react';
 import { useModel } from '../state/model.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { anchorId } from '../state/view.ts';
-import { editTokens } from '../services/edit.ts';
+import { editThemedValue, editTokens } from '../services/edit.ts';
 import { AddTokenButton, InlineText, PageHeader, TokenMenu, TokenNotes, useEditable, useFocusProps } from './common.tsx';
 import { titleWhenCut } from '../lib/cut-title.ts';
 
@@ -44,7 +44,7 @@ function useColorSwatches(): ColorSwatch[] {
 function ShadowPicture({ name, value, theme }: { name: string; value: string; theme: string }): ReactNode {
   const swatches = useColorSwatches();
   const write = (css: string): void => {
-    if (css.trim()) editTokens((raw) => setThemedValue(raw, 'shadow', name, css.trim(), theme), `shadow:${name}:${theme}`);
+    if (css.trim()) editThemedValue('shadow', name, css.trim(), theme, `shadow:${name}:${theme}`);
   };
   return (
     <Popover
@@ -99,7 +99,7 @@ function TokenRow({ family, visual, token, editable }: { family: string; visual:
               {editable ? <ShadowPicture name={token.name} value={value} theme={id} /> : <Picture visual="shadow" value={value} />}
               <label className="min-w-0 flex-1 text-xs">{name}
                 {editable ? <CommitInput value={value} aria-label={`${token.name} value in ${id}`}
-                  onCommit={(css) => editTokens((raw) => css.trim() ? setThemedValue(raw, 'shadow', token.name, css.trim(), id) : clearThemeOverride(raw, 'shadow', token.name, id))} /> : <span>{value}</span>}
+                  onCommit={(css) => css.trim() ? editThemedValue('shadow', token.name, css.trim(), id) : editTokens((raw) => clearThemeOverride(raw, 'shadow', token.name, id))} /> : <span>{value}</span>}
               </label>
             </div>;
           })}
