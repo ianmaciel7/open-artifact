@@ -1,6 +1,7 @@
 /**
- * The page's frame that never loads and never reports (`shell/bridge.ts`): after `FRAME_LOAD_TIMEOUT_MS` of visible
- * time the cover gives way to the problem state with Try again. A `load`, a report or an unmount ends the watch.
+ * The page's frame that has not loaded and not reported (`shell/bridge.ts`): after `FRAME_LOAD_TIMEOUT_MS` of visible
+ * time the Shell says so over the cover, with Try again, and leaves the frame loading. A late `load` or report takes
+ * the notice away. A `load`, a report or an unmount ends the watch.
  */
 
 import assert from 'node:assert/strict';
@@ -46,7 +47,7 @@ const { useShell } = await import('../src/shell/store.ts');
 const boot = { id: 'art_slow00000001', type: 'page', title: 'Slow', page: `${ORIGIN}/page`, pageUrl: null, pageKind: 'editor', problem: null, url: 'http://127.0.0.1:3000/a/art_slow00000001', version: '1' };
 const newFrame = () => ({ contentWindow: { postMessage() {} } }) as unknown as HTMLIFrameElement;
 
-describe('a page frame that never loads', () => {
+describe('a page frame that has not loaded', () => {
   let stop: () => void;
   before(() => {
     useShell.getState().setBoot(boot as never);
@@ -68,18 +69,46 @@ describe('a page frame that never loads', () => {
     mock.restoreAll();
   });
 
-  const shownProblem = () => useShell.getState().boot?.problem ?? null;
+  /** What the Shell says about the frame: the slow notice, or a problem state (which would take the frame away). */
+  const shownProblem = () => useShell.getState().boot?.problem ?? (useShell.getState().frameSlow ? 'slow' : null);
+  const report = (frame: HTMLIFrameElement) =>
+    listeners.get('message')!({ source: frame.contentWindow, origin: ORIGIN, data: { openArtifacts: 'chrome_report', report: {} } });
 
-  it('gives way to the problem state, with Try again', () => {
+  it('says so and keeps the frame loading', () => {
     bridge.attachFrame(newFrame(), ORIGIN);
-    assert.equal(useShell.getState().pageReady, false);
     pass(TIMEOUT - 1000);
     assert.equal(shownProblem(), null);
     pass(1000);
-    assert.match(shownProblem() ?? '', /did not finish loading/);
-    assert.equal(useShell.getState().canRetry, true);
+    assert.equal(shownProblem(), 'slow');
+    // The frame stays: the boot still has its page and no problem, and the cover is still over it.
+    assert.equal(useShell.getState().boot?.page, boot.page);
+    assert.equal(useShell.getState().boot?.problem, null);
+    assert.equal(useShell.getState().pageReady, false);
+  });
+
+  it('shows the page when its load comes late', () => {
+    bridge.attachFrame(newFrame(), ORIGIN);
+    pass(TIMEOUT + 10_000);
+    bridge.frameLoaded();
+    pass(2000);
+    assert.equal(shownProblem(), null);
     assert.equal(useShell.getState().pageReady, true);
-    assert.equal(useShell.getState().boot?.page, null);
+  });
+
+  it('shows the page when its report comes late', () => {
+    const frame = newFrame();
+    bridge.attachFrame(frame, ORIGIN);
+    pass(TIMEOUT + 10_000);
+    report(frame);
+    assert.equal(shownProblem(), null);
+    assert.equal(useShell.getState().pageReady, true);
+  });
+
+  it('takes the notice away with the frame', () => {
+    bridge.attachFrame(newFrame(), ORIGIN);
+    pass(TIMEOUT);
+    bridge.attachFrame(null, ORIGIN);
+    assert.equal(shownProblem(), null);
   });
 
   it('counts only the time the tab is visible', () => {

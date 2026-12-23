@@ -47,7 +47,7 @@ import { call as brokerCall, setSavedFileListener, want as brokerWant, type Page
 import { browserClipboard, createClipboardRelay } from './clipboard.ts';
 import {
   FRAME_LOAD_TIMEOUT_MS, FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, exportRequestId, frameDeniedReason,
-  hostOf, hostVerdict, inlineView, normalizeReport, problemBoot, readyOnLoad, renameAnswer, sheetPageFragment, showsComments,
+  hostOf, hostVerdict, inlineView, normalizeReport, readyOnLoad, renameAnswer, sheetPageFragment, showsComments,
   savedMessage, toHostMessage, unansweredRename, type ExportEntry, type HostInfo,
 } from './model.ts';
 import { gotoCommand, placeOf } from './place.ts';
@@ -121,12 +121,13 @@ function clearReadyTimers(): void {
 function stopLoadWatch(): void {
   endLoadWatch?.();
   endLoadWatch = undefined;
+  if (useShell.getState().frameSlow) useShell.getState().setFrameSlow(false);
 }
 
 /**
  * Watches a new frame: with no `load` and no report there is nothing else to lift its cover. Only time the tab is
- * visible counts, on the monotonic clock: hiding the tab keeps what is left for later. Then the problem state takes
- * the frame's place, and its Try again asks for the page anew.
+ * visible counts, on the monotonic clock: hiding the tab keeps what is left for later. Then the Shell says the page is
+ * slow, with Try again, and leaves the frame loading: a `load` or a report that comes later still shows the page.
  */
 function watchLoad(): void {
   let left = FRAME_LOAD_TIMEOUT_MS;
@@ -137,8 +138,7 @@ function watchLoad(): void {
     // Hidden with `visibilitychange` still to come: that pauses, and the rest runs out once the tab shows.
     if (document.visibilityState === 'hidden') return;
     stopLoadWatch();
-    const store = useShell.getState();
-    if (store.boot) store.setBoot(problemBoot(store.boot, t('frameTimedOut')), null, true);
+    useShell.getState().setFrameSlow(true);
   };
   const follow = (): void => {
     clearTimeout(timer);
