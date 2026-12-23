@@ -40,6 +40,7 @@
 - **类型 ID**：`whiteboard`（`type_url: "open-artifacts://type/whiteboard"`）
 - **存储结构**：实时 JSON 文档库，位于 `<root>/db/`：
   - `db/board/meta.json` — 白板标题与元素叠放顺序。
+  - `db/board/pages.json` — 可选的白板页面列表；没有它时白板只有一页 `page-1`。
   - `db/elements/<id>.json` — 每个白板元素一个文档（便利贴、图形、分区、文本、箭头、手绘、图片、表格、贴纸、计时器、链接卡片、嵌入网页）。
 
 ### 常用工作流与命令
@@ -60,6 +61,7 @@
 4. 优先用 `ArtifactData` `batch`（单批最多 500 条写入）原子提交；在 `update` 中用 `{"__delete__": true}` 删除字段。
 5. 只有在「有东西沿这条线在走」是重点时，才用 `"dash": true, "flow": true` 让箭头流动；它算白板上的一种标记，要在图例或标签里说明含义（只写 `flow` 不写 `dash` 时 `check` 会提示）。
 6. 用 `#element=<id>` 链接同一白板上的元素（链接卡片、图片的 `href`，或文本里的 `[文字](#element=<id>)`），做目录或在大白板上串起一条路线；删掉元素时一并修改或删除指向它的链接（`check` 会提示）。
+7. 白板有 `db/board/pages.json` 时不要改动它：它列出白板的页面（`{v: 1, pages: [{id, title}, …]}`，最多 40 页，始终包含默认页 `page-1`）。白板读不了的列表会被整个忽略、所有元素显示在同一页上，`check` 会报告这种列表，也会提示 `pageId` 不属于任何页面的元素（它显示在 `page-1` 上）。
 
 完整元素 schema、绘图与创意协作规范见 [artifact-types/whiteboard/SKILL.md](../../artifact-types/whiteboard/SKILL.md) 及 `artifact-types/whiteboard/reference/`。
 

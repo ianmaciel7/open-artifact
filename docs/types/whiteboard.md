@@ -40,6 +40,7 @@ Or start with no agent: on the home page, click the **Whiteboard** tile under **
 - **Type ID**: `whiteboard` (`type_url: "open-artifacts://type/whiteboard"`)
 - **Storage model**: Live JSON document store under `<root>/db/`:
   - `db/board/meta.json` — board title and element stacking order.
+  - `db/board/pages.json` — optional list of the board's pages; without it the board has one page, `page-1`.
   - `db/elements/<id>.json` — one JSON document per board element (sticky, shape, section, text, arrow, ink, image, table, sticker, timer, link card, embed).
 
 ### Workflow & commands
@@ -60,6 +61,7 @@ Or start with no agent: on the home page, click the **Whiteboard** tile under **
 4. Use `ArtifactData` `batch` (up to 500 writes per batch) so updates apply atomically; use `{"__delete__": true}` inside `update` to remove fields.
 5. Make an arrow flow with `"dash": true, "flow": true` only when something moving along it is the point; it counts as one of the board's marks, so say what it means in a key or label (`check` warns about a `flow` without `dash`).
 6. Link to elements of the same board with `#element=<id>` (a link card, a picture's `href`, or `[label](#element=<id>)` in text) for an index or a path through a large board; fix or remove the links when deleting their target (`check` warns).
+7. Leave `db/board/pages.json` alone when a board has it: it lists the board's pages (`{v: 1, pages: [{id, title}, …]}`, at most 40, always with the default `page-1`). `check` reports a list the board cannot read, which it then ignores, showing every element on one page, and an element whose `pageId` names no page (it shows on `page-1`).
 
 For full element schemas, drawing craft, and ideation guidance, read [artifact-types/whiteboard/SKILL.md](../../artifact-types/whiteboard/SKILL.md) and `artifact-types/whiteboard/reference/`.
 
