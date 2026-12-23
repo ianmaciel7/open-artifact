@@ -40,7 +40,7 @@ import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, type Author, type
 import { compileDbRules, dbAllows, meets, topicLevel, uploadLevel, userScopes, type DbRules } from './access.ts';
 import { DbStore, checkSpec, docPathsOf, docSha256, newDocId, splitPath } from './db.ts';
 import type { Declaration } from './declaration.ts';
-import { DEV_ANSWER_BODY_MAX, DEV_CAPABILITY, DEV_DUVIDAS, answerAsk, devDeclared, isOpen, mayUseDev, openDuvidas, pageOfDuvidas } from './dev.ts';
+import { DEV_ANDAMENTO, DEV_ANSWER_BODY_MAX, DEV_CAPABILITY, DEV_DUVIDAS, DEV_LEITURA, answerAsk, cardsOf, devDeclared, isOpen, lastRead, mayUseDev, openDuvidas, pageOfDuvidas } from './dev.ts';
 import type { FrameEnv, FrameEventsAsk, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameSampleStream, FrameViewer } from './env.ts';
 import { SAMPLE_BODY_MAX, SAMPLE_STREAM_HEADERS, checkSampleRequest, checkToolRequest, relaySample, sampleError, sampleErrorReply } from './sample-relay.ts';
 import { FrameMcp, MCP_BODY_MAX, MCP_UNSERVED, mcpErrorReply, mcpServed } from './mcp-relay.ts';
@@ -51,6 +51,7 @@ import {
   type CapErrorBody,
   type CapReply,
   type DevAnswered,
+  type DevAndamento,
   type DevDuvidasPage,
   type FrameBoot,
   type FrameEvent,
@@ -651,6 +652,7 @@ export class FrameCore {
       const viewer = this.viewerOf(req);
       if (name === 'session' && req.method === 'GET') return json(200, this.session(viewer));
       if (name === 'dev/duvidas' && req.method === 'GET') return json(200, this.devDuvidas(viewer, url.searchParams));
+      if (name === 'dev/andamento' && req.method === 'GET') return json(200, this.devAndamento(viewer));
       if (p === FRAME_SAMPLE_ROUTES.limits && req.method === 'GET') return json(200, await this.sampleLimits(String(url.searchParams.get('client') ?? ''), viewer));
       if (p === FRAME_SAMPLE_ROUTES.state && req.method === 'GET') return json(200, await this.sampleState(viewer));
       if (p === FRAME_MCP_ROUTES.state && req.method === 'GET') return json(200, await this.mcp.answer(p, {}, url.searchParams, viewer));
@@ -890,6 +892,19 @@ export class FrameCore {
     const stored = new Map(docs.map((d) => [d.id, d.data]));
     const items = page.items.map((item) => (this.mayDevWrite(viewer, item.id) ? { ...item, sha256: docSha256(stored.get(item.id)) } : item));
     return { ...page, items, documents: docs.length };
+  }
+
+  /**
+   * `GET /api/frame/dev/andamento`: the agent's work as its `andamento` documents say it, and when an agent last read
+   * the owner's words (`meta/leitura`), for the artifact's owner where the panel is on (`forbidden`, 403, for anyone
+   * else: {@link mustDev}). Never a document the declaration's db rules keep from that viewer. It writes nothing: no
+   * document, no touch, no event.
+   */
+  private devAndamento(viewer: FrameViewer): DevAndamento {
+    this.mustDev(viewer);
+    const docs = this.db.listCollection(DEV_ANDAMENTO).filter((d) => this.mayDb(viewer, [DEV_ANDAMENTO, d.id], 'read'));
+    const read = this.mayDb(viewer, DEV_LEITURA.split('/'), 'read') ? lastRead(this.db.readDoc(DEV_LEITURA)) : null;
+    return { ...cardsOf(docs), documents: docs.length, read };
   }
 
   /**

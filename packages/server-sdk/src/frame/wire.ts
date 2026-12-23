@@ -143,6 +143,36 @@ export interface DevDuvidasPage {
   next_cursor?: string;
 }
 
+/** Where a piece of the agent's work stands, as its `andamento` document says: with the owner, being done, queued, done. */
+export type DevCardStatus = 'voce' | 'fazendo' | 'fila' | 'feito';
+
+/** One piece of work of the Dev panel's Andamento: an `andamento` document's fields the panel shows, and no other. */
+export interface DevCard {
+  id: string;
+  order: number;
+  status: DevCardStatus;
+  /** What the work is. */
+  title: string;
+  /** More about it; '' when the agent wrote none. */
+  detail: string;
+  /** Who does it, as the agent wrote it; '' when it did not say. */
+  who: string;
+  /** When the agent last changed it (milliseconds); null: it did not say. */
+  updatedAt: number | null;
+}
+
+/** `GET /api/frame/dev/andamento`: the agent's work, by status then `order` then id. Read only. */
+export interface DevAndamento {
+  /** The first cards, at most `DEV_CARDS_MAX`. */
+  items: DevCard[];
+  /** Every card, whatever `items` holds. */
+  total: number;
+  /** The documents of the collection this viewer may read, those that are no card included. */
+  documents: number;
+  /** When an agent last read what the owner wrote, and which one (`meta/leitura`); null: none said so. */
+  read: { at: number; by: string } | null;
+}
+
 export interface LocalUser {
   id: string;
   name: string;

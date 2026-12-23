@@ -29,19 +29,33 @@
  *   milliseconds) into the document and nothing else, for the same viewer {@link mayUseDev} names, and only where the
  *   declaration's `db` capability would let that viewer write the document.
  *
- * Nothing here reads or writes a store: the core's two routes do, the first reading only.
+ * - the agent's work ({@link cardsOf}): the `andamento` documents that are a card (a `title` and one of the four
+ *   `status` words), by status (with the owner first, done last), then `order`, then id, each with the fields the
+ *   panel shows and no other, its texts cut to a fair length; and when an agent last read what the owner wrote
+ *   ({@link lastRead}, from `meta/leitura`). The panel only reads them (`GET /api/frame/dev/andamento`), for the same
+ *   viewer and under the same db rules as the questions.
+ *
+ * Nothing here reads or writes a store: the core's routes do, and only the answer writes.
  */
 
 import { createHash } from 'node:crypto';
 import { FRAME_DEV_CAPABILITY } from '@openartifactsai/protocol';
 import type { FrameViewer } from './env.ts';
 import { FrameError } from './files.ts';
-import type { DevDuvida, DevDuvidasPage } from './wire.ts';
+import type { DevAndamento, DevCard, DevCardStatus, DevDuvida, DevDuvidasPage } from './wire.ts';
 
 /** The name a page artifact declares among its capabilities to turn its Dev panel on. */
 export const DEV_CAPABILITY = FRAME_DEV_CAPABILITY;
 /** The collection the questions are kept in. */
 export const DEV_DUVIDAS = 'duvidas';
+/** The collection the agent's work is kept in, and the document that says when an agent last read the owner's words. */
+export const DEV_ANDAMENTO = 'andamento';
+export const DEV_LEITURA = 'meta/leitura';
+/** The most cards one read gives (`total` still counts them all), and the longest of each of a card's texts. */
+export const DEV_CARDS_MAX = 200;
+export const DEV_CARD_TITLE_MAX = 300;
+export const DEV_CARD_DETAIL_MAX = 2000;
+export const DEV_CARD_WHO_MAX = 100;
 /** Questions in a page when the request names no limit, and the most it may ask for. */
 export const DEV_PAGE_DEFAULT = 50;
 export const DEV_PAGE_MAX = 200;
@@ -206,4 +220,47 @@ export function pageOfDuvidas(open: readonly DevDuvida[], opts: { limit?: unknow
   const items = rest.slice(0, limit);
   const last = items.at(-1);
   return { items, total: open.length, ...(last && rest.length > items.length ? { next_cursor: cursorOf(last, rev) } : {}) };
+}
+
+/** The four status words, in the order the panel shows them: what waits for the owner first, what is done last. */
+const CARD_STATUS: readonly DevCardStatus[] = ['voce', 'fazendo', 'fila', 'feito'];
+
+/** A text field of a card: text or '', cut to `max` characters. */
+const textOf = (value: unknown, max: number): string => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+/** A time in milliseconds, or null for anything that is not one. */
+const timeOf = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null);
+
+/**
+ * The agent's work among a collection's documents (see the file's note): the documents with a `title` that is not
+ * blank and a `status` of the four, in order, each with the fields the panel shows and no other (never `mark`,
+ * `seenAt`, `result` or anything else a document holds). `items` holds at most {@link DEV_CARDS_MAX}; `total` counts
+ * every card.
+ */
+export function cardsOf(docs: readonly { id: string; data: unknown }[]): Pick<DevAndamento, 'items' | 'total'> {
+  const out: DevCard[] = [];
+  for (const doc of docs) {
+    const data = doc.data;
+    if (!isObject(data)) continue;
+    const title = textOf(data.title, DEV_CARD_TITLE_MAX);
+    const status = CARD_STATUS.find((word) => word === data.status);
+    if (!title || !status) continue;
+    out.push({
+      id: doc.id,
+      order: orderOf(data),
+      status,
+      title,
+      detail: textOf(data.detail, DEV_CARD_DETAIL_MAX),
+      who: textOf(data.who, DEV_CARD_WHO_MAX),
+      updatedAt: timeOf(data.updatedAt),
+    });
+  }
+  out.sort((a, b) => CARD_STATUS.indexOf(a.status) - CARD_STATUS.indexOf(b.status) || before(a, b));
+  return { items: out.slice(0, DEV_CARDS_MAX), total: out.length };
+}
+
+/** When an agent last read what the owner wrote, from the `meta/leitura` document: `{at, by}`, or null when it holds no time. */
+export function lastRead(data: unknown): DevAndamento['read'] {
+  if (!isObject(data)) return null;
+  const at = timeOf(data.at);
+  return at === null ? null : { at, by: textOf(data.by, DEV_CARD_WHO_MAX) };
 }

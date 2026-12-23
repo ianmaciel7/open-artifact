@@ -23,6 +23,9 @@
  *   artifact that does not turn the panel on, a write the `db` capability would not allow (not declared, or its rules),
  *   a question that is not there (404), a body with any other field or an answer that is not text of a fair length
  *   (400), and a question that changed since it was read or is answered already (409). No refusal writes anything.
+ * - The owner reads the agent's work (`GET /api/frame/dev/andamento`): the `andamento` documents that are a card, by
+ *   status then order, with the fields the panel shows and no other, and when an agent last read the owner's words.
+ *   The same viewers are refused the same way, the db rules hide the same documents, and the read writes nothing.
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -32,11 +35,28 @@ import { after, describe, it } from 'node:test';
 import { FrameCore, mountFrameCore, replyBytes, snapshotViewer } from '../src/frame/core.ts';
 import type { CapabilityDecl } from '../src/frame/declaration.ts';
 import { docSha256 } from '../src/frame/db.ts';
-import { DEV_ANSWER_BODY_MAX, DEV_ANSWER_MAX, DEV_PAGE_DEFAULT, DEV_PAGE_MAX, answerAsk, devDeclared, isAnswer, mayUseDev, openDuvidas, pageOfDuvidas } from '../src/frame/dev.ts';
+import {
+  DEV_ANSWER_BODY_MAX,
+  DEV_ANSWER_MAX,
+  DEV_CARDS_MAX,
+  DEV_CARD_DETAIL_MAX,
+  DEV_CARD_TITLE_MAX,
+  DEV_CARD_WHO_MAX,
+  DEV_PAGE_DEFAULT,
+  DEV_PAGE_MAX,
+  answerAsk,
+  cardsOf,
+  devDeclared,
+  isAnswer,
+  lastRead,
+  mayUseDev,
+  openDuvidas,
+  pageOfDuvidas,
+} from '../src/frame/dev.ts';
 import type { FrameEnv, FrameReply, FrameRequest, FrameViewer } from '../src/frame/env.ts';
 import { PLAIN_GUARD } from '../src/frame/files.ts';
 import { localUser } from '../src/frame/local.ts';
-import type { DevAnswered, DevDuvida, DevDuvidasPage, FrameEvent, FrameSession } from '../src/frame/wire.ts';
+import type { DevAndamento, DevAnswered, DevDuvida, DevDuvidasPage, FrameEvent, FrameSession } from '../src/frame/wire.ts';
 
 const SHELL = 'https://inner.dev.example.test';
 const PAGE = 'https://page.dev.example.test';
@@ -1100,3 +1120,206 @@ function existsNew(root: string): boolean {
   const seeded = new Set([...Object.keys(FIXTURE).map((id) => `db/duvidas/${id}.json`), 'db/andamento/a1.json']);
   return Object.keys(filesOf(root)).some((name) => name.startsWith('db/') && name.endsWith('.json') && !seeded.has(name));
 }
+
+// ---- the agent's work (Andamento), read only ------------------------------------------------------------------------
+
+const andamento = (core: FrameCore, who: string, more: { headers?: Record<string, string>; method?: string } = {}): Promise<{ status: number; body: DevAndamento & { error?: { code: string } }; text: string }> =>
+  answer(core, { ...get(who, '/api/frame/dev/andamento', more.headers), method: more.method ?? 'GET' });
+
+/** Work as an agent leaves it: cards of each status, out of order, and documents that are no card. */
+const WORK: Record<string, unknown> = {
+  w01: { order: 2, status: 'fazendo', title: 'Build the list', detail: 'Half way.', who: 'agent-a', updatedAt: 1_700_000_000_000 },
+  w02: { order: 1, status: 'feito', title: 'Draft the plan', who: 'agent-b', updatedAt: 1_600_000_000_000 },
+  w03: { order: 9, status: 'voce', title: 'Pick a colour', detail: 'Two choices wait.', mark: { v: 'ok', at: 5 }, seenAt: 7, result: 'kept from the panel' },
+  w04: { order: 1, status: 'fila', title: 'Write the tests' },
+  w05: { order: 1, status: 'fazendo', title: 'Wire the button', updatedAt: 'yesterday' },
+  w06: { status: 'voce', title: '  Read the draft  ', who: 7, detail: null },
+  // No card: no title, a blank one, a status that is not one of the four, none, and what is not an object.
+  x01: { order: 0, status: 'fazendo' },
+  x02: { order: 0, status: 'fazendo', title: '   ' },
+  x03: { order: 0, status: 'done', title: 'Another vocabulary' },
+  x04: { order: 0, title: 'No status' },
+  x05: ['fazendo', 'A list'],
+  x06: { order: 0, status: ['voce'], title: 'A status that is a list' },
+};
+const WORK_ORDER = ['w06', 'w03', 'w05', 'w01', 'w04', 'w02'];
+
+describe('dev.ts: the agent’s work and its last read', () => {
+  const docsOf = (docs: Record<string, unknown>): { id: string; data: unknown }[] => Object.entries(docs).map(([id, data]) => ({ id, data }));
+
+  it('keeps the documents that are a card, by status (with the owner first, done last), then order, then id', () => {
+    const out = cardsOf(docsOf(WORK));
+    assert.deepEqual(out.items.map((c) => c.id), WORK_ORDER);
+    assert.equal(out.total, 6);
+    assert.deepEqual(out.items[3], { id: 'w01', order: 2, status: 'fazendo', title: 'Build the list', detail: 'Half way.', who: 'agent-a', updatedAt: 1_700_000_000_000 });
+    // What the agent did not write, or wrote as something else, is '' or null; the title is trimmed.
+    assert.deepEqual(out.items[0], { id: 'w06', order: 0, status: 'voce', title: 'Read the draft', detail: '', who: '', updatedAt: null });
+    assert.equal(out.items[2]!.updatedAt, null);
+    // The same whatever order the store lists them in.
+    assert.deepEqual(cardsOf(docsOf(WORK).reverse()).items, out.items);
+  });
+
+  it('carries only the fields the panel shows, and cuts long texts', () => {
+    const out = cardsOf(docsOf({ a: { status: 'voce', title: 't'.repeat(999), detail: 'd'.repeat(9999), who: 'w'.repeat(999), mark: { v: 'ok' }, seenAt: 1, result: 'r', secret: 's' } }));
+    assert.deepEqual(Object.keys(out.items[0]!).sort(), ['detail', 'id', 'order', 'status', 'title', 'updatedAt', 'who']);
+    assert.equal(out.items[0]!.title.length, DEV_CARD_TITLE_MAX);
+    assert.equal(out.items[0]!.detail.length, DEV_CARD_DETAIL_MAX);
+    assert.equal(out.items[0]!.who.length, DEV_CARD_WHO_MAX);
+  });
+
+  it('gives at most DEV_CARDS_MAX cards, what waits for the owner first, and still counts them all', () => {
+    const many: Record<string, unknown> = {};
+    for (let i = 0; i < DEV_CARDS_MAX + 30; i++) many[`d${String(i).padStart(4, '0')}`] = { order: i, status: 'feito', title: `Done ${i}` };
+    many.mine = { order: 999, status: 'voce', title: 'Waits for the owner' };
+    const out = cardsOf(docsOf(many));
+    assert.equal(out.items.length, DEV_CARDS_MAX);
+    assert.equal(out.total, DEV_CARDS_MAX + 31);
+    assert.equal(out.items[0]!.id, 'mine');
+  });
+
+  it('the last read is {at, by} only when the document holds a time', () => {
+    assert.deepEqual(lastRead({ at: 1_700_000_000_000, by: 'agent-a', extra: 'x' }), { at: 1_700_000_000_000, by: 'agent-a' });
+    assert.deepEqual(lastRead({ at: 5 }), { at: 5, by: '' });
+    assert.equal(lastRead({ at: 5, by: 'w'.repeat(999) })!.by.length, DEV_CARD_WHO_MAX);
+    for (const data of [null, undefined, 'text', 7, [], {}, { by: 'agent-a' }, { at: 'now' }, { at: 0 }, { at: -1 }, { at: Number.NaN }]) assert.equal(lastRead(data), null, JSON.stringify(data));
+  });
+});
+
+describe('GET /api/frame/dev/andamento: the owner reads the agent’s work', () => {
+  it('the cards in order, the count of documents, and the last read; nothing else of a document', async () => {
+    const { core, root } = mount();
+    try {
+      seed(root, 'andamento', WORK);
+      seed(root, 'meta', { leitura: { at: 1_700_000_100_000, by: 'agent-a' }, other: { secret: 'never read' } });
+      seed(root, 'duvidas', FIXTURE);
+      const r = await andamento(core, 'owner');
+      assert.equal(r.status, 200, r.text);
+      assert.deepEqual(Object.keys(r.body).sort(), ['documents', 'items', 'read', 'total']);
+      assert.deepEqual(r.body.items.map((c) => c.id), WORK_ORDER);
+      assert.equal(r.body.total, 6);
+      // Every document of the collection the store lists (it lists no file that is not a JSON object: x05).
+      assert.equal(r.body.documents, 11);
+      assert.deepEqual(r.body.read, { at: 1_700_000_100_000, by: 'agent-a' });
+      assert.doesNotMatch(r.text, /mark|seenAt|result|kept from the panel|never read|Another vocabulary|First/, 'no other field, no other document, no other collection');
+    } finally {
+      core.close();
+    }
+  });
+
+  it('no `andamento` and no `meta/leitura`: an empty answer, not an error', async () => {
+    const { core, root } = mount();
+    try {
+      seed(root, 'duvidas', FIXTURE);
+      const r = await andamento(core, 'owner');
+      assert.equal(r.status, 200, r.text);
+      assert.deepEqual(r.body, { items: [], total: 0, documents: 0, read: null });
+    } finally {
+      core.close();
+    }
+  });
+
+  it('reading it writes nothing: no file changes, nothing is recorded with the daemon, no event is sent', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'andamento', WORK);
+      seed(m.root, 'meta', { leitura: { at: 5, by: 'agent-a' } });
+      const w = watch(m);
+      for (let i = 0; i < 3; i++) assert.equal((await andamento(m.core, 'owner')).status, 200);
+      await w.unchanged('reading the work');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('db rules hide the same documents the db capability would: a card the owner may not read is not shown, nor the last read', async () => {
+    // A {self} rule: under `andamento`, each viewer reads only the document named by their own id.
+    const m = mount({ db: { rules: [{ path: 'andamento', read: 'self', write: 'self' }, { path: 'andamento/{self}', read: 'view', write: 'view' }, { path: 'meta', read: 'self', write: 'self' }, { path: 'meta/{self}', read: 'view', write: 'view' }] } });
+    try {
+      seed(m.root, 'andamento', { ...WORK, u_owner: { status: 'voce', title: 'The owner’s own' } });
+      seed(m.root, 'meta', { leitura: { at: 5, by: 'agent-a' } });
+      assert.equal(m.core.mayDb(VIEWERS.owner!, ['andamento', 'w01'], 'read'), false, 'the fixture: the rules keep w01 from the owner');
+      assert.equal(m.core.mayDb(VIEWERS.owner!, ['meta', 'leitura'], 'read'), false, 'the fixture: and the last read');
+      const r = await andamento(m.core, 'owner');
+      assert.equal(r.status, 200, r.text);
+      assert.deepEqual(r.body.items.map((c) => c.id), ['u_owner']);
+      assert.deepEqual([r.body.total, r.body.documents, r.body.read], [1, 1, null]);
+      assert.doesNotMatch(r.text, /Build the list|agent-a/);
+    } finally {
+      m.core.close();
+    }
+  });
+});
+
+describe('GET /api/frame/dev/andamento: the server refuses everyone but the owner', () => {
+  it('an editor, an owner without the environment’s word, a viewer, a commenter, a guest and an anonymous visit get the questions’ own 403', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'andamento', WORK);
+      seed(m.root, 'meta', { leitura: { at: 5, by: 'agent-a' } });
+      seed(m.root, 'duvidas', FIXTURE);
+      const w = watch(m);
+      const told = new Set<string>();
+      for (const who of REFUSED) {
+        const r = await andamento(m.core, who);
+        assert.equal(r.status, 403, who);
+        assert.equal(r.body.error?.code, 'forbidden', who);
+        assert.doesNotMatch(r.text, /Build the list|agent-a|items|total|documents|read"/, `${who}: nothing of the work`);
+        told.add(r.text);
+      }
+      assert.equal(told.size, 1, 'every refusal says the same');
+      assert.equal(told.has((await duvidas(m.core, 'editor')).text), true, 'and the same as the questions’');
+      await w.unchanged('refused viewers');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('the page’s read-only token, a snapshot’s view and another origin are refused before the route', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'andamento', WORK);
+      for (const who of ['token', 'snapshot']) {
+        const r = await andamento(m.core, who);
+        assert.equal(r.status, 403, who);
+        assert.doesNotMatch(r.text, /Build the list/, who);
+      }
+      for (const origin of [PAGE, 'https://elsewhere.example.test', 'null']) {
+        const r = await andamento(m.core, 'owner', { headers: { origin } });
+        assert.equal(r.status, 403, origin);
+        assert.doesNotMatch(r.text, /Build the list/, origin);
+      }
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('an artifact that does not turn the panel on refuses its owner too; and it is a GET only', async () => {
+    for (const declared of [{ dev: undefined }, { dev: false }, { page: false, dev: true }] as Declared[]) {
+      const m = mount(declared);
+      try {
+        seed(m.root, 'andamento', WORK);
+        const r = await andamento(m.core, 'owner');
+        assert.equal(r.status, 403, JSON.stringify(declared));
+        assert.doesNotMatch(r.text, /Build the list/);
+      } finally {
+        m.core.close();
+      }
+    }
+    const m = mount();
+    try {
+      seed(m.root, 'andamento', WORK);
+      const w = watch(m);
+      for (const method of ['POST', 'PUT', 'DELETE', 'PATCH']) {
+        const r = await answer(m.core, { ...post('owner', { id: 'w01', status: 'feito' }, { url: '/api/frame/dev/andamento' }), method });
+        assert.ok(r.status >= 400, `${method} → ${r.status}`);
+        assert.doesNotMatch(r.text, /Build the list/, method);
+      }
+      await w.unchanged('other methods');
+      // Taking the declaration away refuses the very next read.
+      declare(m.root, capabilitiesOf({}, undefined));
+      assert.equal((await andamento(m.core, 'owner')).status, 403);
+    } finally {
+      m.core.close();
+    }
+  });
+});
