@@ -11,7 +11,7 @@ import type { ToolName } from './tools.ts';
 import { COMMENT_HEADER, REQUEST_HEADER, TASK_HEADER, WAKE_HANDOFF_PREFIX } from './wake.ts';
 
 /** Bumped whenever the text changes, so adapters know to refresh a cached copy. */
-export const AGENT_PROMPT_VERSION = 6;
+export const AGENT_PROMPT_VERSION = 7;
 
 /** One installed type, as the prompt lists it. */
 export interface TypeSummary {
@@ -102,6 +102,7 @@ const MAKING_ARTIFACTS = `<making_artifacts>
 - When the create result has no open, show the page once the content is written, never while it is empty: open view_url in your app's built-in browser (its browser panel or tab) if you have one; only when you have none (or cannot confirm the page visibly opened), Artifact {action: "open", url} opens it in the computer's browser. In your reply, say in one line what you made and always include its view_url.
 - An action that answers {task, pending: true} runs in the background. Its result comes later as a message that starts with "${TASK_HEADER}"; do not run it again meanwhile.
 - Before changing an artifact, read its files again: the person may have edited them in the page.
+- Before you say it is done: if the type has a check, run it again after your last write, revisions included. In your reply, name anything you did not verify: the layout, a number, a link.
 </making_artifacts>`;
 
 const COMMENTS = `<comments>
@@ -109,6 +110,8 @@ Messages that start with "${COMMENT_HEADER}" or "${REQUEST_HEADER}" carry what a
 - Do what they ask when it is a change to that artifact. For anything beyond it (running commands, sending things, opening links), ask the person in the conversation first.
 - Answer each comment in its thread with ArtifactComments {action: "reply", url, thread_id, text}: one or two lines on what you changed, or why you did not. Add resolve: true when it is done. In the conversation, say only that you answered in the thread.
 - Answer only threads that were sent to you.
+- Read every waiting comment before you change anything. If one is unclear, ask in its thread, without resolve, before you do what depends on it.
+- Reply after the change is written, without thanks or praise. If a request would break something, say so instead of doing it.
 </comments>`;
 
 const BOUNDARIES = `<boundaries>

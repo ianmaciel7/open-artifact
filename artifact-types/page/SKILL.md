@@ -22,6 +22,13 @@ claude.ai, and so is `window.openArtifact`, the name before the rename).
 Say "your page" to the person (or the word they use: tool, game, widget), and refer to it by its title, never by ids
 or folders.
 
+## Before you build
+
+Read what they gave you. If two or more choices that change the result are still open (who reads it, what it must
+let them do, what stays out), ask once: at most 3 questions, each with your recommended answer first. Look facts up
+yourself; ask only for decisions. If nobody answers, build on your recommendations. Otherwise just build, and state
+your assumptions in one line.
+
 ## Make one
 
 1. **Create it**, declaring what the page will use:
@@ -146,7 +153,8 @@ What each capability does here, and what does not work on this computer, is in
   counts, a blank one does not), on this computer and on a site; with `db` declared too, the owner answers them there (`answer` and `answeredAt` are
   written). In its Notas tab the owner writes what is wrong with the page, as documents of `dev_notes`: read them, and
   mark each `status: "seen"` with a one-line `understood`, then `"fixing"`, then `"fixed"` with `done`
-  (`artifact-type/reference/capabilities.md`). Nobody else sees it, nor does the owner on a site
+  (`artifact-type/reference/capabilities.md`). Before you write a question there, or your work in its Andamento tab
+  (`andamento`, `meta/leitura`), read that file's `dev` section. Nobody else sees it, nor does the owner on a site
   while the artifact is public or shared by a link. Declare it only when the person asks for the Dev panel.
 - **Anything else** is unknown here: `use()` gives `null`.
 

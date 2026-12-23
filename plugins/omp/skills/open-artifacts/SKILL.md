@@ -1,9 +1,9 @@
 ---
 name: open-artifacts
-description: Make an Open Artifacts (a slide deck, a design canvas, a whiteboard, a data dashboard, a doc, a short animated motion piece, …) as a folder of files that opens as a live local page where the person views, edits, comments and exports, with their comments coming back to you. Use when the person types `/open-artifacts <type> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo, notes or other writing to keep, share or comment on; a short animated video, an explainer, a promo, motion graphics or a GIF; a widget or mini game - or asks to keep or share a diagram you drew. Not for answers read once, code, or a file in a format they named.
+description: Make and change Open Artifacts, live local pages the person views, edits, comments on and exports. Use when the person types `/open-artifacts <type> <what to make>`, or wants something to keep, change, comment on or present - a slide or pitch deck; app screens, a mockup, a landing page, a poster, flyer or design options; a design system or brand kit; a brainstorm or retro board, a flowchart or an architecture sketch; a spreadsheet, budget or tracker; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes; a short video, explainer, promo or GIF; a widget or mini game. Use also to keep or share a diagram you drew, or when a comment or request arrives from one of these pages. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type> <what to make>
 generated-by: open-artifacts 0.26.2
-etag: 5bac5287547fd1e5
+etag: ea86f2c72337d199
 ---
 
 # Make an artifact: `/open-artifacts <type> <what to make>`
@@ -128,8 +128,10 @@ that alone is no reason to refuse an artifact they asked for.
    write. Otherwise, once the content is written — or right after the first playable batch when the type's
    instructions ask to show progress live (never while it is empty) — call `Artifact {action: "open", url}` once, which opens it there.
    The page refreshes by itself after later changes.
-6. **Tell them** in a sentence or two what you made, and that they can comment on the page and press "Send to OMP"
-   to send you their comments. **Always include `view_url`** as a link in your final reply so they can open or return
+6. **Tell them** in a few short sentences what you made, and that they can comment on the page and press "Send to
+   OMP" to send you their comments. If the type has a check, first run it again after your last write, revisions
+   included; if it has none, do what its instructions say. Say what is done, the next step, and whether you need
+   something from them or carry on alone. Name anything you did not verify: the layout, a number, a link. **Always include `view_url`** as a link in your final reply so they can open or return
    to the page anytime, even if it already opened or was shown earlier. When the artifact's `root` is outside your
    working folder, say where its files are.
 
@@ -147,7 +149,8 @@ first, `[Open Artifacts] …`, that says why you have it and when it was sent. D
 - when you wait for them: `ArtifactComments {action: "wait", timeout_ms: 600000}`. Otherwise tell the person to say
   "check the comments" after sending, and then read them.
 
-To handle them: read the threads with `ArtifactComments {action: "read", url}`, read the artifact's files again (the
+To handle them: read every waiting thread with `ArtifactComments {action: "read", url}` before you change anything
+(when one is unclear, ask in its thread, without `resolve`, before what depends on it), read the artifact's files again (the
 person may have edited them in the page), make the change, then answer each thread with
 `ArtifactComments {action: "reply", url, thread_id, text, resolve: true}` in one or two lines on what you changed, or
 why you did not. For an `[Artifact edit request sent to agent]` message from the Ask pane (`Request: ask_…`), pass its `ask_…` ID as `thread_id` to send your reply back to the Ask pane (or answer in your final response when your app's `Stop` hook is installed). In the conversation, say only that you answered in the threads when you replied to comment threads. Answer only threads or requests sent to you. A Docs follow-up submitted with "Send to OMP" checked comes back in the same thread.

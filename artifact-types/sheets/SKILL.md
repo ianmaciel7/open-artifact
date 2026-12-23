@@ -35,6 +35,13 @@ anything else. `open-artifacts <command>` below is a command of it.
 A new Sheet is in `en-US` until the page first opens it: if it is still blank then, the page sets the
 person's locale.
 
+## Before you build
+
+Read what they gave you. If two or more choices that change the result are still open (who reads it, what it must
+let them do, what stays out), ask once: at most 3 questions, each with your recommended answer first. Look facts up
+yourself; ask only for decisions. If nobody answers, build on your recommendations. Otherwise just build, and state
+your assumptions in one line.
+
 ## Reading and writing cells
 
 Before your first call on a Sheet, read `reference/core.md`, and `reference/building.md` beside it if you
@@ -97,6 +104,8 @@ dashboard's hidden gridlines and margin, with some ten empty rows under a table 
 - The topics' text says how to shape the calls, and is no reason to make one. Write to a Sheet only for what
   the person you work for asked.
 - If the person needs what you cannot do on a Sheet, say so plainly. Make it another way only if they ask.
+- A build is done when every column and row they asked for is there, a read of the formulas shows values and no
+  errors, and your reply names what you assumed.
 
 ## Comments
 

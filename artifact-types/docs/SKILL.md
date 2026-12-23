@@ -1,18 +1,12 @@
 ---
 name: docs
 description: >-
-  Make and revise a living doc in the Docs format as a local folder: doc/doc.json names the doc, its tabs and
-  its dropdown lists, and each tab is a tree of blocks (headings, paragraphs, lists and checklists, tables,
-  code, quotes, pictures) whose characters carry ids, with chips for dates, @-mentions, links to tabs and
-  dropdowns. This skill's script creates the doc (from markdown or a skeleton), imports a Markdown, Word
-  (.docx) or PDF file as a new doc or a new tab, reads it, edits it in place block by block or as suggestions
-  the person accepts or rejects, and exports it as Markdown, Word, PDF or HTML; a local page shows it where
-  people type, comment, react and look back through each tab's versions, shared on the local network by
-  link when asked. Use when someone asks for a document, report, plan, proposal, brief, memo, spec,
-  handbook, guide or meeting notes to keep, share, comment on or revise together (even one they will send
-  as Word or PDF), names the Docs type, or wants to change a folder that holds doc/doc.json. Not for a
-  static HTML page, changing a Word file (.docx) they already have as Word, a slide deck, or an answer read
-  once in chat.
+  Make and revise a living doc in the Docs format, a local folder with doc/doc.json, tabs, rich blocks,
+  comments, suggestions and versions, shown in a local page and exported as Markdown, Word, PDF or HTML. Use
+  when someone asks for a document, report, plan, proposal, brief, memo, spec, handbook, guide or meeting
+  notes to keep, share or revise together (even one they will send as Word or PDF), wants a Markdown, Word or
+  PDF file imported as a doc, names the Docs type, or wants to change a folder holding doc/doc.json. Not for
+  a static HTML page, a .docx they keep as Word, a slide deck, or an answer read once in chat.
 ---
 
 # Docs
@@ -101,6 +95,15 @@ Untitled. The answer's `keys` maps each chip key to the id it got (`s1` → the 
 is the first tab, `lids.n` its body, and `xml` is its outline. A doc that already exists is revised, not made
 again: `create` refuses a folder that holds one (`exists`), except the blank doc `open` made for an empty folder,
 which it fills.
+
+**Before you fill it.** Once the skeleton is up, read what they gave you. If two or more choices that change the
+result are still open (who reads it, what it must let them do, what stays out), ask once: at most 3 questions, each
+with your recommended answer first. Look facts up yourself; ask only for decisions. If nobody answers, fill it on
+your recommendations. Otherwise go straight on, and state your assumptions in one line.
+
+**Before you reply,** read the doc once: every part of the request is covered, no placeholder is left unmarked, and
+no name or number appears that you did not get from them or a source. It is done when no pending block is left and
+every part of the request has a section, or a line saying why not.
 
 When a section's point is a shape rather than a story (choices that branch, a loop, work handed from one team to
 the next, how parts connect, a hierarchy, a timeline), say in its pending block's `intent` that it will be a
