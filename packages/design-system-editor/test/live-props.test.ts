@@ -43,20 +43,67 @@ describe('liveScript', () => {
   });
 });
 
-/** A preview frame running `liveScript` against a stand-in React, as the browser would boot it. */
-function bootFrame(script: string) {
+/**
+ * A preview frame running `liveScript` against a stand-in React, as the browser would boot it. The stand-in renders
+ * the frame's error boundary as React does: one instance per key (a new key remounts it), `getDerivedStateFromError`
+ * and `componentDidCatch` when its child throws, and a boundary in its failed state renders nothing.
+ */
+function bootFrame(script: string, components: Record<string, (props: Record<string, unknown>) => unknown> = { Button: () => null }) {
   const posted: Record<string, unknown>[] = [];
   const renders: Record<string, unknown>[] = [];
   const listeners: ((event: { source: unknown; data: unknown }) => void)[] = [];
   let roots = 0;
+  let mounts = 0;
   // Objects made in the frame's realm, compared here as plain data.
   const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
   const parent = { postMessage: (message: Record<string, unknown>) => { posted.push(plain(message)); } };
-  const window: Record<string, unknown> = {
-    React: { createElement: (_component: unknown, props: Record<string, unknown>) => ({ props }) },
-    ReactDOM: { createRoot: () => { roots++; return { render: (element: { props: Record<string, unknown> }) => { renders.push(plain(element.props)); } }; } },
-    DS: { Button: () => null },
+  interface Element { type: unknown; key: unknown; props: Record<string, unknown> }
+  interface Boundary { props: Record<string, unknown>; state: Record<string, unknown>; render(): unknown; componentDidMount?(): void; componentDidUpdate?(): void; componentDidCatch?(error: unknown): void }
+  function Component(this: Boundary, props: Record<string, unknown>) {
+    this.props = props;
+  }
+  const React = {
+    Component,
+    createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): Element => {
+      const { key = null, ...rest } = props ?? {};
+      return { type, key, props: children.length ? { ...rest, children: children[0] } : rest };
+    },
   };
+  /** One root: renders an element, keeping the boundary instance while its key stays the same. */
+  const createRoot = () => {
+    roots++;
+    let instance: Boundary | null = null;
+    let key: unknown;
+    const leaf = (element: Element): void => {
+      (element.type as (props: Record<string, unknown>) => unknown)(element.props);
+      renders.push(plain(element.props));
+    };
+    return {
+      render: (element: Element) => {
+        const type = element.type as { prototype?: { render?: unknown }; getDerivedStateFromError?(error: unknown): Record<string, unknown> } & (new (props: Record<string, unknown>) => Boundary);
+        if (!type.prototype?.render) return leaf(element);
+        const fresh = !instance || key !== element.key;
+        if (fresh) {
+          instance = new type(element.props);
+          key = element.key;
+          mounts++;
+        } else instance!.props = element.props;
+        const boundary = instance!;
+        const child = boundary.render() as Element | null;
+        let caught: unknown;
+        try {
+          if (child) leaf(child);
+        } catch (error) {
+          caught = error;
+          boundary.state = { ...boundary.state, ...type.getDerivedStateFromError?.(error) };
+        }
+        if (fresh) boundary.componentDidMount?.();
+        else boundary.componentDidUpdate?.();
+        if (caught !== undefined) boundary.componentDidCatch?.(caught);
+      },
+    };
+  };
+  const window: Record<string, unknown> = { React, ReactDOM: { createRoot }, DS: components };
   const context = {
     window,
     parent,
@@ -70,7 +117,7 @@ function bootFrame(script: string) {
   const deliver = (data: unknown, source: unknown = parent): void => {
     for (const listener of listeners) listener({ source, data });
   };
-  return { parent, posted, renders, deliver, roots: () => roots, listening: () => listeners.length > 0 };
+  return { parent, posted, renders, deliver, roots: () => roots, mounts: () => mounts, listening: () => listeners.length > 0 };
 }
 
 describe('live props frame handshake', () => {
@@ -89,7 +136,7 @@ describe('live props frame handshake', () => {
     assert.deepEqual(sent, [], 'nothing is posted into a document that cannot hear it');
     const frame = bootFrame(liveScript('DS', 'Button', { size: 'sm' }, 'live-1.1'));
     for (const message of frame.posted) assert.equal(link.receive(message), null);
-    assert.deepEqual(sent, [{ id: 'live-1.1', openArtifactsProps: { size: 'lg' } }]);
+    assert.deepEqual(sent, [{ id: 'live-1.1', openArtifactsProps: { size: 'lg' }, rev: 1 }]);
     for (const message of sent) frame.deliver(message);
     assert.deepEqual(frame.renders.at(-1), { size: 'lg' }, 'the frame ends on the latest props, not the ones in its document');
   });
@@ -119,7 +166,7 @@ describe('live props frame handshake', () => {
     assert.equal(link.receive({ openArtifactsPreviewError: 'old failure', id: 'live-1.1' }), null);
     assert.deepEqual(sent, [], 'the old document is no longer the frame');
     link.receive({ openArtifactsLiveReady: true, id: 'live-1.2' });
-    assert.deepEqual(sent, [{ id: 'live-1.2', openArtifactsProps: { size: 'lg' } }]);
+    assert.deepEqual(sent, [{ id: 'live-1.2', openArtifactsProps: { size: 'lg' }, rev: 1 }]);
     assert.deepEqual(link.receive({ openArtifactsPreviewError: 'new failure', id: 'live-1.2' }), { error: 'new failure' });
   });
 
@@ -137,5 +184,80 @@ describe('live props frame handshake', () => {
     assert.deepEqual(frame.renders, [{ size: 'sm' }]);
     frame.deliver({ id: 'live-1.1', openArtifactsProps: {} });
     assert.deepEqual(frame.renders, [{ size: 'sm' }, {}], 'empty props are still props');
+  });
+});
+
+describe('live props render errors', () => {
+  const Button = (props: Record<string, unknown>) => {
+    if (props.size === 'boom') throw new Error('Button cannot be boom');
+    return null;
+  };
+  const errors = (posted: Record<string, unknown>[]) => posted.filter((message) => 'openArtifactsPreviewError' in message);
+
+  it('reports a render error with the props revision that caused it', () => {
+    const frame = bootFrame(liveScript('DS', 'Button', { size: 'sm' }, 'live-1.1'), { Button });
+    frame.deliver({ id: 'live-1.1', openArtifactsProps: { size: 'boom' }, rev: 1 });
+    assert.deepEqual(errors(frame.posted), [{ openArtifactsPreviewError: 'Button cannot be boom', id: 'live-1.1', rev: 1 }]);
+  });
+
+  it('renders the next props after a render error, instead of staying blank', () => {
+    const frame = bootFrame(liveScript('DS', 'Button', { size: 'sm' }, 'live-1.1'), { Button });
+    frame.deliver({ id: 'live-1.1', openArtifactsProps: { size: 'boom' }, rev: 1 });
+    frame.deliver({ id: 'live-1.1', openArtifactsProps: { size: 'lg' }, rev: 2 });
+    assert.deepEqual(frame.renders.at(-1), { size: 'lg' }, 'the component is back with the props that work');
+    assert.equal(errors(frame.posted).length, 1, 'the props that work report nothing');
+    assert.equal(frame.roots(), 1, 'recovering does not make a new React root');
+  });
+
+  it('keeps the component mounted across ordinary props changes, so its own state stays', () => {
+    const frame = bootFrame(liveScript('DS', 'Button', { size: 'sm' }, 'live-1.1'), { Button });
+    frame.deliver({ id: 'live-1.1', openArtifactsProps: { size: 'lg' }, rev: 1 });
+    frame.deliver({ id: 'live-1.1', openArtifactsProps: { size: 'lg', variant: 'danger' }, rev: 2 });
+    assert.equal(frame.mounts(), 1, 'a props change re-renders the same instance');
+    frame.deliver({ id: 'live-1.1', openArtifactsProps: { size: 'boom' }, rev: 3 });
+    frame.deliver({ id: 'live-1.1', openArtifactsProps: { size: 'sm' }, rev: 4 });
+    assert.equal(frame.mounts(), 2, 'only a failed render is mounted again');
+  });
+
+  it('numbers the props it sends, from the document written with revision 0', () => {
+    const sent: unknown[] = [];
+    const link = new LivePropsLink((message) => sent.push(message));
+    link.load('live-1.1', { size: 'sm' });
+    link.update({ size: 'md' });
+    link.update({ size: 'lg' }); // Both before the frame listens: only the latest is replayed, with its number.
+    link.receive({ openArtifactsLiveReady: true, id: 'live-1.1' });
+    link.update({ size: 'xl' });
+    assert.deepEqual(sent, [
+      { id: 'live-1.1', openArtifactsProps: { size: 'lg' }, rev: 2 },
+      { id: 'live-1.1', openArtifactsProps: { size: 'xl' }, rev: 3 },
+    ]);
+  });
+
+  it('shows an error of the props the document was written with, when the page repeats them on mount', () => {
+    const link = new LivePropsLink(() => assert.fail('the document already has these props'));
+    const written = { size: 'boom' };
+    link.load('live-1.1', written);
+    link.update(written); // The page's props effect runs once on mount with the same props.
+    const frame = bootFrame(liveScript('DS', 'Button', written, 'live-1.1'), { Button });
+    const results = frame.posted.map((message) => link.receive(message));
+    assert.deepEqual(results.filter(Boolean), [{ error: 'Button cannot be boom' }]);
+  });
+
+  it('ignores an error from props it has since replaced, and shows one from the latest', () => {
+    const sent: { openArtifactsProps: Record<string, unknown> }[] = [];
+    const link = new LivePropsLink((message) => sent.push(message));
+    link.load('live-1.1', { size: 'sm' });
+    const frame = bootFrame(liveScript('DS', 'Button', { size: 'sm' }, 'live-1.1'), { Button });
+    for (const message of frame.posted) link.receive(message);
+    link.update({ size: 'boom' });
+    frame.deliver(sent.at(-1)); // The frame fails on "boom"...
+    link.update({ size: 'lg' }); // ...while the owner has already picked "lg".
+    for (const message of errors(frame.posted)) assert.equal(link.receive(message), null, 'the "boom" error is about props no longer shown');
+    frame.deliver(sent.at(-1));
+    assert.deepEqual(frame.renders.at(-1), { size: 'lg' });
+    link.update({ size: 'boom' });
+    frame.deliver(sent.at(-1));
+    assert.deepEqual(link.receive(errors(frame.posted).at(-1)), { error: 'Button cannot be boom' }, 'an error of the latest props is shown');
+    assert.deepEqual(link.receive({ openArtifactsPreviewError: 'React is not loaded', id: 'live-1.1' }), { error: 'React is not loaded' }, 'an error of the document itself is always shown');
   });
 });

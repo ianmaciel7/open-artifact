@@ -123,7 +123,7 @@ Past a limit the page says so and creates or moves nothing.
   `folders.json.broken-<time>` (so you can recover it by hand) and starts a new one. No artifact is lost: they show at the
   top level until you file them again.
 
-## A description, a home page, references and a source
+## A description, a home page, references, a checkpoint and a source
 
 A folder of your computer's library can carry more than a name. Each of these is optional, and none moves a file.
 
@@ -137,6 +137,11 @@ A folder of your computer's library can carry more than a name. Each of these is
   directly in the folder). An artifact put in the trash, or no longer in the library, is listed as such by its id,
   without its title, until you remove the reference. Removing a reference, or deleting the folder, changes nothing of
   the artifact. References are this computer's library only: sharing the folder does not send them.
+- **A handoff checkpoint**: where the work stands, for whoever picks it up next: the next concrete test (what to try
+  and what should happen), the decisions made and the questions still open (up to 20 each, 500 characters each), and
+  the references to open, chosen among the folder's references. It records what was written and nothing more: it does
+  not say that anyone read the sources, and it pins no revision, so each source opens as it is now. A source put in the
+  trash or no longer in the library is listed by its id only. Like references, it is this computer's library only.
 - **A source**: a project (a folder on disk where agent sessions work) or one agent session. The source's artifacts that
   are in no folder are **suggested** for the folder; you file one by moving it in, or pass over it so it is not
   suggested again. Made with a source and no artifacts named, the folder takes the source's artifacts that are in no
@@ -152,6 +157,9 @@ open-artifacts folder describe <id> "What it is for"     # empty text clears it
 open-artifacts folder home <id> <artifact>               # or: none
 open-artifacts folder ref <id> <artifact> --role specification [--at 1]   # adds it, or moves it / changes its role
 open-artifacts folder unref <id> <artifact>…             # the artifacts themselves are not changed
+open-artifacts folder checkpoint <id> --next "Open the spec on a phone: the outline fits" \
+  --decision "Keep the editors" --question "Which viewport?" --source <artifact>   # or: --clear
+open-artifacts folder handoff <id>                       # the summary to copy for the next collaborator
 open-artifacts folder follow <id> off|suggest|auto
 open-artifacts folder suggestions <id>                    # folder dismiss <id> <artifact>… passes over them
 ```
@@ -172,6 +180,12 @@ On the library page:
   is in the trash or no longer in the library. From a program, `folders.update` takes `refs`, the whole list in order
   (`[{ "artifact": "art_…", "role": "specification" }]`, `null` clears it), and the folder's view answers each one with
   its `state` (`available`, `trashed` or `missing`); only an available one has its `title` and `folderId`.
+- `folder show <id>` sums up the checkpoint in one line; `folder handoff <id>` prints it whole: the next test, the
+  decisions and questions, the sources to open as they are now, and what it cannot know (whether anyone opened them).
+  From a program, `folders.update` takes `checkpoint` (`{ "next": "…", "decisions": ["…"], "questions": ["…"],
+  "sources": ["art_…"] }`, `null` clears it; a source that is not one of the folder's references, after the same
+  change's `refs`, is refused with `folder_checkpoint_invalid`), and the folder's view answers each source with its
+  `state`, its `role` while it is still a reference, and `revision: "current"`.
 - On a site's library page the description and the home page work the same for whoever may rename the folder (its
   owner); everyone who can open the folder sees them. A source, suggestions and sharing from a computer are this
   computer's library only.

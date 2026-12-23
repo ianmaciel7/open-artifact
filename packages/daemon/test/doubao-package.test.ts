@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { SKILL_GENERATED_BY, skillFileKey } from '@openartifactsai/protocol';
 import { zipBytes, zipEntries, type ArchiveEntry } from '@openartifactsai/server-sdk/zip';
+import { rawZip } from '../../server-sdk/test/zip-builder.ts';
 import pkg from '../package.json' with { type: 'json' };
 import { renderSkillFor } from '../src/cli-skill.ts';
 import {
@@ -191,9 +192,8 @@ test('doubao zip: a symbolic link, an encrypted entry and a file twice are refus
   const encrypted = Buffer.from(good);
   encrypted.writeUInt16LE(encrypted.readUInt16LE(at + 8) | 1, at + 8);
   has(doubaoZipProblems(encrypted), /encrypted/);
-  const twice = await zipBytes(
-    ['skills/open-artifacts/x.md', 'skills/open-artifacts/x.md'].map((n) => ({ name: n, file: '', data: Buffer.from('x'), size: 1, mode: 0o644, mtime: new Date(2000, 0, 1) })),
-  );
+  // Built by hand: the zip writer refuses a name twice (#68).
+  const twice = rawZip(['skills/open-artifacts/x.md', 'skills/open-artifacts/x.md'].map((name) => ({ name, data: 'x' })));
   has(doubaoZipProblems(twice), /x\.md: in the zip twice/);
 });
 
