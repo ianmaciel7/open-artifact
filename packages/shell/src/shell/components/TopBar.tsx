@@ -1,17 +1,18 @@
 /**
  * The Shell's bar: the title menu, the working indicator and the page's save
  * state on the left; who else is here, History, Share, Translate (when the page
- * can be translated; hidden for now), comments, Ask agent and Close on the right. A snapshot view (`boot.snapshot`) shows the home
+ * can be translated; hidden for now), comments, Dev (the owner's, when the page has
+ * a Dev panel), Ask agent and Close on the right. A snapshot view (`boot.snapshot`) shows the home
  * link, the title (which opens the snapshot's menu) and the read-only mark on
  * the left, and the embedding page's main action on the right.
  */
 
-import { PanelLeft, CloudAlert, History, LoaderCircle, Lock, MessageSquare, RotateCw, X } from 'lucide-react';
+import { PanelLeft, CloudAlert, History, LoaderCircle, Lock, MessageSquare, RotateCw, SquareTerminal, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button, IconButton, cn } from '@openartifactsai/ui';
 import { StatusDot } from '../../components/OwnerBadge.tsx';
 import { t } from '../../lib/i18n.ts';
-import { command, runAction } from '../bridge.ts';
+import { DEV_BUTTON, command, runAction, showDev } from '../bridge.ts';
 import { closeShell, openSession, showAsk } from '../actions.ts';
 import { Account } from '../../components/Account.tsx';
 import { SiteBrand } from '../../components/SiteBrand.tsx';
@@ -132,6 +133,37 @@ function AskButton() {
   );
 }
 
+/**
+ * Dev: opens and closes the page's Dev panel (the owner's open questions). Drawn only while the page reports the panel
+ * for this viewer (`report.dev`, which its server decides): the button places the panel, it gives no access to it.
+ * Enter and Space press it; Esc on it closes an open panel. The panel takes the focus when it opens and gives it back
+ * here when it closes (bridge.ts, `dev_refocus`).
+ */
+function DevButton() {
+  const dev = useShell(s => (s.pageReady ? s.report.dev : undefined));
+  if (!dev) return null;
+  const open = dev.open;
+  return (
+    <Button
+      size="lg"
+      variant="ghost"
+      title={open ? t('hideDev') : t('showDev')}
+      aria-expanded={open}
+      className={cn(open && 'bg-hover')}
+      icon={<SquareTerminal className="size-4" />}
+      onClick={() => showDev(!open)}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !open) return;
+        event.stopPropagation();
+        showDev(false);
+      }}
+      {...{ [DEV_BUTTON]: '' }}
+    >
+      <span className="max-sm:hidden">{t('dev')}</span>
+    </Button>
+  );
+}
+
 /** The bar: its controls as {@link barSlots} gives them for the boot, the role and the host. */
 export function TopBar() {
   const comments = useShell(s => s.report.comments ?? (s.pageReady ? undefined : s.rememberedChrome.comments));
@@ -170,6 +202,7 @@ export function TopBar() {
         {bar.share ? <SharePanel /> : null}
         {bar.history && docs ? <HistoryButton /> : null}
         {bar.comments ? <CommentsButton comments={comments} command={command} disabled={!commentsReady} readOnly={bar.comments === 'read'} /> : null}
+        {bar.dev ? <DevButton /> : null}
         {bar.ask ? <AskButton /> : null}
         {bar.account && cloud ? <Account cloud={cloud} /> : null}
         {bar.snapshot ? <SnapshotMain /> : null}

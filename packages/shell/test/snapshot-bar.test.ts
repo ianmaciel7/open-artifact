@@ -64,7 +64,7 @@ describe('what the bar shows, by role and host', () => {
   it('the local owner: the title menu, the save state, peers, History, Share, comments, Ask and Close', () => {
     assert.deepEqual(owner, {
       brand: null, title: 'menu', working: true, saveState: true, aiBadge: true, readOnlyMark: false,
-      peers: true, history: true, share: true, comments: 'write', ask: true, account: false, close: true,
+      peers: true, history: true, share: true, comments: 'write', ask: true, dev: true, account: false, close: true,
       snapshot: false, usageNotice: true, short: false,
     });
   });
@@ -98,7 +98,7 @@ describe('what the bar shows, by role and host', () => {
     const snapshot = barSlots({ ...base, typeServer: { role: 'viewer' }, snapshot: {} }, local);
     assert.deepEqual(snapshot, {
       brand: null, title: 'text', working: false, saveState: false, aiBadge: false, readOnlyMark: true,
-      peers: false, history: false, share: false, comments: null, ask: false, account: false, close: false,
+      peers: false, history: false, share: false, comments: null, ask: false, dev: false, account: false, close: false,
       snapshot: true, usageNotice: false, short: false,
     });
     const full = barSlots({ ...base, snapshot: { brand: { label: 'Open Artifacts', href: '/' }, updatedAt: '2026-01-01T00:00:00Z' } }, { hostToolbar: true });
