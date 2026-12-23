@@ -4,7 +4,9 @@
  * has one of four statuses and a kind of evidence, every Claude behavior names a first-party source listed with its
  * page revision and the date it was reviewed, the standalone product is never a source, a "present" row points at a
  * test, every scenario of the #55 test matrix has a result, the test run it reports names the version and commit it
- * was made at, the commands of that run cover every test a row cites, and every file and heading it links to exists.
+ * was made at, the commands of that run cover every test a row cites, every runtime observation records its revision,
+ * environment, fixture and result, a hosted or production row and a paired scenario rest on such observations, and every
+ * file and heading it links to exists.
  */
 
 import assert from 'node:assert/strict';
@@ -50,6 +52,44 @@ const table = (body: string): Record<string, string>[] => {
     return Object.fromEntries(header.map((name, i) => [name, row[i]!]));
   });
 };
+
+/** A section's table that may have no rows yet: its header cells and its rows keyed by header. */
+const tableMaybeEmpty = (body: string): { header: string[]; rows: Record<string, string>[] } => {
+  const lines = body.split('\n').filter((line) => line.startsWith('|'));
+  assert.ok(lines.length >= 2, 'the section has a table with a header and its rule');
+  const cells = (line: string) => line.slice(1, -1).split(/(?<!\\)\|/).map((cell) => cell.trim());
+  const header = cells(lines[0]!);
+  assert.match(lines[1]!, /^\|[-| :]+\|$/, 'the second line is the header rule');
+  const rows = lines.slice(2).map((line) => {
+    const row = cells(line);
+    assert.equal(row.length, header.length, `row has ${header.length} cells: ${line.slice(0, 80)}`);
+    return Object.fromEntries(header.map((name, i) => [name, row[i]!]));
+  });
+  return { header, rows };
+};
+
+/** What a runtime observation records (#55: SHA, environment, fixture, expected and obtained). */
+const OBSERVATION_COLUMNS = ['ID', 'Rows', 'Product', 'Version or revision', 'Environment', 'Fixture', 'Expected', 'Observed', 'Date'];
+/** Each product an observation can be of, and the kind of evidence it backs in the matrix (local rows rest on E2E tests). */
+const OBSERVED_PRODUCTS = new Map([['Claude', 'production'], ['Open Artifacts host', 'hosted'], ['Open Artifacts local', 'local']]);
+/** Scenarios that compare both products at run time, so they pass only with observations of both. */
+const PAIRED_SCENARIOS = new Set(['T55-2', 'T55-3', 'T55-4']);
+
+/**
+ * The paired scenarios marked passed without observations of their own: among the observations a scenario's Evidence
+ * cites, one of Claude and one of Open Artifacts on the same fixture. A pair recorded for another flow does not count.
+ */
+const unpairedPasses = (scenarios: Record<string, string>[], observations: Record<string, string>[]): string[] =>
+  scenarios
+    .filter((row) => PAIRED_SCENARIOS.has(row['ID']!) && row['Result'] === 'passed')
+    .filter((row) => {
+      const cited = new Set([...row['Evidence']!.matchAll(/\[(O-\d+)\]\(#observations\)/g)].map((m) => m[1]!));
+      const own = observations.filter((o) => cited.has(o['ID']!));
+      const fixtures = (pick: (product: string) => boolean) => new Set(own.filter((o) => pick(o['Product']!)).map((o) => o['Fixture']!));
+      const ours = fixtures((product) => product.startsWith('Open Artifacts'));
+      return ![...fixtures((product) => product === 'Claude')].some((fixture) => ours.has(fixture));
+    })
+    .map((row) => row['ID']!);
 
 const links = (cell: string): string[] => [...cell.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]!);
 const withoutFragment = (url: string) => url.split('#')[0]!;
@@ -164,11 +204,66 @@ describe('design system evidence matrix', () => {
       const linked = links(row['Open Artifacts entry point and evidence']!).map(withoutFragment);
       if (kinds.includes('local')) assert.ok(linked.some((url) => /(^|\/)e2e\/[^/]+\.test\.mjs$/.test(url)), `${id} is local, so it links the E2E test`);
       if (kinds.includes('editor mock')) assert.ok(linked.some((url) => /(^|\/)packages\/[^/]+\/test\/[^/]+\.test\.ts$/.test(url)), `${id} is an editor mock, so it links the unit test`);
-      // A deployed host or Claude itself is evidence only with a recorded observation, and this matrix records none yet.
-      for (const kind of ['hosted', 'production']) {
-        if (kinds.includes(kind)) assert.ok(/\]\(#observations\)/.test(row['Open Artifacts entry point and evidence']!), `${id} is ${kind}, so it links its entry under Observations`);
-      }
     }
+  });
+
+  it('records each runtime observation with its revision, environment, fixture, expected and observed result', () => {
+    const doc = text();
+    const { header, rows } = tableMaybeEmpty(section(doc, 'Observations'));
+    assert.deepEqual(header, OBSERVATION_COLUMNS, 'the Observations table has the columns an observation needs');
+    const matrix = new Set(table(section(doc, 'Matrix')).map((row) => row['ID']!));
+    const reviewed = doc.match(/^\*\*Sources reviewed:\*\* (\S+)$/m)![1]!;
+    const ids = new Set<string>();
+    for (const row of rows) {
+      const id = row['ID']!;
+      assert.match(id, /^O-\d+$/, `observation id ${id}`);
+      assert.ok(!ids.has(id), `observation id ${id} is unique; a contrary observation gets an id of its own`);
+      ids.add(id);
+      const named = row['Rows']!.split(', ');
+      for (const ds of named) assert.ok(matrix.has(ds), `${id} observes a row of the matrix: ${ds}`);
+      assert.ok(OBSERVED_PRODUCTS.has(row['Product']!), `${id} product "${row['Product']}" is ${[...OBSERVED_PRODUCTS.keys()].join(' or ')}`);
+      for (const column of ['Version or revision', 'Environment', 'Fixture', 'Expected', 'Observed']) {
+        assert.ok(row[column] && row[column] !== '-', `${id} records its ${column.toLowerCase()}`);
+      }
+      assert.match(row['Date']!, ISO_DATE, `${id} date`);
+      assert.ok(row['Date']! <= reviewed, `${id} was observed by the review date`);
+    }
+  });
+
+  it('calls a row hosted or production only with an observation of that product that names the row', () => {
+    const doc = text();
+    const observations = tableMaybeEmpty(section(doc, 'Observations')).rows;
+    for (const row of table(section(doc, 'Matrix'))) {
+      const id = row['ID']!;
+      const kinds = row['Evidence']!.split(', ');
+      const cited = [...row['Open Artifacts entry point and evidence']!.matchAll(/\[(O-\d+)\]\(#observations\)/g)].map((m) => m[1]!);
+      for (const [product, kind] of OBSERVED_PRODUCTS) {
+        if (kind === 'local' || !kinds.includes(kind)) continue;
+        const backing = observations.filter((o) => cited.includes(o['ID']!) && o['Product'] === product && o['Rows']!.split(', ').includes(id));
+        assert.ok(backing.length > 0, `${id} is ${kind}, so it links an observation of ${product} that names ${id}`);
+      }
+      for (const o of cited) assert.ok(observations.some((entry) => entry['ID'] === o), `${id} links ${o}, which Observations records`);
+    }
+  });
+
+  it('passes a paired scenario only when it cites observations of both products on the same fixture', () => {
+    // Local tests of themes, focus and editing are not an audit of Claude (#55): T55-2, -3 and -4 compare the two
+    // products at run time, so each passes only when it cites observations of Claude and Open Artifacts on one fixture.
+    const doc = text();
+    const observations = tableMaybeEmpty(section(doc, 'Observations')).rows;
+    assert.deepEqual(unpairedPasses(table(section(doc, 'Test scenarios')), observations), []);
+  });
+
+  it('pairs each passed scenario with observations of its own, not with any pair in the table', () => {
+    // One Claude and one Open Artifacts observation of an unrelated flow must not let every paired scenario pass.
+    const observation = (id: string, product: string, fixture: string) => ({ ID: id, Rows: 'DS-09', Product: product, Fixture: fixture });
+    const observations = [observation('O-1', 'Claude', 'fixture A'), observation('O-2', 'Open Artifacts local', 'fixture A'), observation('O-3', 'Claude', 'fixture B')];
+    const scenario = (id: string, evidence: string) => ({ ID: id, Result: 'passed', Evidence: evidence });
+    assert.deepEqual(unpairedPasses([scenario('T55-2', '[O-1](#observations), [O-2](#observations)')], observations), [], 'its own pair on one fixture');
+    assert.deepEqual(unpairedPasses([scenario('T55-3', 'Local tests only.')], observations), ['T55-3'], 'a pair it does not cite');
+    assert.deepEqual(unpairedPasses([scenario('T55-4', '[O-2](#observations), [O-3](#observations)')], observations), ['T55-4'], 'two products on different fixtures');
+    assert.deepEqual(unpairedPasses([scenario('T55-2', '[O-1](#observations), [O-3](#observations)')], observations), ['T55-2'], 'Claude twice, no Open Artifacts');
+    assert.deepEqual(unpairedPasses([{ ...scenario('T55-3', ''), Result: 'not run' }], observations), [], 'a scenario not passed needs none');
   });
 
   it('names as audited the revision of its newest version', () => {
