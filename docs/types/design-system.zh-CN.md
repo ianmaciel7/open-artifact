@@ -12,7 +12,7 @@
 - **活的品牌手册**：支持 `project/README.md` 与最多 24 篇额外 Markdown 规范章节，顶部配有可视化封面（`components/Cover/preview.html`）。
 - **实时组件预览与 Props 文档**：通过 `components/<Comp>/preview.html`、组件指南 `README.md` 和 TypeScript 类型文件 `<Comp>.d.ts` 展示真实可交互组件及属性表，底层加载本地组件包（`components/bundle.js` + `bundle.css`）。
 - **品牌素材库分组管理**：在 `project/assets/<Group>/` 下按组整理 Logo、图标、插图、视频和 PDF，支持自定义网格平铺大小（`xl` 到 `xs`）。
-- **自动生成派生文件**：每次保存（或运行 `open-artifacts generate`）都会自动根据 `tokens.json` 重新生成 `tokens.css`、`manifest.json`、`api/` 卡片和 README 使用说明块，保持单一事实来源。
+- **自动生成派生文件**：每次保存（或运行 `open-artifacts generate`）都会自动根据 `tokens.json` 重新生成 `tokens.css`、`manifest.json`、`api/` 卡片和 README 使用说明块，保持单一事实来源。`tokens.json` 无法解析时，`tokens.css`、`api/tokens.md` 和 README 保持描述上一次可解析的令牌（`generate` 会说明原因并以 1 退出）。
 - **从真实来源提取**：支持直接从前端代码仓库、设计工具导出文件或品牌资产目录提取精确令牌、字体和组件，也可从零快速起步。
 - **跨作品安装复用**：其他作品（`design`、`slides`、`data`、`motion`）安装该设计系统后，编辑器的颜色/文字选择器、字体与组件都会与品牌保持同步。
 
@@ -28,11 +28,16 @@
 
 ### 浏览、编辑与跨作品复用
 - **键盘导航**：在导航列表中选中分区后按 Enter，将焦点移到该分区。在导航或内容中，可按 Control+F6（Mac 为 Command+F6）在当前分区和对应导航项之间切换。
+- **搜索**：在导航的搜索框中输入（Ctrl+K，Mac 为 Command+K），可查找令牌、文字样式、组件、品牌手册分区、素材和文件。名称与输入完全一致的结果排在最前，其次是名称包含输入内容的结果，最后是仅在说明中提到它的条目。最多列出 80 条结果；超出时会显示共匹配了多少条。按 Enter 打开第一条结果，或用方向键选择；用键盘选中结果后会打开其所在分区并将焦点移入。
 - **实时调整令牌**：在页面中直接修改颜色（支持 hex/oklch 等）、查看明暗主题对比度、调整字号和间距，或拖入新的品牌素材。
+- **撤销自己的编辑**：编辑会自动保存。撤销（Mac 上 Command+Z，其他系统 Control+Z）和重做（Shift+Command+Z 或 Control+Y）只还原你自己的步骤：之后 Agent 或其他查看者做出的修改会保留。若该修改与这一步改的是同一个令牌、键或同几行，则不做任何更改，页面会提示原因。
 - **在其他作品中复用**：创建幻灯片、界面设计、数据看板或动画时，只需告诉 Agent“使用我们的 Acme 设计系统”。
-- **与代码同步**：若系统标记为代码同步模式（`"editing": "code"`），请修改源代码后让 Agent 重新同步。
+- **与代码同步**：若系统标记为代码同步模式（`"editing": "code"`），请修改源代码后让 Agent 重新同步（或点击 **Resync from code**）。Agent 会告诉你上次读取的是哪个仓库，询问这次要读取哪个，并在运行仓库的安装或构建之前单独征得你的同意。
+- **较新版本的系统保持原样**：若设计系统的索引版本高于当前 Open Artifacts 能读取的版本（`v` 大于 3），页面以只读方式打开，`open-artifacts check` 将其报告为错误，`open-artifacts generate` 不做任何修改。请先更新 Open Artifacts 再编辑。
+- **每个素材路径只对应一个上传**：若 `design-system.json` 中有多条上传记录指向同一素材路径（同一分组的两个条目，或分组记录与 `blobs` 记录），且上传 id 不同，`open-artifacts check` 会将其报告为错误，而不是悄悄选用其中一条。在只保留一条记录之前，页面、`manifest.json` 和实际提供的文件都使用素材视图列出的第一条记录。指向同一上传的多条记录没有问题；`project/` 下该路径上的文件始终优先。
 - **评论迭代**：在令牌、组件或规范段落上留评论并点击 **Send to agent**。
 - **选择字体**：在排版（Typography）分区中，字体选择器会列出设计系统的字体、本机已安装的字体和 Google Fonts 目录。如果目录无法加载，选择器会显示错误和**重试**（Retry）按钮；设计系统字体和已安装字体仍可选择，当前字体不会更改。 离线时未能加载的字体预览，可以在重新打开选择器时再次尝试加载。
+- **上传字体文件**：在排版分区上传、或拖到欢迎页上的字体，会先读取文件内容再添加。浏览器无法加载的文件（已损坏、不完整、存成 `.woff2` 的 HTML 错误页、ZIP 压缩包）不会被添加，并会提示原因。授权标志（OpenType `OS/2` 表的 `fsType`）禁止嵌入的字体也不会被添加，因为设计系统会把字体提供给使用它的每个页面和导出。与 `fonts/` 中已有字体内容相同的文件不会以新名字重复添加；扩展名与实际格式不符的字体会以正确的扩展名保存。
 
 ### 把 claude.ai 上的设计系统搬过来
 
@@ -59,10 +64,10 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./brand     # 放
 - **存储结构**：项目文件位于 `<root>/project/`：
   - `project/design-system.json` — 索引文件（`v: 3`、`layout: "files"`、`createdOnFiles`、`title`、`namespace`、`libraries`、`groups`、`assetGroups`、`lastChange`）。**务必最后再写此文件。**
   - `project/tokens.json` — 列表结构的令牌文件（每个族为 `{"tokens": [{"name","value","usage"}]}`，`type` 使用 `fonts`/`families`/`groups`）。*注意：若输入是 W3C DTCG 键值映射格式，必须先转换为列表结构。*
-  - `project/README.md`（及可选 `*.md` 章节）— 品牌手册；不要改动 `<!-- open-artifacts:usage -->` 自动生成块内部。
+  - `project/README.md`（及可选 `*.md` 章节）— 品牌手册；不要改动 `<!-- open-artifacts:usage -->` 自动生成块内部。保存时只替换完整的块（开始与结束标记各占一行，且不在代码围栏或缩进代码块内）；缺少结束标记的开始标记之后的文字会原样保留，`check` 会对此给出警告。若 README 中有未闭合的代码围栏，保存时会原样保留 README（否则生成块会落入围栏内），`check` 会一直警告，直到围栏闭合。
   - `project/components/<Comp>/` — `preview.html`、`README.md`、`<Comp>.d.ts`，以及 `components/bundle.js`、`bundle.css`、`index.d.ts`、`lib/*.js` 和 `components/Cover/preview.html`。
   - `project/assets/<Group>/<file>` 与 `project/fonts/<file>` — 优先保存为真实文件而非上传项，便于其他作品安装时完整复制。
-  - **自动生成文件（禁止手写）**：`tokens.css`、`manifest.json`、`api/*`。
+  - **自动生成文件（禁止手写）**：`tokens.css`、`manifest.json`、`api/*` 卡片。过时的卡片会被移除；`api/` 下的其他文件（例如随导入系统带来的说明）会保留。索引没有标记时（清理前的旧版系统）不会生成任何内容。
 - **来自 claude.ai**：claude.ai 上公开分享的设计系统，用 `Artifact {action: "import", source: "https://claude.ai/artifact/<id>"}` 就能变成一个 design-system 作品；有素材没搬过来时，结果的 `notes` 会写明（见[把 claude.ai 上的设计系统搬过来](#把-claudeai-上的设计系统搬过来)）。
 
 ### 常用工作流与命令

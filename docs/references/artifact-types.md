@@ -24,7 +24,7 @@ Shared folder conventions across all types:
 
 | File / Dir | Tracked in git? | Purpose |
 | --- | --- | --- |
-| `artifact-type.json` | Yes | Machine-readable manifest read by the daemon and hosts: `slug`, `name`, `title`, `description`, `intents`, `when`, `detect`, `titleFrom`, `entry`, `openArtifacts` (`style`, `store`, `comments`, `exports`, `uses`, `openEarly`). |
+| `artifact-type.json` | Yes | Machine-readable manifest read by the daemon and hosts: `slug`, `name`, `title`, `description`, `intents`, `when`, `detect`, `titleFrom`, `entry`, `openArtifacts` (`style`, `store`, `comments`, `exports`, `uses`, `openEarly`). `exports` names every file the editor's Export tab makes, which agents are told about; [export-matrix.md](export-matrix.md) lists them and its test checks them. |
 | `SKILL.md` | Yes | Authoritative instructions returned to agents when creating/editing an artifact of this type. Only what every artifact of the type needs: see "What goes in `SKILL.md`" below. |
 | `reference/` | Yes | Progressive-loading format/craft/workflow docs referenced by `SKILL.md`, one file per kind of work. |
 | `scripts/` | No (gitignored) | Built output copied from `dist/server/` by `npm run build` (`cli.mjs`, `support.js`, `editors/`, `sheets.wasm`, etc.) so the type folder can run standalone. |

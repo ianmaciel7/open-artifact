@@ -175,7 +175,9 @@ the provenance note step 8 wrote — MERGED into the existing system instead of
 replacing it: read the target's index and files, note its
 index's `lastChange`, tell the user what `meta` recorded last time and whether it differs from
 what they just named (their answer stands), run steps 3–7 on what the user
-named, then update changed values and component code, add what is
+named — the Built route asks for its go-ahead again: an earlier sync's
+go-ahead, or the re-sync request itself, never covers code that may have
+changed since — then update changed values and component code, add what is
 new, KEEP usage notes, README prose, fonts, assets and anything added on the
 page, and LIST tokens the code no longer defines — ask before removing them.
 Rewrite `meta` as in step 8 and set `lastChange` (`note` like "re-synced to

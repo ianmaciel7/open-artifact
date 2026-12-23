@@ -34,7 +34,10 @@ type WaitingMember<Member> =
       : Result extends Promise<unknown> ? Member : (...args: Args) => Promise<Awaited<Result>>
     : unknown;
 
-type WaitingNamespace<Name extends string> = {
+/** A callable namespace (`sample`) is called the same way before its grant: the call waits, then answers. */
+type WaitingCall<T> = T extends (...args: infer Args) => infer Result ? (...args: Args) => Promise<Awaited<Result>> : unknown;
+
+type WaitingNamespace<Name extends string> = WaitingCall<PageNamespace<Name>> & {
   readonly [Key in keyof PageNamespace<Name>]: WaitingMember<PageNamespace<Name>[Key]>;
 };
 

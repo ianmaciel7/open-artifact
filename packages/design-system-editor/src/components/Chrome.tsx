@@ -11,6 +11,8 @@ import { useModel } from '../state/model.ts';
 import { useView } from '../state/view.ts';
 import { REQUESTS, sendPrepared, sendToAgent, useAgent } from '../services/agent.ts';
 import { keepMine, saveMineAsCopy, takeTheirs } from '../services/sync.ts';
+import { canKeepMine } from '../lib/conflict-choices.ts';
+import { redo, undo } from '../services/edit.ts';
 import { maybeSession } from '../services/session.ts';
 import { systemComments, useComments } from '../services/comments.ts';
 import { changesSinceSync, useHistory, type SyncChange } from '../services/history.ts';
@@ -58,8 +60,8 @@ export function TopBar() {
       {/* Outside a Shell the page offers its own Comments and History buttons. */}
       {commentsAvailable && !inShell ? <CommentsButton comments={systemComments} /> : null}
       {!inShell ? <HistoryButton /> : null}
-      <IconButton label="Undo" shortcut={`${MOD}Z`} icon={<Undo2 className="size-4" />} disabled={!canUndo} onClick={() => useFiles.getState().undoStep()} />
-      <IconButton label="Redo" shortcut={`${MOD}⇧Z`} icon={<Redo2 className="size-4" />} disabled={!canRedo} onClick={() => useFiles.getState().redoStep()} />
+      <IconButton label="Undo" shortcut={`${MOD}Z`} icon={<Undo2 className="size-4" />} disabled={!canUndo} onClick={undo} />
+      <IconButton label="Redo" shortcut={`${MOD}⇧Z`} icon={<Redo2 className="size-4" />} disabled={!canRedo} onClick={redo} />
       {inShell ? null : (
         <span
           title={status.available ? (status.busy ? `${status.name} is working` : `${status.name} is connected`) : 'No agent connected'}
@@ -90,6 +92,8 @@ export function ReadOnlyBar() {
   const text =
     reason === 'index'
       ? 'Editing is paused until design-system.json has a valid files index and creation or conversion marker.'
+      : reason === 'newer'
+      ? 'This design system was saved by a newer version of Open Artifacts. Update Open Artifacts to edit it.'
       : reason === 'code'
       ? 'This design system is synced from code. Change it in the code and sync again.'
       : reason === 'off'
@@ -245,6 +249,8 @@ function lineDiff(a: string, b: string): { kind: 'same' | 'mine' | 'theirs'; tex
 /** The conflict bar: one row per file both sides changed. */
 export function ConflictBar() {
   const conflicts = useFiles((s) => s.conflicts);
+  // Read-only (write access lost) or previewing: ours cannot be saved, so only Use theirs and See changes apply.
+  const canKeep = useFiles((s) => canKeepMine(s));
   const [diff, setDiff] = useState<Conflict | null>(null);
   if (!conflicts.length) return null;
   return (
@@ -254,6 +260,7 @@ export function ConflictBar() {
           <GitCompare className="size-3.5 shrink-0 text-warning" />
           <span className="min-w-0 flex-1">
             <span className="font-mono">{conflict.path}</span> {conflict.recovered ? 'has unsaved edits recovered from this tab.' : conflict.theirs === null ? 'was deleted elsewhere while you were editing it.' : 'was changed elsewhere while you were editing it.'}
+            {canKeep ? null : ' Your version is not saved and can no longer be saved here; copy what you need from See changes.'}
           </span>
           <Button size="sm" variant="ghost" onClick={() => setDiff(conflict)}>
             See changes
@@ -261,11 +268,11 @@ export function ConflictBar() {
           <Button size="sm" onClick={() => takeTheirs(conflict.path)}>
             Use theirs
           </Button>
-          <Button size="sm" onClick={() => keepMine(conflict.path)}>
+          <Button size="sm" disabled={!canKeep} onClick={() => keepMine(conflict.path)}>
             Keep mine
           </Button>
           {conflict.mine !== null ? (
-            <Button size="sm" onClick={() => saveMineAsCopy(conflict.path)}>
+            <Button size="sm" disabled={!canKeep} onClick={() => saveMineAsCopy(conflict.path)}>
               Keep as copy
             </Button>
           ) : null}

@@ -18,6 +18,7 @@
  * `node:fs` is aliased to this package's file system as in `room-host.test.ts`.
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { join, relative } from 'node:path';
@@ -303,6 +304,91 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.ok(rows.some((r) => r.kind === 'guest' && r.id === (guest as { id: string }).id), 'the guest\'s page host is kept');
     // The token's role is a hint: a viewer's token with an editor role claimed is still a viewer's level.
     assert.equal((await sessionOf(page, user(bob), 'editor')).me.canEdit, false);
+  });
+
+  it('the Dev panel: the artifact\'s own owner alone, only where the artifact declares it, never with a link or public access', async () => {
+    const made = await catalog.createArtifact({ type: 'page', title: 'Dev', ownerUser: ada.id });
+    const { room, host: roomHost } = await objectOf(made, {
+      '.artifact.json': JSON.stringify({ type: 'page', id: made.id, capabilities: { db: true, dev: true } }),
+      'index.html': '<!doctype html><title>Dev</title>',
+      'db/duvidas/q1.json': JSON.stringify({ order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo', answer: '' }),
+      'db/duvidas/q2.json': JSON.stringify({ order: 2, q: 'Done already', answer: 'Yes' }),
+    });
+    await catalog.upsertGrant({ artifactId: made.id, subjectKind: 'user', subject: eve.id, role: 'editor', createdBy: ada.id });
+    await catalog.upsertGrant({ artifactId: made.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
+    const sid = await catalog.createUser({ name: 'Sid', siteRole: 'admin' });
+
+    // The artifact as the catalog has it now; a sharing change reaches the object as a refresh, which forgets at once.
+    const now = async (): Promise<ArtifactRow> => (await catalog.getArtifact(made.id))!;
+    const shared = (): void => roomHost.invalidate(made.id);
+    const session = async (principal: Principal, role: ArtifactRole): Promise<Record<string, any>> => sessionOf(await now(), principal, role);
+    const read = async (principal: Principal, role: ArtifactRole): Promise<Answer> => {
+      const artifact = await now();
+      return at(artifact, contentHost(made.id), `${await shellPath(artifact, principal, role)}api/frame/dev/duvidas`);
+    };
+    /** The owner is offered the panel and reads the one open question. */
+    const on = async (why: string): Promise<void> => {
+      assert.deepEqual((await session(user(ada), 'owner')).dev, { duvidas: true }, why);
+      const answer = await read(user(ada), 'owner');
+      assert.equal(answer.status, 200, `${why}: ${answer.body}`);
+      assert.deepEqual(JSON.parse(answer.body), { items: [{ id: 'q1', order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo' }], total: 1, documents: 2 }, why);
+    };
+    /** Someone is told nothing of the panel, and the read is refused with nothing of the questions in it. */
+    const off = async (principal: Principal, role: ArtifactRole, why: string): Promise<void> => {
+      const seen = await session(principal, role);
+      assert.equal('dev' in seen, false, `${why}: the session names no panel`);
+      assert.equal('dev' in seen.capabilities, false, `${why}: nor the declaration`);
+      const answer = await read(principal, role);
+      assert.equal(answer.status, 403, `${why}: ${answer.body}`);
+      assert.doesNotMatch(answer.body, /Which one|items|total|documents/, why);
+    };
+
+    await on('the owner of a restricted artifact that declares dev');
+    // Only the owner: not an editor, not a viewer, and not a site admin, whom the site gives the owner role.
+    await off(user(eve), 'editor', 'an editor');
+    await off(user(bob), 'viewer', 'a viewer');
+    assert.equal((await session(user(sid), 'owner')).me.isOwner, true, 'a site admin is an owner to the page');
+    await off(user(sid), 'owner', 'a site admin who does not own the artifact');
+    await on('sharing it by name changed nothing for the owner');
+
+    // Only where the artifact declares it.
+    assert.equal(await room.setCapabilities({ db: true }), true);
+    await off(user(ada), 'owner', 'the artifact does not declare dev');
+    assert.equal(await room.setCapabilities({ db: true, dev: true }), true);
+    await on('declared again');
+
+    // Never on an artifact a link or public access reaches: not for its owner either.
+    for (const general of ['public', 'link'] as const) {
+      await catalog.setGeneralAccess(made.id, general);
+      shared();
+      await off(user(ada), 'owner', `general access ${general}: the owner`);
+      await off(user(eve), 'editor', `general access ${general}: an editor`);
+    }
+    await catalog.setGeneralAccess(made.id, 'public');
+    shared();
+    await off({ kind: 'anonymous' }, 'viewer', 'a public artifact\'s visitor');
+    await catalog.setGeneralAccess(made.id, 'restricted');
+    shared();
+    await on('restricted again');
+
+    // Nor in a folder a link opens, at any depth above it.
+    const outer = await catalog.createFolder({ name: 'Outer', createdBy: ada.id });
+    const inner = await catalog.createFolder({ name: 'Inner', parentId: outer.id, createdBy: ada.id });
+    await catalog.moveArtifactToFolder(made.id, inner.id);
+    shared();
+    await on('in restricted folders');
+    await catalog.setFolderGeneralAccess(outer.id, 'link');
+    shared();
+    await off(user(ada), 'owner', 'a folder above it is shared by a link');
+    await catalog.setFolderGeneralAccess(outer.id, 'restricted');
+    shared();
+    await on('the folder is restricted again');
+
+    // The page's own host reads files only: the route is not there.
+    const { host } = await pageHostFor(await now(), user(ada), 'owner');
+    const fromPage = await at(await now(), host, '/api/frame/dev/duvidas');
+    assert.ok(fromPage.status >= 400, `the page host answered ${fromPage.status}`);
+    assert.doesNotMatch(fromPage.body, /Which one/);
   });
 
   it('with OA_PAGE_CDN_ORIGINS the page host lets scripts, stylesheets and fonts load from them, and nothing more', async () => {
@@ -839,6 +925,48 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     };
     await assert.rejects(toDocs.copyPageFrom(docsDst.id, docsDst.title, raceSource, 'docs'), /source changed/i);
     await assert.rejects(toDocs.manifest(), /no folder/);
+  });
+
+  it('copies the assets of a whiteboard, a design and a page with their bytes and ids, without the source\'s uploader claims', async () => {
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 7, 8, 9]);
+    const sha = createHash('sha256');
+    const assetId = sha.update(png).digest('hex').slice(0, 32);
+    const legacyId = 'ef'.repeat(16);
+    const plainId = 'ab'.repeat(16);
+    const decoder = new TextDecoder();
+    const claimed = `${JSON.stringify({ contentType: 'image/png', sizeBytes: png.byteLength, createdAt: '2026-12-01T00:00:00.000Z', uploaders: ['user-a', 'user-b'] })}\n`;
+    const legacy = `${JSON.stringify({ contentType: 'image/png', sizeBytes: 1, createdAt: '2026-12-02T00:00:00.000Z', uploader: 'user-c' })}\n`;
+    const plain = `${JSON.stringify({ contentType: 'image/png', sizeBytes: 1, createdAt: '2026-12-03T00:00:00.000Z' })}\n`;
+    for (const type of ['whiteboard', 'design', 'page']) {
+      const original = await catalog.createArtifact({ type, title: `Assets ${type}`, ownerUser: ada.id });
+      const destination = await catalog.createArtifact({ type, title: `Assets ${type} copy`, ownerUser: ada.id });
+      const { room: from } = await objectOf(original);
+      const { room: to } = await objectOf(destination);
+      await from.seed(original.id, {
+        ...(type === 'page' ? pageFiles(original, 'assets') : { '.artifact.json': JSON.stringify({ type, id: original.id, title: original.title, release: null }), 'db/content/item.json': '{"image":"/_blob/' + assetId + '"}' }),
+        [`_blobs/${assetId}`]: png,
+        [`_blobs/${assetId}.json`]: claimed,
+        [`_blobs/${legacyId}`]: new Uint8Array([1]),
+        [`_blobs/${legacyId}.json`]: legacy,
+        [`_blobs/${plainId}`]: new Uint8Array([2]),
+        [`_blobs/${plainId}.json`]: plain,
+      });
+      const before = await from.manifest();
+      await to.copyPageFrom(destination.id, destination.title, from, type);
+      const copied = await to.manifest();
+      const recordOf = async (room: typeof to, id: string): Promise<Record<string, unknown>> => JSON.parse(decoder.decode((await room.readFile(`_blobs/${id}.json`))!.bytes));
+      // Same ids and bytes (content-addressed), so references keep rendering.
+      for (const id of [assetId, legacyId, plainId]) assert.deepEqual(copied[`_blobs/${id}`], before[`_blobs/${id}`], `${type} ${id}`);
+      assert.deepEqual(Uint8Array.from((await to.readFile(`_blobs/${assetId}`))!.bytes), png);
+      // No uploader claim travels; every other field does.
+      assert.deepEqual(await recordOf(to, assetId), { contentType: 'image/png', sizeBytes: png.byteLength, createdAt: '2026-12-01T00:00:00.000Z' });
+      assert.deepEqual(await recordOf(to, legacyId), { contentType: 'image/png', sizeBytes: 1, createdAt: '2026-12-02T00:00:00.000Z' });
+      // A record with no claim is copied byte for byte.
+      assert.deepEqual(copied[`_blobs/${plainId}.json`], before[`_blobs/${plainId}.json`]);
+      // The source is untouched.
+      assert.deepEqual(await from.manifest(), before);
+      assert.deepEqual((await recordOf(from, assetId)).uploaders, ['user-a', 'user-b']);
+    }
   });
 
   it('takes the title from <title>, scaffolds a new page, and imports a page archive by its marker only when pages run', async () => {

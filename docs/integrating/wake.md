@@ -149,6 +149,16 @@ who may ask the agent, and its event stream sends `request/state` when the owner
 request (`deliver: "stage"`) travels as staged (`stage` on the `wake` event), and waits on the owner's computer the way
 one staged there does.
 
+A folder of the library on a site can be read as a project: `GET /api/open-artifacts.folders.requests?id=<folder>`
+counts, for each artifact of the folder and of the folders inside it, how many of its requests and threads are in each
+state, as its `requests` lists them. Only a signed-in person with a role on the folder gets an answer (a folder nobody
+shared with them is a 404, as on the other folder routes), and it lists only the artifacts outside the trash they may ask
+the agent about: their own, and one they edit while its owner lets editors ask. Nothing is said of the others, not even
+how many there are. An artifact listed with all zeros has nothing listed now. The answer
+(`{ folderId, at, artifacts: [{ id, folderId, counts }], next? }`) has no request ids, texts or senders, comes in pages
+by artifact id (`limit` from 1 to 50, 25 when absent; `after` is the page before's `next`), and is a read only: a row
+past its time is not counted, and nothing is deleted.
+
 ## The payload
 
 `wake.deliver` carries:

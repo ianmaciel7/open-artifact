@@ -7,7 +7,8 @@ import { api, ApiError, errorText } from '../lib/api.ts';
 import { homeBoot } from './host.ts';
 import { latestLoads } from './model.ts';
 import { useHome } from './store.ts';
-import { purgeOutcome } from './trash.ts';
+import { emptyTrashNote, purgeOutcome } from './trash.ts';
+import type { TrashEmptyPreview, TrashEmptyResult } from '@openartifactsai/protocol';
 import { failureOfAnswer, importedId, pickArchive, tooLargeToSend, uploadBusy, uploadFailure, uploadTarget } from './upload.ts';
 
 /** The Shell's address of an artifact. */
@@ -40,6 +41,55 @@ export async function restoreTrashed(item: { id: string; title: string }, restor
     if (before) useHome.getState().setTrash(before);
     useHome.getState().setTrashNote({ tone: 'danger', said: { key: 'couldNotRestore', vars: { error: errorText(error) } } });
   }
+}
+
+/**
+/**
+ * "Empty trash": asks the host what it would delete (a preview, nothing deleted), then opens the confirmation with that
+ * count and plan. An empty trash says so; a host that cannot delete for good (501) stops offering it.
+ */
+export async function startEmptyTrash(): Promise<void> {
+  const store = useHome.getState();
+  if (store.emptyBusy) return;
+  store.setTrashNote(null);
+  store.setEmptyBusy(true);
+  try {
+    const preview = (await api.emptyTrash()) as TrashEmptyPreview;
+    if (!preview.count) {
+      useHome.getState().setTrashNote({ tone: 'success', said: { key: 'trashNothingToEmpty' } });
+      void loadTrash();
+    } else useHome.getState().setEmptying({ count: preview.count, plan: preview.plan });
+  } catch (error) {
+    emptyFailed(error);
+  } finally {
+    useHome.getState().setEmptyBusy(false);
+  }
+}
+
+/** The confirmation said yes: deletes exactly what the preview listed, says how it went (each one kept by name). */
+export async function confirmEmptyTrash(restored: () => void): Promise<void> {
+  const store = useHome.getState();
+  const emptying = store.emptying;
+  if (!emptying || store.emptyBusy) return;
+  store.setEmptying(null);
+  store.setEmptyBusy(true);
+  try {
+    const result = (await api.emptyTrash(emptying.plan)) as TrashEmptyResult;
+    useHome.getState().setTrashNote(emptyTrashNote(result));
+    // What was kept because it was put back is in the library again.
+    if (result.results.some((r) => r.status === 'conflict')) restored();
+  } catch (error) {
+    emptyFailed(error);
+  } finally {
+    useHome.getState().setEmptyBusy(false);
+    void loadTrash();
+  }
+}
+
+function emptyFailed(error: unknown): void {
+  const status = error instanceof ApiError ? error.status : 0;
+  if (status === 501) useHome.getState().setPurgeUnsupported();
+  else useHome.getState().setTrashNote({ tone: 'danger', said: { key: 'couldNotEmptyTrash', vars: { error: errorText(error) } } });
 }
 
 /**

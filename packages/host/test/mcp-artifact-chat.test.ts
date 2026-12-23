@@ -148,3 +148,135 @@ test('a replacement OAuth connection can reuse an alias without inheriting the o
     await host.close();
   }
 });
+
+test('revoking a connection takes it out of every artifact chat at once, frees its alias and keeps history', async () => {
+  const host = await makeMcpHost();
+  try {
+    const { user, cookie } = await host.person('IanFixture');
+    const [first, second] = [await host.artifact(user), await host.artifact(user)];
+    const claude = await host.connect(cookie);
+    const gpt = await host.connect(cookie, { clientId: CONFIG_CLIENT, redirectUri: CONFIG_REDIRECT });
+    type Roster = { candidates: Array<{ ref: string; label: string }>; members: Array<{ id: string; alias: string }> };
+    const chat = async (id: string, action: string, args: Record<string, unknown> = {}) => {
+      const res = await host.fetch('/api/open-artifacts.artifacts.chat', { cookie, origin: APP, body: { id, action, ...args } });
+      return { status: res.status, body: await res.json() as Record<string, unknown> };
+    };
+    const ok = async (id: string, action: string, args: Record<string, unknown> = {}) => {
+      const { status, body } = await chat(id, action, args);
+      assert.equal(status, 200, JSON.stringify(body));
+      return body;
+    };
+    const options = async (id: string) => await ok(id, 'roster_options') as Roster;
+    const enroll = async (id: string, label: string, alias: string) => {
+      const ref = (await options(id)).candidates.find((c) => c.label === label)!.ref;
+      return await chat(id, 'enroll_member', { connection: ref, alias });
+    };
+    const call = (access: string, id: string, action: string, args: Record<string, unknown> = {}) =>
+      host.tool(access, 'ArtifactChat', { action, url: 'open-artifacts://artifact/' + id, ...args });
+    const claudeName = (await options(first.id)).candidates.find((c) => c.label !== 'Desk App')!.label;
+    for (const art of [first, second]) {
+      await ok(art.id, 'enable_chat', { alias: 'Ian' });
+      assert.equal((await enroll(art.id, claudeName, 'Claude')).status, 200);
+      assert.equal((await enroll(art.id, 'Desk App', 'ChatGPT')).status, 200);
+    }
+    const before = await call(claude.access_token, first.id, 'send', { to: ['@Ian', '@ChatGPT'], text: 'Authorized before revocation', request_id: 'claude-before-revoke' });
+    assert.equal(before.status, 'stored');
+
+    // One step, from the connected-apps page: the connection is revoked everywhere.
+    const tokenId = (await new McpStore(host.catalog, host.ctx.now).connectedApps(user.id)).find((app) => app.clientId === CIMD_ID)!.tokenId;
+    const revoked = await host.fetch('/api/open-artifacts.auth.tokens.revoke', { cookie, origin: APP, body: { id: tokenId } });
+    assert.equal(revoked.status, 200);
+
+    for (const art of [first, second]) {
+      const seen = await call(gpt.access_token, art.id, 'participants');
+      assert.deepEqual((seen.participants as Array<{ alias: string }>).map((p) => p.alias), ['ChatGPT', 'Ian'], art.id);
+      assert.deepEqual((await options(art.id)).members.map((m) => m.alias), ['ChatGPT'], art.id);
+      const toAgent = await call(gpt.access_token, art.id, 'send', { to: ['@Claude'], text: 'Still there?', request_id: 'gpt-after-revoke' });
+      assert.equal((toAgent.error as { code: string } | undefined)?.code, 'invalid_argument', JSON.stringify(toAgent));
+      const fromOwner = await chat(art.id, 'send', { to: ['@Claude'], text: 'Owner after revoke', request_id: 'owner-after-revoke' });
+      assert.equal(fromOwner.status, 400, JSON.stringify(fromOwner.body));
+    }
+    await assert.rejects(call(claude.access_token, first.id, 'participants'), /invalid_token/);
+
+    // History authorized before the revocation keeps its sender.
+    const history = (await ok(first.id, 'history')).items as Array<{ id: string; sender_label: string }>;
+    assert.equal(history.find((item) => item.id === before.id)?.sender_label, 'Claude');
+
+    // A new connection can take the alias with no manual clean-up, and does not inherit the old inbox.
+    const fresh = await host.connect(cookie);
+    assert.equal((await enroll(first.id, claudeName, 'Claude')).status, 200);
+    assert.deepEqual((await call(fresh.access_token, first.id, 'pending')).deliveries, []);
+    assert.deepEqual((await call(fresh.access_token, first.id, 'history')).items, []);
+  } finally {
+    await host.close();
+  }
+});
+
+test('a grant revoked outside the revoke paths is still not a chat participant', async () => {
+  const host = await makeMcpHost();
+  try {
+    const { user, cookie } = await host.person('IanFixture');
+    const art = await host.artifact(user);
+    const claude = await host.connect(cookie);
+    const gpt = await host.connect(cookie, { clientId: CONFIG_CLIENT, redirectUri: CONFIG_REDIRECT });
+    const connected = await new McpStore(host.catalog, host.ctx.now).connectedApps(user.id);
+    for (const [alias, client] of [['Claude', CIMD_ID], ['ChatGPT', CONFIG_CLIENT]] as const) {
+      await host.catalog.driver.run(
+        'INSERT INTO artifact_chat_members (artifact_id, participant_id, alias, label, user_id, client_id, grant_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [art.id, alias.toLowerCase(), alias, alias, user.id, client, connected.find((app) => app.clientId === client)!.tokenId],
+      );
+    }
+    // The membership row is left as it was; the check is made when the chat is used.
+    await host.catalog.driver.run('UPDATE agent_tokens SET revoked_at = ? WHERE id = ?',
+      [host.ctx.now().toISOString(), connected.find((app) => app.clientId === CIMD_ID)!.tokenId]);
+    const call = (access: string, action: string, args: Record<string, unknown> = {}) =>
+      host.tool(access, 'ArtifactChat', { action, url: 'open-artifacts://artifact/' + art.id, ...args });
+    assert.deepEqual(((await call(gpt.access_token, 'participants')).participants as Array<{ alias: string }>).map((p) => p.alias), ['ChatGPT']);
+    const sent = await call(gpt.access_token, 'send', { to: ['@Claude'], text: 'Anyone?', request_id: 'to-revoked-grant' });
+    assert.equal((sent.error as { code: string } | undefined)?.code, 'invalid_argument');
+    const stored = await host.catalog.driver.get<{ count: number }>('SELECT count(*) AS count FROM artifact_chat_deliveries');
+    assert.equal(stored?.count, 0);
+    await assert.rejects(call(claude.access_token, 'pending'), /invalid_token/);
+    // The owner can no longer see that row to remove it, so enrolling a new connection releases its alias.
+    const chat = async (action: string, args: Record<string, unknown> = {}) => {
+      const res = await host.fetch('/api/open-artifacts.artifacts.chat', { cookie, origin: APP, body: { id: art.id, action, ...args } });
+      const json = await res.json() as Record<string, unknown>;
+      assert.equal(res.status, 200, JSON.stringify(json));
+      return json as { candidates: Array<{ ref: string; label: string }>; members: Array<{ alias: string }> };
+    };
+    await chat('enable_chat', { alias: 'Ian' });
+    assert.deepEqual((await chat('roster_options')).members.map((m) => m.alias), ['ChatGPT']);
+    const fresh = await host.connect(cookie);
+    const ref = (await chat('roster_options')).candidates.find((c) => c.label !== 'Desk App')!.ref;
+    await chat('enroll_member', { connection: ref, alias: 'Claude' });
+    assert.deepEqual((await chat('roster_options')).members.map((m) => m.alias), ['ChatGPT', 'Claude']);
+    assert.deepEqual((await call(fresh.access_token, 'pending')).deliveries, []);
+    const old = await host.catalog.driver.get<{ disabled_at: string | null }>(
+      "SELECT disabled_at FROM artifact_chat_members WHERE participant_id = 'claude'");
+    assert.ok(old?.disabled_at, 'the revoked membership stays, disabled, for its history');
+  } finally {
+    await host.close();
+  }
+});
+
+test('ending a person\'s sessions or disabling them ends their agents\' chat memberships but not their own', async () => {
+  const host = await makeMcpHost();
+  try {
+    for (const end of ['endUserSessions', 'disableUser'] as const) {
+      const { user, cookie } = await host.person('Ian' + end);
+      const art = await host.artifact(user);
+      await host.connect(cookie);
+      const [app] = await new McpStore(host.catalog, host.ctx.now).connectedApps(user.id);
+      await host.catalog.driver.run(
+        'INSERT INTO artifact_chat_members (artifact_id, participant_id, alias, label, user_id, client_id, grant_id) VALUES (?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?)',
+        [art.id, 'agent', 'Claude', 'Claude', user.id, app!.clientId, app!.tokenId, art.id, 'owner', 'Ian', 'Ian', user.id, '', ''],
+      );
+      await host.catalog[end](user.id);
+      const rows = await host.catalog.driver.all<{ participant_id: string; disabled_at: string | null }>(
+        'SELECT participant_id, disabled_at FROM artifact_chat_members WHERE artifact_id = ? ORDER BY participant_id', [art.id]);
+      assert.deepEqual(rows.map((r) => [r.participant_id, r.disabled_at !== null]), [['agent', true], ['owner', false]], end);
+    }
+  } finally {
+    await host.close();
+  }
+});

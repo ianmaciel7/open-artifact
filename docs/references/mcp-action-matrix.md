@@ -5,6 +5,8 @@
 Which agent tools and actions the local daemon and a hosted server (`packages/host`, remote MCP) offer, and what
 differs on the hosted one. "Local" is the daemon on the person's computer: its MCP server, the Harness API's
 `tools.call` and the `open-artifacts` command line all run the same tools, so the command line is the local column.
+What only a hosted server has, the daemon refuses with `unsupported` and the way on this computer (see "Refused
+locally").
 This file is generated from the tool definitions in code; `packages/host/test/action-matrix.test.ts` fails when it
 is stale.
 
@@ -38,12 +40,13 @@ broken down here; their own descriptions list what they take.
 | `Artifact` | `import` | yes | no (`unsupported`) | import is not available on a hosted server: a copy of an artifact shared to the web is made on the computer of the person who wants it. |
 | `Artifact` | `delete` | yes | yes | Takes `url`. |
 | `Artifact` | `share` | yes | yes | Takes `url`. Refuses `lan`, `links`, `cloud` (`not_granted`). Only reports how it is shared (access, links, people); the person changes sharing in the Share panel. |
-| `Artifact` | `move` | no | yes | Takes `url`, `library_folder`, `from_folder`. Not in the local schema: `from_folder`. |
-| `Artifact` | `rename` | no | yes | Takes `url`, `title`. |
-| `Artifact` | `restore` | no | yes | Takes `url`. |
-| `Artifact` | `pin` | no | yes | Takes `url`. |
-| `Artifact` | `unpin` | no | yes | Takes `url`. |
-| `Artifact` | `copy` | no | yes, when the server can copy artifacts | Takes `url`, `library_folder`, `title`, `copy_key`. Not in the local schema: `copy_key`. |
+| `Artifact` | `move` | no (`unsupported`) | yes | Takes `url`, `library_folder`, `from_folder`. Not in the local schema: `from_folder`. |
+| `Artifact` | `rename` | no (`unsupported`) | yes | Takes `url`, `title`. |
+| `Artifact` | `restore` | no (`unsupported`) | yes | Takes `url`. |
+| `Artifact` | `pin` | no (`unsupported`) | yes | Takes `url`. |
+| `Artifact` | `unpin` | no (`unsupported`) | yes | Takes `url`. |
+| `Artifact` | `empty_trash` | no (`unsupported`) | yes, when the server can delete artifacts for good | Takes `plan`, `confirm`. Not in the local schema: `plan`, `confirm`. Without `plan`, a preview that deletes nothing; with the preview's `plan` and `confirm: true`, deletes exactly those trashed artifacts of the person for good, with a result for each. |
+| `Artifact` | `copy` | no (`unsupported`) | yes, when the server can copy artifacts | Takes `url`, `library_folder`, `title`, `copy_key`. Not in the local schema: `copy_key`. |
 | `ArtifactData` | `get` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`. Refuses `out_file` (`unsupported`). |
 | `ArtifactData` | `list` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `limit`, `cursor`. Refuses `out_file` (`unsupported`). |
 | `ArtifactData` | `query` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `limit`, `cursor`, `where`, `order_by`. Refuses `out_file` (`unsupported`). |
@@ -97,3 +100,21 @@ The host answers these with an error.
 | `Artifact` | `share` | `lan`, `links`, `cloud` | takes only `cloud` | `not_granted` | Only the person changes how an artifact is shared, in the Share panel of its page. |
 | `ArtifactData` | `get`, `list`, `query` | `out_file` | takes it | `unsupported` | out_file is not available on a hosted server: there is no folder of yours here. |
 | `ArtifactData` | `set`, `update`, `batch` | `file_path` (in `batch`: only as `writes[].file_path`; a `file_path` outside `writes` gets `invalid_argument`) | takes it | `unsupported` | file_path is not available on a hosted server. |
+
+## Refused locally
+
+Hosted-only actions, and hosted-only arguments the daemon would otherwise leave unread, which it answers with an
+error before anything runs, through MCP, `tools.call` and the command line alike (`open-artifacts artifact` exits
+1). A hosted server takes all of them.
+
+| Tool | Action | Argument | Error locally | Message | Fix |
+| --- | --- | --- | --- | --- | --- |
+| `Artifact` | `move` | (the action) | `unsupported` | move is not available on this computer's Open Artifacts: only a hosted server's MCP has it. Here the person moves artifacts between library folders on the library page. | Tell the person: on this computer they do it themselves on the library page of Open Artifacts. |
+| `Artifact` | `rename` | (the action) | `unsupported` | rename is not available on this computer's Open Artifacts: only a hosted server's MCP has it. Here an artifact's library title is the person's to change on the library page. | Tell the person: on this computer they do it themselves on the library page of Open Artifacts. |
+| `Artifact` | `pin` | (the action) | `unsupported` | pin is not available on this computer's Open Artifacts: only a hosted server's MCP has it. Here the person pins artifacts on the library page. | Tell the person: on this computer they do it themselves on the library page of Open Artifacts. |
+| `Artifact` | `unpin` | (the action) | `unsupported` | unpin is not available on this computer's Open Artifacts: only a hosted server's MCP has it. Here the person unpins artifacts on the library page. | Tell the person: on this computer they do it themselves on the library page of Open Artifacts. |
+| `Artifact` | `restore` | (the action) | `unsupported` | restore is not available on this computer's Open Artifacts: only a hosted server's MCP has it. Here putting back a deleted artifact is the person's to do, with Undo on the library page. | Tell the person: on this computer they do it themselves on the library page of Open Artifacts. |
+| `Artifact` | `empty_trash` | (the action) | `unsupported` | empty_trash is not available on this computer's Open Artifacts: only a hosted server's MCP has it. Deleting for good is the person's to decide. | For a site's trash, open-artifacts trash empty [--site <site>] --dry-run previews it (you may run it); --confirm is the person's to run. |
+| `Artifact` | `copy` | (the action) | `unsupported` | copy is not available on this computer's Open Artifacts: only a hosted server's MCP has it. Here the person makes a copy with Duplicate on the library page. | Tell the person: on this computer they do it themselves on the library page of Open Artifacts. |
+| `Artifact` | `list` | `trashed` | `unsupported` | trashed is not available on this computer's Open Artifacts: its list has no trash view, so nothing was listed. | Leave out trashed to list the artifacts that are not deleted. |
+| `Artifact` | `publish` | `package` | `unsupported` | package is not available on this computer's Open Artifacts: only a hosted server downloads a release archive. Nothing was written. | Write the files into the artifact's root with your own file tools, or pass them in files: {"<rel/path>": "<text>"}. |

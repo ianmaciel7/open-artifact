@@ -316,4 +316,48 @@ describe('render', () => {
     );
     assert.match(html, /<button data-variant="primary" data-icon="card">Pay \$5<\/button>/);
   });
+
+  // A bundle that is not linked, failed to load or names its components differently (#71, T71-6).
+  it('draws a named placeholder for an <x-import> whose component is missing, and tells the host', async () => {
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { renderTemplate } = await import('../src/render.ts');
+    const missing: string[] = [];
+    const model = parseTemplate('<div><x-import component-from-global-scope="Cds.Button" variant="primary">Save</x-import><p>After</p></div>');
+    const html = renderToStaticMarkup(
+      renderTemplate(model, {}, {
+        importComponent: () => null,
+        globalComponent: () => null,
+        missingGlobal: (path) => missing.push(path),
+        head: null,
+        stamp: false,
+        streaming: false,
+      }) as never,
+    );
+    assert.match(html, /data-dc-missing="Cds\.Button"/);
+    assert.match(html, /Missing component: Cds\.Button/);
+    assert.ok(!html.includes('Save'), 'the children are not drawn as if the component were there');
+    assert.match(html, /<p>After<\/p>/, 'the rest of the artboard still draws');
+    assert.deepEqual(missing, ['Cds.Button']);
+    const { missingGlobalMessage } = await import('../src/render.ts');
+    assert.match(missingGlobalMessage('Cds.Button'), /x-import "Cds\.Button": no component of that name.*bundle/);
+  });
+
+  it('resolves a global component only to something React can render', async () => {
+    const { resolveGlobalComponent } = await import('../src/render.ts');
+    const Button = () => null;
+    const Memo = { $$typeof: Symbol.for('react.memo'), type: Button };
+    const Dialog = Object.assign(() => null, { Popup: () => null });
+    const scope = { Cds: { Button, Memo, Dialog, Field: { TextInput: Button }, version: '1.0', icons: { Lock: 'lock' } } };
+    assert.equal(resolveGlobalComponent(scope, 'Cds.Button'), Button);
+    assert.equal(resolveGlobalComponent(scope, 'Cds.Field.TextInput'), Button);
+    assert.equal(resolveGlobalComponent(scope, 'Cds.Memo'), Memo);
+    assert.equal(resolveGlobalComponent(scope, 'Cds.Dialog.Popup'), Dialog.Popup);
+    assert.equal(resolveGlobalComponent(scope, 'Cds'), null, 'the namespace object is not a component');
+    assert.equal(resolveGlobalComponent(scope, 'Cds.icons'), null, 'a plain object is not a component');
+    assert.equal(resolveGlobalComponent(scope, 'Cds.version'), null);
+    assert.equal(resolveGlobalComponent(scope, 'Cds.Nope'), null);
+    assert.equal(resolveGlobalComponent(scope, 'Nope.Button'), null);
+    assert.equal(resolveGlobalComponent(scope, ''), null);
+    assert.equal(resolveGlobalComponent(scope, 'Cds..Button'), null);
+  });
 });

@@ -144,7 +144,8 @@ export type PersonAct =
   | 'folder-follow'
   | 'daemon-restart'
   | 'agent-plugin'
-  | 'agent-skill';
+  | 'agent-skill'
+  | 'trash-empty';
 
 /** What each act is, in the refusal. */
 const ACT_TEXT: Record<PersonAct, { what: string; panel: string }> = {
@@ -192,6 +193,8 @@ const ACT_TEXT: Record<PersonAct, { what: string; panel: string }> = {
   // What another agent app loads and runs: one agent never installs into, or takes out of, another.
   'agent-plugin': { what: 'Installing, updating or removing the Open Artifacts plugin of an agent app', panel: 'do it in Open Artifacts Desktop (Agent plugins in the sidebar)' },
   'agent-skill': { what: 'Installing, updating or removing a copy of the Open Artifacts skill', panel: 'do it in Open Artifacts Desktop (Agent plugins in the sidebar)' },
+  // What goes for good cannot come back: the person sees how many and says yes.
+  'trash-empty': { what: 'Emptying the trash (deleting its artifacts for good)', panel: 'empty it from the site’s Settings → Trash' },
 };
 
 /**

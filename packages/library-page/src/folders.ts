@@ -360,3 +360,34 @@ export interface HeldPopup<P> {
 export function popupOn<P>(held: HeldPopup<P> | null, folder: string | null): P | null {
   return held !== null && held.at === folder ? held.popup : null;
 }
+
+/**
+ * What a folder's page holds of its own, where a right click (or the keyboard's menu key) does not open the folder's
+ * background menu: an item, which has its own menu, a control, a field (its own text menu) or a menu or dialog.
+ */
+export const NOT_BACKGROUND =
+  '.oa-item, [draggable="true"], button, a, input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [role="dialog"], .oa-tile, .oa-path, .oa-fs-strip, .oa-bulk-bar, .oa-tools, .oa-tabbar, .oa-toast, .oa-peek';
+
+/** Whether a context menu event on a folder's page landed on its blank background (nothing has taken it already). */
+export function onBackground(event: { defaultPrevented: boolean; target: unknown }): boolean {
+  if (event.defaultPrevented) return false;
+  const target = event.target as { closest?(selector: string): unknown } | null;
+  if (target === null || typeof target?.closest !== 'function') return false;
+  return target.closest(NOT_BACKGROUND) === null;
+}
+
+/**
+ * What the background menu of the folder on screen offers: new artifacts (the app can start a session and the folder
+ * takes artifacts) and New folder (the host has folders and the folder takes folders). Null, so no menu (and the
+ * browser's own shows), when it offers nothing or the folder's record has not been read, since what it allows is not
+ * known yet.
+ */
+export function backgroundCreate(
+  folder: Pick<PageFolder, 'can'> | undefined,
+  options: { canCreate: boolean; hasFolders: boolean },
+): { artifacts: boolean; folders: boolean } | null {
+  if (folder === undefined || !options.hasFolders) return null;
+  const artifacts = options.canCreate && folder.can.includes('add_artifact');
+  const folders = folder.can.includes('add_child');
+  return artifacts || folders ? { artifacts, folders } : null;
+}

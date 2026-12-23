@@ -19,7 +19,7 @@ Refused (`open-artifacts check` error): dot-prefixed segments (`.git`, `.env`…
 | `README.md` | the brand book | markdown: headings, lists, quotes, fences, pipe tables, images by relative path or `/_blob/<id>`. ≤200 KB. Any OTHER `*.md`/`*.mdx` outside `components/`, `archived/`, `api/` and `assets/` = a further SECTION in path order, titled by its first `#` heading or its name; ≤24 (more stay files, one `info` note). |
 | `tokens.json` | THE tokens | grammar below; ≤512 KB |
 | `manifest.json` | GENERATED catalogue | shape below; rewritten on every save and by `open-artifacts generate` |
-| `tokens.css`, `api/**` | GENERATED | `tokens.css` as compiled below; `api/` cards: Reading a design system |
+| `tokens.css`, `api/**` | GENERATED | `tokens.css` as compiled below; `api/` cards: Reading a design system. Only card names are generated (`api/README.md`, `tokens.md`, `assets.md`, `icons.md`, `components/<Comp>.md`, `assets/<group>.md`): a stale one is removed; any other file under `api/` is kept as it is |
 | `components/lib/*.js` | runtime libraries | listed in the index's `libraries[].file`. `libraries` names all previews load, React too: a listed `react`/`react-dom` 16–18 with no `file` loads from a version-pinned CDN build; any other must be here, listed `{"name","version","global","file"}`, else it never loads. Classic scripts, in order, before bundle.js; ≤2 MB each. |
 | `components/bundle.js` | ONE classic script | assigns `window.<namespace> = {…}`; reads `window.React`/`ReactDOM`; no `import`/`export` (error), no network; no literal `</script` / `<!--` (consumers inline it; warning). Line 1 may be `/* @ds-bundle: {"format":4,"namespace":"…","components":[{"name":"…"}]} */`: the component order; its `namespace` should match the index's (warning), and the index's wins. ≤6 MB. |
 | `components/bundle.css` | optional stylesheet | loaded after tokens.css (`craft.md`: One source); ≤2 MB |
@@ -59,7 +59,7 @@ the same with bytes outside `[A-Za-z0-9_./-]` written `~` + two hex; `<id>` from
 returned; `size` in bytes; `type` its media type (`open-artifacts upload --group` prints the record, its key and next
 steps). Prefer files: they travel with `project/` when a design installs the system; an upload lives in
 `<root>/_blobs/`. The page stores dropped media as uploads and keeps supporting documents at their project paths. A group's `order` lists names in tile
-order; `groups` orders the group keys. Encode group keys with the same UTF-8 byte rule as file keys and keep the display name in `name`. Leave `sections`, `blobs` and `docs` to the page (new index: `{}`, `{}`,
+order; `groups` orders the group keys. Encode group keys with the same UTF-8 byte rule as file keys and keep the display name in `name`. One path, one upload: records naming one path with different ids are a `check` error. Leave `sections`, `blobs` and `docs` to the page (new index: `{}`, `{}`,
 `{"readme":"project/README.md","sections":[]}`).
 
 An upload: `open-artifacts upload <root> <file> --group <Group>` (images, SVG, video, PDF, fonts; ≤20 MiB, SVG ≤2 MiB)
@@ -77,7 +77,7 @@ so. (`readme.md` in any case is read as the README.)
 
 ## Index fields (design-system.json)
 
-- `v` 3; `layout` `"files"` (else error); the marker `createdOnFiles` `{v, at}` or `convertedFrom` (none: error).
+- `v` 3; `layout` `"files"` (else error; a later `v` is a newer Open Artifacts' system: an error, the page opens it read-only and `generate` writes nothing, so leave it as it is and say so); the marker `createdOnFiles` `{v, at}` or `convertedFrom` (none: error).
 - `title`: the system's name. `namespace`: the bundle's global, a JS identifier (else error); missing, the title
   without other characters (`"Acme UI"` → `AcmeUI`).
 - `libraries`: `[{"name","version","global"?,"file"?}]`, in load order.

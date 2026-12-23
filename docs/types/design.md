@@ -114,6 +114,12 @@ For full `.dc.html` syntax, layout, shader, and print references, read [artifact
 
 When `check` reports installed token drift, the copied `tokens.json` and generated `tokens.css` disagree. Review the source and refresh the pair together. This warning does not change the files or assess component variants or rendered style.
 
+When `check` reports a token collision, an artboard links the `tokens.css` of two installed systems that declare the same variable or type style class differently (for example both set `--brand`). Every name sits on `:root` with no namespace, so the system linked last wins and the other system's styles change. Ask which system to follow there, or keep the systems on separate artboards; nothing is merged or renamed. In the editor, a swatch of a colour token that another installed system declares differently writes that colour's value itself instead of `var(--token, …)`, so the colour you picked is the one you see. With one system, or tokens declared alike, swatches write `var(--token, …)` as before.
+
+When `check` reports an unknown token, an artboard that links an installed system's `tokens.css` uses a variable in CSS (`var(--brnd)` in its `<style>`, a `style` attribute or a stylesheet it links) that nothing applicable to it declares: not the stylesheets of the systems it links, its own `<style>`, `style` attributes and scripts, the stylesheets and scripts it loads, nor the artboard runtime (`--dc-…`, `--board-…`). A README, a stylesheet the artboard does not link, a link inside an HTML comment or a `data-href`, and text on the page do not count. It renders as its fallback or not at all, so the artboard no longer follows the system. The warning names up to five such variables and the nearest declared token when one is close (`did you mean --brand?`); use a token the system declares and run `check` again before presenting. An artboard that links no system gets no verdict. When a linked system's tokens cannot be read (no `tokens.css` and no readable `tokens.json`, or no record in `designSystems`), or the artboard links a stylesheet or script that `check` cannot read (missing from the design, or outside it other than Google Fonts), or a script names custom properties at run time (`setProperty(name, …)`), `check` says the references were not verified instead of guessing. Nothing is changed, and component variants and rendered style are not assessed.
+
+When an artboard mounts a design system component (`<x-import component-from-global-scope="Cds.Button">`) that the page does not have, because the system's bundle is not linked, did not load, or names it differently, its slot shows a dashed "Missing component: Cds.Button" box instead of staying empty, and the artboard reports the error (in its error notice and "Ask agent to fix"). The rest of the artboard still draws. A name that reaches something other than a component, such as the namespace object `Cds` itself, counts as missing too.
+
 In the Design editor, the font menu lists the fonts the design already uses, then common fonts that render on this computer. A web font counts once it has finished loading.
 
 ### Sections: storage contract
@@ -129,6 +135,14 @@ Run `open-artifacts-type-server design-sections <dir>` to list section IDs, geom
 To rename a section in a Design opened in the **local** type server, run `open-artifacts-type-server design-section-rename <dir> <id> <title> <sha256>`. Copy the revision from `design-sections <dir>`; reread the file after a conflict. This command does not write a closed folder or a hosted artifact.
 
 To resize only the frame without moving or scaling any member artboard, run `open-artifacts-type-server design-section-resize <dir> <id> <width> <height> <sha256>`. The same local-server and revision requirements apply.
+
+The same requirements apply to the other section commands; each is one edit that refuses rather than half-applies:
+
+- `design-section-move <dir> <id> <x> <y> <sha256>` moves the frame to x,y and its artboards by the same amount, so their positions relative to each other and to the frame are kept. A locked member refuses the move.
+- `design-section-add <dir> <id> <artboard> <sha256>` adds an unlocked artboard on the section's page; `design-section-detach <dir> <artboard> <sha256>` takes one out. Neither moves the artboard.
+- `design-section-remove <dir> <id> <sha256>` removes only the frame and its membership metadata; its artboards stay where they are.
+
+Each command prints the new revision as `sha256`. Only the fields the edit changes are rewritten; unknown fields are kept.
 
 ### Local HTML embeds
 
