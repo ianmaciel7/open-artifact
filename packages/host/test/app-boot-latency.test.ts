@@ -9,7 +9,7 @@ import { after, before, describe, it } from 'node:test';
 import type { ShellBoot } from '@openartifactsai/protocol';
 import { allInOrder, shellBoot } from '../src/core/app/views.ts';
 import type { UserPrincipal } from '../src/core/types.ts';
-import { bootOf, makeApp, type TestApp } from './app-fixture.ts';
+import { bootOf, cookiesSet, makeApp, type TestApp } from './app-fixture.ts';
 
 /** Wraps async reads so each waits a turn before it runs; `peak` is the most waiting at once. */
 function tracker() {
@@ -132,6 +132,49 @@ describe('opening an artifact', () => {
     assert.equal(refused.headers.get('server-timing'), null);
     const signedOut = await app.fetch(`/a/${board.id}`);
     assert.equal(signedOut.headers.get('server-timing'), null);
+  });
+
+  it('Server-Timing goes with every page that opens, signed out or a guest, and with no refusal, sign-in or trash page', async () => {
+    const phases = (response: Response): string[] | null => response.headers.get('server-timing')?.split(',').map((part) => part.trim().split(';')[0]!) ?? null;
+    const opens = ['access', 'boot', 'shell', 'total'];
+    // A public artifact opens for someone signed out (as a viewer): the page that opens has the header.
+    const open = await app.artifact(ada.user, { title: 'Public plan', generalAccess: 'public' });
+    const anonymous = await app.fetch(`/a/${open.id}`);
+    assert.equal(anonymous.status, 200);
+    assert.deepEqual(phases(anonymous), opens);
+    assert.doesNotMatch(String(anonymous.headers.get('server-timing')), new RegExp(`${open.id}|Public|Ada|desc=`));
+    await anonymous.text();
+    // A guest who joined through a link opens the artifact the link is for, and only that one.
+    const linked = await app.artifact(ada.user, { title: 'Linked plan', generalAccess: 'link' });
+    const link = await app.catalog.createLink(linked.id, 'commenter', { enabled: true });
+    const joined = await app.fetch(`/s/${link.token}`, { body: new URLSearchParams({ name: 'Gus' }).toString(), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+    assert.equal(joined.status, 303);
+    const guest = Object.entries(cookiesSet(joined)).map(([k, v]) => `${k}=${v}`).join('; ');
+    const asGuest = await app.fetch(`/a/${linked.id}`, { cookie: guest });
+    assert.equal(asGuest.status, 200);
+    assert.deepEqual(phases(asGuest), opens);
+    await asGuest.text();
+    // The guest's cookie is for that artifact alone: anywhere else they are signed out and sent to sign in.
+    const guestElsewhere = await app.fetch(`/a/${board.id}`, { cookie: guest });
+    assert.equal(guestElsewhere.status, 303);
+    assert.equal(guestElsewhere.headers.get('server-timing'), null, 'a guest on another artifact');
+    // Signed out, an artifact that is not public sends to sign-in, whether or not it exists: no header either way.
+    const missing = 'art_' + '0'.repeat(board.id.length - 4);
+    for (const id of [board.id, missing]) {
+      const signedOut = await app.fetch(`/a/${id}`);
+      assert.ok(signedOut.status >= 300 && signedOut.status < 400, `${id}: ${signedOut.status}`);
+      assert.equal(signedOut.headers.get('server-timing'), null, `signed out, ${id}`);
+    }
+    // Signed in, one that does not exist is refused like one not shared: no header.
+    const notFound = await app.fetch(`/a/${missing}`, { cookie: ada.cookie });
+    assert.equal(notFound.status, 403);
+    assert.equal(notFound.headers.get('server-timing'), null, 'an artifact that does not exist');
+    // The owner of an artifact in the trash gets the trash page (404), with no header.
+    const gone = await app.artifact(ada.user, { title: 'Old plan' });
+    await app.catalog.trashArtifact(gone.id);
+    const trashed = await app.fetch(`/a/${gone.id}`, { cookie: ada.cookie });
+    assert.equal(trashed.status, 404);
+    assert.equal(trashed.headers.get('server-timing'), null, 'a trashed artifact');
   });
 
   it("the artifact's detail reads its view, its requests and the owner's agent together", async () => {

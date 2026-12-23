@@ -432,7 +432,9 @@ When an artifact opens slowly, its page (`/a/<id>`) says where the time went in 
 (signing the person in and checking their role), `boot` (what the Shell starts with), `shell` (the built page) and
 `total`, in milliseconds. `boot` and `shell` run at the same time. The browser's network panel shows them, and
 `performance.getEntriesByType('navigation')[0].serverTiming` reads them on the page. Only the names and durations go
-out, and only on a page that opens: a refused or signed-out request has no such header.
+out, and only on a page that opens, for anyone it opens for (someone signed out too, on a public artifact, and a
+guest who joined through a link): a refusal, a redirect to sign in, an artifact that does not exist or one in the trash
+has no such header, so the header says nothing about whether an artifact exists.
 
 ## What the site does not do
 
