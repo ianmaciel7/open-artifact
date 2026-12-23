@@ -207,7 +207,7 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
         capabilities: {}, flags: {}, readyTimeoutS: 600, me: { id: 'u', name: 'Me', avatarUrl: null, color: '#000' }, comments: { available: false, count: 0 }, agent: { available: false, name: null }, dev: { duvidas: true },
       } };
       if (name === 'dev/duvidas') return { json: { items: ctx.asks, total: ctx.asks.length, documents: 9 } };
-      if (name === 'dev/andamento') return { json: { items: cards, total: cards.length, counts: { voce: 0, fazendo: 1, fila: 2, feito: 6 }, documents: cards.length, read: null } };
+      if (name === 'dev/andamento') return { json: { items: cards, total: cards.length, counts: { voce: 1, fazendo: 1, fila: 2, feito: 6 }, documents: cards.length, read: null } };
       if (name === 'dev/notes') return { json: { open: [], history: [], total: { open: 0, history: 0 }, write: 'yes', photos: true } };
       if (name === 'dev/duvidas/answer') {
         ctx.answers.push({ ...body, at: Date.now() });
@@ -245,14 +245,18 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     await press('.dev-ask:nth-child(2) .dev-pick');
     for (let i = 0; i < 6; i++) await run("document.getElementById('devSmaller').click()");
     const sizes = [];
+    const tops = [];
     for (let i = 0; i < 5; i++) {
       sizes.push(await run("getComputedStyle(document.getElementById('devPanel')).fontSize"));
       assert.equal(await run("document.getElementById('devPanel').getBoundingClientRect().width"), 320);
       assert.deepEqual(await run(OUT), [], `text size ${sizes.at(-1)}`);
+      tops.push(await run("Math.round(document.getElementById('devBody').getBoundingClientRect().top)"));
+      assert.ok(await run("Math.min(...[...document.querySelectorAll('.dev-toggle, .dev-count')].map(b => b.getBoundingClientRect().height)) >= 24"), 'big enough to press');
       await shots(ctx.page, `dev-cards-3-size-${i}.png`);
       await run("document.getElementById('devSide').click(), document.getElementById('devLarger').click()");
     }
     assert.deepEqual(sizes, ['12px', '13px', '15px', '17px', '19px']);
+    assert.ok(tops.at(-1) <= 280, `what stays above the list leaves it most of the window: ${tops}`);
     await press('.dev-ask:nth-child(2) .dev-wait button');
     assert.deepEqual(ctx.answers, []);
   });
@@ -269,7 +273,7 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
 
   it('a counter takes the person to its part of the work, and back to the first card', T, async () => {
     await open();
-    assert.deepEqual(await run("[...document.querySelectorAll('.dev-count')].map(b => b.textContent)"), ['4 Para você', '1 Fazendo', '2 Na fila', '6 Feito']);
+    assert.deepEqual(await run("[...document.querySelectorAll('.dev-count')].map(b => b.textContent)"), ['4 Para você', '1 Esperando você', '1 Fazendo', '2 Na fila', '6 Feito']);
     assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 4', 'Notas', 'Andamento 1']);
     await press('#devCount-feito');
     await until("document.querySelectorAll('.dev-group').length === 4");
@@ -304,6 +308,68 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     assert.ok(ctx.answers[0].at - chosen >= 3900, `it waited ${ctx.answers[0].at - chosen} ms`);
     assert.equal(await focus(), 'card:q2');
     assert.equal(await run("document.querySelector('#devCount-voce b').textContent"), '3');
+  });
+
+  it('closed, or scrolled away, before it goes: nothing is sent, the choice is there, and it goes when sent on purpose', T, async () => {
+    ctx.reset();
+    await open();
+    await press('.dev-ask:first-child .dev-pick');
+    await ctx.page.press('Escape');
+    await until("document.getElementById('devPanel').hidden");
+    await new Promise(resolve => setTimeout(resolve, 4300));
+    await run("document.getElementById('devOpen').click()");
+    await until("document.querySelectorAll('.dev-ask').length === 4");
+    assert.equal(await run("document.querySelector('.dev-said').textContent"), '“Aberta” não foi enviada: o painel foi fechado antes.');
+    assert.equal(await run("document.querySelector('.dev-pick').getAttribute('aria-pressed')"), 'true');
+    await shots(ctx.page, 'dev-cards-8-not-sent.png');
+    // The same with the card out of view: the list is longer than a low window.
+    await press('.dev-ask:first-child .dev-opts li:nth-child(2) .dev-pick');
+    await windowIs(1280, 420);
+    await run("document.getElementById('devBody').scrollTop = 9999");
+    await until("document.querySelector('.dev-said').textContent.includes('saiu da tela')");
+    await windowIs(1280);
+    assert.deepEqual(ctx.answers, []);
+    await run("document.getElementById('devBody').scrollTop = 0");
+    await press('.dev-ask:first-child .dev-wait button:last-child');
+    await until("document.querySelectorAll('.dev-ask').length === 3");
+    assert.deepEqual(ctx.answers.map(a => a.answer), ['Fechada']);
+  });
+
+  it('by keyboard it waits while the focus is in the card, and goes once the focus has left it', T, async () => {
+    ctx.reset();
+    await open();
+    await run("document.querySelector('.dev-pick').focus()");
+    await ctx.page.press('Tab');
+    await ctx.page.press('Enter');
+    assert.equal(await run("document.querySelector('.dev-wait span').textContent"), '“Fechada” será enviada quando você sair deste cartão.');
+    for (let i = 0; i < 2; i++) await ctx.page.press('Tab');
+    assert.equal(await focus(), 'cancel:q1');
+    await new Promise(resolve => setTimeout(resolve, 4600));
+    assert.deepEqual(ctx.answers, [], 'four seconds passed with the focus on Cancelar');
+    for (let i = 0; i < 4; i++) await ctx.page.press('Tab');
+    assert.equal(await run("document.querySelector('.dev-ask').contains(document.activeElement)"), false);
+    const left = Date.now();
+    await until("document.querySelectorAll('.dev-ask').length === 3");
+    assert.ok(ctx.answers[0].at - left >= 3800, `it waited ${ctx.answers[0].at - left} ms more`);
+  });
+
+  it('the answer chosen has enough contrast, light and dark', T, async () => {
+    for (const value of ['light', 'dark']) {
+      ctx.reset();
+      await scheme(value);
+      await open();
+      await press('.dev-pick');
+      const ratio = await run(`(() => {
+        const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const over = (...colours) => { for (const x of colours) { c.fillStyle = x; c.fillRect(0, 0, 1, 1); } return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+        const light = rgb => rgb.map(v => v / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const s = getComputedStyle(document.querySelector('.dev-pick')), panel = getComputedStyle(document.getElementById('devPanel')).backgroundColor;
+        const [a, b] = [light(over(panel, s.backgroundColor)), light(over(panel, s.backgroundColor, s.color))];
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      })()`);
+      assert.ok(ratio >= 4.5, `${value}: ${ratio}`);
+      await press('.dev-ask:first-child .dev-wait button');
+    }
   });
 
   it('dark: the same cards on the Shell’s dark colours', T, async () => {

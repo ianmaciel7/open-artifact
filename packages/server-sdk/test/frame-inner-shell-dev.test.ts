@@ -79,6 +79,11 @@ class El {
   dataset: Record<string, string> = {};
   style: Any = { setProperty(name: string, value: string) { this[name] = value; } };
   scrollTop = 0;
+  /** Where it is on the screen, as far as a test says. */
+  rect = { top: 0, bottom: 10 };
+  getBoundingClientRect(): { top: number; bottom: number; height: number } {
+    return { ...this.rect, height: this.rect.bottom - this.rect.top };
+  }
   /** The pointer it asked to keep. */
   captured: number | null = null;
   contentWindow: unknown = null;
@@ -226,8 +231,10 @@ interface Shell {
   /** Ready answers waiting to be sent; and the four seconds go by for every one. */
   waits(): number;
   elapse(): void;
-  /** The page is left. */
+  /** The page is left; its browser tab is hidden; the pointer is pressed somewhere. */
   leave(): void;
+  hide(): void;
+  pointer(): void;
   /** Waits until `done` holds. */
   until(done: () => boolean, what: string): Promise<void>;
 }
@@ -452,6 +459,11 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
       waits.clear();
       for (const fn of due) fn();
     },
+    hide: () => {
+      own.visibilityState = 'hidden';
+      docListeners.get('visibilitychange')?.forEach((fn) => fn({}));
+    },
+    pointer: () => docListeners.get('pointerdown')?.forEach((fn) => fn({ target: null })),
     leave: () => winListeners.get('pagehide')?.forEach((fn) => fn({})),
     event: (m) => sockets.at(-1)?.onmessage?.({ data: JSON.stringify(m) }),
     until,
@@ -527,7 +539,7 @@ describe('the Dev panel: opening, the list, keyboard and focus', () => {
     assert.match(panel.textContent, /Responda no painel da página\./);
 
     await shell.until(() => asks(shell).length === 5, 'the five questions');
-    assert.equal(state(shell), '5 dúvidas abertas');
+    assert.equal(state(shell), '5 perguntas abertas');
     assert.deepEqual(asks(shell).map((a) => a.all().find((e) => e.tagName === 'H3')!.textContent), ['Question 1?', 'Question 2?', 'Question 3?', 'Question 4?', '<b>not markup</b>']);
     // The first: its reason, its options in order, and which one is recommended.
     const first = asks(shell)[0]!;
@@ -622,7 +634,7 @@ describe('the Dev panel: none, failed, refused, and changes', () => {
     const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [], 50, () => 3) });
     shell.button()!.click();
     await shell.until(() => state(shell) !== 'Carregando…', 'the answer');
-    assert.equal(state(shell), 'Nada esperando você. Nenhuma dúvida aberta.');
+    assert.equal(state(shell), 'Nenhuma pergunta aberta.');
     assert.equal(asks(shell).length, 0);
   });
 
@@ -631,7 +643,7 @@ describe('the Dev panel: none, failed, refused, and changes', () => {
     const shell = await innerShell({ dev: { duvidas: true }, duvidas: (url) => (fail ? json({ error: { code: 'upstream_error', message: 'down' } }, 500) : pagesOf(() => [ask(1)], 50)(url)) });
     shell.button()!.click();
     await shell.until(() => state(shell) !== 'Carregando…', 'the failure');
-    assert.equal(state(shell), 'Não foi possível carregar as dúvidas.');
+    assert.equal(state(shell), 'Não foi possível carregar as perguntas.');
     assert.equal(shell.panel()!.byClass('dev-state')[0]!.getAttribute('role'), 'status');
     const retry = shell.panel()!.byClass('dev-body')[0]!.all().find((e) => e.tagName === 'BUTTON')!;
     assert.equal(retry.textContent, 'Tentar de novo');
@@ -640,7 +652,7 @@ describe('the Dev panel: none, failed, refused, and changes', () => {
     retry.click();
     assert.equal(shell.doc.activeElement, shell.panel(), 'the focus is kept in the panel when the button that had it goes');
     await shell.until(() => asks(shell).length === 1, 'the list after the retry');
-    assert.equal(state(shell), '1 dúvida aberta');
+    assert.equal(state(shell), '1 pergunta aberta');
   });
 
   it('a refusal (403) takes the panel and the button away', async () => {
@@ -725,7 +737,7 @@ describe('the Dev panel: none, failed, refused, and changes', () => {
     };
     const shell = await innerShell({ dev: { duvidas: true }, duvidas: route });
     shell.button()!.click();
-    await shell.until(() => state(shell) === 'Não foi possível carregar as dúvidas.', 'the failure');
+    await shell.until(() => state(shell) === 'Não foi possível carregar as perguntas.', 'the failure');
     assert.equal(rev, 4, 'the first read and three more from the top, then it stops');
     assert.equal(asks(shell).length, 0);
   });
@@ -762,7 +774,7 @@ describe('the Dev panel: none, failed, refused, and changes', () => {
     list = [ask(1)];
     shell.event({ t: 'db', paths: ['duvidas/q2'] });
     await shell.until(() => asks(shell).length === 1, 'the shorter list');
-    assert.equal(state(shell), '1 dúvida aberta');
+    assert.equal(state(shell), '1 pergunta aberta');
     assert.deepEqual(shell.fetched.filter((f) => f.method !== 'GET'), [], 'the shell wrote nothing at any point');
   });
 
@@ -908,10 +920,11 @@ describe('the Dev panel: answering a question', () => {
   const posts = (shell: Shell): { method: string; path: string }[] => shell.fetched.filter((f) => f.method !== 'GET');
 
   /** A shell with the panel open on `list()`, whose answers the server takes (removing the question) unless `answer` says otherwise. */
-  async function opened(list: { now: Ask[] }, answer?: ShellOptions['answer']): Promise<Shell> {
+  async function opened(list: { now: Ask[] }, answer?: ShellOptions['answer'], down = (): boolean => false): Promise<Shell> {
+    const pages = pagesOf(() => list.now, 50, () => 5);
     const shell = await innerShell({
       dev: { duvidas: true },
-      duvidas: pagesOf(() => list.now, 50, () => 5),
+      duvidas: (url) => (down() ? json({ error: { code: 'upstream_error', message: 'down' } }, 500) : pages(url)),
       answer:
         answer ??
         ((body) => {
@@ -956,7 +969,7 @@ describe('the Dev panel: answering a question', () => {
     await shell.until(() => asks(shell).length === 1, 'the shorter list');
     assert.deepEqual(shell.answers, [{ id: 'q1', answer: 'Yes 1', if_match: SHA(1) }], 'one request: the option’s text, the question’s id and its sha256, and nothing else');
     assert.deepEqual(posts(shell), [{ method: 'POST', path: 'dev/duvidas/answer' }]);
-    assert.equal(state(shell), 'Resposta gravada. 1 dúvida aberta');
+    assert.equal(state(shell), 'Resposta gravada. 1 pergunta aberta');
     assert.equal(asks(shell)[0]!.all().find((e) => e.tagName === 'H3')!.textContent, 'Question 2?');
     assert.deepEqual(picks(asks(shell)[0]!).map((b) => b.disabled), [false, false], 'the next question can be answered');
     // The write's own db event draws the list again right after: what was said stays.
@@ -964,7 +977,7 @@ describe('the Dev panel: answering a question', () => {
     shell.event({ t: 'db', paths: ['duvidas/q1'] });
     await shell.until(() => shell.fetched.length > reads, 'the list read again');
     await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(state(shell), 'Resposta gravada. 1 dúvida aberta');
+    assert.equal(state(shell), 'Resposta gravada. 1 pergunta aberta');
   });
 
   it('the card: what it is, the question, how sure the agent is, then the answers and the field, in the order of the Tab key', async () => {
@@ -1057,24 +1070,27 @@ describe('the Dev panel: answering a question', () => {
   const wait = (row: El): string => row.byClass('dev-wait')[0]!.children.map((c) => (c as El).hidden ? '' : (c as El).textContent).join('|');
   const pressed = (row: El): (string | null)[] => picks(row).map((b) => b.getAttribute('aria-pressed'));
   const cancel = (row: El): El => row.byClass('dev-wait')[0]!.all().find((e) => e.tagName === 'BUTTON')!;
+  const tabs = (shell: Shell): El[] => shell.panel()!.all().filter((e) => e.getAttribute('role') === 'tab');
+  /** The button that sends the chosen answer now. */
+  const again = (row: El): El => row.byClass('dev-wait')[0]!.all().filter((e) => e.tagName === 'BUTTON')[1]!;
 
-  it('a ready answer waits four seconds: marked as chosen and said, another one takes its place, and Cancelar takes it back', async () => {
+  it('a ready answer waits: marked as chosen and said, another one takes its place, and Cancelar takes it back', async () => {
     const shell = await opened({ now: [ask(1, { sha256: SHA(1) })] });
     const row = asks(shell)[0]!;
-    assert.deepEqual([pressed(row), wait(row)], [['false', 'false'], '|']);
+    assert.deepEqual([pressed(row), wait(row)], [['false', 'false'], '||']);
     picks(row)[0]!.focus();
     picks(row)[0]!.click();
-    assert.deepEqual([pressed(row), wait(row), shell.waits()], [['true', 'false'], '“No 1” será enviada em 4 segundos.|Cancelar', 1]);
+    assert.deepEqual([pressed(row), wait(row), shell.waits()], [['true', 'false'], '“No 1” será enviada em instantes.|Cancelar|Enviar agora', 1]);
     assert.equal((row.byClass('dev-wait')[0]!.children[0] as El).getAttribute('role'), 'status');
     assert.equal(shell.doc.activeElement, picks(row)[0], 'the focus stays');
     // Pressed again it changes nothing; the other one starts the wait again.
     picks(row)[0]!.click();
     assert.equal(shell.waits(), 1);
     picks(row)[1]!.click();
-    assert.deepEqual([pressed(row), wait(row), shell.waits()], [['false', 'true'], '“Yes 1” será enviada em 4 segundos.|Cancelar', 1]);
+    assert.deepEqual([pressed(row), wait(row), shell.waits()], [['false', 'true'], '“Yes 1” será enviada em instantes.|Cancelar|Enviar agora', 1]);
     cancel(row).focus();
     cancel(row).click();
-    assert.deepEqual([pressed(row), wait(row), shell.waits()], [['false', 'false'], '|', 0]);
+    assert.deepEqual([pressed(row), wait(row), shell.waits()], [['false', 'false'], '||', 0]);
     assert.equal(shell.doc.activeElement, picks(row)[1], 'the focus is back on the answer');
     shell.elapse();
     assert.deepEqual(shell.answers, []);
@@ -1085,7 +1101,7 @@ describe('the Dev panel: answering a question', () => {
     const row = asks(shell)[0]!;
     picks(row)[0]!.click();
     field(row).type_('Mine');
-    assert.deepEqual([shell.waits(), wait(row)], [0, '|']);
+    assert.deepEqual([shell.waits(), wait(row)], [0, '||']);
     assert.match(said(row), /não foi enviada/);
     picks(row)[0]!.click();
     assert.equal(said(row), '');
@@ -1095,18 +1111,117 @@ describe('the Dev panel: answering a question', () => {
     assert.deepEqual(shell.answers.map((a) => a.answer), ['Mine']);
   });
 
-  it('the wait outlives the list being drawn again, and two questions are written one after the other', async () => {
+  it('two answers chosen one after the other: the second waits for the first in view, and the list read again keeps it as not sent', async () => {
     const list = { now: [1, 2].map((n) => ask(n, { sha256: SHA(n) })) };
     const shell = await opened(list);
     picks(asks(shell)[0]!)[0]!.click();
     picks(asks(shell)[1]!)[1]!.click();
-    list.now = [...list.now, ask(3, { sha256: SHA(3) })];
-    shell.event({ t: 'db', paths: ['duvidas/q3'] });
-    await shell.until(() => asks(shell).length === 3, 'the longer list');
-    assert.deepEqual([pressed(asks(shell)[0]!), pressed(asks(shell)[1]!), shell.waits()], [['true', 'false'], ['false', 'true'], 2]);
     shell.elapse();
-    await shell.until(() => asks(shell).length === 1, 'both written');
+    await shell.until(() => asks(shell).length === 1, 'the first one written');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual(shell.answers.map((a) => a.id), ['q1']);
+    const row = asks(shell)[0]!;
+    assert.match(said(row), /^“Yes 2” não foi enviada/);
+    assert.deepEqual([pressed(row), shell.waits()], [['false', 'true'], 0]);
+    again(row).click();
+    await shell.until(() => asks(shell).length === 0, 'the second one written');
     assert.deepEqual(shell.answers.map((a) => [a.id, a.answer]), [['q1', 'No 1'], ['q2', 'Yes 2']]);
+  });
+
+  it('text typed while another answer is being written, then a ready answer pressed and Enviar: the text stays, and no other goes', async () => {
+    const list = { now: [1, 2].map((n) => ask(n, { sha256: SHA(n) })) };
+    const held: (() => void)[] = [];
+    let hold = true;
+    const shell = await opened(list, (body) => {
+      const done = (): Response => {
+        list.now = list.now.filter((q) => q.id !== body.id);
+        return json({ id: body.id, answeredAt: 1 });
+      };
+      return hold ? new Promise((resolve) => held.push(() => resolve(done()))) : done();
+    });
+    picks(asks(shell)[0]!)[0]!.click();
+    shell.elapse();
+    await shell.until(() => held.length === 1, 'the first answer, on its way');
+    let row = asks(shell)[1]!;
+    field(row).type_('Mine');
+    picks(row)[0]!.click();
+    sendButton(row).click();
+    assert.equal(shell.waits(), 0, 'the ready answer does not go over the text');
+    assert.match(said(row), /ainda está sendo gravada/);
+    shell.elapse();
+    hold = false;
+    held[0]!();
+    await shell.until(() => asks(shell).length === 1, 'the list after the first');
+    await new Promise((r) => setTimeout(r, 300));
+    row = asks(shell)[0]!;
+    assert.deepEqual([shell.answers.length, field(row).value], [1, 'Mine']);
+    sendButton(row).click();
+    await shell.until(() => asks(shell).length === 0, 'the text written');
+    assert.deepEqual(shell.answers[1], { id: 'q2', answer: 'Mine', if_match: SHA(2) });
+  });
+
+  // An answer goes by itself only while its Cancelar is there to press.
+  const LEAVES: [string, (shell: Shell, fail: () => void) => void | Promise<void>, (shell: Shell) => void][] = [
+    ['the panel closed with Esc', (shell) => shell.key(ESC), (shell) => shell.button()!.click()],
+    ['another tab shown', (shell) => tabs(shell)[1]!.click(), (shell) => tabs(shell)[0]!.click()],
+    [
+      'the list that could not be read again',
+      async (shell, fail) => {
+        fail();
+        shell.event({ t: 'db', paths: ['duvidas/q1'] });
+        await shell.until(() => /^Não foi possível carregar/.test(state(shell)), 'the failure');
+      },
+      (shell) => shell.panel()!.byClass('dev-body')[0]!.all().find((e) => e.tagName === 'BUTTON')!.click(),
+    ],
+    [
+      'the list drawn again',
+      async (shell) => {
+        const before = asks(shell)[0];
+        shell.event({ t: 'db', paths: ['duvidas/q1'] });
+        await shell.until(() => asks(shell)[0] !== before, 'the new list');
+      },
+      () => undefined,
+    ],
+    [
+      'the card scrolled away',
+      (shell) => {
+        cancel(asks(shell)[0]!).rect = { top: -40, bottom: -10 };
+        shell.panel()!.byClass('dev-body')[0]!.fire('scroll');
+      },
+      () => undefined,
+    ],
+    ['the browser tab hidden', (shell) => shell.hide(), () => undefined],
+  ];
+  for (const [what, leave, back] of LEAVES) {
+    it(`${what}: the ready answer that waited does not go, is still marked, and goes when it is sent on purpose`, async () => {
+      let down = false;
+      const shell = await opened({ now: [ask(1, { sha256: SHA(1) })] }, undefined, () => down);
+      picks(asks(shell)[0]!)[0]!.click();
+      assert.equal(shell.waits(), 1);
+      await leave(shell, () => (down = true));
+      assert.equal(shell.waits(), 0, 'nothing waits any more');
+      shell.elapse();
+      await new Promise((r) => setTimeout(r, 20));
+      assert.deepEqual(shell.answers, []);
+      down = false;
+      back(shell);
+      await shell.until(() => asks(shell).length === 1, 'the card');
+      const row = asks(shell)[0]!;
+      assert.deepEqual(pressed(row), ['true', 'false'], 'the choice is kept');
+      assert.match(said(row), /^“No 1” não foi enviada/);
+      assert.equal(shell.waits(), 0);
+      again(row).click();
+      await shell.until(() => shell.answers.length === 1, 'the answer');
+      assert.deepEqual(shell.answers[0], { id: 'q1', answer: 'No 1', if_match: SHA(1) });
+    });
+  }
+
+  it('the page is left: an answer that waits is not sent', async () => {
+    const shell = await opened({ now: [ask(1, { sha256: SHA(1) })] });
+    picks(asks(shell)[0]!)[0]!.click();
+    shell.leave();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(shell.answers, []);
   });
 
   it('a question that changed, or was answered elsewhere, while its answer waited: nothing is sent, and it is said', async () => {
@@ -1116,30 +1231,81 @@ describe('the Dev panel: answering a question', () => {
     list.now = [ask(1, { sha256: SHA(7), q: 'Reworded?' }), ask(2, { sha256: SHA(2) })];
     shell.event({ t: 'db', paths: ['duvidas/q1'] });
     await shell.until(() => /Reworded/.test(shell.panel()!.textContent), 'the new wording');
-    assert.match(state(shell), /^Uma dúvida mudou antes de a resposta sair, e nada foi enviado\./);
+    assert.match(state(shell), /^Uma pergunta mudou antes de a resposta sair, e nada foi enviado\./);
     assert.deepEqual([shell.waits(), pressed(asks(shell)[0]!)], [0, ['false', 'false']]);
     shell.elapse();
     assert.deepEqual(shell.answers, []);
   });
 
-  it('it goes with the panel closed, and when the page is left; a failure meanwhile is said in the card later', async () => {
+  it('an answer that fails with the panel closed: the card says so when it opens again, with the choice and another try', async () => {
     let fail = true;
+    let answered = (): void => undefined;
     const list = { now: [ask(1, { sha256: SHA(1) })] };
-    const shell = await opened(list, () => (fail ? json({ error: { code: 'upstream_error', message: 'down' } }, 500) : json({ id: 'q1', answeredAt: 1 })));
+    const shell = await opened(list, () => (fail ? new Promise((resolve) => (answered = () => resolve(json({ error: { code: 'upstream_error', message: 'down' } }, 500)))) : json({ id: 'q1', answeredAt: 1 })));
     picks(asks(shell)[0]!)[0]!.click();
-    shell.key(ESC);
     shell.elapse();
     await shell.until(() => shell.answers.length === 1, 'the answer');
+    shell.key(ESC);
+    answered();
     await new Promise((r) => setTimeout(r, 20));
     shell.button()!.click();
     await shell.until(() => asks(shell).length === 1, 'the list');
-    assert.equal(said(asks(shell)[0]!), 'A resposta não foi gravada. Escolha de novo.');
+    const row = asks(shell)[0]!;
+    assert.equal(said(row), 'Não foi possível gravar a resposta. Tente de novo.');
+    assert.deepEqual(pressed(row), ['true', 'false']);
+    assert.equal(again(row).textContent, 'Tentar de novo');
     fail = false;
-    picks(asks(shell)[0]!)[1]!.click();
-    assert.equal(said(asks(shell)[0]!), '');
-    shell.leave();
-    assert.deepEqual([shell.waits(), shell.answers.length], [0, 2]);
-    assert.equal(shell.answers[1].answer, 'Yes 1');
+    again(row).click();
+    await shell.until(() => shell.answers.length === 2, 'the second try');
+    assert.deepEqual(shell.answers[1], shell.answers[0]);
+  });
+
+  it('text that could not be written with the panel closed is still in its field, and it is said', async () => {
+    let answered = (): void => undefined;
+    const shell = await opened({ now: [ask(1, { sha256: SHA(1) })] }, () => new Promise((resolve) => (answered = () => resolve(json({}, 500)))));
+    field(asks(shell)[0]!).type_('Mine');
+    sendButton(asks(shell)[0]!).click();
+    await shell.until(() => shell.answers.length === 1, 'the answer');
+    shell.key(ESC);
+    answered();
+    await new Promise((r) => setTimeout(r, 20));
+    shell.button()!.click();
+    await shell.until(() => asks(shell).length === 1, 'the list');
+    const row = asks(shell)[0]!;
+    assert.deepEqual([field(row).value, said(row), pressed(row)], ['Mine', 'Não foi possível gravar a resposta. Tente de novo.', ['false', 'false']]);
+  });
+
+  it('chosen by keyboard, it waits for as long as the focus is in the card; Enviar agora sends it, and leaving the card lets it go', async () => {
+    const shell = await opened({ now: [ask(1, { sha256: SHA(1) }), ask(2, { sha256: SHA(2) })] });
+    let row = asks(shell)[0]!;
+    row.focus();
+    shell.key({ key: '1' });
+    row.fire('keydown', { key: '1', target: row, preventDefault: () => undefined });
+    assert.deepEqual([pressed(row), shell.waits()], [['true', 'false'], 0]);
+    const text = row.byClass('dev-wait')[0]!.children[0] as El;
+    assert.equal(text.textContent, '“No 1” será enviada quando você sair deste cartão.');
+    // Inside the card the focus moves freely.
+    row.fire('focusout', { relatedTarget: cancel(row) });
+    cancel(row).focus();
+    row.fire('focusin', { target: cancel(row) });
+    assert.equal(shell.waits(), 0);
+    // Out of it, the time runs; back in, it stops; the words are the same, so they are read out once.
+    row.fire('focusout', { relatedTarget: asks(shell)[1] });
+    assert.equal(shell.waits(), 1);
+    row.fire('focusin', { target: row });
+    assert.equal(shell.waits(), 0);
+    assert.equal(text.textContent, '“No 1” será enviada quando você sair deste cartão.');
+    assert.equal(again(row).textContent, 'Enviar agora');
+    again(row).click();
+    await shell.until(() => asks(shell).length === 1, 'the shorter list');
+    assert.deepEqual(shell.answers.map((a) => a.answer), ['No 1']);
+    // With the pointer it goes by itself, though the focus is on the answer pressed.
+    row = asks(shell)[0]!;
+    shell.pointer();
+    picks(row)[0]!.focus();
+    row.fire('focusin', { target: picks(row)[0] });
+    picks(row)[0]!.click();
+    assert.equal(shell.waits(), 1);
   });
 
   it('the panel taken away while an answer waits: it is not sent', async () => {
@@ -1156,7 +1322,7 @@ describe('the Dev panel: answering a question', () => {
     const list = { now: [ask(1, { kind: 'recado', sha256: SHA(1), q: 'The names became icons', options: ['ignored'], conf: null }), ask(2, { sha256: SHA(2) })] };
     const shell = await opened(list);
     const row = asks(shell)[0]!;
-    assert.equal(state(shell), '1 dúvida aberta e 1 recado');
+    assert.equal(state(shell), '1 pergunta aberta e 1 recado');
     assert.equal(row.byClass('dev-kind')[0]!.textContent, 'Recado');
     assert.deepEqual(picks(row).map((b) => b.textContent), ['Pode seguir', 'Não', 'Depois']);
     assert.equal(field(row), undefined);
@@ -1194,7 +1360,7 @@ describe('the Dev panel: answering a question', () => {
     field(row).fire('keydown', { key: 'Enter', ctrlKey: true, metaKey: false, isComposing: false, preventDefault: () => undefined });
     await shell.until(() => asks(shell).length === 0, 'the empty list');
     assert.deepEqual(shell.answers[1], { id: 'q2', answer: 'By keyboard', if_match: SHA(2) });
-    assert.equal(state(shell), 'Resposta gravada. Nada esperando você. Nenhuma dúvida aberta.');
+    assert.equal(state(shell), 'Resposta gravada. Nenhuma pergunta aberta.');
   });
 
   it('a question that changed under the answer (409): nothing is said to be written, and the list is read again', async () => {
@@ -1207,7 +1373,7 @@ describe('the Dev panel: answering a question', () => {
     picks(asks(shell)[0]!)[0]!.click();
     shell.elapse();
     await shell.until(() => /reworded/.test(shell.panel()!.textContent), 'the list read again');
-    assert.match(state(shell), /^Uma dúvida mudou antes de a resposta chegar, e nada foi gravado\./);
+    assert.match(state(shell), /^Uma pergunta mudou antes de a resposta chegar, e nada foi gravado\./);
     assert.doesNotMatch(state(shell), /Resposta gravada/);
     // The next press carries the new version.
     picks(asks(shell)[0]!)[0]!.click();
@@ -1387,7 +1553,7 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     shell.event({ t: 'db', paths: ['andamento/feito9'] });
     await shell.until(() => cards(feito()).length === 9, 'the ninth card');
     assert.equal(reads(shell), 3);
-    assert.equal(numbers(shell)[3], '9 Feito', 'its counter too');
+    assert.equal(numbers(shell)[4], '9 Feito', 'its counter too');
   });
 
   it('a change to the work reads its numbers from another tab, the work itself on its own, and nothing while closed', async () => {
@@ -1403,7 +1569,7 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     const row = asks(shell)[0];
     items = [card('fila', 1), card('fila', 2)];
     shell.event({ t: 'db', paths: ['andamento/fila2'] });
-    await shell.until(() => numbers(shell)[2] === '2 Na fila', 'the new number');
+    await shell.until(() => numbers(shell)[3] === '2 Na fila', 'the new number');
     assert.deepEqual([reads(shell), lists()], [2, 1]);
     assert.equal(asks(shell)[0], row);
     tabs(shell)[2]!.click();
@@ -1436,17 +1602,17 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
       // The list is cut at two cards: the numbers are of all of them.
       andamento: () => (down ? json({ error: { code: 'upstream_error', message: 'down' } }, 500) : work([card('voce', 1), card('fazendo', 1)], null, 240, { voce: 1, fazendo: 1, fila: 0, feito: 238 })),
     });
-    assert.deepEqual(numbers(shell), ['– Para você', '– Fazendo', '– Na fila', '– Feito'], 'nothing is known before it is read');
+    assert.deepEqual(numbers(shell), ['– Para você', '– Esperando você', '– Fazendo', '– Na fila', '– Feito'], 'nothing is known before it is read');
     shell.button()!.click();
     await shell.until(() => asks(shell).length === 2, 'the questions');
-    assert.deepEqual(numbers(shell), ['2 Para você', '– Fazendo', '– Na fila', '– Feito']);
+    assert.deepEqual(numbers(shell), ['2 Para você', '– Esperando você', '– Fazendo', '– Na fila', '– Feito']);
     assert.match(counter(shell, 'feito').title, /^Feito: número ainda não lido/);
     assert.equal(shell.panel()!.shown, true, 'numbers that could not be read take nothing else away');
     // Asked for again with the next read.
     down = false;
     shell.event({ t: 'db', paths: ['duvidas/q1'] });
-    await shell.until(() => numbers(shell)[3] === '238 Feito', 'the numbers');
-    assert.deepEqual(numbers(shell), ['2 Para você', '1 Fazendo', '0 Na fila', '238 Feito']);
+    await shell.until(() => numbers(shell)[4] === '238 Feito', 'the numbers');
+    assert.deepEqual(numbers(shell), ['2 Para você', '1 Esperando você', '1 Fazendo', '0 Na fila', '238 Feito']);
     for (const button of shell.panel()!.byClass('dev-count')) {
       assert.deepEqual([button.tagName, button.type], ['BUTTON', 'button']);
       assert.equal(button.getAttribute('aria-label'), button.title);
@@ -1454,7 +1620,7 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     assert.equal(counter(shell, 'fazendo').title, 'Fazendo: 1. Ver em Andamento');
     // Closed, no number is left in the document.
     shell.key(ESC);
-    assert.deepEqual(numbers(shell), ['– Para você', '– Fazendo', '– Na fila', '– Feito']);
+    assert.deepEqual(numbers(shell), ['– Para você', '– Esperando você', '– Fazendo', '– Na fila', '– Feito']);
   });
 
   it('work that changes while its numbers are on their way is read again, and so is a list left before it came', async () => {
@@ -1476,7 +1642,7 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     hold = false;
     shell.event({ t: 'db', paths: ['andamento/fila2'] });
     held[0]!();
-    await shell.until(() => numbers(shell)[2] === '2 Na fila', 'the number as it is now');
+    await shell.until(() => numbers(shell)[3] === '2 Na fila', 'the number as it is now');
     assert.equal(reads(shell), 2);
     // The work's own tab, left before its list came: the number is still read.
     hold = true;
@@ -1487,7 +1653,7 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     items = [...items, card('fila', 4)];
     hold = false;
     held[1]!();
-    await shell.until(() => numbers(shell)[2] === '4 Na fila', 'the number after leaving');
+    await shell.until(() => numbers(shell)[3] === '4 Na fila', 'the number after leaving');
   });
 
   it('a counter pressed shows its list and takes the focus to its part, from any tab; not when the person went elsewhere meanwhile', async () => {
@@ -1507,6 +1673,10 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     counter(shell, 'fila').click();
     assert.equal(shell.doc.activeElement, head(2));
     assert.equal(reads(shell), before);
+    // The work that waits for the owner is counted apart from the questions, and has its own part.
+    counter(shell, 'espera').focus();
+    counter(shell, 'espera').click();
+    assert.equal(shell.doc.activeElement, head(0));
     // And to the first question.
     counter(shell, 'voce').focus();
     counter(shell, 'voce').click();
@@ -2080,7 +2250,7 @@ describe('the Dev panel looks as the Shell’s Chat pane does', () => {
     const vars = (body: string): Map<string, string> => new Map([...body.matchAll(/--([\w-]+): ([^;]+);/g)].map((m) => [m[1]!.replace('open-artifacts-', ''), m[2]!.startsWith('#') ? m[2]! : m[2]!.match(/[\d.]+/g)!.join()]));
     const [light, dark] = [...css('ui', 'src', 'styles.css').matchAll(/:root[^{]*\{\s*color-scheme[^}]*\}/g)].map((m) => vars(m[0]));
     const mine = [...css('server-sdk', 'src', 'frame', 'client', 'shell.css').matchAll(/\.dev-open, \.dev-panel, \.dev-point \{[^}]*\}/g)].map((m) => vars(m[0]));
-    const names = { card: 'surface', soft: 'surface-2', hover: 'hover', line: 'line', fg: 'fg', muted: 'fg-muted', subtle: 'fg-subtle', accent: 'accent', 'accent-fg': 'accent-fg', 'accent-soft': 'accent-soft', danger: 'danger', warning: 'warning', success: 'success' };
+    const names = { card: 'surface', soft: 'surface-2', hover: 'hover', line: 'line', fg: 'fg', muted: 'fg-muted', accent: 'accent', 'accent-fg': 'accent-fg', 'accent-soft': 'accent-soft', danger: 'danger', warning: 'warning', success: 'success' };
     assert.ok(mine.length >= 2);
     for (const [i, theirs] of [light!, dark!].entries()) for (const [name, as] of Object.entries(names)) {
       assert.ok(theirs.get(as), as);

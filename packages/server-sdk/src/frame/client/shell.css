@@ -70,7 +70,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   --line: rgba(0, 0, 0, 0.1);
   --fg: #1c1c1a;
   --muted: #5c5c57;
-  --subtle: #8a8a84;
   --accent: #2563eb;
   --accent-fg: #ffffff;
   --accent-soft: rgba(37, 99, 235, 0.12);
@@ -88,7 +87,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
     --line: rgba(255, 255, 255, 0.1);
     --fg: #ededeb;
     --muted: #a8a8a3;
-    --subtle: #7c7c77;
     --accent: #60a5fa;
     --accent-fg: #0b1220;
     --accent-soft: rgba(96, 165, 250, 0.16);
@@ -140,15 +138,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-panel .dev-tool[aria-disabled="true"] { opacity: 0.4; cursor: default; background: transparent; }
 .dev-panel .dev-tool svg { width: 16px; height: 16px; }
 .dev-panel .dev-back { min-height: 32px; margin-left: 4px; }
-/* How much there is of each thing: a button each, that goes to its list. */
-.dev-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 10px 14px 4px; }
-/* Four across, or two by two where the letter is large for the width (em: the panel's own). */
-@container dev-panel (max-width: 22em) {
-  .dev-counts { grid-template-columns: repeat(2, 1fr); }
-}
-.dev-panel .dev-count { flex-direction: column; gap: 0; padding: 0.3em 0.6em; }
-.dev-count b { font-size: 1.1538em; font-weight: 500; font-variant-numeric: tabular-nums; }
-.dev-count span { font-size: 0.9231em; font-weight: 400; color: var(--muted); white-space: nowrap; }
+/* How much there is of each thing: a button each, that goes to its list. Low, as what is above the list stays there. */
+.dev-counts { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 14px 2px; }
+.dev-panel .dev-count { gap: 0.35em; min-height: 24px; padding: 0 0.55em; font-size: 0.9231em; }
+.dev-count b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.dev-count span { font-weight: 400; color: var(--muted); white-space: nowrap; }
 /* The panel's tabs: the one shown is underlined in the accent. */
 .dev-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); }
 .dev-panel .dev-tab { border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; padding: 0.4em 0.7692em; background: transparent; color: var(--muted); }
@@ -222,7 +216,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-conf-certo { color: var(--success); }
 .dev-conf-provavel { color: var(--warning); }
 .dev-conf-chute { color: var(--danger); }
-.dev-panel .dev-toggle { min-height: 2em; padding: 0 0.6667em; border-color: transparent; background: transparent; font-size: 0.9231em; color: var(--muted); }
+.dev-panel .dev-toggle { min-height: max(2em, 24px); padding: 0 0.6667em; border-color: transparent; background: transparent; font-size: 0.9231em; color: var(--muted); }
 .dev-panel .dev-toggle:hover { background: var(--hover); color: var(--fg); }
 .dev-panel .dev-toggle::after {
   content: ""; width: 0.4em; height: 0.4em; margin: -0.2em 0 0 0.15em; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
@@ -238,13 +232,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-pick span { min-width: 0; }
 .dev-opts small { flex: none; font-size: 0.8462em; font-weight: 400; color: var(--muted); }
 /* The one chosen, while it waits to be sent: the look of a pressed button, and a check, not colour alone. */
-.dev-panel .dev-pick[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.dev-panel .dev-pick[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
 .dev-panel .dev-pick[aria-pressed="true"] small { color: inherit; }
 .dev-pick[aria-pressed="true"]::before {
-  content: ""; flex: none; width: 0.35em; height: 0.7em; margin: -0.15em 0.2em 0 0.1em; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg);
+  content: ""; flex: none; width: 0.35em; height: 0.7em; margin: -0.15em 0.2em 0 0.1em; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(45deg);
 }
 .dev-wait { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 0.9231em; }
 .dev-wait span { overflow-wrap: anywhere; }
+/* Nothing said: it takes no room beside the buttons (still there, so what comes is read out). */
+.dev-wait span:empty { margin-right: -8px; }
 .dev-wait span:not(:empty), .dev-panel .dev-wait button { margin-top: 8px; }
 .dev-answer { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .dev-answer textarea {
