@@ -18,6 +18,7 @@
  * `node:fs` is aliased to this package's file system as in `room-host.test.ts`.
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { join, relative } from 'node:path';
@@ -924,6 +925,48 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     };
     await assert.rejects(toDocs.copyPageFrom(docsDst.id, docsDst.title, raceSource, 'docs'), /source changed/i);
     await assert.rejects(toDocs.manifest(), /no folder/);
+  });
+
+  it('copies the assets of a whiteboard, a design and a page with their bytes and ids, without the source\'s uploader claims', async () => {
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 7, 8, 9]);
+    const sha = createHash('sha256');
+    const assetId = sha.update(png).digest('hex').slice(0, 32);
+    const legacyId = 'ef'.repeat(16);
+    const plainId = 'ab'.repeat(16);
+    const decoder = new TextDecoder();
+    const claimed = `${JSON.stringify({ contentType: 'image/png', sizeBytes: png.byteLength, createdAt: '2026-12-01T00:00:00.000Z', uploaders: ['user-a', 'user-b'] })}\n`;
+    const legacy = `${JSON.stringify({ contentType: 'image/png', sizeBytes: 1, createdAt: '2026-12-02T00:00:00.000Z', uploader: 'user-c' })}\n`;
+    const plain = `${JSON.stringify({ contentType: 'image/png', sizeBytes: 1, createdAt: '2026-12-03T00:00:00.000Z' })}\n`;
+    for (const type of ['whiteboard', 'design', 'page']) {
+      const original = await catalog.createArtifact({ type, title: `Assets ${type}`, ownerUser: ada.id });
+      const destination = await catalog.createArtifact({ type, title: `Assets ${type} copy`, ownerUser: ada.id });
+      const { room: from } = await objectOf(original);
+      const { room: to } = await objectOf(destination);
+      await from.seed(original.id, {
+        ...(type === 'page' ? pageFiles(original, 'assets') : { '.artifact.json': JSON.stringify({ type, id: original.id, title: original.title, release: null }), 'db/content/item.json': '{"image":"/_blob/' + assetId + '"}' }),
+        [`_blobs/${assetId}`]: png,
+        [`_blobs/${assetId}.json`]: claimed,
+        [`_blobs/${legacyId}`]: new Uint8Array([1]),
+        [`_blobs/${legacyId}.json`]: legacy,
+        [`_blobs/${plainId}`]: new Uint8Array([2]),
+        [`_blobs/${plainId}.json`]: plain,
+      });
+      const before = await from.manifest();
+      await to.copyPageFrom(destination.id, destination.title, from, type);
+      const copied = await to.manifest();
+      const recordOf = async (room: typeof to, id: string): Promise<Record<string, unknown>> => JSON.parse(decoder.decode((await room.readFile(`_blobs/${id}.json`))!.bytes));
+      // Same ids and bytes (content-addressed), so references keep rendering.
+      for (const id of [assetId, legacyId, plainId]) assert.deepEqual(copied[`_blobs/${id}`], before[`_blobs/${id}`], `${type} ${id}`);
+      assert.deepEqual(Uint8Array.from((await to.readFile(`_blobs/${assetId}`))!.bytes), png);
+      // No uploader claim travels; every other field does.
+      assert.deepEqual(await recordOf(to, assetId), { contentType: 'image/png', sizeBytes: png.byteLength, createdAt: '2026-12-01T00:00:00.000Z' });
+      assert.deepEqual(await recordOf(to, legacyId), { contentType: 'image/png', sizeBytes: 1, createdAt: '2026-12-02T00:00:00.000Z' });
+      // A record with no claim is copied byte for byte.
+      assert.deepEqual(copied[`_blobs/${plainId}.json`], before[`_blobs/${plainId}.json`]);
+      // The source is untouched.
+      assert.deepEqual(await from.manifest(), before);
+      assert.deepEqual((await recordOf(from, assetId)).uploaders, ['user-a', 'user-b']);
+    }
   });
 
   it('takes the title from <title>, scaffolds a new page, and imports a page archive by its marker only when pages run', async () => {

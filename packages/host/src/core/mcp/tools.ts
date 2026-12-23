@@ -498,7 +498,7 @@ export class HostTools {
       const properties = d.inputSchema.properties;
       return {
         ...d,
-        description: d.description + '\n- move {url, library_folder, from_folder}: move your artifact between private folders; use top for the library root. rename {url, title}: change the library title. restore {url}: restore your trashed artifact. pin/unpin {url}: change your own pin. list {trashed: true}: list your trash.\n- publish {url, package: {url, sha256}, files?, if_match?}: the owner writes the files of a .tar.gz on a GitHub release, for a large generated artifact you cannot send inline.' + (copy ? '\n- copy {url, library_folder?, title?, copy_key}: copy a supported file-backed artifact you own on this host (any built-in type — page, design, design-system, slides, whiteboard, data, motion, docs, sheets — or a published custom type). Reuse the operation key only for the same request. The destination must be private; omitted means library root. Runtime permissions, ephemeral state, comments and history are not copied.' : ''),
+        description: d.description + '\n- move {url, library_folder, from_folder}: move your artifact between private folders; use top for the library root. rename {url, title}: change the library title. restore {url}: restore your trashed artifact. pin/unpin {url}: change your own pin. list {trashed: true}: list your trash.\n- publish {url, package: {url, sha256}, files?, if_match?}: the owner writes the files of a .tar.gz on a GitHub release, for a large generated artifact you cannot send inline.' + (copy ? '\n- copy {url, library_folder?, title?, copy_key}: copy a supported file-backed artifact you own on this host (any built-in type — page, design, design-system, slides, whiteboard, data, motion, docs, sheets — or a published custom type). Reuse the operation key only for the same request. The destination must be private; omitted means library root. Asset bytes and ids are kept; runtime permissions, asset uploader claims, ephemeral state, comments and history are not copied.' : ''),
         inputSchema: {
           ...d.inputSchema,
           properties: {
@@ -1183,7 +1183,7 @@ export class HostTools {
     await catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: id, action: 'artifact.copy', detail: { source: artifact.id, folderId, ...result } });
     emitEvent(this.#ctx, 'artifact.created', { ...eventBase(row, this.#agent), via: 'mcp' });
     this.#s.events.emit('artifact-changed', { id, author: MCP_AUTHOR });
-    return { url: artifactUrl(id), view_url: this.#viewUrl(id), copied: true, library_folder: folderId, ...result, note: 'File content verified. Runtime permissions, ephemeral state, history and comments are not copied.' };
+    return { url: artifactUrl(id), view_url: this.#viewUrl(id), copied: true, library_folder: folderId, ...result, note: 'File content verified. Runtime permissions, asset uploader claims, ephemeral state, history and comments are not copied.' };
   }
 
   async #create(args: ArtifactArgs & { idempotency_key?: string }): Promise<ToolCallResult> {
