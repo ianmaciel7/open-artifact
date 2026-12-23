@@ -155,6 +155,12 @@ workflow runs the E2E suites on pull requests or pushes; they need Chrome. Linux
 suites also need `cd deploy/cloudflare && npm ci`; without it they skip, and `npm run e2e` lists them after its totals
 with the reason.
 
+Two more workflows keep issues and pull requests tied together (the rule is in `AGENTS.md`). Issue branch
+(`.github/workflows/issue-branch.yml`, `scripts/issue-branch.mjs`) creates a linked `issue/N-…` branch from `main` when
+the owner, a member or a collaborator opens an issue, or by hand for any issue number. Linked issue
+(`.github/workflows/pr-linked-issue.yml`) is a read-only check that fails their pull requests that are linked to no issue.
+Forks, Dependabot, other authors and unlinked pull requests opened before `RULE_START` (in that file) pass with a notice.
+
 #### Tests that also run on Windows
 
 The unit tests pass on Windows, and a new test has to as well. What usually breaks one there:
