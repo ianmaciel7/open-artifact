@@ -86,6 +86,11 @@ canvas) or the change (a canvas that exists).
    way on an artboard that loads both: the bundle loaded last replaces the other's components. `check` warns
    "Bundle collision" there; settle it as above, never by script order.
 
+Removing a system from the canvas: first list the artboards that link or load its `ds/<folder>/` files and ask the
+person (they chose it); then take its record out of `designSystems`, its folder out of `project/ds/`, and its tags out
+of those artboards, in one message. `check` warns "Removed design system in use" on an artboard that still loads a
+copy the canvas no longer has, and "Missing design system file" for one file a copy lacks.
+
 A font the system keeps as an upload (`url("/_blob/…")` in its `tokens.css`) has no file under `project/`: it is
 `<its root>/_blobs/<id>.<ext>`. `open-artifacts upload` it into this canvas and give each artboard that uses it `@font-face`
 in `<helmet><style>` with the url printed.

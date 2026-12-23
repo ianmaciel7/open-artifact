@@ -36,6 +36,7 @@ export function installedTokenFindings(files: ReadonlyMap<string, string>): Chec
   findings.push(...tokenCollisionFindings(files, [...seen]));
   findings.push(...bundleCollisionFindings(files, [...seen]));
   findings.push(...unknownTokenFindings(files, [...seen]));
+  findings.push(...missingCopyFindings(files, [...seen]));
   return findings;
 }
 
@@ -214,6 +215,49 @@ function bundleCollisionFindings(files: ReadonlyMap<string, string>, namespaces:
         file,
         level: 'warning',
         message: `Bundle collision: ${copies} both assign window.${global}, and this artboard loads both bundles; the one loaded last replaces the other's components. Ask which system to use there, or keep the systems on separate artboards; check did not change any files.`,
+      });
+    }
+  }
+  return findings;
+}
+
+/**
+ * Files of an installed copy (`ds/<folder>/…`) that an artboard links or
+ * loads and the design does not have (#69): the system was taken off the
+ * canvas, or a file of its copy deleted, while the artboard still uses it, so
+ * its styles or components quietly stop loading. A copy with neither files
+ * nor a record is reported as removed; otherwise each missing file is named.
+ * Read from the artboards' real tags only; nothing is restored or removed.
+ */
+function missingCopyFindings(files: ReadonlyMap<string, string>, namespaces: readonly string[]): CheckFinding[] {
+  const recorded = new Set(namespaces);
+  const present = new Set([...files.keys()].map((path) => path.toLowerCase()));
+  const copies = new Set<string>();
+  for (const path of present) {
+    const folder = copyPath.exec(path)?.[1];
+    if (folder) copies.add(folder);
+  }
+  const findings: CheckFinding[] = [];
+  for (const [file, text] of files) {
+    if (!file.endsWith('.html') || file.startsWith('ds/')) continue;
+    const markup = parseMarkup(text);
+    const missing = new Map<string, string[]>();
+    for (const ref of [...markup.stylesheets, ...markup.scripts.flatMap((script) => (script.src === null ? [] : [script.src]))]) {
+      const path = resolvePath(file, ref);
+      const folder = copyPath.exec(path ?? '')?.[1]?.toLowerCase();
+      if (!path || !folder || present.has(path.toLowerCase())) continue;
+      if (!missing.has(folder)) missing.set(folder, []);
+      if (!missing.get(folder)!.includes(path)) missing.get(folder)!.push(path);
+    }
+    for (const [folder, paths] of [...missing].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      const listed = paths.join(' and ');
+      const gone = !copies.has(folder) && !recorded.has(folder);
+      findings.push({
+        file,
+        level: 'warning',
+        message: gone
+          ? `Removed design system in use: this artboard loads ${listed}, but the design no longer has the ds/${folder}/ copy or its designSystems record, so its styles and components do not load. Install the system again, or ask the person before taking those tags out of this artboard; check did not change any files.`
+          : `Missing design system file: this artboard loads ${listed}, which the ds/${folder}/ copy does not have, so it does not load. Copy the file from the system again (open-artifacts ds-sync), or change the tag to the file its README now names; check did not change any files.`,
       });
     }
   }

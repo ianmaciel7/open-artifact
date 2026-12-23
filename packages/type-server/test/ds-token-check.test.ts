@@ -114,7 +114,10 @@ test('a linked system whose tokens cannot be read is reported as not verified, n
   const files = fixture('{', ':root { --brand: red; }');
   files.delete('ds/acme/tokens.css');
   files.set('board.dc.html', linked('color: var(--brnd)'));
-  const findings = installedTokenFindings(files).filter(x => x.file === 'board.dc.html');
+  const all = installedTokenFindings(files).filter(x => x.file === 'board.dc.html');
+  // The tokens.css it links is gone, which is named on its own (#69).
+  assert.ok(all.some(x => x.message.startsWith('Missing design system file') && /ds\/acme\/tokens\.css/.test(x.message)));
+  const findings = all.filter(x => !x.message.startsWith('Missing design system file'));
   assert.equal(findings.length, 1);
   assert.equal(findings[0]!.level, 'info');
   assert.match(findings[0]!.message, /^Token references not verified/);
@@ -245,4 +248,48 @@ test('distinct globals, one bundle, separate artboards, headerless or unrecorded
   unrecorded.set('canvas.json', JSON.stringify(index));
   assert.deepEqual(collisions(unrecorded), []);
   assert.deepEqual(collisions(bundles(`<!-- ${bothScripts} -->`)), [], 'scripts in a comment are not loaded');
+});
+
+/* A design system taken off the canvas while an artboard still uses it (#69, T69-5). */
+const uses = '<link rel="stylesheet" href="ds/acme/tokens.css"><script src="ds/acme/components/bundle.js"></script><div style="color: var(--brand)"></div>';
+function inUse(artboard = uses) {
+  const files = fixture();
+  files.set('ds/acme/components/bundle.js', '/* @ds-bundle {"namespace":"Acme"} */\nwindow.Acme = {};\n');
+  files.set('board.html', artboard);
+  return files;
+}
+const removed = (files: Map<string, string>) => TYPES.design.check(files).filter(x => /^(Removed design system|Missing design system file)/.test(x.message));
+test('an artboard that still loads a design system whose copy and record are gone is warned, naming what it loads', () => {
+  const files = inUse();
+  for (const path of [...files.keys()]) if (path.startsWith('ds/')) files.delete(path);
+  files.set('canvas.json', JSON.stringify({ ...JSON.parse(files.get('canvas.json')!), designSystems: [] }));
+  const before = [...files];
+  const found = removed(files);
+  assert.equal(found.length, 1);
+  assert.equal(found[0]!.file, 'board.html');
+  assert.equal(found[0]!.level, 'warning');
+  assert.match(found[0]!.message, /^Removed design system in use: /);
+  assert.match(found[0]!.message, /ds\/acme\/tokens\.css/);
+  assert.match(found[0]!.message, /ds\/acme\/components\/bundle\.js/);
+  assert.deepEqual([...files], before, 'check changes nothing');
+});
+test('one file the copy no longer has is named on the artboard that loads it, also from a folder below', () => {
+  const files = inUse();
+  files.delete('ds/acme/components/bundle.js');
+  files.delete('board.html');
+  files.set('pages/board.html', uses.replaceAll('"ds/', '"../ds/'));
+  const found = removed(files);
+  assert.equal(found.length, 1);
+  assert.equal(found[0]!.file, 'pages/board.html');
+  assert.match(found[0]!.message, /^Missing design system file: /);
+  assert.match(found[0]!.message, /ds\/acme\/components\/bundle\.js/);
+  assert.doesNotMatch(found[0]!.message, /tokens\.css/);
+});
+test('an artboard whose design system files are all there, or that loads none, is not warned', () => {
+  assert.deepEqual(removed(inUse()), []);
+  assert.deepEqual(removed(inUse('<link rel="stylesheet" href="https://example.com/ds/acme/tokens.css"><div></div>')), []);
+  assert.deepEqual(removed(inUse(`<!-- ${uses} -->`)), [], 'tags in a comment load nothing');
+  const files = inUse();
+  files.set('ds/acme/README.md', 'Load ds/acme/missing.css');
+  assert.deepEqual(removed(files), [], 'only the artboards are read');
 });

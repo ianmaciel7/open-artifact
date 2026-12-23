@@ -115,6 +115,8 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./landing   # 放
 
 当 `check` 报告组件包冲突（bundle collision）时，表示某个画板同时加载了两个位于不同文件夹的已安装设计系统的 `components/bundle.js`，而它们的 `@ds-bundle` 头部声明了同一个全局对象（例如都赋值给 `window.Acme`）。无论各自来自哪个文件夹，后加载的组件包都会替换另一个系统的组件。请询问该处应使用哪个系统，或把两个系统放在不同的画板上；不会自动改名。没有头部的组件包不参与比较。
 
+当 `check` 报告已移除的设计系统仍在使用（removed design system in use）时，表示某个画板仍链接或加载 `ds/<folder>/` 下的文件（它的 `tokens.css`、它的组件包），但设计中已经没有这份副本或它的 `designSystems` 记录，所以该系统的样式和组件在那里不再加载。请重新安装该系统，或把这些标签从画板中移除；由于该系统是你选择的，智能体会先征求你的同意。如果只是部分文件不在了，`check` 会改为报告缺失的设计系统文件（missing design system file）并逐一列出：用 `open-artifacts ds-sync` 重新复制，或把标签改为该系统 README 现在指定的文件。`check` 从不修改文件。
+
 当 `check` 报告未知令牌（unknown token）时，表示某个链接了已安装设计系统 `tokens.css` 的画板在 CSS 中（其 `<style>`、`style` 属性或它链接的样式表里）使用了一个变量（如 `var(--brnd)`），而适用于它的来源都没有声明它：它链接的设计系统的样式表、画板自己的 `<style>`、`style` 属性和脚本、它加载的样式表和脚本，以及画板运行时（`--dc-…`、`--board-…`）。README、画板没有链接的样式表、HTML 注释中的链接或 `data-href`，以及页面上的文字都不计入。这个变量会按回退值显示，或完全不生效，画板因此不再遵循该设计系统。警告最多列出五个这样的变量，并在有相近的已声明令牌时给出提示（`did you mean --brand?`）；请改用设计系统声明的令牌，并在交付前再次运行 `check`。没有链接任何设计系统的画板不会得到结论。如果某个已链接设计系统的令牌无法读取（没有 `tokens.css`，也没有可读的 `tokens.json`，或在 `designSystems` 中没有记录），或者画板链接了 `check` 无法读取的样式表或脚本（设计中没有该文件，或位于设计之外且不是 Google Fonts），或者某个脚本在运行时才确定自定义属性名（`setProperty(name, …)`），`check` 会说明这些引用未经核实，而不是猜测。此检查不会修改文件，也不评估组件变体或实际渲染样式。
 
 画板挂载的设计系统组件（`<x-import component-from-global-scope="Cds.Button">`）在页面上不存在时（设计系统的组件包没有链接、没有加载成功，或组件名不同），该位置不会留空，而是显示一个虚线框“Missing component: Cds.Button”，画板同时报告这个错误（出现在画板的错误提示和“Ask agent to fix”中）。画板的其余部分照常绘制。名称指向的不是组件（例如命名空间对象 `Cds` 本身）时，也按缺失处理。
