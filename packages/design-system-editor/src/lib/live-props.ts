@@ -112,8 +112,11 @@ export function initialProps(props: readonly PropInfo[]): Record<string, unknown
 
 /**
  * The frame's script: renders `window[namespace][component]` with the
- * props into `#root`, and again whenever the page posts
- * `{openArtifactsProps: {...}}`. Reports failures as preview errors.
+ * props into `#root`, and again whenever its parent posts
+ * `{openArtifactsProps: {...}, id}` for this document's `id`. Once it
+ * listens it posts `{openArtifactsLiveReady: true, id}`, so the page can
+ * send props that changed while the document loaded (see `LivePropsLink`).
+ * Reports failures as preview errors.
  */
 export function liveScript(namespace: string, component: string, props: Record<string, unknown>, id: string): string {
   const json = (value: unknown): string => JSON.stringify(value).replace(/</g, '\\u003c');
@@ -128,7 +131,60 @@ function render(p){
     if(D.createRoot){handle=handle||D.createRoot(root);handle.render(el)}else{D.render(el,root)}
   }catch(e){fail(e&&e.message||e)}
 }
-addEventListener('message',function(e){var d=e.data;if(e.source===parent&&d&&d.id===id&&d.openArtifactsProps)render(d.openArtifactsProps)});
+addEventListener('message',function(e){var d=e.data,p=d&&d.openArtifactsProps;if(e.source===parent&&d.id===id&&p&&typeof p==='object'&&!Array.isArray(p))render(p)});
 render(${json(props)});
+try{parent.postMessage({openArtifactsLiveReady:true,id:id},'*')}catch(e){}
 })();</script>`;
+}
+
+/** What the page posts to a live props frame. */
+export interface LivePropsMessage {
+  id: string;
+  openArtifactsProps: Record<string, unknown>;
+}
+
+/**
+ * The page's side of a live props frame. A frame's document starts with
+ * the props it was written with; props that change before its script
+ * listens would be lost, so they wait until the document says it is ready
+ * and only the latest is sent. Each document has its own id (a frame that
+ * gets a new document keeps its window), so the ready and errors of an
+ * older document are ignored.
+ */
+export class LivePropsLink {
+  private id = '';
+  private ready = false;
+  private latest: Record<string, unknown> = {};
+  private written: Record<string, unknown> = {};
+  private readonly send: (message: LivePropsMessage) => void;
+
+  constructor(send: (message: LivePropsMessage) => void) {
+    this.send = send;
+  }
+
+  /** The frame is loading a new document `id`, written with `props`. */
+  load(id: string, props: Record<string, unknown>): void {
+    this.id = id;
+    this.ready = false;
+    this.latest = this.written = props;
+  }
+
+  /** The props changed: sent now if the document listens, else once it does. */
+  update(props: Record<string, unknown>): void {
+    this.latest = props;
+    if (this.ready) this.send({ id: this.id, openArtifactsProps: props });
+  }
+
+  /** A message from the frame's window: handles its ready, returns its error, ignores anything else. */
+  receive(data: unknown): { error: string } | null {
+    if (!data || typeof data !== 'object') return null;
+    const message = data as { id?: unknown; openArtifactsLiveReady?: unknown; openArtifactsPreviewError?: unknown };
+    if (message.id !== this.id || !this.id) return null;
+    if (typeof message.openArtifactsPreviewError === 'string') return { error: message.openArtifactsPreviewError };
+    if (message.openArtifactsLiveReady === true && !this.ready) {
+      this.ready = true;
+      if (this.latest !== this.written) this.send({ id: this.id, openArtifactsProps: this.latest });
+    }
+    return null;
+  }
 }

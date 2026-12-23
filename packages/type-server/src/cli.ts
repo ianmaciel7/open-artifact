@@ -252,7 +252,7 @@ async function cmdGenerate(args: Args): Promise<number> {
   const files = await new ArtifactStore(root).readProject();
   const out = generateSystemFiles({ files, fallbackTitle: basename(root) });
   if (!Object.keys(out).length) {
-    console.log('project/design-system.json is missing or not valid JSON; nothing generated.');
+    console.log('project/design-system.json is missing, not valid JSON, or not yet a system kept in files (no createdOnFiles or convertedFrom marker, not version 3 with layout "files", or a content envelope to unpack); nothing generated.');
     return 1;
   }
   const { error: tokensError } = parseTokensFile(files.get('tokens.json'));

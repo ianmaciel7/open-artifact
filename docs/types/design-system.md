@@ -33,7 +33,7 @@ hand** goes to its sections, where you add colors, type, spacing and assets your
 - **Edit tokens live**: Adjust hex/oklch colors, check contrast ratios across Light/Dark themes, tweak type scale/spacing, or drop brand media into asset groups.
 - **Undo your own edits**: Edits save by themselves. Undo (Command+Z on Mac, Control+Z elsewhere) and Redo (Shift+Command+Z or Control+Y) revert only your own steps: a change your agent or another viewer made since stays. When it touched the same token, key or lines as the step, nothing changes and the page says so.
 - **Reuse in other artifacts**: When creating a deck, UI design, dashboard, or film, tell your agent *"use our Acme design system"*.
-- **Keep in sync**: If a system is synced from code (`"editing": "code"`), edit the source code and ask your agent to re-sync.
+- **Keep in sync**: If a system is synced from code (`"editing": "code"`), edit the source code and ask your agent to re-sync (or press **Resync from code**). The agent shows which repository it read last time, asks which one to read now, and asks you separately before it runs the repository's install or build.
 - **Comment & revise**: Pin comments on tokens, components, or docs and click **Send to agent**.
 - **Pick fonts**: In the Typography section, the font picker lists the design system's fonts, fonts installed on this computer and the Google Fonts catalog. If the catalog cannot be loaded, the picker shows an error and a **Retry** button; the design system's and installed fonts stay available, and the current font is not changed. Reopening the picker can retry previews that failed to load while offline.
 
@@ -65,10 +65,10 @@ of claude.ai artifact is refused in the dialog, which says how to bring a Claude
 - **Storage model**: Project files under `<root>/project/`:
   - `project/design-system.json` — index (`v: 3`, `layout: "files"`, `createdOnFiles`, `title`, `namespace`, `libraries`, `groups`, `assetGroups`, `lastChange`). **Always write this file LAST.**
   - `project/tokens.json` — structured list-based tokens (`{"tokens": [{"name","value","usage"}]}` per family; `type` uses `fonts`, `families`, `groups`). *Note: Convert W3C DTCG map-shaped JSON to list shape before writing.*
-  - `project/README.md` (+ optional `*.md` sections) — brand book; never edit inside the `<!-- open-artifacts:usage -->` block.
+  - `project/README.md` (+ optional `*.md` sections) — brand book; never edit inside the `<!-- open-artifacts:usage -->` block. Only a complete block (opening and closing marker, each on its own line, outside code fences and indented code blocks) is replaced on save; text after an opening marker that never closes is kept as written, and `check` warns about it. While a code fence in the README never closes, the save leaves the README as written (the block would land inside the fence) and `check` warns until the fence is closed.
   - `project/components/<Comp>/` — `preview.html`, `README.md`, `<Comp>.d.ts`, plus `components/bundle.js`, `bundle.css`, `index.d.ts`, `lib/*.js`, and `components/Cover/preview.html`.
   - `project/assets/<Group>/<file>` & `project/fonts/<file>` — prefer real files over uploads so they copy cleanly when installed into other artifacts.
-  - **Generated (never hand-write)**: `tokens.css`, `manifest.json`, `api/*`.
+  - **Generated (never hand-write)**: `tokens.css`, `manifest.json`, `api/*` cards. A stale card is removed; any other file under `api/` (notes brought with an imported system) is kept. Nothing is generated over an index without its marker (a legacy system before its clean-up).
 - **From claude.ai**: a link to a design system shared publicly on claude.ai becomes a design-system artifact with `Artifact {action: "import", source: "https://claude.ai/artifact/<id>"}`; the result's `notes` name any upload left out ([Bring a design system over from claude.ai](#bring-a-design-system-over-from-claudeai)).
 
 ### Workflow & commands
