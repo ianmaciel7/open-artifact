@@ -6,8 +6,9 @@
  */
 
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import fs, { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
@@ -289,6 +290,56 @@ describe('CLI chores', () => {
     assert.equal(sync.code, 0, sync.out.join('\n'));
     assert.equal(await readFile(join(project, 'ds/broken/tokens.json'), 'utf8'), '{"color":"new"}');
     assert.equal(await readFile(join(project, 'ds/broken/README.md'), 'utf8'), 'Broken, new');
+  });
+
+  it('copies the bytes it validated, even when the source changes after the comparison', async () => {
+    const system = join(dir, 'Racing');
+    const copy = join(dir, 'RacingDesign');
+    await writeFiles(system, { 'project/design-system.json': '{"v":1,"title":"Racing"}', 'project/tokens.json': '{"color":"new"}' });
+    const project = join(copy, 'project');
+    await writeFiles(project, TYPES.design.scaffold('Copy', project));
+    await writeFiles(project, { 'ds/racing/tokens.json': '{"color":"old"}' });
+    const index = join(project, 'canvas.json');
+    const canvas = JSON.parse(await readFile(index, 'utf8'));
+    canvas.designSystems = [{ title: 'Racing', namespace: 'racing', artifact: system }];
+    await writeFile(index, `${JSON.stringify(canvas, null, 2)}\n`);
+
+    // The source is saved again, cut off, between the comparison and the first write into the copy.
+    const copyDir = join(project, 'ds', 'racing');
+    const { copyFileSync, writeFileSync } = fs;
+    let cut = false;
+    const cutSource = (target: unknown) => {
+      if (!cut && String(target).startsWith(copyDir)) {
+        cut = true;
+        writeFileSync(join(system, 'project/tokens.json'), '{"color":');
+      }
+    };
+    fs.copyFileSync = ((src: Parameters<typeof copyFileSync>[0], dest: Parameters<typeof copyFileSync>[1], mode?: number) => {
+      cutSource(dest);
+      return copyFileSync(src, dest, mode);
+    }) as typeof copyFileSync;
+    fs.writeFileSync = ((file: Parameters<typeof writeFileSync>[0], ...rest: [Parameters<typeof writeFileSync>[1], Parameters<typeof writeFileSync>[2]?]) => {
+      cutSource(file);
+      return writeFileSync(file, ...rest);
+    }) as typeof writeFileSync;
+    syncBuiltinESMExports();
+    let sync: Awaited<ReturnType<typeof run>>;
+    try {
+      sync = await run('ds-sync', copy, 'racing');
+    } finally {
+      fs.copyFileSync = copyFileSync;
+      fs.writeFileSync = writeFileSync;
+      syncBuiltinESMExports();
+    }
+    assert.ok(cut, 'the source changed mid-sync');
+    assert.equal(sync.code, 0, sync.out.join('\n'));
+    // Never the cut-off file: the copy holds the snapshot that was checked, and the record says so.
+    assert.equal(await readFile(join(copyDir, 'tokens.json'), 'utf8'), '{"color":"new"}');
+    const record = JSON.parse(await readFile(index, 'utf8')).designSystems[0];
+    assert.ok(record.copiedAt);
+    assert.deepEqual(record.files, ['tokens.json']);
+    // The source still being cut off, the next sync holds.
+    assert.deepEqual(JSON.parse((await run('ds-sync', copy, 'racing', '--check', '--json')).out.join('\n')).systems[0].invalid, ['tokens.json']);
   });
 
   it('records files on a legacy CRLF, indented canvas and deck without changing their layout', async () => {

@@ -22,10 +22,13 @@
  * A sync is held while a changed `.json` file does not parse in the source
  * (a system being saved, or broken): nothing of that system is copied, so
  * the copy keeps the last version that worked instead of half of a new one.
+ * A changed file is read from the source once: the bytes that were checked
+ * are the bytes written, so a file saved again mid-sync is never copied
+ * half-written.
  */
 
 import { randomUUID } from 'node:crypto';
-import { constants, copyFileSync, lstatSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { CheckFinding, TypeName } from './types.ts';
 
@@ -150,10 +153,10 @@ function sourceProject(artifact: string, root: string, from: string | undefined)
   return { reason: `its source folder ${given} was not found${from ? '' : ` (tried from ${process.cwd()} and the folders above the artifact); pass --from <system folder>`}` };
 }
 
-/** Whether a file is JSON that parses (a byte order mark allowed). */
-function parses(file: string): boolean {
+/** Whether bytes are JSON that parses (a byte order mark allowed). */
+function parses(bytes: Buffer): boolean {
   try {
-    JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
     return true;
   } catch {
     return false;
@@ -165,6 +168,8 @@ interface Comparison {
   diff: SystemDiff;
   record: SystemRecord;
   files?: string[];
+  /** Each changed file's source bytes, read once: what was compared and checked is what a sync writes. */
+  bytes?: Map<string, Buffer>;
 }
 
 function compare(project: string, root: string, record: SystemRecord, from?: string): Comparison {
@@ -176,6 +181,7 @@ function compare(project: string, root: string, record: SystemRecord, from?: str
   if (!plain(project, 'dir') || !plain(join(project, 'ds'), 'dir') || !plain(copy, 'dir')) return { diff: { ...diff, missing: true }, record };
   const recorded = new Set(record.files ?? []);
   const files: string[] = [];
+  const bytes = new Map<string, Buffer>();
   for (const rel of walk(copy)) {
     const mine = join(copy, rel);
     const theirs = join(found.project, rel);
@@ -192,11 +198,13 @@ function compare(project: string, root: string, record: SystemRecord, from?: str
     const a = statSync(mine);
     const b = statSync(theirs);
     if (a.size > MAX_FILE_BYTES || b.size > MAX_FILE_BYTES) continue;
-    if (a.size === b.size && readFileSync(mine).equals(readFileSync(theirs))) continue;
+    const source = readFileSync(theirs);
+    if (a.size === source.length && readFileSync(mine).equals(source)) continue;
     diff.changed.push(rel);
-    if (/\.json$/i.test(rel) && !parses(theirs)) diff.invalid.push(rel);
+    bytes.set(rel, source);
+    if (/\.json$/i.test(rel) && !parses(source)) diff.invalid.push(rel);
   }
-  return { diff, record, files: files.sort() };
+  return { diff, record, files: files.sort(), bytes };
 }
 
 /** One system: which of the copy's files differ from the source's. */
@@ -268,9 +276,9 @@ function stamp(project: string, indexFile: string, updates: Map<string, { copied
 }
 
 /**
- * Copies every changed file again (bytes as they are), then stamps the
- * records that changed and records which of the copy's files came from the
- * source (`files`). A record whose files and copy are unchanged is left as
+ * Copies every changed file again (the source bytes it compared, as they
+ * are), then stamps the records that changed and records which of the copy's
+ * files came from the source (`files`). A record whose files and copy are unchanged is left as
  * it is, and so is a system with an `invalid` file: nothing of it is copied
  * or stamped. `check`: only compare.
  */
@@ -282,13 +290,13 @@ export function syncSystems(root: string, type: TypeName, opts: { namespace?: st
   const results: SyncResult[] = [];
   const updates = new Map<string, { copiedAt?: string; files?: string[] }>();
   const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
-  for (const { diff, record, files } of comparisons) {
+  for (const { diff, record, files, bytes } of comparisons) {
     const result: SyncResult = { ...diff, copied: [] };
-    if (!opts.check && diff.source && !diff.missing && diff.invalid.length === 0) {
+    if (!opts.check && diff.source && !diff.missing && diff.invalid.length === 0 && bytes) {
       for (const rel of diff.changed) {
         const target = join(project, 'ds', diff.namespace, ...rel.split('/'));
         const temp = `${target}.${randomUUID()}.tmp`;
-        copyFileSync(join(diff.source, 'project', ...rel.split('/')), temp, constants.COPYFILE_EXCL);
+        writeFileSync(temp, bytes.get(rel)!, { flag: 'wx' });
         renameSync(temp, target);
         result.copied.push(rel);
       }
