@@ -70,3 +70,40 @@ it('keeps asking a host that answered but sent a font too slowly', async () => {
   assert.equal(await held(fonts.inline(sheetLink('B'), points)), sheetLink('B'));
   assert.deepEqual(fontCalls, ['/A.woff2', '/B.woff2']);
 });
+
+const u16 = (...values: number[]): number[] => values.flatMap((value) => [(value >> 8) & 0xff, value & 0xff]);
+const u32 = (...values: number[]): number[] => values.flatMap((value) => [(value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff]);
+/** A TrueType font with one table, OS/2, whose `fsType` is `fsType` (all the embedding check reads). */
+const truetype = (fsType: number): Uint8Array<ArrayBuffer> => Uint8Array.from([
+  ...u32(0x00010000), ...u16(1, 0, 0, 0), ...Array.from('OS/2', (char) => char.charCodeAt(0)), ...u32(0, 28, 10), ...u16(4, 500, 400, 5, fsType),
+]);
+
+// #34: the one-file HTML keeps its fonts, so a font file is inlined only when its own embedding flags allow it. One
+// that does not (Restricted License, bitmap only) or that cannot be read keeps its Google Fonts link, and is named.
+it('leaves a font file whose flags forbid embedding linked, and names its family apart from offline ones', async () => {
+  const files: Record<string, Uint8Array<ArrayBuffer>> = {
+    Restricted: truetype(0x0002),
+    Bitmap: truetype(0x0200),
+    Damaged: truetype(0).slice(0, 20),
+    Editable: truetype(0x0008),
+    Print: truetype(0x0004),
+  };
+  const fonts = new ExportFonts(async (input) => {
+    const url = new URL(String(input));
+    if (url.host === 'fonts.googleapis.com') {
+      return new Response(`@font-face{font-family:x;src:url(https://fonts.gstatic.com/${url.searchParams.get('family')}.ttf);unicode-range:U+0020-007F}`);
+    }
+    return new Response(files[url.pathname.slice(1, -'.ttf'.length)]);
+  });
+  for (const family of ['Restricted', 'Bitmap', 'Damaged']) {
+    assert.equal(await fonts.inline(sheetLink(family), points), sheetLink(family), `${family} keeps its link`);
+  }
+  for (const family of ['Editable', 'Print']) assert.match(await fonts.inline(sheetLink(family), points), /<style>@font-face\{font-family:x;src:url\("data:font\/ttf;base64,/, family);
+  assert.deepEqual([...fonts.notEmbeddable], ['Restricted', 'Bitmap', 'Damaged']);
+  assert.deepEqual([...fonts.missing], [], 'they were downloaded: not a network problem');
+  const notice = await fonts.notice();
+  assert.match(notice, /Editable[\s\S]*Print/);
+  assert.doesNotMatch(notice, /Restricted|Bitmap|Damaged/, 'the notice lists only embedded families');
+  // The answer is kept for the export: the same file is not downloaded or embedded later.
+  assert.equal(await fonts.inline(sheetLink('Restricted'), points), sheetLink('Restricted'));
+});

@@ -1,6 +1,9 @@
 import { decodeEntities } from '@openartifactsai/dc';
-import { blockUnicodeRange, cssUrls, fontFaceBlocks, parseUnicodeRange, rangeCovers } from '@openartifactsai/export-kit';
+import { blockUnicodeRange, cssUrls, fontCaptureEmbedding, fontFaceBlocks, parseUnicodeRange, rangeCovers } from '@openartifactsai/export-kit';
 import { dataUrl } from './export-html.ts';
+
+/** A downloaded font file that its OS/2 flags do not let an export embed, or that cannot be read. */
+class NotEmbeddable extends Error {}
 
 interface Notices { texts: [string, string][]; families: Record<string, [number, string]> }
 
@@ -16,7 +19,13 @@ export class ExportFonts {
   private sheets = new Map<string, Promise<string>>();
   private binaries = new Map<string, Promise<string>>();
   private families = new Set<string>();
+  /** Families left linked because their font could not be downloaded: the export needs a network connection for them. */
   readonly missing = new Set<string>();
+  /**
+   * Families left linked because a font file's embedding flags (Restricted License, bitmap only) forbid embedding it,
+   * or the file cannot be read: the export loads them from Google Fonts too, and the notice does not list them.
+   */
+  readonly notEmbeddable = new Set<string>();
   /** Hosts that sent no response in time. Later fonts from them fail at once instead of waiting again. */
   private silentHosts = new Set<string>();
 
@@ -58,7 +67,12 @@ export class ExportFonts {
         if (!url.startsWith('https://fonts.gstatic.com/')) throw new Error('Unknown font host');
         let data = this.binaries.get(url);
         if (!data) {
-          data = this.load(url).then(async response => dataUrl(new URL(url).pathname, new Uint8Array(await response.arrayBuffer())));
+          data = this.load(url).then(async response => {
+            const bytes = new Uint8Array(await response.arrayBuffer());
+            // The same check as a capture's (export-kit): flags are evidence of the font's licence, not the licence itself.
+            if ((await fontCaptureEmbedding(bytes)) === 'blocked') throw new NotEmbeddable('Font does not allow embedding');
+            return dataUrl(new URL(url).pathname, bytes);
+          });
           this.binaries.set(url, data);
         }
         const embedded = await data;
@@ -78,8 +92,8 @@ export class ExportFonts {
         const css = await this.css(url, points);
         source = source.replace(tag, () => link ? '<style>' + css + '</style>' : css);
         for (const family of families) this.families.add(family);
-      } catch {
-        for (const family of families) this.missing.add(family);
+      } catch (error) {
+        for (const family of families) (error instanceof NotEmbeddable ? this.notEmbeddable : this.missing).add(family);
       }
     }
     return source;
