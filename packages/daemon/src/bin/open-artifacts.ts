@@ -338,6 +338,7 @@ async function tool(name: string, json: string | undefined): Promise<void> {
     }
     die(`${name}: the argument is JSON, like '{"action": "list", "scope": "types"}' (or --file <path>, or - for stdin)`);
   }
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) die(`${name}: the argument is a JSON object, like '{"action": "list", "scope": "types"}'`);
   const who = caller();
   const state = await ensureDaemon();
   const result = await api<ToolCallResult>(state, 'tools.call', { name, arguments: args, caller: who });

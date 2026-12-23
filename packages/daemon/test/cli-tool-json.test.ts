@@ -80,3 +80,24 @@ test('the JSON from a file (UTF-8 with a byte order mark, as Windows PowerShell 
     stopDaemonOf(home);
   }
 });
+
+test('JSON that is not an object is refused, from an argument, stdin or a file, and no daemon starts', { timeout: 60_000 }, async () => {
+  const home = tempDir('open-artifacts-tool-json-');
+  const file = join(home, 'request.json');
+  writeFileSync(file, '[]', 'utf8');
+  const refused: [string, string[], string?][] = [
+    ...['null', '[]', '[1]', '42', '"x"', 'true'].map((json): [string, string[]] => ['Artifact', ['artifact', json]]),
+    ['ArtifactData', ['data', '-'], 'null'],
+    ['ArtifactComments', ['comments', '--file', file]],
+  ];
+  try {
+    for (const [name, args, input] of refused) {
+      const result = await run(args, home, input);
+      assert.equal(result.code, 1, `${args.join(' ')}: ${result.out}${result.err}`);
+      assert.ok(result.err.includes(`${name}: the argument is a JSON object, like '{"action": "list", "scope": "types"}'`), result.err);
+      assert.equal(existsSync(join(home, 'daemon.json')), false, `no daemon was started by ${args.join(' ')}`);
+    }
+  } finally {
+    stopDaemonOf(home);
+  }
+});
