@@ -223,10 +223,12 @@ export function frameLoaded(): void {
 }
 
 function sendChromeHello(): void {
-  const boot = useShell.getState().boot;
+  const { boot, host, barHidden } = useShell.getState();
   const standaloneDesign = boot?.type === 'design' && boot.typeServer;
-  const theme = useShell.getState().host?.theme;
-  toPage({ openArtifacts: 'chrome_hello', draws: CHROME_DRAWS.filter(draw => draw !== 'actions' || !standaloneDesign), ...(clipboard ? { clipboard: true } : {}), ...(theme ? { theme } : {}) });
+  // With no bar there is no Dev button here: `dev` is left out, and the page's frame shows its own.
+  const noBar = barHidden || (!!boot && inlineView(boot, location.href, embedded));
+  const theme = host?.theme;
+  toPage({ openArtifacts: 'chrome_hello', draws: CHROME_DRAWS.filter(draw => !(draw === 'actions' && standaloneDesign) && !(draw === 'dev' && noBar)), ...(clipboard ? { clipboard: true } : {}), ...(theme ? { theme } : {}) });
 }
 
 /** Sends a chrome message to the page. */
