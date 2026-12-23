@@ -78,6 +78,10 @@ canvas) or the change (a canvas that exists).
    order the README gives, `tokens.css` where the README puts it, else first. A README that names no `tokens.css` for a canvas
    but says a stylesheet or script reads variables from it: link `ds/<folder>/tokens.css` too, first. The colour pickers and
    Text style menu read `ds/<folder>/tokens.json` by themselves.
+   Two systems whose `tokens.css` declare one variable or type style class differently (both set `--brand`) collide
+   on an artboard that links both: every name is global on `:root`, so the one linked last wins. `check` warns
+   "Token collision" there. Never settle it by link order: ask which system to follow where they overlap, or keep
+   them on separate artboards (SKILL.md step 1); the editor's swatches of such a token write the literal colour.
 
 A font the system keeps as an upload (`url("/_blob/…")` in its `tokens.css`) has no file under `project/`: it is
 `<its root>/_blobs/<id>.<ext>`. `open-artifacts upload` it into this canvas and give each artboard that uses it `@font-face`

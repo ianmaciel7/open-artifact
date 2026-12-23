@@ -8,6 +8,7 @@ import {
   emptySystemIndex,
   listComponents,
   normalizeTokens,
+  tokensCssDeclarations,
   parseCardMarker,
 } from '../src/index.ts';
 
@@ -212,5 +213,28 @@ describe('published design systems', () => {
   it('rejects unreadable token maps even when the document is valid JSON', () => {
     const files = new Map([['design-system.json', JSON.stringify(emptySystemIndex('Acme'))], ['tokens.json', '{"color":{"accent":{"$value":"#123"}}}']]);
     assert.ok(checkDesignSystem(files).some((f) => f.file === 'tokens.json' && f.level === 'error'));
+  });
+});
+
+describe('tokensCssDeclarations', () => {
+  const source = {
+    color: { themes: [{ id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }], tokens: [{ name: 'brand', value: { light: '#112233', dark: '#ffffff' } }, { name: 'link', value: '{brand}' }] },
+    spacing: { tokens: [{ name: 'space-2', value: '8px' }] },
+    radius: { tokens: [{ name: 'radius-sm', value: '4px' }] },
+    type: { families: { body: 'Inter, sans-serif' }, groups: [{ name: 'Body', family: 'body', styles: [{ name: 'body', fontSize: '16px' }] }] },
+  };
+  it('names every variable and class the compiled tokens.css declares', () => {
+    const tokens = normalizeTokens(source).tokens;
+    const css = compileTokensCss(tokens);
+    const compiled = new Set([...css.matchAll(/^\s*(--[A-Za-z0-9_\\.-]+):/gm)].map((m) => m[1]!));
+    for (const m of css.matchAll(/^\.([A-Za-z0-9_\\.-]+) \{/gm)) compiled.add('.' + m[1]!);
+    assert.deepEqual(new Set(tokensCssDeclarations(tokens).keys()), compiled);
+  });
+  it('tells two systems apart exactly where a declaration differs', () => {
+    const a = tokensCssDeclarations(normalizeTokens(source).tokens);
+    const other = structuredClone(source);
+    other.color.tokens[0]!.value = { light: '#112233', dark: '#eeeeee' };
+    const b = tokensCssDeclarations(normalizeTokens(other).tokens);
+    assert.deepEqual([...a.keys()].filter((name) => a.get(name) !== b.get(name)), ['--brand']);
   });
 });
