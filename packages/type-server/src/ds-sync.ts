@@ -18,6 +18,10 @@
  * files it found in the source: a recorded file the source no longer has is
  * `removed`; any other the source lacks is `unrecorded`, its origin unknown,
  * and never reported as gone from the source. Neither is deleted.
+ *
+ * A sync is held while a changed `.json` file does not parse in the source
+ * (a system being saved, or broken): nothing of that system is copied, so
+ * the copy keeps the last version that worked instead of half of a new one.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -57,6 +61,8 @@ export interface SystemDiff {
   removed: string[];
   /** Files the source does not have and no sync recorded as copied from it (added to the copy, or copied before syncs kept a record): kept. */
   unrecorded: string[];
+  /** Changed files that are JSON in the source but do not parse there: while any is listed, a sync copies nothing of this system. */
+  invalid: string[];
   /** The copy has no folder at all. */
   missing?: boolean;
   /** When the record says it was copied. */
@@ -144,6 +150,16 @@ function sourceProject(artifact: string, root: string, from: string | undefined)
   return { reason: `its source folder ${given} was not found${from ? '' : ` (tried from ${process.cwd()} and the folders above the artifact); pass --from <system folder>`}` };
 }
 
+/** Whether a file is JSON that parses (a byte order mark allowed). */
+function parses(file: string): boolean {
+  try {
+    JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A comparison, and the copy's files a sync would record as from the source (the ones it has, and recorded ones still in the copy). */
 interface Comparison {
   diff: SystemDiff;
@@ -152,7 +168,7 @@ interface Comparison {
 }
 
 function compare(project: string, root: string, record: SystemRecord, from?: string): Comparison {
-  const diff: SystemDiff = { namespace: record.namespace, title: record.title, changed: [], removed: [], unrecorded: [], ...(record.copiedAt ? { copiedAt: record.copiedAt } : {}) };
+  const diff: SystemDiff = { namespace: record.namespace, title: record.title, changed: [], removed: [], unrecorded: [], invalid: [], ...(record.copiedAt ? { copiedAt: record.copiedAt } : {}) };
   const found = sourceProject(record.artifact, root, from);
   if (!found.project) return { diff: { ...diff, skipped: found.reason }, record };
   diff.source = dirname(found.project);
@@ -176,7 +192,9 @@ function compare(project: string, root: string, record: SystemRecord, from?: str
     const a = statSync(mine);
     const b = statSync(theirs);
     if (a.size > MAX_FILE_BYTES || b.size > MAX_FILE_BYTES) continue;
-    if (a.size !== b.size || !readFileSync(mine).equals(readFileSync(theirs))) diff.changed.push(rel);
+    if (a.size === b.size && readFileSync(mine).equals(readFileSync(theirs))) continue;
+    diff.changed.push(rel);
+    if (/\.json$/i.test(rel) && !parses(theirs)) diff.invalid.push(rel);
   }
   return { diff, record, files: files.sort() };
 }
@@ -216,6 +234,7 @@ export function staleCopyFindings(root: string, type: TypeName): CheckFinding[] 
   for (const diff of compareSystems(join(root, 'project'), root, indexFile)) {
     if (diff.changed.length === 0 && diff.removed.length === 0) continue;
     const parts: string[] = [];
+    if (diff.invalid.length) parts.push(`${diff.invalid.join(', ')} does not parse in the source, so ds-sync waits for it`);
     if (diff.changed.length) parts.push(`${diff.changed.length} changed (${diff.changed.slice(0, 3).join(', ')}${diff.changed.length > 3 ? ', …' : ''})`);
     if (diff.removed.length) parts.push(`${diff.removed.length} gone from the source`);
     findings.push({
@@ -252,7 +271,8 @@ function stamp(project: string, indexFile: string, updates: Map<string, { copied
  * Copies every changed file again (bytes as they are), then stamps the
  * records that changed and records which of the copy's files came from the
  * source (`files`). A record whose files and copy are unchanged is left as
- * it is. `check`: only compare.
+ * it is, and so is a system with an `invalid` file: nothing of it is copied
+ * or stamped. `check`: only compare.
  */
 export function syncSystems(root: string, type: TypeName, opts: { namespace?: string; from?: string; check?: boolean } = {}): SyncResult[] {
   const indexFile = SYSTEM_RECORD_INDEX[type];
@@ -264,7 +284,7 @@ export function syncSystems(root: string, type: TypeName, opts: { namespace?: st
   const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   for (const { diff, record, files } of comparisons) {
     const result: SyncResult = { ...diff, copied: [] };
-    if (!opts.check && diff.source && !diff.missing) {
+    if (!opts.check && diff.source && !diff.missing && diff.invalid.length === 0) {
       for (const rel of diff.changed) {
         const target = join(project, 'ds', diff.namespace, ...rel.split('/'));
         const temp = `${target}.${randomUUID()}.tmp`;

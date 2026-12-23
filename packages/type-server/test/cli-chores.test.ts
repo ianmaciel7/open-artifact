@@ -252,6 +252,45 @@ describe('CLI chores', () => {
     assert.deepEqual(JSON.parse((await run('ds-sync', copy, 'retire', '--check', '--json')).out.join('\n')).systems[0].removed, ['components/Old/README.md']);
   });
 
+  it('holds a sync while a source JSON file does not parse, so the copy keeps its last version', async () => {
+    const system = join(dir, 'Broken');
+    const copy = join(dir, 'BrokenDesign');
+    await writeFiles(system, {
+      'project/design-system.json': '{"v":1,"title":"Broken"}',
+      'project/tokens.json': '{"color":',
+      'project/README.md': 'Broken, new',
+    });
+    const project = join(copy, 'project');
+    await writeFiles(project, TYPES.design.scaffold('Copy', project));
+    await writeFiles(project, { 'ds/broken/tokens.json': '{"color":"old"}', 'ds/broken/README.md': 'Broken' });
+    const index = join(project, 'canvas.json');
+    const canvas = JSON.parse(await readFile(index, 'utf8'));
+    canvas.designSystems = [{ title: 'Broken', namespace: 'broken', artifact: system }];
+    await writeFile(index, `${JSON.stringify(canvas, null, 2)}\n`);
+    const before = await readFile(index, 'utf8');
+
+    // The source is mid-edit (or broken): its tokens.json is cut off. Nothing is copied, not even the README that is fine.
+    const check = await run('ds-sync', copy, 'broken', '--check', '--json');
+    assert.equal(check.code, 1);
+    const listed = JSON.parse(check.out.join('\n')).systems[0];
+    assert.deepEqual(listed.invalid, ['tokens.json']);
+    const held = await run('ds-sync', copy, 'broken');
+    assert.equal(held.code, 1, 'a held sync exits 1');
+    assert.match(held.out.join('\n'), /held +ds\/broken\/ \(Broken\): tokens\.json does not parse in the source; nothing was copied/);
+    assert.equal(await readFile(join(project, 'ds/broken/tokens.json'), 'utf8'), '{"color":"old"}');
+    assert.equal(await readFile(join(project, 'ds/broken/README.md'), 'utf8'), 'Broken', 'the copy changes all at once or not at all');
+    assert.equal(await readFile(index, 'utf8'), before, 'the record is not stamped');
+    const stale = (await runCheck(copy, 'design')).findings.find((f) => f.file === 'ds/broken/');
+    assert.match(stale?.message ?? '', /tokens\.json does not parse in the source/);
+
+    // Once the source parses again, the sync goes through.
+    await writeFiles(system, { 'project/tokens.json': '{"color":"new"}' });
+    const sync = await run('ds-sync', copy, 'broken');
+    assert.equal(sync.code, 0, sync.out.join('\n'));
+    assert.equal(await readFile(join(project, 'ds/broken/tokens.json'), 'utf8'), '{"color":"new"}');
+    assert.equal(await readFile(join(project, 'ds/broken/README.md'), 'utf8'), 'Broken, new');
+  });
+
   it('records files on a legacy CRLF, indented canvas and deck without changing their layout', async () => {
     const source = join(dir, 'LayoutSource');
     await writeFiles(source, { 'project/design-system.json': '{"v":1,"title":"Layout"}', 'project/tokens.json': '{"color":"same"}' });
