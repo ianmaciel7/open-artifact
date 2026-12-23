@@ -17,6 +17,13 @@ export const FRAME_STUBBED_CAPABILITIES: Readonly<Record<string, string>> = Obje
   paste: 'capability_disabled',
 });
 
+/**
+ * A declared name that is no capability of the page (`use("dev")` gives it null, as any name it is not granted): it
+ * turns on the Dev panel of the frame's own shell for that artifact (server-sdk `frame/dev.ts`), which a site shows
+ * to the artifact's owner alone while no link or public access reaches the artifact.
+ */
+export const FRAME_DEV_CAPABILITY = 'dev';
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**

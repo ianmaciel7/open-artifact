@@ -21,6 +21,7 @@ import { REMOTE_NOTE } from '../src/core/mcp/tools.ts';
 import { contentOriginOf, verifyPageToken } from '../src/core/page-token.ts';
 import type { UserRecord } from '../src/core/types.ts';
 import { copyArtifactFolder } from '../src/node/copy.ts';
+import { BlobStore, blobClaims } from '../../server-sdk/src/frame/files.ts';
 import { nodeMcpServices } from '../src/node/mcp.ts';
 import { makeMcpHost, type McpHost } from './mcp-fixture.ts';
 
@@ -1126,6 +1127,76 @@ describe('MCP tools', () => {
       assert.equal(removed.length >= 1, true);
       assert.equal(await host.catalog.countOwnedArtifacts(ada.id), beforeOwned);
       await assert.rejects(readFile(join(rootOf(removed[removed.length - 1]), '.artifact.json')));
+    } finally {
+      delete host.services.copyPage;
+      delete host.services.removeArtifact;
+    }
+  });
+
+  it('copies assets of a design system, a whiteboard and a page with their bytes and ids, without the source\'s uploader claims', async () => {
+    const rootOf = (id: string): string => join(host.dataDir, 'artifacts', id);
+    host.services.copyPage = ({ source, id, title, type }) =>
+      copyArtifactFolder({ rooms: { rootOf }, files: host.services.files, source, id, title, type: type ?? 'page', pages: true });
+    host.services.removeArtifact = async (id: string) => {
+      await rm(rootOf(id), { recursive: true, force: true });
+    };
+    try {
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+      const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+      for (const type of ['design-system', 'whiteboard', 'page']) {
+        const source = await host.artifact(ada, { 'index.html': '<h1>Assets</h1>' }, { type, title: `Assets ${type}` });
+        const store = new BlobStore(rootOf(source.id));
+        // Two people claim the same bytes (one asset); an older record names a single uploader; one record has no claim.
+        const shared = store.upload(png, 'image/png', 'user-a');
+        store.upload(png, 'image/png', 'user-b');
+        assert.deepEqual(blobClaims(store.meta(shared.id)!), ['user-a', 'user-b']);
+        const legacy = store.upload(svg, 'image/svg+xml');
+        const legacyRecord = join(rootOf(source.id), '_blobs', `${legacy.id}.json`);
+        await writeFile(legacyRecord, `${JSON.stringify({ ...JSON.parse(await readFile(legacyRecord, 'utf8')), uploader: 'user-c' })}\n`);
+        const unclaimed = Buffer.from('{"contentType":"image/png","sizeBytes":3}\n');
+        const unclaimedId = 'ab'.repeat(16);
+        await writeFile(join(rootOf(source.id), '_blobs', unclaimedId), Buffer.from([1, 2, 3]));
+        await writeFile(join(rootOf(source.id), '_blobs', `${unclaimedId}.json`), unclaimed);
+        const brokenId = 'cd'.repeat(16);
+        await writeFile(join(rootOf(source.id), '_blobs', brokenId), Buffer.from([4]));
+        await writeFile(join(rootOf(source.id), '_blobs', `${brokenId}.json`), '{not json');
+        await writeFile(join(rootOf(source.id), '.artifact.json'), JSON.stringify({ id: source.id, type, title: `Assets ${type}` }));
+        const sourceRecords = new Map<string, string>();
+        for (const id of [shared.id, legacy.id, unclaimedId, brokenId]) sourceRecords.set(id, await readFile(join(rootOf(source.id), '_blobs', `${id}.json`), 'utf8'));
+
+        const copied = await host.tool(adaToken, 'Artifact', { action: 'copy', url: `open-artifacts://artifact/${source.id}`, copy_key: `assets-${type}-1` });
+        assert.ok(!copied.error, JSON.stringify(copied));
+        const copyId = idOf(copied.url);
+        assert.notEqual(copyId, source.id);
+        const copyStore = new BlobStore(rootOf(copyId));
+        // The same asset ids and bytes (content-addressed), so every /_blob/<id> reference still renders.
+        assert.deepEqual(await readFile(join(rootOf(copyId), '_blobs', shared.id)), png);
+        assert.deepEqual(await readFile(join(rootOf(copyId), '_blobs', legacy.id)), svg);
+        assert.deepEqual(copyStore.list().assets.map((a) => a.id).sort(), store.list().assets.map((a) => a.id).sort());
+        // No claim travels: the copy's owner holds every asset, and the source's uploaders cannot delete one as their own.
+        for (const id of [shared.id, legacy.id]) {
+          const meta = copyStore.meta(id)!;
+          assert.deepEqual(blobClaims(meta), [], `${type} ${id}`);
+          assert.equal('uploaders' in meta || 'uploader' in meta, false);
+          const before = JSON.parse(sourceRecords.get(id)!);
+          assert.equal(meta.contentType, before.contentType);
+          assert.equal(meta.sizeBytes, before.sizeBytes);
+          assert.equal(meta.createdAt, before.createdAt);
+        }
+        assert.throws(() => copyStore.delete(shared.id, 'user-a'), /Only whoever uploaded/);
+        assert.throws(() => copyStore.delete(legacy.id, 'user-c'), /Only whoever uploaded/);
+        // A record with no claim, and one the assets capability cannot read, are copied byte for byte.
+        assert.equal(await readFile(join(rootOf(copyId), '_blobs', `${unclaimedId}.json`), 'utf8'), sourceRecords.get(unclaimedId));
+        assert.equal(await readFile(join(rootOf(copyId), '_blobs', `${brokenId}.json`), 'utf8'), sourceRecords.get(brokenId));
+        // The source keeps its claims.
+        assert.deepEqual(blobClaims(store.meta(shared.id)!), ['user-a', 'user-b']);
+        assert.deepEqual(blobClaims(store.meta(legacy.id)!), ['user-c']);
+        for (const [id, text] of sourceRecords) assert.equal(await readFile(join(rootOf(source.id), '_blobs', `${id}.json`), 'utf8'), text);
+        // A retry of the same request is the same copy.
+        const retried = await host.tool(adaToken, 'Artifact', { action: 'copy', url: `open-artifacts://artifact/${source.id}`, copy_key: `assets-${type}-1` });
+        assert.equal(retried.reused, true);
+        assert.equal(retried.url, copied.url);
+      }
     } finally {
       delete host.services.copyPage;
       delete host.services.removeArtifact;
