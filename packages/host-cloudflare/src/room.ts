@@ -51,7 +51,9 @@ import type { LinkFile, LinkWrite, LinkWriteResult, OpenArtifactsErrorCode } fro
 import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import {
   archiveEntries,
+  ArchiveNameClash,
   ArchiveTooLarge,
+  checkArchiveNames,
   createTypeServer,
   importArchive as unpackArchive,
   readArtifactTitle,
@@ -499,7 +501,7 @@ export class ArtifactRoom {
 
   /**
    * The folder as an export zip, streamed (what the Shell's Export tab downloads). `folder` names the zip's top folder
-   * (the Node host names it by the title; default the id). `head`: only check it can be zipped (413 when too big) and
+   * (the Node host names it by the title; default the id). `head`: only check it can be zipped (413 when too big, 409 when two names would land on one file) and
    * answer null. `forOthers`: not for the owner, so without their Dev panel notes.
    */
   async archive(options: { folder?: string; head?: boolean; forOthers?: boolean } = {}): Promise<ReadableStream<Uint8Array> | null> {
@@ -511,8 +513,11 @@ export class ArtifactRoom {
     try {
       entries = await archiveEntries(root);
       if (options.forOthers) entries = await withoutDevNotes(entries);
+      // Before the stream: a clash found by `writeZip` would only abort a download that had already answered 200.
+      checkArchiveNames(entries);
     } catch (error) {
       if (error instanceof ArchiveTooLarge) throw roomError('too_large', error.message, 413);
+      if (error instanceof ArchiveNameClash) throw roomError('conflict', error.message, 409);
       throw error;
     }
     if (options.head) return null;

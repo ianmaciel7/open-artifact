@@ -48,7 +48,7 @@ describe('liveScript', () => {
  * the frame's error boundary as React does: one instance per key (a new key remounts it), `getDerivedStateFromError`
  * and `componentDidCatch` when its child throws, and a boundary in its failed state renders nothing.
  */
-function bootFrame(script: string, components: Record<string, (props: Record<string, unknown>) => unknown> = { Button: () => null }) {
+function bootFrame(script: string, components: Record<string, unknown> | null = { Button: () => null }) {
   const posted: Record<string, unknown>[] = [];
   const renders: Record<string, unknown>[] = [];
   const listeners: ((event: { source: unknown; data: unknown }) => void)[] = [];
@@ -75,7 +75,10 @@ function bootFrame(script: string, components: Record<string, (props: Record<str
     let instance: Boundary | null = null;
     let key: unknown;
     const leaf = (element: Element): void => {
-      (element.type as (props: Record<string, unknown>) => unknown)(element.props);
+      // A memo or forwardRef component is an object holding the function React calls.
+      const exotic = element.type as { type?: unknown; render?: unknown };
+      const call = typeof element.type === 'function' ? element.type : (exotic.type ?? exotic.render);
+      (call as (props: Record<string, unknown>) => unknown)(element.props);
       renders.push(plain(element.props));
     };
     return {
@@ -103,7 +106,8 @@ function bootFrame(script: string, components: Record<string, (props: Record<str
       },
     };
   };
-  const window: Record<string, unknown> = { React, ReactDOM: { createRoot }, DS: components };
+  // `null` stands for a bundle that never set its namespace.
+  const window: Record<string, unknown> = { React, ReactDOM: { createRoot }, DS: components ?? undefined };
   const context = {
     window,
     parent,
@@ -259,5 +263,56 @@ describe('live props render errors', () => {
     frame.deliver(sent.at(-1));
     assert.deepEqual(link.receive(errors(frame.posted).at(-1)), { error: 'Button cannot be boom' }, 'an error of the latest props is shown');
     assert.deepEqual(link.receive({ openArtifactsPreviewError: 'React is not loaded', id: 'live-1.1' }), { error: 'React is not loaded' }, 'an error of the document itself is always shown');
+  });
+});
+
+describe('live props export check', () => {
+  const errors = (frame: ReturnType<typeof bootFrame>) => frame.posted.filter((m) => 'openArtifactsPreviewError' in m).map((m) => String(m['openArtifactsPreviewError']));
+
+  it('says the bundle did not set its namespace when window.<namespace> is missing', () => {
+    const frame = bootFrame(liveScript('DS', 'Button', {}, 'x'), null);
+    assert.deepEqual(frame.renders, []);
+    const [error, ...more] = errors(frame);
+    assert.equal(more.length, 0);
+    assert.match(error!, /window\.DS is not set/);
+    assert.match(error!, /components\/bundle\.js/);
+  });
+
+  it('names what the namespace does export when the component is not among them', () => {
+    const frame = bootFrame(liveScript('DS', 'Button', {}, 'x'), { Badge: () => null, Card: () => null });
+    assert.deepEqual(frame.renders, []);
+    const [error] = errors(frame);
+    assert.match(error!, /Button is not on window\.DS/);
+    assert.match(error!, /Badge, Card/);
+  });
+
+  it('refuses an export that is not a component instead of rendering it as an HTML element', () => {
+    // React renders a string type as a plain element: `"button"` would show a native button, an imitation of the real one.
+    for (const value of ['button', 42, { label: 'Button' }, null]) {
+      const frame = bootFrame(liveScript('DS', 'Button', { children: 'Go' }, 'x'), { Button: value });
+      assert.deepEqual(frame.renders, [], `nothing renders for ${JSON.stringify(value)}`);
+      const [error] = errors(frame);
+      assert.match(error!, /window\.DS\.Button is not a React component/, `the error for ${JSON.stringify(value)}`);
+    }
+  });
+
+  it('renders a memo or forwardRef component', () => {
+    const inner = (props: Record<string, unknown>) => props;
+    for (const kind of ['react.memo', 'react.forward_ref']) {
+      const component = kind === 'react.memo' ? { $$typeof: Symbol.for(kind), type: inner } : { $$typeof: Symbol.for(kind), render: inner };
+      const frame = bootFrame(liveScript('DS', 'Button', { size: 'sm' }, 'x'), { Button: component });
+      assert.deepEqual(errors(frame), [], kind);
+      assert.deepEqual(frame.renders, [{ size: 'sm' }], kind);
+    }
+  });
+
+  it('checks the export again on the next props, so a bundle that sets it late renders', () => {
+    const components: Record<string, unknown> = {};
+    const frame = bootFrame(liveScript('DS', 'Button', {}, 'x'), components);
+    assert.equal(errors(frame).length, 1);
+    components['Button'] = () => null;
+    frame.deliver({ id: 'x', openArtifactsProps: { size: 'lg' }, rev: 1 });
+    assert.deepEqual(frame.renders, [{ size: 'lg' }]);
+    assert.equal(errors(frame).length, 1, 'no new error');
   });
 });

@@ -1100,6 +1100,11 @@ suite becomes a source and the first dialog has none.
 - Its writes are refused, the vote included that the page's own rules let every level make; so are the write and event routes asked with the token. The owner's open page does not change, and another artifact is not read.
 - Each address has a page host of its own, and both answer 403 once the address ends (`OA_TEST_SNAPSHOT_TTL_SECONDS=60` for this run). `OA_E2E_SHOTS=<folder>` saves the pictures.
 
+**The way back from the MCP consent page** (`mcp-consent-redirect.test.mjs`, Chrome only)
+
+- The MCP handler behind https (a throwaway certificate made with `openssl`; without it the suite is skipped), and a made-up web client whose callback redirects to another origin. After **Allow** Chrome arrives there by itself, the callback is asked once, and its code gives a token that lists the tools; after **Deny** it arrives with `access_denied`; **Continue** arrives where the page does not go on by itself.
+- The answer the site gave before (a redirect, the callback's origin in `form-action`) is stopped at the second origin with the consent page still showing (#107).
+
 **A content origin with a label suffix** (`host-content-suffix.test.mjs`, Chrome only)
 
 - A Node host started from source with `OA_CONTENT_ORIGIN=http://{id}-oa.content.localhost:<port>` (no daemon): its start says pages are on, on `<id>--<opaque>-oa.content.localhost` hosts.
