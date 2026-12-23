@@ -88,6 +88,38 @@ describe('MCP tools', () => {
     assert.equal(await readFile(join(host.dataDir, 'artifacts', artifact.id, path), 'utf8'), 'different');
   });
 
+  it('attaches a ChatGPT file only to a restricted design, and checks again after the download', async (t) => {
+    const filename = 'exam-answer-sheet.pdf';
+    const bytes = Buffer.from('%PDF-1.7\nsynthetic-test\n%%EOF\n');
+    const file = { file_id: 'file_test', download_url: 'https://files.oaiusercontent.com/test.pdf?signature=synthetic', mime_type: 'application/pdf' };
+    const fetched: string[] = [];
+    let duringDownload: (() => Promise<unknown>) | undefined;
+    t.mock.method(host.services.cimd, 'fetch', async (input: string) => {
+      fetched.push(input);
+      await duringDownload?.();
+      return new Response(new Uint8Array(bytes), { headers: { 'content-type': 'application/pdf', 'content-length': String(bytes.length) } });
+    });
+    const attach = async (id: string, message: RegExp): Promise<void> => {
+      const refused = await host.tool(adaToken, 'ArtifactUploadFile', { url: 'open-artifacts://artifact/' + id, filename, file });
+      assert.match(String((refused.error as { message: string } | undefined)?.message), message, JSON.stringify(refused));
+      await assert.rejects(readFile(join(host.dataDir, 'artifacts', id, 'project/documents', filename)), { code: 'ENOENT' });
+    };
+
+    const shared = await host.artifact(ada, {}, { type: 'design' });
+    await host.catalog.setGeneralAccess(shared.id, 'link');
+    await attach(shared.id, /requires a restricted design artifact/);
+
+    const board = await host.artifact(ada, {}, { type: 'whiteboard' });
+    assert.equal((await host.catalog.getArtifact(board.id))?.generalAccess, 'restricted');
+    await attach(board.id, /requires a restricted design artifact/);
+    assert.equal(fetched.length, 0, 'refused before any download');
+
+    const opened = await host.artifact(ada, {}, { type: 'design' });
+    duringDownload = () => host.catalog.setGeneralAccess(opened.id, 'link');
+    await attach(opened.id, /no longer a restricted design/);
+    assert.equal(fetched.length, 1);
+  });
+
   it('privately imports selected native ZIP and TAR.GZ chat attachments and replays the original artifact', async (t) => {
     const folder = await host.catalog.createFolder({ name: 'Archive fixture destination', createdBy: ada.id });
     const other = await host.catalog.createFolder({ name: 'Archive fixture inaccessible', createdBy: bo.id });
