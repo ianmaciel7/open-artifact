@@ -540,7 +540,13 @@ export function assetGroupOf(path: string): { group: string; name: string } {
   return slash === -1 ? { group: 'Other', name: rest } : { group: rest.slice(0, slash), name: rest.slice(slash + 1) };
 }
 
-/** Uploads restored to their logical paths when an exported system has no physical copy. */
+/**
+ * Uploads restored to their logical paths when an exported system has no
+ * physical copy. When several records name one path, the first one the Assets
+ * view lists wins (groups in index order, then top-level `blobs`), so the
+ * bytes served match the tile and `manifest.json`; `check` reports such
+ * conflicts.
+ */
 export function indexedUploads(index: SystemIndex): Map<string, AssetRecord> {
   const uploads = new Map<string, AssetRecord>();
   const collect = (entries: Record<string, unknown>, prefix: string) => {
@@ -548,11 +554,14 @@ export function indexedUploads(index: SystemIndex): Map<string, AssetRecord> {
       const record = value as AssetRecord | null;
       if (!record || typeof record.name !== 'string' || !/^[0-9a-f]{32}$/.test(record.blob)) continue;
       const path = prefix + record.name;
-      if (!pathProblem(path) && (path.startsWith('assets/') || path.startsWith('fonts/'))) uploads.set(path, record);
+      if (!pathProblem(path) && (path.startsWith('assets/') || path.startsWith('fonts/')) && !uploads.has(path)) uploads.set(path, record);
     }
   };
+  for (const key of new Set([...index.groups, ...Object.keys(index.assetGroups)])) {
+    const group = index.assetGroups[key];
+    if (group) collect(group.files, `assets/${group.name}/`);
+  }
   collect(index.blobs, '');
-  for (const group of Object.values(index.assetGroups)) collect(group.files, `assets/${group.name}/`);
   return uploads;
 }
 
