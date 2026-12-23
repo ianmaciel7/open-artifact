@@ -1002,6 +1002,11 @@ describe('MCP tools', () => {
             'db/board/claim-user1.json': '{"claim":true}',
             'db/board/timer.json': '{"endsAt":1}',
             'db/data/cache.json': '{"ephemeral":true}',
+            'db/shared/a.json': JSON.stringify({ picture: '2'.repeat(32) }),
+            'db/dev_notes/n1.json': JSON.stringify({ text: 'Private', photos: ['1'.repeat(32), '2'.repeat(32)] }),
+            [`_blobs/${'1'.repeat(32)}`]: blobBytes,
+            [`_blobs/${'1'.repeat(32)}.json`]: JSON.stringify({ contentType: 'image/png' }),
+            [`_blobs/${'2'.repeat(32)}.png`]: blobBytes,
           },
           marker: { type: 'page', capabilities: { frames: { allow: true } } },
           verify: async (copyId) => {
@@ -1014,7 +1019,11 @@ describe('MCP tools', () => {
               await readFile(join(rootOf(copyId), 'db/board/state.json'), 'utf8'),
               '{"ok":true}',
             );
+            assert.deepEqual(await readFile(join(rootOf(copyId), `_blobs/${'2'.repeat(32)}.png`)), blobBytes, 'a picture the page uses too');
             for (const skipped of [
+              'db/dev_notes/n1.json',
+              `_blobs/${'1'.repeat(32)}`,
+              `_blobs/${'1'.repeat(32)}.json`,
               'comments.json',
               'history/001.json',
               '_agent/session.json',

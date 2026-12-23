@@ -34,7 +34,7 @@ Each is `/api/open-artifacts.<name>` on the daemon (`WEB_SHARE_ROUTES`). They ar
 | `webshare.signin.cancel` | `{ endpoint? }` | `{ cancelled }` |
 | `webshare.signout` | `{ endpoint? }` | `{ endpoint, signedOut, revoked }`: revoked at the service when it answered, forgotten here in any case. |
 | `webshare.status` | `GET ?id=` | `WebShareStatusView`: `share` as kept here (or `null`), `progress` of the upload under way or last, `auto` (`on`, `next_at`, `last_error`, `code`). |
-| `webshare.facts` | `GET ?id=` | `WebShareFacts`: files and bytes that would go, `left_out` (history, comments, agent, hidden, unservable), `can_share` with the `refusal`, the `viewer`, `limits`, `terms_url`, `privacy_url`. What a confirmation shows. |
+| `webshare.facts` | `GET ?id=` | `WebShareFacts`: files and bytes that would go, `left_out` (history, comments, Dev panel notes, agent, hidden, unservable), `can_share` with the `refusal`, the `viewer`, `limits`, `terms_url`, `privacy_url`. What a confirmation shows. |
 | `webshare.start` | `{ id, allow_copy?, title? }` | `WebShareStatusView` once the first revision is committed. For an artifact whose share was taken down and that the service has since restored, the revision goes to that share (`POST /shares/<id>/contents`), so its link is the same: restored `pending` (its files were gone), it goes live with this revision; restored `live` (its files were kept), the share is first taken back as `webshare.refresh` takes it back, and this is a new revision of it (`allow_copy`, when given, is sent to it). |
 | `webshare.update` | `{ id }` | `WebShareStatusView` once the new revision is committed. |
 | `webshare.stop` | `{ id }` | `WebShareStatusView` with `share: null`. |

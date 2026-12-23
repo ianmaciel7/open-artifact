@@ -23,7 +23,7 @@
 | `webshare.signin.cancel` | `{ endpoint? }` | `{ cancelled }` |
 | `webshare.signout` | `{ endpoint? }` | `{ endpoint, signedOut, revoked }`：服务有回应就在那边吊销，本机无论如何都会忘掉。 |
 | `webshare.status` | `GET ?id=` | `WebShareStatusView`：本机保存的 `share`（或 `null`）、正在进行或最近一次上传的 `progress`、`auto`（`on`、`next_at`、`last_error`、`code`）。 |
-| `webshare.facts` | `GET ?id=` | `WebShareFacts`：会发送的文件数和字节数、`left_out`（历史、评论、agent、隐藏、无法提供）、`can_share` 及 `refusal`、`viewer`、`limits`、`terms_url`、`privacy_url`。确认界面显示的就是这些。 |
+| `webshare.facts` | `GET ?id=` | `WebShareFacts`：会发送的文件数和字节数、`left_out`（历史、评论、Dev 面板笔记、agent、隐藏、无法提供）、`can_share` 及 `refusal`、`viewer`、`limits`、`terms_url`、`privacy_url`。确认界面显示的就是这些。 |
 | `webshare.start` | `{ id, allow_copy?, title? }` | 第一个版本提交后的 `WebShareStatusView`。如果作品的分享被下架、之后又被服务恢复，新版本会发到那个分享上（`POST /shares/<id>/contents`），所以链接不变：恢复成 `pending`（文件已经没了）时，它随这个版本上线；恢复成 `live`（文件还在）时，先像 `webshare.refresh` 那样把分享收回来，这次是它的一个新版本（给了 `allow_copy` 就一并发给它）。 |
 | `webshare.update` | `{ id }` | 新版本提交后的 `WebShareStatusView`。 |
 | `webshare.stop` | `{ id }` | `share: null` 的 `WebShareStatusView`。 |
