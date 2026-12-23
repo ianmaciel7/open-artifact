@@ -24,7 +24,7 @@
 
 
 import type { ChromeAction, ChromeCommand, ChromeExportItem, ChromeFormat, ChromeReport, ChromeWhy, PageToShell, ShellToPage, TranslateStatus } from '@openartifactsai/protocol';
-import type { CapErrorBody, DevAndamento, DevCard, DevCardStatus, DevDuvida, DevDuvidasPage, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
+import type { CapErrorBody, DevAndamento, DevCard, DevCardStatus, DevDuvida, DevDuvidasPage, DevNote, DevNotePlace, DevNotes, DevNoteStatus, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
 import type { FrameCommentsUi, PageThread } from './comments-ui/main.tsx';
 import type { McpShellHost, McpShellModule } from './mcp-shell.ts';
 
@@ -462,6 +462,8 @@ type Any = any;
       if (comments.on) toPage({ __open_artifacts_comments: true, op: 'mode', on: true });
       // …and one reloaded while inspecting, into inspect mode.
       if (inspect.on) sendInspect();
+      // The page that was asked for a place is gone.
+      stopPointing(true);
       void refreshThreads();
       return;
     }
@@ -547,6 +549,7 @@ type Any = any;
     if (m.__frame_nav === true && typeof m.url === 'string') return openFromPage(m);
     if (m.__frame_blocked === true) return tellBlocked(m.kind);
     if (m.__frame_host_key === true) return hostKey(m.id);
+    if (m.__open_artifacts_pointed === true) return onPointed(m);
     if (m.__frame_inspect === true) {
       // The page left inspect mode (Esc) or showed or hid the grid (G).
       inspect.on = m.on === true;
@@ -614,7 +617,7 @@ type Any = any;
   let lastOpened = 0;
   /**
    * Opens a link the page handed over: a web page in a new tab, an email or phone link in its app, a fragment of the
-   * page in a new tab of this shell. Only right after the person's own click, and never while commenting.
+   * page in a new tab of this shell. Only right after the person's own click, and never while commenting or pointing.
    *
    * Nothing but the fragment for the page of a type somebody else wrote (`outsideLinks: false`): the message is the
    * page's word, and a click anywhere in it would otherwise let its script send what it read to any address. The
@@ -622,7 +625,7 @@ type Any = any;
    */
   function openFromPage(m: Any): void {
     const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
-    if (comments.on || activation?.isActive === false) return;
+    if (comments.on || dev.pointing || activation?.isActive === false) return;
     let url: URL;
     try {
       url = new URL(m.url);
@@ -1562,7 +1565,7 @@ type Any = any;
       // Older Shells list these by label (`exports` / `export`); newer ones use `formats`.
       exports: exportItems().length > 0,
       ...snapshotChrome(snap),
-      // Only where the Dev panel is this viewer's and has something to show: the Shell's bar then has its button.
+      // Only where the Dev panel is this viewer's: the Shell's bar then has its button.
       ...(devShown() ? { dev: { open: dev.open } } : {}),
     };
     if (shellPrints()) report.formats = [{ format: SHELL_PRINT }];
@@ -1737,6 +1740,8 @@ type Any = any;
     if (!session?.comments?.available) return;
     on = !!on;
     if (on === comments.on) return;
+    // One of the two takes the page's clicks at a time.
+    if (on) stopPointing(false);
     comments.on = on;
     if (!on) {
       closeCard();
@@ -1962,13 +1967,14 @@ type Any = any;
    * says the panel is there and whether it is open, `chrome_cmd {cmd: 'dev'}` opens and closes it): this shell's own
    * button, at the bottom left, is then hidden. Without such a Shell (none, or an older one) it is as before.
    *
-   * The panel has tabs, and always opens on the first: "Para você" (those questions) and "Andamento" (the agent's
-   * work as its `andamento` documents say it, by status, and when an agent last read the owner's words:
-   * `GET api/frame/dev/andamento`, read only).
+   * The panel has tabs, and always opens on the first: "Para você" (those questions); "Notas" (what the owner found
+   * wrong, written here as one new document of `dev_notes` each, `POST api/frame/dev/notes`, and what the agent made
+   * of it: `GET api/frame/dev/notes`); and "Andamento" (the agent's work as its `andamento` documents say it, by
+   * status, and when an agent last read the owner's words: `GET api/frame/dev/andamento`, read only).
    *
-   * Nothing of the panel is in the document until the session says it is this viewer's and the collection holds
-   * documents (`session.dev.duvidas`), and the server refuses the read and the write to anyone else whatever this
-   * script does. Its words are in Portuguese, as the questions are.
+   * Nothing of the panel is in the document until the session says it is this viewer's (`session.dev`; questions or
+   * not, a note can be written), and the server refuses the reads and the writes to anyone else whatever this script
+   * does. Its words are in Portuguese, as the questions are.
    */
   const DEV_DUVIDAS = 'duvidas';
   const DEV_PAGE = 50;
@@ -1994,10 +2000,29 @@ type Any = any;
   const DEV_NOTE_WORK = 'Só leitura: o trabalho do agente, como ele mesmo registrou.';
   const DEV_ANDAMENTO = 'andamento';
   const DEV_LEITURA = 'meta/leitura';
+  const DEV_NOTES = 'dev_notes';
+  /** The longest note the field takes (the server's limit, dev-notes.ts). */
+  const DEV_NOTE_MAX = 4000;
+  /** The pictures a note takes: how many, of what kinds and how big (the server's limits, dev-notes.ts and files.ts). */
+  const DEV_PHOTOS_MAX = 10;
+  const DEV_PHOTO_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+  const DEV_PHOTO_BYTES = 20 * 1024 * 1024;
+  /** The longest of each of a place's texts (the server's limits, dev-notes.ts). */
+  const DEV_PLACE_MAX = { path: 1000, label: 200, detail: 1500 };
+  /** What each tab says above its list, before anything of it is read. */
+  const DEV_NOTE_OF: Record<DevTab, string> = { voce: DEV_NOTE_READ, notas: 'O que você achou de errado, e o que o agente fez com cada nota.', andamento: DEV_NOTE_WORK };
+  const DEV_FAILED: Record<DevTab, string> = {
+    voce: 'Não foi possível carregar as dúvidas.',
+    notas: 'Não foi possível carregar as notas.',
+    andamento: 'Não foi possível carregar o andamento.',
+  };
+  /** A note's status, as the panel says it. */
+  const DEV_NOTE_STATUS: Record<DevNoteStatus, string> = { new: 'Nova', seen: 'Vista', fixing: 'Em conserto', fixed: 'Consertada' };
   /** The panel's tabs, in order: it opens on the first. */
-  type DevTab = 'voce' | 'andamento';
+  type DevTab = 'voce' | 'notas' | 'andamento';
   const DEV_TABS: readonly (readonly [DevTab, string])[] = [
     ['voce', 'Para você'],
+    ['notas', 'Notas'],
     ['andamento', 'Andamento'],
   ];
   /** The agent's work by status, in the order shown, and how many cards of each show before "Ver mais". */
@@ -2018,6 +2043,14 @@ type Any = any;
     /** The work last read, drawn again when a group is opened whole; and the groups that are. */
     cards: null as DevAndamento | null,
     more: new Set<DevCardStatus>(),
+    /** The new note's form, made once and kept as it is while the lists are drawn again, or the panel is closed. */
+    compose: null as DevCompose | null,
+    /** The notes already handled are shown. */
+    history: false,
+    /** The name of the asking for a place on the page, while the person is choosing one: the page gives it back. */
+    pointing: null as string | null,
+    /** What is shown instead of the panel meanwhile. */
+    pointBar: null as HTMLElement | null,
     open: false,
     /** Numbers the reads: only the latest one draws. */
     read: 0,
@@ -2046,9 +2079,9 @@ type Any = any;
     return el;
   }
 
-  /** Whether the panel is this viewer's and has something to show: the session's word, never this script's own. */
+  /** Whether the panel is this viewer's: the session's word, never this script's own. */
   function devShown(): boolean {
-    return !!session?.dev?.duvidas && !session.snapshot;
+    return !!session?.dev && !session.snapshot;
   }
 
   /** Whether the outer Shell's bar has the Dev button, so this shell shows none of its own. */
@@ -2074,7 +2107,7 @@ type Any = any;
     button.lang = 'pt-BR';
     button.setAttribute('aria-expanded', 'false');
     button.setAttribute('aria-controls', 'devPanel');
-    button.setAttribute('aria-label', 'Dev: abrir as dúvidas abertas');
+    button.setAttribute('aria-label', 'Dev: abrir o painel');
     button.addEventListener('click', () => openDev());
 
     const panel = devEl('aside', 'dev-panel');
@@ -2119,6 +2152,17 @@ type Any = any;
     body.id = 'devBody';
     body.setAttribute('role', 'tabpanel');
     panel.append(head, tabs, note, body);
+    // A picture dropped anywhere on the panel joins the note; any other file does nothing (the browser would open it here).
+    const holdsFiles = (ev: Event): boolean => [...((ev as DragEvent).dataTransfer?.types ?? [])].includes('Files');
+    panel.addEventListener('dragover', (ev) => {
+      if (holdsFiles(ev)) ev.preventDefault();
+    });
+    panel.addEventListener('drop', (ev) => {
+      if (!holdsFiles(ev)) return;
+      ev.preventDefault();
+      const made = dev.compose;
+      if (dev.tab === 'notas' && made && dev.body?.contains(made.form)) addDevPhotos(made, [...((ev as DragEvent).dataTransfer?.files ?? [])]);
+    });
 
     document.body.append(button, panel);
     dev.button = button;
@@ -2145,16 +2189,17 @@ type Any = any;
       dev.notice = '';
       dev.cards = null;
       dev.body?.replaceChildren();
-      if (dev.note) dev.note.textContent = tab === 'andamento' ? DEV_NOTE_WORK : DEV_NOTE_READ;
+      if (dev.note) dev.note.textContent = DEV_NOTE_OF[tab];
       syncDevTabs();
       if (dev.open) void loadDev();
     }
     if (focus) dev.tabs.get(tab)?.focus();
   }
 
-  /** Whether a change at a db path is one the panel shows: a question always; the work only while its tab is open. */
+  /** Whether a change at a db path is one the panel shows: a question always; the rest only while its tab is open. */
   function devReads(path: string): boolean {
     if (path.startsWith(`${DEV_DUVIDAS}/`)) return true;
+    if (dev.open && dev.tab === 'notas') return path.startsWith(`${DEV_NOTES}/`);
     return dev.open && dev.tab === 'andamento' && (path.startsWith(`${DEV_ANDAMENTO}/`) || path === DEV_LEITURA);
   }
 
@@ -2197,6 +2242,7 @@ type Any = any;
    */
   function closeDev(refocus: boolean): void {
     if (!dev.open || !dev.panel || !dev.button) return;
+    stopPointing(false);
     const hadFocus = devHasFocus();
     dev.open = false;
     dev.read++;
@@ -2207,13 +2253,14 @@ type Any = any;
     // It opens on the first tab every time, and keeps nothing of the work it showed.
     dev.cards = null;
     dev.more.clear();
+    dev.history = false;
     if (dev.tab !== 'voce') {
       dev.tab = 'voce';
       if (dev.note) dev.note.textContent = DEV_NOTE_READ;
     }
     syncDevTabs();
     dev.button.setAttribute('aria-expanded', 'false');
-    dev.button.hidden = !session?.dev?.duvidas || devInBar();
+    dev.button.hidden = !devShown() || devInBar();
     devTell();
     if (!refocus && !hadFocus) return;
     // Back to the button that opened it; when the session took the button away, to the page.
@@ -2361,7 +2408,13 @@ type Any = any;
       dev.panel?.focus();
       void loadDev();
     });
-    dev.body.replaceChildren(devState(dev.tab === 'andamento' ? 'Não foi possível carregar o andamento.' : 'Não foi possível carregar as dúvidas.'), retry);
+    const said = [devState(DEV_FAILED[dev.tab]), retry];
+    // The note being written stays where it is: only the lists below it could not be read.
+    const lists = dev.tab === 'notas' && dev.compose && dev.body.children[0] === dev.compose.form ? dev.body.children[1] : undefined;
+    if (lists) {
+      dev.drawn = true;
+      lists.replaceChildren(...said);
+    } else dev.body.replaceChildren(...said);
   }
 
   /** A time as the panel says it: day, month, hour and minute, in Portuguese. */
@@ -2442,6 +2495,464 @@ type Any = any;
     if (out === 403) return devRefused();
     if (typeof out === 'number' || !out || !Array.isArray(out.items)) return drawDevError();
     drawDevCards(out);
+  }
+
+  // ---- the owner's notes ----
+
+  /** The new note's form: its field, its button and the line that says what became of it. */
+  interface DevCompose {
+    form: HTMLElement;
+    field: HTMLTextAreaElement;
+    submit: HTMLButtonElement;
+    said: HTMLElement;
+    /** The pictures chosen so far, their list, and the button that adds one (with the file field it opens). */
+    photos: DevPhoto[];
+    strip: HTMLElement;
+    add: HTMLButtonElement;
+    file: HTMLInputElement;
+    /** The place on the page the note is about, the button that asks for it, and the line that says it. */
+    place: DevNotePlace | null;
+    point: HTMLButtonElement;
+    placeLine: HTMLElement;
+    /** Says pictures cannot be added here, where they cannot. */
+    noPhotos: HTMLElement;
+    /** The server's word on whether a note may hold pictures here. */
+    photosOn: boolean;
+    /** A note is on its way: no other is sent meanwhile. */
+    sending: boolean;
+    /** The last try and its key: the same note sent again keeps it, so the server writes it once. */
+    tried: { note: string; key: string } | null;
+  }
+
+  /**
+   * A picture chosen for the note being written, uploaded only when the note is sent. One removed after a try that
+   * uploaded it stays among the artifact's assets: the panel deletes no file.
+   */
+  interface DevPhoto {
+    file: File;
+    /** The picture as shown here, until it is dropped. */
+    url: string;
+    /** Its id once uploaded: a note sent again after a failure does not upload it twice. */
+    id: string;
+    state: string;
+  }
+
+  function makeDevCompose(): DevCompose {
+    const form = devEl('div', 'dev-compose');
+    const field = devEl('textarea', '') as HTMLTextAreaElement;
+    field.id = 'devNoteText';
+    field.rows = 3;
+    field.maxLength = DEV_NOTE_MAX;
+    field.placeholder = 'O que está errado?';
+    field.setAttribute('aria-label', 'O que está errado?');
+    const submit = devEl('button', 'dev-send', 'Enviar nota') as HTMLButtonElement;
+    submit.type = 'button';
+    const said = devEl('p', 'dev-said');
+    said.setAttribute('role', 'alert');
+    const strip = devEl('ul', 'dev-photos');
+    strip.setAttribute('aria-label', 'Fotos da nota');
+    strip.hidden = true;
+    const add = devEl('button', '', 'Adicionar foto') as HTMLButtonElement;
+    add.type = 'button';
+    add.id = 'devPhotoAdd';
+    const point = devEl('button', '', 'Apontar na página') as HTMLButtonElement;
+    point.type = 'button';
+    point.id = 'devPoint';
+    const placeLine = devEl('p', 'dev-place');
+    placeLine.hidden = true;
+    const file = devEl('input', '') as HTMLInputElement;
+    file.type = 'file';
+    file.accept = DEV_PHOTO_TYPES.join(',');
+    file.multiple = true;
+    // Opened by the button, which is what the keyboard and a screen reader reach.
+    file.hidden = true;
+    const noPhotos = devEl('p', 'dev-meta', 'Aqui não dá para pôr fotos: este artefato não guarda arquivos (assets). A nota vai só com o texto.');
+    const out: DevCompose = { form, field, submit, said, photos: [], strip, add, file, place: null, point, placeLine, noPhotos, photosOn: false, sending: false, tried: null };
+    add.addEventListener('click', () => file.click());
+    point.addEventListener('click', () => startPointing(out));
+    file.addEventListener('change', () => {
+      addDevPhotos(out, [...(file.files ?? [])]);
+      // The same file can be chosen again after it is removed.
+      file.value = '';
+    });
+    form.addEventListener('paste', (ev) => {
+      // Text pastes as ever, also when it comes with a picture of itself (copied from a document or a sheet).
+      const data = (ev as ClipboardEvent).clipboardData;
+      const files = [...(data?.files ?? [])];
+      if (!files.length || [...(data?.types ?? [])].includes('text/plain')) return;
+      ev.preventDefault();
+      addDevPhotos(out, files);
+    });
+    field.addEventListener('input', () => {
+      said.textContent = '';
+    });
+    field.addEventListener('keydown', (ev) => {
+      // As an answer's field: Enter alone is a new line; with Ctrl or ⌘ it sends.
+      const key = ev as KeyboardEvent;
+      if (key.key === 'Enter' && (key.ctrlKey || key.metaKey) && !key.isComposing && key.keyCode !== 229) {
+        key.preventDefault();
+        void sendDevNote(out);
+      }
+    });
+    submit.addEventListener('click', () => void sendDevNote(out));
+    const row = devEl('div', 'dev-compose-row');
+    row.append(point, add, submit);
+    form.append(field, placeLine, strip, row, noPhotos, file, said);
+    syncDevCompose(out);
+    return out;
+  }
+
+  /** The form's controls as they are now: off while a note is on its way, and the picture button only where pictures are taken. */
+  function syncDevCompose(made: DevCompose): void {
+    made.field.disabled = made.submit.disabled = made.add.disabled = made.point.disabled = made.sending;
+    made.add.hidden = !made.photosOn;
+    made.noPhotos.hidden = made.photosOn;
+    made.placeLine.hidden = !made.place;
+    made.placeLine.replaceChildren();
+    if (!made.place) return;
+    const drop = devEl('button', '', 'Tirar o lugar') as HTMLButtonElement;
+    drop.type = 'button';
+    drop.disabled = made.sending;
+    drop.addEventListener('click', () => {
+      made.place = null;
+      syncDevCompose(made);
+      made.point.focus();
+    });
+    made.placeLine.append(devEl('b', '', 'Onde: '), made.place.label, ' ', drop);
+  }
+
+  /**
+   * Asks the person for a place on the page: the panel steps aside (on a narrow screen it covers the page), a bar says
+   * what to do, and the page answers with the element clicked, or the focused one on Enter. Esc or Cancelar gives up.
+   */
+  function startPointing(made: DevCompose): void {
+    if (made.sending || dev.pointing || !dev.open || !dev.panel || !frame) return;
+    if (!ready) {
+      made.said.textContent = 'A página ainda não abriu. Espere e tente de novo.';
+      return;
+    }
+    setMode(false);
+    made.said.textContent = '';
+    // Not randomUUID, which a browser has only on https and localhost: a site may be on plain http in a local network.
+    dev.pointing = randomId(20);
+    if (!dev.pointBar) {
+      const bar = (dev.pointBar = devEl('div', 'dev-point'));
+      bar.id = 'devPointBar';
+      bar.lang = 'pt-BR';
+      const text = devEl('p', '');
+      text.setAttribute('role', 'status');
+      const cancel = devEl('button', '', 'Cancelar') as HTMLButtonElement;
+      cancel.type = 'button';
+      cancel.addEventListener('click', () => stopPointing(true));
+      bar.append(text, cancel);
+      document.body.append(bar);
+    }
+    dev.pointBar.hidden = false;
+    // Said once the bar is shown, so it is read out.
+    (dev.pointBar.children[0] as HTMLElement).textContent = 'Clique no lugar da página que está com problema. Pelo teclado: Tab até ele e Enter. Esc cancela.';
+    dev.panel.hidden = true;
+    toPage({ __open_artifacts_point: true, on: true, nonce: dev.pointing });
+    frame.focus();
+  }
+
+  /** Ends the asking, if one is under way, and shows the panel again; `refocus`: the focus goes back to its button. */
+  function stopPointing(refocus: boolean): void {
+    if (!dev.pointing) return;
+    dev.pointing = null;
+    toPage({ __open_artifacts_point: true, on: false });
+    if (dev.pointBar) dev.pointBar.hidden = true;
+    if (!dev.panel || !dev.open) return;
+    dev.panel.hidden = false;
+    if (!refocus) return;
+    if (dev.tab === 'notas' && dev.compose && dev.body?.contains(dev.compose.form)) dev.compose.point.focus();
+    else dev.panel.focus();
+  }
+
+  /**
+   * The page's answer: the place, or that the person gave up. The page's own script could send one too, so it counts
+   * only for the asking under way, is cut to the server's limits, and does no more than fill the draft, as text.
+   */
+  function onPointed(m: Any): void {
+    if (!dev.pointing || m.nonce !== dev.pointing) return;
+    const raw = isObj(m.place) ? m.place : null;
+    const label = typeof raw?.label === 'string' ? raw.label.trim().slice(0, DEV_PLACE_MAX.label) : '';
+    if (dev.compose && raw && label) {
+      const share = (v: unknown): number => (typeof v === 'number' && v >= 0 && v <= 1 ? v : 0.5);
+      dev.compose.place = {
+        // A selector cut short would name another element.
+        path: typeof raw.path === 'string' && raw.path.length <= DEV_PLACE_MAX.path ? raw.path : '',
+        x: share(raw.x),
+        y: share(raw.y),
+        label,
+        detail: typeof raw.detail === 'string' ? raw.detail.slice(0, DEV_PLACE_MAX.detail) : '',
+      };
+      syncDevCompose(dev.compose);
+    }
+    stopPointing(true);
+  }
+
+  /** Adds pictures to the note being written. One that cannot be taken is left out, and it is said why. */
+  function addDevPhotos(made: DevCompose, files: readonly File[]): void {
+    if (made.sending || !files.length) return;
+    if (!made.photosOn) {
+      made.said.textContent = 'Este artefato não guarda fotos.';
+      return;
+    }
+    let why = '';
+    for (const file of files) {
+      if (!DEV_PHOTO_TYPES.includes(file.type)) why = 'Só entram fotos PNG, JPEG, GIF ou WebP.';
+      else if (file.size > DEV_PHOTO_BYTES) why = 'Uma foto pode ter no máximo 20 MB.';
+      else if (made.photos.length >= DEV_PHOTOS_MAX) why = `Uma nota leva no máximo ${DEV_PHOTOS_MAX} fotos.`;
+      else made.photos.push({ file, url: URL.createObjectURL(file), id: '', state: '' });
+    }
+    made.said.textContent = why;
+    drawDevPhotos(made);
+  }
+
+  function drawDevPhotos(made: DevCompose): void {
+    made.strip.hidden = !made.photos.length;
+    made.strip.replaceChildren(
+      ...made.photos.map((photo, i) => {
+        const item = devEl('li', 'dev-photo');
+        const img = devEl('img', '') as HTMLImageElement;
+        img.src = photo.url;
+        img.alt = `Foto ${i + 1}: ${photo.file.name}`;
+        const remove = devEl('button', '', 'Remover') as HTMLButtonElement;
+        remove.type = 'button';
+        remove.disabled = made.sending;
+        remove.setAttribute('aria-label', `Remover a foto ${i + 1}`);
+        remove.addEventListener('click', () => {
+          if (made.sending) return;
+          URL.revokeObjectURL(photo.url);
+          made.photos.splice(made.photos.indexOf(photo), 1);
+          drawDevPhotos(made);
+          // The button pressed is gone: the focus stays in the form.
+          made.add.focus();
+        });
+        item.append(img, photo.state ? devEl('span', 'dev-meta', photo.state) : remove);
+        return item;
+      }),
+    );
+  }
+
+  /** Empties the form's pictures. */
+  function dropDevPhotos(made: DevCompose): void {
+    for (const photo of made.photos) URL.revokeObjectURL(photo.url);
+    made.photos = [];
+    drawDevPhotos(made);
+  }
+
+  /** Uploads the pictures not uploaded yet, one after the other. False when one failed: which one is said. */
+  async function uploadDevPhotos(made: DevCompose): Promise<boolean> {
+    for (const [i, photo] of made.photos.entries()) {
+      if (photo.id) continue;
+      photo.state = 'Enviando…';
+      drawDevPhotos(made);
+      made.said.textContent = `Enviando a foto ${i + 1} de ${made.photos.length}…`;
+      try {
+        const r = await fetch(api(`upload?type=${encodeURIComponent(photo.file.type)}`), { method: 'POST', body: photo.file, headers: { 'Content-Type': 'application/octet-stream' }, credentials: 'same-origin' });
+        // This route says some refusals with a 200 and an `error`.
+        const out = (await r.json().catch(() => null)) as { result?: { id?: unknown } } | null;
+        const id = r.ok ? out?.result?.id : null;
+        if (typeof id === 'string') photo.id = id;
+      } catch {
+        // said below
+      }
+      photo.state = photo.id ? 'Enviada' : '';
+      if (photo.id) continue;
+      made.said.textContent = `Não foi possível enviar a foto ${i + 1}. A nota ainda não foi gravada: tente de novo ou remova a foto.`;
+      return false;
+    }
+    return true;
+  }
+
+  /** Writes the note. What the server refuses is said below the field, and nothing typed is lost. */
+  async function sendDevNote(made: DevCompose): Promise<void> {
+    if (made.sending) return;
+    const text = made.field.value.trim();
+    if (!text) {
+      made.said.textContent = 'Escreva o que está errado antes de enviar.';
+      made.field.focus();
+      return;
+    }
+    const hadFocus = devHasFocus();
+    made.sending = true;
+    syncDevCompose(made);
+    drawDevPhotos(made);
+    // A disabled control keeps no focus: it stays in the panel, where Esc still closes it.
+    if (hadFocus) dev.panel?.focus();
+    made.said.textContent = 'Enviando…';
+    const uploaded = await uploadDevPhotos(made);
+    let status = 0;
+    let code = '';
+    if (uploaded) {
+      const photos = made.photos.map((photo) => photo.id);
+      const words = { text, ...(photos.length ? { photos } : {}), ...(made.place ? { place: made.place } : {}) };
+      const note = JSON.stringify(words);
+      if (made.tried?.note !== note) made.tried = { note, key: randomId(32).toLowerCase() };
+      try {
+        const r = await fetch(api('dev/notes'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ key: made.tried.key, ...words }) });
+        status = r.status;
+        if (!r.ok) code = String(((await r.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code ?? '');
+      } catch {
+        status = 0;
+      }
+    }
+    made.sending = false;
+    for (const photo of made.photos) {
+      photo.state = '';
+      // The server no longer has one of them (it does not say which): the next try uploads them again.
+      if (code === 'photo_refused') photo.id = '';
+    }
+    if (status === 200) made.place = null;
+    if (status === 200 || status === 409) made.tried = null;
+    syncDevCompose(made);
+    if (status === 403 && code !== 'not_granted') {
+      made.said.textContent = 'A nota não foi enviada.';
+      drawDevPhotos(made);
+      return devRefused();
+    }
+    if (status === 200) {
+      made.field.value = '';
+      dropDevPhotos(made);
+    } else drawDevPhotos(made);
+    if (!uploaded) {
+      if (hadFocus && document.activeElement === dev.panel) made.field.focus();
+      return;
+    }
+    made.said.textContent =
+      status === 200
+        ? 'Nota enviada.'
+        : status === 403
+          ? 'Este artefato não deixa gravar notas por aqui.'
+          : code === 'photo_refused'
+            ? 'Uma foto não foi aceita, e a nota ainda não foi gravada. Tente de novo (as fotos sobem outra vez) ou remova a foto.'
+          : status === 400 || status === 413
+            ? 'Essa nota não pôde ser gravada: está vazia ou é longa demais.'
+            : 'Não foi possível enviar a nota. Tente de novo.';
+    if (!dev.open || dev.tab !== 'notas') return;
+    // Back to the field, unless the person moved on inside the panel meanwhile.
+    if (hadFocus && document.activeElement === dev.panel) made.field.focus();
+    if (status === 200 || status === 403) void loadDev();
+  }
+
+  /** One note: what the owner wrote, where it stands, how the agent read it and what it did. All of it as text. */
+  function devNoteRow(note: DevNote): HTMLElement {
+    const row = devEl('li', 'dev-card');
+    const when = note.createdAt ? devWhen(note.createdAt) : '';
+    const head = devEl('p', 'dev-meta');
+    head.append(devEl('b', `dev-status dev-status-${note.status}`, DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new), when ? ` · escrita em ${when}` : '');
+    row.append(head, devEl('p', 'dev-detail', note.text));
+    if (note.place) {
+      const where = devEl('p', 'dev-place');
+      where.append(devEl('b', '', 'Onde: '), note.place.label);
+      row.append(where);
+    }
+    if (note.photos.length) {
+      const strip = devEl('ul', 'dev-photos');
+      strip.setAttribute('aria-label', 'Fotos da nota');
+      note.photos.forEach((id, i) => {
+        const link = devEl('a', '') as HTMLAnchorElement;
+        link.href = new URL(`_blob/${encodeURIComponent(id)}`, location.href).href;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        const img = devEl('img', '') as HTMLImageElement;
+        img.src = link.href;
+        img.alt = `Foto ${i + 1} da nota (abre em outra aba)`;
+        link.append(img);
+        const item = devEl('li', 'dev-photo');
+        item.append(link);
+        strip.append(item);
+      });
+      row.append(strip);
+    }
+    for (const [label, text] of [
+      ['Entendi assim: ', note.understood],
+      ['O que foi feito: ', note.done],
+    ]) {
+      if (!text) continue;
+      const line = devEl('p', 'dev-detail dev-reply');
+      line.append(devEl('b', '', label), text);
+      row.append(line);
+    }
+    const at = note.statusAt ? devWhen(note.statusAt) : '';
+    if (at) row.append(devEl('p', 'dev-meta', `O agente atualizou em ${at}`));
+    return row;
+  }
+
+  /** The notes: the form (or why there is none), those still open, and those handled, folded. */
+  function drawDevNotes(out: DevNotes): void {
+    if (!dev.body) return;
+    const at = document.activeElement;
+    const inHistory = devHasFocus() && (at as HTMLElement | null)?.id === 'devHistory';
+    const first = !dev.drawn;
+    dev.drawn = true;
+    const total = out.total ?? { open: out.open.length, history: out.history.length };
+    const count = total.open === 0 ? 'Nenhuma nota aberta.' : total.open === 1 ? '1 nota aberta.' : `${total.open} notas abertas.`;
+    const lists: HTMLElement[] = [devState(`${count}${out.open.length < total.open ? ` Mostrando as ${out.open.length} mais novas.` : ''}`)];
+    if (out.open.length) {
+      const list = devEl('ul', 'dev-cards');
+      list.append(...out.open.map(devNoteRow));
+      lists.push(list);
+    }
+    let toggle: HTMLButtonElement | null = null;
+    if (out.history.length) {
+      const list = devEl('ul', 'dev-cards');
+      list.id = 'devHistoryList';
+      list.hidden = !dev.history;
+      list.append(...out.history.map(devNoteRow));
+      const button = (toggle = devEl('button', 'dev-more', `Histórico: notas consertadas (${total.history})`) as HTMLButtonElement);
+      button.id = 'devHistory';
+      button.type = 'button';
+      button.setAttribute('aria-expanded', String(dev.history));
+      button.setAttribute('aria-controls', list.id);
+      button.addEventListener('click', () => {
+        dev.history = !dev.history;
+        list.hidden = !dev.history;
+        button.setAttribute('aria-expanded', String(dev.history));
+      });
+      lists.push(button, list);
+    }
+    // The form stays the same element, never taken out and put back: what is typed in it, its caret and its focus too.
+    const kept = dev.body.children[0];
+    const listed = dev.body.children[1];
+    const formed = !first && !!dev.compose && kept === dev.compose.form;
+    if (out.write === 'yes' && formed && listed) listed.replaceChildren(...lists);
+    else {
+      const box = devEl('div', 'dev-notes');
+      box.append(...lists);
+      const inBody = devHasFocus() && at !== dev.panel && dev.body.contains(at);
+      const head =
+        out.write === 'yes'
+          ? (dev.compose ??= makeDevCompose()).form
+          : devEl('p', 'dev-locked', out.write === 'no_db' ? 'Aqui não dá para escrever notas: este artefato não tem banco de dados ligado (db). Peça ao agente para ligar.' : 'Você pode ler as notas, mas as regras deste artefato não deixam você escrever.');
+      dev.body.replaceChildren(head, box);
+      if (inBody) dev.panel?.focus();
+    }
+    // Only on a change: the form's own redraw would take the focus from a button in it.
+    if (dev.compose && dev.compose.photosOn !== (out.photos === true)) {
+      dev.compose.photosOn = !dev.compose.photosOn;
+      syncDevCompose(dev.compose);
+    }
+    if (inHistory) (toggle ?? dev.panel)?.focus();
+  }
+
+  /** Reads the notes and draws them; a read started after this one draws instead. */
+  async function loadDevNotes(): Promise<void> {
+    const n = ++dev.read;
+    if (!dev.open || !dev.body) return;
+    if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
+    let out: DevNotes | number = 0;
+    try {
+      const r = await fetch(api('dev/notes'), { credentials: 'same-origin' });
+      out = r.ok ? ((await r.json()) as DevNotes) : r.status;
+    } catch {
+      out = 0;
+    }
+    if (n !== dev.read) return;
+    if (out === 403) return devRefused();
+    if (typeof out === 'number' || !out || !Array.isArray(out.open) || !Array.isArray(out.history)) return drawDevError();
+    drawDevNotes(out);
   }
 
   /** Has `text` said above the next lists ({@link DEV_NOTICE_MS}). */
@@ -2525,22 +3036,18 @@ type Any = any;
     }
   }
 
-  /** The server's word on whether the collection still holds documents for this viewer: the button follows it. */
-  function devDocuments(n: unknown): void {
-    if (!session?.dev) return;
-    session.dev.duvidas = typeof n === 'number' && n > 0;
-  }
-
   /** The server took the panel away (the artifact is no longer this viewer's alone, or turned it off): the button goes with it. */
   function devRefused(): void {
     if (session) delete session.dev;
-    dev.drafts.clear();
+    // What the person typed is kept, out of the page: it is there again if the panel comes back.
+    stopPointing(false);
     syncDev();
   }
 
   /** Reads every page of the open questions and draws them; a read started after this one draws instead. */
   async function loadDev(): Promise<void> {
     if (dev.tab === 'andamento') return loadDevCards();
+    if (dev.tab === 'notas') return loadDevNotes();
     const n = ++dev.read;
     if (!dev.open || !dev.body) return;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
@@ -2562,20 +3069,15 @@ type Any = any;
       if (typeof out === 'number') return out === 403 ? devRefused() : drawDevError();
       items.push(...out.items);
       total = typeof out.total === 'number' ? out.total : items.length;
-      devDocuments(out.documents);
       cursor = typeof out.next_cursor === 'string' && out.next_cursor ? out.next_cursor : undefined;
       if (!cursor) break;
     }
     drawDev(items, total, cursor !== undefined);
   }
 
-  /** While closed: only whether the collection still holds documents (one question is asked for, none is shown). */
+  /** While closed: only whether the panel is still this viewer's (one question is asked for, none is shown). */
   async function checkDev(): Promise<void> {
-    const out = await devPage(1, undefined);
-    if (out === 403) return devRefused();
-    if (typeof out === 'number') return;
-    devDocuments(out.documents);
-    syncDev();
+    if ((await devPage(1, undefined)) === 403) devRefused();
   }
 
   /** The questions changed (or may have): the open list is read again, the closed button checked, shortly after. */
@@ -2626,7 +3128,8 @@ type Any = any;
   };
   document.addEventListener('keydown', (ev) => {
     // Esc in the Dev panel closes it and gives the focus back to its button; anywhere else, as before.
-    if (ev.key === 'Escape' && devHasFocus()) closeDev(true);
+    if (ev.key === 'Escape' && dev.pointing) stopPointing(true);
+    else if (ev.key === 'Escape' && devHasFocus()) closeDev(true);
     else if (ev.key === 'Escape') onEscape();
     else if (session?.comments?.available && !document.fullscreenElement && isCommentShortcut(ev)) {
       ev.preventDefault();

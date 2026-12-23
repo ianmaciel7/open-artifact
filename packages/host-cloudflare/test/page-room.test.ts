@@ -345,6 +345,13 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
       const artifact = await now();
       return at(artifact, contentHost(made.id), `${await shellPath(artifact, principal, role)}api/frame/dev/duvidas/answer`, { origin: core.contentOriginOf(config, made.id), 'content-type': 'application/json' }, { method: 'POST', body: JSON.stringify({ id: 'q1', answer: text, if_match: sha }) });
     };
+    /** The owner's notes, read, or one written (`text`), as the panel does it. */
+    const notes = async (principal: Principal, role: ArtifactRole, text?: string): Promise<Answer> => {
+      const artifact = await now();
+      const path = `${await shellPath(artifact, principal, role)}api/frame/dev/notes`;
+      if (text === undefined) return at(artifact, contentHost(made.id), path);
+      return at(artifact, contentHost(made.id), path, { origin: core.contentOriginOf(config, made.id), 'content-type': 'application/json' }, { method: 'POST', body: JSON.stringify({ text }) });
+    };
     /** The owner is offered the panel and reads the one open question. */
     const on = async (why: string): Promise<void> => {
       assert.deepEqual((await session(user(ada), 'owner')).dev, { duvidas: true }, why);
@@ -378,6 +385,11 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
       const written = await write(principal, role, 'B');
       assert.equal(written.status, 403, `${why}: ${written.body}`);
       assert.doesNotMatch(written.body, /Which one|answeredAt/, why);
+      // Nor read or write its owner's notes.
+      for (const refused of [await notes(principal, role), await notes(principal, role, 'Not theirs')]) {
+        assert.equal(refused.status, 403, `${why}: ${refused.body}`);
+        assert.doesNotMatch(refused.body, /"open"|"id"|createdAt/, why);
+      }
     };
 
     await on('the owner of a restricted artifact that declares dev');
@@ -435,6 +447,13 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.deepEqual(JSON.parse((await read(user(ada), 'owner')).body), { items: [], total: 0, documents: 2 });
     // The same answer again: the version it was read with is gone.
     assert.equal((await write(user(ada), 'owner', 'A')).status, 409);
+
+    // No refused note was written. The owner writes one, and reads it back.
+    assert.deepEqual(JSON.parse((await notes(user(ada), 'owner')).body), { open: [], history: [], total: { open: 0, history: 0 }, write: 'yes', photos: false });
+    const noted = await notes(user(ada), 'owner', 'The title overlaps the menu');
+    assert.equal(noted.status, 200, noted.body);
+    const mine = JSON.parse((await notes(user(ada), 'owner')).body) as { open: { id: string; text: string; status: string }[] };
+    assert.deepEqual(mine.open.map((n) => [n.id, n.text, n.status]), [[(JSON.parse(noted.body) as { id: string }).id, 'The title overlaps the menu', 'new']]);
   });
 
   it('with OA_PAGE_CDN_ORIGINS the page host lets scripts, stylesheets and fonts load from them, and nothing more', async () => {

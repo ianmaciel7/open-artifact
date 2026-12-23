@@ -59,6 +59,7 @@ import {
   detectType,
   TYPES,
   isTypeName,
+  withoutDevNotes,
   writeZip,
   type ImportedArchive,
   type ImportLimits,
@@ -499,9 +500,9 @@ export class ArtifactRoom {
   /**
    * The folder as an export zip, streamed (what the Shell's Export tab downloads). `folder` names the zip's top folder
    * (the Node host names it by the title; default the id). `head`: only check it can be zipped (413 when too big) and
-   * answer null.
+   * answer null. `forOthers`: not for the owner, so without their Dev panel notes.
    */
-  async archive(options: { folder?: string; head?: boolean } = {}): Promise<ReadableStream<Uint8Array> | null> {
+  async archive(options: { folder?: string; head?: boolean; forOthers?: boolean } = {}): Promise<ReadableStream<Uint8Array> | null> {
     const id = this.requireId();
     await this.boot();
     const root = this.rootOf(id);
@@ -509,6 +510,7 @@ export class ArtifactRoom {
     let entries;
     try {
       entries = await archiveEntries(root);
+      if (options.forOthers) entries = await withoutDevNotes(entries);
     } catch (error) {
       if (error instanceof ArchiveTooLarge) throw roomError('too_large', error.message, 413);
       throw error;

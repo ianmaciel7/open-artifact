@@ -151,6 +151,7 @@ export function factsText(facts: WebShareFacts): string {
   const left: string[] = [];
   if (facts.left_out.history) left.push(`its version history (${count(facts.left_out.history, 'file')})`);
   if (facts.left_out.comments) left.push('its comments');
+  if (facts.left_out.notes) left.push('your Dev panel notes and their pictures');
   if (facts.left_out.agent) left.push("the agent's working files (_agent/)");
   if (facts.left_out.hidden) left.push(count(facts.left_out.hidden, 'hidden or temporary file'));
   if (facts.left_out.unservable.length) left.push(`${count(facts.left_out.unservable.length, 'file')} whose names the web cannot serve (${facts.left_out.unservable.slice(0, 3).join(', ')}${facts.left_out.unservable.length > 3 ? ', …' : ''})`);

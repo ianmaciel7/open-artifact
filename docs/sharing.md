@@ -332,7 +332,8 @@ The first time, the command says what will be sent and what is left out, then as
 - **Sent:** the artifact's files as an export carries them. Its uploads (the files in `_blobs/`: images, videos, data
   files) go at the web address the page asks for them by, `_blob/<id>`, with their media type; every other file goes at
   its own path.
-- **Left out:** the version history, the comments, the agent's channel (`_agent/`), every dot file (`.artifact.json`,
+- **Left out:** the version history, the comments, the owner's Dev panel notes (`db/dev_notes/`) with the pictures no
+  shared file names, the agent's channel (`_agent/`), every dot file (`.artifact.json`,
   `.gitignore`, …), and names the web cannot serve (a reserved folder such as `_share/`, two files that would have one
   address). The command counts and names them.
 - The size, against the service's limits; a type the service does not take is refused before anything is sent. A

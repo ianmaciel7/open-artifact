@@ -64,6 +64,34 @@ test('the manifest: the folder as an export carries it, minus history, comments,
   for (const entry of manifestFiles(listing.files)) assert.equal('file' in entry, false);
 });
 
+test('the Dev panel’s notes stay, with the pictures only they use; one the page uses too still goes', () => {
+  const [own, both, record] = ['1'.repeat(32), '2'.repeat(32), '3'.repeat(32)] as const;
+  const root = folder({
+    'index.html': `<img src="_blob/${both}">`,
+    'db/dev_notes/n1.json': JSON.stringify({ text: 'Private words', photos: [own, both], status: 'new' }),
+    'db/dev_notes/n2.json': JSON.stringify({ text: `Asset ${BLOB} looks wrong`, photos: [record] }),
+    'db/dev_notes/broken.json': '{',
+    'db/dev_notes2/a.json': '{}',
+    'db/shared/a.json': '{}',
+    [`_blobs/${own}.png`]: 'own',
+    [`_blobs/${both}.png`]: 'both',
+    [`_blobs/${record}`]: 'record',
+    [`_blobs/${record}.json`]: JSON.stringify({ contentType: 'image/png' }),
+    [`_blobs/${BLOB}.png`]: 'an asset no file names: the page may list it',
+  });
+  const cache: HashCache = new Map();
+  const listing = listSharedFiles(root, cache);
+  assert.deepEqual(listing.files.map((f) => f.path).sort(), [`_blob/${BLOB}`, `_blob/${both}`, 'db/dev_notes2/a.json', 'db/shared/a.json', 'index.html']);
+  assert.equal(listing.leftOut.notes, 3);
+  assert.equal(listing.bytes, listing.files.reduce((n, f) => n + f.size, 0));
+  assert.deepEqual([...cache.keys()].filter((path) => path.includes(own) || path.includes('dev_notes/')), []);
+  // A new note is no new revision: nothing of it is shared.
+  const before = listingDigest(listing.files);
+  writeFileSync(join(root, 'db', 'dev_notes', 'n3.json'), JSON.stringify({ text: 'More', photos: [] }));
+  assert.equal(listingDigest(listSharedFiles(root, cache).files), before);
+  assert.equal(listSharedFiles(folder({ 'index.html': 'x' })).leftOut.notes, undefined);
+});
+
 test('sharedPathOf is the one folder-to-address mapping', () => {
   const ID2 = 'fedcba9876543210fedcba9876543210';
   const ID3 = 'abcdefabcdefabcdefabcdefabcdefab';

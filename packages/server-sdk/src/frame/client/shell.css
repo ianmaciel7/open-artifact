@@ -85,6 +85,37 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-card h4 { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .dev-detail { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dev-meta { margin: 4px 0 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+/* Where on the page a note is about; and, while the person points at it, what is shown instead of the panel. */
+.dev-place { margin: 6px 0 0; overflow-wrap: anywhere; }
+.dev-point {
+  position: fixed; left: 50%; bottom: 14px; z-index: 20; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px);
+  box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px;
+  background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
+}
+.dev-point[hidden] { display: none; }
+.dev-point p { margin: 0; }
+.dev-point button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+.dev-point button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Pictures of a note: small here, whole in a tab of their own. */
+.dev-photos { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; }
+.dev-photos[hidden] { display: none; }
+.dev-photo { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.dev-photo a { display: block; border-radius: 6px; }
+.dev-photo a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dev-photo img { display: block; width: 88px; height: 66px; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; }
+/* The owner's notes: the form stays above the lists; a handled note is in the folded history. */
+.dev-cards[hidden] { display: none; }
+.dev-compose { margin: 0 0 14px; }
+.dev-compose textarea {
+  display: block; width: 100%; min-height: 64px; resize: vertical; font: inherit; color: inherit; background: transparent;
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
+}
+.dev-compose textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dev-compose textarea:disabled { opacity: 0.55; }
+.dev-compose-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.dev-locked { margin: 0 0 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.dev-status { color: var(--fg); }
+.dev-reply { padding-left: 8px; border-left: 2px solid var(--line); }
 .dev-panel .dev-more { margin-top: 6px; font-size: 12px; }
 .dev-note { margin: 0; padding: 8px 14px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
 .dev-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; }
@@ -115,4 +146,4 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-panel button:disabled:hover { background: transparent; }
 .dev-said { margin: 6px 0 0; font-size: 12px; }
 .dev-said:empty { display: none; }
-@media print { .dev-open, .dev-panel { display: none; } }
+@media print { .dev-open, .dev-panel, .dev-point { display: none; } }

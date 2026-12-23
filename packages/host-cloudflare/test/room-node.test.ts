@@ -325,6 +325,21 @@ describe('the room in Node, on the SQLite file system', { skip: POSIX_ROOM }, ()
     for (const [path, file] of Object.entries(a)) assert.equal(b[path]!.etag, file.etag, path);
   });
 
+  test('the archive for someone who is not the owner has no Dev panel note', async () => {
+    const made = makeRoom(undefined, 'slides5');
+    live.push(made);
+    const { room } = made;
+    const note = Buffer.from(JSON.stringify({ text: 'Private', photos: ['1'.repeat(32)] }));
+    await room.seed('slides5', { ...folderFiles(SLIDES), 'db/dev_notes/n1.json': note, [`_blobs/${'1'.repeat(32)}.png`]: Buffer.from('png') });
+    const names = async (forOthers: boolean): Promise<string> => Buffer.from(await new Response(await room.archive({ forOthers })).arrayBuffer()).toString('latin1');
+    const [whole, theirs] = [await names(false), await names(true)];
+    for (const name of ['db/dev_notes/n1.json', `_blobs/${'1'.repeat(32)}.png`]) {
+      assert.ok(whole.includes(name), name);
+      assert.ok(!theirs.includes(name), name);
+    }
+    assert.ok(theirs.includes('project/'));
+  });
+
   test('create scaffolds a new artifact as the Node host does; its title is read back; destroy lets it be made again', async () => {
     for (const [type, title] of [['docs', 'Release notes'], ['whiteboard', 'Retro board']] as const) {
       const id = `new${type}`;

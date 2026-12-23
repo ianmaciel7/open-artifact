@@ -1325,7 +1325,7 @@ them (`Artifact import` only reads a share, below), and a request with `X-Open-A
 | Module (`packages/daemon/src/`) | Responsibility |
 | --- | --- |
 | `web-share-client.ts` | The service's HTTP API (`/api/v1`): meta, device approval, `/me`, shares, contents, uploads, commit. Never follows a redirect; turns `{error}` bodies into `OpenArtifactsError` with the extras in `current`. |
-| `web-share-files.ts` | What of a folder is shared (the export's files minus history, comments, `_agent/` and dot files; uploads at `_blob/<id>`), the names left out, sha256s cached by size and mtime, the listing digest. |
+| `web-share-files.ts` | What of a folder is shared (the export's files minus history, comments, the Dev panel's notes, `_agent/` and dot files; uploads at `_blob/<id>`), the names left out, sha256s cached by size and mtime, the listing digest. |
 | `web-share.ts` | `WebShareHub`: tokens (`share-accounts.json`, 0600, forgotten on a 401), sign-in polling, first share, update (only what changed is uploaded; restarted once if the folder changes meanwhile), stop, settings, refresh, list; `share-pending.json` (uncommitted first shares, deleted at start); `share-ended.json` (how a share ended without this computer stopping it, kept across restarts, with the share as the record kept it when it was removed; a removed share the service restored `pending` gets the next share's revision, so its link stays (a share kept on the record that the service answers `pending`, taken down and restored while nothing here asked, is ended as `removed` by `refresh` first); one restored `live` is taken back by the next refresh or share: kept on the record again from the service's answer, the ending forgotten, automatic updates armed again, and the snapshot folders that left it out when it was removed (the ending's `folders`, from `shareEnded`) told through `shareBack`; `recheckLeftOut(folder, site)` asks the service about those of one folder); auto-update (`fs.watch`, 30 s quiet, at most one start a minute per artifact, one at a time, backoff to 30 min, `rate_limited` waits for `retry-after` and shows only after three in a row, stops on failures waiting cannot fix). Events `webshare/progress` and `webshare/account` go to the Shell and the home page only. |
 
 The record keeps `share` (`ArtifactWebShare`, with the listing digest of the last revision sent, so a restart tells
@@ -1607,7 +1607,8 @@ Between the Shell and its framed page, `bridge.ts` speaks the chrome messages of
 has its button in the Shell's bar: a Shell that names `dev` in `chrome_hello`'s `draws` shows it while the report has
 `dev: {open}`, opens and closes the panel with `chrome_cmd {cmd: 'dev', open}`, and takes the focus back when the page
 sends `dev_refocus`. The button only places the panel; who may read and answer is the frame server's rule
-(`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`). The Shell covers the frame while its document loads and lifts the cover on the page's
+(`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`; the owner's notes, `frame/dev-notes.ts`:
+`GET` and `POST api/frame/dev/notes`). The Shell covers the frame while its document loads and lifts the cover on the page's
 first report, on `load` for a static page, or `FRAME_READY_FALLBACK_MS` after `load`. A static page never reports, so
 a document it navigates to shows at once, with no cover. A new frame that gets neither `load` nor a report within
 `FRAME_LOAD_TIMEOUT_MS` of visible time keeps loading under its cover, with a notice over it that says so and offers

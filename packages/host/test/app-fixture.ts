@@ -146,9 +146,9 @@ export async function makeApp(options: FakeOptions = {}): Promise<TestApp> {
       refreshed.push(id);
     },
     typeInfo: (type) => (TYPES[type] ? { title: TYPES[type] } : null),
-    async archive(id, method) {
+    async archive(id, method, options) {
       const headers = { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${id}.zip"` };
-      return new Response(method === 'HEAD' ? null : 'PK-fake', { headers });
+      return new Response(method === 'HEAD' ? null : options?.forOthers ? 'PK-fake' : 'PK-fake-whole', { headers });
     },
     importArchive: options.importArchive ?? fakeImport,
     ...(options.removeArtifact ? { removeArtifact: options.removeArtifact } : {}),

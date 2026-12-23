@@ -12,7 +12,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { LINK_API_PREFIX, OpenArtifactsError, adoptLegacyPath, titleInHtml, withLegacyMarker, type DaemonHealth, type OpenArtifactsErrorCode } from '@openartifactsai/protocol';
-import { archiveEntries, ArchiveTooLarge, attachmentHeader, HttpError, importArchive, isTypeName, readArtifactTitle, TYPES, writeZip } from '@openartifactsai/type-server';
+import { archiveEntries, ArchiveTooLarge, attachmentHeader, HttpError, importArchive, isTypeName, readArtifactTitle, TYPES, withoutDevNotes, writeZip } from '@openartifactsai/type-server';
 import { APP_MAX_BODY_BYTES, appRouter, createAppHandler, siteTypeRoutes, guardAppOrigin, IMPORT_MAX_BYTES, isPotentiallyTrustworthyOrigin, type AppCtx, type AppServices } from '../core/app/index.ts';
 import { ensureOwnerKey } from '../core/auth/owner-key.ts';
 import type { ProviderDeps } from '../core/auth/provider.ts';
@@ -211,13 +211,14 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
     refreshAccess: (id) => rooms.refresh(id),
     refreshAccessMany: (ids) => rooms.refreshMany(ids),
     typeInfo: (type) => (isTypeName(type) ? { title: TYPES[type].title } : type === PAGE_TYPE && rooms.frames?.runs(type) ? { title: PAGE_TITLE } : rooms.frames?.runs(type) ? { title: rooms.siteTypes?.row(type)?.name ?? type } : null),
-    async archive(id, method) {
+    async archive(id, method, options) {
       const artifact = await catalog.getArtifact(id);
       if (!artifact) throw httpError('not_found', `No artifact ${id}.`, { status: 404 });
       const root = rooms.rootOf(id);
       let entries;
       try {
         entries = await archiveEntries(root);
+        if (options?.forOthers) entries = await withoutDevNotes(entries);
       } catch (error) {
         if (error instanceof ArchiveTooLarge) return json({ code: 'too_large', message: error.message }, { status: 413 });
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw httpError('not_found', 'The artifact\'s folder is missing on this host.', { status: 404 });

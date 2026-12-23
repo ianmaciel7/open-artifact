@@ -16,7 +16,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer, request, type IncomingHttpHeaders, type IncomingMessage } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, it } from 'node:test';
 import { tarGz } from '../../server-sdk/test/tar-fixture.ts';
@@ -282,6 +282,27 @@ describe('host end to end (P1)', () => {
     assert.equal(bobBoot.cloud?.role, 'editor');
     assert.deepEqual(await abilities(bobBoot.pageUrl!), { role: 'editor', comment: true, edit: true });
     assert.equal(json<{ artifacts: ArtifactView[] }>(await at('GET', '/api/open-artifacts.artifacts', bob)).artifacts.find((a) => a.id === id)?.role, 'editor');
+
+    // His zip has none of the owner's Dev panel notes, nor the picture only they use; the owner's own has all of it.
+    const [noted, shared2] = ['c0ffee00'.repeat(4), 'c0ffee01'.repeat(4)] as const;
+    const root = host.rooms.rootOf(id);
+    for (const [path, text] of Object.entries({
+      'db/dev_notes/n1.json': JSON.stringify({ text: 'Private words', photos: [noted, shared2], status: 'new' }),
+      'db/shared/a.json': JSON.stringify({ picture: shared2 }),
+      [`_blobs/${noted}.png`]: 'noted',
+      [`_blobs/${shared2}.png`]: 'shared',
+    })) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), text);
+    }
+    // Names stand in a zip as they are.
+    const zipFor = async (cookie: string): Promise<string> => (await at('GET', `/api/open-artifacts.artifact.archive?id=${id}`, cookie)).body;
+    const [whole, his] = [await zipFor(owner), await zipFor(bob)];
+    for (const name of ['db/dev_notes/n1.json', `_blobs/${noted}.png`]) {
+      assert.ok(whole.includes(name), name);
+      assert.ok(!his.includes(name), `an editor's zip: ${name}`);
+    }
+    for (const name of ['db/shared/a.json', `_blobs/${shared2}.png`, 'db/board/meta.json']) assert.ok(his.includes(name), name);
 
     // 7. A link guest joins as a commenter: may comment, may not edit.
     const linkPath = new URL(linkUrl).pathname;

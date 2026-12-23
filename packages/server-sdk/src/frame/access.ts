@@ -1,7 +1,7 @@
 /**
  * Who may do what in a frame artifact: the viewer levels and the declaration's access settings, as pure functions the
- * core (core.ts) calls on every request. No I/O and no imports beyond types, so a test can run every level against
- * every rule kind (test/frame-levels.test.ts).
+ * core (core.ts) calls on every request. No I/O, so a test can run every level against every rule kind
+ * (test/frame-levels.test.ts).
  *
  * The semantics are the Frame Runtime contract's (0.2.92):
  *
@@ -18,10 +18,15 @@
  *   (the one named `users`), at the `data` rule's levels, and a {self} rule inside a subtree so opened does not make
  *   it private again (the contract: unless a version declared "a rule at `data/users`, or at `data` beside
  *   `data/{self}`, nobody else has ever reached it"). Writing implies reading: a write level is never below the read level in force.
+ * - The Dev panel's notes (`dev_notes`, dev-notes.ts) are this repository's own exception: whatever the rules say, or
+ *   when none is declared, only the `owner` level reads or writes them, since an agent takes a note as the owner's
+ *   word. A rule may ask for more (`self`), never for less. The owner's agent does not come through here: its data
+ *   tool writes the store itself (`open-artifacts.db.write`).
  * - A declaration whose rules break the contract's grammar is refused at publish there; here it fails closed: only
  *   the owner reads or writes (see {@link compileDbRules}).
  */
 
+import { isDevNotesCollection } from '@openartifactsai/protocol';
 import type { FrameLevel } from './env.ts';
 
 /** A level a rule may ask for: a viewer level, or `self` (nobody holds it). */
@@ -154,6 +159,7 @@ export function dbLevels(rules: DbRules, viewerId: string, segs: readonly string
       write = here.write ?? write;
     }
   }
+  if (isDevNotesCollection(segs[0])) read = harder(read, 'owner');
   return { read, write: harder(write, read) };
 }
 

@@ -23,6 +23,9 @@
  *   artifact that does not turn the panel on, a write the `db` capability would not allow (not declared, or its rules),
  *   a question that is not there (404), a body with any other field or an answer that is not text of a fair length
  *   (400), and a question that changed since it was read or is answered already (409). No refusal writes anything.
+ * - The owner writes what is wrong with the artifact (`POST /api/frame/dev/notes`), one new `dev_notes` document each,
+ *   and reads the notes back with what the agent made of them (`GET`). The same viewers are refused the same way; where
+ *   `db` is not declared, or its rules refuse the write, the notes are read and none is written.
  * - The owner reads the agent's work (`GET /api/frame/dev/andamento`): the `andamento` documents that are a card, by
  *   status then order, with the fields the panel shows and no other, and when an agent last read the owner's words.
  *   The same viewers are refused the same way, the db rules hide the same documents, and the read writes nothing.
@@ -53,10 +56,11 @@ import {
   openDuvidas,
   pageOfDuvidas,
 } from '../src/frame/dev.ts';
+import { DEV_NOTES_MAX, DEV_NOTE_BODY_MAX, DEV_NOTE_MAX, DEV_NOTE_PHOTOS_MAX, noteAsk, notesOf } from '../src/frame/dev-notes.ts';
 import type { FrameEnv, FrameReply, FrameRequest, FrameViewer } from '../src/frame/env.ts';
 import { PLAIN_GUARD } from '../src/frame/files.ts';
 import { localUser } from '../src/frame/local.ts';
-import type { DevAndamento, DevAnswered, DevDuvida, DevDuvidasPage, FrameEvent, FrameSession } from '../src/frame/wire.ts';
+import type { DevAndamento, DevAnswered, DevDuvida, DevDuvidasPage, DevNotes, FrameEvent, FrameSession } from '../src/frame/wire.ts';
 
 const SHELL = 'https://inner.dev.example.test';
 const PAGE = 'https://page.dev.example.test';
@@ -119,6 +123,10 @@ interface Declared {
   dev?: unknown;
   /** false: not a page artifact; the capabilities are its type's. */
   page?: boolean;
+  /** `assets`, as declared; default: not declared. */
+  assets?: CapabilityDecl;
+  /** The folder of an artifact mounted before, opened again; default: a new one. */
+  root?: string;
 }
 
 /** The artifact's own declaration, as `Artifact` publish's `capabilities` leaves it in `.artifact.json`. */
@@ -126,14 +134,14 @@ function declare(root: string, capabilities: Record<string, unknown>): void {
   writeFileSync(join(root, '.artifact.json'), `${JSON.stringify({ type: 'page', id: 'art_dev0000001', capabilities })}\n`);
 }
 
-const capabilitiesOf = (db: CapabilityDecl | null, dev: unknown): Record<string, unknown> => ({ ...(db === null ? {} : { db }), user: {}, ...(dev === undefined ? {} : { dev }) });
+const capabilitiesOf = (db: CapabilityDecl | null, dev: unknown, assets?: CapabilityDecl): Record<string, unknown> => ({ ...(db === null ? {} : { db }), user: {}, ...(assets === undefined ? {} : { assets }), ...(dev === undefined ? {} : { dev }) });
 
 function mount(declared: Declared = {}): Mounted {
-  const { db = {}, page = true } = declared;
+  const { db = {}, page = true, assets } = declared;
   const dev = 'dev' in declared ? declared.dev : true;
-  const root = mkdtempSync(join(tmpdir(), 'oa-frame-dev-'));
-  roots.push(root);
-  if (page) declare(root, capabilitiesOf(db, dev));
+  const root = declared.root ?? mkdtempSync(join(tmpdir(), 'oa-frame-dev-'));
+  if (!declared.root) roots.push(root);
+  if (page) declare(root, capabilitiesOf(db, dev, assets));
   const touches: unknown[] = [];
   const env: FrameEnv = {
     id: 'art_dev0000001',
@@ -1340,6 +1348,290 @@ describe('GET /api/frame/dev/andamento: the server refuses everyone but the owne
       // Taking the declaration away refuses the very next read.
       declare(m.root, capabilitiesOf({}, undefined));
       assert.equal((await andamento(m.core, 'owner')).status, 403);
+    } finally {
+      m.core.close();
+    }
+  });
+});
+
+// ---- the owner's notes ----------------------------------------------------------------------------------------------
+
+const NOTES = '/api/frame/dev/notes';
+const readNotes = (core: FrameCore, who = 'owner'): Promise<{ status: number; body: DevNotes & { error?: { code: string } }; text: string }> => answer(core, get(who, NOTES));
+const sendNote = (core: FrameCore, who: string, body: unknown, more: Parameters<typeof post>[2] = {}): ReturnType<typeof answer> => answer(core, post(who, body, { url: NOTES, ...more }));
+/** The owner reads `dev_notes` and nobody writes it (see the questions' own test of these rules). */
+const NOTES_READ_ONLY = [{ path: 'dev_notes', read: 'view', write: 'self' }, { path: 'dev_notes/{self}', read: 'view', write: 'view' }];
+
+describe('dev-notes.ts: a note’s body, and the notes as the panel shows them', () => {
+  it('text alone, or with photos and a place; anything else is refused without repeating it', () => {
+    const place = { path: '#save', x: 0.5, y: 1, label: 'button "Save"', detail: 'selector #save' };
+    const id = 'a'.repeat(32);
+    assert.deepEqual(noteAsk({ text: ' Broken ' }), { key: null, text: 'Broken', photos: [], place: null });
+    assert.deepEqual(noteAsk({ text: 'x', photos: [id, id], place }), { key: null, text: 'x', photos: [id], place });
+    assert.equal(noteAsk({ key: 'k'.repeat(32), text: 'x' }).key, 'k'.repeat(32));
+    for (const key of ['short', 'K'.repeat(32), '../' + 'a'.repeat(20), 'a'.repeat(65), 7]) assert.throws(() => noteAsk({ key, text: 'x' }), { code: 'invalid_argument' }, String(key));
+    assert.equal(noteAsk({ text: 'é'.repeat(DEV_NOTE_MAX) }).text.length, DEV_NOTE_MAX);
+    const refused: unknown[] = [
+      null,
+      [],
+      {},
+      { text: ' ' },
+      { text: 1 },
+      { text: 'x'.repeat(DEV_NOTE_MAX + 1) },
+      { text: 'x', status: 'fixed' },
+      { text: 'x', createdAt: 1 },
+      { text: 'x', photos: 'secret' },
+      { text: 'x', photos: ['../secret'] },
+      { text: 'x', photos: Array.from({ length: DEV_NOTE_PHOTOS_MAX + 1 }, (_, i) => String(i).padStart(32, '0')) },
+      { text: 'x', place: 'secret' },
+      { text: 'x', place: { ...place, x: 2 } },
+      { text: 'x', place: { ...place, x: NaN } },
+      { text: 'x', place: { ...place, label: '' } },
+      { text: 'x', place: { ...place, path: 'p'.repeat(1001) } },
+      { text: 'x', place: { ...place, secret: 1 } },
+    ];
+    for (const body of refused) assert.throws(() => noteAsk(body), (e: Error & { code?: string; status?: number }) => e.code === 'invalid_argument' && e.status === 400 && !/secret/.test(e.message), JSON.stringify(body)?.slice(0, 80));
+  });
+
+  it('newest first, the fixed ones apart, an unknown status is new, and only the panel’s fields', () => {
+    const many = Object.fromEntries(Array.from({ length: DEV_NOTES_MAX + 5 }, (_, i) => [`m${String(i).padStart(4, '0')}`, { text: 'x', createdAt: 10 + i }]));
+    const docs = Object.entries({
+      a: { text: 'Old', createdAt: 1, status: 'seen', understood: ' Read ', secret: 1 },
+      b: { text: 'New', createdAt: 3, status: 'whatever', photos: ['a'.repeat(32), 'nope', 4], place: { path: '#x', x: 9, label: ' Title ', detail: 5 } },
+      c: { text: 'Done', createdAt: 2, status: 'fixed', done: 'Moved it', statusAt: 5 },
+      d: { text: ' ' },
+      e: 'not one',
+    }).map(([id, data]) => ({ id, data }));
+    const out = notesOf(docs);
+    assert.deepEqual(out.open, [
+      { id: 'b', text: 'New', photos: ['a'.repeat(32)], place: { path: '#x', x: 0.5, y: 0.5, label: 'Title', detail: '' }, status: 'new', understood: '', done: '', createdAt: 3, statusAt: null },
+      { id: 'a', text: 'Old', photos: [], place: null, status: 'seen', understood: 'Read', done: '', createdAt: 1, statusAt: null },
+    ]);
+    assert.deepEqual(out.history.map((n) => [n.id, n.done, n.statusAt]), [['c', 'Moved it', 5]]);
+    assert.deepEqual(out.total, { open: 2, history: 1 });
+    const cut = notesOf(Object.entries(many).map(([id, data]) => ({ id, data })));
+    assert.equal(cut.open.length, DEV_NOTES_MAX);
+    assert.equal(cut.total.open, DEV_NOTES_MAX + 5);
+    assert.equal(cut.open[0]!.createdAt, 10 + DEV_NOTES_MAX + 4, 'the newest are the ones kept');
+  });
+});
+
+describe('the Dev panel’s notes, through the core', () => {
+  it('the owner writes one, a new core on the same folder still has it, and the agent’s seen and fixed reach open views', async () => {
+    const m = mount();
+    try {
+      assert.deepEqual((await readNotes(m.core)).body, { open: [], history: [], total: { open: 0, history: 0 }, write: 'yes', photos: false });
+      const w = watch(m, ['owner']);
+      const before = Date.now();
+      const r = await sendNote(m.core, 'owner', { text: ' The title overlaps ' });
+      assert.equal(r.status, 200, r.text);
+      assert.ok(r.body.createdAt >= before && r.body.createdAt <= Date.now());
+      const file = join(m.root, 'db', 'dev_notes', `${r.body.id}.json`);
+      assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { text: 'The title overlaps', photos: [], status: 'new', createdAt: r.body.createdAt }, 'the server’s fields and the owner’s words, nothing else');
+      assert.ok(w.heard.owner!.some((e) => e.t === 'db' && e.paths.includes(`dev_notes/${r.body.id}`)));
+
+      // Reloaded: another core, from the folder alone.
+      const again = mount({ root: m.root });
+      try {
+        assert.deepEqual((await readNotes(again.core)).body.open.map((n) => [n.id, n.text, n.status]), [[r.body.id, 'The title overlaps', 'new']]);
+        // The agent's writes, as its data tool makes them: the open view hears of each, and reads what it says.
+        const heard: FrameEvent[] = [];
+        again.core.connect(get('owner', '/api/frame/events'), 'client_owner_0002', { send: (e) => heard.push(e), end: () => {} });
+        const told = (): number => heard.filter((e) => e.t === 'db' && e.paths.includes(`dev_notes/${r.body.id}`)).length;
+        again.core.db.update(`dev_notes/${r.body.id}`, { status: 'seen', understood: 'The h1 covers the menu.' });
+        assert.equal(told(), 1);
+        const seen = (await readNotes(again.core)).body;
+        assert.deepEqual(seen.open.map((n) => [n.status, n.understood]), [['seen', 'The h1 covers the menu.']]);
+        again.core.db.update(`dev_notes/${r.body.id}`, { status: 'fixed', done: 'Gave the menu its own row.', statusAt: 7 });
+        assert.equal(told(), 2);
+        const fixed = (await readNotes(again.core)).body;
+        assert.deepEqual(fixed.open, []);
+        assert.deepEqual(fixed.history.map((n) => [n.text, n.status, n.understood, n.done, n.statusAt]), [['The title overlaps', 'fixed', 'The h1 covers the menu.', 'Gave the menu its own row.', 7]]);
+      } finally {
+        again.core.close();
+      }
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('everyone else is refused the read and the write (403, the body unread), and nothing is written', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'dev_notes', { n1: { text: 'A private defect', createdAt: 1 } });
+      const w = watch(m);
+      const read = { n: 0 };
+      for (const who of [...REFUSED, 'token', 'snapshot']) {
+        for (const r of [await readNotes(m.core, who), await sendNote(m.core, who, { text: 'x' }, { read })]) {
+          assert.equal(r.status, 403, who);
+          assert.doesNotMatch(r.text, /private defect|"open"|createdAt/, who);
+        }
+      }
+      for (const headers of [{ origin: PAGE }, { origin: 'https://elsewhere.example' }]) assert.equal((await sendNote(m.core, 'owner', { text: 'x' }, { headers, read })).status, 403);
+      assert.equal((await sendNote(m.core, 'owner', { text: 'x' }, { headers: { 'content-type': 'text/plain' }, read })).status, 415);
+      for (const method of ['PUT', 'DELETE']) assert.equal((await sendNote(m.core, 'owner', { text: 'x' }, { method, read })).status, 405, method);
+      assert.equal(read.n, 0, 'no refused body was read');
+      await w.unchanged('refused');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('an artifact that does not turn the panel on refuses its owner too', async () => {
+    const m = mount({ dev: undefined });
+    try {
+      assert.equal((await readNotes(m.core)).status, 403);
+      assert.equal((await sendNote(m.core, 'owner', { text: 'x' })).status, 403);
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('without write access the notes are read, the panel is told why there is no field, and a note is refused', async () => {
+    for (const [db, write] of [
+      [null, 'no_db'],
+      [{ rules: NOTES_READ_ONLY }, 'no_rule'],
+    ] as const) {
+      const m = mount({ db: db as CapabilityDecl | null });
+      try {
+        seed(m.root, 'dev_notes', { n1: { text: 'Seen by its owner', createdAt: 1 } });
+        const list = (await readNotes(m.core)).body;
+        assert.equal(list.write, write);
+        assert.deepEqual(list.open.map((n) => n.text), ['Seen by its owner'], write);
+        const w = watch(m);
+        const r = await sendNote(m.core, 'owner', { text: 'x' });
+        assert.equal(r.status, 403, write);
+        assert.equal(r.body.error.code, 'not_granted', write);
+        await w.unchanged(write);
+      } finally {
+        m.core.close();
+      }
+    }
+  });
+
+  it('through the page’s own db calls nobody but the owner makes, changes, removes or reads a note, whatever the rules say; the owner’s agent still writes', async () => {
+    const cap = (core: FrameCore, who: string, method: string, args: unknown): ReturnType<typeof answer> => answer(core, post(who, { cap: 'db', method, args: [args] }, { url: '/api/frame/cap' }));
+    const forged = { text: 'Forged', photos: [], status: 'fixed', done: 'Nothing', createdAt: 1 };
+    for (const db of [{}, { rules: [{ path: 'dev_notes', read: 'view', write: 'view' }] }] as CapabilityDecl[]) {
+      const m = mount({ db });
+      try {
+        seed(m.root, 'dev_notes', { n1: { text: 'The owner’s words', status: 'new', createdAt: 1 } });
+        const path = 'dev_notes/n1';
+        for (const who of ['interact', 'editor', 'editorWithWord', 'guestEditor', 'viewer']) {
+          const w = watch(m);
+          for (const [method, args] of [
+            ['add', { path: 'dev_notes', data: forged }],
+            ['set', { path: 'dev_notes/forged', data: forged }],
+            ['set', { path: 'DEV_NOTES/forged', data: forged }],
+            ['set', { path, data: forged }],
+            ['update', { path, data: { text: 'Changed' } }],
+            ['delete', { path }],
+          ] as const) {
+            const r = await cap(m.core, who, method, args);
+            assert.match(String(r.body.error?.message), /may not write/, `${who} ${method} ${args.path}: ${r.text}`);
+          }
+          const read = await cap(m.core, who, 'get', { path });
+          assert.ok(!read.text.includes('The owner’s words'), `${who} reads it: ${read.text}`);
+          await w.unchanged(who);
+        }
+        // Not the fixture refusing everything: the same call elsewhere goes in.
+        for (const [method, args] of [['add', { path: 'shared', data: { ok: true } }], ['set', { path: 'shared/a', data: { ok: true } }], ['update', { path: 'shared/a', data: { ok: false } }], ['delete', { path: 'shared/a' }]] as const) {
+          const r = await cap(m.core, 'interact', method, args);
+          assert.ok(!r.body.error, `${method}: ${r.text}`);
+        }
+        // The agent's data tool, and the owner, still write.
+        m.core.db.writeDb([{ op: 'update', path, data: { status: 'seen', understood: 'Read' } }], { requireIfMatch: true });
+        assert.ok(!(await cap(m.core, 'owner', 'update', { path, data: { text: 'Reworded' } })).body.error);
+        assert.deepEqual((await readNotes(m.core)).body.open.map((n) => [n.text, n.status, n.understood]), [['Reworded', 'seen', 'Read']]);
+      } finally {
+        m.core.close();
+      }
+    }
+  });
+
+  it('sent again under its key a note is written once, also when sent twice at once or handled meanwhile; other words are refused', async () => {
+    const m = mount();
+    try {
+      const body = { key: 'k'.repeat(32), text: 'Once' };
+      const [a, b] = await Promise.all([sendNote(m.core, 'owner', body), sendNote(m.core, 'owner', body)]);
+      assert.equal(a.status, 200, a.text);
+      assert.deepEqual(b.body, a.body);
+      m.core.db.update(`dev_notes/${a.body.id}`, { status: 'seen', understood: 'Read' });
+      const kept = readFileSync(join(m.root, 'db', 'dev_notes', `${a.body.id}.json`), 'utf8');
+      assert.deepEqual((await sendNote(m.core, 'owner', body)).body, a.body);
+      const other = await sendNote(m.core, 'owner', { ...body, text: 'Other words' });
+      assert.deepEqual([other.status, other.body.error.code], [409, 'conflict']);
+      assert.equal(readFileSync(join(m.root, 'db', 'dev_notes', `${a.body.id}.json`), 'utf8'), kept, 'the agent’s words are still there');
+      assert.deepEqual((await readNotes(m.core)).body.total, { open: 1, history: 0 });
+      // Without a key each is its own, as before.
+      await sendNote(m.core, 'owner', { text: 'Once' });
+      assert.equal((await readNotes(m.core)).body.total.open, 2);
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('db rules that keep a note from the owner keep it out of the list', async () => {
+    const m = mount({ db: { rules: [{ path: 'dev_notes/{self}', read: 'view', write: 'view' }, { path: 'dev_notes', read: 'self', write: 'self' }] } });
+    try {
+      seed(m.root, 'dev_notes', { u_editor: { text: 'Someone’s own', createdAt: 1 } });
+      assert.equal(m.core.mayDb(VIEWERS.owner!, ['dev_notes', 'u_editor'], 'read'), false, 'the fixture');
+      assert.deepEqual((await readNotes(m.core)).body.total, { open: 0, history: 0 });
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('a bad body is 400, a body over the limit 413, photos without `assets` 403, and none writes anything', async () => {
+    const m = mount();
+    try {
+      const w = watch(m);
+      for (const body of ['not json', '[]', { text: '' }, { text: 'x'.repeat(DEV_NOTE_MAX + 1) }, { text: 'x', status: 'fixed' }]) assert.equal((await sendNote(m.core, 'owner', body)).status, 400);
+      assert.equal((await sendNote(m.core, 'owner', { text: 'x', photos: ['a'.repeat(32)] })).status, 403);
+      const limits: number[] = [];
+      const big = await answer(m.core, {
+        ...post('owner', '', { url: NOTES }),
+        body: async (max: number) => {
+          limits.push(max);
+          throw Object.assign(new Error('Over the limit.'), { code: 'too_large', status: 413 });
+        },
+      });
+      assert.equal(big.status, 413);
+      assert.deepEqual(limits, [DEV_NOTE_BODY_MAX]);
+      // A note at every limit fits the body, each character written the longest way JSON has.
+      const longest = JSON.stringify({ text: '\u0001'.repeat(DEV_NOTE_MAX), photos: Array.from({ length: DEV_NOTE_PHOTOS_MAX }, () => 'a'.repeat(32)), place: { path: '\u0001'.repeat(1000), x: 0.123456789012345, y: 0.123456789012345, label: '\u0001'.repeat(200), detail: '\u0001'.repeat(1500) } });
+      assert.ok(Buffer.byteLength(longest) <= DEV_NOTE_BODY_MAX, `${Buffer.byteLength(longest)}`);
+      await w.unchanged('refused bodies');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('with `assets`: a note holds the pictures uploaded here, still there in a new core, and nothing that is not a picture', async () => {
+    const m = mount({ assets: {} });
+    try {
+      assert.equal((await readNotes(m.core)).body.photos, true);
+      const upload = async (type: string, bytes: string): Promise<string> => {
+        const r = await answer(m.core, post('owner', bytes, { url: `/api/frame/upload?type=${encodeURIComponent(type)}`, headers: { 'content-type': 'application/octet-stream' } }));
+        assert.equal(r.status, 200, r.text);
+        return r.body.result.id as string;
+      };
+      const photo = await upload('image/png', 'png bytes');
+      const text = await upload('text/plain', 'just words');
+      for (const id of [text, 'f'.repeat(32)]) {
+        const no = await sendNote(m.core, 'owner', { text: 'x', photos: [id] });
+        assert.deepEqual([no.status, no.body.error.code], [400, 'photo_refused']);
+      }
+      assert.equal((await readNotes(m.core)).body.total.open, 0, 'nothing written');
+      const r = await sendNote(m.core, 'owner', { text: 'Look', photos: [photo] });
+      assert.equal(r.status, 200, r.text);
+      const again = mount({ root: m.root, assets: {} });
+      try {
+        assert.deepEqual((await readNotes(again.core)).body.open.map((n) => [n.text, n.photos]), [['Look', [photo]]]);
+        assert.equal((await answer(again.core, get('owner', `/_blob/${photo}`))).status, 200);
+      } finally {
+        again.core.close();
+      }
     } finally {
       m.core.close();
     }

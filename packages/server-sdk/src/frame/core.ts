@@ -41,6 +41,7 @@ import { compileDbRules, dbAllows, meets, topicLevel, uploadLevel, userScopes, t
 import { DbStore, checkSpec, docPathsOf, docSha256, newDocId, splitPath } from './db.ts';
 import type { Declaration } from './declaration.ts';
 import { DEV_ANDAMENTO, DEV_ANSWER_BODY_MAX, DEV_CAPABILITY, DEV_DUVIDAS, DEV_LEITURA, answerAsk, cardsOf, devDeclared, isOpen, lastRead, mayUseDev, openDuvidas, pageOfDuvidas } from './dev.ts';
+import { DEV_NOTES, DEV_NOTE_BODY_MAX, DEV_NOTE_PHOTO_TYPES, newNote, noteAsk, notesOf } from './dev-notes.ts';
 import type { FrameEnv, FrameEventsAsk, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameSampleStream, FrameViewer } from './env.ts';
 import { SAMPLE_BODY_MAX, SAMPLE_STREAM_HEADERS, checkSampleRequest, checkToolRequest, relaySample, sampleError, sampleErrorReply } from './sample-relay.ts';
 import { FrameMcp, MCP_BODY_MAX, MCP_UNSERVED, mcpErrorReply, mcpServed } from './mcp-relay.ts';
@@ -51,6 +52,8 @@ import {
   type CapErrorBody,
   type CapReply,
   type DevAnswered,
+  type DevNoted,
+  type DevNotes,
   type DevAndamento,
   type DevDuvidasPage,
   type FrameBoot,
@@ -653,6 +656,7 @@ export class FrameCore {
       if (name === 'session' && req.method === 'GET') return json(200, this.session(viewer));
       if (name === 'dev/duvidas' && req.method === 'GET') return json(200, this.devDuvidas(viewer, url.searchParams));
       if (name === 'dev/andamento' && req.method === 'GET') return json(200, this.devAndamento(viewer));
+      if (name === 'dev/notes' && req.method === 'GET') return json(200, this.devNotes(viewer));
       if (p === FRAME_SAMPLE_ROUTES.limits && req.method === 'GET') return json(200, await this.sampleLimits(String(url.searchParams.get('client') ?? ''), viewer));
       if (p === FRAME_SAMPLE_ROUTES.state && req.method === 'GET') return json(200, await this.sampleState(viewer));
       if (p === FRAME_MCP_ROUTES.state && req.method === 'GET') return json(200, await this.mcp.answer(p, {}, url.searchParams, viewer));
@@ -680,6 +684,18 @@ export class FrameCore {
           throw new FrameError('invalid_argument', 'An answer is a JSON object: {id, answer, if_match}.');
         }
         return json(200, this.devAnswer(viewer, body));
+      }
+      if (name === 'dev/notes') {
+        // As the answer: refused before the body is read, and a body over the limit is 413.
+        this.mustDev(viewer);
+        const raw = bufferOf(await req.body(DEV_NOTE_BODY_MAX));
+        let body: unknown;
+        try {
+          body = JSON.parse(raw.toString('utf8') || '{}');
+        } catch {
+          throw new FrameError('invalid_argument', 'A note is a JSON object: {text, photos?, place?}.');
+        }
+        return json(200, this.devNoted(viewer, body));
       }
       if (p === FRAME_SAMPLE_ROUTES.call) {
         // An adapter that streams answers this route with sampleStream(); through request() it can only say no.
@@ -873,12 +889,17 @@ export class FrameCore {
     if (!this.mayDev(viewer)) throw new FrameError('forbidden', 'The Dev panel is for the owner of a private page artifact that turns it on.', 403);
   }
 
+  /** Whether the `db` capability is this viewer's here at all: the declaration grants it, and it is served. */
+  private hasDb(viewer: FrameViewer): boolean {
+    return !this.stubs.db && this.grantsFor(viewer).includes('db');
+  }
+
   /**
-   * Whether the viewer may answer a question from the panel: only what the `db` capability would let them write. The
+   * Whether the viewer may write a document from the panel: only what the `db` capability would let them write. The
    * declaration grants `db` to this viewer, it is served here, and its rules let them write that document.
    */
-  private mayDevWrite(viewer: FrameViewer, id: string): boolean {
-    return !this.stubs.db && this.grantsFor(viewer).includes('db') && this.mayDb(viewer, [DEV_DUVIDAS, id], 'write');
+  private mayDevWrite(viewer: FrameViewer, id: string, collection = DEV_DUVIDAS): boolean {
+    return this.hasDb(viewer) && this.mayDb(viewer, [collection, id], 'write');
   }
 
   /**
@@ -936,6 +957,54 @@ export class FrameCore {
     this.db.update(path, { answer: ask.answer, answeredAt });
     this.touched([`db/${path}`], viewer);
     return { id: ask.id, answeredAt };
+  }
+
+  /** Whether a note of the panel may carry pictures: the `assets` capability is this viewer's here. */
+  private mayDevPhotos(viewer: FrameViewer): boolean {
+    return !this.stubs.assets && this.grantsFor(viewer).includes('assets');
+  }
+
+  /**
+   * `GET /api/frame/dev/notes`: the owner's notes (`dev_notes`), open and handled, and whether this viewer may write
+   * one here, with pictures or not. `forbidden` (403) for anyone but the viewer whose panel it is ({@link mustDev});
+   * never a document the db rules keep from that viewer. It writes nothing.
+   */
+  private devNotes(viewer: FrameViewer): DevNotes {
+    this.mustDev(viewer);
+    const docs = this.db.listCollection(DEV_NOTES).filter((d) => this.mayDb(viewer, [DEV_NOTES, d.id], 'read'));
+    // For a document not made yet: an id that is nobody's own subtree.
+    const write = !this.hasDb(viewer) ? 'no_db' : this.mayDevWrite(viewer, newDocId(), DEV_NOTES) ? 'yes' : 'no_rule';
+    return { ...notesOf(docs), write, photos: this.mayDevPhotos(viewer) };
+  }
+
+  /**
+   * `POST /api/frame/dev/notes` `{key?, text, photos?, place?}`: a new note of the owner's, as one new `dev_notes`
+   * document (`status: "new"` and `createdAt` are the server's, and its id where no `key` names it). Sent again with
+   * the same key (the first answer was lost), it is answered as the first time and nothing is written; `conflict` (409)
+   * when that key's note says something else. `forbidden` (403) as {@link devNotes};
+   * `invalid_argument` (400) for any other body (`noteAsk`), `photo_refused` (400) for a photo that is not a picture this artifact holds;
+   * `not_granted` (403) where the `db` capability would not let this viewer write it, or for photos without `assets`.
+   * Every open view that may read the document hears of it, and the daemon records it, as of any db write.
+   */
+  private devNoted(viewer: FrameViewer, body: unknown): DevNoted {
+    this.mustDev(viewer);
+    const ask = noteAsk(body);
+    const id = ask.key ?? newDocId();
+    if (!this.mayDevWrite(viewer, id, DEV_NOTES)) throw new FrameError('not_granted', 'This artifact’s db capability does not let this viewer write notes.', 403);
+    // Nothing awaits between this read and the write: the same note sent twice at once is written once too.
+    const have = ask.key ? this.db.readDoc(`${DEV_NOTES}/${id}`) : null;
+    if (have) {
+      if (have.text !== ask.text || typeof have.createdAt !== 'number') throw new FrameError('conflict', 'Another note has this key: nothing was written.', 409);
+      return { id, createdAt: have.createdAt };
+    }
+    if (ask.photos.length && !this.mayDevPhotos(viewer)) throw new FrameError('not_granted', `assets: ${UNDECLARED_MESSAGE}`, 403);
+    if (ask.photos.some((photo) => !DEV_NOTE_PHOTO_TYPES.has(this.blobs.meta(photo)?.contentType ?? ''))) {
+      throw new FrameError('photo_refused', 'Each photo is a picture uploaded to this artifact (PNG, JPEG, GIF or WebP).');
+    }
+    const createdAt = Date.now();
+    const { path } = this.db.add(DEV_NOTES, newNote(ask, createdAt), id);
+    this.touched([`db/${path}`], viewer);
+    return { id, createdAt };
   }
 
   /** The inner shell's own requests: from its origin, never from a page elsewhere. */

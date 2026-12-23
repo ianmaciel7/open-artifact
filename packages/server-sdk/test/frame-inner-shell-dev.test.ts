@@ -15,7 +15,11 @@
  * for another: either POSTs `{id, answer, if_match}` once, and the list is read again. What the server refuses is said
  * (or takes the panel away), and nothing typed is lost while the list is drawn again.
  *
- * The panel has two tabs and always opens on the first, "Para você". "Andamento" reads the agent's work (one GET of
+ * "Notas" is where the owner writes what is wrong: a form that POSTs `{text}` once, kept as it is while the notes are
+ * read again, and no form (with the reason) where the server says no note can be written. Each note shows where it
+ * stands and what the agent said; a fixed one is in the folded history.
+ *
+ * The panel has three tabs and always opens on the first, "Para você". "Andamento" reads the agent's work (one GET of
  * `dev/andamento`, never a write) and shows it by status, five of a group first; a 403 there takes the panel away too.
  */
 import assert from 'node:assert/strict';
@@ -181,6 +185,8 @@ interface Shell {
   /** The bodies of the answers the shell POSTed, as sent. */
   answers: Any[];
   toPage: Any[];
+  /** A message from the page. */
+  fromPage(m: Record<string, unknown>): void;
   /** What the shell sent to the outer Shell (when it has one). */
   toOuter: Any[];
   /** A message from the outer Shell. */
@@ -207,6 +213,12 @@ interface ShellOptions {
   duvidas?: Route;
   /** Answers `GET dev/andamento`. */
   andamento?: () => Response | Promise<Response>;
+  /** Answers `GET dev/notes`. */
+  notes?: () => Response | Promise<Response>;
+  /** Answers `POST dev/notes`, given the body sent. */
+  note?: (body: Any, key: string) => Response | Promise<Response>;
+  /** Answers `POST upload`, given the picture sent. */
+  upload?: (file: Blob, url: URL) => Response | Promise<Response>;
   /** Answers `POST dev/duvidas/answer`, given the body sent. */
   answer?: (body: Any) => Response | Promise<Response>;
   /** Inside an outer Shell (on this computer) that says hello with these `draws`; `null`: it never says hello. */
@@ -290,6 +302,13 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     }
     if (path.startsWith('dev/duvidas') && opts.duvidas) return opts.duvidas(url);
     if (path === 'dev/andamento' && opts.andamento) return opts.andamento();
+    if (path === 'dev/notes' && init?.method === 'POST' && opts.note) return ((): Response | Promise<Response> => {
+      const { key, ...note } = JSON.parse(String(init.body)) as Any;
+      assert.match(key, /^[0-9a-z]{32}$/, 'each note is sent under a key');
+      return opts.note!(note, key);
+    })();
+    if (path === 'dev/notes' && opts.notes) return opts.notes();
+    if (path.startsWith('upload?') && opts.upload) return opts.upload(init!.body as Blob, url);
     return json({ error: { code: 'not_found', message: path } }, 404);
   };
   class FakeSocket {
@@ -307,7 +326,8 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     document,
     history: { replaceState: () => undefined, state: null },
     navigator: { language: 'pt-BR' },
-    crypto: globalThis.crypto,
+    // As on plain http in a local network, where a browser has no randomUUID.
+    crypto: { getRandomValues: (a: Uint8Array) => globalThis.crypto.getRandomValues(a) },
     fetch,
     WebSocket: FakeSocket,
     Element: El,
@@ -360,6 +380,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     fetched,
     answers,
     toPage,
+    fromPage: (m) => winListeners.get('message')?.forEach((fn) => fn({ data: m, source: pageWin, origin: CONTENT })),
     toOuter,
     fromOuter,
     reportedDev: () => toOuter.filter((m) => m.openArtifacts === 'chrome_report').at(-1)?.report?.dev,
@@ -402,9 +423,9 @@ describe('the inner shell’s Dev button: only for a session that names the pane
     assert.deepEqual(shell.fetched.filter((f) => f.path.startsWith('dev/')), [], 'the route is never asked');
   });
 
-  it('session.dev without documents (no `duvidas` collection): no button', async () => {
+  it('session.dev without questions: the button is there all the same, since a note can be written', async () => {
     const shell = await innerShell({ dev: { duvidas: false } });
-    assert.equal(shell.button(), undefined);
+    assert.equal(shell.button()!.shown, true);
     assert.deepEqual(shell.fetched.filter((f) => f.path.startsWith('dev/')), []);
   });
 
@@ -682,17 +703,18 @@ describe('the Dev panel: none, failed, refused, and changes', () => {
     assert.deepEqual(shell.fetched.filter((f) => f.method !== 'GET'), [], 'the shell wrote nothing at any point');
   });
 
-  it('while closed, the button follows the collection: gone with its last document, back with a new one', async () => {
-    let documents = 2;
-    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [], 50, () => documents) });
+  it('while closed, a change in the questions asks whether the panel is still this viewer’s: a refusal takes the button away', async () => {
+    let refuse = false;
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: (url) => (refuse ? json({ error: { code: 'forbidden', message: 'no' } }, 403) : pagesOf(() => [], 50)(url)) });
     const button = shell.button()!;
-    documents = 0;
+    const reads = (): string[] => shell.fetched.filter((f) => f.path.startsWith('dev/')).map((f) => f.path);
     shell.event({ t: 'db', paths: ['duvidas/q1'] });
-    await shell.until(() => !button.shown, 'the button to go');
-    assert.deepEqual(shell.fetched.filter((f) => f.path.startsWith('dev/')).map((f) => f.path), ['dev/duvidas?limit=1'], 'one question asked for, none shown');
-    documents = 1;
+    await shell.until(() => reads().length === 1, 'the check');
+    assert.deepEqual(reads(), ['dev/duvidas?limit=1'], 'one question asked for, none shown');
+    assert.equal(button.shown, true, 'the last question is gone: the button stays, for the notes');
+    refuse = true;
     shell.event({ t: 'db', paths: [] });
-    await shell.until(() => button.shown, 'the button to come back');
+    await shell.until(() => !button.shown, 'the button to go');
   });
 });
 
@@ -789,12 +811,13 @@ describe('the Dev button in the outer Shell’s bar', () => {
     await new Promise((r) => setTimeout(r, 100));
     assert.equal(shell.panel(), undefined, 'no panel is made');
     assert.deepEqual(shell.fetched.filter((f) => f.path.startsWith('dev/')), []);
-    // The same for a session whose collection holds no document, and for a snapshot's view.
+    // The same for a snapshot's view; a session whose questions are none still has the panel, for the notes.
+    const snap = await innerShell({ dev: { duvidas: true }, snapshot: true, outer: { draws: BAR } });
+    await snap.until(() => reports(snap).length > 0, 'a report');
+    assert.equal(snap.reportedDev(), undefined);
     const empty = await innerShell({ dev: { duvidas: false }, outer: { draws: BAR } });
-    await empty.until(() => empty.toOuter.some((m) => m.openArtifacts === 'chrome_report'), 'a report');
-    assert.equal(empty.reportedDev(), undefined);
-    empty.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true });
-    assert.equal(empty.panel(), undefined);
+    await empty.until(() => reports(empty).length > 0, 'a report');
+    assert.deepEqual(empty.reportedDev(), { open: false });
   });
 
   it('a refusal (403) with the panel open from the bar: the panel goes, and the report stops naming it', async () => {
@@ -1019,11 +1042,12 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     return shell;
   }
 
-  it('two tabs, the first shown: one in the Tab order, the body named after it, and nothing of the work read yet', async () => {
+  it('three tabs, the first shown: one in the Tab order, the body named after it, and nothing of the work read yet', async () => {
     const shell = await opened({ andamento: () => work([card('voce', 1)]) });
-    const [voce, andamento] = tabs(shell) as [El, El];
+    const [voce, , andamento] = tabs(shell) as [El, El, El];
     assert.deepEqual(tabs(shell).map((t) => [t.tagName, t.type, t.textContent, t.getAttribute('aria-selected'), t.tabIndex]), [
       ['BUTTON', 'button', 'Para você', 'true', 0],
+      ['BUTTON', 'button', 'Notas', 'false', -1],
       ['BUTTON', 'button', 'Andamento', 'false', -1],
     ]);
     assert.equal(voce.parent?.getAttribute('role'), 'tablist');
@@ -1042,7 +1066,7 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
       card('feito', 1, { who: 'agent-b' }),
     ];
     const shell = await opened({ andamento: () => work(items, { at: Date.UTC(2026, 11, 21, 9, 30), by: 'agent-a' }) });
-    const andamento = tabs(shell)[1]!;
+    const andamento = tabs(shell)[2]!;
     andamento.click();
     assert.equal(state(shell), 'Carregando…');
     assert.equal(asks(shell).length, 0, 'the questions are not left under the other tab');
@@ -1070,7 +1094,7 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
   it('a group shows five cards and "Ver mais" shows the rest, kept while the work is read again', async () => {
     let done = Array.from({ length: 8 }, (_, i) => card('feito', i + 1));
     const shell = await opened({ andamento: () => work([card('voce', 1), ...done]) });
-    tabs(shell)[1]!.click();
+    tabs(shell)[2]!.click();
     await shell.until(() => groups(shell).length === 4, 'the groups');
     const feito = (): El => groups(shell)[3]!;
     assert.equal(cards(feito()).length, 5);
@@ -1098,7 +1122,7 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     shell.event({ t: 'db', paths: ['andamento/fila1', 'meta/leitura'] });
     await new Promise((r) => setTimeout(r, 350));
     assert.equal(reads(shell), 0);
-    tabs(shell)[1]!.click();
+    tabs(shell)[2]!.click();
     await shell.until(() => groups(shell).length === 4, 'the groups');
     items = [card('fazendo', 1)];
     shell.event({ t: 'db', paths: ['meta/leitura'] });
@@ -1117,9 +1141,11 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
 
   it('arrows, Home and End move between the tabs with the focus; closing goes back to the first tab and forgets the work', async () => {
     const shell = await opened({ andamento: () => work([card('voce', 1)]) });
-    const [voce, andamento] = tabs(shell) as [El, El];
+    const [voce, notas, andamento] = tabs(shell) as [El, El, El];
     voce.focus();
     key(voce, 'ArrowRight');
+    assert.equal(shell.doc.activeElement, notas);
+    key(notas, 'ArrowRight');
     assert.equal(shell.doc.activeElement, andamento);
     assert.equal(andamento.getAttribute('aria-selected'), 'true');
     await shell.until(() => groups(shell).length === 4, 'the groups');
@@ -1149,26 +1175,26 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
 
   it('no work, more than is shown, a failure with a retry, and a refusal that takes the panel away', async () => {
     const empty = await opened({ andamento: () => work([]) });
-    tabs(empty)[1]!.click();
+    tabs(empty)[2]!.click();
     await empty.until(() => groups(empty).length === 4, 'the groups');
     assert.equal(state(empty), 'Nada em andamento. O agente ainda não registrou uma leitura.');
     assert.deepEqual(heads(empty), ['Esperando você (0)', 'Fazendo agora (0)', 'Na fila (0)', 'Feito (0)']);
 
     const cut = await opened({ andamento: () => work([card('voce', 1), card('fila', 1)], null, 240) });
-    tabs(cut)[1]!.click();
+    tabs(cut)[2]!.click();
     await cut.until(() => groups(cut).length === 4, 'the groups');
     assert.match(state(cut), /^240 trabalhos\. Mostrando os primeiros 2\./);
 
     let fail = true;
     const failing = await opened({ andamento: () => (fail ? json({ error: { code: 'upstream_error', message: 'down' } }, 500) : work([card('voce', 1)])) });
-    tabs(failing)[1]!.click();
+    tabs(failing)[2]!.click();
     await failing.until(() => state(failing) === 'Não foi possível carregar o andamento.', 'the failure');
     fail = false;
     failing.panel()!.byClass('dev-body')[0]!.all().find((e) => e.tagName === 'BUTTON')!.click();
     await failing.until(() => groups(failing).length === 4, 'the groups after a retry');
 
     const refused = await opened({ andamento: () => json({ error: { code: 'forbidden', message: 'no' } }, 403) });
-    tabs(refused)[1]!.click();
+    tabs(refused)[2]!.click();
     await refused.until(() => !refused.panel()!.shown, 'the panel to close');
     assert.equal(refused.button()!.shown, false, 'the button goes with it');
     assert.equal(refused.panel()!.byClass('dev-body')[0]!.children.length, 0);
@@ -1181,11 +1207,449 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     await shell.until(() => asks(shell).length === 1, 'the question');
     const field = (): El => asks(shell)[0]!.all().find((e) => e.tagName === 'TEXTAREA')!;
     field().type_('Half an answer');
-    tabs(shell)[1]!.click();
+    tabs(shell)[2]!.click();
     await shell.until(() => groups(shell).length === 4, 'the groups');
     tabs(shell)[0]!.click();
     await shell.until(() => asks(shell).length === 1, 'the question again');
     assert.equal(field().value, 'Half an answer');
     assert.deepEqual(shell.answers, [], 'and nothing was sent');
+  });
+});
+
+describe('the Dev panel’s notes: the owner writes what is wrong and sees what became of it', () => {
+  const note = (n: number, more: Record<string, unknown> = {}): Record<string, unknown> => ({ id: `n${n}`, text: `Defect ${n}`, photos: [], place: null, status: 'new', understood: '', done: '', createdAt: Date.UTC(2026, 0, n + 1, 12), statusAt: null, ...more });
+  const notes = (open: unknown[], history: unknown[] = [], more: Record<string, unknown> = {}): Response =>
+    json({ open, history, total: { open: open.length, history: history.length }, write: 'yes', photos: false, ...more });
+  const body = (shell: Shell): El => shell.panel()!.byClass('dev-body')[0]!;
+  const field = (shell: Shell): El | undefined => body(shell).all().find((e) => e.tagName === 'TEXTAREA');
+  const submit = (shell: Shell): El => body(shell).byClass('dev-send')[0]!;
+  const said = (shell: Shell): string => body(shell).byClass('dev-said')[0]!.textContent;
+  const rows = (shell: Shell): El[] => body(shell).byClass('dev-card');
+  const posts = (shell: Shell): unknown[] => shell.fetched.filter((f) => f.method !== 'GET');
+  const opened = async (opts: ShellOptions): Promise<Shell> => {
+    const shell = await innerShell({ dev: { duvidas: false }, duvidas: pagesOf(() => [], 50), ...opts });
+    shell.button()!.click();
+    shell.panel()!.all().find((e) => e.id === 'devTab-notas')!.click();
+    await shell.until(() => state(shell) !== '' && state(shell) !== 'Carregando…', 'the notes');
+    return shell;
+  };
+
+  it('with no question at all: a note is written once, the field is emptied, and the note is in the list', async () => {
+    const list: unknown[] = [];
+    const sent: Any[] = [];
+    const shell = await opened({
+      notes: () => notes(list),
+      note: (b) => {
+        sent.push(b);
+        list.unshift(note(1, { text: b.text }));
+        return json({ id: 'n1', createdAt: 1 });
+      },
+    });
+    assert.equal(state(shell), 'Nenhuma nota aberta.');
+    const at = field(shell)!;
+    submit(shell).click();
+    assert.match(said(shell), /Escreva o que está errado/);
+    assert.deepEqual(posts(shell), [], 'a blank note is not sent');
+    at.focus();
+    at.type_('  The button <b>jumps</b>  ');
+    submit(shell).click();
+    submit(shell).click();
+    await shell.until(() => rows(shell).length === 1, 'the note in the list');
+    assert.deepEqual(sent, [{ text: 'The button <b>jumps</b>' }], 'sent once, whatever is pressed meanwhile');
+    assert.equal(said(shell), 'Nota enviada.');
+    assert.equal(field(shell), at, 'the form is the same element');
+    assert.equal(at.value, '');
+    assert.equal(at.disabled, false);
+    assert.equal(shell.doc.activeElement, at, 'and has the focus again');
+    const row = rows(shell)[0]!;
+    assert.ok(row.children.some((c) => typeof c !== 'string' && c.textContent === 'The button <b>jumps</b>'), 'its words are text');
+    assert.match(row.textContent, /^Nova/);
+  });
+
+  it('Ctrl+Enter sends; Enter alone and a composing Enter do not', async () => {
+    const shell = await opened({ notes: () => notes([]), note: () => json({ id: 'n1', createdAt: 1 }) });
+    const at = field(shell)!;
+    at.type_('Broken');
+    const press = (more: Record<string, unknown>): void => at.fire('keydown', { key: 'Enter', ctrlKey: false, metaKey: false, isComposing: false, keyCode: 13, preventDefault: () => undefined, ...more });
+    press({});
+    press({ ctrlKey: true, isComposing: true });
+    press({ ctrlKey: true, keyCode: 229 });
+    assert.deepEqual(posts(shell), []);
+    press({ ctrlKey: true });
+    await shell.until(() => posts(shell).length === 1, 'the note sent');
+  });
+
+  it('the agent marks it seen, then fixed: both show without a reload, and what is being typed stays as it is', async () => {
+    let answer = (): Response => notes([note(1)]);
+    const shell = await opened({ notes: () => answer() });
+    const at = field(shell)!;
+    at.type_('Another one, half');
+    at.focus();
+    answer = () => notes([note(1, { status: 'seen', understood: 'The save button moves on hover.' })]);
+    shell.event({ t: 'db', paths: ['dev_notes/n1'] });
+    await shell.until(() => /Vista/.test(rows(shell)[0]!.textContent), 'the note seen');
+    assert.match(rows(shell)[0]!.textContent, /Entendi assim: The save button moves on hover\./);
+    answer = () => notes([], [note(1, { status: 'fixed', understood: 'It moves.', done: 'Removed the margin.', statusAt: Date.UTC(2026, 0, 3) })]);
+    shell.event({ t: 'db', paths: ['dev_notes/n1'] });
+    await shell.until(() => state(shell) === 'Nenhuma nota aberta.', 'the note to leave the open ones');
+    assert.equal(field(shell), at);
+    assert.equal(at.value, 'Another one, half');
+    assert.equal(shell.doc.activeElement, at, 'the focus never left the field');
+
+    // It is in the history, folded until asked for, and stays unfolded when the notes are read again.
+    const toggle = (): El => body(shell).all().find((e) => e.id === 'devHistory')!;
+    assert.equal(toggle().textContent, 'Histórico: notas consertadas (1)');
+    assert.equal(toggle().getAttribute('aria-expanded'), 'false');
+    assert.equal(rows(shell)[0]!.shown, false);
+    toggle().focus();
+    toggle().click();
+    assert.equal(toggle().getAttribute('aria-expanded'), 'true');
+    assert.equal(rows(shell)[0]!.shown, true);
+    assert.match(rows(shell)[0]!.textContent, /Consertada.*O que foi feito: Removed the margin\./s);
+    const reads = shell.fetched.length;
+    shell.event({ t: 'db', paths: ['dev_notes/n1'] });
+    await shell.until(() => shell.fetched.length > reads, 'another read');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(rows(shell)[0]!.shown, true);
+    assert.equal(shell.doc.activeElement, toggle(), 'the focus stays on the button');
+    assert.deepEqual(posts(shell), []);
+  });
+
+  it('no field where nothing can be saved: without `db`, and where its rules refuse the write; the notes are shown', async () => {
+    for (const [write, why] of [
+      ['no_db', /banco de dados/],
+      ['no_rule', /não deixam você escrever/],
+    ] as const) {
+      const shell = await opened({ notes: () => notes([note(1)], [], { write }) });
+      assert.equal(field(shell), undefined, write);
+      assert.equal(body(shell).byClass('dev-send').length, 0, write);
+      assert.match(body(shell).byClass('dev-locked')[0]!.textContent, why);
+      assert.equal(rows(shell).length, 1, `${write}: the notes are shown`);
+    }
+  });
+
+  it('a note that is refused or fails keeps its words and says why; a panel that is no longer the viewer’s goes away', async () => {
+    let status = 500;
+    let code = 'upstream_error';
+    const shell = await opened({ notes: () => notes([]), note: () => json({ error: { code, message: 'no' } }, status) });
+    field(shell)!.type_('Keep me');
+    for (const [s, c, why] of [
+      [500, 'upstream_error', /Tente de novo/],
+      [413, 'too_large', /longa demais/],
+      [400, 'invalid_argument', /longa demais/],
+      [403, 'not_granted', /não deixa gravar/],
+    ] as const) {
+      [status, code] = [s, c];
+      submit(shell).click();
+      await shell.until(() => why.test(said(shell)), String(s));
+      assert.equal(field(shell)!.value, 'Keep me', String(s));
+      assert.equal(field(shell)!.disabled, false);
+    }
+    // Closed and opened again: the words are still there, and were not in the document meanwhile.
+    shell.key(ESC);
+    if (shell.panel()!.shown) shell.panel()!.all().find((e) => e.id === 'devClose')!.click();
+    assert.equal(body(shell).children.length, 0);
+    shell.button()!.click();
+    shell.panel()!.all().find((e) => e.id === 'devTab-notas')!.click();
+    await shell.until(() => !!field(shell), 'the form');
+    assert.equal(field(shell)!.value, 'Keep me');
+    [status, code] = [403, 'forbidden'];
+    submit(shell).click();
+    await shell.until(() => !shell.panel()!.shown, 'the panel to go');
+    assert.equal(shell.button()!.shown, false);
+    assert.equal(body(shell).children.length, 0, 'the words are not in the document');
+    // The panel is theirs again: so are the words.
+    shell.session.dev = { duvidas: false };
+    shell.event({ t: 'rewired', brokerGen: 9, caps: [], reason: 'files' });
+    await shell.until(() => shell.button()!.shown, 'the button again');
+    shell.button()!.click();
+    shell.panel()!.all().find((e) => e.id === 'devTab-notas')!.click();
+    await shell.until(() => !!field(shell), 'the form again');
+    assert.equal(field(shell)!.value, 'Keep me');
+    assert.equal(field(shell)!.disabled, false);
+    assert.equal(said(shell), 'A nota não foi enviada.');
+  });
+
+  it('the same note sent again keeps its key, so it is written once; another note, or other words, has its own', async () => {
+    const keys: string[] = [];
+    let lost = true;
+    const shell = await opened({
+      notes: () => notes([]),
+      note: (_b, key) => {
+        keys.push(key);
+        if (lost) throw new TypeError('the answer was lost');
+        return json({ id: key, createdAt: 1 });
+      },
+    });
+    const send = async (words: string): Promise<void> => {
+      const n = keys.length;
+      field(shell)!.type_(words);
+      submit(shell).click();
+      await shell.until(() => keys.length === n + 1 && !submit(shell).disabled, words);
+    };
+    await send('One');
+    await send('One');
+    await send('One, reworded');
+    lost = false;
+    await send('One, reworded');
+    await send('One, reworded');
+    assert.equal(keys[1], keys[0]);
+    assert.notEqual(keys[2], keys[1]);
+    assert.equal(keys[3], keys[2]);
+    assert.notEqual(keys[4], keys[3], 'written: the same words again are another note');
+  });
+
+  it('a picture the server refuses is named as the reason, and the next try uploads it again', async () => {
+    let up = 0;
+    let refuse = true;
+    const sent: Any[] = [];
+    const shell = await opened({
+      notes: () => notes([], [], { photos: true }),
+      upload: () => json({ result: { id: ID(++up) } }),
+      note: (b) => (sent.push(b), refuse ? json({ error: { code: 'photo_refused', message: 'no' } }, 400) : json({ id: 'n1', createdAt: 1 })),
+    });
+    paste(shell, [png('a')]);
+    field(shell)!.type_('Look');
+    submit(shell).click();
+    await shell.until(() => /Uma foto não foi aceita/.test(said(shell)), 'the reason');
+    assert.equal(field(shell)!.value, 'Look');
+    assert.equal(chosen(shell).length, 1);
+    refuse = false;
+    submit(shell).click();
+    await shell.until(() => said(shell) === 'Nota enviada.', 'the note');
+    assert.deepEqual(sent.map((b) => b.photos), [[ID(1)], [ID(2)]]);
+  });
+
+  // ---- pictures ----
+
+  const png = (name: string, more: { type?: string; size?: number } = {}): File => {
+    const file = new File([name], name, { type: more.type ?? 'image/png' });
+    if (more.size) Object.defineProperty(file, 'size', { value: more.size });
+    return file;
+  };
+  const form = (shell: Shell): El => body(shell).byClass('dev-compose')[0]!;
+  const chosen = (shell: Shell): El[] => form(shell).byClass('dev-photo');
+  /** Pastes; whether the browser's own paste was prevented. */
+  const paste = (shell: Shell, files: File[], types = ['Files']): boolean => {
+    let prevented = false;
+    form(shell).fire('paste', { clipboardData: { files, types }, preventDefault: () => (prevented = true) });
+    return prevented;
+  };
+  const drop = (shell: Shell, files: File[], types = ['Files']): boolean => {
+    let prevented = false;
+    shell.panel()!.fire('drop', { dataTransfer: { files, types }, preventDefault: () => (prevented = true) });
+    return prevented;
+  };
+  const ID = (n: number): string => String(n).repeat(32);
+
+  it('pictures from the button, the clipboard and a drop go up when the note is sent, and with it', async () => {
+    const sent: Any[] = [];
+    const up: string[] = [];
+    let list: unknown[] = [];
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const shell = await opened({
+      notes: () => notes(list, [], { photos: true }),
+      upload: async (file, url) => {
+        assert.equal(url.searchParams.get('type'), 'image/png');
+        up.push(await file.text());
+        if (up.length === 1) await held;
+        return json({ result: { id: ID(up.length) } });
+      },
+      note: (b) => {
+        sent.push(b);
+        list = [note(1, { text: b.text, photos: b.photos })];
+        return json({ id: 'n1', createdAt: 1 });
+      },
+    });
+    const pick = form(shell).all().find((e) => e.tagName === 'INPUT')! as El & { files: File[] };
+    pick.files = [png('a')];
+    pick.fire('change');
+    assert.equal(paste(shell, [png('b')]), true);
+    assert.equal(paste(shell, []), false, 'text pastes as ever');
+    assert.equal(paste(shell, [png('sheet')], ['text/plain', 'Files']), false, 'text that comes with its picture too');
+    assert.equal(drop(shell, [png('gone')]), true);
+    assert.equal(drop(shell, [png('d')]), true);
+    assert.equal(chosen(shell).length, 4);
+    // One removed: it is never sent.
+    chosen(shell)[2]!.all().find((e) => e.tagName === 'BUTTON')!.click();
+    assert.equal(chosen(shell).length, 3);
+    assert.deepEqual(posts(shell), [], 'nothing goes up before the note is sent');
+
+    field(shell)!.type_('See the pictures');
+    submit(shell).click();
+    await shell.until(() => up.length === 1, 'the first upload');
+    assert.match(chosen(shell)[0]!.textContent, /Enviando…/);
+    assert.equal(submit(shell).disabled, true);
+    release();
+    await shell.until(() => rows(shell).length === 1, 'the note');
+    assert.deepEqual(up, ['a', 'b', 'd']);
+    assert.deepEqual(sent, [{ text: 'See the pictures', photos: [ID(1), ID(2), ID(3)] }]);
+    assert.equal(chosen(shell).length, 0, 'the form is empty again');
+    const shown = rows(shell)[0]!.all().filter((e) => e.tagName === 'IMG');
+    assert.deepEqual(shown.map((e) => e.src), [1, 2, 3].map((n) => `${HERE}/f/art_x/_blob/${ID(n)}`));
+  });
+
+  it('a picture that fails stops the note, is said, and the next try uploads only what is missing', async () => {
+    const sent: Any[] = [];
+    let tries = 0;
+    const shell = await opened({
+      notes: () => notes([], [], { photos: true }),
+      // The second fails once, the way this route refuses: 200 with an error.
+      upload: () => (++tries === 2 ? json({ error: { code: 'quota_exceeded', message: 'full' } }) : json({ result: { id: ID(tries) } })),
+      note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })),
+    });
+    paste(shell, [png('a'), png('b')]);
+    field(shell)!.type_('Two');
+    submit(shell).click();
+    await shell.until(() => /Não foi possível enviar a foto 2/.test(said(shell)), 'the failure');
+    assert.equal(sent.length, 0);
+    assert.equal(field(shell)!.value, 'Two');
+    assert.equal(chosen(shell).length, 2);
+    submit(shell).click();
+    await shell.until(() => sent.length === 1, 'the note');
+    assert.equal(tries, 3, 'the first was not sent again');
+    assert.deepEqual(sent[0].photos, [ID(1), ID(3)]);
+  });
+
+  it('only pictures, not too big and not too many; where the artifact keeps no files it says so and the text still goes', async () => {
+    const shell = await opened({ notes: () => notes([], [], { photos: true }) });
+    paste(shell, [png('x.svg', { type: 'image/svg+xml' })]);
+    assert.match(said(shell), /PNG, JPEG, GIF ou WebP/);
+    paste(shell, [png('big', { size: 20 * 1024 * 1024 + 1 })]);
+    assert.match(said(shell), /20 MB/);
+    paste(shell, Array.from({ length: 11 }, (_, i) => png(`p${i}`)));
+    assert.match(said(shell), /no máximo 10 fotos/);
+    assert.equal(chosen(shell).length, 10);
+
+    const sent: Any[] = [];
+    const plain = await opened({ notes: () => notes([]), note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })) });
+    assert.equal(form(plain).all().find((e) => e.id === 'devPhotoAdd')!.shown, false);
+    assert.ok(form(plain).all().some((e) => e.shown && /não dá para pôr fotos/.test(e.textContent)));
+    paste(plain, [png('a')]);
+    assert.equal(chosen(plain).length, 0);
+    field(plain)!.type_('Only words');
+    submit(plain).click();
+    await plain.until(() => sent.length === 1, 'the note');
+    assert.deepEqual(sent, [{ text: 'Only words' }]);
+  });
+
+  // ---- a place on the page ----
+
+  const PLACE = { path: '#save', x: 0.25, y: 0.5, label: 'button "Save"', detail: 'selector #save' };
+  const pointBar = (shell: Shell): El | undefined => shell.body.all().find((e) => e.id === 'devPointBar');
+  const asked = (shell: Shell): Any => shell.toPage.filter((m) => m.__open_artifacts_point).at(-1);
+  /** Presses "Apontar na página", the page being ready; the name of the asking. */
+  const point = (shell: Shell): string => {
+    shell.fromPage({ __frame_ready: true });
+    form(shell).all().find((e) => e.id === 'devPoint')!.click();
+    assert.equal(asked(shell).on, true);
+    return asked(shell).nonce;
+  };
+
+  it('pointing: the panel steps aside, the page is asked, and the place goes with the note and shows on it', async () => {
+    const sent: Any[] = [];
+    let list: unknown[] = [];
+    const shell = await opened({
+      notes: () => notes(list),
+      note: (b) => {
+        sent.push(b);
+        list = [note(1, { text: b.text, place: b.place })];
+        return json({ id: 'n1', createdAt: 1 });
+      },
+    });
+    field(shell)!.type_('It jumps');
+    const nonce = point(shell);
+    assert.equal(shell.panel()!.shown, false, 'nothing of the page is covered');
+    assert.equal(pointBar(shell)!.shown, true);
+    assert.equal(shell.doc.activeElement, shell.frame, 'keys go to the page');
+    // Another asking's answer, or one with no name, is nothing.
+    shell.fromPage({ __open_artifacts_pointed: true, nonce: 'other', place: PLACE });
+    shell.fromPage({ __open_artifacts_pointed: true, place: PLACE });
+    assert.equal(shell.panel()!.shown, false);
+    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: PLACE });
+    assert.equal(shell.panel()!.shown, true);
+    assert.equal(pointBar(shell)!.shown, false);
+    assert.equal(asked(shell).on, false);
+    assert.equal((shell.doc.activeElement as El).id, 'devPoint', 'the focus is back in the form');
+    assert.equal(field(shell)!.value, 'It jumps');
+    assert.match(form(shell).textContent, /Onde: button "Save"/);
+    assert.deepEqual(posts(shell), [], 'pointing writes nothing');
+    // Late, once the asking is over: nothing.
+    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: { ...PLACE, label: 'late' } });
+    assert.doesNotMatch(form(shell).textContent, /late/);
+
+    submit(shell).click();
+    await shell.until(() => rows(shell).length === 1, 'the note');
+    assert.deepEqual(sent, [{ text: 'It jumps', place: PLACE }]);
+    assert.match(rows(shell)[0]!.textContent, /Onde: button "Save"/);
+    assert.doesNotMatch(form(shell).textContent, /Onde:/, 'the next note starts with no place');
+  });
+
+  it('pointing ends with Esc, Cancelar, the page’s own Esc, a reload, or the panel’s close; no place is taken and links stay shut meanwhile', async () => {
+    const shell = await opened({ notes: () => notes([]) });
+    const ended = (why: string): void => {
+      assert.equal(pointBar(shell)!.shown, false, why);
+      assert.equal(asked(shell).on, false, why);
+      assert.doesNotMatch(form(shell).textContent, /Onde:/, why);
+    };
+    point(shell);
+    shell.key(ESC);
+    ended('Esc');
+    assert.equal(shell.panel()!.shown, true, 'Esc ends the pointing, not the panel');
+    point(shell);
+    pointBar(shell)!.all().find((e) => e.tagName === 'BUTTON')!.click();
+    ended('Cancelar');
+    const nonce = point(shell);
+    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: null });
+    ended('Esc in the page');
+    point(shell);
+    shell.fromPage({ __frame_connect: true });
+    ended('the page loaded again');
+    assert.equal(shell.panel()!.shown, true);
+    point(shell);
+    shell.panel()!.all().find((e) => e.id === 'devClose')!.click();
+    assert.equal(pointBar(shell)!.shown, false);
+    assert.equal(shell.panel()!.shown, false);
+  });
+
+  it('what the page answers is cut to the limits, and a place without a name is none', async () => {
+    const sent: Any[] = [];
+    const shell = await opened({ notes: () => notes([]), note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })) });
+    shell.fromPage({ __open_artifacts_pointed: true, nonce: point(shell), place: { ...PLACE, label: ' ' } });
+    assert.doesNotMatch(form(shell).textContent, /Onde:/);
+    shell.fromPage({ __open_artifacts_pointed: true, nonce: point(shell), place: { path: 'p'.repeat(1001), x: 7, y: 'no', label: 'l'.repeat(900), detail: 'd'.repeat(9000), more: 1 } });
+    field(shell)!.type_('Long');
+    submit(shell).click();
+    await shell.until(() => sent.length === 1, 'the note');
+    assert.deepEqual(sent[0].place, { path: '', x: 0.5, y: 0.5, label: 'l'.repeat(200), detail: 'd'.repeat(1500) });
+  });
+
+  it('the notes read again, well or not, leave the form and the focus in it alone', async () => {
+    let fail = false;
+    const shell = await opened({ notes: () => (fail ? json({ error: { code: 'upstream_error', message: 'down' } }, 500) : notes([note(1)])) });
+    const at = field(shell)!;
+    at.type_('Half a note');
+    shell.fromPage({ __open_artifacts_pointed: true, nonce: point(shell), place: PLACE });
+    const drop1 = form(shell).byClass('dev-place')[0]!.all().find((e) => e.tagName === 'BUTTON')!;
+    drop1.focus();
+    let reads = shell.fetched.length;
+    shell.event({ t: 'db', paths: ['dev_notes/n1'] });
+    await shell.until(() => shell.fetched.length > reads, 'the read');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(form(shell).byClass('dev-place')[0]!.all().includes(drop1), true, 'the button in focus is still there');
+
+    at.focus();
+    fail = true;
+    shell.event({ t: 'db', paths: ['dev_notes/n1'] });
+    await shell.until(() => state(shell) === 'Não foi possível carregar as notas.', 'the failure');
+    assert.equal(field(shell), at);
+    assert.equal(at.value, 'Half a note');
+    assert.equal(shell.doc.activeElement, at);
+    fail = false;
+    reads = shell.fetched.length;
+    body(shell).all().find((e) => e.textContent === 'Tentar de novo' && e.tagName === 'BUTTON')!.click();
+    await shell.until(() => rows(shell).length === 1, 'the notes again');
+    assert.equal(field(shell), at);
   });
 });

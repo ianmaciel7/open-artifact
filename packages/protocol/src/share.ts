@@ -12,8 +12,8 @@
  * - A share is a read-only snapshot of the artifact folder: a manifest ({@link WebShareManifest}) of every file the
  *   content origin will serve, the files the service does not have yet ({@link WebSharePendingContent.missing}), then a
  *   commit that makes it live. An update is a new revision under the same link; only what changed is uploaded.
- * - What travels: the folder as the export archive carries it, minus `history/` and `comments.json`, with no
- *   `.artifact.json` and no other dot file; uploads in `_blobs/` are listed at the address the page asks for them,
+ * - What travels: the folder as the export archive carries it, minus `history/`, `comments.json` and the Dev
+ *   panel's notes (`db/dev_notes/`, and the uploads only they use), with no `.artifact.json` and no other dot file; uploads in `_blobs/` are listed at the address the page asks for them,
  *   `_blob/<id>`.
  * - A share whose owner allows copies has a copy link (`<share origin>/a/<id>/copy`, {@link parseWebShareCopyLink}):
  *   anyone can make a local artifact from it, read from its `copy.json` ({@link WebShareCopy}), without signing in.
@@ -699,6 +699,8 @@ export interface WebShareLeftOut {
   history: number;
   /** `comments.json` is there (comments are not shared). */
   comments: boolean;
+  /** Files of the Dev panel's notes (`db/dev_notes/`), when there are any; the pictures only they use stay too. */
+  notes?: number;
   /** The agent channel (`_agent/`) is there. */
   agent: boolean;
   /** Dot files and the other files no export carries. */

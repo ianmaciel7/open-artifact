@@ -68,6 +68,7 @@ export * from './mcp-feedback.ts';
 export * from './network.ts';
 export * from './title-from.ts';
 export * from './page-capabilities.ts';
+export * from './dev-notes.ts';
 export * from './sample.ts';
 export * from './page-mcp.ts';
 export * from './declaration.ts';

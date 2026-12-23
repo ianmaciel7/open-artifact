@@ -63,6 +63,8 @@ import {
   type WakeRequestItem,
   type WakeThread,
   isReservedActionName,
+  isDevNotesCollection,
+  isDevNotesPath,
 } from '@openartifactsai/protocol';
 import { roleAtLeast } from '../authz/roles.ts';
 import { folderViews, movePreview } from '../authz/folders.ts';
@@ -302,6 +304,8 @@ function checkedPath(rel: unknown): string {
   return clean;
 }
 const invalid = (message: string, fix?: string): Error => httpError('invalid_argument', message, fix ? { fix } : {});
+/** An editor's agent writes no Dev panel note: the owner's agent takes one as the owner's own word. */
+const notTheirNotes = (): Error => httpError('not_granted', "dev_notes holds the owner's notes: only the owner's agent writes there.");
 
 // An action must not silently accept fields that belong to another action.
 function usedArgs(args: object, keys: readonly string[]): void {
@@ -1398,7 +1402,7 @@ export class HostTools {
     // makes the site download something on the caller's word, so it is its owner's too.
     const owner = args.capabilities !== undefined || args.package !== undefined;
     const pkg = args.package === undefined ? undefined : packageArg(args.package);
-    const { artifact } = await this.#reach(args.url, owner ? 'owner' : 'editor', 'artifacts.write', args.package !== undefined ? 'write a package into it' : args.capabilities === undefined ? 'change it' : "change a page's capabilities");
+    const { artifact, role } = await this.#reach(args.url, owner ? 'owner' : 'editor', 'artifacts.write', args.package !== undefined ? 'write a package into it' : args.capabilities === undefined ? 'change it' : "change a page's capabilities");
     const id = artifact.id;
     if (args.file_path !== undefined || args.asset !== undefined) throw refused(HOSTED_REFUSALS.publishFilePath);
     const capabilities = this.#capabilitiesArg(args.capabilities, artifact.type);
@@ -1435,6 +1439,7 @@ export class HostTools {
           fix: 'Use the type\'s actions with Artifact {action: "call", url, name, args}; Artifact {action: "read", url} lists them.',
         });
       }
+      if (isDevNotesPath(clean) && role !== 'owner') throw notTheirNotes();
       if (/(^|\/)(\.artifact[^/]*|\.sharing\.json|_blobs)(\/|$)/.test(clean)) throw httpError('bad_path', `${rel} is the artifact's own bookkeeping.`);
       if (value === null) return { clean, bytes: null as Uint8Array | null };
       if (value instanceof Uint8Array) return { clean, bytes: value };
@@ -1801,7 +1806,7 @@ export class HostTools {
     if (args.doc_id !== undefined && !args.collection) throw invalid('doc_id needs collection.');
     if (!(DATA_ACTIONS as readonly string[]).includes(action)) throw invalid(`action: ${DATA_ACTIONS.join(', ')}.`);
     const reading = action === 'get' || action === 'list' || action === 'query';
-    const { artifact } = reading ? await this.#reach(args.url, 'viewer', 'artifacts.read', 'read its data') : await this.#reach(args.url, 'editor', 'artifacts.write', 'change its data');
+    const { artifact, role } = reading ? await this.#reach(args.url, 'viewer', 'artifacts.read', 'read its data') : await this.#reach(args.url, 'editor', 'artifacts.write', 'change its data');
     const id = artifact.id;
     const type = this.#s.types.get(artifact.type);
     const noStore = httpError('unsupported', `${artifact.type} keeps no document store: write its files with Artifact publish.`);
@@ -1821,6 +1826,7 @@ export class HostTools {
       if (etags) await this.#store.saw(this.#agent.id, id, etags);
     };
     const write = async (writes: Record<string, unknown>[]): Promise<ToolCallResult> => {
+      if (role !== 'owner' && writes.some((w) => [w.path, w.collection].some((at) => isDevNotesCollection(String(at ?? '').split('/').find(Boolean))))) throw notTheirNotes();
       const out = await db('open-artifacts.db.write', { writes, require_if_match: true });
       await after();
       const results = Array.isArray(out.writes) ? (out.writes as Record<string, unknown>[]) : [];

@@ -3,7 +3,7 @@
  *
  * The folder as the export archive carries it (`archiveIncludes`, the protocol's mirror of the archive's own rule: no
  * `_agent/`, no temp files or junk), minus the version history (`history/`) and the comments (`comments.json`), and
- * with no dot file at all (`.artifact.json`, `.gitignore` and a Doc's `doc/.sessions.json` included: the service
+ * the Dev panel's notes (`db/dev_notes/`, the owner's own) with the pictures only they use, and with no dot file at all (`.artifact.json`, `.gitignore` and a Doc's `doc/.sessions.json` included: the service
  * refuses a path step that starts with a dot, and writes what the viewer needs itself). Symbolic links are not
  * followed, as the archive does not follow them.
  *
@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
-import { BLOB_RECORD_MEDIA_TYPES, archiveIncludes, blobFileNames, mediaTypeOf, webSharePathKey, webSharePathProblem, type WebShareLeftOut, type WebShareManifestFile } from '@openartifactsai/protocol';
+import { BLOB_RECORD_MEDIA_TYPES, archiveIncludes, blobFileNames, devNotePhotoIds, isDevNotesPath, mediaTypeOf, uploadIdOfPath, webSharePathKey, webSharePathProblem, type WebShareLeftOut, type WebShareManifestFile } from '@openartifactsai/protocol';
 
 /** The most paths {@link WebShareLeftOut.unservable} names. */
 const UNSERVABLE_KEEP = 50;
@@ -78,6 +78,33 @@ export function sharedPathOf(rel: string, root: string, blobs?: Map<string, stri
   return { path: `_blob/${id}`, content_type: type };
 }
 
+/**
+ * The uploads that only the Dev panel's notes use: those `notes` name, minus any whose id a file that is shared holds
+ * too (the page shows that picture itself). Reads the shared files only when a note has a picture.
+ */
+function noteOnlyUploads(notes: readonly string[], shared: readonly SharedFile[]): Set<string> {
+  const ids = new Set<string>();
+  for (const note of notes) {
+    try {
+      for (const id of devNotePhotoIds(readFileSync(note, 'utf8'))) ids.add(id);
+    } catch {
+      // gone meanwhile
+    }
+  }
+  for (const f of shared) {
+    if (!ids.size) break;
+    if (uploadIdOfPath(f.source ?? f.path)) continue;
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(f.file);
+    } catch {
+      continue;
+    }
+    for (const id of ids) if (bytes.includes(id)) ids.delete(id);
+  }
+  return ids;
+}
+
 const sha256Of = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
 /**
@@ -87,7 +114,8 @@ const sha256Of = (bytes: Uint8Array): string => createHash('sha256').update(byte
  */
 export function listSharedFiles(root: string, cache: HashCache = new Map()): SharedListing {
   const leftOut: WebShareLeftOut = { history: 0, comments: false, agent: false, hidden: 0, unservable: [] };
-  const found: SharedFile[] = [];
+  let found: SharedFile[] = [];
+  const notes: string[] = [];
   const seen = new Set<string>();
   const count = (dir: string): number => {
     let n = 0;
@@ -126,6 +154,10 @@ export function listSharedFiles(root: string, cache: HashCache = new Map()): Sha
       // What no export carries, and every dot file (the service refuses a step that starts with a dot).
       if (!archiveIncludes(path) || entry.name.startsWith('.')) {
         leftOut.hidden += entry.isDirectory() ? count(full) : entry.isFile() ? 1 : 0;
+        continue;
+      }
+      if (isDevNotesPath(path) && !entry.isDirectory()) {
+        if (entry.isFile()) notes.push(full);
         continue;
       }
       if (entry.isDirectory()) {
@@ -171,6 +203,11 @@ export function listSharedFiles(root: string, cache: HashCache = new Map()): Sha
     }
   };
   walk(root, '');
+  if (notes.length) {
+    leftOut.notes = notes.length;
+    const theirs = noteOnlyUploads(notes, found);
+    found = found.filter((f) => !theirs.has(uploadIdOfPath(f.source ?? f.path) ?? ''));
+  }
   const kept = new Set(found.map((f) => f.source ?? f.path));
   for (const path of [...cache.keys()]) if (!kept.has(path)) cache.delete(path);
   return { files: found, bytes: found.reduce((sum, f) => sum + f.size, 0), leftOut };

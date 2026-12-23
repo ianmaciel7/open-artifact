@@ -75,6 +75,8 @@ describe('the upload and the confirmation', () => {
     const lines = leftOutLines({ history: 4, comments: true, agent: true, hidden: 2, unservable: ['a', 'b', 'c', 'd'] }).map(en);
     assert.deepEqual(lines, ['its version history (4 files)', 'its comments', 'the agent’s session and working files', '2 hidden or temporary files', '4 files whose names the web cannot serve (a, b, c, …)']);
     assert.equal(leftOutLines({ history: 4, comments: true, agent: true, hidden: 0, unservable: [] }).map(zh).join('；'), '版本历史（4 个文件）；评论；智能体的会话和工作文件');
+    const notes = leftOutLines({ history: 0, comments: false, notes: 2, agent: false, hidden: 0, unservable: [] });
+    assert.deepEqual([...notes.map(en), ...notes.map(zh)], ['your Dev panel notes and their pictures', '你在 Dev 面板中的笔记及其图片']);
     // One of a kind reads as one: no "1 hidden or temporary files".
     const ones = leftOutLines({ history: 1, comments: false, agent: false, hidden: 1, unservable: ['a?b'] });
     assert.deepEqual(ones.map(en), ['its version history (1 file)', '1 hidden or temporary file', '1 file whose name the web cannot serve (a?b)']);

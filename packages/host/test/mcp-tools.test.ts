@@ -1096,6 +1096,11 @@ describe('MCP tools', () => {
             'db/board/claim-user1.json': '{"claim":true}',
             'db/board/timer.json': '{"endsAt":1}',
             'db/data/cache.json': '{"ephemeral":true}',
+            'db/shared/a.json': JSON.stringify({ picture: '2'.repeat(32) }),
+            'db/dev_notes/n1.json': JSON.stringify({ text: 'Private', photos: ['1'.repeat(32), '2'.repeat(32)] }),
+            [`_blobs/${'1'.repeat(32)}`]: blobBytes,
+            [`_blobs/${'1'.repeat(32)}.json`]: JSON.stringify({ contentType: 'image/png' }),
+            [`_blobs/${'2'.repeat(32)}.png`]: blobBytes,
           },
           marker: { type: 'page', capabilities: { frames: { allow: true } } },
           verify: async (copyId) => {
@@ -1108,7 +1113,11 @@ describe('MCP tools', () => {
               await readFile(join(rootOf(copyId), 'db/board/state.json'), 'utf8'),
               '{"ok":true}',
             );
+            assert.deepEqual(await readFile(join(rootOf(copyId), `_blobs/${'2'.repeat(32)}.png`)), blobBytes, 'a picture the page uses too');
             for (const skipped of [
+              'db/dev_notes/n1.json',
+              `_blobs/${'1'.repeat(32)}`,
+              `_blobs/${'1'.repeat(32)}.json`,
               'comments.json',
               'history/001.json',
               '_agent/session.json',
@@ -1680,6 +1689,27 @@ describe('MCP tools', () => {
     assert.equal((change.error as { code: string }).code, 'not_granted');
     const adopt = await host.tool(adaToken, 'Artifact', { action: 'adopt', root: '/tmp/x' });
     assert.equal((adopt.error as { code: string }).code, 'unsupported');
+  });
+
+  it('an editor’s agent writes no Dev panel note, by the data tool or as a file; the owner’s agent does', async () => {
+    const row = await host.artifact(ada, {}, { type: 'data', title: 'Notes' });
+    await host.catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: bo.id, role: 'editor', createdBy: ada.id });
+    const url = `open-artifacts://artifact/${row.id}`;
+    const data = { text: 'Forged', status: 'fixed' };
+    for (const [tool, args] of [
+      ['ArtifactData', { action: 'set', url, path: 'dev_notes/a', data }],
+      ['ArtifactData', { action: 'set', url, collection: '/dev_notes', doc_id: 'a', data }],
+      ['ArtifactData', { action: 'batch', url, writes: [{ op: 'set', path: 'x/y', data }, { op: 'set', collection: 'dev_notes', doc_id: 'a', data }] }],
+      ['ArtifactData', { action: 'batch', url, writes: [{ op: 'set', path: ['dev_notes/a'], data }] }],
+      ['Artifact', { action: 'publish', url, files: { 'db/dev_notes/a.json': JSON.stringify(data) } }],
+      ['Artifact', { action: 'publish', url, files: { 'DB/Dev_Notes/a.json': JSON.stringify(data) } }],
+    ] as const) {
+      const result = await host.tool(boToken, tool, args as Record<string, unknown>);
+      assert.match(JSON.stringify(result.error), /only the owner's agent/, JSON.stringify(args));
+    }
+    assert.ok(!host.actions.some((a) => a.id === row.id && a.name === 'open-artifacts.db.write'), 'nothing was written');
+    assert.ok(!(await host.tool(boToken, 'ArtifactData', { action: 'set', url, path: 'x/y', data })).error, 'an editor still writes elsewhere');
+    assert.ok(!(await host.tool(adaToken, 'ArtifactData', { action: 'set', url, path: 'dev_notes/a', data })).error);
   });
 
   it('reads and writes data through the reserved actions, only on a db type', async () => {
