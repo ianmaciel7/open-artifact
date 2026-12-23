@@ -157,8 +157,9 @@ with the reason.
 
 Two more workflows keep issues and pull requests tied together (the rule is in `AGENTS.md`). Issue branch
 (`.github/workflows/issue-branch.yml`, `scripts/issue-branch.mjs`) creates a linked `issue/N-…` branch from `main` when
-an issue is opened, or by hand for one issue number. Linked issue (`.github/workflows/pr-linked-issue.yml`) is a
-read-only check that fails a pull request linked to no issue; forks and Dependabot pass with a notice.
+the owner, a member or a collaborator opens an issue, or by hand for any issue number. Linked issue
+(`.github/workflows/pr-linked-issue.yml`) is a read-only check that fails their pull requests that are linked to no issue.
+Forks, Dependabot, other authors and unlinked pull requests opened before `RULE_START` (in that file) pass with a notice.
 
 #### Tests that also run on Windows
 

@@ -22,13 +22,13 @@ test('a title with nothing to keep leaves only the issue number', () => {
   assert.equal(branchName(7, 'Fix it'), 'issue/7-fix-it');
 });
 
-function fakeGh({ title = 'Fix it', linked = [], pulls = [], refs = [] } = {}) {
+function fakeGh({ title = 'Fix it', linked = [], pulls = [], refs = [], comments = [] } = {}) {
   const calls = [];
   const gh = (args) => {
     calls.push(args);
     if (args[1] === 'graphql') {
       const nodes = linked.map((name) => ({ ref: { name } }));
-      const issue = { title, linkedBranches: { nodes }, closedByPullRequestsReferences: { nodes: pulls.map((number) => ({ number })) } };
+      const issue = { title, comments: { nodes: comments.map((body) => ({ body })) }, linkedBranches: { nodes }, closedByPullRequestsReferences: { nodes: pulls.map((number) => ({ number })) } };
       return JSON.stringify({ data: { repository: { issue } } });
     }
     return args[0] === 'api' ? JSON.stringify(refs.map((ref) => ({ ref }))) : '';
@@ -48,10 +48,31 @@ test('creates the linked branch and comments', () => {
   assert.match(comment.at(-1), /issue\/12-fix-it-now/);
 });
 
-test('does nothing when a branch is already linked or already there', () => {
-  for (const fake of [fakeGh({ linked: ['someone/branch'] }), fakeGh({ refs: ['refs/heads/issue/12-old-title'] })]) {
+test('does nothing when another branch is linked, or its own linked branch is already announced', () => {
+  const announced = 'Branch `issue/12-old` was created from `main` and linked to this issue.';
+  for (const fake of [fakeGh({ linked: ['someone/branch'] }), fakeGh({ linked: ['issue/12-old'], comments: [announced] })]) {
     go('12', fake);
     assert.deepEqual(issueCommands(fake), []);
+  }
+});
+
+test('comments on a linked branch that an earlier run left without a comment', () => {
+  const fake = fakeGh({ linked: ['issue/12-old'], comments: ['unrelated'] });
+  go('12', fake);
+  assert.deepEqual(issueCommands(fake).map((args) => args[1]), ['comment']);
+  assert.match(issueCommands(fake)[0].at(-1), /issue\/12-old/);
+});
+
+test('fails when the branch exists but is not linked', () => {
+  const fake = fakeGh({ refs: ['refs/heads/issue/12-old-title'] });
+  assert.throws(() => go('12', fake), /not linked/);
+  assert.deepEqual(issueCommands(fake), []);
+});
+
+test('a title cannot make the branch name read as another issue', () => {
+  const taken = /(?:^|[/-])issue-(\d+)(?:$|[/-])/i;
+  for (const title of ['x issue-55 y', 'Issue 55', 'issue issue 5 6 z', 'issue #55: issue 56 end']) {
+    assert.doesNotMatch(branchName(7, title), taken);
   }
 });
 

@@ -9,7 +9,7 @@ const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 const script = new AsyncFunction('github', 'context', 'core', 'setTimeout', source);
 
 /** `issues` maps an issue number to its linked branch names; any other number does not exist. */
-async function check({ ref = 'topic', closing = 0, issues = {}, fork = false, user = 'someone', error } = {}) {
+async function check({ ref = 'topic', closing = 0, issues = {}, fork = false, user = 'someone', association = 'OWNER', created = '2027-01-01T00:00:00Z', error } = {}) {
   const result = { failed: '', notice: '', asked: [] };
   const github = {
     async graphql(query, { number }) {
@@ -24,7 +24,8 @@ async function check({ ref = 'topic', closing = 0, issues = {}, fork = false, us
     },
   };
   const head = { ref, repo: { full_name: fork ? 'other/r' : 'o/r' } };
-  const context = { repo: { owner: 'o', repo: 'r' }, payload: { pull_request: { number: 9, head, user: { login: user } } } };
+  const pull_request = { number: 9, head, user: { login: user }, author_association: association, created_at: created };
+  const context = { repo: { owner: 'o', repo: 'r' }, payload: { pull_request } };
   const core = {
     info: () => {},
     notice: (message) => (result.notice = message),
@@ -65,5 +66,24 @@ test('passes forks and Dependabot with a notice', async () => {
     const result = await check(options);
     assert.equal(result.failed, '');
     assert.match(result.notice, /no linked issue is required/);
+  }
+});
+
+test('passes an unlinked pull request opened before the rule, with a notice', async () => {
+  const old = { ref: 'no-number', created: '2026-12-23T16:25:25Z' };
+  const result = await check(old);
+  assert.equal(result.failed, '');
+  assert.match(result.notice, /before the linked-issue rule/);
+  assert.equal((await check({ ...old, closing: 1 })).notice, '');
+});
+
+test('passes a pull request from outside the project with a notice', async () => {
+  for (const association of ['CONTRIBUTOR', 'NONE']) {
+    const result = await check({ ref: 'no-number', association });
+    assert.equal(result.failed, '');
+    assert.match(result.notice, /outside the project/);
+  }
+  for (const association of ['MEMBER', 'COLLABORATOR']) {
+    assert.match((await check({ ref: 'no-number', association })).failed, /Closes #N/);
   }
 });

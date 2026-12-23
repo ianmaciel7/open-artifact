@@ -68,11 +68,9 @@ When you take an issue:
 
 Post review findings as comments on the pull request before anyone merges it.
 
-Two workflows back this up: `issue-branch.yml` creates `issue/N-…` when an issue is opened (run it by hand with a number
-for an older one), and the **Linked issue** check (`pr-linked-issue.yml`) fails a pull request linked to no issue.
-
-Two workflows back this up: `issue-branch.yml` creates `issue/N-…` when an issue is opened (run it by hand with a number
-for an older one), and the **Linked issue** check (`pr-linked-issue.yml`) fails a pull request linked to no issue.
+Two workflows back this up: `issue-branch.yml` creates `issue/N-…` when the owner, a member or a collaborator opens an
+issue (run it by hand with a number for any other one), and the **Linked issue** check (`pr-linked-issue.yml`) fails
+their pull requests that are linked to no issue, except those opened before the rule (`RULE_START` in that file).
 
 ## Documentation sync rule (mandatory)
 

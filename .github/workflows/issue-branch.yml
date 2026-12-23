@@ -1,5 +1,6 @@
-# Gives every new issue a linked branch, `issue/<number>-<slug>` from `main`, and comments with its name. An older
-# issue gets one on request: run this workflow by hand with its number. See scripts/issue-branch.mjs.
+# Gives a new issue opened by the owner, a member or a collaborator a linked branch, `issue/<number>-<slug>` from
+# `main`, and comments with its name. Any other issue, older or from someone else, gets one on request: run this
+# workflow by hand with its number. See scripts/issue-branch.mjs.
 #
 # Anyone can open an issue on a public repository, so its title is never interpolated here.
 name: Issue branch
@@ -17,6 +18,7 @@ on:
 permissions:
   contents: write
   issues: write
+  pull-requests: read
 
 concurrency:
   group: issue-branch-${{ github.event.issue.number || inputs.issue_number }}
@@ -24,11 +26,15 @@ concurrency:
 
 jobs:
   branch:
+    # A stranger's issue must not create a branch here. Running by hand already needs write access.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     name: Linked branch
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
 
