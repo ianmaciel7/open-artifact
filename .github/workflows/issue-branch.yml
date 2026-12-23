@@ -1,0 +1,38 @@
+# Gives every new issue a linked branch, `issue/<number>-<slug>` from `main`, and comments with its name. An older
+# issue gets one on request: run this workflow by hand with its number. See scripts/issue-branch.mjs.
+#
+# Anyone can open an issue on a public repository, so its title is never interpolated here.
+name: Issue branch
+
+on:
+  issues:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: Number of the issue that needs a linked branch
+        type: string
+        required: true
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: issue-branch-${{ github.event.issue.number || inputs.issue_number }}
+  cancel-in-progress: false
+
+jobs:
+  branch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    name: Linked branch
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - run: node scripts/issue-branch.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}

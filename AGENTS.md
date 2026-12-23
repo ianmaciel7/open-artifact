@@ -71,6 +71,9 @@ Post review findings as comments on the pull request before anyone merges it.
 Two workflows back this up: `issue-branch.yml` creates `issue/N-…` when an issue is opened (run it by hand with a number
 for an older one), and the **Linked issue** check (`pr-linked-issue.yml`) fails a pull request linked to no issue.
 
+Two workflows back this up: `issue-branch.yml` creates `issue/N-…` when an issue is opened (run it by hand with a number
+for an older one), and the **Linked issue** check (`pr-linked-issue.yml`) fails a pull request linked to no issue.
+
 ## Documentation sync rule (mandatory)
 
 Whenever you **add, remove, or modify** a user-facing or agent-facing feature, you MUST update the corresponding
