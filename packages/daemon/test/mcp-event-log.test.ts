@@ -84,3 +84,73 @@ test('a line that is JSON but not an object is skipped, as the header too', () =
   assert.notEqual(again.epoch, epoch);
   assert.equal(again.head, 0);
 });
+
+const MAX = 999_999_999_999_999;
+const header = (floor: string | number = 0) => `{"epoch":"0123456789ab","floor":${floor}}\n`;
+const line = (seq: number, extra: Record<string, unknown> = {}) => `${JSON.stringify({ seq, ...event(seq), ...extra })}\n`;
+
+function logWith(text: string, options: ConstructorParameters<typeof EventLog>[0] = {}) {
+  const dir = tempDir('open-artifacts-event-log-');
+  const make = () => new EventLog({ dir: () => dir, ...options });
+  const log = make();
+  writeFileSync(log.fileOf('k'), text);
+  return { log, make };
+}
+
+test('a position that is not an integer from 1 to 15 digits is not an entry and not the head', () => {
+  for (const seq of ['1.5', '1e999', '-1', '0', '1000000000000000']) {
+    const bad = `{"seq":${seq},"eventId":"fb_bad","name":"artifact.feedback","timestamp":"${new Date().toISOString()}","data":{}}\n`;
+    const { log, make } = logWith(header() + line(1) + bad);
+    assert.deepEqual(log.state('k').entries.map((e) => e.seq), [1], seq);
+    const [added] = log.append('k', [event(2)]);
+    assert.equal(added!.seq, 2, seq);
+    assert.deepEqual(parseEventCursor(eventCursor('0123456789ab', added!.seq)), { epoch: '0123456789ab', seq: 2 });
+    assert.deepEqual(make().state('k').entries.map((e) => e.eventId), ['fb_1', 'fb_2'], seq);
+  }
+  for (const floor of ['1.5', '1e999', '-1', '1000000000000000']) {
+    const { log } = logWith(header(floor) + line(1));
+    assert.equal(log.state('k').floor, 0, floor);
+    assert.deepEqual(log.append('k', [event(2)]).map((e) => e.seq), [2], floor);
+  }
+  assert.equal(logWith(header(MAX)).log.state('k').floor, MAX);
+});
+
+test('a line without a name, a usable timestamp or an object as data is not an entry', () => {
+  const bad = [{ name: undefined }, { name: 7 }, { eventId: 7 }, { timestamp: 'soon' }, { timestamp: 5 }, { timestamp: undefined }, { data: undefined }, { data: null }, { data: [] }, { data: 'x' }];
+  const { log } = logWith(header() + line(1) + bad.map((extra, i) => line(i + 2, extra)).join(''));
+  assert.deepEqual(log.state('k').entries.map((e) => e.seq), [1]);
+  assert.equal(log.state('k').head, bad.length + 1);
+});
+
+test('the position of a skipped line is not given again, also after the file is written again', () => {
+  const old = new Date(Date.now() - 120_000).toISOString();
+  const limits = { entries: 3, ageMs: 60_000 };
+  const { log, make } = logWith(header() + line(1, { timestamp: old }) + line(2, { timestamp: old }) + line(3, { name: undefined }), { limits });
+  assert.deepEqual(log.state('k').entries, []);
+  assert.ok(readFileSync(log.fileOf('k'), 'utf8').endsWith('\n{"seq":3}\n'), 'the position is kept in the file');
+  const again = make().state('k');
+  assert.equal(again.head, 3);
+  assert.equal(again.floor, 2);
+  assert.deepEqual(again.entries, []);
+  assert.deepEqual(make().append('k', [event(4)]).map((e) => e.seq), [4]);
+  // Written again by another prune while the position is still only in that line.
+  const later = logWith(header() + line(1, { timestamp: old }) + '{"seq":9}\n', { limits });
+  later.log.state('k');
+  assert.equal(later.make().state('k').head, 9);
+  // A header that cannot be read makes a new one: the position stays too.
+  const headless = logWith(line(1) + line(5, { data: null }));
+  headless.log.state('k');
+  assert.equal(headless.make().state('k').head, 5);
+  assert.deepEqual(headless.make().append('k', [event(6)]).map((e) => e.seq), [6]);
+});
+
+test('a line with a bad timestamp does not stop pruning by age', () => {
+  const old = new Date(Date.now() - 120_000).toISOString();
+  const { log } = logWith(header() + line(1, { timestamp: 'soon' }) + line(2, { timestamp: old }) + line(3, { timestamp: old }) + line(4), {
+    limits: { entries: 10, ageMs: 60_000 },
+  });
+  const state = log.state('k');
+  assert.deepEqual(state.entries.map((e) => e.seq), [4]);
+  assert.equal(state.floor, 3);
+  assert.equal(state.head, 4);
+});
