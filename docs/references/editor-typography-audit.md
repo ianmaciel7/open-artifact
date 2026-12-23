@@ -65,7 +65,7 @@ Use only synthetic fixtures and record artifact type, editor surface (chrome or 
 
 For each selected element, record `fontFamily`, `fontSize`, `fontWeight`, `lineHeight` and `letterSpacing` from `getComputedStyle(element)` alongside its dimensions. A CSS family list is not necessarily the face that rendered a glyph; record the browser's rendered-font report when available, including fallback glyphs. Keep the candidate and baseline captures paired and label missing evidence explicitly.
 
-Scope note: shared `--font-sans` keeps its baseline fallback order after the bundled `Inter Variable` (see below); `--font-sans-roboto` preserves the pre-existing Roboto choice for Data and Motion only. Docs and Whiteboard retain their own existing stacks. Sheets keeps its language fallback and density tokens; don't interpret these overrides as drift.
+Scope note: shared `--font-sans` keeps its baseline fallback order after the bundled `Inter Variable` (see below); `--font-sans-roboto` preserves the pre-existing Roboto choice for Data and Motion only. Docs and Whiteboard retain their own existing stacks. Sheets keeps its language fallback and density tokens, and its cells keep their own stack (see below); don't interpret these overrides as drift.
 
 ### Verified on 2026-12-16
 
@@ -81,6 +81,19 @@ The only Inter face the editor pages declare is editor-kit's `@import "@fontsour
 
 Both shared stacks now start with `"Inter Variable", "Inter"` and keep the rest of their baseline fallback order. `scripts/editor-typography.test.mjs` compiles each of the seven editor stylesheets with Tailwind and checks that the first family of each shared stack is one an `@font-face` rule on that page declares, and that an installed `Inter` stays the second choice.
 
-Not changed, and still open: Sheets' own `--font-sans` (it also drives canvas cell drawing and measurement, so it needs its own visual check), Whiteboard's `--wb-face`/`BOARD_SANS_FONT_STACK` (deliberately resolved locally so the PNG exporter measures the same face), the Shell and host folder page (they do not load the bundled face), and `--font-mono`: no editor page declares a `JetBrains Mono` face, so monospace chrome renders the installed copy or the system monospace. Not verified: no browser run of this change (no rendered-font report), no comparison with Claude's own editors.
+Not changed, and still open: the Shell and host folder page (they do not load the bundled face), and `--font-mono`: no editor page declares a `JetBrains Mono` face, so monospace chrome renders the installed copy or the system monospace. Not verified: no browser run of this change (no rendered-font report), no comparison with Claude's own editors.
 
-**Status:** source inventory, two initial chrome family substitutions and shared control-weight token; no complete visual audit, picker rollout, export validation, or issue closure.
+### Sheets and Whiteboard chrome, 2026-12-23
+
+Sheets and Whiteboard set one family for the whole page, chrome and content alike, and neither named the bundled face. Sheets' own `--font-sans` started with `"Inter"`, and it also reached the cells: the body's family was the one cells were drawn in and the one `createTextWidthMeasurer` measured with. Whiteboard's body used the board's `--wb-face`, so toolbars, menus, the find bar and version history used the board stack.
+
+Chrome and content are now separate tokens, and only the chrome's changed:
+
+| Editor | Chrome (changed) | Content (unchanged) |
+|---|---|---|
+| Sheets | `--font-sans` (and so `--ui-font-sans`, the body and `.ui-root`): `"Inter Variable"`, then the previous stack, CJK fallbacks included | `--ui-font-cells`, the previous stack, on `.sheet-grid` (cells, the cell editor, entry hints, copies of cells), `.sheet-records`, the measuring box and the chart frame's body; `--ui-font-sans-display` follows it; `grid/cell-faces.ts` has the measurer read it, not the body's family |
+| Whiteboard | the body: shared `--font-sans` | `--wb-face`, equal to `BOARD_SANS_FONT_STACK`, on `.wb-surface` and the rules that already named it |
+
+On a computer with Inter installed, nothing renders differently. Without it, only the chrome changes from the system sans to the bundled Inter. Kept as they were: the Sheets 500 control weight, `--font-mono`, labels drawn inside the board surface or the grid (selection and collaboration labels, row and column headings), and the import dialog's heading measure, which is chrome and measures the chrome's family as before. `scripts/editor-typography.test.mjs` checks that every editor page's body family starts with a face that page declares, and that the Sheets cell and Whiteboard board stacks are unchanged. Not verified: no browser run of this change, so there is no rendered-font report and no before/after screenshots.
+
+**Status:** source inventory, chrome family substitutions in all eight editors and shared control-weight token; no complete visual audit, picker rollout, export validation, or issue closure.
