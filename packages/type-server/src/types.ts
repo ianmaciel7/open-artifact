@@ -6,6 +6,7 @@
 
 import { checkDesignProject, emptyCanvas, serializeCanvas, validateViewContext } from '@openartifactsai/design-core';
 import { checkDesignSystem, emptySystemIndex } from '@openartifactsai/design-system-core';
+import { bundleSyntaxFindings } from './ds-bundle-check.ts';
 import { installedTokenFindings } from './ds-token-check.ts';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -145,7 +146,7 @@ export const TYPES: Record<TypeName, TypeDefinition> = {
     title: 'Design System',
     marker: 'design-system.json',
     scaffold: (title) => ({ 'design-system.json': `${JSON.stringify(emptySystemIndex(title), null, 2)}\n` }),
-    check: (files, context) => checkDesignSystem(files, context?.blobExists),
+    check: (files, context) => [...checkDesignSystem(files, context?.blobExists), ...bundleSyntaxFindings(files)],
     // The Design System editor publishes a small record (tab, selection); accept plain objects only.
     validateContext: (value) => (value && typeof value === 'object' && !Array.isArray(value) && JSON.stringify(value).length <= 8192 ? value : null),
     // Threads on tokens, text styles, components, assets and sections (anchors: the view's focus shape).

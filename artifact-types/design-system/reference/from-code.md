@@ -127,7 +127,10 @@ read, never run.
      `createElement`), line 1
      `/* @ds-bundle: {"format":4,"namespace":"<Ns>","components":[{"name":"Button"}]} */`
      → `components/bundle.js` (6 MB at most, no literal `</script` or
-     `<!--`); the
+     `<!--`; built in the scratch folder and copied in only once the
+     build succeeds, so a failed build keeps the last working bundle and
+     its files: say it failed; `check` errors on a bundle that does not
+     parse); the
      built stylesheet → `components/bundle.css`; the `.d.ts` →
      `components/index.d.ts`, and each chosen component's props →
      `components/<Comp>/<Comp>.d.ts`; per chosen component
