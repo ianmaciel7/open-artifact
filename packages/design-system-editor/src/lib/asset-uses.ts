@@ -32,7 +32,12 @@ function charAt(text: string, at: number): string {
 
 const isName = (char: string): boolean => NAME_CHAR.test(char);
 
-/** An asset as the Remove dialog knows it: its file, or an upload's group, name and id. */
+/**
+ * An asset as the Remove dialog knows it: its file, or an upload's group, name
+ * and id. An upload's `/_blob/<id>` address is not looked for: removing the
+ * asset only drops its record, so that address keeps working (deleting the
+ * upload itself is a separate step, refused while anything still names it).
+ */
 export type AssetRef = Pick<AssetItem, 'group' | 'name' | 'path' | 'blob'>;
 
 /** The project path an asset is found at: its file, or an upload's logical path under its group. */
@@ -40,12 +45,8 @@ export function assetPathOf(item: AssetRef): string {
   return item.path ?? `assets/${item.group}/${item.name}`;
 }
 
-/**
- * How a match may start. `path`: a project path. `root`: an address starting
- * with `/` (`/_blob/<id>`), which may follow a host. `relative`: a path
- * relative to the file's own folder.
- */
-type Start = 'path' | 'root' | 'relative';
+/** How a match may start. `path`: a project path. `relative`: a path relative to the file's own folder. */
+type Start = 'path' | 'relative';
 
 /** Where the asset is looked for: the file's folder ('' for the root) and the asset's project path. */
 interface Context {
@@ -81,7 +82,7 @@ function resolve(dir: string, ref: string): string {
  * `…/project/<path>` form counts.
  */
 function startsOk(text: string, at: number, form: string, start: Start, context: Context): boolean {
-  if (start === 'root' || at === 0) return true;
+  if (at === 0) return true;
   const before = charBefore(text, at);
   if (isName(before)) return false;
   if (before !== '/') return true;
@@ -129,16 +130,13 @@ function spellings(form: string, start: Start): [string, Start][] {
 /**
  * The files (paths, sorted) whose text names the asset, as written or
  * URL-encoded: by its project path, by a path relative to the file's own
- * folder, or, for an upload, by its `/_blob/<id>` address. Pass a path to look
- * for that path alone.
+ * folder. An upload is looked for by its logical path only, not by its
+ * `/_blob/<id>` address, which removing the asset leaves working. Pass a path
+ * to look for that path alone.
  */
 export function assetUses(texts: Readonly<Record<string, string | null | undefined>>, asset: string | AssetRef): string[] {
   const path = typeof asset === 'string' ? asset : assetPathOf(asset);
-  const blob = typeof asset === 'string' ? undefined : asset.blob;
-  const shared: [string, Start][] = [
-    ...spellings(path, 'path'),
-    ...(blob ? spellings(`/_blob/${blob}`, 'root') : []),
-  ];
+  const shared = spellings(path, 'path');
   const out: string[] = [];
   for (const [file, text] of Object.entries(texts)) {
     if (typeof text !== 'string' || file === path || file === INDEX || file.startsWith('archived/') || isGeneratedPath(file)) continue;

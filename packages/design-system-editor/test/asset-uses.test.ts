@@ -32,7 +32,7 @@ describe('assetUses', () => {
     assert.deepEqual(assetUses(texts, 'assets/Icons/plus.svg'), []);
   });
 
-  it('finds an upload named by its /_blob/ address', () => {
+  it('does not report an upload named by its /_blob/ address, which keeps working', () => {
     const blob = '0123456789abcdef0123456789abcdef';
     const upload = { group: 'Logos', name: 'mark.svg', blob };
     const uploads: Record<string, string> = {
@@ -41,7 +41,7 @@ describe('assetUses', () => {
       'components/Card/preview.html': `<img src="/_blob/${blob}0">`,
       'guides/brand.md': 'Logo: assets/Logos/mark.svg',
     };
-    assert.deepEqual(assetUses(uploads, upload), ['README.md', 'components/Header/preview.html', 'guides/brand.md']);
+    assert.deepEqual(assetUses(uploads, upload), ['guides/brand.md']);
   });
 
   it('finds a path that ends a sentence', () => {
