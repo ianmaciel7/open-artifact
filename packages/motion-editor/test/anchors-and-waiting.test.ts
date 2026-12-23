@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { filmSeconds, makePointCommentAnchor, type SceneBuildSummary } from '@openartifactsai/motion-core';
+import { buildClock, filmSeconds, makePointCommentAnchor, type SceneBuildSummary } from '@openartifactsai/motion-core';
 import {
+  anchorOnFilm,
   anchorShowsAt,
   anchorSpan,
   anchorWorldBox,
@@ -49,6 +50,42 @@ test('anchors follow a clock that retimes the film', () => {
   const anchor = makePointCommentAnchor(filmSeconds(3));
   assert.deepEqual(anchorSpan(anchor, clock), { from: 6, to: 6 });
   assert.equal(revealTime(anchor, clock), 6);
+});
+
+const point = (t: number) => makePointCommentAnchor(filmSeconds(t));
+const stretch = (from: number, to: number) => ({ kind: 'range' as const, from: filmSeconds(from), to: filmSeconds(to) });
+
+test('a comment past the end of a shortened film is off it, not moved to the end', () => {
+  for (const anchor of [point(7), stretch(2, 7), stretch(5, 7)]) {
+    assert.equal(anchorOnFilm(anchor, null, 4), false);
+    assert.equal(timelineMark('a', anchor, null, 4), null);
+  }
+  assert.equal(anchorOnFilm(point(4), null, 4), true);
+  assert.equal(anchorOnFilm(stretch(2, 4), null, 4), true);
+  assert.equal(anchorOnFilm(point(7), null, null), true);
+  assert.equal(anchorOnFilm(FILM_ANCHOR, null, 4), true);
+});
+
+test('a comment on a hidden or trimmed stretch is off the film, and comes back with it', () => {
+  // [0,2] and [4,6] of the film are played; [2,4] is hidden.
+  const cut = buildClock([
+    { key: 'a', name: 'A', dur: filmSeconds(2), start: filmSeconds(0) },
+    { key: 'c', name: 'C', dur: filmSeconds(2), start: filmSeconds(4) },
+  ]);
+  for (const anchor of [point(3), point(2), stretch(1, 3), stretch(3, 5), stretch(2.5, 3.5)]) {
+    assert.equal(anchorOnFilm(anchor, cut, 4), false);
+    assert.equal(timelineMark('a', anchor, cut, 4), null);
+  }
+  for (const anchor of [point(0), point(1.5), point(4), point(6), stretch(0, 2), stretch(4, 6)]) assert.equal(anchorOnFilm(anchor, cut, 4), true);
+  assert.deepEqual(timelineMark('a', point(5), cut, 4), { id: 'a', from: 0.75, to: null });
+  // Made across the hidden scene, its two ends played: it keeps its mark.
+  assert.deepEqual(timelineMark('a', stretch(1, 5), cut, 4), { id: 'a', from: 0.25, to: 0.75 });
+  const whole = buildClock([{ key: 'a', name: 'A', dur: filmSeconds(6), start: filmSeconds(0) }]);
+  assert.equal(anchorOnFilm(point(3), whole, 6), true);
+  // The first scene's start trimmed off.
+  const trimmed = buildClock([{ key: 'a', name: 'A', dur: filmSeconds(3), start: filmSeconds(1) }]);
+  assert.equal(anchorOnFilm(point(0.5), trimmed, 3), false);
+  assert.equal(anchorOnFilm(point(1), trimmed, 3), true);
 });
 
 test('the whole-film anchor has no pin, no span and no mark', () => {

@@ -11,6 +11,7 @@ import {
   toPlaybackAnchorTime,
   type AnchorClock,
   type CommentAnchor,
+  type FilmClock,
   type FilmSeconds,
 } from '@openartifactsai/motion-core';
 import type { Camera, Point } from '@openartifactsai/editor-kit';
@@ -52,6 +53,36 @@ export function anchorSpan(anchor: VideoAnchor, clock: AnchorClock): { from: num
       return never;
     }
   }
+}
+
+/** Anchors are stored to the millisecond. */
+const STORED_SLACK_S = 0.002;
+
+/**
+ * The moment, or both ends of the stretch, are in the film as played: not past a shortened film's end, nor in a
+ * hidden scene or a trimmed-off stretch (the clock would show those on a neighbouring frame). A stretch across a
+ * cut counts while both its ends are played. `total`: the length as played, for a film with no parts.
+ */
+export function anchorOnFilm(anchor: VideoAnchor, clock: Pick<FilmClock, 'parts'> | null, total: number | null): boolean {
+  if (anchor.kind === 'film') return true;
+  const parts = clock?.parts ?? [];
+  // Parts that meet are one stretch of the film.
+  const played: { from: number; to: number }[] = [];
+  for (const part of parts) {
+    const last = played[played.length - 1];
+    const to = part.filmStart + part.filmDur;
+    if (last !== undefined && part.filmStart <= last.to + STORED_SLACK_S) last.to = to;
+    else played.push({ from: part.filmStart, to });
+  }
+  if (played.length === 0) {
+    if (total === null) return true;
+    played.push({ from: 0, to: total });
+  }
+  const end = played[played.length - 1]!.to;
+  // At a cut the frame after it is already another stretch's, or hidden; the film's last instant is its own.
+  const has = (t: number, closes: boolean): boolean =>
+    played.some(({ from, to }) => t >= from - STORED_SLACK_S && (closes || to === end ? t <= to + STORED_SLACK_S : t < to - 1e-6));
+  return anchor.kind === 'point' ? has(anchor.t, false) : has(anchor.from, false) && has(anchor.to, true);
 }
 
 /** The pin shows at the moment `now` (seconds as played). */
@@ -127,7 +158,8 @@ export interface TimelineMark {
   to: number | null;
 }
 
-export function timelineMark(id: string, anchor: VideoAnchor, clock: AnchorClock, total: number): TimelineMark | null {
+export function timelineMark(id: string, anchor: VideoAnchor, clock: FilmClock | null, total: number): TimelineMark | null {
+  if (!anchorOnFilm(anchor, clock, total)) return null;
   const span = anchorSpan(anchor, clock);
   if (span === null || !(total > 0)) return null;
   const fraction = (t: number): number => Math.min(1, Math.max(0, t / total));
