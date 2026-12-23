@@ -2218,7 +2218,7 @@ type Any = any;
       field.addEventListener('keydown', (ev) => {
         // Enter alone is a new line; with Ctrl or ⌘ it sends, as the button does.
         const key = ev as KeyboardEvent;
-        if (key.key === 'Enter' && (key.ctrlKey || key.metaKey) && !key.isComposing) {
+        if (key.key === 'Enter' && (key.ctrlKey || key.metaKey) && !key.isComposing && key.keyCode !== 229) {
           key.preventDefault();
           send(field.value);
         }

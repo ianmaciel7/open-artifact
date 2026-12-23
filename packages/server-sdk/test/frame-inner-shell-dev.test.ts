@@ -894,6 +894,9 @@ describe('the Dev panel: answering a question', () => {
     // Enter alone is a new line in the field: it sends nothing.
     field(row).fire('keydown', { key: 'Enter', ctrlKey: false, metaKey: false, isComposing: false, preventDefault: () => undefined });
     assert.equal(shell.answers.length, 1);
+    // Nor the Ctrl+Enter that only commits composed text (key code 229).
+    field(row).fire('keydown', { key: 'Enter', ctrlKey: true, metaKey: false, isComposing: false, keyCode: 229, preventDefault: () => undefined });
+    assert.equal(shell.answers.length, 1);
     field(row).fire('keydown', { key: 'Enter', ctrlKey: true, metaKey: false, isComposing: false, preventDefault: () => undefined });
     await shell.until(() => asks(shell).length === 0, 'the empty list');
     assert.deepEqual(shell.answers[1], { id: 'q2', answer: 'By keyboard', if_match: SHA(2) });

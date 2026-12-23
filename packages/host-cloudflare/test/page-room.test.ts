@@ -331,7 +331,11 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
       assert.deepEqual((await session(user(ada), 'owner')).dev, { duvidas: true }, why);
       const answer = await read(user(ada), 'owner');
       assert.equal(answer.status, 200, `${why}: ${answer.body}`);
-      assert.deepEqual(JSON.parse(answer.body), { items: [{ id: 'q1', order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo' }], total: 1, documents: 2 }, why);
+      const { items, ...counts } = JSON.parse(answer.body);
+      // `db` is declared, so the owner may answer: the question carries the version an answer is written over.
+      const [{ sha256, ...question }] = items;
+      assert.match(sha256, /^[0-9a-f]{64}$/, why);
+      assert.deepEqual({ items: [question, ...items.slice(1)], ...counts }, { items: [{ id: 'q1', order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo' }], total: 1, documents: 2 }, why);
     };
     /** Someone is told nothing of the panel, and the read is refused with nothing of the questions in it. */
     const off = async (principal: Principal, role: ArtifactRole, why: string): Promise<void> => {
