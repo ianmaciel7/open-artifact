@@ -116,6 +116,26 @@ describe('a value the page would not keep is refused with the reason (T58-3)', (
     assert.match(themedValueProblem(raw(), 'shadow', 'raise', '0 0 4px var(--glow)', 'dark') ?? '', /shadow\.raise: value "0 0 4px var\(--glow\)" for "dark"/);
   });
 
+  it('refuses typing again a value that is already wrong in that theme', () => {
+    // veil's light value is already dropped on read; typing it again is not a value the page keeps.
+    assert.match(themedValueProblem(raw(), 'color', 'veil', 'not-a-color', 'light') ?? '', /color\.veil: value "not-a-color" for "light"/);
+    const bluish = { color: { themes: THEMES, tokens: [{ name: 'ink', value: { light: '#111111', dark: 'bluish' } }] } };
+    assert.match(themedValueProblem(bluish, 'color', 'ink', 'bluish', 'dark') ?? '', /color\.ink: value "bluish" for "dark"/);
+    const circle = { color: { themes: THEMES, tokens: [
+      { name: 'ink', value: { light: '#111111', dark: '{text}' } },
+      { name: 'text', value: { light: '#222222', dark: '{ink}' } },
+    ] } };
+    assert.match(themedValueProblem(circle, 'color', 'ink', '{text}', 'dark') ?? '', /color\.ink: alias \{text\} in "dark" does not resolve/);
+    assert.equal(themedValueProblem(raw(), 'shadow', 'raise', 'none', 'dark'), null, 'a value the page keeps is still accepted when it is unchanged');
+  });
+
+  it('judges only the theme edited: a wrong value in another theme of the same token stays and is not blamed', () => {
+    assert.equal(themedValueProblem(raw(), 'color', 'veil', '#111111', 'dark'), null);
+    const bluish = { color: { themes: THEMES, tokens: [{ name: 'ink', value: { light: '#111111', dark: 'bluish' } }] } };
+    assert.equal(themedValueProblem(bluish, 'color', 'ink', '#333333', 'light'), null);
+    assert.equal((familyEntries(setThemedValue(bluish, 'color', 'ink', '#333333', 'light'), 'color')[0]!.value as Record<string, string>).dark, 'bluish', 'the other theme is kept as typed');
+  });
+
   it('does not blame the edit for what was already wrong elsewhere', () => {
     // veil's light value was invalid before the edit; editing ink leaves that note as it was.
     assert.ok(normalizeTokens(raw()).notes.some((n) => n.message.startsWith('color.veil')));

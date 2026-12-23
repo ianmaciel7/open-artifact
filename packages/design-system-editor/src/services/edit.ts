@@ -45,9 +45,10 @@ export function editTokens(update: (raw: RawTokens) => RawTokens, key?: string):
 
 /**
  * Sets a color or shadow value typed on the page (one theme, or all with
- * `null`). A value the page would not keep (not a color or shadow, an alias
- * of a missing token, of the token itself, or one that closes a circle) is
- * refused with the reason, and `tokens.json` is left as it was.
+ * `null`). A value the page would not keep in that theme (not a color, a
+ * shadow its plain-value check refuses, an alias of a missing token, of the
+ * token itself, or one that closes a circle) is refused with the reason, even
+ * when the file already holds it, and `tokens.json` is left as it was.
  */
 export function editThemedValue(family: 'color' | 'shadow', name: string, value: string, theme: string | null, key?: string): void {
   const model = deriveModel(useFiles.getState());

@@ -65,6 +65,24 @@ describe('typing a token value', () => {
     });
   }
 
+  it('refuses typing again a value the file already holds and the page drops, and keeps the other theme', () => {
+    const held = `${JSON.stringify({
+      color: { themes: [{ id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }], tokens: [{ name: 'ink', value: { light: '#111111', dark: 'bluish' } }] },
+    }, null, 2)}\n`;
+    useFiles.getState().load({ title: 'T', readOnly: false, listing: { 'tokens.json': { hash: 'h1', size: held.length } }, server: { 'tokens.json': held } });
+    edit.editThemedValue('color', 'ink', 'bluish', 'dark');
+    assert.equal(tokens(), held, 'nothing was written');
+    assert.equal(useFiles.getState().undo.length, 0, 'no undo step');
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0]!.title, 'bluish was not saved');
+    assert.match(toasts[0]!.description ?? '', /color\.ink: value "bluish" for "dark"/);
+
+    toasts.length = 0;
+    edit.editThemedValue('color', 'ink', '#222222', 'light');
+    assert.deepEqual(JSON.parse(tokens()!).color.tokens[0].value, { light: '#222222', dark: 'bluish' }, 'a valid edit of light keeps dark as it was');
+    assert.equal(toasts.length, 0);
+  });
+
   it('refuses a shadow the page would drop', () => {
     edit.editThemedValue('shadow', 'raise', '0 0 4px var(--glow)', null);
     assert.equal(tokens(), TOKENS);

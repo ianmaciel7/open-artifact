@@ -127,17 +127,28 @@ export function setThemedValue(raw: RawTokens, family: 'color' | 'shadow', name:
 /**
  * Why `setThemedValue` with these arguments would not be kept, or `null`
  * when it would. The file takes any text, but the page reads it through the
- * normalizer, which drops a value that is not a color (or shadow), an alias
- * of a missing token, of the token itself, or one that closes a circle, and
- * may drop the whole token with it. So the edit is read back the same way,
- * and the first problem it adds is the reason; what was already wrong
- * elsewhere is not blamed on it.
+ * normalizer, which drops a value that is not a color (or, for a shadow,
+ * that its plain-value check refuses), an alias of a missing token, of the
+ * token itself, or one that closes a circle, and may drop the whole token
+ * with it. So the edit is read back the same way and the value typed is
+ * judged in the theme it lands in, even when the file already held it; a
+ * wrong value elsewhere (another token, or another theme of this one) is
+ * left as it is and not blamed on the edit, unless the edit adds a problem
+ * there (as an alias closing a circle does).
  */
 export function themedValueProblem(raw: RawTokens, family: 'color' | 'shadow', name: string, value: string, theme: string | null): string | null {
   const next = setThemedValue(raw, family, name, value, theme);
   if (next === raw) return null;
-  const before = new Set(normalizeTokens(raw).notes.map((note) => note.message));
   const after = normalizeTokens(next);
+  // A single stored value is read as the first theme's; a per-theme map keeps the theme edited.
+  const stored = familyEntries(next, family).find((candidate) => cleanName(candidate.name) === name)?.value;
+  const first = after.tokens.themes[0]?.id;
+  const target = (theme && isObject(stored) ? theme : first)?.toLowerCase();
+  const head = `${family}.${name}: `;
+  const own = after.notes.find((note) => note.message.startsWith(head)
+    && (note.message.includes(` for "${target}" dropped`) || note.message.includes(` in "${target}" does not resolve`)));
+  if (own) return own.message;
+  const before = new Set(normalizeTokens(raw).notes.map((note) => note.message));
   const added = after.notes.find((note) => !before.has(note.message));
   if (added) return added.message;
   const kept = (family === 'color' ? after.tokens.colors : after.tokens.shadows).some((token) => token.name === name);
