@@ -1216,6 +1216,16 @@ describe('the Dev panel: answering a question', () => {
     });
   }
 
+  it('a ready answer pressed with text in the field: it is said that it goes instead of the text, and Cancelar leaves the text', async () => {
+    const shell = await opened({ now: [ask(1, { sha256: SHA(1) })] });
+    const row = asks(shell)[0]!;
+    field(row).type_('Mine');
+    picks(row)[0]!.click();
+    assert.match(wait(row), /^“No 1” será enviada em instantes, no lugar do que você escreveu\./);
+    cancel(row).click();
+    assert.deepEqual([field(row).value, shell.waits(), shell.answers.length], ['Mine', 0, 0]);
+  });
+
   it('the page is left: an answer that waits is not sent', async () => {
     const shell = await opened({ now: [ask(1, { sha256: SHA(1) })] });
     picks(asks(shell)[0]!)[0]!.click();
