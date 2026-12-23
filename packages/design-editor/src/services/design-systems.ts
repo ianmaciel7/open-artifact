@@ -17,7 +17,7 @@ import { create } from 'zustand';
 import { createSystemsLoader } from '@openartifactsai/editor-kit';
 import type { DesignSystemRecord } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
-import { DS_DIR, installedRecords, swatchValue, systemFromTokens, type InstalledSystem, type SystemColor, type SystemTextStyle } from '../lib/design-systems.ts';
+import { DS_DIR, conflictingTokens, installedRecords, swatchValue, systemFromTokens, type InstalledSystem, type SystemColor, type SystemTextStyle } from '../lib/design-systems.ts';
 import { session } from './session.ts';
 
 export * from '../lib/design-systems.ts';
@@ -36,7 +36,7 @@ export const useDesignSystems = create<DesignSystemsState>()(() => ({ systems: [
 export interface Swatch {
   label: string;
   group: string;
-  /** What picking it writes (`var(--token, literal)`). */
+  /** What picking it writes (`var(--token, literal)`, or the literal for a token another system declares differently). */
   value: string;
   /** The literal color drawn on the swatch. */
   color: string;
@@ -45,7 +45,8 @@ export interface Swatch {
 
 /** Swatches of every installed system's colors, grouped by system. */
 export function swatchesOf(systems: readonly InstalledSystem[]): Swatch[] {
-  return systems.flatMap((system) => system.colors.map((color: SystemColor) => ({ label: color.name, group: system.title, value: swatchValue(color), color: color.value, token: color.name })));
+  const conflicting = conflictingTokens(systems);
+  return systems.flatMap((system) => system.colors.map((color: SystemColor) => ({ label: color.name, group: system.title, value: swatchValue(color, conflicting), color: color.value, token: color.name })));
 }
 
 /** The installed systems' colors as swatches (for color fields and pickers). */
