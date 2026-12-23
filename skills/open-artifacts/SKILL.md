@@ -1,6 +1,6 @@
 ---
 name: open-artifacts
-description: Make and change Open Artifacts, live local pages the person views, edits, comments on and exports. Use when the person types `/open-artifacts <type> <what to make>`, or wants something to keep, change, comment on or present - a slide or pitch deck; app screens, a mockup, a landing page, a poster, flyer or design options; a design system or brand kit; a brainstorm or retro board, a flowchart or an architecture sketch; a spreadsheet, budget or tracker; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes; a short video, explainer, promo or GIF; a widget or mini game. Use also to keep or share a diagram you drew, or when a comment or request arrives from one of these pages. Not for answers read once, code, or a file in a format they named.
+description: Make and change Open Artifacts, live local pages the person views, edits, comments on and exports. Use when the person types `/open-artifacts <type> <what to make>`, or wants something to keep, change, comment on or present - a presentation, slide or pitch deck; app screens, a mockup, a landing page, a poster, flyer, graphic or design options; a design system or brand kit; a brainstorm or retro board, a flowchart or an architecture sketch; a spreadsheet, budget or tracker; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes; a short video, explainer, promo, motion graphics or GIF; a widget or mini game. Use also to keep or share a diagram you drew, or when a comment or request arrives from one of these pages. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type> <what to make>
 ---
 
@@ -146,12 +146,13 @@ that alone is no reason to refuse an artifact they asked for.
    `Artifact {action: "open", url}` once (if no preview opened visibly),
    which opens it in the computer's browser (with the command line, `node <skill>/scripts/open-artifacts.mjs open <url> --browser`).
    The page refreshes by itself after later changes.
-6. **Tell them** in a few short sentences what you made, and that they can comment on the page and press "Send to
-   agent" to send you their comments. If the type has a check, first run it again after your last write, revisions
-   included; if it has none, do what its instructions say. Say what is done, the next step, and whether you need
-   something from them or carry on alone. Name anything you did not verify: the layout, a number, a link. **Always include `view_url`** as a link in your final reply so they can open or return
-   to the page anytime, even if it already opened or was shown earlier. When the artifact's `root` is outside your
-   working folder, say where its files are.
+6. **Tell them** in a few short sentences what you made; then, only when there is something to say, the next step,
+   what you need from them, what you assumed and what you did not verify (anything the type's instructions told you to
+   check and you could not, and any number or link you are unsure of). If the type has a check, first run it again after
+   your last write, revisions included, unless the type's instructions say otherwise. They can comment on the page and
+   press "Send to agent" to send you their comments: say so. **Always include `view_url`** as a link in your final
+   reply so they can open or return to the page anytime, even if it already opened or was shown earlier. When the
+   artifact's `root` is outside your working folder, say where its files are.
 
 An action that answers `{task, pending: true}` runs in the background; its result comes later as a message. Do not
 run it again meanwhile.
@@ -169,7 +170,7 @@ first, `[Open Artifacts] …`, that says why you have it and when it was sent. D
   tell you when it ends, start that wait in the background after you show the page, so comments reach you while the
   person reviews. Otherwise tell the person to say "check the comments" after sending, and then read them.
 
-To handle them: read every waiting thread with `ArtifactComments {action: "read", url}` before you change anything
+To handle them: read every open thread sent to you with `ArtifactComments {action: "read", url}` before you change anything
 (when one is unclear, ask in its thread, without `resolve`, before what depends on it), read the artifact's files again (the
 person may have edited them in the page), make the change, then answer each thread with
 `ArtifactComments {action: "reply", url, thread_id, text, resolve: true}` in one or two lines on what you changed, or

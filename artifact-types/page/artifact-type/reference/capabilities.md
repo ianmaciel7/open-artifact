@@ -334,8 +334,6 @@ not let the owner write `dev_notes`, it shows no field. Whatever the rules say, 
 `dev_notes` through the page's `db`; the page's own script still acts as the owner while the owner has it open, so never
 make the page write there.
 
-Any other name is unknown here: `use()` resolves to `null`, and `publish` says so in its `notes`.
-
 ### Andamento: your work, and when you last read
 
 The Andamento tab shows what you are doing. It only reads: you keep it, with `ArtifactData`. One piece of work is one
@@ -343,14 +341,14 @@ document of `andamento`:
 
 | Field | Format |
 | --- | --- |
-| `title` | text, not blank, at most 300 characters |
+| `title` | text, not blank; past 300 characters it is cut |
 | `status` | `voce` (waits for the owner), `fazendo` (being done), `fila` (queued) or `feito` (done). A card without a title or with another word is not shown |
-| `detail` | text, at most 2000 characters; line breaks are kept |
-| `who` | text, at most 100 characters: the agent that has it |
+| `detail` | text; past 2000 characters it is cut; line breaks are kept |
+| `who` | text, the agent that has it; past 100 characters it is cut |
 | `updatedAt` | a number, milliseconds since 1970 (a date written as text counts as none) |
 | `order` | a number; without one, 0 |
 
-The groups show in that order of `status`, each by `order` then id, five cards before "Ver mais", 200 at most in all.
+The groups show in that order of `status`, each by `order` then id, five cards before "Ver mais", 200 at most in all, so `feito` cards are the first left out.
 `meta/leitura` says when an agent last read what the owner wrote: `{"at": <milliseconds>, "by": "<agent>"}`, `at` a
 number. To write it, whether or not it is there yet:
 
@@ -361,11 +359,11 @@ ArtifactData {"action": "set", "url": "<url>", "path": "meta/leitura", "data": {
 ### How to work with the owner in the panel
 
 - **Ask only at a real fork**, where the owner alone can decide. Never ask what you can read yourself. In `why`, say
-  the reason and whether it holds up the work; always give `rec` and `conf`. For a choice that can be undone, `why`
+  the reason and whether it holds up the work; give `conf`, and `rec` when the question has `options`. For a choice that can be undone, `why`
   also says "if you do not answer, I will do X"; deleting, sharing or spending always needs a fresh yes.
 - **When you come back,** read the new answers and notes and the cards in `fazendo`, check that what they say still
   holds, write `meta/leitura`, and say in 2 or 3 lines the last thing you verified and the next step.
-- **Say how you checked.** A note's `done` and a card's `detail` say one of three things: tested (how), only read the
+- **Say how you checked.** A note's `done`, and the `detail` of a card in `feito`, say one of three things: tested (how), only read the
   code, or not tested.
 - **One card in `fazendo` for each agent.** Its title starts with a verb, and the first line of its `detail` is the
   next step. Work that waits for the owner moves to `voce`.
@@ -373,3 +371,5 @@ ArtifactData {"action": "set", "url": "<url>", "path": "meta/leitura", "data": {
 - **A side idea is not lost:** make it a card in `fila` titled "Later: …", and mention it once, at the end.
 - **No blame.** Never "overdue" or "you forgot"; after a mistake, say the cause (only one you know) and the fix. Give
   a time as a range.
+
+Any other name is unknown here: `use()` resolves to `null`, and `publish` says so in its `notes`.

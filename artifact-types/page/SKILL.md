@@ -24,10 +24,11 @@ or folders.
 
 ## Before you build
 
-Read what they gave you. If two or more choices that change the result are still open (who reads it, what it must
-let them do, what stays out), ask once: at most 3 questions, each with your recommended answer first. Look facts up
-yourself; ask only for decisions. If nobody answers, build on your recommendations. Otherwise just build, and state
-your assumptions in one line.
+Ask at most one round per request, counting any question already asked, and only when the answer would change the
+result and you cannot read it from the request, the files or a sensible default: at most 3 questions, your
+recommended answer first. Do not ask when the request is small and clear, when the person said "you decide", when
+the artifact already exists and the request is a change to it, or when nobody is there to answer. Then build, and if
+you had to choose, say in one line what you chose and why.
 
 ## Make one
 

@@ -73,7 +73,9 @@ with a **pending** block under it that says what the section will hold. Open it 
 open <root> --type docs --json`, then give them its `url` once, and open it in your built-in browser or preview
 pane if you have one), then fill the sections one `update` at a time, each replacing its pending block; the person
 watches it fill. Tell them in a short line what you are on (outline up; now Budget), and put what you find in the
-doc, not in the chat. End with one line and the link, not the document.
+doc, not in the chat. End with a
+few short sentences and the link, not the document: what you made; then, only when there is something to say, the next
+step, what you need from them, what you assumed and what you did not verify.
 
 ```json
 {
@@ -96,10 +98,12 @@ is the first tab, `lids.n` its body, and `xml` is its outline. A doc that alread
 again: `create` refuses a folder that holds one (`exists`), except the blank doc `open` made for an empty folder,
 which it fills.
 
-**Before you fill it.** Once the skeleton is up, read what they gave you. If two or more choices that change the
-result are still open (who reads it, what it must let them do, what stays out), ask once: at most 3 questions, each
-with your recommended answer first. Look facts up yourself; ask only for decisions. If nobody answers, fill it on
-your recommendations. Otherwise go straight on, and state your assumptions in one line.
+**Before you fill it,** once the skeleton is up:
+Ask at most one round per request, counting any question already asked, and only when the answer would change the
+result and you cannot read it from the request, the files or a sensible default: at most 3 questions, your
+recommended answer first. Do not ask when the request is small and clear, when the person said "you decide", when
+the artifact already exists and the request is a change to it, or when nobody is there to answer. Then fill it, and if
+you had to choose, say in one line what you chose and why.
 
 **Before you reply,** read the doc once: every part of the request is covered, no placeholder is left unmarked, and
 no name or number appears that you did not get from them or a source. It is done when no pending block is left and

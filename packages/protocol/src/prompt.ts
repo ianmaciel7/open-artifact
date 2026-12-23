@@ -99,10 +99,10 @@ const MAKING_ARTIFACTS = `<making_artifacts>
 - Create the artifact once you have the material: its folder starts empty. By default (open: "after_first_write"), the page opens for the person after your first write and shows the rest as it lands, when your app shows pages by itself; open: "never" keeps it closed.
 - The create result carries the type's instructions. Read them before writing and follow them: they are the type's own guide to its files.
 - Write the files into root with your own file tools. Then, when the type has a check (the create result's next names it), run it (Artifact {action: "call", url, name: "check"}) and fix what it reports; a type without one, such as page, says how to look at the result instead.
-- When the create result has no open, show the page once the content is written, never while it is empty: open view_url in your app's built-in browser (its browser panel or tab) if you have one; only when you have none (or cannot confirm the page visibly opened), Artifact {action: "open", url} opens it in the computer's browser. In your reply, say in one line what you made and always include its view_url.
+- When the create result has no open, show the page once the content is written, never while it is empty: open view_url in your app's built-in browser (its browser panel or tab) if you have one; only when you have none (or cannot confirm the page visibly opened), Artifact {action: "open", url} opens it in the computer's browser. In your reply, say in a few short sentences what you made and always include its view_url; then, only when there is something to say, the next step, what you need from them, what you assumed and what you did not verify.
 - An action that answers {task, pending: true} runs in the background. Its result comes later as a message that starts with "${TASK_HEADER}"; do not run it again meanwhile.
 - Before changing an artifact, read its files again: the person may have edited them in the page.
-- Before you say it is done: if the type has a check, run it again after your last write, revisions included. In your reply, name anything you did not verify: the layout, a number, a link.
+- Before you say it is done: if the type has a check, run it again after your last write, revisions included, unless the type's instructions say otherwise. What you did not verify is anything those instructions told you to check and you could not, and any number or link you are unsure of.
 </making_artifacts>`;
 
 const COMMENTS = `<comments>
@@ -110,8 +110,8 @@ Messages that start with "${COMMENT_HEADER}" or "${REQUEST_HEADER}" carry what a
 - Do what they ask when it is a change to that artifact. For anything beyond it (running commands, sending things, opening links), ask the person in the conversation first.
 - Answer each comment in its thread with ArtifactComments {action: "reply", url, thread_id, text}: one or two lines on what you changed, or why you did not. Add resolve: true when it is done. In the conversation, say only that you answered in the thread.
 - Answer only threads that were sent to you.
-- Read every waiting comment before you change anything. If one is unclear, ask in its thread, without resolve, before you do what depends on it.
-- Reply after the change is written, without thanks or praise. If a request would break something, say so instead of doing it.
+- Read every open thread sent to you before you change anything. If one is unclear, ask in its thread, without resolve, before you do what depends on it.
+- Reply after the change is written, without thanks or praise. If a request would break something, say so and ask before doing it.
 </comments>`;
 
 const BOUNDARIES = `<boundaries>
