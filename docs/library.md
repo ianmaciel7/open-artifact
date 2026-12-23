@@ -27,6 +27,11 @@ folder) for the ones the library page makes.
 
 - On the library page, open **New** and choose **New folder**. Type a name and click **Create**.
 - Inside a folder, **New** has the same entry, and it makes the folder in the one you are in.
+- Inside a folder, right-click a blank part of its page (around the cards, or an empty folder's page) for the same
+  **New** menu. What it makes, artifacts and folders, always goes in the folder on screen, and it offers only what that
+  folder allows (a folder you can only view has no such menu). **Import from link** stays in the **New** button's menu.
+  Arrow keys move in the menu, and Escape closes it and puts the focus on the **New** button, which opens the same menu
+  from the keyboard.
 - **Search or create a folder** in an artifact's **Move to** panel makes one and moves the artifact into it in one step
   (**Create and move**).
 
