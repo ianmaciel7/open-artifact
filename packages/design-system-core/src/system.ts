@@ -464,26 +464,109 @@ export interface ComponentInfo {
   marker: CardMarker | null;
 }
 
-/** The first paragraph of prose of a markdown text: no headings, front matter, comments, code, tables or rules. */
-function firstParagraph(markdown: string): string[] {
-  let text = markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  text = text.replace(/^---\n[\s\S]*?\n---[ \t]*(?:\n|$)/, '');
-  text = text.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
-  const lines = text.split('\n');
-  const out: string[] = [];
-  let fence: string | null = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    const opener = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (fence !== null) {
-      if (opener && opener[1]![0] === fence[0] && opener[1]!.length >= fence.length && !line.slice(opener[0].length).trim()) fence = null;
+/**
+ * True when the lines between a note's opening and closing `---` are front matter as the type reads it elsewhere:
+ * `key: value` lines (at least one), with indented continuations, `- ` list items, `#` comments and blank lines.
+ * Anything else (a sentence) means the two `---` lines are rules around prose.
+ */
+function isFrontMatter(lines: readonly string[]): boolean {
+  let keys = 0;
+  for (const line of lines) {
+    if (/^[A-Za-z0-9_-]+:(?:[ \t]|$)/.test(line)) keys++;
+    else if (line.trim() && !/^[ \t]+\S/.test(line) && !/^-[ \t]/.test(line) && !/^#/.test(line)) return false;
+  }
+  return keys > 0;
+}
+
+// A code span's text is set aside as one private-use character while the line is read as markdown, and put back once
+// the sentence is found, so nothing in it is taken for markup, a comment, a tag or the end of a sentence.
+const CODE_BASE = 0xe000;
+const CODE_LIMIT = 0xf8ff - CODE_BASE;
+const CODE_MARK = /[\ue000-\uf8ff]/g;
+
+/**
+ * One line of prose with its code spans set aside (into `code`) and HTML comments taken out; `state.comment` carries a
+ * comment that is still open into the next line. Linear: each backtick run's closing run is looked up, not searched.
+ */
+function scanLine(line: string, state: { comment: boolean }, code: string[]): string {
+  const runs: Array<{ at: number; len: number }> = [];
+  for (const m of line.matchAll(/`+/g)) runs.push({ at: m.index, len: m[0].length });
+  const runAt = new Map<number, number>();
+  const closer: number[] = new Array(runs.length).fill(-1);
+  const lastOfLen = new Map<number, number>();
+  for (let k = runs.length - 1; k >= 0; k--) {
+    runAt.set(runs[k]!.at, k);
+    closer[k] = lastOfLen.get(runs[k]!.len) ?? -1;
+    lastOfLen.set(runs[k]!.len, k);
+  }
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (state.comment) {
+      const end = line.indexOf('-->', i);
+      if (end < 0) return out;
+      state.comment = false;
+      i = end + 3;
       continue;
     }
-    if (opener) {
+    const k = runAt.get(i);
+    if (k !== undefined) {
+      const { len } = runs[k]!;
+      const c = closer[k]!;
+      if (c < 0) {
+        out += line.slice(i, i + len);
+        i += len;
+        continue;
+      }
+      let text = line.slice(i + len, runs[c]!.at);
+      if (/^ [\s\S]*[^ ][\s\S]* $/.test(text)) text = text.slice(1, -1);
+      if (code.length <= CODE_LIMIT) {
+        out += String.fromCharCode(CODE_BASE + code.length);
+        code.push(text);
+      } else {
+        out += text;
+      }
+      i = runs[c]!.at + len;
+      continue;
+    }
+    if (line.startsWith('<!--', i)) {
+      state.comment = true;
+      i += 4;
+      continue;
+    }
+    out += line[i];
+    i++;
+  }
+  return out;
+}
+
+/**
+ * The first paragraph of prose of a markdown text: no headings, front matter, comments, code, tables or rules. Its code
+ * spans are set aside into `code` (see {@link scanLine}).
+ */
+function firstParagraph(markdown: string, code: string[]): string[] {
+  const text = markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(CODE_MARK, '');
+  let lines = text.split('\n');
+  if (lines[0] === '---' || /^---[ \t]+$/.test(lines[0]!)) {
+    const close = lines.findIndex((line, i) => i > 0 && /^---[ \t]*$/.test(line));
+    if (close > 0 && isFrontMatter(lines.slice(1, close))) lines = lines.slice(close + 1);
+  }
+  const out: string[] = [];
+  const state = { comment: false };
+  let fence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
+    const opener = /^ {0,3}(`{3,}|~{3,})/.exec(raw);
+    if (fence !== null) {
+      if (opener && opener[1]![0] === fence[0] && opener[1]!.length >= fence.length && !raw.slice(opener[0].length).trim()) fence = null;
+      continue;
+    }
+    if (opener && !state.comment) {
       if (out.length) break;
       fence = opener[1]!;
       continue;
     }
+    const line = scanLine(raw, state, code);
     const next = lines[i + 1] ?? '';
     // A setext heading: its text, then a line of = or -.
     const setext = out.length === 0 && line.trim() !== '' && /^ {0,3}(=+|-+)[ \t]*$/.test(next);
@@ -493,8 +576,8 @@ function firstParagraph(markdown: string): string[] {
       /^ {0,3}(?:[-*_][ \t]*){3,}$/.test(line) ||
       /^ {0,3}(=+|-+)[ \t]*$/.test(line) ||
       /^ {0,3}\|/.test(line) ||
-      /^ {0,3}!\[[^\]]*\]\([^)]*\)\s*$/.test(line) ||
-      /^ {0,3}<[^>]+>\s*$/.test(line);
+      /^ {0,3}!\[[^\][]*\]\([^()]*\)\s*$/.test(line) ||
+      /^ {0,3}<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>\s*$/.test(line);
     if (setext) i++;
     if (skipped || !line.trim()) {
       if (out.length) break;
@@ -505,36 +588,42 @@ function firstParagraph(markdown: string): string[] {
   return out;
 }
 
-/** A markdown line as plain text: links keep their text, images and markup characters go. */
+/**
+ * A markdown line (its code spans set aside) as plain text: links keep their text, images, markup characters and
+ * tags go. Each pattern stops at the next delimiter of its kind, so unclosed markup costs linear time.
+ */
 function plainText(line: string): string {
   return line
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
-    .replace(/`+([^`]*)`+/g, '$1')
-    .replace(/(\*\*|__)(?=\S)([^\n]*?\S)\1/g, '$2')
+    .replace(/!\[[^\][]*\]\([^()]*\)/g, '')
+    .replace(/\[([^\][]*)\]\([^()]*\)/g, '$1')
+    .replace(/\[([^\][]+)\]\[[^\][]*\]/g, '$1')
+    .replace(/<((?:https?|mailto):[^\s<>]*)>/g, '$1')
+    .replace(/(\*\*|__)(?=\S)((?:(?!\1)[^\n])*?\S)\1/g, '$2')
     .replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, '$1$2')
     .replace(/(^|[^\w])_(?=\S)([^_\n]*?\S)_(?!\w)/g, '$1$2')
-    .replace(/<[^>]+>/g, '');
+    .replace(/<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/g, '');
 }
 
 /**
  * The first sentence of a markdown text's prose: the usage note's summary. The first paragraph of prose is read as
- * plain text (headings, front matter, comments, code blocks, tables and rules are not prose; a link keeps its text);
- * it ends at the first `.`, `!` or `?` followed by a space (not the one of `e.g.` or `i.e.`), or with the paragraph.
- * At most 280 characters; undefined when there is no prose.
+ * plain text (headings, front matter, comments, code blocks, tables and rules are not prose; a link keeps its text; a
+ * code span keeps its text as written); it ends at the first `.`, `!` or `?` followed by a space (not the one of
+ * `e.g.` or `i.e.`, nor one inside a code span), or with the paragraph. At most 280 characters; undefined when there
+ * is no prose.
  */
 export function firstSentence(markdown: string): string | undefined {
-  const body = firstParagraph(markdown).map(plainText).join(' ').replace(/\s+/g, ' ').trim();
+  const code: string[] = [];
+  const body = firstParagraph(markdown, code).map(plainText).join(' ').replace(/\s+/g, ' ').trim();
   if (!body) return undefined;
   let sentence = body;
   for (const match of body.matchAll(/[.!?](?=\s|$)/g)) {
     const end = match.index + 1;
-    if (/\b(?:e\.g|i\.e)\.$/i.test(body.slice(0, end))) continue;
+    if (/(?:^|[^\w])(?:e\.g|i\.e)\.$/i.test(body.slice(Math.max(0, end - 5), end))) continue;
     sentence = body.slice(0, end);
     break;
   }
-  return sentence.slice(0, 280).trim() || undefined;
+  const text = sentence.replace(CODE_MARK, (mark) => code[mark.charCodeAt(0) - CODE_BASE] ?? '');
+  return text.slice(0, 280).trim() || undefined;
 }
 
 /**

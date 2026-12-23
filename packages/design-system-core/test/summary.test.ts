@@ -50,6 +50,42 @@ describe('firstSentence', () => {
     assert.ok(firstSentence(`${'word '.repeat(100)}end.`)!.length <= 280);
   });
 
+  it('keeps the text of a code span as written: tags, generics and underscores', () => {
+    assert.equal(firstSentence('Use `<Button>` for the main action. More.\n'), 'Use <Button> for the main action.');
+    assert.equal(firstSentence('Pass an `Array<string>` of ids.\n'), 'Pass an Array<string> of ids.');
+    assert.equal(firstSentence('Call `__init__` first.\n'), 'Call __init__ first.');
+    assert.equal(firstSentence('Use ``a ` b`` and `*x*`. More.\n'), 'Use a ` b and *x*.');
+    assert.equal(firstSentence('Set `a. b` once. More.\n'), 'Set a. b once.');
+  });
+
+  it('takes out only what looks like a tag, not text between a < and a >', () => {
+    assert.equal(firstSentence('Shows when count < 5 or > 10.\n'), 'Shows when count < 5 or > 10.');
+    assert.equal(firstSentence('Wrap it in <kbd>Enter</kbd> or <br/> a line. More.\n'), 'Wrap it in Enter or a line.');
+  });
+
+  it('does not read <!-- inside a code span as a comment', () => {
+    assert.equal(firstSentence('Write `<!--` before the note. Then close it.\n'), 'Write <!-- before the note.');
+    assert.equal(firstSentence('<!-- a\n`b` -->\nBadges show a status.\n'), 'Badges show a status.');
+    assert.equal(firstSentence('Badges <!-- hidden --> show a status.\n'), 'Badges show a status.');
+  });
+
+  it('reads two --- rules as rules unless the text between them is front matter at the very start', () => {
+    assert.equal(firstSentence('---\n\nButtons trigger actions. More.\n\n---\n\nAfter.\n'), 'Buttons trigger actions.');
+    assert.equal(firstSentence('---\nUse it for actions.\n\n---\n'), 'Use it for actions.');
+    assert.equal(firstSentence('---\ntitle: Badge\ntags:\n  - status\n# a comment\n---\nBadges show a status.\n'), 'Badges show a status.');
+    assert.equal(firstSentence('Intro text.\n\n---\ntitle: x\n---\n'), 'Intro text.');
+  });
+
+  it('reads a 64 KB note of unclosed markup in linear time', () => {
+    for (const unit of ['__a ', '[a ', '**a ', '*a ', '_a ', '![a ', '[a](', '`a ', '<a ', '<!-- ', 'e.g. ', '``a ` ']) {
+      const text = unit.repeat(Math.ceil(65536 / unit.length));
+      const start = performance.now();
+      firstSentence(text);
+      const ms = performance.now() - start;
+      assert.ok(ms < 200, `${JSON.stringify(unit)} x ${text.length} chars took ${ms.toFixed(0)} ms`);
+    }
+  });
+
   it('is what the component catalogue lists as the summary', () => {
     const files = new Map([['components/Button/README.md', '# Button\n\n## Usage\n\nSee [docs](https://x.y/z) first.\n']]);
     assert.equal(listComponents(files)[0]!.summary, 'See docs first.');
