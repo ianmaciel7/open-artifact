@@ -46,8 +46,8 @@ import { t } from '../lib/i18n.ts';
 import { call as brokerCall, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
 import { browserClipboard, createClipboardRelay } from './clipboard.ts';
 import {
-  FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, exportRequestId, frameDeniedReason,
-  hostOf, hostVerdict, inlineView, normalizeReport, readyOnLoad, renameAnswer, sheetPageFragment, showsComments,
+  FRAME_LOAD_TIMEOUT_MS, FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, exportRequestId, frameDeniedReason,
+  hostOf, hostVerdict, inlineView, normalizeReport, problemBoot, readyOnLoad, renameAnswer, sheetPageFragment, showsComments,
   savedMessage, toHostMessage, unansweredRename, type ExportEntry, type HostInfo,
 } from './model.ts';
 import { gotoCommand, placeOf } from './place.ts';
@@ -74,6 +74,8 @@ let hasReport = false;
 let readyTimer: ReturnType<typeof setTimeout> | undefined;
 /** Shows a page that reported `ready: false` and never followed up ({@link CHROME_READY_TIMEOUT_MS}). */
 let coverTimer: ReturnType<typeof setTimeout> | undefined;
+/** Gives up on a new frame whose first document neither loads nor reports ({@link FRAME_LOAD_TIMEOUT_MS}). */
+let loadTimer: ReturnType<typeof setInterval> | undefined;
 /** The frame's current document has been shown: a later `ready: false` no longer covers it. */
 let shown = false;
 /**
@@ -116,6 +118,27 @@ function clearReadyTimers(): void {
   readyTimer = coverTimer = undefined;
 }
 
+function stopLoadWatch(): void {
+  clearInterval(loadTimer);
+  loadTimer = undefined;
+}
+
+/**
+ * Watches a new frame: with no `load` and no report there is nothing else to lift its cover. Only time the tab is
+ * visible counts. Then the problem state takes the frame's place, and its Try again asks for the page anew.
+ */
+function watchLoad(): void {
+  let visibleMs = 0;
+  loadTimer = setInterval(() => {
+    if (document.visibilityState === 'hidden') return;
+    visibleMs += 1000;
+    if (visibleMs < FRAME_LOAD_TIMEOUT_MS) return;
+    stopLoadWatch();
+    const store = useShell.getState();
+    if (store.boot) store.setBoot(problemBoot(store.boot, t('frameTimedOut')), null, true);
+  }, 1000);
+}
+
 /** A new document is coming into the frame: forget the old one's report and, unless `cover` is false, cover it. */
 function beginNavigation(cover = true): void {
   clearReadyTimers();
@@ -128,6 +151,7 @@ function beginNavigation(cover = true): void {
 /** Shows the frame's document: the cover goes, and stays gone until a new document comes. */
 function showPage(): void {
   clearReadyTimers();
+  stopLoadWatch();
   shown = true;
   leaving = false;
   useShell.getState().setPageReady(true);
@@ -142,11 +166,14 @@ export function frameSize(): { width: number; height: number } | null {
 export function attachFrame(element: HTMLIFrameElement | null, origin: string): void {
   if (frame === element && origin === pageOrigin) return;
   clearReadyTimers();
+  stopLoadWatch();
   leaving = false;
   frame = element;
   pageOrigin = origin;
-  if (element) beginNavigation();
-  else resetTranslation();
+  if (element) {
+    beginNavigation();
+    watchLoad();
+  } else resetTranslation();
 }
 
 /**
@@ -161,6 +188,7 @@ export function frameLoaded(): void {
   const store = useShell.getState();
   const showsOnLoad = readyOnLoad(store.boot?.pageKind ?? null);
   if (loaded) beginNavigation(!showsOnLoad);
+  stopLoadWatch();
   loaded = true;
   leaving = false;
   formatsWaiting.clear();
@@ -452,6 +480,7 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       if (message.report && typeof message.report === 'object') {
         clearTimeout(readyTimer);
         readyTimer = undefined;
+        stopLoadWatch();
         hasReport = true;
         store.setReport(normalizeReport(message.report));
         // The page draws itself: the cover goes, unless it asks for a moment more before it is first shown
