@@ -34,10 +34,16 @@ export function shellSaved(save: SaveState, conflicted = false): NonNullable<Chr
 
 /**
  * Save now: it can run while an edit waits that a save would write (not one
- * left in the conflict bar, which waits for the viewer's choice).
+ * left in the conflict bar, which waits for the viewer's choice), and while
+ * a failed save waits to be tried again (`offline`) even with no edit of the
+ * viewer's left: that save may carry only generated files (`tokens.css`,
+ * `manifest.json`, …) brought up to date with what an agent wrote, and Save
+ * now tries it at once. Generated files that wait without a failed save are
+ * already on their way (the page saves them moments after it notices), so
+ * there is nothing for Save now to hurry.
  */
-export function saveNowAction(state: Pick<FilesState, 'texts' | 'server' | 'listing' | 'conflicts' | 'readOnly'>): ChromeAction {
+export function saveNowAction(state: Pick<FilesState, 'texts' | 'server' | 'listing' | 'conflicts' | 'readOnly' | 'save'>): ChromeAction {
   const conflicted = new Set(state.conflicts.map((c) => c.path));
-  const writable = !state.readOnly && dirtyPaths(state).some((path) => !conflicted.has(path));
+  const writable = !state.readOnly && (state.save === 'offline' || dirtyPaths(state).some((path) => !conflicted.has(path)));
   return { id: 'save_now', disabled: !writable };
 }

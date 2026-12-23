@@ -3,11 +3,11 @@ import { describe, it } from 'node:test';
 import { saveNowAction, shellSaved } from '../src/lib/shell-save.ts';
 import type { FilesState } from '../src/state/files.ts';
 
-type Files = Pick<FilesState, 'texts' | 'server' | 'listing' | 'conflicts' | 'readOnly'>;
+type Files = Pick<FilesState, 'texts' | 'server' | 'listing' | 'conflicts' | 'readOnly' | 'save'>;
 
 const listing = { 'tokens.json': { hash: 'h0', size: 2 }, 'README.md': { hash: 'h1', size: 2 } };
 const server = { 'tokens.json': '{}', 'README.md': '# A' };
-const files = (texts: Record<string, string | null>, extra: Partial<Files> = {}): Files => ({ texts, server, listing, conflicts: [], readOnly: false, ...extra });
+const files = (texts: Record<string, string | null>, extra: Partial<Files> = {}): Files => ({ texts, server, listing, conflicts: [], readOnly: false, save: 'dirty', ...extra });
 
 describe('saveNowAction', () => {
   it('is offered, and off, while there is nothing to save', () => {
@@ -26,6 +26,14 @@ describe('saveNowAction', () => {
 
   it('is off for a viewer who cannot edit', () => {
     assert.deepEqual(saveNowAction(files({ ...server, 'README.md': '# B' }, { readOnly: true })), { id: 'save_now', disabled: true });
+    assert.deepEqual(saveNowAction(files({ ...server }, { readOnly: true, save: 'offline' })), { id: 'save_now', disabled: true });
+  });
+
+  it('can run after a failed save that carried only generated files (no edit of the viewer\'s waits)', () => {
+    assert.deepEqual(saveNowAction(files({ ...server }, { save: 'offline' })), { id: 'save_now', disabled: false });
+    // …also when the viewer's only edits wait in the conflict bar: the retry still writes the generated files.
+    const conflicts = [{ path: 'README.md' }] as unknown as FilesState['conflicts'];
+    assert.deepEqual(saveNowAction(files({ ...server, 'README.md': '# B' }, { conflicts, save: 'offline' })), { id: 'save_now', disabled: false });
   });
 });
 
