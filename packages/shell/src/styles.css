@@ -1,4 +1,6 @@
 @import "@openartifactsai/ui/styles.css";
+/* The face the shared chrome stack asks for first (`--font-sans`), as the editor pages bundle it (editor-kit). */
+@import "@fontsource-variable/inter/wght.css";
 @source "./";
 
 html,

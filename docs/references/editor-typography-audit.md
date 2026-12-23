@@ -81,7 +81,7 @@ The only Inter face the editor pages declare is editor-kit's `@import "@fontsour
 
 Both shared stacks now start with `"Inter Variable", "Inter"` and keep the rest of their baseline fallback order. `scripts/editor-typography.test.mjs` compiles each of the seven editor stylesheets with Tailwind and checks that the first family of each shared stack is one an `@font-face` rule on that page declares, and that an installed `Inter` stays the second choice.
 
-Not changed, and still open: the Shell and host folder page (they do not load the bundled face), and `--font-mono`: no editor page declares a `JetBrains Mono` face, so monospace chrome renders the installed copy or the system monospace. Not verified: no browser run of this change (no rendered-font report), no comparison with Claude's own editors.
+Not changed, and still open: the Shell and host folder page (they did not load the bundled face; the Shell does now, see below), and `--font-mono`: no editor page declares a `JetBrains Mono` face, so monospace chrome renders the installed copy or the system monospace. Not verified: no browser run of this change (no rendered-font report), no comparison with Claude's own editors.
 
 ### Sheets and Whiteboard chrome, 2026-12-23
 
@@ -97,6 +97,12 @@ Chrome and content are now separate tokens, and only the chrome's changed:
 Design's section titles are drawn as Whiteboard's are, so they take the board stack too: `BOARD_SANS_FONT_STACK` (and the display and mono stacks) now live in `whiteboard-core`, `whiteboard-editor/src/lib/fonts.ts` re-exports them, and Design sets `--section-face` from it (`design-editor/src/lib/section-theme.ts`) for the title and its rename field. The title had a copy of the stack and the rename field a shorter one (`Inter, ui-sans-serif, system-ui, sans-serif`); the two lists agree up to `system-ui`, which every current browser supports, so nothing should render differently (read from the stacks, not checked in a browser). `packages/design-editor/test/section-theme.test.ts` checks that the section stylesheet names no family of its own.
 
 On a computer with Inter installed, nothing renders differently. Without it, only the chrome changes from the system sans to the bundled Inter. Kept as they were: the Sheets 500 control weight, `--font-mono`, labels drawn inside the board surface or the grid (selection and collaboration labels, row and column headings), and the import dialog's heading measure, which is chrome and measures the chrome's family as before. `scripts/editor-typography.test.mjs` checks that every editor page's body family starts with a face that page declares, and that the Sheets cell and Whiteboard board stacks are unchanged. Not verified: no browser run of this change, so there is no rendered-font report and no before/after screenshots.
+
+### The Shell's bundled Inter, 2026-12-23
+
+The Shell's stylesheet (`packages/shell/src/styles.css`, used by the Shell page and the home page) imports the shared theme, so its body asked for `Inter Variable` first, but nothing on the page declared that face: on a computer without Inter its bar, panels, menus and dialogs rendered in the system sans while the editor below them used the bundled Inter. The stylesheet now imports `@fontsource-variable/inter/wght.css`, the same file editor-kit gives the editors, and `@openartifactsai/shell` depends on that package at the version editor-kit uses. The stack is unchanged.
+
+On a computer with Inter installed the Shell renders as before (an installed `Inter` was already the next family). Without it, the Shell chrome changes from the system sans to the bundled Inter, which matches the editors' chrome; this is a visible change on those computers. `scripts/editor-typography.test.mjs` now checks every page in the table, the Shell included, not only the editors. Not verified: no browser run, so no rendered-font report and no before/after screenshots.
 
 ### Compiled chrome typography, by page
 
@@ -114,9 +120,9 @@ Each page's stylesheet as Tailwind compiles it: the first family its body asks f
 | Slides | `packages/slides-editor/src/styles.css` | Inter Variable | yes | JetBrains Mono | **no** | 435 | 13px | 1.5 (19.5px) | normal |
 | Whiteboard | `packages/whiteboard-editor/src/styles.css` | Inter Variable | yes | JetBrains Mono | **no** | 435 | 13px | 1.5 (19.5px) | normal |
 | Frame comments | `packages/server-sdk/src/frame/client/comments-ui/styles.css` | Inter Variable | yes | JetBrains Mono | **no** | 435 | 13px | 1.5 (19.5px) | normal |
-| Shell | `packages/shell/src/styles.css` | Inter Variable | **no** | JetBrains Mono | **no** | 435 | 13px | 1.5 (19.5px) | normal |
+| Shell | `packages/shell/src/styles.css` | Inter Variable | yes | JetBrains Mono | **no** | 435 | 13px | 1.5 (19.5px) | normal |
 <!-- chrome-typography:end -->
 
-Read from the table (open, not changed here): no page declares a `JetBrains Mono` face, and Design's `--font-mono` asks for `SF Mono`, so monospace chrome is an installed copy or the system monospace everywhere. The Shell asks for `Inter Variable` but its page loads no face, so it renders an installed Inter or the system sans. Docs' body is its content stack `--doc-sans`; Sheets' 500 weight is its intentional exception (see above). Every page's body is 13px with no tracking; the line height differs: 1.5 (19.5px) from Tailwind's `html` default on nine pages, and 20px on Sheets, whose body takes `--ui-leading-body` (1.25rem). This is the body only: controls, menus and inspectors set their own sizes, and no browser measured them here.
+Read from the table (open, not changed here): no page declares a `JetBrains Mono` face, and Design's `--font-mono` asks for `SF Mono`, so monospace chrome is an installed copy or the system monospace everywhere. The Shell (the bar and panels around an artifact, and the home page built from the same stylesheet) now loads the bundled face too (see "The Shell's bundled Inter" above). Docs' body is its content stack `--doc-sans`; Sheets' 500 weight is its intentional exception (see above). Every page's body is 13px with no tracking; the line height differs: 1.5 (19.5px) from Tailwind's `html` default on nine pages, and 20px on Sheets, whose body takes `--ui-leading-body` (1.25rem). This is the body only: controls, menus and inspectors set their own sizes, and no browser measured them here.
 
 **Status:** source inventory, chrome family substitutions in all eight editors and shared control-weight token; no complete visual audit, picker rollout, export validation, or issue closure.
