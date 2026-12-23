@@ -36,6 +36,17 @@ unrelated to your changes.
 [AGENTS.md](AGENTS.md) lists every command (partial builds, `npm run e2e`, the desktop app) and what lives where. The
 references in [`docs/references/`](docs/references/) explain the architecture, the artifact types, and the build.
 
+### See a pull request running
+
+```bash
+node scripts/preview-pr.mjs <number>
+```
+
+It checks the pull request out into `~/.oa-preview/`, installs, builds, serves the example artifacts on localhost and
+prints the description's "How to see it" section. It needs `gh` logged in. The first run takes several minutes; later
+ones only build, unless the dependencies changed. One preview runs at a time. It runs the pull request's code on your machine, so one from a fork is refused without `--allow-fork`. It runs
+the local app only, not the hosted site. `--clean` removes the preview folder.
+
 ### Windows
 
 Check the repository out with LF line endings (`git config core.autocrlf false` before cloning). Some tests compare
