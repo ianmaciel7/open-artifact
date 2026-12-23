@@ -1,12 +1,15 @@
 /**
  * Who may compare and sync an installed design system's copy from the page (`_api/design/system-copy`, #73): the
  * route reads a folder outside the artifact (the system's source on this computer), so only the design's owner,
- * locally, gets it. A viewer's page has no `systemCopy` store and is refused without the copy changing; another
- * type is refused; a hosted server turns the route off (hosting.test.ts).
+ * locally, gets it. A viewer's page, and a guest who joined as an editor, a commenter or a viewer, has no
+ * `systemCopy` store and is refused without the source being read or the copy changing; another type is refused; a
+ * hosted server turns the route off (hosting.test.ts).
  */
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -19,6 +22,7 @@ describe('the page’s design system copy route', () => {
   let dir: string;
   let server: TypeServer;
   let readOnly = false;
+  const secret = 'test-secret';
   const daemon = {
     artifact: async () => ({ read_only: readOnly }),
     wake: async () => ({ status: 'queued', via: 'inbox' }),
@@ -26,10 +30,64 @@ describe('the page’s design system copy route', () => {
     touch: async () => ({}),
   } as unknown as TypeApiLike;
 
-  const post = (page: string, body: unknown): Promise<Response> =>
-    fetch(new URL('_api/design/system-copy', page), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const stores = async (page: string): Promise<Record<string, unknown>> => ((await (await fetch(new URL('_api/session', page))).json()) as { stores: Record<string, unknown> }).stores;
+  /** A guest's request (`x-test-guest`: not from this computer), with their session cookie. */
+  const as = (cookie: string | undefined, init: RequestInit = {}): RequestInit =>
+    cookie === undefined ? init : { ...init, redirect: 'manual', headers: { 'x-test-guest': '1', cookie, ...((init.headers as Record<string, string>) ?? {}) } };
+  const post = (page: string, body: unknown, cookie?: string): Promise<Response> =>
+    fetch(new URL('_api/design/system-copy', page), as(cookie, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+  const stores = async (page: string, cookie?: string): Promise<Record<string, unknown>> =>
+    ((await (await fetch(new URL('_api/session', page), as(cookie))).json()) as { stores: Record<string, unknown> }).stores;
   const copy = (name: string): Promise<string> => readFile(join(dir, name, 'project', 'ds', 'acme', 'tokens.json'), 'utf8');
+
+  /**
+   * How many times `run` reads the system's source folder (`<dir>/Acme`) through `node:fs`, the module `ds-sync.ts`
+   * compares and copies with. The owner's status counts its reads, so a count of 0 elsewhere is not a counter that
+   * sees nothing.
+   */
+  async function sourceReads(run: () => Promise<void>): Promise<number> {
+    const sources = [join(dir, 'Acme'), join(fs.realpathSync(dir), 'Acme')];
+    let reads = 0;
+    const names = ['readFileSync', 'readdirSync', 'statSync', 'lstatSync', 'realpathSync', 'copyFileSync', 'existsSync', 'openSync'] as const;
+    const table = fs as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const originals = names.map((name) => [name, table[name]!] as const);
+    for (const [name, original] of originals) {
+      const counted = function (this: unknown, ...args: unknown[]): unknown {
+        const path = args[0];
+        if ((typeof path === 'string' || path instanceof URL) && sources.some((source) => String(path instanceof URL ? path.pathname : path).startsWith(source))) reads++;
+        return original.apply(this, args);
+      };
+      Object.assign(counted, original);
+      table[name] = counted;
+    }
+    syncBuiltinESMExports();
+    try {
+      await run();
+    } finally {
+      for (const [name, original] of originals) table[name] = original;
+      syncBuiltinESMExports();
+    }
+    return reads;
+  }
+
+  /** The cookie of a guest who joined the artifact `id` (served at `page`) by its `role` link. */
+  async function joinAs(page: string, id: string, role: 'editor' | 'commenter' | 'viewer'): Promise<string> {
+    const share = await fetch(new URL('/__open-artifacts/share', page), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ id, lan: true }),
+    });
+    assert.equal(share.status, 200);
+    const view = (await share.json()) as { links: Record<string, { url: string }> };
+    const joined = await fetch(view.links[role]!.url, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'x-test-guest': '1', 'content-type': 'application/x-www-form-urlencoded' },
+      body: `name=${role}`,
+    });
+    const cookie = joined.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(cookie, `${role} joined`);
+    return cookie;
+  }
 
   /** A design whose `acme` copy is behind the system in `<dir>/Acme`. */
   async function design(name: string): Promise<string> {
@@ -54,7 +112,15 @@ describe('the page’s design system copy route', () => {
     await mkdir(join(dir, 'Acme', 'project'), { recursive: true });
     await writeFile(join(dir, 'Acme', 'project', 'design-system.json'), JSON.stringify({ title: 'Acme', namespace: 'Acme' }));
     await writeFile(join(dir, 'Acme', 'project', 'tokens.json'), NEW);
-    server = createTypeServer({ assetsDir: assets, secret: 'test-secret', idleMs: 0, downloadsDir: join(dir, 'downloads'), daemon });
+    server = createTypeServer({
+      assetsDir: assets,
+      secret,
+      idleMs: 0,
+      downloadsDir: join(dir, 'downloads'),
+      daemon,
+      lanAddresses: () => [],
+      isLocal: (req) => req.headers['x-test-guest'] === undefined,
+    });
     await server.listen();
   });
 
@@ -66,14 +132,25 @@ describe('the page’s design system copy route', () => {
   it('the owner’s page compares the copy with its source and syncs it', async () => {
     const opened = await server.open({ id: 'art_copy1', root: await design('Owner'), type: 'design', title: 'Owner' });
     assert.equal((await stores(opened.url)).systemCopy, true);
-    const status = await post(opened.url, { namespace: 'acme', action: 'status' });
-    assert.equal(status.status, 200);
-    assert.deepEqual(await status.json(), { state: 'behind', changed: 1, removed: 0 });
+    let status: { state: string; changed: number; removed: number; source?: string; sourceTitle?: string; sourceToken?: string } | undefined;
+    const reads = await sourceReads(async () => {
+      const answer = await post(opened.url, { namespace: 'acme', action: 'status' });
+      assert.equal(answer.status, 200);
+      status = (await answer.json()) as typeof status;
+    });
+    assert.ok(reads > 0, 'a status reads the source (and the counter sees it)');
+    assert.deepEqual({ state: status!.state, changed: status!.changed, removed: status!.removed }, { state: 'behind', changed: 1, removed: 0 });
+    assert.equal(status!.source, fs.realpathSync(join(dir, 'Acme')));
+    assert.equal(status!.sourceTitle, 'Acme');
+    assert.equal(typeof status!.sourceToken, 'string');
     assert.equal(await copy('Owner'), OLD, 'a status changes nothing');
-    const sync = await post(opened.url, { namespace: 'acme', action: 'sync' });
+    assert.equal((await post(opened.url, { namespace: 'acme', action: 'sync' })).status, 409, 'a sync names the changes it was shown');
+    assert.equal(await copy('Owner'), OLD);
+    const sync = await post(opened.url, { namespace: 'acme', action: 'sync', sourceToken: status!.sourceToken });
     assert.equal(sync.status, 200);
     assert.equal(await copy('Owner'), NEW);
-    assert.deepEqual(await (await post(opened.url, { namespace: 'acme', action: 'status' })).json(), { state: 'current', changed: 0, removed: 0 });
+    const after = (await (await post(opened.url, { namespace: 'acme', action: 'status' })).json()) as { state: string; changed: number; removed: number };
+    assert.deepEqual({ state: after.state, changed: after.changed, removed: after.removed }, { state: 'current', changed: 0, removed: 0 });
   });
 
   it('a page served as a viewer’s has no systemCopy store, and its status and sync are refused without reading the source', async () => {
@@ -81,18 +158,40 @@ describe('the page’s design system copy route', () => {
     try {
       const opened = await server.open({ id: 'art_copy2', root: await design('Viewer'), type: 'design', title: 'Viewer' });
       assert.equal((await stores(opened.url)).systemCopy, undefined);
-      for (const action of ['status', 'sync']) {
-        const refused = await post(opened.url, { namespace: 'acme', action });
-        assert.equal(refused.status, 403, action);
-        assert.match(((await refused.json()) as { code: string }).code, /^not_(granted|writer)$/, action);
-      }
-      const read = await fetch(new URL('_api/design/system-copy', opened.url));
-      assert.equal(read.status, 403, 'a GET is refused too');
+      const reads = await sourceReads(async () => {
+        for (const action of ['status', 'sync']) {
+          const refused = await post(opened.url, { namespace: 'acme', action, sourceToken: 'x' });
+          assert.equal(refused.status, 403, action);
+          assert.match(((await refused.json()) as { code: string }).code, /^not_(granted|writer)$/, action);
+        }
+        const read = await fetch(new URL('_api/design/system-copy', opened.url));
+        assert.equal(read.status, 403, 'a GET is refused too');
+      });
+      assert.equal(reads, 0, 'the source is not read');
       assert.equal(await copy('Viewer'), OLD, 'the copy is unchanged');
     } finally {
       readOnly = false;
     }
   });
+
+  for (const role of ['editor', 'commenter', 'viewer'] as const) {
+    it(`a guest who joined as ${role === 'editor' ? 'an' : 'a'} ${role} has no systemCopy store, and is refused without reading the source`, async () => {
+      const opened = await server.open({ id: `art_copy_${role}`, root: await design(`Guest-${role}`), type: 'design', title: `Guest ${role}` });
+      const cookie = await joinAs(opened.url, opened.id, role);
+      assert.equal((await stores(opened.url, cookie)).systemCopy, undefined);
+      const reads = await sourceReads(async () => {
+        for (const action of ['status', 'sync']) {
+          const refused = await post(opened.url, { namespace: 'acme', action, sourceToken: 'x' }, cookie);
+          assert.equal(refused.status, 403, `${role} ${action}`);
+          assert.match(((await refused.json()) as { code: string }).code, /^not_(granted|writer)$/, `${role} ${action}`);
+        }
+        const read = await fetch(new URL('_api/design/system-copy', opened.url), as(cookie));
+        assert.equal(read.status, 403, `${role}: a GET is refused too`);
+      });
+      assert.equal(reads, 0, 'the source is not read');
+      assert.equal(await copy(`Guest-${role}`), OLD, 'the copy is unchanged');
+    });
+  }
 
   it('another type’s owner is refused, and a malformed request changes nothing', async () => {
     const root = join(dir, 'Book');
