@@ -226,7 +226,10 @@ async function saveBatch(): Promise<void> {
     try {
       const { batch, sent } = await collect();
       if (useFiles.getState().readOnly) return;
-      if (Object.keys(batch).length === 0) break;
+      if (Object.keys(batch).length === 0) {
+        forgetDeletedCopies();
+        break;
+      }
       useFiles.getState().setSave('saving');
       const result = await session().artifact.publish(batch);
       const ack: Record<string, AckFile> = {};
@@ -247,6 +250,8 @@ async function saveBatch(): Promise<void> {
         await resolveConflicts(error.paths ?? []);
         continue;
       }
+      // A copy deleted while this save was on its way is not news any more.
+      forgetDeletedCopies();
       if (isArtifactError(error, 'not_writer')) {
         useFiles.setState({ readOnly: true, save: 'readonly' });
         toast.add({ title: 'You can no longer edit this design system', description: 'Your changes since the last save were not saved.' });
@@ -419,18 +424,31 @@ export async function exitPreview(): Promise<void> {
  */
 const pendingCopies = new Map<string, { toldOffline: boolean }>();
 
-/** Confirms each pending copy that a save's answer now holds; forgets those the viewer deleted before they saved. */
+/** The working copy's texts, also while a version is previewed (the preview's texts are the version's). */
+function workingTexts(): FilesState['texts'] {
+  const state = useFiles.getState();
+  return state.preview !== null && stashed ? stashed.texts : state.texts;
+}
+
+/** Forgets the pending copies the viewer deleted before they saved: they are neither saved nor waiting to be. */
+function forgetDeletedCopies(): void {
+  const texts = workingTexts();
+  for (const copy of [...pendingCopies.keys()]) if (typeof texts[copy] !== 'string') pendingCopies.delete(copy);
+}
+
+/**
+ * Confirms each pending copy that a save's answer now holds, with a real hash (an answer without one does not show
+ * the server has it); forgets those the viewer deleted before they saved.
+ */
 function confirmCopies(ack: Record<string, AckFile>): void {
-  const texts = useFiles.getState().texts;
   for (const copy of [...pendingCopies.keys()]) {
     const saved = ack[copy];
-    if (saved && saved.hash !== null && typeof saved.text === 'string') {
+    if (saved && typeof saved.hash === 'string' && saved.hash !== '' && typeof saved.text === 'string') {
       pendingCopies.delete(copy);
       toast.add({ title: 'Your version was saved as a copy', description: copy });
-    } else if (typeof texts[copy] !== 'string') {
-      pendingCopies.delete(copy);
     }
   }
+  forgetDeletedCopies();
 }
 
 const conflictEffects: ConflictEffects = {
@@ -553,6 +571,9 @@ export async function moveFile(from: string, to: string): Promise<boolean> {
  * Generated files and the index are left alone. Returns the paths deleted.
  */
 export async function deleteFiles(paths: readonly string[]): Promise<string[]> {
+  // A save on its way may be carrying one of these files: its answer would bring a file deleted only here back, so
+  // the delete waits for it and then deletes what the server holds.
+  while (saving) await saving;
   const state = useFiles.getState();
   if (state.readOnly) return [];
   const doomed = paths.filter((path) => path !== INDEX && !isGenerated(path) && (path in state.listing || typeof state.texts[path] === 'string'));
@@ -568,6 +589,8 @@ export async function deleteFiles(paths: readonly string[]): Promise<string[]> {
     const texts = { ...useFiles.getState().texts };
     for (const path of doomed) if (!(path in state.listing)) delete texts[path];
     useFiles.setState({ texts });
+    // A copy kept by Keep as copy and deleted now no longer waits to save.
+    for (const path of doomed) pendingCopies.delete(path);
     return doomed;
   } catch (error) {
     toast.add({ title: 'Could not delete', description: error instanceof Error ? error.message : String(error) });
