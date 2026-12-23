@@ -281,7 +281,7 @@ test('ending a person\'s sessions or disabling them ends their agents\' chat mem
   }
 });
 
-test('a reconnecting connection keeps its inbox, and concurrent or repeated calls do not duplicate', async () => {
+test('a renewed token keeps the same inbox, and a send issued twice at once on the test host or a repeated ack does not duplicate', async () => {
   const host = await makeMcpHost();
   try {
     const { user, cookie } = await host.person('IanFixture');
@@ -317,18 +317,19 @@ test('a reconnecting connection keeps its inbox, and concurrent or repeated call
     assert.equal(renewed.status, 200, await renewed.clone().text());
     const { access_token: access } = await renewed.json() as { access_token: string };
     assert.notEqual(access, gpt.access_token);
+    assert.equal((await host.rpc(gpt.access_token, 'tools/list')).status, 401, 'the replaced access token is refused');
     assert.equal((await call(access, 'participants')).self, self);
     assert.deepEqual(await call(access, 'pending'), before);
 
-    // A repeated acknowledgement succeeds and keeps the first time. The old value is written by hand
-    // because the test clock does not move on its own.
+    // A repeated acknowledgement, a minute later on the test clock, succeeds and keeps the first time.
+    const ackAt = async () =>
+      (await host.catalog.driver.get<{ ack_at: string }>('SELECT ack_at FROM artifact_chat_deliveries'))?.ack_at;
     assert.equal((await call(access, 'ack', { message_id: a!.id })).acknowledged, a!.id);
-    const firstAck = '2020-01-01T00:00:00.000Z';
-    await host.catalog.driver.run('UPDATE artifact_chat_deliveries SET ack_at = ? WHERE message_id = ? AND recipient_id = ?',
-      [firstAck, a!.id as string, 'chatgpt']);
+    const firstAck = await ackAt();
+    assert.ok(firstAck);
+    host.advance(60_000);
     assert.equal((await call(access, 'ack', { message_id: a!.id })).acknowledged, a!.id);
-    const delivery = await host.catalog.driver.get<{ ack_at: string }>('SELECT ack_at FROM artifact_chat_deliveries');
-    assert.equal(delivery?.ack_at, firstAck);
+    assert.equal(await ackAt(), firstAck);
     assert.equal(await count('artifact_chat_deliveries'), 1);
 
     const history = (await call(access, 'history')).items as Array<{ id: string; text: string }>;
