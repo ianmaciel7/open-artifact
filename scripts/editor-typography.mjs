@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * The chrome typography each Open Artifacts page compiles to (#31): the family its body asks for, its monospace
- * family, whether the page declares (bundles) those faces, and the control weight. Read from the stylesheets as
+ * family, whether the page declares (bundles) those faces, the control weight, and the body's size, line height and
+ * tracking. Read from the stylesheets as
  * Tailwind compiles them, not from a browser: it says what each page asks for, not which face rendered a glyph.
  *
  *   node scripts/editor-typography.mjs           prints the table
@@ -79,6 +80,79 @@ export function controlWeight(output) {
   return weight;
 }
 
+/**
+ * Each rule of a compiled stylesheet: its selector list and only its own declarations. Rules nest (an `@layer`, or an
+ * `@supports` inside `:root` as Tailwind writes it), so this follows the braces instead of taking innermost blocks.
+ */
+function rulesOf(output) {
+  const rules = [];
+  const stack = [];
+  let text = '';
+  for (let i = 0; i < output.length; i++) {
+    const char = output[i];
+    if (char === '/' && output[i + 1] === '*') {
+      const end = output.indexOf('*/', i + 2);
+      i = end < 0 ? output.length : end + 1;
+    } else if (char === '"' || char === "'") {
+      let end = i + 1;
+      while (end < output.length && output[end] !== char) end += output[end] === '\\' ? 2 : 1;
+      text += output.slice(i, end + 1);
+      i = end;
+    } else if (char === '{') {
+      const cut = Math.max(text.lastIndexOf(';'), text.lastIndexOf('}'));
+      if (stack.length) stack.at(-1).body += text.slice(0, cut + 1);
+      stack.push({ selectors: text.slice(cut + 1).split(',').map((part) => part.trim()), body: '' });
+      text = '';
+    } else if (char === '}') {
+      const rule = stack.pop();
+      if (rule) {
+        rule.body += text;
+        rules.push(rule);
+      }
+      text = '';
+    } else {
+      text += char;
+    }
+  }
+  return rules;
+}
+const declaration = (body, property) => body.match(new RegExp(`(?:^|;)\\s*${property}:\\s*([^;]+)(?:;|$)`))?.[1].trim();
+/** `property` in the last rule that lists `selector` and sets it. */
+const valueOf = (output, selector, property) =>
+  rulesOf(output).filter((rule) => rule.selectors.includes(selector)).map((rule) => declaration(rule.body, property)).filter(Boolean).at(-1);
+/** A value with its `var()` references followed to what `:root` sets them to: the context the body reads them in. */
+function resolveAtRoot(output, value) {
+  for (let depth = 0; depth < 10 && value; depth++) {
+    const next = value.replace(/var\((--[\w-]+)\s*(?:,\s*([^()]*))?\)/g, (_, name, fallback) => valueOf(output, ':root', name) ?? fallback?.trim() ?? '');
+    if (next === value) break;
+    value = next;
+  }
+  return value;
+}
+/** A length in CSS pixels (a root em is 16px), for px, rem and `calc(<length> * <number>)`; `undefined` for anything else. */
+export function toPx(value) {
+  const length = (text) => {
+    const match = /^(-?[\d.]+)(px|rem)$/.exec(text.trim());
+    return match ? Number(match[1]) * (match[2] === 'rem' ? 16 : 1) : undefined;
+  };
+  const product = /^calc\(\s*([^*()]+?)\s*\*\s*(-?[\d.]+)\s*\)$/.exec(value.trim());
+  const px = product ? (length(product[1]) ?? NaN) * Number(product[2]) : length(value);
+  return px === undefined || Number.isNaN(px) ? undefined : px;
+}
+const px = (value) => `${Number(value.toFixed(2))}px`;
+
+/** The body's font size, line height (its own or the one it inherits from html) and letter spacing, as the page compiles them. */
+export function bodyMetrics(output) {
+  const sizeValue = resolveAtRoot(output, valueOf(output, 'body', 'font-size') ?? valueOf(output, 'html', 'font-size') ?? '');
+  const size = sizeValue ? toPx(sizeValue) : undefined;
+  const leading = resolveAtRoot(output, valueOf(output, 'body', 'line-height') ?? valueOf(output, 'html', 'line-height') ?? 'normal');
+  const leadingPx = toPx(leading);
+  const lineHeight = leadingPx !== undefined ? px(leadingPx)
+    : /^[\d.]+$/.test(leading) && size !== undefined ? `${leading} (${px(Number(leading) * size)})` : leading;
+  const tracking = resolveAtRoot(output, valueOf(output, 'body', 'letter-spacing') ?? valueOf(output, 'html', 'letter-spacing') ?? 'normal');
+  return { size: size !== undefined ? px(size) : sizeValue || undefined, lineHeight, tracking };
+}
+
 /** One row per surface: what its chrome asks for and what the page itself ships. */
 export async function chromeTypographyRows() {
   const rows = [];
@@ -89,7 +163,7 @@ export async function chromeTypographyRows() {
     const sans = body ? resolveFamilies(output, body)[0] : undefined;
     const monoValue = lastValue(output, '--font-mono');
     const mono = monoValue ? resolveFamilies(output, monoValue)[0] : undefined;
-    rows.push({ surface, path, sans, sansBundled: sans !== undefined && faces.has(sans), mono, monoBundled: mono !== undefined && faces.has(mono), weight: controlWeight(output) });
+    rows.push({ surface, path, sans, sansBundled: sans !== undefined && faces.has(sans), mono, monoBundled: mono !== undefined && faces.has(mono), weight: controlWeight(output), body: bodyMetrics(output) });
   }
   return rows;
 }
@@ -97,9 +171,9 @@ export async function chromeTypographyRows() {
 const yes = (value) => (value ? 'yes' : '**no**');
 export function renderChromeTypography(rows) {
   return [
-    '| Surface | Stylesheet | Body family (first) | Bundled on the page | `--font-mono` (first) | Bundled on the page | `font-control` weight |',
-    '| --- | --- | --- | --- | --- | --- | --- |',
-    ...rows.map((row) => `| ${row.surface} | \`${row.path}\` | ${row.sans ?? '—'} | ${yes(row.sansBundled)} | ${row.mono ?? '—'} | ${yes(row.monoBundled)} | ${row.weight ?? '—'} |`),
+    '| Surface | Stylesheet | Body family (first) | Bundled on the page | `--font-mono` (first) | Bundled on the page | `font-control` weight | Body size | Body line height | Body tracking |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    ...rows.map((row) => `| ${row.surface} | \`${row.path}\` | ${row.sans ?? '—'} | ${yes(row.sansBundled)} | ${row.mono ?? '—'} | ${yes(row.monoBundled)} | ${row.weight ?? '—'} | ${row.body.size ?? '—'} | ${row.body.lineHeight} | ${row.body.tracking} |`),
   ].join('\n');
 }
 
