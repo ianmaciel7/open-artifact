@@ -39,7 +39,7 @@
  */
 
 import { blockUnicodeRange, faceKey, familyName, fontFaceBlocks, fontFaceDescriptors, fontSources, parseUnicodeRange, rangeCovers } from './fonts.ts';
-import { addBulkCodePoints, COUNTER_IDEOGRAPHS, sfntCaptureEmbedding, subsetFont } from './font-subset.ts';
+import { addBulkCodePoints, COUNTER_IDEOGRAPHS, fontCaptureEmbedding, subsetFont } from './font-subset.ts';
 import { blobToDataUrl } from './pictures.ts';
 
 /** How long a stylesheet or a font file may take, ms. */
@@ -187,7 +187,7 @@ interface UsedPoints {
 async function inlinedFont(address: string, used: UsedPoints | null): Promise<{ data: string; subset: boolean } | null> {
   const file = await fontFile(address);
   if (!file) return null;
-  const permission = sfntCaptureEmbedding(file.bytes);
+  const permission = await fontCaptureEmbedding(file.bytes);
   if (permission === 'blocked') return null;
   if (used && permission === 'default') {
     const data = await inlinedFonts.get(`${address}\n${used.key}`, async () => {
@@ -312,7 +312,7 @@ async function embeddedFace(face: Face, budget: { left: number }, used: UsedPoin
     if (source.url.url.startsWith('data:')) {
       if (source.url.url.length > budget.left) return 'large';
       const file = await fontFile(source.url.url);
-      if (!file || sfntCaptureEmbedding(file.bytes) === 'blocked') continue;
+      if (!file || (await fontCaptureEmbedding(file.bytes)) === 'blocked') continue;
       data = source.url.url;
     }
     else {

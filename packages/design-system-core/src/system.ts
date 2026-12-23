@@ -22,6 +22,25 @@ export interface Library {
   file?: string;
 }
 
+/** An exact package version (`18.3.1`, `18.3.0-canary.1`): no range, tag or path. */
+export const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/;
+
+/** The libraries the page can load from a CDN when a system carries no file for them. */
+const CDN_LIBRARIES: Record<string, string> = { react: 'react.production.min.js', 'react-dom': 'react-dom.production.min.js' };
+
+/**
+ * The pinned CDN build (jsDelivr) of a library listed with no `file`:
+ * `react` or `react-dom` 16–18 (UMD builds stop at 18) at an exact version.
+ * Anything else, a range or a tag included, loads nothing.
+ */
+export function cdnLibraryUrl(library: Pick<Library, 'name' | 'version'>): string | null {
+  const file = Object.hasOwn(CDN_LIBRARIES, library.name) ? CDN_LIBRARIES[library.name] : undefined;
+  if (!file || typeof library.version !== 'string' || !EXACT_VERSION.test(library.version)) return null;
+  const major = Number(library.version.split('.')[0]);
+  if (major < 16 || major > 18) return null;
+  return `https://cdn.jsdelivr.net/npm/${library.name}@${library.version}/umd/${file}`;
+}
+
 /** Tile sizes of an asset group. */
 export type TileSize = 'xl' | 'l' | 'm' | 's' | 'xs';
 

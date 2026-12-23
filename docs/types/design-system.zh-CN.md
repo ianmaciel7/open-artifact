@@ -10,7 +10,7 @@
 
 - **多主题设计令牌（Tokens）与对比度检查**：在 `project/tokens.json` 中统一管理 `color`（支持 Light/Dark 等多主题并自动检查 WCAG 对比度）、`type`（字体文件、字体栈、文字样式分组）、`spacing`、`radius`、`shadow` 以及自定义令牌族（`opacity`、`zIndex`、`motion` 等）。
 - **活的品牌手册**：支持 `project/README.md` 与最多 24 篇额外 Markdown 规范章节，顶部配有可视化封面（`components/Cover/preview.html`）。
-- **实时组件预览与 Props 文档**：通过 `components/<Comp>/preview.html`、组件指南 `README.md` 和 TypeScript 类型文件 `<Comp>.d.ts` 展示真实可交互组件及属性表，底层加载本地组件包（`components/bundle.js` + `bundle.css`）。
+- **实时组件预览与 Props 文档**：通过 `components/<Comp>/preview.html`、组件指南 `README.md` 和 TypeScript 类型文件 `<Comp>.d.ts` 展示真实可交互组件及属性表，底层加载本地组件包（`components/bundle.js` + `bundle.css`）。实时调整 Props 时若组件抛出错误，预览会显示该错误；换用下一组 Props 即可重新渲染，已被替换的 Props 产生的错误不会显示。普通的 Props 修改会保留组件自身的状态。
 - **品牌素材库分组管理**：在 `project/assets/<Group>/` 下按组整理 Logo、图标、插图、视频和 PDF，支持自定义网格平铺大小（`xl` 到 `xs`）。
 - **自动生成派生文件**：每次保存（或运行 `open-artifacts generate`）都会自动根据 `tokens.json` 重新生成 `tokens.css`、`manifest.json`、`api/` 卡片和 README 使用说明块，保持单一事实来源。`tokens.json` 无法解析时，`tokens.css`、`api/tokens.md` 和 README 保持描述上一次可解析的令牌（`generate` 会说明原因并以 1 退出）。
 - **从真实来源提取**：支持直接从前端代码仓库、设计工具导出文件或品牌资产目录提取精确令牌、字体和组件，也可从零快速起步。
@@ -35,9 +35,10 @@
 - **与代码同步**：若系统标记为代码同步模式（`"editing": "code"`），请修改源代码后让 Agent 重新同步（或点击 **Resync from code**）。Agent 会告诉你上次读取的是哪个仓库，询问这次要读取哪个，并在运行仓库的安装或构建之前单独征得你的同意。
 - **较新版本的系统保持原样**：若设计系统的索引版本高于当前 Open Artifacts 能读取的版本（`v` 大于 3），页面以只读方式打开，`open-artifacts check` 将其报告为错误，`open-artifacts generate` 不做任何修改。请先更新 Open Artifacts 再编辑。
 - **每个素材路径只对应一个上传**：若 `design-system.json` 中有多条上传记录指向同一素材路径（同一分组的两个条目，或分组记录与 `blobs` 记录），且上传 id 不同，`open-artifacts check` 会将其报告为错误，而不是悄悄选用其中一条。在只保留一条记录之前，页面、`manifest.json` 和实际提供的文件都使用素材视图列出的第一条记录。指向同一上传的多条记录没有问题；`project/` 下该路径上的文件始终优先。
+- **下载原始文件**：由 Open Artifacts 替你保存下载时（所有者，在你自己的电脑上），以文件形式保存在 `project/assets/` 下的素材只会按页面为它列出的字节（其 SHA-256）保存。若该文件在页面列出之后被改过，则不会保存任何内容，并有提示说明；等它同步后再试一次即可。
 - **评论迭代**：在令牌、组件或规范段落上留评论并点击 **Send to agent**。
 - **选择字体**：在排版（Typography）分区中，字体选择器会列出设计系统的字体、本机已安装的字体和 Google Fonts 目录。如果目录无法加载，选择器会显示错误和**重试**（Retry）按钮；设计系统字体和已安装字体仍可选择，当前字体不会更改。 离线时未能加载的字体预览，可以在重新打开选择器时再次尝试加载。
-- **上传字体文件**：在排版分区上传、或拖到欢迎页上的字体，会先读取文件内容再添加。浏览器无法加载的文件（已损坏、不完整、存成 `.woff2` 的 HTML 错误页、ZIP 压缩包）不会被添加，并会提示原因。授权标志（OpenType `OS/2` 表的 `fsType`）禁止嵌入的字体也不会被添加，因为设计系统会把字体提供给使用它的每个页面和导出。与 `fonts/` 中已有字体内容相同的文件不会以新名字重复添加；扩展名与实际格式不符的字体会以正确的扩展名保存。
+- **上传字体文件**：在排版分区上传、或拖到欢迎页上的字体，会先读取文件内容再添加。浏览器无法加载的文件（已损坏、不完整、存成 `.woff2` 的 HTML 错误页、ZIP 压缩包）不会被添加，并会提示原因。授权标志（OpenType `OS/2` 表的 `fsType`）禁止嵌入的字体也不会被添加，因为设计系统会把字体提供给使用它的每个页面和导出。TrueType、OpenType 和 WOFF 文件（无论是否压缩）都会读取这些标志，WOFF2 文件则不会。与 `fonts/` 中已有字体内容相同的文件不会以新名字重复添加；扩展名与实际格式不符的字体会以正确的扩展名保存。
 
 ### 把 claude.ai 上的设计系统搬过来
 
@@ -64,7 +65,7 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./brand     # 放
 - **存储结构**：项目文件位于 `<root>/project/`：
   - `project/design-system.json` — 索引文件（`v: 3`、`layout: "files"`、`createdOnFiles`、`title`、`namespace`、`libraries`、`groups`、`assetGroups`、`lastChange`）。**务必最后再写此文件。**
   - `project/tokens.json` — 列表结构的令牌文件（每个族为 `{"tokens": [{"name","value","usage"}]}`，`type` 使用 `fonts`/`families`/`groups`）。*注意：若输入是 W3C DTCG 键值映射格式，必须先转换为列表结构。*
-  - `project/README.md`（及可选 `*.md` 章节）— 品牌手册；不要改动 `<!-- open-artifacts:usage -->` 自动生成块内部。保存时只替换完整的块（开始与结束标记各占一行，且不在代码围栏或缩进代码块内）；缺少结束标记的开始标记之后的文字会原样保留，`check` 会对此给出警告。若 README 中有未闭合的代码围栏，保存时会原样保留 README（否则生成块会落入围栏内），`check` 会一直警告，直到围栏闭合。
+  - `project/README.md`（及可选 `*.md` 章节）— 品牌手册；不要改动 `<!-- open-artifacts:usage -->` 自动生成块内部。保存时只替换完整的块（开始与结束标记各占一行，且不在代码围栏或缩进代码块内）；缺少结束标记的开始标记之后的文字会原样保留，`check` 会对此给出警告。若 README 中有未闭合的代码围栏，保存时会原样保留 README（否则生成块会落入围栏内），`check` 会一直警告，直到围栏闭合。生成块使用 README 自身的换行符写入（CRLF 的 README 仍保持 CRLF）。已发布系统中没有标记的生成尾部（一条 `---` 分隔线，后接 `## Consuming this system (generated — do not edit)`）只会被移除到第一个未标注为生成内容的 `#` 或 `##` 标题为止，其后的说明会保留。
   - `project/components/<Comp>/` — `preview.html`、`README.md`、`<Comp>.d.ts`，以及 `components/bundle.js`、`bundle.css`、`index.d.ts`、`lib/*.js` 和 `components/Cover/preview.html`。
   - `project/assets/<Group>/<file>` 与 `project/fonts/<file>` — 优先保存为真实文件而非上传项，便于其他作品安装时完整复制。
   - **自动生成文件（禁止手写）**：`tokens.css`、`manifest.json`、`api/*` 卡片。过时的卡片会被移除；`api/` 下的其他文件（例如随导入系统带来的说明）会保留。索引没有标记时（清理前的旧版系统）不会生成任何内容。
@@ -84,5 +85,6 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./brand     # 放
 2. 切勿手写 `tokens.css`、`manifest.json`、`api/*` 等派生文件，交由打开的页面或 `generate` 自动生成。
 3. `tokens.json` 中避免使用 `var()`、`calc()`、`color-mix()` 或命名色（如 `red`、`transparent`），否则会被解析器丢弃；务必运行 `check` 检查是否有令牌被丢弃。
 4. 从代码库或设计工具导入前，先阅读 `artifact-types/design-system/reference/from-code.md` 或 `from-design-tool.md`。
+5. `libraries` 里没有 `file` 的 `react` 或 `react-dom`，只有写成 16 到 18 的精确版本（如 `18.3.1`）时，页面才会从固定版本的 CDN 构建加载。写成版本范围、标签或其他主版本时什么都不加载，`check` 会报错；其他版本的 React 请作为文件放在 `components/lib/` 下。
 
 完整格式、封面与组件打包规范见 [artifact-types/design-system/SKILL.md](../../artifact-types/design-system/SKILL.md) 及 `artifact-types/design-system/reference/`。
