@@ -13,6 +13,8 @@ import {
   FOLDER_DESCRIPTION_MAX,
   FOLDER_LIMITS,
   folderDescription,
+  folderInstructions,
+  FOLDER_INSTRUCTIONS_MAX,
   folderName,
   type FolderFollow,
   type FolderLimits,
@@ -79,7 +81,9 @@ export type FolderDialogState =
   /** This computer's library: the folder's sharing, one card per site. */
   | { kind: 'share'; id: string }
   /** This computer's library: the folder's description. */
-  | { kind: 'describe'; id: string };
+  | { kind: 'describe'; id: string }
+  /** The folder's instructions, for agents. */
+  | { kind: 'instruct'; id: string };
 
 /** A folder's share progress event (`folders/progress`), read with care: null for any other event. */
 export function folderProgressOf(event: unknown): { id: string; site: string; progress: FolderShareProgress } | null {
@@ -295,6 +299,8 @@ export interface PageActions {
   takeShareStatus(status: FolderShareStatus): void;
   /** Sets a folder's description ('' clears it); answers what went wrong, or null when it is saved. */
   describeFolder(folder: PageFolder, text: string): Promise<string | null>;
+  /** Sets a folder's instructions ('' clears them); answers what went wrong, or null when they are saved. */
+  instructFolder(folder: PageFolder, text: string): Promise<string | null>;
   /** Makes an artifact directly in the folder its home page, or (null) leaves it without one. */
   setFolderHome(folder: PageFolder, artifact: PageArtifact | null): Promise<void>;
   /** What the folder does with its source's new artifacts. */
@@ -1192,6 +1198,24 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         }
         set({ folderDialog: null });
         get().showToast(t('fs.described'));
+        return null;
+      },
+
+      async instructFolder(folder, text) {
+        if (!api.folders) return null;
+        const checked = folderInstructions(text);
+        if ('problem' in checked) return checked.problem === 'too_long' ? t('fs.instructLong', { max: String(FOLDER_INSTRUCTIONS_MAX) }) : t('fs.instructChars');
+        if (checked.instructions !== (folder.instructions ?? '')) {
+          try {
+            const saved = await api.folders.update(folder.id, { instructions: checked.instructions });
+            // A cleared text is absent from the answer: set it either way.
+            patchFolder(folder.id, { ...(saved && saved.id ? saved : {}), instructions: checked.instructions || undefined });
+          } catch (error) {
+            return t('action.failed', { message: (error as Error).message });
+          }
+          get().showToast(t('fs.instructed'));
+        }
+        set({ folderDialog: null });
         return null;
       },
 

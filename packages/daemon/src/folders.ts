@@ -28,6 +28,10 @@ import {
   OpenArtifactsError,
   artifactIdOf,
   folderDescription,
+  folderInstructions,
+  folderInstructionsOf,
+  FOLDER_INSTRUCTIONS_MAX,
+  type AppliedFolderInstructions,
   folderHomeOf,
   folderLevel,
   folderName,
@@ -85,7 +89,7 @@ function notFound(what: string): OpenArtifactsError {
 }
 
 function refused(code: string, message: string, fix?: string): OpenArtifactsError {
-  const bad: string[] = [FOLDER_ERRORS.nameInvalid, FOLDER_ERRORS.homeInvalid, FOLDER_ERRORS.descriptionInvalid, FOLDER_ERRORS.refsInvalid, FOLDER_ERRORS.checkpointInvalid];
+  const bad: string[] = [FOLDER_ERRORS.nameInvalid, FOLDER_ERRORS.homeInvalid, FOLDER_ERRORS.descriptionInvalid, FOLDER_ERRORS.instructionsInvalid, FOLDER_ERRORS.refsInvalid, FOLDER_ERRORS.checkpointInvalid];
   return new OpenArtifactsError(code, message, { status: bad.includes(code) ? 400 : 409, ...(fix ? { fix } : {}) });
 }
 
@@ -111,6 +115,18 @@ function descriptionOf(raw: unknown): string {
     );
   }
   return checked.description;
+}
+
+/** The checked instructions, or the refusal. */
+function instructionsOf(raw: unknown): string {
+  const checked = typeof raw === 'string' ? folderInstructions(raw) : { problem: 'characters' as const };
+  if ('problem' in checked) {
+    throw refused(
+      FOLDER_ERRORS.instructionsInvalid,
+      checked.problem === 'too_long' ? `A folder's instructions are at most ${FOLDER_INSTRUCTIONS_MAX} characters.` : "A folder's instructions are plain text: no control characters but line breaks and tabs.",
+    );
+  }
+  return checked.instructions;
 }
 
 const isRefRole = (value: unknown): value is FolderRefRole => FOLDER_REF_ROLES.includes(value as FolderRefRole);
@@ -242,6 +258,7 @@ function followOf(raw: unknown): FolderFollow {
 function sharingPartsOf(r: Record<string, unknown>): Partial<FolderRecord> {
   const out: Partial<FolderRecord> = {};
   if (typeof r.description === 'string' && r.description) out.description = r.description;
+  if (typeof r.instructions === 'string' && r.instructions) out.instructions = r.instructions;
   if (typeof r.home === 'string' && r.home) out.home = r.home;
   const refs = refsInFile(r.refs);
   if (refs.length) out.refs = refs;
@@ -287,6 +304,8 @@ export interface FolderChange {
   pinned?: unknown;
   /** Empty clears it. */
   description?: unknown;
+  /** Empty or `null` clears them. */
+  instructions?: unknown;
   /** `null` clears it. */
   home?: unknown;
   /** The whole list of references, in order; `null` or empty clears them. */
@@ -508,6 +527,7 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
       shared: folderShared(all, record.id),
       can: [...LOCAL_CAN],
       ...(record.description ? { description: record.description } : {}),
+      ...(record.instructions ? { instructions: record.instructions } : {}),
       home: folderHomeOf(record, artifacts),
       ...(record.refs?.length ? { refs: this.refViews(record) } : {}),
       ...(record.checkpoint ? { checkpoint: this.checkpointView(record) } : {}),
@@ -517,6 +537,11 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
       ...(record.ended && Object.keys(record.ended).length ? { ended: record.ended } : {}),
     };
     return this.extend ? this.extend(view, record, all, artifacts) : view;
+  }
+
+  /** The instructions that apply in a folder: its own, else the nearest folder's above (`null`: none, or no folder). */
+  instructionsFor(id: string | null | undefined): AppliedFolderInstructions | null {
+    return id ? folderInstructionsOf(this.list(), id) : null;
   }
 
   /** Every folder as lists show it. */
@@ -564,8 +589,8 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
   }
 
   /**
-   * Renames, pins or unpins a folder, or changes its description, home page, references, checkpoint or `follow`. A
-   * rename and a change of the description, the home page, the references or the checkpoint move `updatedAt`; pinning and `follow` do not (they are not changes of what the
+   * Renames, pins or unpins a folder, or changes its description, instructions, home page, references, checkpoint or `follow`. A
+   * rename and a change of the description, the instructions, the home page, the references or the checkpoint move `updatedAt`; pinning and `follow` do not (they are not changes of what the
    * folder shows, and the order by time stays put). Nothing to change answers the folder as it is, unwritten.
    */
   update(id: string, change: FolderChange, etag?: unknown): FolderRecord {
@@ -579,6 +604,7 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
       name = checked.name;
     }
     const description = change.description === undefined ? undefined : change.description === null ? '' : descriptionOf(change.description);
+    const instructions = change.instructions === undefined ? undefined : change.instructions === null ? '' : instructionsOf(change.instructions);
     let home: string | null | undefined;
     if (change.home === null) home = null;
     else if (change.home !== undefined) {
@@ -597,15 +623,16 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
     const renamed = name !== undefined && name !== record.name;
     const pin = typeof change.pinned === 'boolean' && change.pinned !== !!record.pinnedAt ? change.pinned : undefined;
     const described = description !== undefined && description !== (record.description ?? '');
+    const instructed = instructions !== undefined && instructions !== (record.instructions ?? '');
     const homed = home !== undefined && home !== (record.home ?? null);
     const followed = follow !== undefined && follow !== (record.follow ?? 'suggest');
     const referenced = refs !== undefined && !sameRefs(refs, record.refs ?? []);
     const checkpointed = checkpoint !== undefined && !sameCheckpoint(checkpoint, record.checkpoint);
-    if (!renamed && pin === undefined && !described && !homed && !followed && !referenced && !checkpointed) return record;
+    if (!renamed && pin === undefined && !described && !instructed && !homed && !followed && !referenced && !checkpointed) return record;
     const next: FolderRecord = {
       ...record,
       ...(renamed ? { name: name! } : {}),
-      ...(renamed || described || homed || referenced || checkpointed ? { updatedAt: now } : {}),
+      ...(renamed || described || instructed || homed || referenced || checkpointed ? { updatedAt: now } : {}),
       ...(pin !== undefined ? { pinnedAt: pin ? now : null } : {}),
       ...(followed ? { follow } : {}),
       etag: record.etag + 1,
@@ -613,6 +640,10 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
     if (described) {
       if (description) next.description = description;
       else delete next.description;
+    }
+    if (instructed) {
+      if (instructions) next.instructions = instructions;
+      else delete next.instructions;
     }
     if (homed) {
       if (home) next.home = home;

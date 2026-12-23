@@ -7,6 +7,8 @@
  *                 [--follow off|suggest|auto] [<artifact>…]     a new folder; with a source and no artifact named, the
  *                                                               source's artifacts that are in no folder yet go in
  *   folder rename <id> <name> | describe <id> <text> | home <id> <artifact>|none | follow <id> off|suggest|auto
+ *   folder instructions <id> [<text>] [--file <path>] | --clear   what the owner says to every agent working in it; with
+ *                                                               neither, the ones that apply (a folder above's included)
  *   folder ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>…   its references, by id and role
  *   folder checkpoint <id> --next <text> [--decision <text>]… [--question <text>]… [--source <artifact>]… | --clear
  *   folder handoff <id>                                          the checkpoint as a summary to give the next collaborator
@@ -22,10 +24,14 @@
  * files in a shared folder waits there, not sent, until the person sends it.
  */
 
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   FOLDER_ERRORS,
   LIBRARY_ROUTES,
+  folderInstructionsField,
+  folderInstructionsOf,
+  type AppliedFolderInstructions,
   OpenArtifactsError,
   type FolderMovePreview,
   type FolderShareFacts,
@@ -82,7 +88,7 @@ const looksLikeArtifact = (value: string): boolean => /^art_|^open-artifacts:\/\
 const looksLikeFolder = (value: string): boolean => /^fld_/.test(value);
 
 const USAGE =
-  'folder list | show <id> | create <name> [--in <folder>] [--description <text>] [--project [<dir>]] [--session <id> --harness <app>] [--follow off|suggest|auto] [<artifact>…] | rename <id> <name> | describe <id> <text> | home <id> <artifact>|none | follow <id> off|suggest|auto | ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>… | checkpoint <id> --next <text> [--decision <text>]… [--question <text>]… [--source <artifact>]… | checkpoint <id> --clear | handoff <id> | move <folder|artifact> <folder>|top [--yes] [--publish] | delete <id> [--up] | suggestions <id> | dismiss <id> <artifact>… | share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes] | share <id> --status|--stop|--exclude <item>…|--include <item>… [--site <site>]';
+  'folder list | show <id> | create <name> [--in <folder>] [--description <text>] [--project [<dir>]] [--session <id> --harness <app>] [--follow off|suggest|auto] [<artifact>…] | rename <id> <name> | describe <id> <text> | instructions <id> [<text>|--file <path>|--clear] | home <id> <artifact>|none | follow <id> off|suggest|auto | ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>… | checkpoint <id> --next <text> [--decision <text>]… [--question <text>]… [--source <artifact>]… | checkpoint <id> --clear | handoff <id> | move <folder|artifact> <folder>|top [--yes] [--publish] | delete <id> [--up] | suggestions <id> | dismiss <id> <artifact>… | share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes] | share <id> --status|--stop|--exclude <item>…|--include <item>… [--site <site>]';
 
 /** Where a folder's source is, in words. */
 function sourceText(view: FolderView): string | null {
@@ -135,10 +141,17 @@ const refsBody = (refs: readonly FolderRefView[] | undefined) => (refs ?? []).ma
 
 const artifactId = (value: string): string => value.replace(/^open-artifacts:\/\/artifact\//, '');
 
-/** One folder as text; `artifacts` are those directly in it. */
-export function folderText(view: FolderView, artifacts: Array<{ id: string; title: string; type: string }> = [], children: FolderView[] = []): string {
+/** The instructions that apply in a folder as text, saying whose they are and which folder they were written on. */
+export function folderInstructionsText(applied: AppliedFolderInstructions): string {
+  const { note, folder, text } = folderInstructionsField(applied).folder_instructions!;
+  return `Folder instructions${applied.inherited ? `, from the folder above ${folder.name} (${folder.id})` : ''}. ${note}\n${text.split('\n').map((line) => `  | ${line}`).join('\n')}`;
+}
+
+/** One folder as text; `artifacts` are those directly in it, `applied` the instructions that apply in it. */
+export function folderText(view: FolderView, artifacts: Array<{ id: string; title: string; type: string }> = [], children: FolderView[] = [], applied: AppliedFolderInstructions | null = folderInstructionsOf([view], view.id)): string {
   const where = view.path.length ? `${view.path.map((p) => p.name).join(' / ')} / ` : '';
   const lines = [`${where}${view.name} (${view.id})${view.pinned ? ' [pinned]' : ''}${view.description ? `\n${view.description}` : ''}`];
+  if (applied) lines.push(folderInstructionsText(applied));
   const source = sourceText(view);
   if (source) lines.push(`Follows ${source}: ${view.follow ?? 'suggest'}.`);
   if (view.home) lines.push(`Home page: ${view.home}`);
@@ -244,10 +257,11 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
       const folders = await all();
       const view = folders.find((f) => f.id === id);
       if (!view) throw new OpenArtifactsError('not_found', `No folder ${JSON.stringify(id)}.`, { fix: 'open-artifacts folder list shows the folders.' });
-      if (json) return out({ folder: view });
+      const applied = folderInstructionsOf(folders, id);
+      if (json) return out({ folder: view, ...folderInstructionsField(applied) });
       const { artifacts } = await io.call<{ artifacts: ArtifactView[] }>(R.artifacts);
       const inside = artifacts.filter((a) => a.folderId === id).map((a) => ({ id: a.id, title: a.title, type: a.type }));
-      return out(folderText(view, inside, folders.filter((f) => f.parentId === id)));
+      return out(folderText(view, inside, folders.filter((f) => f.parentId === id), applied));
     }
     case 'create': {
       const follow = valueOf(args, 'follow');
@@ -293,6 +307,31 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
       const [id, ...rest] = args;
       if (!id) throw usage('folder describe <id> <text> (empty text clears it)');
       return update({ id, description: rest.join(' ') }, rest.length ? 'Described.' : 'The description is cleared.');
+    }
+    case 'instructions': {
+      const line = 'folder instructions <id> [<text>|--file <path>|--clear]';
+      const clear = has(args, 'clear');
+      const file = valueOf(args, 'file');
+      const [id, ...rest] = args;
+      if (!id || [clear, file !== undefined, rest.length > 0].filter(Boolean).length > 1) throw usage(line);
+      if (clear) return update({ id, instructions: null }, 'The instructions are cleared.');
+      if (file === undefined && !rest.length) {
+        const folders = await all();
+        if (!folders.some((f) => f.id === id)) throw new OpenArtifactsError('not_found', `No folder ${JSON.stringify(id)}.`, { fix: 'open-artifacts folder list shows the folders.' });
+        const applied = folderInstructionsOf(folders, id);
+        if (json) return out({ folder: id, ...folderInstructionsField(applied) });
+        return out(applied ? folderInstructionsText(applied) : 'No instructions here, nor in a folder above.');
+      }
+      let text = rest.join(' ');
+      if (file !== undefined) {
+        try {
+          text = readFileSync(resolve(io.cwd, file), 'utf8').replace(/^\uFEFF/, '');
+        } catch {
+          throw new OpenArtifactsError('not_found', `Cannot read ${file}.`);
+        }
+      }
+      if (!text.trim()) throw usage(`${line}: the text is empty; --clear removes the instructions.`);
+      return update({ id, instructions: text }, 'Instructions saved: agents get them with every artifact in the folder.');
     }
     case 'home': {
       const [id, artifact] = args;
