@@ -33,7 +33,7 @@ hand** goes to its sections, where you add colors, type, spacing and assets your
 - **Edit tokens live**: Adjust hex/oklch colors, check contrast ratios across Light/Dark themes, tweak type scale/spacing, or drop brand media into asset groups.
 - **Undo your own edits**: Edits save by themselves. Undo (Command+Z on Mac, Control+Z elsewhere) and Redo (Shift+Command+Z or Control+Y) revert only your own steps: a change your agent or another viewer made since stays. When it touched the same token, key or lines as the step, nothing changes and the page says so.
 - **Reuse in other artifacts**: When creating a deck, UI design, dashboard, or film, tell your agent *"use our Acme design system"*.
-- **Keep in sync**: If a system is synced from code (`"editing": "code"`), edit the source code and ask your agent to re-sync.
+- **Keep in sync**: If a system is synced from code (`"editing": "code"`), edit the source code and ask your agent to re-sync (or press **Resync from code**). The agent shows which repository it read last time, asks which one to read now, and asks you separately before it runs the repository's install or build.
 - **Comment & revise**: Pin comments on tokens, components, or docs and click **Send to agent**.
 - **Pick fonts**: In the Typography section, the font picker lists the design system's fonts, fonts installed on this computer and the Google Fonts catalog. If the catalog cannot be loaded, the picker shows an error and a **Retry** button; the design system's and installed fonts stay available, and the current font is not changed. Reopening the picker can retry previews that failed to load while offline.
 
