@@ -90,10 +90,13 @@
   --chrome-popup-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.04), 0 8px 24px rgb(0 0 0 / 0.32), 0 2px 6px rgb(0 0 0 / 0.2);
 }
 
-/* Over the page: only the cards and the panel take the pointer (they say so themselves). */
+/* Over the page: only the cards and the panel take the pointer (they say so themselves). It covers the page's frame and
+   no more (the Dev panel may take room beside it, shell.css), so a point of the page is the same point here; `contain`
+   keeps what the views fix to the window (the list, its cards) in it too. */
 #comments-ui {
   position: fixed;
-  inset: 0;
+  inset: 0 var(--dock-right, 0px) 0 var(--dock-left, 0px);
+  contain: layout;
   z-index: 10;
   pointer-events: none;
 }

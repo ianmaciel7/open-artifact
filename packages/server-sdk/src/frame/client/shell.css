@@ -1,5 +1,8 @@
 :root {
   color-scheme: light dark;
+  /* The room the Dev panel takes from the page, on one side or the other (shell.ts, layoutDev). */
+  --dock-left: 0px;
+  --dock-right: 0px;
   --bg: #faf9f5;
   --fg: #1f1e1b;
   --muted: #6b6860;
@@ -21,7 +24,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); }
-#stage { position: fixed; inset: 0; }
+#stage { position: fixed; inset: 0 var(--dock-right) 0 var(--dock-left); }
 #stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: transparent; }
 #stage iframe[data-page-ring] { outline: 2px solid var(--accent); outline-offset: -2px; }
 .problem-card .row { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; align-items: center; }
@@ -33,25 +36,26 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .problem-card button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .problem-card button.primary:hover { filter: brightness(1.05); }
 .problem-card button:disabled { opacity: 0.5; cursor: default; }
-.problem { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 88%, transparent); }
+.problem { position: fixed; inset: 0 var(--dock-right) 0 var(--dock-left); z-index: 30; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 88%, transparent); }
 .problem[hidden] { display: none; }
 .problem-card { max-width: 440px; margin: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; box-shadow: var(--shadow); }
 .problem-card h2 { margin: 0 0 6px; font-size: 17px; }
 .problem-card p { margin: 0 0 12px; color: var(--muted); }
 .note { font-size: 12px; }
 .toast {
-  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 40; background: var(--fg); color: var(--bg);
-  padding: 8px 14px; border-radius: 10px; box-shadow: var(--shadow); max-width: calc(100vw - 32px);
+  position: fixed; left: calc((100% + var(--dock-left) - var(--dock-right)) / 2); bottom: 16px; transform: translateX(-50%); z-index: 40;
+  background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 10px; box-shadow: var(--shadow);
+  max-width: calc(100vw - var(--dock-left) - var(--dock-right) - 32px);
 }
 .toast[hidden] { display: none; }
 /* A page's model call waits on the person, and no Shell shows this artifact: where to allow it. */
 .sample-ask {
-  position: fixed; top: 8px; right: 8px; z-index: 35; padding: 3px 10px; border-radius: 999px; font-size: 12px;
+  position: fixed; top: 8px; right: calc(var(--dock-right) + 8px); z-index: 35; padding: 3px 10px; border-radius: 999px; font-size: 12px;
   background: var(--card); color: var(--fg); border: 1px solid var(--line); box-shadow: var(--shadow); text-decoration: none;
 }
 .sample-ask:hover { border-color: var(--accent); color: var(--accent); }
-/* The Dev panel (the owner's only): the panel docked on the left; its own button at the bottom left only where the
-   outer Shell's bar has none. */
+/* The Dev panel (the owner's only): docked beside the page, right or left, as wide as shell.ts sets it; its own button at
+   the bottom left only where the outer Shell's bar has none. Its sizes are in em: the person sets its text size. */
 .dev-open {
   position: fixed; left: 16px; bottom: 16px; z-index: 20; font: inherit; font-weight: 600; padding: 6px 14px; border-radius: 999px;
   background: var(--card); color: var(--fg); border: 1px solid var(--line); box-shadow: var(--shadow); cursor: pointer;
@@ -60,35 +64,56 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-open[hidden], .dev-panel[hidden] { display: none; }
 .dev-open:focus-visible, .dev-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .dev-panel {
-  position: fixed; top: 0; bottom: 0; left: 0; z-index: 20; width: min(380px, 100vw); display: flex; flex-direction: column;
-  background: var(--card); color: var(--fg); border-right: 1px solid var(--line); box-shadow: var(--shadow);
+  position: fixed; top: 0; bottom: 0; right: 0; z-index: 20; width: 420px; max-width: 100%; padding-left: 9px; display: flex; flex-direction: column;
+  background: var(--card); color: var(--fg); font-size: 14px;
 }
+.dev-panel[data-side="left"] { right: auto; left: 0; padding: 0 9px 0 0; }
+.dev-panel[data-narrow] { left: 0; right: 0; width: auto; padding: 0; }
+/* The edge between the page and the panel: dragged, or moved with the keyboard. */
+.dev-edge {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 9px; display: grid; place-items: center; cursor: col-resize; touch-action: none;
+  background: var(--card); border: solid var(--line); border-width: 0 1px;
+}
+.dev-panel[data-side="left"] .dev-edge { left: auto; right: 0; }
+.dev-edge[hidden], .dev-tool[hidden] { display: none; }
+.dev-edge::before { content: ""; width: 3px; height: 34px; border-radius: 2px; background: var(--muted); opacity: 0.6; }
+.dev-edge:hover::before, .dev-edge:focus-visible::before, [data-dev-dragging] .dev-edge::before { background: var(--accent); opacity: 1; }
+.dev-edge:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* While the edge is dragged the page's frame takes no pointer (it would swallow the drag), and no text is selected. */
+[data-dev-dragging], [data-dev-dragging] * { cursor: col-resize !important; user-select: none; }
+[data-dev-dragging] #stage iframe { pointer-events: none; }
 .dev-panel:focus { outline: none; }
 .dev-panel:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.dev-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
-.dev-head h2 { margin: 0; font-size: 15px; }
+.dev-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.dev-head h2 { flex: 1; margin: 0; font-size: 1.0714em; }
 .dev-panel button {
   font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px;
   cursor: pointer;
 }
 .dev-panel button:hover { background: rgba(127, 127, 127, 0.12); }
+.dev-panel .dev-tool { display: grid; place-items: center; min-width: 32px; min-height: 32px; padding: 0 4px; border-color: transparent; }
+.dev-panel .dev-tool[hidden] { display: none; }
+.dev-panel .dev-tool[aria-disabled="true"] { opacity: 0.45; cursor: default; background: transparent; }
+.dev-tool svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dev-panel #devClose { min-height: 32px; margin-left: 4px; }
 /* The panel's tabs: the one shown is underlined in the accent. */
-.dev-tabs { display: flex; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); }
+.dev-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); }
 .dev-panel .dev-tab { border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; padding: 6px 10px; color: var(--muted); }
 .dev-panel .dev-tab[aria-selected="true"] { color: var(--fg); font-weight: 600; border-bottom-color: var(--accent); }
 /* The agent's work, by status. */
 .dev-group { margin: 0 0 14px; }
-.dev-group h3 { margin: 0 0 6px; font-size: 13px; }
-.dev-none { margin: 0; color: var(--muted); font-size: 12px; }
+.dev-group h3 { margin: 0 0 6px; font-size: 0.9286em; }
+.dev-none { margin: 0; color: var(--muted); font-size: 0.8571em; }
 .dev-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .dev-card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
-.dev-card h4 { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.dev-card h4 { margin: 0; font-size: 1em; font-weight: 600; overflow-wrap: anywhere; }
 .dev-detail { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.dev-meta { margin: 4px 0 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-/* Where on the page a note is about; and, while the person points at it, what is shown instead of the panel. */
+.dev-meta { margin: 4px 0 0; font-size: 0.8571em; color: var(--muted); overflow-wrap: anywhere; }
+/* Where on the page a note is about; and, while the person points at it, what says so at the foot of the page. */
 .dev-place { margin: 6px 0 0; overflow-wrap: anywhere; }
 .dev-point {
-  position: fixed; left: 50%; bottom: 14px; z-index: 20; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px);
+  position: fixed; left: calc((100% + var(--dock-left) - var(--dock-right)) / 2); bottom: 14px; z-index: 20; transform: translateX(-50%);
+  width: max-content; max-width: calc(100vw - var(--dock-left) - var(--dock-right) - 24px);
   box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px;
   background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
 }
@@ -107,7 +132,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-cards[hidden] { display: none; }
 .dev-compose { margin: 0 0 14px; }
 .dev-compose textarea {
-  display: block; width: 100%; min-height: 64px; resize: vertical; font: inherit; color: inherit; background: transparent;
+  display: block; width: 100%; min-height: 64px; max-height: 40vh; field-sizing: content; resize: vertical; font: inherit; color: inherit; background: transparent;
   border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
 }
 .dev-compose textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -116,16 +141,16 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-locked { margin: 0 0 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .dev-status { color: var(--fg); }
 .dev-reply { padding-left: 8px; border-left: 2px solid var(--line); }
-.dev-panel .dev-more { margin-top: 6px; font-size: 12px; }
-.dev-note { margin: 0; padding: 8px 14px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.dev-panel .dev-more { margin-top: 6px; font-size: 0.8571em; }
+.dev-note { margin: 0; padding: 8px 14px; font-size: 0.8571em; color: var(--muted); border-bottom: 1px solid var(--line); }
 .dev-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; }
 .dev-state { margin: 0 0 10px; color: var(--muted); }
 .dev-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .dev-ask { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
-.dev-kind { margin: 0 0 4px; font-size: 12px; color: var(--muted); }
-.dev-ask h3 { margin: 0 0 6px; font-size: 14px; overflow-wrap: anywhere; }
+.dev-kind { margin: 0 0 4px; font-size: 0.8571em; color: var(--muted); }
+.dev-ask h3 { margin: 0 0 6px; font-size: 1em; overflow-wrap: anywhere; }
 .dev-why, .dev-conf { margin: 0 0 8px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
-.dev-conf { margin: 8px 0 0; font-size: 12px; }
+.dev-conf { margin: 8px 0 0; font-size: 0.8571em; }
 .dev-opts { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .dev-opts li { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; overflow-wrap: anywhere; }
 .dev-opts li.rec { border: 2px solid var(--accent); }
@@ -137,13 +162,16 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 }
 .dev-answer { display: flex; align-items: flex-end; gap: 6px; margin-top: 8px; }
 .dev-answer textarea {
-  flex: 1; min-width: 0; min-height: 34px; resize: vertical; font: inherit; color: inherit; background: transparent;
+  flex: 1; min-width: 0; min-height: 34px; max-height: 40vh; field-sizing: content; resize: vertical; font: inherit; color: inherit; background: transparent;
   border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px;
 }
 .dev-answer textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .dev-panel .dev-send { font-weight: 600; }
 .dev-panel button:disabled, .dev-answer textarea:disabled { opacity: 0.55; cursor: default; }
 .dev-panel button:disabled:hover { background: transparent; }
-.dev-said { margin: 6px 0 0; font-size: 12px; }
+.dev-said { margin: 6px 0 0; font-size: 0.8571em; }
 .dev-said:empty { display: none; }
-@media print { .dev-open, .dev-panel, .dev-point { display: none; } }
+@media print {
+  .dev-open, .dev-panel, .dev-point { display: none; }
+  :root { --dock-left: 0px !important; --dock-right: 0px !important; }
+}

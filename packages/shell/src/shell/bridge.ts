@@ -252,11 +252,26 @@ export const DEV_BUTTON = 'data-shell-dev';
 /**
  * Opens or closes the page's Dev panel (the bar's Dev button). Opening hands the keyboard focus to the page's frame,
  * where the panel takes it; the panel gives it back with `dev_refocus` when it closes with the focus in it.
+ * The Chat pane closes for it: the two together would leave the page little room.
  */
 export function showDev(open: boolean): void {
   if (!useShell.getState().report.dev) return;
+  if (open) useShell.getState().setAskOpen(false);
   command({ cmd: 'dev', open });
   if (open) frame?.focus();
+}
+
+/**
+ * Keeps the Dev panel and the Chat pane from being open together, each of which takes its room from the page: the Chat
+ * pane opening closes the panel. A panel that opens without the button only came back with the page, as it was left:
+ * it closes a Chat pane that opened by itself, and gives way to one the person (or the address) opened.
+ */
+function keepOneOpen(state: ReturnType<typeof useShell.getState>, before: ReturnType<typeof useShell.getState>): void {
+  if (!state.askOpen || !state.report.dev?.open) return;
+  if (!before.askOpen || state.askByPerson) {
+    // Once for each of the two that opened, not for every report meanwhile.
+    if (!before.askOpen || !before.report.dev?.open) command({ cmd: 'dev', open: false });
+  } else if (!before.report.dev?.open) state.setAskOpen(false);
 }
 
 /** The page's export items, or none after two seconds (or when it reported no exports). */
@@ -543,7 +558,8 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       break;
     case 'dev_refocus':
       // The page's Dev panel closed with the focus in it (Esc, its Close button): back to the button that opened it.
-      if (store.report.dev) document.querySelector<HTMLElement>(`[${DEV_BUTTON}]`)?.focus();
+      // Not when the Chat pane opened, which closed it: the focus is the pane's.
+      if (store.report.dev && !store.askOpen) document.querySelector<HTMLElement>(`[${DEV_BUTTON}]`)?.focus();
       break;
     case 'sample_permission': {
       const id = message.id;
@@ -648,6 +664,7 @@ export function startBridge(): () => void {
   window.addEventListener('message', onMessage);
   window.addEventListener('blur', onBlur);
   window.addEventListener('beforeunload', onBeforeUnload);
+  const stopOneOpen = useShell.subscribe(keepOneOpen);
   const boot = useShell.getState().boot;
   const hello: ShellToHost | null = boot ? { openArtifacts: 'shell_hello', version: boot.version, protocol: HOST_PROTOCOL, artifact: boot.url, id: boot.id, title: boot.title, type: boot.type } : null;
   // A view the adapter opened (top-level, or framed by a host that cannot be declared): the same protocol through the
@@ -674,5 +691,6 @@ export function startBridge(): () => void {
     window.removeEventListener('message', onMessage);
     window.removeEventListener('blur', onBlur);
     window.removeEventListener('beforeunload', onBeforeUnload);
+    stopOneOpen();
   };
 }

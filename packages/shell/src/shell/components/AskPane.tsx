@@ -214,6 +214,12 @@ function useStateLines(agent: string, handsOver: boolean): { state: string; note
   return { state: t('sessionOffline'), note: t('offlineNote', { agent, harness }) };
 }
 
+/**
+ * What was typed when the pane closed, for this page: the Dev panel closes the pane without a word (bridge.ts), and
+ * nothing typed is lost by it. `held`: an addressed draft stays directed, as before it closed.
+ */
+let keptDraft: { id: string; text: string; held: boolean } | null = null;
+
 /** An artifact no session owns, with nobody to hand it to now: the prompt that has a session take it over. */
 function TakeOverPrompt({ choices }: { choices: HandOverChoices }) {
   const boot = useBoot();
@@ -265,7 +271,8 @@ export function AskPane() {
   const { state, note } = useStateLines(agent, handsOver);
   // A cloud host's agent: its own words for the dot, and "waiting for the agent" (there is no session to wait for).
   const badgeLabel = cloudAgent && ownerStatus !== 'working' ? t(cloudAgent.state === 'online' ? 'statusConnected' : cloudAgent.state === 'none' ? 'statusNoAgent' : 'statusOffline') : undefined;
-  const [text, setText] = useState('');
+  const [kept] = useState(() => (keptDraft?.id === boot.id ? keptDraft : null));
+  const [text, setText] = useState(kept?.text ?? '');
   const [busy, setBusy] = useState(false);
   const directedAvailable = !!boot.cloud && role === 'owner';
   const [roster, setRoster] = useState<ChatRoster | null>(null);
@@ -280,7 +287,10 @@ export function AskPane() {
    * an addressed draft stays directed if directed chat goes away, also while the roster is loading or was refused.
    */
   const [offeredFor, setOfferedFor] = useState<string | null>(null);
-  const held = holdsDirectedDrafts(offeredFor, boot.id, directedAvailable);
+  const held = holdsDirectedDrafts(offeredFor, boot.id, directedAvailable) || (kept?.id === boot.id && kept.held);
+  const draft = useRef<typeof keptDraft>(null);
+  useEffect(() => { draft.current = { id: boot.id, text, held }; });
+  useEffect(() => () => { keptDraft = draft.current; }, []);
   const readingChat = useRef<AbortController | null>(null);
   const inFlight = useRef(false);
   const request = useRef<{ signature: string; key: string } | null>(null);
@@ -390,8 +400,8 @@ export function AskPane() {
         if (out.status !== 'stored') throw new Error('Unconfirmed send');
         request.current = null;
         setChatStatus('Mensagem gravada. A entrega depende da confirmação do destinatário.');
-        setText(''); setReplyTo(null); setReload((n) => n + 1);
-      } else if (await ask(text, agent)) setText('');
+        setText(''); keptDraft = null; setReplyTo(null); setReload((n) => n + 1);
+      } else if (await ask(text, agent)) { setText(''); keptDraft = null; }
     } catch {
       setChatStatus('Envio não confirmado. Tente novamente sem mudar o texto para evitar duplicação.');
     } finally {
