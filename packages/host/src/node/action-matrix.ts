@@ -7,13 +7,15 @@
  * - the arguments each hosted action takes, and what the host refuses: {@link HOSTED_ARGS}, {@link HOSTED_URL_ARGS},
  *   {@link HOSTED_REFUSALS}, which `tools.ts` enforces;
  * - type actions (`Artifact call`): the type server's list per type ({@link actionsOfType}) against what the host
- *   offers ({@link mcpActionsOf} and {@link SNAPSHOT_LINK_ACTION}).
+ *   offers ({@link mcpActionsOf} and {@link SNAPSHOT_LINK_ACTION});
+ * - what the daemon refuses because only a hosted server has it: the protocol's {@link LOCAL_REFUSALS}, which
+ *   `packages/daemon/src/tools.ts` enforces.
  *
  * `node scripts/build-action-matrix.mjs` writes it to {@link ACTION_MATRIX_FILE}; `test/action-matrix.test.ts` fails
  * when the file is stale.
  */
 
-import { TOOL_DEFINITIONS, TOOL_SCHEMAS, type ToolName } from '@openartifactsai/protocol';
+import { LOCAL_REFUSALS, TOOL_DEFINITIONS, TOOL_SCHEMAS, type LocalRefusal, type ToolName } from '@openartifactsai/protocol';
 import { actionsOfType, TYPES, type TypeName } from '@openartifactsai/type-server';
 import { LINK_REFUSED_ACTIONS } from '../core/link/routes.ts';
 import { HOSTED_ARGS, HOSTED_REFUSALS, HOSTED_URL_ARGS, HostTools, MCP_WAIT_CAP_MS, SNAPSHOT_LINK_ACTION, type HostedRefusal, type HostToolsOptions } from '../core/mcp/tools.ts';
@@ -100,6 +102,11 @@ export function actionRefusal(tool: string, action: string): HostedRefusal | und
   return (Object.values(HOSTED_REFUSALS) as HostedRefusal[]).find((r) => r.tool === tool && r.action === action && r.arg === undefined);
 }
 
+/** The daemon's refusal of a whole hosted-only action, if it refuses it. */
+export function localActionRefusal(tool: string, action: string): LocalRefusal | undefined {
+  return (Object.values(LOCAL_REFUSALS) as LocalRefusal[]).find((r) => r.tool === tool && r.arg === undefined && r.action.split(', ').includes(action));
+}
+
 /** The arguments a hosted action takes, as {@link HOSTED_ARGS} and {@link HOSTED_URL_ARGS} say; undefined when none is listed. */
 export function hostedArgsOf(tool: string, action: string): { plain: readonly string[]; withUrl?: readonly string[] } | undefined {
   const byAction = (HOSTED_ARGS as Record<string, Record<string, readonly string[]>>)[tool];
@@ -177,7 +184,8 @@ export function renderActionMatrix(): string {
     for (const action of actions) {
       const isLocal = tool.actions.includes(action);
       const listed = !!hostedTool?.actions.includes(action);
-      actionRows.push([`\`${tool.name}\``, `\`${action}\``, isLocal ? 'yes' : 'no', hostedCell(tool.name, action, listed, hosted.when.get(`${tool.name} ${action}`)), differences(tool.name, action)]);
+      const localRefusal = isLocal ? undefined : localActionRefusal(tool.name, action);
+      actionRows.push([`\`${tool.name}\``, `\`${action}\``, isLocal ? 'yes' : localRefusal ? `no (\`${localRefusal.code}\`)` : 'no', hostedCell(tool.name, action, listed, hosted.when.get(`${tool.name} ${action}`)), differences(tool.name, action)]);
     }
   }
 
@@ -201,6 +209,7 @@ export function renderActionMatrix(): string {
     return [`\`${name}\``, typeList(entry.local), hostedCellText, diff];
   });
 
+  const localRefusalRows = (Object.values(LOCAL_REFUSALS) as LocalRefusal[]).map((r) => [`\`${r.tool}\``, code(r.action.split(', ')), r.arg ? code(r.arg.split(', ')) : '(the action)', `\`${r.code}\``, r.message, r.fix]);
   const refusalRows = (Object.values(HOSTED_REFUSALS) as HostedRefusal[]).map((r) => [`\`${r.tool}\``, code(r.action.split(', ')), r.arg ? `${code(r.arg.split(', '))}${whereOf(r)}` : '(the action)', localOf(r), `\`${r.code}\``, r.message]);
 
   return [
@@ -211,6 +220,8 @@ export function renderActionMatrix(): string {
     'Which agent tools and actions the local daemon and a hosted server (`packages/host`, remote MCP) offer, and what',
     'differs on the hosted one. "Local" is the daemon on the person\'s computer: its MCP server, the Harness API\'s',
     '`tools.call` and the `open-artifacts` command line all run the same tools, so the command line is the local column.',
+    'What only a hosted server has, the daemon refuses with `unsupported` and the way on this computer (see "Refused',
+    'locally").',
     'This file is generated from the tool definitions in code; `packages/host/test/action-matrix.test.ts` fails when it',
     'is stale.',
     '',
@@ -237,6 +248,14 @@ export function renderActionMatrix(): string {
     'The host answers these with an error.',
     '',
     ...table(['Tool', 'Action', 'Argument', 'Local', 'Error on hosted', 'Message'], refusalRows),
+    '',
+    '## Refused locally',
+    '',
+    'Hosted-only actions, and hosted-only arguments the daemon would otherwise leave unread, which it answers with an',
+    'error before anything runs, through MCP, `tools.call` and the command line alike (`open-artifacts artifact` exits',
+    '1). A hosted server takes all of them.',
+    '',
+    ...table(['Tool', 'Action', 'Argument', 'Error locally', 'Message', 'Fix'], localRefusalRows),
     '',
   ].join('\n');
 }
