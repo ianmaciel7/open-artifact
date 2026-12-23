@@ -359,7 +359,8 @@ describe('app origin rules', () => {
           buffer = '';
           // A complete SSE keepalive comment carries no artifact event. Keep all other bytes,
           // including unexpected events, so the access-control assertions still detect leaks.
-          return seen.replace(/(^|\n): ping\r?\n\r?\n/g, '$1');
+          // The lookbehind also drops back-to-back keepalives (a slow run on the Worker, whose hub pings every 5 s).
+          return seen.replace(/(?<=^|\n): ping\r?\n\r?\n/g, '');
         },
         close() {
           abort.abort();

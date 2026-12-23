@@ -346,6 +346,8 @@ curl https://artifacts.example.com/.well-known/open-artifacts
 
 想对不同账号说不同的话（只有付费套餐才有实时分享、给出升级页面），用插件的 [`capabilities` 钩子](plugins.zh-CN.md#已连接电脑的分享面板显示什么capabilities)；这份文档的完整参考是[站点发现](spec/site-discovery.zh-CN.md)。
 
+作品打开得慢时，它的页面（`/a/<id>`）会在 `Server-Timing` 响应头里说明时间花在哪里：`access`（让这个人登录并检查其角色）、`boot`（Shell 启动所需的数据）、`shell`（构建好的页面）和 `total`，单位是毫秒。`boot` 和 `shell` 同时进行。浏览器的网络面板会显示它们，页面上可以用 `performance.getEntriesByType('navigation')[0].serverTiming` 读取。只发出名称和时长，而且只在能打开的页面上发出，对任何能打开它的人都会发出（包括公开作品的未登录访客，以及通过链接加入的访客）：被拒绝、被重定向去登录、作品不存在或在回收站中时，都没有这个响应头，因此它不会透露作品是否存在。
+
 ## 站点不做的事
 
 - **从不运行浏览器。** 作品的图片、PDF、视频都在某个人自己的电脑上生成：人在自己的浏览器里导出（文档的 PDF 走浏览器的
