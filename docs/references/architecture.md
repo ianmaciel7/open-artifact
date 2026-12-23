@@ -1552,7 +1552,8 @@ Shell-side, `packages/shell/src/shell/bridge.ts`, `view-channel.ts` and `lib/hos
 of `packages/protocol/src/shell.ts`. `bridge.ts` relays the page's `saved` and `leaveLosesWork` to the host as `saved`
 (deduplicated, `null` while a page loads); `caps.switcher` (`offersSwitch` in `shell/model.ts`) drops the title menu's
 Switch artifact. Its list (`shell/library-list.ts`) is read one request at a time; a read that started before an
-`artifacts/changed` is not shown, and a failed read says so instead of showing an empty list.
+`artifacts/changed` is not shown, and a failed read says so instead of showing an empty list. A list with one malformed
+item (no id of its own, or a title, owner or time the menu cannot read) counts as a failed read (`lib/api.ts`).
 
 Names from before the rename are kept in `packages/protocol/src/legacy-wire.ts` (browser storage keys also in
 `packages/runtime/src/legacy-storage.ts` and `packages/shell/src/lib/legacy-storage.ts`): the subprotocol
