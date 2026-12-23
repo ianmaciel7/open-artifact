@@ -732,6 +732,8 @@ export function readyOnLoad(pageKind: ShellBoot['pageKind']): boolean {
 
 /** The longest the cover stays after the frame's `load` when its page has not said it is ready. */
 export const FRAME_READY_FALLBACK_MS = 1_500;
+/** How long a new page frame may go without `load` or a report, counting only time the tab is visible. */
+export const FRAME_LOAD_TIMEOUT_MS = 30_000;
 /** How long the cover takes to fade. */
 export const COVER_FADE_MS = 150;
 

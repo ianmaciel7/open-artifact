@@ -66,6 +66,7 @@ const EN = {
   inThisSession: 'In this session',
   recent: 'Recent',
   allArtifacts: 'All artifacts',
+  switchLoadFailed: 'Couldn’t load the list. Open the menu again to retry.',
   export: 'Export',
   openSession: 'Open session',
   offline: 'offline',
@@ -343,6 +344,7 @@ const EN = {
   bootFailed: 'The page did not open: {error}',
   frameNotOpen: 'The page is not open any more (its server may have restarted), and opening it again did not work.',
   frameNotGranted: 'This page is not open to you here any more.',
+  frameTimedOut: 'The page did not finish loading.',
 
   // ---- the home page
   homeTitle: 'Open Artifacts',
@@ -1042,6 +1044,7 @@ const ZH: Partial<Record<MessageKey, string>> = {
   inThisSession: '这个会话里的',
   recent: '最近',
   allArtifacts: '所有作品',
+  switchLoadFailed: '没能读到列表。重新打开菜单再试。',
   export: '导出',
   openSession: '打开会话',
   offline: '离线',
@@ -1306,6 +1309,7 @@ const ZH: Partial<Record<MessageKey, string>> = {
   bootFailed: '页面没有打开：{error}',
   frameNotOpen: '页面已经不在打开状态（它的服务可能重启过），重新打开也没成功。',
   frameNotGranted: '这个页面在这里已经不对你开放了。',
+  frameTimedOut: '页面没有加载完成。',
   homeTitle: 'Open Artifacts',
   artifacts: '作品',
   types: '类型',
