@@ -770,6 +770,28 @@ describe('dev.ts: the body of an answer', () => {
 });
 
 describe('POST /api/frame/dev/duvidas/answer: the owner answers an open question', () => {
+  it('a body over the limit is 413, not "not JSON"; nothing is written', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      const before = filesOf(m.root);
+      // As the adapters refuse it: the read itself throws, before there is anything to parse.
+      const over: FrameRequest = {
+        ...post('owner', ''),
+        body: async (limit) => {
+          throw Object.assign(new Error(`The request is over ${limit} bytes.`), { code: 'too_large', status: 413 });
+        },
+      };
+      const r = await answer(m.core, over);
+      assert.equal(r.status, 413, r.text);
+      assert.equal((r.body as { error: { code: string } }).error.code, 'too_large');
+      assert.deepEqual(filesOf(m.root), before);
+      assert.equal((await send(m.core, 'owner', '{not json')).status, 400);
+    } finally {
+      m.core.close();
+    }
+  });
+
   it('writes `answer` and `answeredAt` and nothing else; the question leaves the list; open views hear of it', async () => {
     const m = mount();
     const { core, root, touches } = m;

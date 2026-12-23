@@ -671,9 +671,11 @@ export class FrameCore {
       if (name === 'dev/duvidas/answer') {
         // Refused before the body is read: a viewer whose panel it is not sends nothing in, and learns nothing from what it sent.
         this.mustDev(viewer);
+        // Read outside the `try`: a body over the limit is its own refusal (413), not bad JSON.
+        const raw = bufferOf(await req.body(DEV_ANSWER_BODY_MAX));
         let body: unknown;
         try {
-          body = JSON.parse(bufferOf(await req.body(DEV_ANSWER_BODY_MAX)).toString('utf8') || '{}');
+          body = JSON.parse(raw.toString('utf8') || '{}');
         } catch {
           throw new FrameError('invalid_argument', 'An answer is a JSON object: {id, answer, if_match}.');
         }
