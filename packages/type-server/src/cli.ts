@@ -260,7 +260,7 @@ async function cmdGenerate(args: Args): Promise<number> {
     }
     console.log(newer
       ? `project/design-system.json is of a later version than ${SYSTEM_VERSION}, which this Open Artifacts reads; nothing generated. Update Open Artifacts first.`
-      : 'project/design-system.json is missing or not valid JSON; nothing generated.');
+      : 'project/design-system.json is missing, not valid JSON, or not yet a system kept in files (no createdOnFiles or convertedFrom marker, not version 3 with layout "files", or a content envelope to unpack); nothing generated.');
     return 1;
   }
   let changed = 0;

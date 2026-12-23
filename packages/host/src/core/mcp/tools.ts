@@ -83,7 +83,8 @@ import type { McpScope } from './metadata.ts';
 import type { McpServices, McpTypeAction, McpTypeInfo } from './services.ts';
 import { McpStore } from './store.ts';
 import { artifactImportFileTool, artifactUploadFileTool, attachmentPath, fetchArchiveAttachment, fetchAttachment } from './file-attachments.ts';
-import { importPrivateArchive, requirePrivateArchiveFolder, validateArchiveImportFields } from '../app/archive-import.ts';
+import { importPrivateArchive, replayArchiveImport, requirePrivateArchiveFolder, validateArchiveImportFields } from '../app/archive-import.ts';
+import { archiveImportKeyUsed } from '../catalog/archive-imports.ts';
 import { fetchPackage, MAX_PACKAGE_FILES, packageArg, unpackPackage } from './package-import.ts';
 
 /** The author MCP writes are reported as (`artifact-touched`), so a linked daemon hears them. */
@@ -1345,13 +1346,31 @@ export class HostTools {
     const key = args.idempotency_key;
     const expected = args.expected_sha256 ?? null;
     validateArchiveImportFields(expected, key);
+    const requestedTitle = typeof args.title === 'string' ? args.title.trim() : undefined;
     await requirePrivateArchiveFolder(this.#ctx, this.#agent, folderId);
-    const payload = await fetchArchiveAttachment(args.file, this.#s.cimd);
-    const { row, digest, replayed } = await importPrivateArchive(this.#ctx, services, this.#agent, {
-      bytes: payload.bytes, format: payload.format === 'zip' ? 'zip' : 'tar.gz', folderId, expected, key,
-      requireType: args.type, requestedTitle: typeof args.title === 'string' ? args.title.trim() : undefined,
+    const answer = ({ row, digest, replayed }: { row: ArtifactRow; digest: string | null; replayed: boolean }): ToolCallResult => ({
+      url: artifactUrl(row.id), view_url: this.#viewUrl(row.id), library_folder: folderId, type_url: typeUrl(row.type), sha256: digest, replayed,
+      operation: { idempotency_key: key, status: replayed ? 'replayed' : 'created' },
     });
-    return { url: artifactUrl(row.id), view_url: this.#viewUrl(row.id), library_folder: folderId, type_url: typeUrl(row.type), sha256: digest, replayed };
+    // The canonical request (key + SHA-256): a committed import answers without downloading the attachment again,
+    // so a retry after a lost reply still works once the temporary download link has expired.
+    if (expected !== null) {
+      const prior = await replayArchiveImport(this.#ctx, this.#agent, { folderId, expected, key, requireType: args.type, requestedTitle });
+      if (prior) return answer(prior);
+    }
+    let payload: Awaited<ReturnType<typeof fetchArchiveAttachment>>;
+    try { payload = await fetchArchiveAttachment(args.file, this.#s.cimd); }
+    catch (error) {
+      if (expected === null && await archiveImportKeyUsed(this.#ctx.catalog.driver, this.#agent.user.id, key).catch(() => false)) {
+        throw invalid(error instanceof Error ? error.message : String(error),
+          'This idempotency key was already used. Retry with expected_sha256 set to the archive SHA-256 (the sha256 the first call returned) to recover that import without downloading it again.');
+      }
+      throw error;
+    }
+    return answer(await importPrivateArchive(this.#ctx, services, this.#agent, {
+      bytes: payload.bytes, format: payload.format === 'zip' ? 'zip' : 'tar.gz', folderId, expected, key,
+      requireType: args.type, requestedTitle,
+    }));
   }
 
   async #uploadAttachment(args: Record<string, unknown>): Promise<ToolCallResult> {
