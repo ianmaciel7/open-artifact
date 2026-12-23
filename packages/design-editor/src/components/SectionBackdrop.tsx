@@ -1,29 +1,24 @@
-import { useEffect, useRef, useState, type CSSProperties, type ComponentPropsWithoutRef } from 'react';
+import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from 'react';
 import { editDesignSections, pageOf, readDesignSections, type DesignSection } from '@openartifactsai/design-core';
 import { isComposingKey, toast } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { useOpenSectionSettings } from './CanvasMenu.tsx';
-import { BOARD_THEME_COLORS, CONTAINER_TITLE_GAP_SCALED, containerTitleScaledGap, containerTitleScaleForZoom, hasRoomForContainerTitle, sectionFillColor, sectionInkColor, sectionLineColor, shapePathData } from '@openartifactsai/whiteboard-core';
+import { CONTAINER_TITLE_GAP_SCALED, containerTitleScaledGap, containerTitleScaleForZoom, hasRoomForContainerTitle, shapePathData } from '@openartifactsai/whiteboard-core';
 import { useLiveCamera } from '../services/camera-frame.ts';
+import { sectionTheme } from '../lib/section-theme.ts';
 import { clampedSectionSize, followSectionGesture, releasedSectionEdit, sectionGestureKey, type SectionGesture, type SectionHandleKind } from '../lib/section-gesture.ts';
 import './section-backdrop.css';
 
 type Item = [id: string, item: DesignSection];
 
-const theme = Object.fromEntries((['light', 'dark'] as const).flatMap(scheme => [
-  [`--section-fill-${scheme}`, sectionFillColor('white', scheme)],
-  [`--section-line-${scheme}`, sectionLineColor('white', scheme)],
-  [`--section-ink-${scheme}`, sectionInkColor('white', scheme)],
-  [`--section-paper-${scheme}`, BOARD_THEME_COLORS[scheme].paper],
-])) as CSSProperties;
 
 /** A section is a backdrop, never an invisible overlay over its artboards. */
 export function SectionBackdrop({ items, hoveredId }: { items: readonly Item[]; hoveredId: string | null }) {
   const { x, y, zoom } = useLiveCamera();
   const scale = containerTitleScaleForZoom(zoom);
   return (
-    <div className="design-section-backdrop" style={{ ...theme, transform: `translate(${x}px, ${y}px) scale(${zoom})` }}>
+    <div className="design-section-backdrop" style={{ ...sectionTheme, transform: `translate(${x}px, ${y}px) scale(${zoom})` }}>
       {items.map(([id, item]) => (
         <div key={id} data-design-section={id} className="design-section-frame" style={{ left: item.x, top: item.y, width: item.w, height: item.h }}>
           <svg width={item.w} height={item.h} viewBox={`0 0 ${item.w} ${item.h}`} aria-hidden="true">
@@ -163,7 +158,7 @@ export function SectionHandles({ items, boardPaths, onTitleHover }: { items: rea
   });
 
   return (
-    <div className="design-section-controls" style={theme}>
+    <div className="design-section-controls" style={sectionTheme}>
       {items.map(([id, item]) => {
         if (!hasRoomForContainerTitle(item, camera.zoom)) return null;
         const scaled = camera.zoom < 1;
