@@ -135,7 +135,7 @@ export async function ensureLoaded(path: string): Promise<void> {
 /** Schedules a save. */
 export function schedule(delay = SAVE_DELAY): void {
   const state = useFiles.getState();
-  if (state.readOnly) return;
+  if (state.readOnly || !canEditNow()) return;
   if (isDirty(state)) state.setSave(state.save === 'offline' ? 'offline' : 'dirty');
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => {
@@ -204,12 +204,27 @@ function generatedFiles(indexText: string | undefined, conflicted: ReadonlySet<s
   // The previous manifest's islands are read from disk, not the working copy.
   const disk = state.server['manifest.json'];
   if (disk !== undefined) files.set('manifest.json', disk);
-  // The listing names cards never loaded, so cards of components that are gone are removed too
-  // (other files under api/ stay, and api/tokens.md stays while tokens.json does not parse).
-  const out = generateSystemFiles({ files, fallbackTitle: state.title, listed: Object.keys(state.listing) });
+  // The listing names cards never loaded, with their hashes, so cards of components that are gone are removed too
+  // when the last manifest recorded them as written and they are unchanged (other files under api/ stay, and
+  // api/tokens.md stays while tokens.json does not parse).
+  const hashes = Object.fromEntries(Object.entries(state.listing).map(([path, file]) => [path, file.hash]));
+  const out = generateSystemFiles({ files, fallbackTitle: state.title, listed: Object.keys(state.listing), hashes });
   // The README is rewritten only once its text is here.
   if (model.readme && typeof state.texts[model.readme.path] !== 'string') delete out[model.readme.path];
   return out;
+}
+
+/**
+ * Sessions whose edit access the host took away while the page was open
+ * (a save refused as `not_writer`). The session still says it could edit
+ * when it started, so this is what keeps the page read-only from then on.
+ */
+const revoked = new WeakSet<object>();
+
+/** Whether this page may still edit: it could when it opened, and no save was refused since. */
+function canEditNow(): boolean {
+  const current = session();
+  return current.canEdit && !revoked.has(current);
 }
 
 /** The Save now that is waiting or running: more clicks meanwhile join it. */
@@ -237,9 +252,9 @@ export function saveNow(): Promise<void> {
 
 /** Saves now (coalescing with a save already running). */
 export async function flush(): Promise<void> {
-  if (useFiles.getState().readOnly) return;
+  if (useFiles.getState().readOnly || !canEditNow()) return;
   while (saving) await saving;
-  if (useFiles.getState().readOnly) return;
+  if (useFiles.getState().readOnly || !canEditNow()) return;
   saving = saveBatch().finally(() => { saving = null; });
   await saving;
 }
@@ -248,7 +263,7 @@ async function saveBatch(): Promise<void> {
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
       const { batch, sent } = await collect();
-      if (useFiles.getState().readOnly) return;
+      if (useFiles.getState().readOnly || !canEditNow()) return;
       if (Object.keys(batch).length === 0) {
         forgetDeletedCopies();
         break;
@@ -276,7 +291,10 @@ async function saveBatch(): Promise<void> {
       // A copy deleted while this save was on its way is not news any more.
       forgetDeletedCopies();
       if (isArtifactError(error, 'not_writer')) {
+        revoked.add(session());
         useFiles.setState({ readOnly: true, save: 'readonly' });
+        // A version opened while this save was on its way holds the working state from before: it is read-only too.
+        if (stashed) stashed = { ...stashed, readOnly: true, save: 'readonly' };
         toast.add({ title: 'You can no longer edit this design system', description: 'Your changes since the last save were not saved.' });
         for (const copy of pendingCopies.keys()) {
           toast.add({
@@ -355,7 +373,8 @@ export async function applyRemote(changes: Record<string, string | null>, option
   // A changed index may switch the page to read-only ("off" / "code").
   const state = useFiles.getState();
   const mode = editingModeOf(state.server[INDEX]);
-  if (session().canEdit && mode !== state.readOnlyReason) {
+  // Edit access taken away is not given back by an index that allows editing again.
+  if (canEditNow() && mode !== state.readOnlyReason) {
     useFiles.setState({ readOnly: mode !== null, readOnlyReason: mode, save: mode ? 'readonly' : 'saved' });
   }
   schedule();
@@ -429,7 +448,9 @@ export async function enterPreview(n: number): Promise<void> {
 /** Back to the current files; changes that arrived meanwhile are applied. */
 export async function exitPreview(): Promise<void> {
   if (useFiles.getState().preview === null || !stashed) return;
-  useFiles.setState({ ...stashed, preview: null });
+  // Fail closed: edit access taken away while the version was open (or being opened) is not given back by the state
+  // kept from before it.
+  useFiles.setState({ ...stashed, preview: null, ...(canEditNow() ? {} : { readOnly: true, save: 'readonly' as const }) });
   stashed = null;
   const changes = held;
   held = null;

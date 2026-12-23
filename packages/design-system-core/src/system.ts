@@ -641,6 +641,11 @@ export interface SystemManifest {
   lastChange?: LastChange;
   assetGroups: { name: string; tile?: TileSize; order?: string[]; files?: { path: string; id: string }[] }[];
   sections?: Record<string, string>;
+  /**
+   * The component and asset-group cards the generate that wrote this manifest wrote, each with the SHA-256 (hex) of
+   * its text: the only stale cards a later generate removes, and only while unchanged.
+   */
+  cards?: Record<string, string>;
   [key: string]: unknown;
 }
 

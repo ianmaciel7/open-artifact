@@ -40,23 +40,29 @@ describe('generate on design systems', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('removes only stale generated cards, keeps the bytes of other api/ files, and is then up to date', async () => {
+  it('removes only stale cards it wrote, keeps the bytes of other api/ files, and is then up to date', async () => {
     const root = join(dir, 'Converted');
     const project = join(root, 'project');
     await writeFiles(project, {
       'design-system.json': JSON.stringify({ ...emptySystemIndex('Acme'), convertedFrom: { kind: 'claude' } }),
       'README.md': '# Acme\n\nA person wrote this.\n',
-      'api/components/Gone.md': 'stale card',
+      'components/Gone/preview.html': '<!-- @dsCard height=80 group="Display" -->\n<div></div>\n',
+      'api/components/Old.md': 'a card no manifest records as written',
       'api/vendor-notes.md': '# Vendor notes\n',
       'api/reference/intent.txt': 'intent',
       'api/diagram.png': PNG,
     });
-    const kept = ['api/vendor-notes.md', 'api/reference/intent.txt', 'api/diagram.png'];
+    const kept = ['api/components/Old.md', 'api/vendor-notes.md', 'api/reference/intent.txt', 'api/diagram.png'];
     const before = await Promise.all(kept.map((path) => sha(join(project, path))));
     const first = await run('generate', root);
     assert.equal(first.code, 0, first.out.join('\n'));
-    assert.ok(first.out.includes('removed project/api/components/Gone.md'), first.out.join('\n'));
-    assert.ok(!first.out.some((line) => kept.some((path) => line.endsWith(path))), first.out.join('\n'));
+    assert.ok(first.out.includes('wrote   project/api/components/Gone.md'), first.out.join('\n'));
+    await rm(join(project, 'components', 'Gone'), { recursive: true });
+    const second = await run('generate', root);
+    assert.equal(second.code, 0, second.out.join('\n'));
+    assert.ok(second.out.includes('removed project/api/components/Gone.md'), second.out.join('\n'));
+    assert.equal(second.out.at(-1), 'wrote   project/manifest.json', 'manifest.json is written last');
+    for (const result of [first, second]) assert.ok(!result.out.some((line) => kept.some((path) => line.endsWith(path))), result.out.join('\n'));
     assert.deepEqual(await Promise.all(kept.map((path) => sha(join(project, path)))), before);
     assert.match(await readFile(join(project, 'README.md'), 'utf8'), /^# Acme\n\nA person wrote this\.\n/);
     const again = await run('generate', root);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import {
   assetKey,
@@ -11,6 +12,8 @@ import {
   tokensCssDeclarations,
   parseCardMarker,
 } from '../src/index.ts';
+
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 const TOKENS = {
   name: 'Acme',
@@ -172,6 +175,8 @@ describe('generateSystemFiles', () => {
       ['components/bundle.js', '/* @ds-bundle: {"format":1,"namespace":"Acme","components":[{"name":"Button"}]} */\nwindow.Acme = {};\n'],
       ['components/Button/preview.html', '<!-- @dsCard height=120 group="Actions" -->\n<div></div>\n'],
       ['api/components/Gone.md', 'stale'],
+      // The last generate wrote Gone.md (it records the card with the SHA-256 of its text).
+      ['manifest.json', JSON.stringify({ manifestVersion: 3, components: [{ name: 'Gone' }], cards: { 'api/components/Gone.md': sha256('stale') } })],
     ]);
     const out = generateSystemFiles({ files });
     assert.match(out['tokens.css'] ?? '', /--accent: #c2410c;/);
@@ -206,7 +211,9 @@ describe('generateSystemFiles', () => {
     assert.match(out['api/components/Card.md'] ?? '', /# Card/);
     assert.match(out['api/README.md'] ?? '', /api\/tokens\.md/);
     // Listed cards whose text was not read: the token card is kept, a gone component's card removed.
-    const listed = generateSystemFiles({ files: new Map([...base, ['tokens.json', '{']]), listed: ['api/tokens.md', 'api/components/Gone.md'] });
+    const manifest = JSON.stringify({ manifestVersion: 3, cards: { 'api/components/Gone.md': sha256('gone') } });
+    const listed = generateSystemFiles({ files: new Map([...base, ['tokens.json', '{'], ['manifest.json', manifest]]),
+      listed: ['api/tokens.md', 'api/components/Gone.md'], hashes: { 'api/components/Gone.md': sha256('gone') } });
     assert.ok(!('api/tokens.md' in listed));
     assert.equal(listed['api/components/Gone.md'], null);
   });
