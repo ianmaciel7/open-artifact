@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import type { TrashEmptyPreview, TrashEmptyResult } from '@openartifactsai/protocol';
-import { createLibraryApi } from '../src/lib/api.ts';
+import { ApiError, createLibraryApi } from '../src/lib/api.ts';
 import { translate } from '../src/lib/i18n.ts';
 import { emptyTrashNote, emptyTrashTitle, offersEmptyTrash } from '../src/home/trash.ts';
 
@@ -66,10 +66,30 @@ describe('Empty trash: what the Trash section offers and says', () => {
   });
 });
 
+/** One artifact as a site lists it in the trash. */
+const trashedItem = { id: 'art_1', title: 'Board', typeTitle: 'Whiteboard', owner: null, createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-02T00:00:00Z', openedAt: null, contentAt: '2026-11-02T00:00:00Z', role: 'owner', trashedAt: '2026-11-03T00:00:00Z' };
+
+describe('the trash’s list', () => {
+  const read = (body: string) => createLibraryApi({ fetch: async () => new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } }) }).trashed();
+
+  it('is an error, not an empty trash, when the answer is cut off, is not JSON, has no list or has a malformed item', async () => {
+    const good = JSON.stringify(trashedItem);
+    for (const body of ['{"artifacts":[', '<html>', '{}', '{"artifacts":null}', '{"artifacts":[null]}', '{"artifacts":[{}]}', `{"artifacts":[${good},${good}]}`]) {
+      await assert.rejects(read(body), (error: unknown) => error instanceof ApiError, body);
+    }
+  });
+
+  it('is what the site lists otherwise, an empty trash included', async () => {
+    assert.deepEqual(await read('{"artifacts":[]}'), []);
+    assert.deepEqual(await read(JSON.stringify({ artifacts: [trashedItem] })), [trashedItem]);
+  });
+});
+
 describe('Empty trash: the home page store through the host', () => {
   const realFetch = globalThis.fetch;
   const g = globalThis as unknown as Record<string, unknown>;
   let answers: Array<(body: Record<string, unknown>) => Response> = [];
+  let trashAnswer: unknown = { artifacts: [] };
   const sent: Array<Record<string, unknown>> = [];
   let actions: typeof import('../src/home/actions.ts');
   let store: typeof import('../src/home/store.ts');
@@ -80,7 +100,7 @@ describe('Empty trash: the home page store through the host', () => {
     if (!('location' in g)) g.location = new URL('https://site.example/');
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('artifacts?trashed=1')) return Response.json({ artifacts: [] });
+      if (url.includes('artifacts?trashed=1')) return Response.json(trashAnswer);
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
       sent.push(body);
       const next = answers.shift();
@@ -94,6 +114,19 @@ describe('Empty trash: the home page store through the host', () => {
   });
 
   const preview = (count: number): TrashEmptyPreview => ({ dryRun: true, count, items: [], plan: count ? 'plan-1' : '', digest: 'd', expiresAt: '', more: false });
+
+  it('a failed read keeps the list shown and says it could not load', async () => {
+    trashAnswer = { artifacts: [trashedItem] };
+    await actions.loadTrash();
+    trashAnswer = {};
+    await actions.loadTrash();
+    assert.deepEqual(store.useHome.getState().trash?.map((a) => a.id), ['art_1']);
+    assert.notEqual(store.useHome.getState().trashError, '');
+    trashAnswer = { artifacts: [] };
+    await actions.loadTrash();
+    assert.deepEqual(store.useHome.getState().trash, []);
+    assert.equal(store.useHome.getState().trashError, '');
+  });
 
   it('a preview opens the confirmation with its count; Cancel deletes nothing', async () => {
     sent.length = 0;
