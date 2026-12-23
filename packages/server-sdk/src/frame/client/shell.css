@@ -26,6 +26,9 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); }
 #stage { position: fixed; inset: 0 var(--dock-right) 0 var(--dock-left); }
 #stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: transparent; }
+/* The comment views, exactly over the page's frame, so a point of the page is the same point here; `contain` keeps what
+   they fix to the window (the list, its cards) in it too. Only the cards and the list take the pointer (they say so). */
+#comments-ui { position: fixed; inset: 0 var(--dock-right) 0 var(--dock-left); z-index: 10; contain: layout; pointer-events: none; }
 #stage iframe[data-page-ring] { outline: 2px solid var(--accent); outline-offset: -2px; }
 .problem-card .row { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; align-items: center; }
 .problem-card button {
