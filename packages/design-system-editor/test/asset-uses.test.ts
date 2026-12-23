@@ -66,6 +66,44 @@ describe('assetUses', () => {
     assert.deepEqual(assetUses(relative, 'assets/Logos/mark.svg'), ['assets/Icons/README.md', 'assets/Logos/README.md', 'assets/README.md']);
   });
 
+  it('finds a name with &, # or : as the page writes it, one segment at a time', () => {
+    const encoded = {
+      'components/Header/preview.html': '<img src="../../assets/Logos/A%26B.svg">',
+      'components/Card/preview.html': '<img src="../../assets/Logos/A%23B.svg">',
+      'components/Footer/preview.html': '<img src="../../assets/Logos/A%3AB.svg">',
+      'assets/Icons/README.md': '![](../Logos/A%26B.svg)',
+      'README.md': 'The mark is assets/Logos/A&B.svg.',
+    };
+    assert.deepEqual(assetUses(encoded, 'assets/Logos/A&B.svg'), ['README.md', 'assets/Icons/README.md', 'components/Header/preview.html']);
+    assert.deepEqual(assetUses(encoded, 'assets/Logos/A#B.svg'), ['components/Card/preview.html']);
+    assert.deepEqual(assetUses(encoded, 'assets/Logos/A:B.svg'), ['components/Footer/preview.html']);
+  });
+
+  it('does not take a longer name with a letter outside ASCII for the asset', () => {
+    const unicode = {
+      'components/Header/preview.html': '<img src="../../assets/Logos/mark.svgé">',
+      'components/Card/preview.html': '<img src="../../assets/Logos/mark.svg\u0301">',
+      'guides/a.md': 'See éassets/Logos/mark.svg and assets/Logos/mark.svgñ.',
+      'guides/b.md': 'Use assets/Logos/mark.svg—the main mark.',
+    };
+    assert.deepEqual(assetUses(unicode, 'assets/Logos/mark.svg'), ['guides/b.md']);
+  });
+
+  it('does not take another folder\'s path that ends in the asset\'s path', () => {
+    const folders = {
+      'README.md': 'Old copy: assets/Other/assets/Logos/mark.svg',
+      'guides/a.md': '![](./assets/Logos/mark.svg)',
+      'guides/b.md': '![](../assets/Logos/mark.svg)',
+      'components/Header/preview.html': '<img src="../assets/Logos/mark.svg">',
+      'components/Card/preview.html': '<img src="../../assets/Logos/mark.svg">',
+      'components/Footer/preview.html': '<img src="https://host.example/project/assets/Logos/mark.svg">',
+      'components/Nav/preview.html': '<img src="https://host.example/project/assets/Other/assets/Logos/mark.svg">',
+      'assets/Logos/README.md': '![](../Logos/mark.svg)',
+      'assets/Icons/README.md': '![](../Other/Logos/mark.svg)',
+    };
+    assert.deepEqual(assetUses(folders, 'assets/Logos/mark.svg'), ['assets/Logos/README.md', 'components/Card/preview.html', 'components/Footer/preview.html', 'guides/b.md']);
+  });
+
   it('gives a file its path and an upload its logical path', () => {
     assert.equal(assetPathOf({ group: 'Logos', name: 'mark.svg', path: 'assets/Logos/mark.svg' }), 'assets/Logos/mark.svg');
     assert.equal(assetPathOf({ group: 'Logos', name: 'mark.svg', blob: '0123456789abcdef0123456789abcdef' }), 'assets/Logos/mark.svg');
