@@ -325,5 +325,6 @@ same id never opens it. When this computer has no such type, `import` answers `t
 and where it came from: install that type, then import again. The zip is checked like a package before anything is
 written, and nothing in it is run. The export refuses a folder that would make a zip no import takes: two file names
 that differ only in case or Unicode form (`Logo.svg` and `logo.svg`), or a file named like a folder. It names both
-files (the download answers 409 `conflict`) and writes nothing; rename one and export again.
+files (the download answers 409 `conflict`, on this computer and on a self-hosted Node or Cloudflare site alike) and
+writes nothing; rename one and export again.
 

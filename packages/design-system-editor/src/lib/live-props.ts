@@ -116,7 +116,11 @@ export function initialProps(props: readonly PropInfo[]): Record<string, unknown
  * `{openArtifactsProps: {...}, id, rev}` for this document's `id`. Once it
  * listens it posts `{openArtifactsLiveReady: true, id}`, so the page can
  * send props that changed while the document loaded (see `LivePropsLink`).
- * Reports failures as preview errors.
+ * Reports failures as preview errors, saying which: React not loaded, the
+ * bundle's `window[namespace]` not set, the component not on it (naming
+ * what is), or an export that is not a component. A string would otherwise
+ * render as a plain HTML element (`'button'`, a native button), which looks
+ * like the real component and is not. Each props change checks again.
  *
  * The component renders inside an error boundary. An ordinary props change
  * re-renders the same instance, so the component keeps its own state. A
@@ -139,10 +143,18 @@ function boundary(R){
   B.prototype.render=function(){return this.state.failed?null:this.props.children};
   return Boundary=B;
 }
+function exported(){
+  var lib=window[ns],C,have;
+  if(!lib||typeof lib!=='object'&&typeof lib!=='function'){fail('window.'+ns+' is not set: components/bundle.js did not load, or does not assign window.'+ns+'.');return null}
+  C=lib[name];
+  if(C===undefined){have=Object.keys(lib).slice(0,12);fail(name+' is not on window.'+ns+(have.length?'; it has '+have.join(', '):'')+'.');return null}
+  if(typeof C!=='function'&&!(C&&typeof C==='object'&&typeof C.$$typeof==='symbol')){fail('window.'+ns+'.'+name+' is not a React component: it is '+(C===null?'null':typeof C)+'.');return null}
+  return C;
+}
 function render(p,rev){
-  var R=window.React,D=window.ReactDOM,lib=window[ns],C=lib&&lib[name];
+  var R=window.React,D=window.ReactDOM,C;
   if(!R||!D){fail('React is not loaded: the system lists no React library.');return}
-  if(!C){fail(name+' is not on window.'+ns+'.');return}
+  if(!(C=exported()))return;
   if(broken){broken=false;key++}
   try{var el=R.createElement(boundary(R),{key:key,rev:rev},R.createElement(C,p));
     if(D.createRoot){handle=handle||D.createRoot(root);handle.render(el)}else{D.render(el,root)}
