@@ -324,7 +324,7 @@ test('folders.update records a checkpoint over HTTP, answers its sources as they
   assert.equal(pinned.status, 200, JSON.stringify(pinned.body));
   const recorded = await post<FolderResponse>('folders.update', { id: overview.id, etag: pinned.body.folder.etag, checkpoint: { next: 'Open the spec.', decisions: ['Keep it small'], sources: [spec.url] } });
   assert.equal(recorded.status, 200, JSON.stringify(recorded.body));
-  assert.deepEqual(recorded.body.folder.checkpoint?.sources, [{ artifact: spec.id, role: 'specification', state: 'available', title: 'Checkpoint spec', folderId: null, revision: 'current' }]);
+  assert.deepEqual(recorded.body.folder.checkpoint?.sources, [{ artifact: spec.id, role: 'specification', state: 'available', title: 'Checkpoint spec', folderId: null, revision: 'current', sinceCheckpoint: 'unchanged' }]);
   const listedNow = (await get<FoldersResponse>('folders')).folders.find((f) => f.id === overview.id)!;
   assert.equal(listedNow.checkpoint?.next, 'Open the spec.');
   const refused = await post<{ code: string }>('folders.update', { id: overview.id, checkpoint: { next: 'x', sources: [other.id] } });

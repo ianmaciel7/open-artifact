@@ -211,7 +211,8 @@ export const FOLDER_CHECKPOINT_LIMITS = { items: 20, text: 500 } as const;
 
 /**
  * Where a folder's work stands, for whoever picks it up next ({@link FolderRecord.checkpoint}). It records what people
- * wrote, nothing more: it does not say that anyone read its sources, and it pins no revision of them.
+ * wrote, nothing more: it does not say that anyone read its sources, and it pins no revision of them. It does keep when
+ * each source's files last changed as it was recorded, so a view can say whether a source changed since.
  */
 export interface FolderCheckpoint {
   /** What was decided, in order. */
@@ -222,13 +223,26 @@ export interface FolderCheckpoint {
   next: string;
   /** The references the next collaborator is meant to open, by artifact id: each one of the folder's references when recorded. */
   sources: string[];
+  /**
+   * The newest change in each source's files when the checkpoint was recorded (ISO), by artifact id: for a source that
+   * was available and whose files could be read then; absent for the others, or where the library cannot read them.
+   */
+  contentAt?: Record<string, string>;
   /** ISO; when it was recorded. */
   at: string;
 }
 
 /**
+ * Whether a checkpoint's source changed since the checkpoint was recorded: its files' newest change is the one recorded
+ * (`unchanged`) or another (`changed`), or that is `unknown` (no time was recorded for it, or it is not available now).
+ * It says nothing of what changed, and nothing of whether anyone read it.
+ */
+export type FolderCheckpointSince = 'unchanged' | 'changed' | 'unknown';
+
+/**
  * One of a checkpoint's sources as lists show it: resolved by id when the list is made, as {@link FolderRefView} is.
- * `revision` is always `current`: no revision is pinned, so it opens as it is now.
+ * `revision` is always `current`: no revision is pinned, so it opens as it is now; `sinceCheckpoint` says whether that is
+ * still what it was when the checkpoint was recorded.
  */
 export interface FolderCheckpointSourceView {
   artifact: string;
@@ -240,10 +254,11 @@ export interface FolderCheckpointSourceView {
   /** `available` only. */
   folderId?: string | null;
   revision: 'current';
+  sinceCheckpoint: FolderCheckpointSince;
 }
 
-/** A {@link FolderCheckpoint} as the folder's view answers it. */
-export interface FolderCheckpointView extends Omit<FolderCheckpoint, 'sources'> {
+/** A {@link FolderCheckpoint} as the folder's view answers it: its sources resolved, and no recorded times. */
+export interface FolderCheckpointView extends Omit<FolderCheckpoint, 'sources' | 'contentAt'> {
   sources: FolderCheckpointSourceView[];
 }
 

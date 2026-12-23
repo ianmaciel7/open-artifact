@@ -733,7 +733,13 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     const log = (line: string): void => this.log(line);
     this.types = new TypeRegistry(() => this.settings, options.builtinTypesDir !== undefined ? { builtinDir: options.builtinTypesDir } : {});
     this.store = new ArtifactStore(options.workspaceFoldersOnly === true);
-    this.folders = new FolderStore(this.store);
+    // A checkpoint keeps when each source's files last changed, so its view can say which changed since.
+    this.folders = new FolderStore(this.store, undefined, (id, fresh) => {
+      const record = this.store.get(id);
+      if (!record) return null;
+      if (fresh) this.contentStamps.delete(record.root);
+      return this.contentAt(record);
+    });
     this.harnessSources = new HarnessSources({
       // The hub is made below; it is there before any call asks.
       adapters: () =>

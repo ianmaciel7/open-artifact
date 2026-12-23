@@ -63,7 +63,7 @@ test('folder checkpoint: recorded with its references, kept across a fresh read,
   artifacts.update(spec.id, { title: 'Spec v2' });
   artifacts.update(spec.id, { folderId: elsewhere.id });
   const view = folders.view(folders.get(made.id)!);
-  assert.deepEqual(view.checkpoint!.sources, [{ artifact: spec.id, role: 'specification', state: 'available', title: 'Spec v2', folderId: elsewhere.id, revision: 'current' }]);
+  assert.deepEqual(view.checkpoint!.sources, [{ artifact: spec.id, role: 'specification', state: 'available', title: 'Spec v2', folderId: elsewhere.id, revision: 'current', sinceCheckpoint: 'unknown' }]);
   assert.equal(view.checkpoint!.next, recorded.checkpoint!.next);
 
   // The same checkpoint again writes nothing; null clears it and leaves the references.
@@ -90,8 +90,8 @@ test('folder checkpoint: a source in the trash or no longer referenced shows by 
   folders.update(made.id, { refs: [{ artifact: binned.id, role: 'memory' }] });
   const view = folders.view(folders.get(made.id)!);
   assert.deepEqual(view.checkpoint!.sources, [
-    { artifact: kept.id, state: 'available', title: 'Kept', folderId: null, revision: 'current' },
-    { artifact: binned.id, role: 'memory', state: 'trashed', revision: 'current' },
+    { artifact: kept.id, state: 'available', title: 'Kept', folderId: null, revision: 'current', sinceCheckpoint: 'unknown' },
+    { artifact: binned.id, role: 'memory', state: 'trashed', revision: 'current', sinceCheckpoint: 'unknown' },
   ]);
   assert.deepEqual(view.checkpoint!.decisions, []);
   assert.deepEqual(view.checkpoint!.questions, []);
@@ -133,4 +133,62 @@ test('folder checkpoint: no next test, text too long or with control characters,
   assert.deepEqual(both.checkpoint!.sources, [b.id]);
   // Multi-line text keeps its lines.
   assert.deepEqual(folders.update(made.id, { checkpoint: { next: 'Step one\nStep two' } }).checkpoint!.next, 'Step one\nStep two');
+});
+
+test('folder checkpoint: each source says whether its content changed since the checkpoint was recorded, or that it is not known', () => {
+  const file = join(tempDir('open-artifacts-folder-checkpoint-stamps-'), 'folders.json');
+  // The newest change in each artifact's files, as the daemon reads it; `fresh` is asked for when a checkpoint is recorded.
+  const stamps = new Map<string, string>();
+  const asked: boolean[] = [];
+  const contentOf = (id: string, fresh: boolean): string | null => {
+    asked.push(fresh);
+    return stamps.get(id) ?? null;
+  };
+  const folders = new FolderStore(artifacts, file, contentOf);
+  const made = folders.create('Stamped overview');
+  const spec = artifact('Stamped spec');
+  const plan = artifact('Stamped plan');
+  const unread = artifact('No stamp');
+  stamps.set(spec.id, '2026-12-23T10:00:00.000Z');
+  stamps.set(plan.id, '2026-12-23T10:05:00.000Z');
+  const checkpoint = { next: 'Open both.', sources: [spec.id, plan.id, unread.id] };
+  const recorded = folders.update(made.id, {
+    refs: [{ artifact: spec.id, role: 'specification' }, { artifact: plan.id, role: 'validation' }, { artifact: unread.id, role: 'reference' }],
+    checkpoint,
+  });
+  assert.ok(asked.length > 0 && asked.every(Boolean), 'recording reads each stamp fresh');
+  // The stamps are kept with the checkpoint (a source without one has none), across a fresh read of folders.json.
+  assert.deepEqual(recorded.checkpoint!.contentAt, { [spec.id]: '2026-12-23T10:00:00.000Z', [plan.id]: '2026-12-23T10:05:00.000Z' });
+  assert.deepEqual(new FolderStore(artifacts, file, contentOf).get(made.id)!.checkpoint, recorded.checkpoint);
+  const since = () => folders.view(folders.get(made.id)!).checkpoint!.sources.map((source) => source.sinceCheckpoint);
+  asked.length = 0;
+  assert.deepEqual(since(), ['unchanged', 'unchanged', 'unknown']);
+  assert.ok(asked.every((fresh) => !fresh), 'a view may read a recent stamp');
+
+  // The spec is edited after the checkpoint: it is labelled changed, and still opens as it is now.
+  stamps.set(spec.id, '2026-12-23T11:00:00.000Z');
+  const view = folders.view(folders.get(made.id)!).checkpoint!;
+  assert.deepEqual(view.sources[0], { artifact: spec.id, role: 'specification', state: 'available', title: 'Stamped spec', folderId: null, revision: 'current', sinceCheckpoint: 'changed' });
+  assert.ok(!('contentAt' in view), 'the view gives no stamp');
+  assert.deepEqual(since(), ['changed', 'unchanged', 'unknown']);
+
+  // Recording the same text again takes the sources as they are now.
+  const again = folders.update(made.id, { checkpoint });
+  assert.equal(again.etag, recorded.etag + 1);
+  assert.deepEqual(since(), ['unchanged', 'unchanged', 'unknown']);
+
+  // A source in the trash is not known to have changed or not, and nothing of it is read.
+  artifacts.remove(plan.id);
+  asked.length = 0;
+  assert.deepEqual(since(), ['unchanged', 'unknown', 'unknown']);
+  assert.equal(asked.length, 1, 'only an available source with a recorded time is read');
+  artifacts.restore(plan.id);
+
+  // Without a way to read content times (a store made without one), every source is unknown and none is stamped.
+  const plain = new FolderStore(artifacts, file);
+  assert.deepEqual(plain.view(plain.get(made.id)!).checkpoint!.sources.map((source) => source.sinceCheckpoint), ['unknown', 'unknown', 'unknown']);
+  const unstamped = new FolderStore(artifacts, join(tempDir('open-artifacts-folder-checkpoint-plain-'), 'folders.json'));
+  const other = unstamped.create('Plain');
+  unstamped.update(other.id, { refs: [{ artifact: spec.id, role: 'specification' }], checkpoint: { next: 'x', sources: [spec.id] } });
+  assert.equal(unstamped.get(other.id)!.checkpoint!.contentAt, undefined);
 });
