@@ -96,14 +96,18 @@ function step(command, args, cwd) {
   if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} failed (${result.error?.message ?? `exit ${result.status}`}).`);
 }
 
-/** The process id of the preview server running from that checkout, or null. */
-export function runningServer(checkout) {
+/**
+ * The process id of the preview server running from that checkout, or null. A server stopped abruptly leaves its
+ * `daemon.json` behind and the system can give its pid to another program, so its address must answer too.
+ */
+export async function runningServer(checkout) {
   try {
-    const { pid } = JSON.parse(readFileSync(path.join(checkout, 'test-artifacts/.home/daemon/daemon.json'), 'utf8'));
+    const { pid, url } = JSON.parse(readFileSync(path.join(checkout, 'test-artifacts/.home/daemon/daemon.json'), 'utf8'));
     process.kill(pid, 0);
+    await fetch(url, { signal: AbortSignal.timeout(3000) });
     return pid;
-  } catch (error) {
-    return error.code === 'EPERM' ? -1 : null;
+  } catch {
+    return null;
   }
 }
 
@@ -148,13 +152,13 @@ async function main(argv) {
   const builtStamp = path.join(root, 'built');
   const installedStamp = path.join(root, 'installed');
   const read = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
-  const running = () => {
-    const pid = runningServer(checkout);
+  const running = async () => {
+    const pid = await runningServer(checkout);
     if (pid !== null) throw new Error(`A preview is still running (process ${pid}). Stop it first (Ctrl+C in its window).`);
   };
 
   if (options.clean) {
-    running();
+    await running();
     if (!removeCheckout(root)) return console.log(`Nothing to remove: ${checkout} does not exist.`);
     capture('git', ['worktree', 'prune']);
     return console.log(`Removed ${checkout}`);
@@ -163,7 +167,7 @@ async function main(argv) {
   const pr = JSON.parse(capture('gh', ['pr', 'view', String(options.number), '--json', 'number,title,body,headRefOid,isCrossRepository,files']));
   const about = report(pr, options);
   console.log(`${about}\n`);
-  running();
+  await running();
 
   const ref = `refs/pr-preview/${options.number}`;
   capture('git', ['fetch', '--quiet', 'origin', `+refs/pull/${options.number}/head:${ref}`]);
@@ -210,7 +214,13 @@ async function main(argv) {
     console.log(`\n${about}\n\nReady in ${Math.round((Date.now() - started) / 1000)} s: ${url}  (this computer only; Ctrl+C stops it)`);
     if (options.open) openBrowser(url);
   });
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.kill(signal));
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.on(signal, () => {
+      // On Windows the console hands Ctrl+C to the server too, and `kill` ends it at once: let it close first.
+      if (process.platform === 'win32' && signal === 'SIGINT') setTimeout(() => server.kill(), 5000).unref();
+      else server.kill(signal);
+    });
+  }
   server.on('exit', (code) => process.exit(code ?? 0));
 }
 

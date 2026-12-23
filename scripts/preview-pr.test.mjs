@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -50,17 +50,26 @@ test('addExamples copies the fixtures that exist and leaves an existing example 
   }
 });
 
-test('runningServer sees a live process only', () => {
+test('runningServer needs a live process and an address that answers', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'oa-preview-'));
+  const server = createServer((request, response) => response.end());
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${server.address().port}/`;
   try {
-    assert.equal(runningServer(root), null);
+    assert.equal(await runningServer(root), null);
     const state = path.join(root, 'test-artifacts/.home/daemon');
     mkdirSync(state, { recursive: true });
-    writeFileSync(path.join(state, 'daemon.json'), JSON.stringify({ pid: process.pid }));
-    assert.equal(runningServer(root), process.pid);
-    writeFileSync(path.join(state, 'daemon.json'), JSON.stringify({ pid: 2 ** 30 }));
-    assert.equal(runningServer(root), null);
+    const write = (pid) => writeFileSync(path.join(state, 'daemon.json'), JSON.stringify({ pid, url }));
+    write(process.pid);
+    assert.equal(await runningServer(root), process.pid);
+    write(2 ** 30);
+    assert.equal(await runningServer(root), null);
+    // The pid now belongs to something else: it is alive, but nothing answers at the address.
+    await new Promise((done) => server.close(done));
+    write(process.pid);
+    assert.equal(await runningServer(root), null);
   } finally {
+    server.close();
     rmSync(root, { recursive: true, force: true });
   }
 });
