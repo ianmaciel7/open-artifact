@@ -288,7 +288,9 @@ function CompareView<P>({ history, viewerId, bounds, renderWorld, renderOverlay,
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || isComposingKey(event)) return;
-      if (document.querySelector('[role="listbox"], [role="dialog"], [role="alertdialog"]')) return;
+      // A list that was closed stays in the page, hidden: only one that shows takes the key.
+      const popups = document.querySelectorAll('[role="listbox"], [role="dialog"]:not([data-toast]), [role="alertdialog"]:not([data-toast])');
+      if ([...popups].some((popup) => popup.getClientRects().length > 0)) return;
       event.stopPropagation();
       void history.compare(null);
     };

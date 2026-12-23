@@ -85,6 +85,7 @@ test('a design version is drawn from its own files, and two versions show side b
       `${frame} shows ${await page.evaluate(look(frame))}, not ${rgb(color)} ${width}`);
     const mainIn = side => `[data-compare="${side}"] iframe[title^="Main.dc.html"]`;
     const row = text => `[...document.querySelectorAll('aside[aria-label="Version history"] button[aria-expanded]')].find(b => b.textContent.includes(${JSON.stringify(text)}))`;
+    const listOpen = `[...document.querySelectorAll('[role="listbox"]')].some(el => el.getClientRects().length > 0)`; // a closed one stays, hidden
     const compareOpen = `document.querySelector('[aria-label="Compare versions"]')`;
 
     // The artboard is selected, so a Delete that got through to the canvas would show.
@@ -122,11 +123,11 @@ test('a design version is drawn from its own files, and two versions show side b
     const picker = `document.querySelector('[data-compare="before"] [aria-label="Before version"]')`;
     await page.evaluate(`${picker}.focus()`);
     await page.press('Enter');
-    assert.ok(await page.waitFor(`document.querySelector('[role="listbox"]')`), 'Enter opens the list of versions');
+    assert.ok(await page.waitFor(listOpen), 'Enter opens the list of versions');
     await page.press('Escape');
-    assert.ok(await page.waitFor(`!document.querySelector('[role="listbox"]') && ${compareOpen}`), 'Escape closed the list, not the comparison');
+    assert.ok(await page.waitFor(`!(${listOpen}) && ${compareOpen}`), 'Escape closed the list, not the comparison');
     await page.press('Enter');
-    assert.ok(await page.waitFor(`document.querySelectorAll('[role="option"]').length === 2`), 'Before offers the versions older than After');
+    assert.ok(await page.waitFor(`[...document.querySelectorAll('[role="option"]')].filter(el => el.getClientRects().length).length === 2`), 'Before offers the versions older than After');
     await page.press('ArrowDown');
     await page.press('Enter');
     await shows(mainIn('before'), RED, 64);
