@@ -252,6 +252,7 @@ async function saveBatch(): Promise<void> {
       }
       useFiles.getState().acknowledge(ack);
       offlineDelay = 2_000;
+      confirmCopies(ack);
       break;
     } catch (error) {
       if (isArtifactError(error, 'conflict') && attempt < MAX_RETRIES) {
@@ -261,9 +262,25 @@ async function saveBatch(): Promise<void> {
       if (isArtifactError(error, 'not_writer')) {
         useFiles.setState({ readOnly: true, save: 'readonly' });
         toast.add({ title: 'You can no longer edit this design system', description: 'Your changes since the last save were not saved.' });
+        for (const copy of pendingCopies.keys()) {
+          toast.add({
+            title: 'Your copy was not saved',
+            description: `${copy} is not saved and can no longer be saved here: you can no longer edit this design system. Its text is still open on this page; copy what you need from it.`,
+            type: 'error',
+          });
+        }
+        pendingCopies.clear();
         return;
       }
       useFiles.getState().setSave('offline');
+      for (const [copy, pending] of pendingCopies) {
+        if (pending.toldOffline) continue;
+        pending.toldOffline = true;
+        toast.add({
+          title: 'Your copy is not saved yet',
+          description: `${copy} could not be saved: you are offline. It stays on this page and is saved when the connection is back.`,
+        });
+      }
       offlineDelay = Math.min(offlineDelay * 2, 30_000);
       schedule(offlineDelay);
       return;
@@ -407,9 +424,34 @@ export async function exitPreview(): Promise<void> {
 /* Conflict choices                                                            */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * Copies made by Keep as copy that the server does not have yet. The copy is only in the working copy until a save
+ * carries it, so it is confirmed as saved only by that save's answer; until then the viewer is told it waits to save,
+ * and why it did not save when the save fails.
+ */
+const pendingCopies = new Map<string, { toldOffline: boolean }>();
+
+/** Confirms each pending copy that a save's answer now holds; forgets those the viewer deleted before they saved. */
+function confirmCopies(ack: Record<string, AckFile>): void {
+  const texts = useFiles.getState().texts;
+  for (const copy of [...pendingCopies.keys()]) {
+    const saved = ack[copy];
+    if (saved && saved.hash !== null && typeof saved.text === 'string') {
+      pendingCopies.delete(copy);
+      toast.add({ title: 'Your version was saved as a copy', description: copy });
+    } else if (typeof texts[copy] !== 'string') {
+      pendingCopies.delete(copy);
+    }
+  }
+}
+
 const conflictEffects: ConflictEffects = {
   schedule: () => schedule(0),
-  savedCopy: (copy) => toast.add({ title: 'Your version was saved as a copy', description: copy }),
+  savedCopy: (copy) => {
+    pendingCopies.set(copy, { toldOffline: false });
+    toast.add({ title: 'Your version was kept as a copy', description: `${copy} is not saved yet; it saves in a moment.` });
+    schedule(0);
+  },
 };
 
 export { takeTheirs };
