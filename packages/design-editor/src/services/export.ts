@@ -658,6 +658,9 @@ export function exportSingleHtml(path: string): Promise<ExportOutcome> {
 async function withFontNotices(html: string, fonts: ExportFonts): Promise<string> {
   const notice = await fonts.notice();
   if (fonts.missing.size) toast.add({ title: 'Some fonts need a network connection', description: [...fonts.missing].join(', ') });
+  if (fonts.notEmbeddable.size) {
+    toast.add({ title: 'Some fonts were not embedded', description: `Their files do not allow embedding or could not be read, so they load from Google Fonts: ${[...fonts.notEmbeddable].join(', ')}` });
+  }
   if (!notice) return html;
   toast.add({ title: 'Fonts embedded', description: 'Please check their licenses before redistributing.' });
   return html.replace(/<!doctype html>/i, tag => tag + '\n' + notice);

@@ -168,7 +168,8 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
   const bundle = files.get('components/bundle.js');
   if (bundle !== undefined) {
     if (/<\/script/i.test(bundle) || /<!--/.test(bundle)) add('components/bundle.js', 'warning', 'bundle.js contains "</script" or "<!--"; consumers that inline it will break.');
-    if (/^\s*(import|export)\s/m.test(bundle)) add('components/bundle.js', 'error', 'bundle.js must be one classic script: no import or export.');
+    // A static `import`/`export` at a line start; a dynamic `import(...)` (also `import (`) is allowed in a classic script.
+    if (/^\s*(?:import(?!\s*\()|export)\s/m.test(bundle)) add('components/bundle.js', 'error', 'bundle.js must be one classic script: no import or export.');
     const header = parseBundleHeader(bundle);
     if (header?.namespace && namespace && header.namespace !== namespace) {
       add('components/bundle.js', 'warning', `Bundle header namespace "${header.namespace}" differs from the index namespace "${namespace}".`);

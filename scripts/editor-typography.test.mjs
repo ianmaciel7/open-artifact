@@ -104,9 +104,10 @@ it('the chrome typography table in the audit matches the compiled stylesheets', 
   assert.equal(table, renderChromeTypography(await chromeTypographyRows()), 'run node scripts/editor-typography.mjs --write');
 });
 
-it('every editor page bundles the face its chrome asks for first', async () => {
+// The Shell (its bar, panels and the home page) is chrome too: it ships the Inter its stack asks for, like the editors.
+it('every page bundles the face its chrome asks for first', async () => {
   for (const row of await chromeTypographyRows()) {
-    if (row.path.includes('-editor/')) assert.ok(row.sansBundled, `${row.surface} asks for ${row.sans}`);
+    assert.ok(row.sansBundled, `${row.surface} asks for ${row.sans}`);
     assert.ok(row.sans && row.mono && row.weight, `${row.surface} has a body family, a mono family and a control weight`);
   }
 });

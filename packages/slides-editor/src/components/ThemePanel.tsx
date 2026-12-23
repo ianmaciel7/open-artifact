@@ -8,6 +8,9 @@
  *   and its heading and body faces as one undo step; the arrow keys move
  *   between looks and apply them as they go.
  * - Recent: the deck remembers its last two looks, to switch straight back.
+ * - A look whose system is no longer installed (or whose copy cannot be
+ *   read) is named in a note, once the installed systems have been read; the
+ *   list's tab stop then goes to its first tile.
  * - Slides still wearing an earlier look (added in the old palette) are
  *   pointed out, with "Apply to all slides".
  * - Fonts: the heading and body typefaces across the deck.
@@ -21,7 +24,7 @@ import { deckOrder, useDeck } from '../state/deck.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { useDesignSystems } from '../services/design-systems.ts';
 import { MAX_RESTYLE_COLORS } from '../services/theme/analysis.ts';
-import { ORIGINAL_LOOK, readThemeMemory } from '../services/theme/restyle.ts';
+import { ORIGINAL_LOOK, lookGone, lookTabStop, readThemeMemory, recentLooks } from '../services/theme/restyle.ts';
 import { ROLE_LABELS } from '../services/theme/system.ts';
 import { applyCurrentLookToAll, applyLook, familyChoices, lookOptions, lookTitle, readThemeState, setDeckFamily, type LookOption } from '../services/theme/theme.ts';
 import { Button, Note, Row, Section, SelectInput } from './properties/kit.tsx';
@@ -76,6 +79,7 @@ export function ThemePanel(): ReactNode {
   const index = useDeck((s) => s.index);
   const readOnly = useDeck((s) => s.readOnly);
   const systems = useDesignSystems((s) => s.systems);
+  const systemsLoaded = useDesignSystems((s) => s.loaded);
   const agent = useAgent((s) => s.status);
   const list = useRef<HTMLDivElement>(null);
 
@@ -140,7 +144,10 @@ export function ThemePanel(): ReactNode {
     key && !fontOptions.some((o) => o.value === key) ? [{ value: key, label: key, group: 'In this deck', style: { fontFamily: `"${key}"` } }, ...fontOptions] : fontOptions;
   const familyOf = (value: string): string => (value === DEFAULT_FACE ? '' : (choices.find((c) => c.family.toLowerCase() === value)?.family ?? value));
 
-  const recent = memory?.recent.slice(1).filter((r) => r.look !== current) ?? [];
+  const shown = options.filter((o) => o.id !== ORIGINAL_LOOK || memory);
+  const tabStop = lookTabStop(shown.map((o) => o.id), current);
+  const gone = lookGone(shown.map((o) => o.id), current, systemsLoaded);
+  const recent = recentLooks(memory?.recent, current, shown.map((o) => o.id), systemsLoaded);
   const disabled = readOnly;
 
   return (
@@ -162,28 +169,50 @@ export function ThemePanel(): ReactNode {
             ) : null}
           </>
         ) : null}
+        {gone ? (
+          <Note>
+            This deck wears {titleOf(current)}, which no installed design system offers now.{readOnly ? null : ' Pick another look, or Original look to go back.'}
+          </Note>
+        ) : null}
         {!memory && analysis.over ? (
           <Note>
             This deck uses {analysis.distinct} colors (at most {MAX_RESTYLE_COLORS} can be restyled automatically). Ask {agent.name} to redo its look instead.
           </Note>
         ) : null}
         <div ref={list} role="listbox" aria-label="Looks" aria-disabled={disabled || undefined} onKeyDown={onKeyDown} className={cn('flex flex-col gap-0.5 px-2.5', disabled && 'pointer-events-none opacity-50')}>
-          {options
-            .filter((o) => o.id !== ORIGINAL_LOOK || memory)
-            .map((option) => (
-              <LookTile key={option.id || 'original'} option={option} current={option.id === current} tabStop={option.id === current || (!memory && option === options[1])} onPick={() => pick(option.id)} />
-            ))}
+          {shown.map((option) => (
+            <LookTile key={option.id || 'original'} option={option} current={option.id === current} tabStop={option.id === tabStop} onPick={() => pick(option.id)} />
+          ))}
           {!memory && systems.length > 0 ? <Note className="px-1.5">The deck wears its own look. Pick one to restyle every slide; Original look brings it back.</Note> : null}
         </div>
         {recent.length ? (
           <Row label="Recent">
-            {recent.map((r) => (
-              <Button key={r.look || 'original'} variant="ghost" className="min-w-0 truncate px-1.5" disabled={disabled} onClick={() => pick(r.look)} title={`Switch back to ${titleOf(r.look)}`}>
-                <Swatches className="h-3" colors={[r.colors.background, r.colors.text, r.colors.accent].filter((c): c is string => Boolean(c))} />
-                <span className="truncate">{titleOf(r.look)}</span>
-              </Button>
-            ))}
+            {recent.map(({ entry: r, available }) =>
+              available ? (
+                <Button key={r.look || 'original'} variant="ghost" className="min-w-0 truncate px-1.5" disabled={disabled} onClick={() => pick(r.look)} title={`Switch back to ${titleOf(r.look)}`}>
+                  <Swatches className="h-3" colors={[r.colors.background, r.colors.text, r.colors.accent].filter((c): c is string => Boolean(c))} />
+                  <span className="truncate">{titleOf(r.look)}</span>
+                </Button>
+              ) : (
+                // Its design system was removed: nothing to switch back to. It stays focusable (aria-disabled, not
+                // disabled) so its reason can be reached by keyboard and read by a screen reader.
+                <Button
+                  key={r.look}
+                  variant="ghost"
+                  className="min-w-0 cursor-default truncate px-1.5 opacity-40 hover:bg-transparent"
+                  aria-disabled
+                  aria-label={`${titleOf(r.look)}, unavailable: no installed design system offers it now`}
+                  title={`${titleOf(r.look)} is unavailable: no installed design system offers it now`}
+                >
+                  <Swatches className="h-3" colors={[r.colors.background, r.colors.text, r.colors.accent].filter((c): c is string => Boolean(c))} />
+                  <span className="truncate">{titleOf(r.look)}</span>
+                </Button>
+              ),
+            )}
           </Row>
+        ) : null}
+        {recent.some((r) => !r.available) ? (
+          <Note>Dimmed recent looks came from a design system that is no longer installed; Original look still goes back.</Note>
         ) : null}
         {strays.length && memory?.recent[0] ? (
           <div className="mx-4 mt-1 flex flex-col gap-1.5 rounded-[8px] bg-chrome-field p-2.5">

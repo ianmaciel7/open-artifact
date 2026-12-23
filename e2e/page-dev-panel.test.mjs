@@ -11,7 +11,7 @@
 //
 // A second suite opens the page's frame at its own address, with no Shell around it, so it needs Chrome and nothing
 // built (the frame's shell runs from source): the panel docked beside the page. The page's frame really gets narrower
-// and nothing overlaps; the edge is moved with the keyboard and dragged over the page; the side changes; a place pointed
+// and nothing overlaps; the edge is moved with the keyboard and dragged over the page; a place pointed
 // at beside the panel is the element clicked; a reload brings it back as it was; a narrow window has it over the page.
 //
 // OA_E2E_SHOTS=<folder> saves what the tab shows at each step (dev-panel-*.png).
@@ -229,7 +229,7 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     await ctx.page.press('Enter');
     await waitShell("!document.getElementById('devPanel').hidden");
     assert.equal(await focusId(), 'devPanel');
-    for (const id of ['devEdge', 'devSmaller', 'devLarger', 'devSide', 'devWide', 'devClose']) {
+    for (const id of ['devEdge', 'devClose']) {
       await ctx.page.press('Tab');
       assert.equal(await focusId(), id);
     }
@@ -341,14 +341,13 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
   /** Waits until the page itself, whose window is its frame, is `width` wide. */
   const pageIs = async width => assert.ok(await ctx.page.waitFor(`${IN_PAGE} && innerWidth === ${width}`, 5000), `the page is ${await inPage('innerWidth')} px wide, not ${width}`);
   /** The page and the panel share the window, edge to edge, and the comment views lie exactly over the page. */
-  async function sideBySide(side, width) {
+  async function sideBySide(width) {
     const total = await inShell('innerWidth');
     await pageIs(total - width);
     const [page, panel, views] = [await rect('#stage iframe'), await rect('#devPanel'), await rect('#comments-ui')];
     assert.equal(panel.width, width);
     assert.equal(page.width, total - width);
-    if (side === 'right') assert.deepEqual([page.left, page.right, panel.right], [0, panel.left, total]);
-    else assert.deepEqual([panel.left, panel.right, page.right], [0, page.left, total]);
+    assert.deepEqual([page.left, page.right, panel.right], [0, panel.left, total]);
     assert.deepEqual([views.left, views.width, views.height], [page.left, page.width, page.height]);
   }
   /** The window's inside gets this big. */
@@ -396,7 +395,7 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     const at = await middle('#devOpen');
     await ctx.page.click(at.x, at.y);
     await waitShell("!document.getElementById('devPanel').hidden");
-    await sideBySide('right', 420);
+    await sideBySide(420);
     // What the comment views fix to the window (their list, their button) stays over the page too.
     const fixed = await inShell("(() => { const el = document.createElement('div'); el.style.cssText = 'position:fixed;right:0;top:0;width:10px;height:10px'; document.getElementById('comments-ui').append(el); const right = el.getBoundingClientRect().right; el.remove(); return right; })()");
     assert.equal(fixed, 860);
@@ -413,11 +412,11 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await ctx.page.press('Tab');
     assert.equal(await inShell('document.activeElement.id'), 'devEdge');
     await ctx.page.press('ArrowLeft');
-    await sideBySide('right', 444);
+    await sideBySide(444);
     await ctx.page.press('Home');
-    await sideBySide('right', 320);
+    await sideBySide(320);
     await ctx.page.press('End');
-    await sideBySide('right', 720);
+    await sideBySide(720);
     // Dragged narrower, then wider over the page's frame, and let go there: the page never hears the pointer.
     const from = await middle('#devEdge');
     await inPage("(window.heard = 0, addEventListener('pointermove', () => window.heard++, true), true)");
@@ -427,68 +426,62 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     for (const by of [40, 120, 260]) await mouse('mouseMoved', from.x + by);
     for (const by of [200, 160]) await mouse('mouseMoved', from.x + by);
     await mouse('mouseReleased', from.x + 160, { buttons: 0 });
-    await sideBySide('right', 560);
+    await sideBySide(560);
     const now = await middle('#devEdge');
     await mouse('mouseMoved', now.x, { button: 'none', buttons: 0 });
     await mouse('mousePressed', now.x);
     for (const by of [30, 90]) await mouse('mouseMoved', now.x - by);
     assert.equal(await inPage('window.heard'), 0, 'the page heard none of the drag');
     await mouse('mouseReleased', now.x - 90, { buttons: 0 });
-    await sideBySide('right', 650);
+    await sideBySide(650);
     // A double click goes back to the usual width.
     const edge = await middle('#devEdge');
     await ctx.page.clickTimes(edge.x, 300, 2);
-    await sideBySide('right', 420);
+    await sideBySide(420);
   });
 
-  it('on the left the page moves over, and a place pointed at is the element under the mouse', T, async () => {
-    const side = await middle('#devSide');
-    await ctx.page.click(side.x, side.y);
-    await sideBySide('left', 420);
+  it('a place pointed at beside the panel is the element under the mouse', T, async () => {
     const tab = await middle('#devTab-notas');
     await ctx.page.click(tab.x, tab.y);
     await waitShell("!!document.getElementById('devPoint')");
     const point = await middle('#devPoint');
     await ctx.page.click(point.x, point.y);
     await waitShell("!document.getElementById('devPointBar').hidden");
-    await sideBySide('left', 420);
+    await sideBySide(420);
     const bar = await rect('#devPointBar');
-    assert.ok(Math.abs((bar.left + bar.right) / 2 - (420 + 860 / 2)) < 1, 'the line that says so is in the middle of the page');
+    assert.ok(Math.abs((bar.left + bar.right) / 2 - 860 / 2) < 1, 'the line that says so is in the middle of the page');
     const save = await inPage("(() => { const r = document.getElementById('save').getBoundingClientRect(); return { x: r.left + r.width / 4, y: r.top + r.height / 2 }; })()");
-    await ctx.page.click(420 + save.x, save.y);
+    await ctx.page.click(save.x, save.y);
     await waitShell("document.getElementById('devPointBar').hidden");
     assert.match(await inShell("document.querySelector('.dev-place').textContent"), /Save draft/);
-    await shots(ctx.page, 'dev-panel-6-left.png');
+    await shots(ctx.page, 'dev-panel-6-pointed.png');
   });
 
-  it('loaded again, it is open as it was: side, width, text size and tab', T, async () => {
-    for (const id of ['devLarger', 'devWide']) {
-      const at = await middle(`#${id}`);
-      await ctx.page.click(at.x, at.y);
-    }
-    await sideBySide('left', 720);
+  it('loaded again, it is open as it was: width and tab, its text as large as that width has it', T, async () => {
+    await inShell("document.getElementById('devEdge').focus()");
+    await ctx.page.press('End');
+    await sideBySide(720);
     await ctx.page.cdp('Page.reload');
     await sleep(500);
     await waitShell("!!document.getElementById('devPanel') && !document.getElementById('devPanel').hidden");
     assert.ok(await ctx.page.waitFor(READY, 10000));
-    await sideBySide('left', 720);
-    assert.equal(await inShell("getComputedStyle(document.getElementById('devPanel')).fontSize"), '15px');
+    await sideBySide(720);
+    assert.equal(await inShell("getComputedStyle(document.getElementById('devBody')).fontSize"), '15px');
     assert.equal(await inShell("document.getElementById('devTab-notas').getAttribute('aria-selected')"), 'true');
     assert.notEqual(await inShell('document.activeElement.id'), 'devPanel', 'it took no focus');
   });
 
-  it('at every text size and the least width, its head and tabs stay inside it', T, async () => {
+  it('at the least width and the most, its head and tabs stay inside it', T, async () => {
     const edge = async key => {
       await inShell("document.getElementById('devEdge').focus()");
       await ctx.page.press(key);
     };
-    await edge('Home');
-    await sideBySide('left', 320);
-    for (let i = 0; i < 5; i++) {
+    for (const width of [720, 320]) {
+      await edge(width === 320 ? 'Home' : 'End');
+      await sideBySide(width);
       const out = await inShell("(() => { const p = document.getElementById('devPanel').getBoundingClientRect(); return [...document.querySelectorAll('#devPanel button')].filter(b => { const r = b.getBoundingClientRect(); return r.width && (r.left < p.left || r.right > p.right); }).map(b => b.id || b.textContent); })()");
-      assert.deepEqual(out, [], `step ${i}`);
-      await shots(ctx.page, `dev-panel-7-size-${i}.png`);
-      await inShell(`document.getElementById('${i ? 'devLarger' : 'devSmaller'}').click()`);
+      assert.deepEqual(out, [], `${width} px wide`);
+      await shots(ctx.page, `dev-panel-7-width-${width}.png`);
     }
   });
 
@@ -501,6 +494,6 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     assert.ok(close.width > 40 && close.right <= 500);
     await shots(ctx.page, 'dev-panel-8-narrow.png');
     await windowIs(1000);
-    await sideBySide('left', 320);
+    await sideBySide(320);
   });
 });

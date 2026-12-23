@@ -46,9 +46,14 @@ export function isDark(value: string): boolean {
   return 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b < 140 && rgb.a > 0.4;
 }
 
+/** A project path as the page writes it in a URL: each segment URL-encoded, `/` kept. */
+export function encodeProjectPath(path: string): string {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
+
 /** Absolute URL of a project path (for previews, images and fonts). */
 export function projectUrl(path = ''): string {
-  return new URL(`project/${path.split('/').map(encodeURIComponent).join('/')}`, location.href).toString();
+  return new URL(`project/${encodeProjectPath(path)}`, location.href).toString();
 }
 
 /** URL of an image or link target written in a Markdown file at `from`; `null` for anything off the system. */

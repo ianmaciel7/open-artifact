@@ -13,6 +13,8 @@ export function installedTokenFindings(files: ReadonlyMap<string, string>): Chec
   } catch {
     return []; // The main design check reports a malformed canvas index.
   }
+  // No designSystems key at all means no installed systems; an artboard can still load a removed copy.
+  if (records === undefined) records = [];
   if (!Array.isArray(records)) return [];
   const findings: CheckFinding[] = [];
   const seen = new Set<string>();
@@ -36,6 +38,7 @@ export function installedTokenFindings(files: ReadonlyMap<string, string>): Chec
   findings.push(...tokenCollisionFindings(files, [...seen]));
   findings.push(...bundleCollisionFindings(files, [...seen]));
   findings.push(...unknownTokenFindings(files, [...seen]));
+  findings.push(...missingCopyFindings(files, [...seen]));
   return findings;
 }
 
@@ -43,6 +46,31 @@ export function installedTokenFindings(files: ReadonlyMap<string, string>): Chec
 const rawText = new Set(['script', 'style', 'textarea', 'title']);
 const openTag = /<([a-zA-Z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
 const attribute = /([^\s"'=<>/`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+/** `</template` closing a template (any case). */
+const templateClose = /<\/template[\s/>]/iy;
+/** Script types a browser runs (the HTML standard's JavaScript MIME type essence matches); `module` is the other one. */
+const javascriptTypes = new Set([
+  'application/ecmascript', 'application/javascript', 'application/x-ecmascript', 'application/x-javascript',
+  'text/ecmascript', 'text/javascript', 'text/javascript1.0', 'text/javascript1.1', 'text/javascript1.2',
+  'text/javascript1.3', 'text/javascript1.4', 'text/javascript1.5', 'text/jscript', 'text/livescript',
+  'text/x-ecmascript', 'text/x-javascript',
+]);
+
+/**
+ * Whether a `<script>` with these attributes runs, so loads its `src`: the HTML standard's script type (no or empty
+ * `type`, or `language` in its place; then trimmed and matched without case), a classic script without `nomodule`
+ * (which a browser with modules skips) or a module. Any other type (`application/json`, `importmap`,
+ * `text/javascript; charset=utf-8`, `text/babel` …) is a data block and loads nothing.
+ */
+function scriptLoads(attrs: ReadonlyMap<string, string>): boolean {
+  const type = attrs.get('type');
+  const language = attrs.get('language');
+  let value = type === '' || (type === undefined && !language) ? 'text/javascript' : (type ?? `text/${language}`);
+  value = value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').toLowerCase();
+  if (value === 'module') return true;
+  return javascriptTypes.has(value) && !attrs.has('nomodule');
+}
+
 const entities: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', '#39': "'", '#34': '"' };
 const decode = (value: string) => value.replace(/&(amp|quot|apos|lt|gt|#39|#34);/g, (_, name: string) => entities[name]!);
 
@@ -57,15 +85,27 @@ interface Markup {
 /**
  * The parts of an artboard a browser acts on: markup outside comments, real
  * attributes (`data-href` is not `href`), and raw-text elements kept apart so
- * a `<link>` written inside a script or text is not taken for one.
+ * a `<link>` written inside a script or text is not taken for one. What loads
+ * a file is only what a browser loads as the page is read: a `<link>` or
+ * `<script src>` inside a `<template>` (inert until a script clones it) is no
+ * stylesheet or source, nor is the `src` of a script of a type that does not
+ * run (a data block, see {@link scriptLoads}); their text and styles are still
+ * read for the token names they use.
  */
 function parseMarkup(html: string): Markup {
   const markup: Markup = { stylesheets: [], scripts: [], css: [] };
+  let templates = 0;
   for (let at = html.indexOf('<'); at !== -1; at = html.indexOf('<', at)) {
     if (html.startsWith('<!--', at)) {
       const end = html.indexOf('-->', at + 4);
       if (end === -1) break;
       at = end + 3;
+      continue;
+    }
+    if (html[at + 1] === '/') {
+      templateClose.lastIndex = at;
+      if (templates > 0 && templateClose.test(html)) templates--;
+      at += 2;
       continue;
     }
     openTag.lastIndex = at;
@@ -87,8 +127,11 @@ function parseMarkup(html: string): Markup {
       at = close === -1 ? html.length : at + close;
     }
     const rel = (attrs.get('rel') ?? '').toLowerCase().split(/\s+/);
-    if (name === 'link' && attrs.has('href') && rel.includes('stylesheet')) markup.stylesheets.push(attrs.get('href')!);
-    else if (name === 'script') markup.scripts.push({ src: attrs.has('src') ? attrs.get('src')! : null, text });
+    const loads = templates === 0;
+    if (name === 'template') templates++;
+    else if (name === 'link') {
+      if (loads && attrs.has('href') && rel.includes('stylesheet')) markup.stylesheets.push(attrs.get('href')!);
+    } else if (name === 'script') markup.scripts.push({ src: loads && attrs.has('src') && scriptLoads(attrs) ? attrs.get('src')! : null, text });
     else if (name === 'style') markup.css.push(text);
   }
   return markup;
@@ -214,6 +257,70 @@ function bundleCollisionFindings(files: ReadonlyMap<string, string>, namespaces:
         file,
         level: 'warning',
         message: `Bundle collision: ${copies} both assign window.${global}, and this artboard loads both bundles; the one loaded last replaces the other's components. Ask which system to use there, or keep the systems on separate artboards; check did not change any files.`,
+      });
+    }
+  }
+  return findings;
+}
+
+/**
+ * Files of an installed copy (`ds/<folder>/…`) that an artboard links or
+ * loads and the design does not have (#69): the system was taken off the
+ * canvas, or a file of its copy deleted, while the artboard still uses it, so
+ * its styles or components quietly stop loading. A copy with neither files
+ * nor a record is reported as removed; otherwise each missing file is named.
+ * Read from the artboards' real tags only; nothing is restored or removed.
+ *
+ * Paths are compared as written: the type server and the hosts read a file by
+ * its exact name (`readFile`/`stat` on the artifact folder, a hosted store's
+ * key), so `BUNDLE.js` loads `bundle.js` only on a disk that ignores case
+ * (macOS, Windows by default) and not on Linux or in a hosted or shared copy.
+ * A tag that names a file only in another case is reported on its own, with
+ * the name the copy has.
+ */
+function missingCopyFindings(files: ReadonlyMap<string, string>, namespaces: readonly string[]): CheckFinding[] {
+  const recorded = new Set(namespaces);
+  const folded = new Map<string, string>();
+  for (const path of files.keys()) if (!folded.has(path.toLowerCase())) folded.set(path.toLowerCase(), path);
+  const copies = new Set<string>();
+  for (const path of folded.keys()) {
+    const folder = copyPath.exec(path)?.[1];
+    if (folder) copies.add(folder);
+  }
+  const findings: CheckFinding[] = [];
+  for (const [file, text] of files) {
+    if (!file.endsWith('.html') || file.startsWith('ds/')) continue;
+    const markup = parseMarkup(text);
+    const missing = new Map<string, string[]>();
+    const cased: Array<[string, string]> = [];
+    for (const ref of [...markup.stylesheets, ...markup.scripts.flatMap((script) => (script.src === null ? [] : [script.src]))]) {
+      const path = resolvePath(file, ref);
+      const folder = copyPath.exec(path ?? '')?.[1]?.toLowerCase();
+      if (!path || !folder || files.has(path)) continue;
+      const near = folded.get(path.toLowerCase());
+      if (near !== undefined) {
+        if (!cased.some(([tag]) => tag === path)) cased.push([path, near]);
+        continue;
+      }
+      if (!missing.has(folder)) missing.set(folder, []);
+      if (!missing.get(folder)!.includes(path)) missing.get(folder)!.push(path);
+    }
+    for (const [folder, paths] of [...missing].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      const listed = paths.join(' and ');
+      const gone = !copies.has(folder) && !recorded.has(folder);
+      findings.push({
+        file,
+        level: 'warning',
+        message: gone
+          ? `Removed design system in use: this artboard loads ${listed}, but the design no longer has the ds/${folder}/ copy or its designSystems record, so its styles and components do not load. Install the system again, or ask the person before taking those tags out of this artboard; check did not change any files.`
+          : `Missing design system file: this artboard loads ${listed}, which the ds/${folder}/ copy does not have, so it does not load. Copy the file from the system's own folder into ds/${folder}/ again, install the system again, or change the tag to the file its README now names; check did not change any files.`,
+      });
+    }
+    for (const [tag, near] of cased) {
+      findings.push({
+        file,
+        level: 'warning',
+        message: `Missing design system file: this artboard loads ${tag}, but the design has it only as ${near}; the names differ only in case, so it loads on a disk that ignores case (macOS, Windows) but not on Linux or in a hosted or shared copy. Change the tag to ${near}; check did not change any files.`,
       });
     }
   }
