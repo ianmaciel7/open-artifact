@@ -6,7 +6,7 @@
 
 1. 你的 Agent 用 Open Artifacts 的工具做作品（幻灯片、设计、文档、表格、看板、白板、短片）；
 2. 作品的页面显示在你的界面里；
-3. 人在这些页面上写的东西（评论、**Ask**、页面请求）回到正确的 Agent 会话。
+3. 人在这些页面上写的东西（评论、**聊天**、页面请求）回到正确的 Agent 会话。
 
 下面每一层停下来都是一个能用的状态。每一层都写明要写什么、人看到什么、怎么检查。
 
@@ -19,7 +19,7 @@
                        wakes, pages)          stdio bridge)                              ▼
                                                                                Shell page  /a/<id>
  your UI ◀── iframe or top-level view ──────────────────────────────────────── (title bar, comments, share,
-                                                                                export, "Ask") around the page
+                                                                                export, "Chat") around the page
 ```
 
 - **daemon**（`open-artifacts daemon`）每台电脑、每个 Open Artifacts 主目录（`~/.agents/open-artifacts`，或 `$OPEN_ARTIFACTS_HOME`）只跑一个。作品库、三个 Agent 工具、类型服务器、给各个 Agent 会话的收件箱都归它管。电脑上所有 Agent 应用共用它。
@@ -34,7 +34,7 @@
 | 0. Skill + 命令行 | 复制 skill；Agent 在 shell 里运行 `open-artifacts …` | 聊天里的一个页面链接 | 在 Agent 下一次调用的结果里，或者它运行 `open-artifacts wait` 时 |
 | 1. MCP | 一条 MCP 服务器配置（应用有 hooks 的话再加 hooks） | 一个链接，或你应用里的浏览器 | 在下一次工具结果里；有 hooks 时在会话开始、下一条消息、回合结束时；用 MCP 事件（Beta）时一发出就到 |
 | 2. kit | 一个适配器：会话、原生工具、`wake` 回调 | 一个链接 | 立刻送到拥有该作品的会话 |
-| 3. 页面放进你的界面 | `open` 回调和嵌入方式 | 聊天旁边的页面 | 同上，另外 **Ask** 会新建或打开你的会话 |
+| 3. 页面放进你的界面 | `open` 回调和嵌入方式 | 聊天旁边的页面 | 同上，另外**聊天**会新建或打开你的会话 |
 | 4. 作品库 | 根据作品事件生成卡片或列表 | 消息下面的卡片，或你自己的作品列表 | 同上 |
 
 已有的集成分布在这些层级：Claude Code、Codex、Cursor、Copilot、Antigravity、Grok Build、ZCode、Devin、WorkBuddy、Kimi Work 和 MiniMax Code 是带 hooks 的第 1 层；DeepSeek Harness（`plugins/dsh`）、Pi（`plugins/pi`）和 OMP（`plugins/omp`）是基于 kit 的完整适配器；Hermes Agent（`plugins/hermes`）是通过 `open-artifacts harness --stdio` 接入的 Python 完整适配器；豆包工作（`plugins/doubao`）是第 0 层，一个靠启动器运行命令行的 skill。[`plugins/README.md`](../plugins/README.md) 列出了它们。
@@ -178,7 +178,7 @@ export function reportWrites(oa, agent, paths) {
 
 ### 接收唤醒
 
-人在页面上发送评论或使用 **Ask** 时，daemon 会在拥有该作品的会话的适配器上调用 `wake.deliver`。来自 [`examples/harness-node/wakes.mjs`](../examples/harness-node/wakes.mjs)：
+人在页面上发送评论或使用**聊天**时，daemon 会在拥有该作品的会话的适配器上调用 `wake.deliver`。来自 [`examples/harness-node/wakes.mjs`](../examples/harness-node/wakes.mjs)：
 
 ```js
 export function routeOf(params) {
@@ -249,7 +249,7 @@ const embed = embedArtifact(this.transport(request.view), {
 
 页面会告诉你人在哪里（`onPlace`）、选中了什么（`context()`，功能 `view.context`），并请你新建或打开会话（`onNewSession`、`onOpenSession`）。它也会说自己的保存状态（`onSaved`），这样关闭会丢失工作的视图前你的应用可以先问人；你的应用有标签页时，`switcher: true` 隐藏 Shell 自己的作品切换。要显示人在你的应用里挑的作品、没有 Agent 发起时，调用 `oa.view(url)`（功能 `view.open`）。[在你的界面里显示页面](integrating/embedding.zh-CN.md) 有完整列表和 webview 检查清单；[Embed 参考](spec/embed.zh-CN.md) 列出每条消息。
 
-- **人看到什么：** 页面在聊天旁边打开；**Ask** 进入你的会话；作品库里出现缩略图。
+- **人看到什么：** 页面在聊天旁边打开；**聊天**进入你的会话；作品库里出现缩略图。
 - **检查：** 你的 `open` 回调接下页面时，`main.mjs` 打印 `opened in-host`；你的视图只加载允许列表里的源。
 
 ## 第 4 层：作品库

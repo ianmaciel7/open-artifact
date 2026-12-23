@@ -864,6 +864,7 @@ export function normalizeReport(raw: unknown): ChromeReport {
     out.shareNotice = { text: raw.shareNotice.text.slice(0, 2000), tone: 'warning' };
   }
   if (Array.isArray(raw.peers)) out.peers = peersOf(raw.peers);
+  if (isRecord(raw.dev) && typeof raw.dev.open === 'boolean') out.dev = { open: raw.dev.open };
   if (raw.following === null) out.following = null;
   else if (typeof raw.following === 'string' && CHROME_PEER_KEY.test(raw.following)) out.following = raw.following;
   return out;

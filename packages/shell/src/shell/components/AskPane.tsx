@@ -416,7 +416,7 @@ export function AskPane() {
 
   return (
     <aside
-      aria-label={t('ask', { agent })}
+      aria-label={t('messageAgent', { agent })}
       className="flex w-[360px] max-w-full shrink-0 flex-col border-l border-line bg-surface max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-10 max-md:shadow-popup"
     >
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line pl-3.5 pr-1.5">

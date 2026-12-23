@@ -7,7 +7,8 @@
  *   export formats, the share notice), `chrome_report` back, `chrome_cmd`
  *   from the bar's buttons, `chrome_exports` for a v1 page's Export tab,
  *   `chrome_export` for what became of an `export_format`, `chrome_rename`
- *   for whether a `rename` was saved,
+ *   for whether a `rename` was saved, `dev_refocus` when the page's Dev panel
+ *   (opened from the bar's Dev button, `chrome_cmd {cmd: 'dev'}`) closes with the focus in it,
  *   `files_changed` (the frame reloads unless the page answers
  *   `files_changed_ok` within a second), and `clipboard_write` /
  *   `clipboard_data` / `clipboard_done` (`clipboard.ts`);
@@ -222,10 +223,12 @@ export function frameLoaded(): void {
 }
 
 function sendChromeHello(): void {
-  const boot = useShell.getState().boot;
+  const { boot, host, barHidden } = useShell.getState();
   const standaloneDesign = boot?.type === 'design' && boot.typeServer;
-  const theme = useShell.getState().host?.theme;
-  toPage({ openArtifacts: 'chrome_hello', draws: CHROME_DRAWS.filter(draw => draw !== 'actions' || !standaloneDesign), ...(clipboard ? { clipboard: true } : {}), ...(theme ? { theme } : {}) });
+  // With no bar there is no Dev button here: `dev` is left out, and the page's frame shows its own.
+  const noBar = barHidden || (!!boot && inlineView(boot, location.href, embedded));
+  const theme = host?.theme;
+  toPage({ openArtifacts: 'chrome_hello', draws: CHROME_DRAWS.filter(draw => !(draw === 'actions' && standaloneDesign) && !(draw === 'dev' && noBar)), ...(clipboard ? { clipboard: true } : {}), ...(theme ? { theme } : {}) });
 }
 
 /** Sends a chrome message to the page. */
@@ -241,6 +244,19 @@ const toPageCap: PagePost = (message, transfer) => {
 /** Sends a `chrome_cmd` to the page. */
 export function command(cmd: ChromeCommand): void {
   toPage({ openArtifacts: 'chrome_cmd', ...cmd });
+}
+
+/** What the bar's Dev button is marked with, so the focus can be given back to it ({@link showDev}, `dev_refocus`). */
+export const DEV_BUTTON = 'data-shell-dev';
+
+/**
+ * Opens or closes the page's Dev panel (the bar's Dev button). Opening hands the keyboard focus to the page's frame,
+ * where the panel takes it; the panel gives it back with `dev_refocus` when it closes with the focus in it.
+ */
+export function showDev(open: boolean): void {
+  if (!useShell.getState().report.dev) return;
+  command({ cmd: 'dev', open });
+  if (open) frame?.focus();
 }
 
 /** The page's export items, or none after two seconds (or when it reported no exports). */
@@ -524,6 +540,10 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       break;
     case 'translate_text':
       onTranslateText(message.id, message.texts);
+      break;
+    case 'dev_refocus':
+      // The page's Dev panel closed with the focus in it (Esc, its Close button): back to the button that opened it.
+      if (store.report.dev) document.querySelector<HTMLElement>(`[${DEV_BUTTON}]`)?.focus();
       break;
     case 'sample_permission': {
       const id = message.id;

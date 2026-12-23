@@ -334,12 +334,32 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
       const artifact = await now();
       return at(artifact, contentHost(made.id), `${await shellPath(artifact, principal, role)}api/frame/dev/duvidas`);
     };
+    const readWork = async (principal: Principal, role: ArtifactRole): Promise<Answer> => {
+      const artifact = await now();
+      return at(artifact, contentHost(made.id), `${await shellPath(artifact, principal, role)}api/frame/dev/andamento`);
+    };
+    /** The sha256 the owner last read the open question with. */
+    let sha = '';
+    /** An answer to the open question, sent to the inner shell's own origin as its panel sends it. */
+    const write = async (principal: Principal, role: ArtifactRole, text: string): Promise<Answer> => {
+      const artifact = await now();
+      return at(artifact, contentHost(made.id), `${await shellPath(artifact, principal, role)}api/frame/dev/duvidas/answer`, { origin: core.contentOriginOf(config, made.id), 'content-type': 'application/json' }, { method: 'POST', body: JSON.stringify({ id: 'q1', answer: text, if_match: sha }) });
+    };
     /** The owner is offered the panel and reads the one open question. */
     const on = async (why: string): Promise<void> => {
       assert.deepEqual((await session(user(ada), 'owner')).dev, { duvidas: true }, why);
       const answer = await read(user(ada), 'owner');
       assert.equal(answer.status, 200, `${why}: ${answer.body}`);
-      assert.deepEqual(JSON.parse(answer.body), { items: [{ id: 'q1', order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo' }], total: 1, documents: 2 }, why);
+      const { items, ...counts } = JSON.parse(answer.body);
+      // `db` is declared, so the owner may answer: the question carries the version an answer is written over.
+      const [{ sha256, ...question }] = items;
+      assert.match(sha256, /^[0-9a-f]{64}$/, why);
+      sha = sha256;
+      // The agent's work is the owner's to read too (none was written here).
+      const work = await readWork(user(ada), 'owner');
+      assert.equal(work.status, 200, `${why}: ${work.body}`);
+      assert.deepEqual(JSON.parse(work.body), { items: [], total: 0, documents: 0, read: null }, why);
+      assert.deepEqual({ items: [question, ...items.slice(1)], ...counts }, { items: [{ id: 'q1', order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo' }], total: 1, documents: 2 }, why);
     };
     /** Someone is told nothing of the panel, and the read is refused with nothing of the questions in it. */
     const off = async (principal: Principal, role: ArtifactRole, why: string): Promise<void> => {
@@ -349,6 +369,15 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
       const answer = await read(principal, role);
       assert.equal(answer.status, 403, `${why}: ${answer.body}`);
       assert.doesNotMatch(answer.body, /Which one|items|total|documents/, why);
+      // Nor the agent's work.
+      const work = await readWork(principal, role);
+      assert.equal(work.status, 403, `${why}: ${work.body}`);
+      assert.doesNotMatch(work.body, /items|total|documents/, why);
+      // Nor may they answer it, with the version its owner last read: refused the same way, and (the owner's next
+      // read still finds the question open) nothing is written.
+      const written = await write(principal, role, 'B');
+      assert.equal(written.status, 403, `${why}: ${written.body}`);
+      assert.doesNotMatch(written.body, /Which one|answeredAt/, why);
     };
 
     await on('the owner of a restricted artifact that declares dev');
@@ -397,6 +426,15 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     const fromPage = await at(await now(), host, '/api/frame/dev/duvidas');
     assert.ok(fromPage.status >= 400, `the page host answered ${fromPage.status}`);
     assert.doesNotMatch(fromPage.body, /Which one/);
+
+    // After every refusal above the question is as it was. Its owner answers it, and it leaves the list.
+    await on('before the owner answers');
+    const answered = await write(user(ada), 'owner', 'B');
+    assert.equal(answered.status, 200, answered.body);
+    assert.deepEqual(Object.keys(JSON.parse(answered.body) as object).sort(), ['answeredAt', 'id']);
+    assert.deepEqual(JSON.parse((await read(user(ada), 'owner')).body), { items: [], total: 0, documents: 2 });
+    // The same answer again: the version it was read with is gone.
+    assert.equal((await write(user(ada), 'owner', 'A')).status, 409);
   });
 
   it('with OA_PAGE_CDN_ORIGINS the page host lets scripts, stylesheets and fonts load from them, and nothing more', async () => {
