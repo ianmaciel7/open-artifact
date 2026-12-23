@@ -24,7 +24,7 @@
 
 
 import type { ChromeAction, ChromeCommand, ChromeExportItem, ChromeFormat, ChromeReport, ChromeWhy, PageToShell, ShellToPage, TranslateStatus } from '@openartifactsai/protocol';
-import type { CapErrorBody, DevAndamento, DevCard, DevCardStatus, DevDuvida, DevDuvidasPage, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
+import type { CapErrorBody, DevAndamento, DevCard, DevCardStatus, DevDuvida, DevDuvidasPage, DevNote, DevNotes, DevNoteStatus, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
 import type { FrameCommentsUi, PageThread } from './comments-ui/main.tsx';
 import type { McpShellHost, McpShellModule } from './mcp-shell.ts';
 
@@ -1562,7 +1562,7 @@ type Any = any;
       // Older Shells list these by label (`exports` / `export`); newer ones use `formats`.
       exports: exportItems().length > 0,
       ...snapshotChrome(snap),
-      // Only where the Dev panel is this viewer's and has something to show: the Shell's bar then has its button.
+      // Only where the Dev panel is this viewer's: the Shell's bar then has its button.
       ...(devShown() ? { dev: { open: dev.open } } : {}),
     };
     if (shellPrints()) report.formats = [{ format: SHELL_PRINT }];
@@ -1962,13 +1962,14 @@ type Any = any;
    * says the panel is there and whether it is open, `chrome_cmd {cmd: 'dev'}` opens and closes it): this shell's own
    * button, at the bottom left, is then hidden. Without such a Shell (none, or an older one) it is as before.
    *
-   * The panel has tabs, and always opens on the first: "Para você" (those questions) and "Andamento" (the agent's
-   * work as its `andamento` documents say it, by status, and when an agent last read the owner's words:
-   * `GET api/frame/dev/andamento`, read only).
+   * The panel has tabs, and always opens on the first: "Para você" (those questions); "Notas" (what the owner found
+   * wrong, written here as one new document of `dev_notes` each, `POST api/frame/dev/notes`, and what the agent made
+   * of it: `GET api/frame/dev/notes`); and "Andamento" (the agent's work as its `andamento` documents say it, by
+   * status, and when an agent last read the owner's words: `GET api/frame/dev/andamento`, read only).
    *
-   * Nothing of the panel is in the document until the session says it is this viewer's and the collection holds
-   * documents (`session.dev.duvidas`), and the server refuses the read and the write to anyone else whatever this
-   * script does. Its words are in Portuguese, as the questions are.
+   * Nothing of the panel is in the document until the session says it is this viewer's (`session.dev`; questions or
+   * not, a note can be written), and the server refuses the reads and the writes to anyone else whatever this script
+   * does. Its words are in Portuguese, as the questions are.
    */
   const DEV_DUVIDAS = 'duvidas';
   const DEV_PAGE = 50;
@@ -1994,10 +1995,23 @@ type Any = any;
   const DEV_NOTE_WORK = 'Só leitura: o trabalho do agente, como ele mesmo registrou.';
   const DEV_ANDAMENTO = 'andamento';
   const DEV_LEITURA = 'meta/leitura';
+  const DEV_NOTES = 'dev_notes';
+  /** The longest note the field takes (the server's limit, dev-notes.ts). */
+  const DEV_NOTE_MAX = 4000;
+  /** What each tab says above its list, before anything of it is read. */
+  const DEV_NOTE_OF: Record<DevTab, string> = { voce: DEV_NOTE_READ, notas: 'O que você achou de errado, e o que o agente fez com cada nota.', andamento: DEV_NOTE_WORK };
+  const DEV_FAILED: Record<DevTab, string> = {
+    voce: 'Não foi possível carregar as dúvidas.',
+    notas: 'Não foi possível carregar as notas.',
+    andamento: 'Não foi possível carregar o andamento.',
+  };
+  /** A note's status, as the panel says it. */
+  const DEV_NOTE_STATUS: Record<DevNoteStatus, string> = { new: 'Nova', seen: 'Vista', fixing: 'Em conserto', fixed: 'Consertada' };
   /** The panel's tabs, in order: it opens on the first. */
-  type DevTab = 'voce' | 'andamento';
+  type DevTab = 'voce' | 'notas' | 'andamento';
   const DEV_TABS: readonly (readonly [DevTab, string])[] = [
     ['voce', 'Para você'],
+    ['notas', 'Notas'],
     ['andamento', 'Andamento'],
   ];
   /** The agent's work by status, in the order shown, and how many cards of each show before "Ver mais". */
@@ -2018,6 +2032,10 @@ type Any = any;
     /** The work last read, drawn again when a group is opened whole; and the groups that are. */
     cards: null as DevAndamento | null,
     more: new Set<DevCardStatus>(),
+    /** The new note's form, made once and kept as it is while the lists are drawn again, or the panel is closed. */
+    compose: null as DevCompose | null,
+    /** The notes already handled are shown. */
+    history: false,
     open: false,
     /** Numbers the reads: only the latest one draws. */
     read: 0,
@@ -2046,9 +2064,9 @@ type Any = any;
     return el;
   }
 
-  /** Whether the panel is this viewer's and has something to show: the session's word, never this script's own. */
+  /** Whether the panel is this viewer's: the session's word, never this script's own. */
   function devShown(): boolean {
-    return !!session?.dev?.duvidas && !session.snapshot;
+    return !!session?.dev && !session.snapshot;
   }
 
   /** Whether the outer Shell's bar has the Dev button, so this shell shows none of its own. */
@@ -2074,7 +2092,7 @@ type Any = any;
     button.lang = 'pt-BR';
     button.setAttribute('aria-expanded', 'false');
     button.setAttribute('aria-controls', 'devPanel');
-    button.setAttribute('aria-label', 'Dev: abrir as dúvidas abertas');
+    button.setAttribute('aria-label', 'Dev: abrir o painel');
     button.addEventListener('click', () => openDev());
 
     const panel = devEl('aside', 'dev-panel');
@@ -2145,16 +2163,17 @@ type Any = any;
       dev.notice = '';
       dev.cards = null;
       dev.body?.replaceChildren();
-      if (dev.note) dev.note.textContent = tab === 'andamento' ? DEV_NOTE_WORK : DEV_NOTE_READ;
+      if (dev.note) dev.note.textContent = DEV_NOTE_OF[tab];
       syncDevTabs();
       if (dev.open) void loadDev();
     }
     if (focus) dev.tabs.get(tab)?.focus();
   }
 
-  /** Whether a change at a db path is one the panel shows: a question always; the work only while its tab is open. */
+  /** Whether a change at a db path is one the panel shows: a question always; the rest only while its tab is open. */
   function devReads(path: string): boolean {
     if (path.startsWith(`${DEV_DUVIDAS}/`)) return true;
+    if (dev.open && dev.tab === 'notas') return path.startsWith(`${DEV_NOTES}/`);
     return dev.open && dev.tab === 'andamento' && (path.startsWith(`${DEV_ANDAMENTO}/`) || path === DEV_LEITURA);
   }
 
@@ -2207,13 +2226,14 @@ type Any = any;
     // It opens on the first tab every time, and keeps nothing of the work it showed.
     dev.cards = null;
     dev.more.clear();
+    dev.history = false;
     if (dev.tab !== 'voce') {
       dev.tab = 'voce';
       if (dev.note) dev.note.textContent = DEV_NOTE_READ;
     }
     syncDevTabs();
     dev.button.setAttribute('aria-expanded', 'false');
-    dev.button.hidden = !session?.dev?.duvidas || devInBar();
+    dev.button.hidden = !devShown() || devInBar();
     devTell();
     if (!refocus && !hadFocus) return;
     // Back to the button that opened it; when the session took the button away, to the page.
@@ -2361,7 +2381,7 @@ type Any = any;
       dev.panel?.focus();
       void loadDev();
     });
-    dev.body.replaceChildren(devState(dev.tab === 'andamento' ? 'Não foi possível carregar o andamento.' : 'Não foi possível carregar as dúvidas.'), retry);
+    dev.body.replaceChildren(devState(DEV_FAILED[dev.tab]), retry);
   }
 
   /** A time as the panel says it: day, month, hour and minute, in Portuguese. */
@@ -2442,6 +2462,182 @@ type Any = any;
     if (out === 403) return devRefused();
     if (typeof out === 'number' || !out || !Array.isArray(out.items)) return drawDevError();
     drawDevCards(out);
+  }
+
+  // ---- the owner's notes ----
+
+  /** The new note's form: its field, its button and the line that says what became of it. */
+  interface DevCompose {
+    form: HTMLElement;
+    field: HTMLTextAreaElement;
+    submit: HTMLButtonElement;
+    said: HTMLElement;
+    /** A note is on its way: no other is sent meanwhile. */
+    sending: boolean;
+  }
+
+  function makeDevCompose(): DevCompose {
+    const form = devEl('div', 'dev-compose');
+    const field = devEl('textarea', '') as HTMLTextAreaElement;
+    field.id = 'devNoteText';
+    field.rows = 3;
+    field.maxLength = DEV_NOTE_MAX;
+    field.placeholder = 'O que está errado?';
+    field.setAttribute('aria-label', 'O que está errado?');
+    const submit = devEl('button', 'dev-send', 'Enviar nota') as HTMLButtonElement;
+    submit.type = 'button';
+    const said = devEl('p', 'dev-said');
+    said.setAttribute('role', 'alert');
+    const out: DevCompose = { form, field, submit, said, sending: false };
+    field.addEventListener('input', () => {
+      said.textContent = '';
+    });
+    field.addEventListener('keydown', (ev) => {
+      // As an answer's field: Enter alone is a new line; with Ctrl or ⌘ it sends.
+      const key = ev as KeyboardEvent;
+      if (key.key === 'Enter' && (key.ctrlKey || key.metaKey) && !key.isComposing && key.keyCode !== 229) {
+        key.preventDefault();
+        void sendDevNote(out);
+      }
+    });
+    submit.addEventListener('click', () => void sendDevNote(out));
+    const row = devEl('div', 'dev-compose-row');
+    row.append(submit);
+    form.append(field, row, said);
+    return out;
+  }
+
+  /** Writes the note. What the server refuses is said below the field, and nothing typed is lost. */
+  async function sendDevNote(made: DevCompose): Promise<void> {
+    if (made.sending) return;
+    const text = made.field.value.trim();
+    if (!text) {
+      made.said.textContent = 'Escreva o que está errado antes de enviar.';
+      made.field.focus();
+      return;
+    }
+    const hadFocus = devHasFocus();
+    made.sending = true;
+    made.field.disabled = made.submit.disabled = true;
+    // A disabled control keeps no focus: it stays in the panel, where Esc still closes it.
+    if (hadFocus) dev.panel?.focus();
+    made.said.textContent = 'Enviando…';
+    let status = 0;
+    let code = '';
+    try {
+      const r = await fetch(api('dev/notes'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ text }) });
+      status = r.status;
+      if (!r.ok) code = String(((await r.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code ?? '');
+    } catch {
+      status = 0;
+    }
+    made.sending = false;
+    made.field.disabled = made.submit.disabled = false;
+    if (status === 403 && code !== 'not_granted') return devRefused();
+    if (status === 200) made.field.value = '';
+    made.said.textContent =
+      status === 200
+        ? 'Nota enviada.'
+        : status === 403
+          ? 'Este artefato não deixa gravar notas por aqui.'
+          : status === 400 || status === 413
+            ? 'Essa nota não pôde ser gravada: está vazia ou é longa demais.'
+            : 'Não foi possível enviar a nota. Tente de novo.';
+    if (!dev.open || dev.tab !== 'notas') return;
+    // Back to the field, unless the person moved on inside the panel meanwhile.
+    if (hadFocus && document.activeElement === dev.panel) made.field.focus();
+    if (status === 200 || status === 403) void loadDev();
+  }
+
+  /** One note: what the owner wrote, where it stands, how the agent read it and what it did. All of it as text. */
+  function devNoteRow(note: DevNote): HTMLElement {
+    const row = devEl('li', 'dev-card');
+    const when = note.createdAt ? devWhen(note.createdAt) : '';
+    const head = devEl('p', 'dev-meta');
+    head.append(devEl('b', `dev-status dev-status-${note.status}`, DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new), when ? ` · escrita em ${when}` : '');
+    row.append(head, devEl('p', 'dev-detail', note.text));
+    for (const [label, text] of [
+      ['Entendi assim: ', note.understood],
+      ['O que foi feito: ', note.done],
+    ]) {
+      if (!text) continue;
+      const line = devEl('p', 'dev-detail dev-reply');
+      line.append(devEl('b', '', label), text);
+      row.append(line);
+    }
+    const at = note.statusAt ? devWhen(note.statusAt) : '';
+    if (at) row.append(devEl('p', 'dev-meta', `O agente atualizou em ${at}`));
+    return row;
+  }
+
+  /** The notes: the form (or why there is none), those still open, and those handled, folded. */
+  function drawDevNotes(out: DevNotes): void {
+    if (!dev.body) return;
+    const at = document.activeElement;
+    const inHistory = devHasFocus() && (at as HTMLElement | null)?.id === 'devHistory';
+    const first = !dev.drawn;
+    dev.drawn = true;
+    const total = out.total ?? { open: out.open.length, history: out.history.length };
+    const count = total.open === 0 ? 'Nenhuma nota aberta.' : total.open === 1 ? '1 nota aberta.' : `${total.open} notas abertas.`;
+    const lists: HTMLElement[] = [devState(`${count}${out.open.length < total.open ? ` Mostrando as ${out.open.length} mais novas.` : ''}`)];
+    if (out.open.length) {
+      const list = devEl('ul', 'dev-cards');
+      list.append(...out.open.map(devNoteRow));
+      lists.push(list);
+    }
+    let toggle: HTMLButtonElement | null = null;
+    if (out.history.length) {
+      const list = devEl('ul', 'dev-cards');
+      list.id = 'devHistoryList';
+      list.hidden = !dev.history;
+      list.append(...out.history.map(devNoteRow));
+      const button = (toggle = devEl('button', 'dev-more', `Histórico: notas consertadas (${total.history})`) as HTMLButtonElement);
+      button.id = 'devHistory';
+      button.type = 'button';
+      button.setAttribute('aria-expanded', String(dev.history));
+      button.setAttribute('aria-controls', list.id);
+      button.addEventListener('click', () => {
+        dev.history = !dev.history;
+        list.hidden = !dev.history;
+        button.setAttribute('aria-expanded', String(dev.history));
+      });
+      lists.push(button, list);
+    }
+    // The form stays the same element, never taken out and put back: what is typed in it, its caret and its focus too.
+    const kept = dev.body.children[0];
+    const listed = dev.body.children[1];
+    const formed = !first && !!dev.compose && kept === dev.compose.form;
+    if (out.write === 'yes' && formed && listed) listed.replaceChildren(...lists);
+    else {
+      const box = devEl('div', 'dev-notes');
+      box.append(...lists);
+      const inBody = devHasFocus() && at !== dev.panel && dev.body.contains(at);
+      const head =
+        out.write === 'yes'
+          ? (dev.compose ??= makeDevCompose()).form
+          : devEl('p', 'dev-locked', out.write === 'no_db' ? 'Aqui não dá para escrever notas: este artefato não tem banco de dados ligado (db). Peça ao agente para ligar.' : 'Você pode ler as notas, mas as regras deste artefato não deixam você escrever.');
+      dev.body.replaceChildren(head, box);
+      if (inBody) dev.panel?.focus();
+    }
+    if (inHistory) (toggle ?? dev.panel)?.focus();
+  }
+
+  /** Reads the notes and draws them; a read started after this one draws instead. */
+  async function loadDevNotes(): Promise<void> {
+    const n = ++dev.read;
+    if (!dev.open || !dev.body) return;
+    if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
+    let out: DevNotes | number = 0;
+    try {
+      const r = await fetch(api('dev/notes'), { credentials: 'same-origin' });
+      out = r.ok ? ((await r.json()) as DevNotes) : r.status;
+    } catch {
+      out = 0;
+    }
+    if (n !== dev.read) return;
+    if (out === 403) return devRefused();
+    if (typeof out === 'number' || !out || !Array.isArray(out.open) || !Array.isArray(out.history)) return drawDevError();
+    drawDevNotes(out);
   }
 
   /** Has `text` said above the next lists ({@link DEV_NOTICE_MS}). */
@@ -2525,22 +2721,18 @@ type Any = any;
     }
   }
 
-  /** The server's word on whether the collection still holds documents for this viewer: the button follows it. */
-  function devDocuments(n: unknown): void {
-    if (!session?.dev) return;
-    session.dev.duvidas = typeof n === 'number' && n > 0;
-  }
-
   /** The server took the panel away (the artifact is no longer this viewer's alone, or turned it off): the button goes with it. */
   function devRefused(): void {
     if (session) delete session.dev;
     dev.drafts.clear();
+    dev.compose = null;
     syncDev();
   }
 
   /** Reads every page of the open questions and draws them; a read started after this one draws instead. */
   async function loadDev(): Promise<void> {
     if (dev.tab === 'andamento') return loadDevCards();
+    if (dev.tab === 'notas') return loadDevNotes();
     const n = ++dev.read;
     if (!dev.open || !dev.body) return;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
@@ -2562,20 +2754,15 @@ type Any = any;
       if (typeof out === 'number') return out === 403 ? devRefused() : drawDevError();
       items.push(...out.items);
       total = typeof out.total === 'number' ? out.total : items.length;
-      devDocuments(out.documents);
       cursor = typeof out.next_cursor === 'string' && out.next_cursor ? out.next_cursor : undefined;
       if (!cursor) break;
     }
     drawDev(items, total, cursor !== undefined);
   }
 
-  /** While closed: only whether the collection still holds documents (one question is asked for, none is shown). */
+  /** While closed: only whether the panel is still this viewer's (one question is asked for, none is shown). */
   async function checkDev(): Promise<void> {
-    const out = await devPage(1, undefined);
-    if (out === 403) return devRefused();
-    if (typeof out === 'number') return;
-    devDocuments(out.documents);
-    syncDev();
+    if ((await devPage(1, undefined)) === 403) devRefused();
   }
 
   /** The questions changed (or may have): the open list is read again, the closed button checked, shortly after. */

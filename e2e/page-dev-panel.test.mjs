@@ -281,13 +281,12 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     assert.ok(await ctx.page.waitFor(`${IN_PAGE} && document.querySelector('[data-open-artifacts-hover-tag]')?.style.display !== 'block'`, 10000), 'Esc did not leave inspect mode');
   });
 
-  it('a page with no `duvidas` has no Dev button', T, async () => {
+  it('a page with no `duvidas` has the Dev button all the same (a note can be written), and its panel closed', T, async () => {
     const plain = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.daemon.store.require(ctx.plainUrl).id}`, { ready: `${IN_PAGE} && !!document.getElementById('save')`, ignore: [/favicon\.ico/] });
     await sleep(500);
-    assert.equal(await inBar(`!!${BAR}`, plain), false);
-    assert.equal(await inShell("!!document.getElementById('devOpen')", plain), false);
-    assert.equal(await inShell("!!document.getElementById('devPanel')", plain), false);
-    await shots(plain, 'dev-panel-0-no-button.png');
+    assert.equal(await inBar(`!!${BAR}`, plain), true);
+    assert.equal(await inShell("document.getElementById('devPanel').hidden", plain), true);
+    await shots(plain, 'dev-panel-0-no-questions.png');
     await plain.close?.();
   });
 

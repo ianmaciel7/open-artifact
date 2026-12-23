@@ -83,8 +83,9 @@ export interface FrameSession {
   /**
    * The Dev panel, where it is on and for the viewer who may use it (`dev.ts`: a page artifact that declares `dev`,
    * its owner, and the environment's word that no link or public access reaches the artifact); absent for anyone
-   * else and anywhere else, told nothing of it. `duvidas`: the artifact's `duvidas` collection holds documents this
-   * viewer may read, so the inner shell shows its Dev button.
+   * else and anywhere else, told nothing of it. Its being here is what shows the inner shell's Dev button (the owner
+   * writes notes there, questions or not). `duvidas`: the artifact's `duvidas` collection holds documents this viewer
+   * may read.
    */
   dev?: { duvidas: boolean };
 }
@@ -171,6 +172,59 @@ export interface DevAndamento {
   documents: number;
   /** When an agent last read what the owner wrote, and which one (`meta/leitura`); null: none said so. */
   read: { at: number; by: string } | null;
+}
+
+/** Where a note stands: just written, then as the agent says (`fixed` moves it to the history). */
+export type DevNoteStatus = 'new' | 'seen' | 'fixing' | 'fixed';
+
+/** Where on the page a note points: the comments' own element anchor, with the element's name and what finds it again. */
+export interface DevNotePlace {
+  /** The element's selector; '' for the page as a whole. */
+  path: string;
+  /** The point within the element, from 0 to 1 each way. */
+  x: number;
+  y: number;
+  /** What a person calls the element (`button "Save"`). */
+  label: string;
+  /** Its selector, size, the point and the viewport, for the agent. */
+  detail: string;
+}
+
+/** One note of the Dev panel: a `dev_notes` document's fields the panel shows, and no other. */
+export interface DevNote {
+  id: string;
+  text: string;
+  /** Asset ids (`_blob/<id>`). */
+  photos: string[];
+  place: DevNotePlace | null;
+  status: DevNoteStatus;
+  /** The agent's short reading of the note; '' when it wrote none. */
+  understood: string;
+  /** What the agent did; '' when it wrote none. */
+  done: string;
+  createdAt: number | null;
+  /** When the agent last changed the status (milliseconds); null: it did not say. */
+  statusAt: number | null;
+}
+
+/** `GET /api/frame/dev/notes`: the owner's notes, newest first. */
+export interface DevNotes {
+  /** Those not fixed yet, at most `DEV_NOTES_MAX`. */
+  open: DevNote[];
+  /** Those fixed, at most `DEV_NOTES_MAX`. */
+  history: DevNote[];
+  /** Every note, whatever the lists hold. */
+  total: { open: number; history: number };
+  /** Whether this viewer may write one: `no_db`, the artifact does not declare `db`; `no_rule`, its db rules refuse it. */
+  write: 'yes' | 'no_db' | 'no_rule';
+  /** Whether a note may carry pictures (the artifact declares `assets`, for this viewer). */
+  photos: boolean;
+}
+
+/** What `POST /api/frame/dev/notes` (`{text, photos?, place?}`) answers once the note is written. */
+export interface DevNoted {
+  id: string;
+  createdAt: number;
 }
 
 export interface LocalUser {

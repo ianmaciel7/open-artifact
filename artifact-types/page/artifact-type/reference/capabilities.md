@@ -295,8 +295,8 @@ same dialog and kept in their browser. A viewer may have none, and a site may tu
 ## `dev`: the frame's Dev panel, not a capability of the page
 
 `{"dev": true}` in `capabilities` gives the page nothing: `use('dev')` resolves to `null`. It turns on the Dev panel of
-the page's frame for this artifact. The artifact's owner then gets a Dev button when the `duvidas` collection holds
-documents, in the top bar; it lists the open questions (documents with a question `q` and no `answer`, by `order`, with
+the page's frame for this artifact. The artifact's owner then gets a Dev button in the top bar; it lists the open
+questions of the `duvidas` collection (documents with a question `q` and no `answer`, by `order`, with
 `why`, `options`, the recommended `rec` and `conf`). An `answer` is text that is not blank, `true` or `false`, or a
 number (`0` included); a missing, `null`, blank, object or list `answer` leaves the question open. With `db` declared too, and where its rules
 let the owner write the document, the owner answers in the panel: a ready answer or their own words (up to 4000
@@ -305,5 +305,20 @@ question that changed since it was read is not written over. On this computer th
 owner is whoever opens it. On a site only the owner gets it, and only while the artifact is private: not an editor, a
 viewer or a guest, and not the owner either while the artifact is public or shared by a link. A snapshot never shows
 it. Taking `dev` out of the declaration turns it off again.
+
+In the panel's Notas tab the owner writes what is wrong with the page. Each note is one document of `dev_notes`; read
+them with `ArtifactData`, and say what became of each by updating the same document (the open panel shows it at once):
+
+| Field | Written by | Meaning |
+| --- | --- | --- |
+| `text`, `createdAt` | the panel | the owner's words, and when (milliseconds) |
+| `status` | the panel: `"new"`; then you | `"seen"` once you read it, `"fixing"` while you work on it, `"fixed"` when it is done (it moves to the history) |
+| `understood` | you | one line: how you read the note |
+| `done` | you | what you did |
+| `statusAt` | you | when you last changed the status (milliseconds) |
+
+A note is the owner's: never change `text`, and never delete one. The tab needs `db`; without it, or where the rules do
+not let the owner write `dev_notes`, it shows no field. By default anyone who can open the page can read its database:
+declare the rule `{"path": "dev_notes", "read": "owner", "write": "owner"}` when the page may be shared.
 
 Any other name is unknown here: `use()` resolves to `null`, and `publish` says so in its `notes`.

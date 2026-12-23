@@ -1604,7 +1604,8 @@ Between the Shell and its framed page, `bridge.ts` speaks the chrome messages of
 has its button in the Shell's bar: a Shell that names `dev` in `chrome_hello`'s `draws` shows it while the report has
 `dev: {open}`, opens and closes the panel with `chrome_cmd {cmd: 'dev', open}`, and takes the focus back when the page
 sends `dev_refocus`. The button only places the panel; who may read and answer is the frame server's rule
-(`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`). The Shell covers the frame while its document loads and lifts the cover on the page's
+(`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`; the owner's notes, `frame/dev-notes.ts`:
+`GET` and `POST api/frame/dev/notes`). The Shell covers the frame while its document loads and lifts the cover on the page's
 first report, on `load` for a static page, or `FRAME_READY_FALLBACK_MS` after `load`. A static page never reports, so
 a document it navigates to shows at once, with no cover. A new frame that gets neither `load` nor a report within
 `FRAME_LOAD_TIMEOUT_MS` of visible time keeps loading under its cover, with a notice over it that says so and offers
