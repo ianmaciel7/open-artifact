@@ -204,9 +204,11 @@ function generatedFiles(indexText: string | undefined, conflicted: ReadonlySet<s
   // The previous manifest's islands are read from disk, not the working copy.
   const disk = state.server['manifest.json'];
   if (disk !== undefined) files.set('manifest.json', disk);
-  // The listing names cards never loaded, so cards of components that are gone are removed too
-  // (other files under api/ stay, and api/tokens.md stays while tokens.json does not parse).
-  const out = generateSystemFiles({ files, fallbackTitle: state.title, listed: Object.keys(state.listing) });
+  // The listing names cards never loaded, with their hashes, so cards of components that are gone are removed too
+  // when the last manifest recorded them as written and they are unchanged (other files under api/ stay, and
+  // api/tokens.md stays while tokens.json does not parse).
+  const hashes = Object.fromEntries(Object.entries(state.listing).map(([path, file]) => [path, file.hash]));
+  const out = generateSystemFiles({ files, fallbackTitle: state.title, listed: Object.keys(state.listing), hashes });
   // The README is rewritten only once its text is here.
   if (model.readme && typeof state.texts[model.readme.path] !== 'string') delete out[model.readme.path];
   return out;
