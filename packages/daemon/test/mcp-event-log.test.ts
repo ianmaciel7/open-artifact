@@ -112,7 +112,6 @@ test('a position that is not an integer from 1 to 15 digits is not an entry and 
     assert.equal(log.state('k').floor, 0, floor);
     assert.deepEqual(log.append('k', [event(2)]).map((e) => e.seq), [2], floor);
   }
-  assert.equal(logWith(header(MAX)).log.state('k').floor, MAX);
 });
 
 test('a line without a name, a usable timestamp or an object as data is not an entry', () => {
@@ -153,4 +152,46 @@ test('a line with a bad timestamp does not stop pruning by age', () => {
   assert.deepEqual(state.entries.map((e) => e.seq), [4]);
   assert.equal(state.floor, 3);
   assert.equal(state.head, 4);
+});
+
+test('an event with a timestamp that cannot be read is logged with the time it was logged, and read back', () => {
+  const dir = tempDir('open-artifacts-event-log-');
+  const now = Date.now();
+  const make = () => new EventLog({ dir: () => dir, now: () => now });
+  const added = make().append('k', [event(1, 'soon'), event(2, ''), event(3)]);
+  assert.deepEqual(added.map((e) => e.seq), [1, 2, 3]);
+  assert.equal(added[0]!.timestamp, new Date(now).toISOString());
+  assert.deepEqual(make().state('k').entries, added, 'what was returned is what is read back');
+  assert.deepEqual(make().append('k', [event(1, 'soon')]), [], 'still once per eventId');
+});
+
+test('a line with a position near the highest one a cursor carries does not stop the log', () => {
+  const position = (seq: number) => `{"seq":${seq}}\n`;
+  for (const [name, text, kept] of [
+    ['a skipped line at the highest', header() + line(1) + position(MAX), ['fb_1']],
+    ['a skipped line one below it', header() + line(1) + position(MAX - 1), ['fb_1']],
+    ['a skipped line at the highest believed', header() + line(1) + position(900_000_000_000_000), ['fb_1']],
+    ['skipped lines between whole ones', header() + position(MAX) + line(2) + position(MAX) + line(4), ['fb_2', 'fb_4']],
+    ['a whole line at the highest', header() + line(1) + line(MAX), ['fb_1', `fb_${MAX}`]],
+    ['the floor at the highest', header(MAX) + line(1), ['fb_1']],
+  ] as const) {
+    const { log, make } = logWith(text);
+    const before = log.state('k');
+    assert.deepEqual(before.entries.map((e) => e.eventId), kept, name);
+    const added = [...log.append('k', [event(101)]), ...make().append('k', [event(102), event(103)]), ...make().append('k', [event(104)])];
+    assert.deepEqual(added.map((e) => e.seq), [1, 2, 3, 4].map((n) => before.head + n), name);
+    const state = make().state('k');
+    assert.equal(state.epoch, before.epoch, name);
+    assert.deepEqual(state.entries.slice(kept.length), added, name);
+    for (const entry of state.entries) assert.equal(parseEventCursor(eventCursor(state.epoch, entry.seq))?.seq, entry.seq, name);
+  }
+});
+
+test('a line whose position is not believed holds the next one, which is not given again', () => {
+  const old = new Date(Date.now() - 120_000).toISOString();
+  const { log, make } = logWith(header() + line(1, { timestamp: old }) + line(2) + `{"seq":${MAX}}\n`, { limits: { entries: 10, ageMs: 60_000 } });
+  assert.equal(log.state('k').head, 3);
+  assert.equal(make().state('k').head, 3, 'the same after the file is written again');
+  assert.deepEqual(make().append('k', [event(4)]).map((e) => e.seq), [4]);
+  assert.deepEqual(make().state('k').entries.map((e) => e.seq), [2, 4]);
 });

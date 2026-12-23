@@ -8,9 +8,11 @@
  * highest `seq` pruned away. Each other line is one event, `{seq, eventId, name, timestamp, data}`; a line that is not
  * a whole one is skipped. `seq` only grows: the next is one past the highest `seq` of any line, skipped ones too, or
  * past `floor`. A rewrite that drops the line with that highest number keeps it as a line `{seq}`, so neither pruning
- * nor a restart gives an earlier number again.
+ * nor a restart gives an earlier number again. A number too high to be real ({@link SEQ_BELIEVED}) is damage: the line is
+ * read as holding the number after the highest one before it, so it cannot use up the numbers left.
  *
- * An event is appended (synchronously) before anyone is sent it, and at most once per `eventId`. Pruning (more than
+ * An event is appended (synchronously) before anyone is sent it, and at most once per `eventId`; a `timestamp` that is
+ * no time is replaced by the time of the append, so what is written is always read back. Pruning (more than
  * {@link EVENT_LOG_LIMITS}`.entries` entries, or entries older than `.ageMs`) rewrites the whole file: a new file renamed
  * over it, as the inbox does, so a reader never sees half of one.
  */
@@ -55,13 +57,17 @@ export function parseEventCursor(cursor: string): { epoch: string; seq: number }
 /** The highest `seq` a cursor can carry ({@link parseEventCursor}). */
 const MAX_SEQ = 999_999_999_999_999;
 
+/** The highest `seq` believed as written: no log gets here by counting, and past it there is still room to count. */
+const SEQ_BELIEVED = 900_000_000_000_000;
+
 const isSeq = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MAX_SEQ;
+
+const isTime = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
 const isEntry = (value: Record<string, unknown>): boolean =>
   typeof value.eventId === 'string' &&
   typeof value.name === 'string' &&
-  typeof value.timestamp === 'string' &&
-  Number.isFinite(Date.parse(value.timestamp)) &&
+  isTime(value.timestamp) &&
   value.data !== null &&
   typeof value.data === 'object' &&
   !Array.isArray(value.data);
@@ -105,8 +111,8 @@ export class EventLog {
   }
 
   /**
-   * Appends events not in the log yet (by `eventId`), each with the next `seq`; returns those appended, in order.
-   * Written before this returns.
+   * Appends events not in the log yet (by `eventId`), each with the next `seq`; returns those appended, in order, as
+   * written (a `timestamp` that is no time: now). Written before this returns.
    */
   append(key: string, events: Array<Omit<EventLogEntry, 'seq'>>): EventLogEntry[] {
     let state = this.state(key);
@@ -115,7 +121,8 @@ export class EventLog {
     for (const event of events) {
       if (known.has(event.eventId)) continue;
       known.add(event.eventId);
-      added.push({ seq: state.head + added.length + 1, eventId: event.eventId, name: event.name, timestamp: event.timestamp, data: event.data });
+      const timestamp = isTime(event.timestamp) ? event.timestamp : new Date(this.now()).toISOString();
+      added.push({ seq: state.head + added.length + 1, eventId: event.eventId, name: event.name, timestamp, data: event.data });
     }
     if (!added.length) return [];
     const file = this.fileOf(key);
@@ -156,10 +163,11 @@ export class EventLog {
       if (value === null || typeof value !== 'object') continue; // JSON, but no header or entry
       if (typeof value.epoch === 'string' && epoch === null) {
         epoch = value.epoch;
-        floor = isSeq(value.floor) ? value.floor : 0;
+        floor = isSeq(value.floor) && value.floor <= SEQ_BELIEVED ? value.floor : 0;
       } else if (isSeq(value.seq)) {
-        highest = Math.max(highest, value.seq);
-        if (value.seq > floor && isEntry(value)) entries.push(value as unknown as EventLogEntry);
+        const seq = value.seq <= SEQ_BELIEVED ? value.seq : Math.max(floor, highest) + 1;
+        highest = Math.max(highest, seq);
+        if (seq > floor && isEntry(value)) entries.push({ ...(value as unknown as EventLogEntry), seq });
       }
     }
     entries.sort((a, b) => a.seq - b.seq);
