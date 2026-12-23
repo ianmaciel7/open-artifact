@@ -911,6 +911,35 @@ describe('MCP tools', () => {
     }
   });
 
+  it("tells the agent what a page's HTML loads from other sites, against this site's CDNs, and which versions float", async () => {
+    const row = await host.artifact(ada, { 'index.html': '<!doctype html><title>Lab</title>' }, { type: 'page', title: 'Library lab' });
+    const url = `open-artifacts://artifact/${row.id}`;
+    const html = '<!doctype html><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css"><script src="https://unpkg.com/alpinejs?token=do-not-echo"></script><script src="vendor/d3.v7.9.0.min.js"></script>';
+    const saved = host.ctx.config.pageCdnOrigins;
+    host.ctx.config.pageCdnOrigins = ['https://cdn.jsdelivr.net'];
+    try {
+      const written = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'index.html': html, 'vendor/d3.v7.9.0.min.js': '/* d3 */' }, if_match: { 'index.html': '*' } });
+      assert.equal(written.error, undefined, JSON.stringify(written));
+      const notes = (written.notes ?? []) as string[];
+      assert.equal(notes.length, 2, JSON.stringify(notes));
+      assert.match(notes[0]!, /^index\.html loads 2 file\(s\) from other sites \(https:\/\/cdn\.jsdelivr\.net, https:\/\/unpkg\.com\)/);
+      assert.match(notes[0]!, /https:\/\/unpkg\.com is not among the CDNs/);
+      assert.match(notes[1]!, /no exact version: https:\/\/unpkg\.com\/alpinejs\?…/);
+      assert.doesNotMatch(JSON.stringify(written), /do-not-echo/);
+      // Nothing is refused or rewritten: the file is what was sent.
+      assert.equal(await readFile(join(host.dataDir, 'artifacts', row.id, 'index.html'), 'utf8'), html);
+      // Only HTML is read, and only a page's.
+      const css = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'notes.txt': '<script src="https://unpkg.com/x"></script>' } });
+      assert.equal(css.notes, undefined, JSON.stringify(css));
+      const design = await host.artifact(ada, {}, { type: 'design', title: 'Not a page' });
+      const other = await host.tool(adaToken, 'Artifact', { action: 'publish', url: `open-artifacts://artifact/${design.id}`, files: { 'board.html': html } });
+      assert.equal(other.error, undefined, JSON.stringify(other));
+      assert.equal(other.notes, undefined, 'another type gets no such note');
+    } finally {
+      host.ctx.config.pageCdnOrigins = saved;
+    }
+  });
+
   it('tells the agent when an artifact is of a type someone published to the site', async () => {
     host.services.publishedType = (type) => (type === 'poll-kit' ? { name: 'Poll kit', description: 'Polls.' } : null);
     try {

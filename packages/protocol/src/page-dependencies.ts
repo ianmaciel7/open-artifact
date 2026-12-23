@@ -196,13 +196,24 @@ export function pageDependencies(html: string): PageDependency[] {
 
 const named = (urls: string[], max = 5): string => (urls.length > max ? `${urls.slice(0, max).join(', ')} and ${urls.length - max} more` : urls.join(', '));
 
-/** What an agent is told about a page file's dependencies ({@link pageDependencies}); nothing when there are none. */
-export function pageDependencyNotes(file: string, deps: readonly PageDependency[]): string[] {
+/**
+ * What an agent is told about a page file's dependencies ({@link pageDependencies}); nothing when there are none. On a
+ * site (`site`: the CDN origins its operator allows, `OA_PAGE_CDN_ORIGINS`), the first note names those and the origins
+ * that are not among them; otherwise it speaks of this computer.
+ */
+export function pageDependencyNotes(file: string, deps: readonly PageDependency[], site?: { cdnOrigins: readonly string[] }): string[] {
   if (!deps.length) return [];
   const origins = [...new Set(deps.map((d) => d.origin))];
-  const notes = [
-    `${file} loads ${deps.length} file(s) from other sites (${named(origins)}): this computer loads them only while it is online, not offline, and a site that hosts the page loads scripts and stylesheets only from the CDNs its operator allows (OA_PAGE_CDN_ORIGINS). A copy beside the page (an exact version whose licence lets you ship it) always loads.`,
-  ];
+  const loads = `${file} loads ${deps.length} file(s) from other sites (${named(origins)})`;
+  const copy = 'A copy beside the page (an exact version whose licence lets you ship it) always loads.';
+  const allowed = new Set(site?.cdnOrigins ?? []);
+  const outside = origins.filter((origin) => !allowed.has(origin));
+  const first = !site
+    ? `${loads}: this computer loads them only while it is online, not offline, and a site that hosts the page loads scripts and stylesheets only from the CDNs its operator allows (OA_PAGE_CDN_ORIGINS). ${copy}`
+    : outside.length
+      ? `${loads}. This site loads a page's scripts, stylesheets and fonts from other sites only from the CDNs its operator allows (OA_PAGE_CDN_ORIGINS: ${site.cdnOrigins.length ? named([...site.cdnOrigins]) : 'none'}), or from any HTTPS origin where pages may reach one (OA_PAGE_NETWORK=https): ${named(outside)} ${outside.length === 1 ? 'is' : 'are'} not among the CDNs. ${copy}`
+      : `${loads}, each from a CDN this site allows (OA_PAGE_CDN_ORIGINS). They still do not load offline, or on a computer or site that does not allow them. ${copy}`;
+  const notes = [first];
   const floating = deps.filter((d) => d.version !== 'exact').map((d) => d.url);
   if (floating.length) notes.push(`${file}: no exact version: ${named(floating)}. Pin one (name@1.2.3) so what the page runs does not change under it.`);
   return notes;

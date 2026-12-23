@@ -112,3 +112,24 @@ test('a file named latest floats even under an exact version directory', () => {
     ['floating', 'floating', 'exact'],
   );
 });
+
+test('on a site, the note names the CDNs the site allows and the origins it does not, and never says "this computer"', () => {
+  const deps = pageDependencies('<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script><script src="https://unpkg.com/alpinejs"></script>');
+  const [blocked, floating] = pageDependencyNotes('index.html', deps, { cdnOrigins: ['https://cdn.jsdelivr.net'] });
+  assert.match(blocked!, /^index\.html loads 2 file\(s\) from other sites \(https:\/\/cdn\.jsdelivr\.net, https:\/\/unpkg\.com\)\./);
+  assert.match(blocked!, /OA_PAGE_CDN_ORIGINS: https:\/\/cdn\.jsdelivr\.net\)/);
+  assert.match(blocked!, /OA_PAGE_NETWORK=https\): https:\/\/unpkg\.com is not among the CDNs/);
+  assert.match(blocked!, /beside the page/);
+  assert.doesNotMatch(blocked!, /this computer/);
+  assert.match(floating!, /no exact version: https:\/\/unpkg\.com\/alpinejs/);
+  // No CDN allowed at all.
+  assert.match(pageDependencyNotes('index.html', deps, { cdnOrigins: [] })[0]!, /OA_PAGE_CDN_ORIGINS: none\).*https:\/\/cdn\.jsdelivr\.net, https:\/\/unpkg\.com are not among the CDNs/);
+  // Every origin allowed: it says so, and what still does not load.
+  const allowed = pageDependencyNotes('index.html', deps.slice(0, 1), { cdnOrigins: ['https://cdn.jsdelivr.net', 'https://unpkg.com'] });
+  assert.equal(allowed.length, 1, 'an exact version: no second note');
+  assert.match(allowed[0]!, /each from a CDN this site allows/);
+  assert.match(allowed[0]!, /offline/);
+  assert.deepEqual(pageDependencyNotes('index.html', [], { cdnOrigins: [] }), []);
+  // The note this computer gets is unchanged.
+  assert.match(pageDependencyNotes('index.html', deps)[0]!, /this computer loads them only while it is online/);
+});

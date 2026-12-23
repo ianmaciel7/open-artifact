@@ -29,7 +29,7 @@
 
 import { artifactChatTool, directedChat } from './chat.ts';
 import { emptyTrash, previewTrashEmpty, type TrashEmptyDeps } from '../app/trash-empty.ts';
-import { isHostedFileCopyType } from '@openartifactsai/protocol';
+import { isHostedFileCopyType, pageDependencies, pageDependencyNotes } from '@openartifactsai/protocol';
 import {
   agentPrompt,
   capabilitiesProblem,
@@ -1514,12 +1514,21 @@ export class HostTools {
       try { await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR); }
       catch (error) { return { url: artifactUrl(id), view_url: this.#viewUrl(id), error: { code: 'partial_write', message: 'Files were written but capabilities were not confirmed. Read before retrying.', }, cause: errorBody(error), written, partial: true }; }
     }
+    // A page runs with no build step: say what its HTML loads from other sites, against this site's CDNs, and which of
+    // those versions float (#114), as the daemon does for this computer. Nothing is refused or rewritten.
+    const loads = artifact.type === PAGE_TYPE
+      ? plan.flatMap(({ clean, bytes }) => (bytes !== null && /\.html?$/i.test(clean)
+        ? pageDependencyNotes(clean, pageDependencies(new TextDecoder().decode(bytes)), { cdnOrigins: this.#ctx.config.pageCdnOrigins ?? [] })
+        : []))
+      : [];
+    const notes = [...(changed.length ? [changedNote(changed.length)] : []), ...loads];
     const result: ToolCallResult = {
       url: artifactUrl(id),
       written,
       ...(capabilities ? { capabilities } : {}),
       view_url: this.#viewUrl(id),
-      ...(changed.length ? { changed_files: changed, notes: [changedNote(changed.length)] } : {}),
+      ...(changed.length ? { changed_files: changed } : {}),
+      ...(notes.length ? { notes } : {}),
     };
     if (args.check) {
       try {
