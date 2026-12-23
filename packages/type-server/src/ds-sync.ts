@@ -77,9 +77,25 @@ export function sourceFolder(source: string): string {
   }
 }
 
-/** A short, stable token for a source system's folder: a sync that names it copies from that folder only. */
-export function sourceToken(source: string): string {
-  return createHash('sha256').update(sourceFolder(source)).digest('hex').slice(0, 32);
+/**
+ * A short, stable token for what a sync of one copy would do now: the source
+ * folder (links resolved), the sorted files it would copy with the sha256 of
+ * each source file's bytes, and the sorted files gone from the source. A sync
+ * that names it copies only while all of that is still the same.
+ */
+export function syncToken(diff: SystemDiff): string {
+  const project = diff.source ? join(diff.source, 'project') : '';
+  const changed = [...diff.changed].sort().map((rel) => {
+    let sha = '';
+    try {
+      sha = createHash('sha256').update(readFileSync(join(project, ...rel.split('/')))).digest('hex');
+    } catch {
+      // Unreadable now: the empty fingerprint still changes the token once it is readable again.
+    }
+    return [rel, sha];
+  });
+  const removed = [...diff.removed].sort();
+  return createHash('sha256').update(JSON.stringify({ source: diff.source ? sourceFolder(diff.source) : null, changed, removed })).digest('hex').slice(0, 32);
 }
 
 /** The title in a source system's `project/design-system.json`, when it has one. */
@@ -94,7 +110,7 @@ export function sourceTitle(source: string): string | undefined {
   }
 }
 
-/** A sync named a source other than the one the record now leads to: nothing was copied. */
+/** A sync named a source folder or changes other than the ones it would copy now: nothing was copied. */
 export class SourceChangedError extends Error {}
 
 /** The index's `designSystems` entries that name a usable folder. */
@@ -281,9 +297,10 @@ function stamp(project: string, indexFile: string, updates: Map<string, { copied
  * Copies every changed file again (bytes as they are), then stamps the
  * records that changed and records which of the copy's files came from the
  * source (`files`). A record whose files and copy are unchanged is left as
- * it is. `check`: only compare. `sourceToken`: copy only when every source
- * found has that {@link sourceToken}; otherwise throw
- * {@link SourceChangedError} before copying anything.
+ * it is. `check`: only compare. `sourceToken`: copy only when every copy's
+ * {@link syncToken} is that token (the same source folder, files to copy,
+ * their source bytes and files gone from the source); otherwise throw
+ * {@link SourceChangedError} before copying or stamping anything.
  */
 export function syncSystems(root: string, type: TypeName, opts: { namespace?: string; from?: string; check?: boolean; sourceToken?: string } = {}): SyncResult[] {
   const indexFile = SYSTEM_RECORD_INDEX[type];
@@ -292,7 +309,7 @@ export function syncSystems(root: string, type: TypeName, opts: { namespace?: st
   const comparisons = compareAll(project, root, indexFile, opts.namespace, opts.from);
   if (!opts.check && opts.sourceToken !== undefined) {
     for (const { diff } of comparisons) {
-      if (!diff.source || sourceToken(diff.source) !== opts.sourceToken) throw new SourceChangedError(`The source of ds/${diff.namespace}/ is not the one that was confirmed${diff.source ? ` (it is now ${sourceFolder(diff.source)})` : ''}. Nothing was copied.`);
+      if (!diff.source || syncToken(diff) !== opts.sourceToken) throw new SourceChangedError(`The source of ds/${diff.namespace}/ or its changes are not the ones that were confirmed${diff.source ? ` (it is now ${sourceFolder(diff.source)}, ${diff.changed.length} changed)` : ''}. Nothing was copied.`);
     }
   }
   const results: SyncResult[] = [];

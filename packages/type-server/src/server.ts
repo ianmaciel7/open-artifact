@@ -38,7 +38,7 @@ import { ARTIFACT_ID, DATA_REFRESH_ACTION, SHELL_PARAMS, shellComputer, shellPat
 import { refreshDataSnapshot } from './data.ts';
 import { groupUploadRecord, prepareSystemUpload, systemUploadLimit } from './design-system-upload.ts';
 import type { StoredBlob } from './store.ts';
-import { SourceChangedError, sourceFolder, sourceTitle, sourceToken, syncSystems } from './ds-sync.ts';
+import { SourceChangedError, sourceFolder, sourceTitle, syncSystems, syncToken } from './ds-sync.ts';
 import { randomBytes } from 'node:crypto';
 import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
@@ -1503,11 +1503,13 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         if (method !== 'POST') throw new HttpError(405, 'invalid', 'POST required.');
         const { namespace, action, sourceToken: confirmed } = await readJson<{ namespace?: unknown; action?: unknown; sourceToken?: unknown }>(req, 1024);
         if (typeof namespace !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(namespace) || (action !== 'sync' && action !== 'status')) throw new HttpError(400, 'invalid', 'Invalid system copy request.');
-        // A sync copies only from the source folder the owner was shown (`status` names it and its token).
-        if (action === 'sync' && (typeof confirmed !== 'string' || !confirmed)) throw new HttpError(409, 'conflict', 'Check the source first: a sync names the source folder it was shown.');
-        const [diff] = await artifact.run(async () => {
+        // A sync copies only the changes the owner was shown, from the folder shown (`status` names them in its token).
+        if (action === 'sync' && (typeof confirmed !== 'string' || !confirmed)) throw new HttpError(409, 'conflict', 'Check the source first: a sync names the changes it was shown.');
+        const [diff, token] = await artifact.run(async () => {
           try {
-            return syncSystems(artifact.root, 'design', { namespace, check: action === 'status', ...(action === 'sync' ? { sourceToken: confirmed as string } : {}) });
+            const [result] = syncSystems(artifact.root, 'design', { namespace, check: action === 'status', ...(action === 'sync' ? { sourceToken: confirmed as string } : {}) });
+            // The token of what a sync would do now, taken in the same lock as the comparison it describes.
+            return [result, result?.source ? syncToken({ ...result, changed: result.changed.filter((rel) => !result.copied.includes(rel)) }) : undefined] as const;
           } catch (error) {
             if (error instanceof SourceChangedError) throw new HttpError(409, 'conflict', error.message);
             throw error;
@@ -1517,7 +1519,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         const removed = diff?.removed.length ?? 0;
         const state = !diff || diff.skipped ? 'unavailable' : diff.missing ? 'missing' : changed || removed ? 'behind' : 'current';
         const title = diff?.source ? sourceTitle(diff.source) : undefined;
-        const source = diff?.source ? { source: sourceFolder(diff.source), ...(title ? { sourceTitle: title } : {}), sourceToken: sourceToken(diff.source) } : {};
+        const source = diff?.source && token ? { source: sourceFolder(diff.source), ...(title ? { sourceTitle: title } : {}), sourceToken: token } : {};
         return sendJson(res, 200, { state, changed, removed, ...source });
       }
       case API.session: {

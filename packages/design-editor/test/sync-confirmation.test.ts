@@ -20,6 +20,12 @@ describe('Sync confirmation', () => {
     assert.equal(text?.system, 'Untitled design system');
   });
 
+  it('counts the files gone from the source that the sync leaves in the copy, as the token covers them', () => {
+    assert.equal(syncConfirmation('acme', { changed: 2, removed: 0, source: '/x', sourceToken: 'abc' })?.note, undefined);
+    assert.equal(syncConfirmation('acme', { changed: 2, removed: 1, source: '/x', sourceToken: 'abc' })?.note, '1 file gone from the source stays in the copy.');
+    assert.equal(syncConfirmation('acme', { changed: 1, removed: 3, source: '/x', sourceToken: 'abc' })?.note, '3 files gone from the source stay in the copy.');
+  });
+
   it('offers nothing to confirm without a source folder and its token', () => {
     assert.equal(syncConfirmation('acme', { changed: 1 }), null);
     assert.equal(syncConfirmation('acme', { changed: 1, source: '/x' }), null);

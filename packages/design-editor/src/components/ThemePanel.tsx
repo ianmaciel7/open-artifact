@@ -82,7 +82,7 @@ function CopyStatus({ system }: { system: InstalledSystem }) {
     return () => { active = false; window.removeEventListener('focus', refresh); };
   }, [copy, system.namespace, system.copiedAt]);
   if (!copy) return null;
-  // Sync asks first: it checks the source again and names the folder it would copy from.
+  // Sync asks first: it checks the source again and names the folder and the changes it would copy.
   const ask = async () => {
     setBusy(true);
     try {
@@ -101,7 +101,7 @@ function CopyStatus({ system }: { system: InstalledSystem }) {
       setStatus(await copy(system.namespace, 'sync', confirmed.sourceToken));
       setError('');
     } catch (e) {
-      setError((e as { code?: unknown }).code === 'conflict' ? 'The source folder changed. Sync again to check it.' : 'Could not sync this copy.');
+      setError((e as { code?: unknown }).code === 'conflict' ? 'The source changed since it was checked. Sync again to check it.' : 'Could not sync this copy.');
       copy(system.namespace, 'status').then(setStatus, () => undefined);
     }
     finally { setBusy(false); }
@@ -122,6 +122,7 @@ function CopyStatus({ system }: { system: InstalledSystem }) {
         <p className="text-[13px]">{text.system}</p>
         <p className="break-all font-mono text-[12px] leading-5 text-fg-muted">{text.folder}</p>
       </div> : null}
+      {text?.note ? <p className="mt-2 text-[12px] text-fg-muted">{text.note}</p> : null}
     </Dialog>
   </div>;
 }

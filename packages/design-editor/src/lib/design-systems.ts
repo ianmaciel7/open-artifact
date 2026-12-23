@@ -226,15 +226,22 @@ export interface SyncConfirmation {
   system: string;
   /** The source folder on this computer. */
   folder: string;
+  /** The files gone from the source, which the sync leaves in the copy, when there are any. */
+  note?: string;
 }
 
-/** The confirmation for syncing `ds/<namespace>/`, or null when no source folder (and its token) was found. */
-export function syncConfirmation(namespace: string, status: { changed: number; source?: string; sourceTitle?: string; sourceToken?: string }): SyncConfirmation | null {
+/**
+ * The confirmation for syncing `ds/<namespace>/`, or null when no source folder (and its token) was found.
+ * Its counts are the status's, which its token covers: a sync whose changes differ from them copies nothing.
+ */
+export function syncConfirmation(namespace: string, status: { changed: number; removed?: number; source?: string; sourceTitle?: string; sourceToken?: string }): SyncConfirmation | null {
   if (!status.source || !status.sourceToken) return null;
+  const removed = status.removed ?? 0;
   return {
     title: 'Sync from source?',
     description: `Copies ${status.changed} changed file${status.changed === 1 ? '' : 's'} into project/ds/${namespace}/ from this design system:`,
     system: status.sourceTitle || 'Untitled design system',
     folder: status.source,
+    ...(removed > 0 ? { note: `${removed} file${removed === 1 ? '' : 's'} gone from the source ${removed === 1 ? 'stays' : 'stay'} in the copy.` } : {}),
   };
 }

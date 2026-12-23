@@ -1,7 +1,8 @@
 /**
  * The design page's Sync of an installed design system (`_api/design/system-copy`):
- * `status` names the source folder it would copy from and a token for it, and
- * `sync` copies only with the token of the source it resolves now.
+ * `status` names the source folder it would copy from and a token for it and
+ * the changes it would copy, and `sync` copies only while the source folder
+ * and those changes are still the ones the token names.
  */
 
 import assert from 'node:assert/strict';
@@ -11,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { createTypeServer, type TypeServer } from '../src/index.ts';
+import { syncSystems, syncToken } from '../src/ds-sync.ts';
 
 interface Status {
   state: string;
@@ -36,7 +38,8 @@ describe('design system copy (Theme tab Sync)', () => {
   let server: TypeServer;
   let page: string;
 
-  const copied = (): Promise<string> => readFile(join(root, 'project', 'ds', 'acme', 'tokens.json'), 'utf8');
+  const copied = (file = 'tokens.json'): Promise<string> => readFile(join(root, 'project', 'ds', 'acme', file), 'utf8');
+  const canvasJson = (): Promise<string> => readFile(join(root, 'project', 'canvas.json'), 'utf8');
   const point = async (artifact: string): Promise<void> => {
     const file = join(root, 'project', 'canvas.json');
     const canvas = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
@@ -61,9 +64,9 @@ describe('design system copy (Theme tab Sync)', () => {
   });
 
   beforeEach(async () => {
-    await writeFiles(acme, { 'project/design-system.json': '{"v":1,"title":"Acme Brand"}', 'project/tokens.json': '{"color":"acme-new"}' });
+    await writeFiles(acme, { 'project/design-system.json': '{"v":1,"title":"Acme Brand"}', 'project/tokens.json': '{"color":"acme-new"}', 'project/tokens.css': ':root{--color:old}' });
     await writeFiles(other, { 'project/design-system.json': '{"v":1,"title":"Other System"}', 'project/tokens.json': '{"color":"other"}' });
-    await writeFiles(join(root, 'project'), { 'ds/acme/tokens.json': '{"color":"old"}' });
+    await writeFiles(join(root, 'project'), { 'ds/acme/tokens.json': '{"color":"old"}', 'ds/acme/tokens.css': ':root{--color:old}' });
     await point(acme);
   });
 
@@ -108,5 +111,40 @@ describe('design system copy (Theme tab Sync)', () => {
     assert.equal(sync.status, 200);
     assert.equal(sync.body.state, 'current');
     assert.equal(await copied(), '{"color":"acme-new"}');
+  });
+
+  it('copies nothing when the same source gains another changed file after status', async () => {
+    const { body } = await call({ action: 'status' });
+    assert.equal(body.changed, 1);
+    const before = await canvasJson();
+    await writeFile(join(acme, 'project', 'tokens.css'), ':root{--color:acme-new}');
+    const sync = await call({ action: 'sync', sourceToken: body.sourceToken });
+    assert.equal(sync.status, 409);
+    assert.equal(sync.body.code, 'conflict');
+    assert.equal(await copied(), '{"color":"old"}');
+    assert.equal(await copied('tokens.css'), ':root{--color:old}');
+    assert.equal(await canvasJson(), before, 'the record is not stamped either');
+    const again = await call({ action: 'status' });
+    assert.equal(again.body.changed, 2, 'a new check shows both changes');
+    assert.notEqual(again.body.sourceToken, body.sourceToken);
+  });
+
+  it('copies nothing when a confirmed file changes again after status', async () => {
+    const { body } = await call({ action: 'status' });
+    await writeFile(join(acme, 'project', 'tokens.json'), '{"color":"acme-newer"}');
+    const sync = await call({ action: 'sync', sourceToken: body.sourceToken });
+    assert.equal(sync.status, 409);
+    assert.equal(await copied(), '{"color":"old"}');
+  });
+
+  it('copies exactly the files the confirmed status listed', async () => {
+    const [diff] = syncSystems(root, 'design', { namespace: 'acme', check: true });
+    assert.deepEqual(diff?.changed, ['tokens.json']);
+    const { body } = await call({ action: 'status' });
+    assert.equal(body.sourceToken, syncToken(diff!), 'status gives the token of what it compared');
+    const [result] = syncSystems(root, 'design', { namespace: 'acme', sourceToken: body.sourceToken });
+    assert.deepEqual(result?.copied, ['tokens.json']);
+    assert.equal(await copied(), '{"color":"acme-new"}');
+    assert.equal(await copied('tokens.css'), ':root{--color:old}');
   });
 });

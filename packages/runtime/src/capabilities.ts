@@ -169,7 +169,11 @@ export interface SystemCopyStatus {
   source?: string;
   /** The title in that folder's `design-system.json`, when it has one. */
   sourceTitle?: string;
-  /** Names that folder: a sync passes it back and copies only while the record still leads there. */
+  /**
+   * Names that folder and the changes counted here (the files to copy, each
+   * source file's bytes, the files gone from the source): a sync passes it
+   * back and copies only while all of them are still the same.
+   */
   sourceToken?: string;
 }
 
@@ -177,7 +181,8 @@ export interface ArtifactCapability {
   /**
    * Compare or refresh an installed design system from its recorded source.
    * `sync` takes the `sourceToken` of the `status` the owner confirmed, and is
-   * refused (`conflict`, nothing copied) when the source is now another folder.
+   * refused (`conflict`, nothing copied) when the source is now another folder
+   * or its changes differ from the ones that status counted.
    */
   systemCopy?(namespace: string, action: 'status' | 'sync', sourceToken?: string): Promise<SystemCopyStatus>;
   /** Stable artifact id. */
