@@ -4,13 +4,17 @@
  * opens its section and scrolls to it.
  */
 
-import { Blocks, BookOpen, Circle, Files, Image, Layers, Palette, Ruler, Search, Square, Type, X } from 'lucide-react';
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { Blocks, BookOpen, ChevronRight, Circle, Files, Image, Layers, Palette, Ruler, Search, Square, Type, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { familyTitle } from '@openartifactsai/design-system-core';
 import { cn, isComposingKey } from '@openartifactsai/ui';
 import { useModel, type SystemModel } from '../state/model.ts';
 import { anchorId, useView, type Focus, type SectionId } from '../state/view.ts';
 import { focusSection } from './keys.ts';
+import { ComponentTree } from './ComponentTree.tsx';
+import { useGroups } from '../state/groups.ts';
+import { maybeSession } from '../services/session.ts';
 import { MOD } from '@openartifactsai/editor-kit';
 
 interface NavItem {
@@ -112,6 +116,11 @@ export function Nav() {
   const results = useRef<HTMLDivElement>(null);
   const listId = 'ds-nav-items';
   const close = () => setExpanded(false);
+  const treeOpen = useGroups((s) => s.open);
+  const artifactId = maybeSession()?.artifact.id;
+  useEffect(() => {
+    if (artifactId) useGroups.getState().load(artifactId);
+  }, [artifactId]);
 
   return (
     <nav data-ds-nav aria-label="Sections" className="relative z-20 flex shrink-0 flex-col border-b border-line bg-surface md:w-60 md:border-r md:border-b-0">
@@ -187,7 +196,7 @@ export function Nav() {
         ) : (
           <ul className="flex flex-col gap-px">
             {items.map((item) => (
-              <li key={item.id}>
+              <li key={item.id} className="relative">
                 <button
                   type="button"
                   onClick={(event) => {
@@ -206,6 +215,36 @@ export function Nav() {
                   <span className="flex-1 truncate text-left">{item.label}</span>
                   {item.id === 'files' && item.count ? <span className="text-[11px] tabular-nums text-fg-subtle">{item.count}</span> : null}
                 </button>
+                {item.id === 'components' && item.count ? (
+                  <>
+                    <button
+                      type="button"
+                      data-ds-tree-toggle
+                      aria-label="Component groups"
+                      aria-expanded={treeOpen}
+                      onClick={() => useGroups.getState().setOpen(!treeOpen)}
+                      onKeyDown={(event) => {
+                        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                        event.preventDefault();
+                        useGroups.getState().setOpen(event.key === 'ArrowRight');
+                      }}
+                      className="absolute right-1 top-1 flex size-6 items-center justify-center rounded text-fg-subtle hover:text-fg"
+                    >
+                      <ChevronRight aria-hidden="true" className={cn('size-3.5', treeOpen && 'rotate-90')} />
+                    </button>
+                    {treeOpen ? (
+                      <ComponentTree
+                        components={model.components}
+                        onPick={(anchor, keyboard) => {
+                          // Render the section first, so keyboard activation can move focus into it.
+                          flushSync(() => go('components', anchor));
+                          if (keyboard) document.getElementById(anchor)?.focus({ preventScroll: true });
+                          close();
+                        }}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
               </li>
             ))}
           </ul>

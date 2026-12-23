@@ -3,10 +3,12 @@
  * (editable in place) and the props read from its type declaration.
  */
 
-import { Bot, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { Bot, ChevronRight, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { componentProps, type ComponentInfo, type PropInfo } from '@openartifactsai/design-system-core';
 import { Button, cn, CommitInput, Popover, Segmented, SelectInput, SwitchInput, TextInput } from '@openartifactsai/ui';
+import { groupComponents } from '../lib/component-groups.ts';
+import { useGroups } from '../state/groups.ts';
 import { controlFor, initialProps, type PropControl } from '../lib/live-props.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { useFiles } from '../state/files.ts';
@@ -164,6 +166,7 @@ function ComponentCard({ component, readOnly }: { component: ComponentInfo; read
     <article
       id={anchorId('component', component.name)}
       {...focus}
+      tabIndex={-1}
       className="group overflow-hidden rounded-xl border border-line bg-surface data-[focused]:border-accent data-[focused]:ring-2 data-[focused]:ring-accent/30"
     >
       <header className="flex items-center gap-3 border-b border-line px-4 py-2.5">
@@ -231,15 +234,8 @@ export function Components() {
   const { components, index, files, tokens } = useModel();
   const theme = useView((s) => s.theme);
   const readOnly = useFiles((s) => s.readOnly);
-  const groups = useMemo(() => {
-    const out = new Map<string, ComponentInfo[]>();
-    for (const component of components) {
-      const group = component.group ?? (component.page ? 'Pages' : 'Components');
-      out.set(group, [...(out.get(group) ?? []), component]);
-    }
-    return [...out];
-  }, [components]);
-
+  const groups = useMemo(() => groupComponents(components), [components]);
+  const collapsed = useGroups((s) => s.collapsed);
   return (
     <div>
       <PageHeader
@@ -263,16 +259,44 @@ export function Components() {
         }
       />
       {components.length ? (
-        groups.map(([group, list]) => (
-          <section key={group} className="mb-10">
-            {groups.length > 1 ? <h2 className="mb-3 text-[13px] font-semibold uppercase tracking-wide text-fg-subtle">{group}</h2> : null}
-            <div className="flex flex-col gap-6">
-              {list.map((component) => (
-                <ComponentCard key={component.name} component={component} readOnly={readOnly} />
-              ))}
-            </div>
-          </section>
-        ))
+        groups.map(({ name, components: list }) => {
+          // A single group has no heading to open it again, so it never collapses.
+          const headed = groups.length > 1;
+          const hidden = headed && collapsed.includes(name);
+          const listId = anchorId('group-list', name);
+          return (
+            <section key={name} data-component-group={name} className={hidden ? 'mb-3' : 'mb-10'}>
+              {headed ? (
+                <h2 className={cn('text-[13px] font-semibold uppercase tracking-wide text-fg-subtle', !hidden && 'mb-3')}>
+                  <button
+                    type="button"
+                    id={anchorId('group', name)}
+                    aria-expanded={!hidden}
+                    aria-controls={listId}
+                    onClick={() => useGroups.getState().toggle(name)}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                      event.preventDefault();
+                      useGroups.getState().toggle(name, event.key === 'ArrowRight');
+                    }}
+                    className="flex items-center gap-1 rounded uppercase hover:text-fg"
+                  >
+                    <ChevronRight aria-hidden="true" className={cn('size-3.5', !hidden && 'rotate-90')} />
+                    {name}
+                  </button>
+                </h2>
+              ) : null}
+              {/* Hidden, not unmounted: previews and unsaved prop values survive. */}
+              <div id={listId} hidden={hidden}>
+                <div className="flex flex-col gap-6">
+                  {list.map((component) => (
+                    <ComponentCard key={component.name} component={component} readOnly={readOnly} />
+                  ))}
+                </div>
+              </div>
+            </section>
+          );
+        })
       ) : (
         <p className="text-[13px] text-fg-subtle">No components. Ask the agent to add them from your code or design files.</p>
       )}

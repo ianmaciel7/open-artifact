@@ -2,10 +2,12 @@
 
 import { MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { TOKEN_NAME, addEntry, cleanName, familyEntries, freeTokenName, removeEntry, renameEntry, type RawEntry } from '@openartifactsai/design-system-core';
 import { Button, Dialog, Menu, MenuItem, IconButton, TextInput, cn, toast, isComposingKey } from '@openartifactsai/ui';
 import { useFiles } from '../state/files.ts';
 import { useModel } from '../state/model.ts';
+import { useGroups } from '../state/groups.ts';
 import { anchorId, useView, type Focus } from '../state/view.ts';
 import { editTokens } from '../services/edit.ts';
 import { serializeAnchor } from '../lib/comment-anchors.ts';
@@ -130,8 +132,13 @@ export function useAnchor(): void {
   useEffect(() => {
     if (!anchor) return;
     const frame = requestAnimationFrame(() => {
+      // A newer anchor replaced this one before React cancelled the frame: leave it to its own effect.
+      if (useView.getState().anchor !== anchor) return;
       const element = document.getElementById(anchor);
       if (element) {
+        // A target inside a collapsed component group opens its group first.
+        const group = element.closest<HTMLElement>('[data-component-group]')?.dataset.componentGroup;
+        if (group !== undefined) flushSync(() => useGroups.getState().toggle(group, true));
         element.scrollIntoView({ block: anchor.startsWith('ds-page-') ? 'start' : 'center' });
         if (!anchor.startsWith('ds-page-')) element.animate([{ boxShadow: '0 0 0 3px var(--color-accent, #3b82f6)' }, { boxShadow: '0 0 0 0 transparent' }], { duration: 1400, easing: 'ease-out' });
       }

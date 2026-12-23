@@ -29,6 +29,7 @@ hand** goes to its sections, where you add colors, type, spacing and assets your
 
 ### Browse, edit & apply across artifacts
 - **Keyboard navigation**: Press Enter on a section in the navigation list to focus that section. While focus is in the navigation or content, press Control+F6 (Command+F6 on Mac) to move between the current section and its navigation entry.
+- **Component groups**: The Components view groups components by `<!-- @dsCard group="…" -->` (unmarked ones fall under **Components**, or **Pages** for pages). With more than one group, each heading collapses and expands it (Enter/Space, or ←/→). The chevron next to **Components** in the navigation lists the groups with their counts and components, with **Expand all** and **Collapse all**; picking one scrolls to it, and search opens a collapsed group to show its result. The choice is remembered in this browser for each artifact.
 - **Edit tokens live**: Adjust hex/oklch colors, check contrast ratios across Light/Dark themes, tweak type scale/spacing, or drop brand media into asset groups.
 - **Reuse in other artifacts**: When creating a deck, UI design, dashboard, or film, tell your agent *"use our Acme design system"*.
 - **Keep in sync**: If a system is synced from code (`"editing": "code"`), edit the source code and ask your agent to re-sync.

@@ -326,6 +326,56 @@ editorSuite({
       }
     });
 
+    it('collapses 120 components in 9 groups from the sidebar and the view, reveals a search hit and remembers it', T, async () => {
+      const { root, url } = await ctx.openNew('component-groups');
+      for (let i = 0; i < 120; i++) {
+        const name = `Item${String(i).padStart(3, '0')}`;
+        const dir = path.join(root, 'project', 'components', name);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'preview.html'), `<!-- @dsCard group="Group ${i % 8}" -->\n<p>${name}</p>\n`);
+      }
+      const browser = await ctx.browser();
+      let page = await browser.load(url, { ready: textIn('Warm paper surfaces') });
+      const card = name => `document.getElementById('ds-component-${name}')`;
+      const shown = name => `${card(name)}?.checkVisibility() === true`;
+      const heading = `document.getElementById('ds-group-Group%200')`;
+      const row = `[...document.querySelectorAll('[data-ds-nav] button')].find(b => b.textContent === 'Group 015')`;
+      try {
+        await clickOn(page, `document.querySelector('[data-ds-tree-toggle]')`, 'Component groups');
+        // 8 marked groups and the default one, which holds the fixture's Button.
+        assert.ok(await page.waitFor(`document.querySelectorAll('[data-tree-group]').length === 9`, 8000));
+        await clickOn(page, `[...document.querySelectorAll('[data-ds-nav] button')].find(b => b.textContent === 'Collapse all')`, 'Collapse all');
+        assert.ok(await page.waitFor(`${card('Item000')} && !(${shown('Item000')}) && ${heading}.getAttribute('aria-expanded') === 'false'`, 8000));
+        // Keyboard: → opens, ← closes, Enter opens again; sidebar and view stay in step.
+        await page.evaluate(`${heading}.focus()`);
+        await page.press('ArrowRight');
+        assert.ok(await page.waitFor(shown('Item000'), 8000), '→ expands');
+        await page.press('ArrowLeft');
+        assert.ok(await page.waitFor(`!(${shown('Item000')})`, 8000), '← collapses');
+        await page.press('Enter');
+        assert.ok(await page.waitFor(`${shown('Item000')} && document.querySelector('[aria-label="Group 0 group"]').getAttribute('aria-expanded') === 'true'`, 8000), 'Enter expands');
+        // A component picked from the sidebar, in a group collapsed in between, opens the group.
+        await clickOn(page, row, 'Group 0 row');
+        await page.evaluate(`${heading}.click()`);
+        await page.evaluate(`(() => {
+          const input = document.querySelector('[data-search]');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Item009');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await clickOn(page, `[...document.querySelectorAll('[data-ds-nav] li button')].find(b => b.textContent.startsWith('Item009'))`, 'search hit');
+        assert.ok(await page.waitFor(shown('Item009'), 8000), 'the search hit opens its group');
+        assert.deepEqual(page.problems, []);
+        await page.close();
+        page = await browser.load(url, { ready: textIn('Warm paper surfaces') });
+        assert.ok(await page.waitFor(`${shown('Item009')} && ${card('Item002')} && !(${shown('Item002')})`, 8000), 'remembered after reload');
+        await page.evaluate(`[...document.querySelectorAll('[data-tree-item]')].find(b => b.textContent === 'Item009').focus()`);
+        await page.press('Enter');
+        assert.ok(await page.waitFor(`document.activeElement === ${card('Item009')}`, 8000), 'keyboard activation moves into the card');
+      } finally {
+        await page.close();
+      }
+    });
+
     it('creates from selected brand files after the asset record is saved', T, async () => {
       const root = path.join(tmpDir('ds-intake'), 'Brand intake');
       fs.mkdirSync(root);
