@@ -82,6 +82,24 @@ export function currentLook(memory: ThemeMemory | null): string {
   return memory?.recent[0]?.look ?? ORIGINAL_LOOK;
 }
 
+/**
+ * Whether the deck wears a design system's look that the Looks list (`shown`,
+ * the ids of its tiles) no longer offers: its system was removed, or its copy
+ * cannot be read. The deck's own look is never gone.
+ */
+export function lookGone(shown: readonly string[], current: string): boolean {
+  return current !== ORIGINAL_LOOK && !shown.includes(current);
+}
+
+/**
+ * The tile that takes the Looks list's tab stop: the current look when the
+ * list shows it, otherwise the first tile (null for an empty list), so the
+ * list can always be reached with Tab.
+ */
+export function lookTabStop(shown: readonly string[], current: string): string | null {
+  return shown.includes(current) ? current : (shown[0] ?? null);
+}
+
 /** Memory after `applied` became the current look: it goes first, the previous current second. */
 export function nextMemory(memory: ThemeMemory | null, original: LookEntry, applied: LookEntry): ThemeMemory {
   const previous = memory?.recent ?? [];
