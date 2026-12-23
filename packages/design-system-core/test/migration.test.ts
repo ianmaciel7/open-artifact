@@ -91,3 +91,59 @@ describe('regenerating a system that came from elsewhere', () => {
     }
   });
 });
+
+describe('a file at a card name the last generate did not write', () => {
+  /** A system generated once, with Button and the Logos group, then given files by hand or by an import. */
+  const generated = (): Map<string, string> => {
+    const files = new Map([
+      ['design-system.json', JSON.stringify({ ...emptySystemIndex('Acme UI'), namespace: 'Acme' })],
+      ['components/bundle.js', BUNDLE],
+      ['components/Button/preview.html', '<!-- @dsCard height=120 group="Actions" -->\n<div></div>\n'],
+      ['components/Badge/preview.html', '<!-- @dsCard height=80 group="Display" -->\n<div></div>\n'],
+      ['assets/Logos/mark.svg', '<svg/>'],
+    ]);
+    apply(files, generateSystemFiles({ files }));
+    assert.ok(files.has('api/components/Badge.md') && files.has('api/assets/Logos.md'));
+    return files;
+  };
+
+  it('keeps a component or asset card name that the previous manifest never listed', () => {
+    const files = generated();
+    files.set('api/components/Notes.md', '# Notes\n\nWhy the components are named so (imported).\n');
+    files.set('api/assets/Brand.md', '# Brand\n\nHow to use the brand (imported).\n');
+    const out = generateSystemFiles({ files });
+    assert.ok(!('api/components/Notes.md' in out), 'Notes was never a component of this system');
+    assert.ok(!('api/assets/Brand.md' in out), 'Brand was never an asset group of this system');
+    apply(files, out);
+    assert.deepEqual(changes(files, generateSystemFiles({ files })), []);
+  });
+
+  it('still removes the card of a component or asset group the previous manifest listed', () => {
+    const files = generated();
+    files.delete('components/Badge/preview.html');
+    files.delete('assets/Logos/mark.svg');
+    const out = generateSystemFiles({ files });
+    assert.equal(out['api/components/Badge.md'], null);
+    assert.equal(out['api/assets/Logos.md'], null);
+  });
+
+  it('applies the same rule to cards the page lists but has not read', () => {
+    const files = generated();
+    files.delete('components/Badge/preview.html');
+    const out = generateSystemFiles({ files, listed: ['api/components/Notes.md', 'api/components/Badge.md'] });
+    assert.ok(!('api/components/Notes.md' in out));
+    assert.equal(out['api/components/Badge.md'], null);
+  });
+
+  it('writes manifest.json last, so a run stopped part way removes the stale cards when run again', () => {
+    const files = generated();
+    files.delete('components/Badge/preview.html');
+    const out = generateSystemFiles({ files });
+    assert.equal(Object.keys(out).at(-1), 'manifest.json');
+    // Stopped before manifest.json was written: every other change applied, the old manifest kept.
+    const { 'manifest.json': _manifest, ...rest } = out;
+    const stopped = new Map(files);
+    apply(stopped, { ...rest, 'api/components/Badge.md': stopped.get('api/components/Badge.md')! });
+    assert.equal(generateSystemFiles({ files: stopped })['api/components/Badge.md'], null);
+  });
+});

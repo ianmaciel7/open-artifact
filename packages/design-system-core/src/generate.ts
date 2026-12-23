@@ -304,6 +304,11 @@ function assetsCard({ index, files }: GenerateInput): string {
   return `${lines.join('\n').trimEnd()}\n`;
 }
 
+/** The file name, without `.md`, of an asset group's card under `api/assets/` (a later group of the same name adds `-2`, `-3`…). */
+function assetCardSlug(name: string): string {
+  return name.replace(/[^A-Za-z0-9_.]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'group';
+}
+
 /** The token card's project path. */
 const TOKENS_CARD = 'api/tokens.md';
 
@@ -318,7 +323,7 @@ export function buildApiCards(input: GenerateInput): Record<string, string> {
   if (hasAssets) cards['api/assets.md'] = assetsCard(input);
   const groupPaths = new Set<string>();
   for (const group of groups) {
-    const slug = group.name.replace(/[^A-Za-z0-9_.]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'group';
+    const slug = assetCardSlug(group.name);
     let path = `api/assets/${slug}.md`;
     for (let n = 2; groupPaths.has(path.toLowerCase()); n++) path = `api/assets/${slug}-${n}.md`;
     groupPaths.add(path.toLowerCase());
@@ -369,6 +374,29 @@ export function isGeneratedPath(path: string): boolean {
 }
 
 /**
+ * Whether a stale card at a generated name was written by a generate, by what the previous `manifest.json` says it
+ * listed: a component card for a component it named, an asset card for an asset group it named. A file at such a
+ * name that the last generate never wrote (notes brought by an import, `api/components/Notes.md`) is a person's and is
+ * kept. Without a readable previous manifest that lists components, nothing proves either way, and the card name alone
+ * decides, as it always has. Fixed cards (`api/README.md`, `api/icons.md`…) are always the generator's.
+ */
+function wroteStaleCard(previous: Partial<SystemManifest> | undefined): (path: string) => boolean {
+  if (!previous || !Array.isArray(previous.components)) return () => true;
+  const names = (list: unknown): string[] => Array.isArray(list)
+    ? list.flatMap((entry) => entry && typeof entry === 'object' && typeof (entry as { name?: unknown }).name === 'string' ? [(entry as { name: string }).name] : [])
+    : [];
+  const components = new Set(names(previous.components));
+  const slugs = new Set(names(previous.assetGroups).map((name) => assetCardSlug(name).toLowerCase()));
+  return (path) => {
+    const component = /^api\/components\/([^/]+)\.md$/.exec(path);
+    if (component) return components.has(component[1]!);
+    const asset = /^api\/assets\/([^/]+)\.md$/.exec(path);
+    if (asset) return slugs.has(asset[1]!.toLowerCase()) || slugs.has(asset[1]!.replace(/-\d+$/, '').toLowerCase());
+    return true;
+  };
+}
+
+/**
  * True when the parsed index is a system kept in files that the generator may write over: it has the marker,
  * this version with layout `"files"` ({@link indexVersionProblem}) and no content envelope still to unpack.
  * Anything else is left as it is, as the page leaves it read-only: a legacy or partly converted index, and
@@ -398,8 +426,9 @@ export interface GenerateFilesInput {
 /**
  * Every generated file as it should be now: `tokens.css`, `manifest.json`,
  * the `api/` cards and the README with its usage block. `null` removes a
- * file (an `api/` card of a component or asset group that is gone; other
- * files under `api/` are left alone, see {@link isGeneratedPath}). Returns
+ * file (an `api/` card of a component or asset group that is gone and that
+ * the previous `manifest.json` listed; other files under `api/` are left
+ * alone, see {@link isGeneratedPath}). `manifest.json` comes last. Returns
  * nothing when there is no readable index, when the index is not yet a
  * system kept in files, or when it is of a later version than this one
  * reads ({@link isGeneratableIndex}): nothing is written over a legacy
@@ -438,17 +467,22 @@ export function generateSystemFiles({ files, fallbackTitle, listed = [] }: Gener
   } catch {
     previous = undefined;
   }
-  out['manifest.json'] = `${JSON.stringify(buildManifest(index, files, previous), null, 2)}\n`;
+  // Written last, in this order: a run stopped part way keeps the previous manifest, which still proves which stale
+  // cards the generator wrote, so running it again removes them.
+  const manifest = `${JSON.stringify(buildManifest(index, files, previous), null, 2)}\n`;
 
   const cards = buildApiCards(input);
-  for (const path of [...files.keys(), ...listed]) if (isGeneratedPath(path) && path.startsWith('api/') && !(path in cards)) out[path] = null;
+  const wrote = wroteStaleCard(previous);
+  for (const path of [...files.keys(), ...listed]) {
+    if (isGeneratedPath(path) && path.startsWith('api/') && !(path in cards) && wrote(path)) out[path] = null;
+  }
   Object.assign(out, cards);
   if (error) {
     delete out[TOKENS_CARD];
-    return out;
+  } else {
+    const { readme } = listSections(files);
+    if (readme) out[readme.path] = withUsageBlock(files.get(readme.path) ?? '', usageBlock(input, cards));
   }
-
-  const { readme } = listSections(files);
-  if (readme) out[readme.path] = withUsageBlock(files.get(readme.path) ?? '', usageBlock(input, cards));
+  out['manifest.json'] = manifest;
   return out;
 }
