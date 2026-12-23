@@ -117,6 +117,8 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./landing   # 放
 
 画板挂载的设计系统组件（`<x-import component-from-global-scope="Cds.Button">`）在页面上不存在时（设计系统的组件包没有链接、没有加载成功，或组件名不同），该位置不会留空，而是显示一个虚线框“Missing component: Cds.Button”，画板同时报告这个错误（出现在画板的错误提示和“Ask agent to fix”中）。画板的其余部分照常绘制。名称指向的不是组件（例如命名空间对象 `Cds` 本身）时，也按缺失处理。
 
+在图层列表中，组件实例显示的是不带设计系统命名空间的组件名（`Cds.Button` 显示为 Button）。当一个画板里有来自两个设计系统的同名组件实例时（`Acme.Badge` 和 `Other.Badge`），这些行会显示完整名称，以便区分。
+
 在 Design 编辑器里，字体菜单先列出设计中已用到的字体，再列出本机能正常显示的常用字体。网页字体加载完成后才会算作可用。
 
 ### 分区存储协议
