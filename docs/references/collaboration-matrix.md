@@ -39,12 +39,12 @@ restore, were not audited. Each cites a file and a piece of text in it that show
 | `sheets` | true | present | [sheet-page.tsx](../../packages/sheets-editor/src/app/sheet-page.tsx) `shell.offerHistory(` | present | [version-history-pane.tsx](../../packages/sheets-editor/src/history/version-history-pane.tsx) `versionHistoryMessages.restore()` | Keeps its own versions, from the workbook's edit log. |
 | `data` | true | present | [SidePanel.tsx](../../packages/data-editor/src/app/SidePanel.tsx) `<HistoryPanel />` | present | [store.ts](../../packages/data-editor/src/history/store.ts) `history.restore(n)` | |
 | `docs` | true | present | [shell.ts](../../packages/docs-editor/src/app/shell.ts) `history: true` | present | [data.ts](../../packages/docs-editor/src/history/data.ts) `doc.restore(` | Keeps its own versions, per tab. |
-| `motion` | true | missing | — | partial | [install.ts](../../packages/motion-editor/src/agent-undo/install.ts) `pushUndo(`, [history-cli.ts](../../packages/type-server/src/history-cli.ts) `restoreOnDisk` | The server records versions, and `open-artifacts history` lists and restores them. The page only takes back changes (the agent's turn, undo). The page's "versions" strip holds variants of the film, not history. |
+| `motion` | true | partial | [history-cli.ts](../../packages/type-server/src/history-cli.ts) `history.versions()` | partial | [install.ts](../../packages/motion-editor/src/agent-undo/install.ts) `pushUndo(`, [history-cli.ts](../../packages/type-server/src/history-cli.ts) `restoreOnDisk` | The server records versions, and the type server's command line (`open-artifacts-type-server history`) lists and restores them. The page only takes back changes (the agent's turn, undo). The page's "versions" strip holds variants of the film, not history. |
 | `page` | not declared | missing | — | missing | — | No editor. A page can declare the `comments` capability itself ([page guide](../types/page.md)). The local server's version history covers the types with an editor, not pages. |
 
 [docs/artifact-types.md](../artifact-types.md) says in its introduction that each type has version history and names
 `page` as an exception only for its editor and exports. The code audited here has no history for `page` and no history
-view for `motion`.
+view in the editor's page for `motion`.
 
 ## Claude comparison
 
