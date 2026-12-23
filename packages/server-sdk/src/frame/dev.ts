@@ -1,7 +1,8 @@
 /**
- * The Dev panel's read side (step 1 of 4): the open questions an agent left for the person who owns an artifact, kept
- * in its document store as `duvidas/<id>` (`{order, q, why, options[], rec, conf, answer, …}`), as the inner shell
- * lists them (`GET /api/frame/dev/duvidas`). Pure functions, so every rule is tested without a core:
+ * The Dev panel's rules: the open questions an agent left for the person who owns an artifact, kept in its document
+ * store as `duvidas/<id>` (`{order, q, why, options[], rec, conf, answer, answeredAt, …}`), as the inner shell lists
+ * them (`GET /api/frame/dev/duvidas`) and as its owner answers one (`POST /api/frame/dev/duvidas/answer`). Pure
+ * functions, so every rule is tested without a core:
  *
  * - where it is on ({@link devDeclared}): a page artifact that declares `dev` among its capabilities (`Artifact`
  *   publish's `capabilities`, kept in `.artifact.json`). Off everywhere else, so nothing changes for an artifact
@@ -21,9 +22,14 @@
  * - pages ({@link pageOfDuvidas}): the cursor names the last question of the page before (its order and id) and the
  *   revision of the open list it was cut from (a digest of what the viewer is shown). A read whose list is no longer
  *   that revision (a question answered, added, edited or moved between two reads) is refused with `stale_cursor`
- *   (409) instead of a page that could repeat a question or pass one over, and the reader starts again from the top.
+ *   (409) instead of a page that could repeat a question or pass one over, and the reader starts again from the top;
+ * - an answer ({@link answerAsk}): `{id, answer, if_match}` and no other field. `answer` is text that is not blank,
+ *   at most {@link DEV_ANSWER_MAX} characters; `if_match` is the sha256 the question was read with (never `"*"`), so
+ *   an answer never lands on a question that changed since. The core writes `answer` and `answeredAt` (its own clock,
+ *   milliseconds) into the document and nothing else, for the same viewer {@link mayUseDev} names, and only where the
+ *   declaration's `db` capability would let that viewer write the document.
  *
- * Reading only: nothing here writes, and the route that answers with it writes nothing either.
+ * Nothing here reads or writes a store: the core's two routes do, the first reading only.
  */
 
 import { createHash } from 'node:crypto';
@@ -70,8 +76,45 @@ export function isAnswer(value: unknown): boolean {
 }
 
 /** Whether a question still waits: it asks something and holds no answer. */
-function isOpen(data: Record<string, unknown>): boolean {
+export function isOpen(data: Record<string, unknown>): boolean {
   return typeof data.q === 'string' && data.q.trim() !== '' && !isAnswer(data.answer);
+}
+
+/** The longest answer the panel records, in characters. */
+export const DEV_ANSWER_MAX = 4000;
+/** The largest body of an answer's request, in bytes: an answer of {@link DEV_ANSWER_MAX} characters fits, whatever they are. */
+export const DEV_ANSWER_BODY_MAX = 32 * 1024;
+/** A document id, as the db capability's grammar has one segment. */
+const DOC_ID = /^[A-Za-z0-9_\-.~:@+]{1,200}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+const ANSWER_FIELDS: readonly string[] = ['id', 'answer', 'if_match'];
+
+/** An answer as the panel sends it, checked. */
+export interface DevAnswerAsk {
+  /** The question's document id in `duvidas`. */
+  id: string;
+  /** The answer, trimmed: never blank. */
+  answer: string;
+  /** The sha256 the question was read with. */
+  ifMatch: string;
+}
+
+/**
+ * The body of `POST /api/frame/dev/duvidas/answer`, checked (see the file's note): `{id, answer, if_match}` and no
+ * other field, each of its kind. Throws `invalid_argument` (400) for anything else; it never repeats what the body held.
+ */
+export function answerAsk(body: unknown): DevAnswerAsk {
+  const bad = (what: string): FrameError => new FrameError('invalid_argument', `An answer is {id, answer, if_match}: ${what}.`);
+  if (!isObject(body)) throw bad('the body is a JSON object');
+  if (Object.keys(body).some((key) => !ANSWER_FIELDS.includes(key))) throw bad('no other field is taken');
+  const { id, answer, if_match: ifMatch } = body;
+  if (typeof id !== 'string' || !DOC_ID.test(id) || id === '.' || id === '..') throw bad('id is the question’s id');
+  if (typeof answer !== 'string') throw bad('answer is text');
+  const text = answer.trim();
+  if (!text) throw bad('answer is not blank');
+  if (text.length > DEV_ANSWER_MAX) throw bad(`answer is at most ${DEV_ANSWER_MAX} characters`);
+  if (typeof ifMatch !== 'string' || !SHA256.test(ifMatch)) throw bad('if_match is the sha256 the question was read with');
+  return { id, answer: text, ifMatch };
 }
 
 /** `(order, id)` of a before `(order, id)` of b. */
