@@ -61,11 +61,16 @@ describe('thumbnails', () => {
     assert.deepEqual(saved, ['stale']);
   });
 
-  /** A store whose capture waits until the test lets it finish, with the list the test changes meanwhile. */
-  function gated(listed: PageArtifact[]) {
+  /**
+   * A store whose capture waits until the test lets it finish, with the list the test changes meanwhile. With
+   * `honorsAbort`, the capture fails as soon as the page stops watching; otherwise it finishes anyway. With `gateSave`,
+   * the save waits too, until `finishSave`.
+   */
+  function gated(listed: PageArtifact[], { honorsAbort = false, gateSave = false } = {}) {
     const taken: string[] = [];
     const saved: Array<[string, string]> = [];
     let release: (() => void) | null = null;
+    let releaseSave: (() => void) | null = null;
     const api: PageApi = {
       list: async () => ({ artifacts: listed.map((a) => ({ ...a })), types: [] }),
       open: async () => ({ viewUrl: '' }) as never,
@@ -74,6 +79,7 @@ describe('thumbnails', () => {
       remove: async () => ({}) as never,
       restore: async () => artifact('x'),
       saveThumbnail: async (id, version) => {
+        if (gateSave) await new Promise<void>((done) => { releaseSave = done; });
         saved.push([id, version]);
         return version;
       },
@@ -87,10 +93,13 @@ describe('thumbnails', () => {
       pendingWindow: () => null,
       show: async () => ({ sessionGone: false }),
       copy: async () => {},
-      // A capture that finishes even once the page stopped watching (an adapter that ignores the signal).
-      capture: async (url) => {
+      // By default a capture that finishes even once the page stopped watching (an adapter that ignores the signal).
+      capture: async (url, _type, signal) => {
         taken.push(url);
-        await new Promise<void>((done) => { release = done; });
+        await new Promise<void>((done, fail) => {
+          release = done;
+          if (honorsAbort) signal?.addEventListener('abort', () => fail(signal.reason), { once: true });
+        });
         return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
       },
       visible: () => true,
@@ -101,12 +110,21 @@ describe('thumbnails', () => {
     };
     const finish = async () => {
       await settle(() => release !== null);
-      const go = release!;
+      assert.ok(release, 'a capture is running');
+      const go = release;
       release = null;
       go();
       await settle(() => false);
     };
-    return { store, taken, saved, settle, finish };
+    const finishSave = async () => {
+      await settle(() => releaseSave !== null);
+      assert.ok(releaseSave, 'a save is running');
+      const go = releaseSave;
+      releaseSave = null;
+      go();
+      await settle(() => false);
+    };
+    return { store, taken, saved, settle, finish, finishSave };
   }
 
   it('does not save a picture of a revision that changed while it was taken, and takes the new one', async () => {
@@ -148,6 +166,85 @@ describe('thumbnails', () => {
     stopChosen();
     assert.deepEqual(chosen.saved, []);
     assert.equal(chosen.store.getState().artifacts[0]!.thumbnail, 'picked-by-person');
+  });
+
+  it('takes the picture again when the page stops and watches again on the same revision, the old capture finishing after', async () => {
+    const { store, taken, saved, finish } = gated([artifact('remount', { thumbnail: 'older', updatedAt: 'r1' })]);
+    await store.getState().reload();
+    const stop = store.getState().watchThumbnails();
+    await new Promise((done) => setTimeout(done, 5));
+    stop();
+    const watchAgain = store.getState().watchThumbnails();
+    assert.equal(taken.length, 1, 'the new watch waits for the capture still running');
+    // The old capture ends after the restart: it is dropped, and the watch that runs now takes the picture again.
+    await finish();
+    assert.deepEqual(saved, [], 'the cancelled capture is not saved');
+    assert.equal(taken.length, 2, 'the same revision is captured again for the new watch');
+    await finish();
+    watchAgain();
+    assert.deepEqual(saved, [['remount', 'r1']]);
+    assert.equal(store.getState().artifacts[0]!.thumbnail, 'r1');
+  });
+
+  it('takes the picture again when the page stops and watches again on the same revision, the old capture finishing before', async () => {
+    const { store, taken, saved, finish } = gated([artifact('remount', { thumbnail: 'older', updatedAt: 'r1' })]);
+    await store.getState().reload();
+    const stop = store.getState().watchThumbnails();
+    await new Promise((done) => setTimeout(done, 5));
+    stop();
+    await finish();
+    assert.deepEqual(saved, [], 'the cancelled capture is not saved');
+    const watchAgain = store.getState().watchThumbnails();
+    await finish();
+    watchAgain();
+    assert.equal(taken.length, 2);
+    assert.deepEqual(saved, [['remount', 'r1']]);
+    assert.equal(store.getState().artifacts[0]!.thumbnail, 'r1');
+  });
+
+  it('takes the picture again after a restart when the capture fails on the abort', async () => {
+    const { store, taken, saved, finish, settle } = gated([artifact('remount', { thumbnail: 'older', updatedAt: 'r1' })], { honorsAbort: true });
+    await store.getState().reload();
+    const stop = store.getState().watchThumbnails();
+    await new Promise((done) => setTimeout(done, 5));
+    stop();
+    const watchAgain = store.getState().watchThumbnails();
+    await settle(() => taken.length === 2);
+    await finish();
+    watchAgain();
+    assert.equal(taken.length, 2);
+    assert.deepEqual(saved, [['remount', 'r1']]);
+    assert.equal(store.getState().artifacts[0]!.thumbnail, 'r1');
+  });
+
+  it('after the save, leaves the list alone when the picture was chosen meanwhile, and shows a save that finished after the page stopped', async () => {
+    const listed = [artifact('chosen-during-save', { thumbnail: 'older', updatedAt: 'r1' })];
+    const chosen = gated(listed, { gateSave: true });
+    await chosen.store.getState().reload();
+    const stopChosen = chosen.store.getState().watchThumbnails();
+    await chosen.finish();
+    // The capture is done and the save is on its way when the person chooses a picture.
+    listed[0] = { ...listed[0]!, thumbnail: 'picked-by-person', picked: true };
+    await chosen.store.getState().reload();
+    await chosen.finishSave();
+    stopChosen();
+    assert.deepEqual(chosen.saved, [['chosen-during-save', 'r1']]);
+    assert.equal(chosen.store.getState().artifacts[0]!.thumbnail, 'picked-by-person', 'the saved capture does not replace the chosen picture');
+
+    // A save that finishes after the page stopped is saved all the same: the list shows it, and a new watch does not
+    // take the same revision again.
+    const stopped = gated([artifact('saved-after-stop', { thumbnail: 'older', updatedAt: 'r1' })], { gateSave: true });
+    await stopped.store.getState().reload();
+    const stop = stopped.store.getState().watchThumbnails();
+    await stopped.finish();
+    stop();
+    await stopped.finishSave();
+    assert.deepEqual(stopped.saved, [['saved-after-stop', 'r1']]);
+    assert.equal(stopped.store.getState().artifacts[0]!.thumbnail, 'r1');
+    const watchAgain = stopped.store.getState().watchThumbnails();
+    await stopped.settle(() => false);
+    watchAgain();
+    assert.equal(stopped.taken.length, 1);
   });
 
   it('loads every library picture lazily and decodes it off the main thread', () => {
