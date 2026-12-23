@@ -135,6 +135,14 @@ Design 项目可包含 `project/fidelity-contract.json`（`id: "FID-003"`，版�
 
 若只需调整分区边框大小而不移动或缩放任何成员画板，请运行 `open-artifacts-type-server design-section-resize <dir> <id> <width> <height> <sha256>`。本地服务器和修订值要求相同。
 
+其他分区命令的要求相同；每条命令都是一次完整编辑，无法完成时会整体拒绝，不会只改一部分：
+
+- `design-section-move <dir> <id> <x> <y> <sha256>` 将分区边框移动到 x,y，并将其画板移动相同距离，保持画板之间以及画板与边框的相对位置。若有成员已锁定，则拒绝移动。
+- `design-section-add <dir> <id> <artboard> <sha256>` 将分区所在页面上未锁定的画板加入分区；`design-section-detach <dir> <artboard> <sha256>` 将画板移出分区。两者都不会移动画板。
+- `design-section-remove <dir> <id> <sha256>` 只删除分区边框及其成员关系元数据，画板保留在原位。
+
+每条命令都会以 `sha256` 输出新的修订值。只重写本次编辑改变的字段，未知字段会保留。
+
 ### 本地 HTML 嵌入
 
 在画布空白处打开上下文菜单，选择 **Add HTML embed**。这是画布对象，不是画板或网页网址。选择 **Open HTML embed**，即可编辑本地源码、在隔离预览中运行，并将源码和可选的 JSON 状态应用到画布。修改需要主动应用，也可以撤销。按 Esc 先退出预览，再关闭对话框。嵌入不会在画布上自动运行，也不会转换为画板元素。如需在不运行源码的情况下显示图片，请选择 **Static PNG preview**（最长宽高均为 2048 像素，不超过 512 KiB，不支持动画），然后应用修改。静态图片会显示在画布和整页 Figma HTML 导出中，不会自动更新。未设置时，整页 Figma HTML 会保留静态占位符。两者都不包含源码或状态。单张画板和栅格导出不受影响。项目 ZIP 保留原始画布记录。不支持网络资源、嵌套框架或外部网站。

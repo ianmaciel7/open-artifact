@@ -1613,4 +1613,4 @@ Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) o
 
 The Linux Check workflow offers a manual `visual_audit` input for Chromium checks on synthetic Design fixtures. The runner uses a local type server, not a deployment or a signed-in browser.
 
-The local type-server `design-sections` command reads the Design canvas index and derives membership through Design core without writing files.
+The local type-server `design-sections` command reads the Design canvas index and derives membership through Design core without writing files. The `design-section-<rename|resize|move|add|detach|remove>` commands post to the open artifact's `actions/design-section-<name>` route, which applies one `editDesignSections` edit under the given canvas SHA-256 and copies only the changed section and artboard fields into the file's JSON.
