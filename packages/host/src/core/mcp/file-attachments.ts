@@ -64,6 +64,18 @@ export const artifactImportFileTool = {
 
 const reject = (message: string): Error => httpError('invalid_argument', message);
 
+/**
+ * The client did not hand a selected file to the tool: no `file`, or a value the model filled in itself (a URL, a
+ * path, a Library ID), or an object with no host-supplied `download_url`. That is a missing client capability, not a
+ * bad argument, so it is classified apart and offers the person's direct private upload. It names nothing it was given.
+ */
+function fileNotForwarded(file: unknown): boolean {
+  return !file || typeof file !== 'object' || Array.isArray(file) || typeof (file as Record<string, unknown>).download_url !== 'string';
+}
+const notForwarded = (): Error => httpError('unsupported', 'This app did not forward a selected file to the tool, so nothing was read or imported.', {
+  fix: 'Do not pass a URL, path or ID instead. Ask the person to use the private upload instead: Upload (or Upload here, in a folder) on the Open Artifacts library page, or the editor\u2019s own upload; or to retry from an app that forwards files to tools.',
+});
+
 export function attachmentPath(filename: unknown): string {
   if (typeof filename !== 'string' || filename.length > 180 || !/^[a-z0-9][a-z0-9_-]*\.(pdf|jpe?g|png)$/.test(filename)) {
     throw reject('Use a lowercase filename with letters, digits, hyphens or underscores and a PDF, JPG or PNG extension.');
@@ -110,7 +122,7 @@ function mimeMatches(value: unknown, allowed: string[]): boolean {
 }
 
 async function fetchAttachmentBytes(file: unknown, allowedMimes: string[], deps: AttachmentDeps, label: string): Promise<{ bytes: Uint8Array; declaredMime: unknown; contentType?: string }> {
-  if (!file || typeof file !== 'object' || Array.isArray(file)) throw reject('Select a ChatGPT file first.');
+  if (fileNotForwarded(file)) throw notForwarded();
   const f = file as Record<string, unknown>;
   if (typeof f.file_id !== 'string' || !/^file[-_][a-zA-Z0-9_-]{1,250}$/.test(f.file_id) || typeof f.download_url !== 'string' || f.download_url.length > 16384) {
     throw reject('A ChatGPT-authorized file object with file_id and download_url is required.');

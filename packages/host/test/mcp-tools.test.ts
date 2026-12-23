@@ -246,6 +246,54 @@ describe('MCP tools', () => {
     assert.deepEqual(inFolder, [idOf(first.url)]);
   });
 
+  it('classifies a client that forwards no file as a missing capability, and still replays a committed import without one', async (t) => {
+    const folder = await host.catalog.createFolder({ name: 'Archive no-file destination', createdBy: ada.id });
+    const fixture = fileURLToPath(new URL('../../../test-artifacts/whiteboard/elements', import.meta.url));
+    const chunks: Buffer[] = [];
+    await writeZip(await archiveEntries(fixture), async (chunk) => { chunks.push(chunk); });
+    const zip = Buffer.concat(chunks);
+    const digest = createHash('sha256').update(zip).digest('hex');
+    const made: string[] = [];
+    const oldServices = host.services.archiveImports;
+    host.services.archiveImports = {
+      events: host.services.events,
+      typeInfo: (type) => host.services.types.get(type),
+      unpack: async (id, body, format) => {
+        made.push(id);
+        return importArtifactArchive(join(host.dataDir, 'artifacts', id), id, body, [], { tarGzip: format === 'tar.gz' });
+      },
+    };
+    t.after(() => { host.services.archiveImports = oldServices; });
+    const fetched: string[] = [];
+    t.mock.method(host.services.cimd, 'fetch', async (input: string) => {
+      fetched.push(input);
+      return new Response(new Uint8Array(zip), { headers: { 'content-type': 'application/zip' } });
+    });
+    const base = { library_folder: folder.id, idempotency_key: 'native-no-file-input' };
+    // A client without a file input: the model left file out or filled in a URL, a local path or a Library ID.
+    for (const file of [undefined, 'https://files.oaiusercontent.com/zip?signature=no-echo', '/tmp/no-echo-kit.zip', 'lib_no-echo']) {
+      const refused = await host.tool(adaToken, 'ArtifactImportFile', file === undefined ? base : { ...base, file });
+      const error = refused.error as { code: string; message: string; fix?: string };
+      assert.equal(error.code, 'unsupported', JSON.stringify(refused));
+      assert.match(error.message, /did not forward a selected file/);
+      assert.match(String(error.fix), /private upload/);
+      assert.doesNotMatch(JSON.stringify(refused), /no-echo|signature/);
+    }
+    const page = await host.artifact(ada, {}, { type: 'design' });
+    const upload = await host.tool(adaToken, 'ArtifactUploadFile', { url: `open-artifacts://artifact/${page.id}`, filename: 'kit.pdf', file: 'https://files.oaiusercontent.com/kit.pdf?signature=no-echo' });
+    assert.equal((upload.error as { code: string }).code, 'unsupported', JSON.stringify(upload));
+    assert.equal(fetched.length, 0, 'nothing is downloaded for a file the client did not forward');
+    assert.deepEqual(made, [], 'nothing is unpacked or published');
+    // A committed import is recovered by key and SHA-256 alone, so a retry from a client that lost the file still works.
+    const first = await host.tool(adaToken, 'ArtifactImportFile', { ...base, file: { file_id: 'file_nofile', download_url: 'https://files.oaiusercontent.com/zip?signature=once', mime_type: 'application/zip' } });
+    assert.equal(first.error, undefined, JSON.stringify(first));
+    const replay = await host.tool(adaToken, 'ArtifactImportFile', { ...base, expected_sha256: digest });
+    assert.equal(replay.error, undefined, JSON.stringify(replay));
+    assert.equal(replay.url, first.url);
+    assert.equal(replay.replayed, true);
+    assert.equal(made.length, 1);
+  });
+
   it('writes a package from a GitHub release in one batch, owner only, pinned by its SHA-256', async (t) => {
     const artifact = await host.artifact(ada, { 'project/old.txt': 'old', 'project/keep.txt': 'keep' }, { type: 'design' });
     const url = 'open-artifacts://artifact/' + artifact.id;

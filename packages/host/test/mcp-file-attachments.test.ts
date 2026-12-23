@@ -133,3 +133,27 @@ test('refusals name no attachment URL or file bytes', async () => {
     await assert.rejects(run(), (error: Error) => !/do-not-echo|oaiusercontent|evil\.example/.test(`${error.message} ${JSON.stringify(error)}`));
   }
 });
+
+test('a client that forwards no selected file gets a capability refusal offering the private upload, before any download', async () => {
+  // What a client without a file input sends: nothing, or a value the model filled in by itself.
+  const secret = 'https://files.oaiusercontent.com/private?sig=do-not-echo';
+  const notForwarded: unknown[] = [undefined, null, secret, '/home/someone/kit-do-not-echo.zip', 'lib_do-not-echo', [], {}, { file_id: 'file_do-not-echo' }, { file_id: 'file_x', download_url: 42 }];
+  let fetched = 0;
+  const deps = { fetch: async () => { fetched += 1; return new Response(pdf); } };
+  for (const value of notForwarded) {
+    for (const run of [() => fetchAttachment(value, path, deps), () => fetchArchiveAttachment(value, deps)]) {
+      await assert.rejects(run(), (error: Error & { code?: string; fix?: string }) => {
+        assert.equal(error.code, 'unsupported', JSON.stringify(value));
+        assert.match(error.message, /did not forward a selected file/);
+        assert.match(String(error.fix), /private upload/);
+        assert.doesNotMatch(`${error.message} ${error.fix} ${JSON.stringify(error)}`, /do-not-echo|oaiusercontent/);
+        return true;
+      });
+    }
+  }
+  assert.equal(fetched, 0);
+  // A forwarded file object that is malformed stays an invalid argument, not a missing capability.
+  for (const value of [{ file_id: 'not-a-file-id', download_url: file.download_url }, { download_url: file.download_url }]) {
+    await assert.rejects(fetchArchiveAttachment(value, deps), (error: Error & { code?: string }) => error.code === 'invalid_argument');
+  }
+});
