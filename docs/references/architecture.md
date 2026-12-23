@@ -1606,7 +1606,12 @@ Between the Shell and its framed page, `bridge.ts` speaks the chrome messages of
 `chrome_report`, `chrome_cmd`). The page's Dev panel (server-sdk `frame/dev.ts`, drawn by the frame's inner shell)
 has its button in the Shell's bar: a Shell that names `dev` in `chrome_hello`'s `draws` shows it while the report has
 `dev: {open}`, opens and closes the panel with `chrome_cmd {cmd: 'dev', open}`, and takes the focus back when the page
-sends `dev_refocus`. The button only places the panel; who may read and answer is the frame server's rule
+sends `dev_refocus`. The inner shell docks the panel beside the page itself (`layoutDev` in `client/shell.ts`): the room it
+takes is two custom properties of its document, `--dock-left` and `--dock-right`, that the page's frame, the comment views
+(`#comments-ui`) and everything else it draws over the page keep to, so a point of the page stays where its frame says.
+How the person has it is kept in that origin's `localStorage` (`open-artifacts.dev-panel.<id>`). `keepOneOpen` in
+`bridge.ts` closes the Chat pane or the panel when the other opens; on a page with the panel the Chat draft
+outlives its pane (`ask-draft.ts`). The button only places the panel; who may read and answer is the frame server's rule
 (`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`; the owner's notes, `frame/dev-notes.ts`:
 `GET` and `POST api/frame/dev/notes`). The Shell covers the frame while its document loads and lifts the cover on the page's
 first report, on `load` for a static page, or `FRAME_READY_FALLBACK_MS` after `load`. A static page never reports, so

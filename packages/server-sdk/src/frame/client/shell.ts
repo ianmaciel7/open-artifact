@@ -1644,7 +1644,9 @@ type Any = any;
   // ---- keys -------------------------------------------------------------------------------------------------------------
 
   function onEscape(): void {
-    if (views?.open()) closeCard();
+    // The Dev panel over the whole page is in front of all of these.
+    if (dev.covers) dismissDev(true);
+    else if (views?.open()) closeCard();
     else if (comments.listOpen) setList(false);
     else if (comments.on) setMode(false);
     // Esc with the focus here, outside the page, leaves inspect mode too.
@@ -1957,7 +1959,8 @@ type Any = any;
   // ---- the Dev panel (the open questions, and the owner's answers to them) ----------------------------------------------
 
   /**
-   * The owner's Dev panel, on a page artifact that turns it on: docked on the left, the questions an agent left in the
+   * The owner's Dev panel, on a page artifact that turns it on: docked beside the page, which gets narrower and is
+   * never covered (see {@link layoutDev}; on a narrow window the panel takes it all), the questions an agent left in the
    * artifact's `duvidas` collection and nobody answered yet (`GET api/frame/dev/duvidas`, a page at a time). A question
    * the server says this viewer may answer (it carries its `sha256`) has its ready answers as buttons and a field for
    * another answer: either writes the answer (`POST api/frame/dev/duvidas/answer`, with the `sha256` the question was
@@ -1967,7 +1970,7 @@ type Any = any;
    * says the panel is there and whether it is open, `chrome_cmd {cmd: 'dev'}` opens and closes it): this shell's own
    * button, at the bottom left, is then hidden. Without such a Shell (none, or an older one) it is as before.
    *
-   * The panel has tabs, and always opens on the first: "Para você" (those questions); "Notas" (what the owner found
+   * The panel has tabs, and opens on the one it was closed on (the first, to begin with): "Para você" (those questions); "Notas" (what the owner found
    * wrong, written here as one new document of `dev_notes` each, `POST api/frame/dev/notes`, and what the agent made
    * of it: `GET api/frame/dev/notes`); and "Andamento" (the agent's work as its `andamento` documents say it, by
    * status, and when an agent last read the owner's words: `GET api/frame/dev/andamento`, read only).
@@ -2033,11 +2036,46 @@ type Any = any;
     ['feito', 'Feito'],
   ];
   const DEV_GROUP_FIRST = 5;
+  /**
+   * The panel's width, in px: what it starts with, its limits, the most of the window it takes (the page keeps the
+   * rest), and what one arrow key adds or takes.
+   */
+  const DEV_WIDTH = { start: 420, min: 320, max: 720, share: 0.6, step: 24 };
+  /** On a window narrower than this there is no room beside the page: the panel takes the whole width, over it. */
+  const DEV_NARROW = 760;
+  /** The panel's text sizes, in px, and the one it starts with. */
+  const DEV_FONTS: readonly number[] = [12, 14, 16, 18, 20];
+  const DEV_FONT_START = 1;
+  /** The icons of the panel's own buttons, as paths of a 24 px square. */
+  const DEV_ICONS = { side: 'M4 5h16v14H4zM14 5v14', wide: 'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6' };
   const dev = {
     button: null as HTMLButtonElement | null,
     panel: null as HTMLElement | null,
     note: null as HTMLElement | null,
     body: null as HTMLElement | null,
+    /** The panel's edge, which sets its width; its buttons for the side, the most width and the text size. */
+    edge: null as HTMLElement | null,
+    sideButton: null as HTMLButtonElement | null,
+    wideButton: null as HTMLButtonElement | null,
+    smaller: null as HTMLButtonElement | null,
+    larger: null as HTMLButtonElement | null,
+    close: null as HTMLButtonElement | null,
+    /**
+     * How the person has the panel, kept for this artifact on this device ({@link saveDev}). `width` is what they
+     * chose, whatever the window has room for now ({@link devWidth}); `wide`: as wide as it may be, and back to `width`.
+     */
+    side: 'right' as 'left' | 'right',
+    width: DEV_WIDTH.start,
+    wide: false,
+    font: DEV_FONT_START,
+    /** The edge being dragged: from where, and the width meanwhile (kept only when it is let go). */
+    drag: null as { pointer: number; x: number; from: number; width: number; moved: boolean } | null,
+    /** The panel is over the whole page: open on a narrow window. */
+    covers: false,
+    /** The room last taken from the page, so it hears only of a change. */
+    docked: '0px 0px',
+    /** How far each tab was scrolled when it was left. */
+    scroll: new Map<DevTab, number>(),
     tabs: new Map<DevTab, HTMLButtonElement>(),
     tab: 'voce' as DevTab,
     /** The work last read, drawn again when a group is opened whole; and the groups that are. */
@@ -2099,8 +2137,213 @@ type Any = any;
     if (devReported() !== dev.reported) sendReport();
   }
 
-  /** Makes the button and the panel (closed), once. */
-  function buildDev(): void {
+  // How the panel is laid out: beside the page, on the side and as wide as the person has it.
+
+  const devKey = (): string => `open-artifacts.dev-panel.${session?.id ?? ''}`;
+
+  /** Keeps how the person has the panel, for this artifact on this device. Without storage it lasts this page. */
+  function saveDev(): void {
+    try {
+      localStorage.setItem(devKey(), JSON.stringify({ open: dev.open, side: dev.side, width: dev.width, wide: dev.wide, font: dev.font, tab: dev.tab }));
+    } catch {
+      // blocked or full
+    }
+  }
+
+  /** Takes up what was kept, each value only if it is one the panel could have; says whether the panel was open. */
+  function restoreDev(): boolean {
+    let kept: Any = null;
+    try {
+      kept = JSON.parse(localStorage.getItem(devKey()) ?? 'null');
+    } catch {
+      // blocked, or not what was written
+    }
+    if (!isObj(kept)) return false;
+    if (kept.side === 'left' || kept.side === 'right') dev.side = kept.side;
+    if (typeof kept.width === 'number' && kept.width >= DEV_WIDTH.min && kept.width <= DEV_WIDTH.max) dev.width = Math.round(kept.width);
+    if (typeof kept.font === 'number' && DEV_FONTS[kept.font] !== undefined) dev.font = kept.font;
+    if (DEV_TABS.some(([tab]) => tab === kept.tab)) dev.tab = kept.tab as DevTab;
+    dev.wide = kept.wide === true;
+    return kept.open === true;
+  }
+
+  const devNarrow = (): boolean => window.innerWidth < DEV_NARROW;
+  /** The widest the panel may be in this window. */
+  const devMaxWidth = (): number => Math.max(DEV_WIDTH.min, Math.min(DEV_WIDTH.max, Math.floor(window.innerWidth * DEV_WIDTH.share)));
+  const devFit = (width: number): number => Math.round(Math.min(Math.max(width, DEV_WIDTH.min), devMaxWidth()));
+  /** The panel's width now: what the person chose, as far as this window has room for it. */
+  const devWidth = (): number => (dev.drag ? devFit(dev.drag.width) : dev.wide ? devMaxWidth() : devFit(dev.width));
+
+  /**
+   * Lays the panel and the page out side by side, as things are now: the only place that shows or hides the panel.
+   * The room it takes is two custom properties of the document (shell.css): the page's frame, the comment views and
+   * all this shell draws over the page keep to what is left, so a point of the page stays where its frame says. The
+   * page hears of a change of its area, but not of each step of a drag (its own `resize` says those).
+   */
+  function layoutDev(): void {
+    if (!dev.panel || !dev.edge || !dev.sideButton || !dev.wideButton || !dev.smaller || !dev.larger || !dev.close) return;
+    const narrow = devNarrow();
+    const width = devWidth();
+    const max = devMaxWidth();
+    // While a place is pointed at, a panel that covers the page is out of the way; one beside it stays, so nothing moves.
+    dev.panel.hidden = !dev.open || (narrow && dev.pointing !== null);
+    dev.panel.dataset.side = dev.side;
+    if (narrow) dev.panel.dataset.narrow = '';
+    else delete dev.panel.dataset.narrow;
+    dev.panel.style.width = narrow ? '' : `${width}px`;
+    dev.panel.style.fontSize = `${DEV_FONTS[dev.font]}px`;
+
+    const at = document.activeElement;
+    // What only makes sense beside the page is not there when the panel covers it, and leaves no focus behind.
+    if (narrow && (at === dev.edge || at === dev.sideButton || at === dev.wideButton)) dev.panel.focus();
+    dev.edge.hidden = dev.sideButton.hidden = dev.wideButton.hidden = narrow;
+    // The page came to be behind the panel, with the focus in it: the keyboard goes to what is seen.
+    const covers = !dev.panel.hidden && narrow;
+    if (covers && !dev.covers && document.hasFocus() && at !== dev.panel && !dev.panel.contains(at)) dev.panel.focus();
+    dev.covers = covers;
+    // There the way out is the way back to the page.
+    dev.close.textContent = narrow ? 'Ver o app' : 'Fechar';
+    devName(dev.close, narrow ? 'Ver o app (fecha o painel Dev)' : 'Fechar o painel Dev');
+    dev.edge.setAttribute('aria-valuemin', String(DEV_WIDTH.min));
+    dev.edge.setAttribute('aria-valuemax', String(max));
+    dev.edge.setAttribute('aria-valuenow', String(width));
+    dev.edge.setAttribute('aria-valuetext', `${width} pixels`);
+    devName(dev.sideButton, dev.side === 'right' ? 'Passar o painel para a esquerda' : 'Passar o painel para a direita');
+    devName(dev.wideButton, dev.wide ? 'Voltar à largura anterior' : 'Expandir o painel ao máximo');
+    // Not `disabled`, which would take the focus from the one just pressed.
+    dev.wideButton.setAttribute('aria-disabled', String(!dev.wide && width >= max));
+    dev.smaller.setAttribute('aria-disabled', String(dev.font === 0));
+    dev.larger.setAttribute('aria-disabled', String(dev.font === DEV_FONTS.length - 1));
+
+    const room = dev.open && !narrow ? `${width}px` : '0px';
+    const left = dev.side === 'left' ? room : '0px';
+    const right = dev.side === 'right' ? room : '0px';
+    document.documentElement.style.setProperty('--dock-left', left);
+    document.documentElement.style.setProperty('--dock-right', right);
+    if (dev.drag || dev.docked === `${left} ${right}`) return;
+    dev.docked = `${left} ${right}`;
+    toPage(viewportMessage());
+  }
+
+  /** Names a control for a screen reader, and for the mouse that rests on it. */
+  function devName(el: HTMLElement, name: string): void {
+    el.title = name;
+    el.setAttribute('aria-label', name);
+  }
+
+  /** The person set the width: at the most there is, it follows the window; the last smaller one is what it goes back to. */
+  function setDevWidth(width: number): void {
+    dev.wide = devFit(width) >= devMaxWidth();
+    if (!dev.wide) dev.width = devFit(width);
+    layoutDev();
+    saveDev();
+  }
+
+  /** As wide as it may be, or back to the width chosen before, which a window with less room for it does not change. */
+  function toggleDevWide(): void {
+    if (!dev.wide && devWidth() >= devMaxWidth()) return;
+    dev.wide = !dev.wide;
+    layoutDev();
+    saveDev();
+  }
+
+  /** The drag of the edge is over: the width reached is kept, or, given up, it is again as it was. */
+  function endDevDrag(keep: boolean): void {
+    const drag = dev.drag;
+    if (!drag) return;
+    dev.drag = null;
+    delete document.documentElement.dataset.devDragging;
+    if (keep && drag.moved) setDevWidth(drag.width);
+    else layoutDev();
+  }
+
+  /** The panel's edge: a separator that is dragged, or moved with the arrows, Home and End; a double click undoes it. */
+  function makeDevEdge(): HTMLElement {
+    const edge = devEl('div', 'dev-edge');
+    edge.id = 'devEdge';
+    edge.tabIndex = 0;
+    edge.setAttribute('role', 'separator');
+    edge.setAttribute('aria-orientation', 'vertical');
+    edge.setAttribute('aria-controls', 'devPanel');
+    edge.setAttribute('aria-label', 'Largura do painel Dev');
+    edge.title = 'Arraste para mudar a largura. As setas também funcionam. Clique duplo volta ao normal.';
+    edge.addEventListener('pointerdown', (ev) => {
+      const e = ev as PointerEvent;
+      if (e.button !== 0 || dev.drag) return;
+      e.preventDefault();
+      edge.focus();
+      const width = devWidth();
+      dev.drag = { pointer: e.pointerId, x: e.clientX, from: width, width, moved: false };
+      // The page is in a frame, which would take the pointer once over it: the edge keeps it, and shell.css has the
+      // frame take none meanwhile.
+      document.documentElement.dataset.devDragging = '';
+      try {
+        edge.setPointerCapture(e.pointerId);
+      } catch {
+        // the pointer is already gone, or cannot be kept
+      }
+    });
+    edge.addEventListener('pointermove', (ev) => {
+      const e = ev as PointerEvent;
+      if (!dev.drag || e.pointerId !== dev.drag.pointer) return;
+      const by = dev.side === 'right' ? dev.drag.x - e.clientX : e.clientX - dev.drag.x;
+      if (!by && !dev.drag.moved) return;
+      dev.drag.moved = true;
+      dev.drag.width = dev.drag.from + by;
+      layoutDev();
+    });
+    for (const [type, keep] of [['pointerup', true], ['pointercancel', false], ['lostpointercapture', true]] as const) {
+      edge.addEventListener(type, (ev) => {
+        if (dev.drag && (ev as PointerEvent).pointerId === dev.drag.pointer) endDevDrag(keep);
+      });
+    }
+    edge.addEventListener('dblclick', () => {
+      dev.width = DEV_WIDTH.start;
+      dev.wide = false;
+      layoutDev();
+      saveDev();
+    });
+    edge.addEventListener('keydown', (ev) => {
+      const e = ev as KeyboardEvent;
+      if (e.altKey || e.ctrlKey || e.metaKey || dev.drag) return;
+      // The arrows move the edge itself, so which one widens the panel depends on its side.
+      const wider = dev.side === 'right' ? 'ArrowLeft' : 'ArrowRight';
+      const smaller = dev.side === 'right' ? 'ArrowRight' : 'ArrowLeft';
+      const to = e.key === wider ? devWidth() + DEV_WIDTH.step : e.key === smaller ? devWidth() - DEV_WIDTH.step : e.key === 'Home' ? DEV_WIDTH.min : e.key === 'End' ? devMaxWidth() : null;
+      if (to === null) return;
+      e.preventDefault();
+      setDevWidth(to);
+    });
+    return edge;
+  }
+
+  /** One of the panel's own buttons: an icon, or a letter with its sign. */
+  function devTool(id: string, face: string | { icon: string }, press: () => void): HTMLButtonElement {
+    const button = devEl('button', 'dev-tool', typeof face === 'string' ? face : undefined) as HTMLButtonElement;
+    button.id = id;
+    button.type = 'button';
+    if (typeof face !== 'string') {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', face.icon);
+      svg.append(path);
+      button.append(svg);
+    }
+    button.addEventListener('click', press);
+    return button;
+  }
+
+  function stepDevFont(by: number): void {
+    if (DEV_FONTS[dev.font + by] === undefined) return;
+    dev.font += by;
+    layoutDev();
+    saveDev();
+  }
+
+  /** Makes the button and the panel (closed, as the person last had it), once; says whether they had it open. */
+  function buildDev(): boolean {
     const button = devEl('button', 'dev-open', 'Dev') as HTMLButtonElement;
     button.id = 'devOpen';
     button.type = 'button';
@@ -2120,12 +2363,22 @@ type Any = any;
     const head = devEl('div', 'dev-head');
     const title = devEl('h2', '', 'Dev');
     title.id = 'devTitle';
+    dev.smaller = devTool('devSmaller', 'A−', () => stepDevFont(-1));
+    devName(dev.smaller, 'Diminuir a letra');
+    dev.larger = devTool('devLarger', 'A+', () => stepDevFont(1));
+    devName(dev.larger, 'Aumentar a letra');
+    dev.sideButton = devTool('devSide', { icon: DEV_ICONS.side }, () => {
+      dev.side = dev.side === 'right' ? 'left' : 'right';
+      layoutDev();
+      saveDev();
+    });
+    dev.wideButton = devTool('devWide', { icon: DEV_ICONS.wide }, toggleDevWide);
     const close = devEl('button', '', 'Fechar') as HTMLButtonElement;
     close.id = 'devClose';
     close.type = 'button';
-    close.setAttribute('aria-label', 'Fechar o painel Dev');
-    close.addEventListener('click', () => closeDev(true));
-    head.append(title, close);
+    dev.close = close;
+    close.addEventListener('click', () => dismissDev(true));
+    head.append(title, dev.smaller, dev.larger, dev.sideButton, dev.wideButton, close);
     const tabs = devEl('div', 'dev-tabs');
     tabs.setAttribute('role', 'tablist');
     tabs.setAttribute('aria-label', 'Partes do painel Dev');
@@ -2147,11 +2400,13 @@ type Any = any;
       dev.tabs.set(tab, el);
       tabs.append(el);
     });
-    const note = devEl('p', 'dev-note', DEV_NOTE_READ);
+    const wasOpen = restoreDev();
+    const note = devEl('p', 'dev-note', DEV_NOTE_OF[dev.tab]);
     const body = devEl('div', 'dev-body');
     body.id = 'devBody';
     body.setAttribute('role', 'tabpanel');
-    panel.append(head, tabs, note, body);
+    dev.edge = makeDevEdge();
+    panel.append(dev.edge, head, tabs, note, body);
     // A picture dropped anywhere on the panel joins the note; any other file does nothing (the browser would open it here).
     const holdsFiles = (ev: Event): boolean => [...((ev as DragEvent).dataTransfer?.types ?? [])].includes('Files');
     panel.addEventListener('dragover', (ev) => {
@@ -2170,6 +2425,22 @@ type Any = any;
     dev.note = note;
     dev.body = body;
     syncDevTabs();
+    layoutDev();
+    return wasOpen;
+  }
+
+  /** Keeps how far the shown tab is scrolled, before it is cleared. */
+  function keepDevScroll(): void {
+    if (dev.drawn && dev.body) dev.scroll.set(dev.tab, dev.body.scrollTop);
+  }
+
+  /** Puts what a tab lists in the panel, scrolled as it was: before this drawing, or when the tab was left. */
+  function fillDev(...nodes: HTMLElement[]): void {
+    if (!dev.body) return;
+    const top = dev.drawn ? dev.body.scrollTop : (dev.scroll.get(dev.tab) ?? 0);
+    dev.body.replaceChildren(...nodes);
+    dev.body.scrollTop = top;
+    dev.drawn = true;
   }
 
   /** Marks the tab that is shown (the only one in the Tab order) and names the body after it. */
@@ -2184,6 +2455,9 @@ type Any = any;
   /** Shows one of the panel's tabs and reads what it lists; `focus`: the keyboard moved there, so the focus follows. */
   function pickDevTab(tab: DevTab, focus: boolean): void {
     if (tab !== dev.tab) {
+      // The place asked for is the note's, whose form goes.
+      stopPointing(false);
+      keepDevScroll();
       dev.tab = tab;
       dev.drawn = false;
       dev.notice = '';
@@ -2192,6 +2466,7 @@ type Any = any;
       if (dev.note) dev.note.textContent = DEV_NOTE_OF[tab];
       syncDevTabs();
       if (dev.open) void loadDev();
+      saveDev();
     }
     if (focus) dev.tabs.get(tab)?.focus();
   }
@@ -2210,7 +2485,9 @@ type Any = any;
       if (dev.button) dev.button.hidden = true;
       return devTell();
     }
-    if (!dev.button) buildDev();
+    // Open when the page was last left: open again, and the focus stays where it is. Not on a narrow window, where it
+    // would come back over the whole page.
+    if (!dev.button && buildDev() && !devNarrow()) openDev(false);
     dev.button!.hidden = dev.open || devInBar();
     devTell();
   }
@@ -2221,15 +2498,21 @@ type Any = any;
     return dev.open && !!dev.panel && !!at && (at === dev.panel || dev.panel.contains(at));
   }
 
-  /** Opens the panel: the focus goes to it, and its questions are read. Opening writes nothing. */
-  function openDev(): void {
+  /**
+   * Opens the panel and reads what its tab lists. Opening writes nothing in the artifact. `byPerson`: the focus goes to
+   * the panel, and that it is open is kept; else it only comes back as it was.
+   */
+  function openDev(byPerson = true): void {
     if (dev.open || !dev.panel || !dev.button) return;
     dev.open = true;
-    dev.panel.hidden = false;
+    layoutDev();
     dev.button.setAttribute('aria-expanded', 'true');
-    // The panel covers the button: one way in at a time.
+    // One way in at a time.
     dev.button.hidden = true;
-    dev.panel.focus();
+    if (byPerson) {
+      dev.panel.focus();
+      saveDev();
+    }
     devTell();
     void loadDev();
   }
@@ -2243,22 +2526,18 @@ type Any = any;
   function closeDev(refocus: boolean): void {
     if (!dev.open || !dev.panel || !dev.button) return;
     stopPointing(false);
+    endDevDrag(false);
+    keepDevScroll();
     const hadFocus = devHasFocus();
     dev.open = false;
     dev.read++;
     dev.drawn = false;
     dev.notice = '';
-    dev.panel.hidden = true;
+    layoutDev();
     dev.body?.replaceChildren();
-    // It opens on the first tab every time, and keeps nothing of the work it showed.
+    // It opens again on the same tab, with the same parts of its lists open, but keeps nothing of what it showed.
     dev.cards = null;
-    dev.more.clear();
-    dev.history = false;
-    if (dev.tab !== 'voce') {
-      dev.tab = 'voce';
-      if (dev.note) dev.note.textContent = DEV_NOTE_READ;
-    }
-    syncDevTabs();
+    if (dev.note) dev.note.textContent = DEV_NOTE_OF[dev.tab];
     dev.button.setAttribute('aria-expanded', 'false');
     dev.button.hidden = !devShown() || devInBar();
     devTell();
@@ -2269,12 +2548,18 @@ type Any = any;
     else frame?.focus();
   }
 
+  /** The person closes the panel: it stays closed when the page is loaded again. */
+  function dismissDev(refocus: boolean): void {
+    closeDev(refocus);
+    saveDev();
+  }
+
   /** `dev {open?}` from the outer Shell's bar: opens or closes the panel (no `open`: the other of what it is). */
   function toggleDev(open: unknown): void {
     if (!devShown()) return;
     if (!dev.button) buildDev();
     if (typeof open === 'boolean' ? open : !dev.open) openDev();
-    else closeDev(false);
+    else dismissDev(false);
   }
 
   /** The line that says where the list is (loading, how many, none, failed), read out when it changes. */
@@ -2372,14 +2657,13 @@ type Any = any;
 
   function drawDev(items: DevDuvida[], total: number, more: boolean): void {
     if (!dev.body) return;
-    dev.drawn = true;
     const said = dev.notice && Date.now() < dev.noticeUntil ? `${dev.notice} ` : '';
     const field = devFieldInFocus();
     const inBody = devHasFocus() && document.activeElement !== dev.panel && !!dev.body.contains(document.activeElement);
     if (dev.note) dev.note.textContent = items.some((item) => !!item.sha256) ? DEV_NOTE_ANSWER : DEV_NOTE_READ;
     for (const id of [...dev.drafts.keys()]) if (!items.some((item) => item.id === id)) dev.drafts.delete(id);
     if (!items.length) {
-      dev.body.replaceChildren(devState(`${said}Nada esperando você. Nenhuma dúvida aberta.`));
+      fillDev(devState(`${said}Nada esperando você. Nenhuma dúvida aberta.`));
       if (inBody) dev.panel?.focus();
       return;
     }
@@ -2391,11 +2675,11 @@ type Any = any;
       if (made.field) fields.set(item.id, made.field);
     }
     const count = total === 1 ? '1 dúvida aberta' : `${total} dúvidas abertas`;
-    dev.body.replaceChildren(devState(`${said}${more ? `${count}. Mostrando as primeiras ${items.length}.` : count}`), list);
+    fillDev(devState(`${said}${more ? `${count}. Mostrando as primeiras ${items.length}.` : count}`), list);
     // What had the focus was drawn again: the same field takes it back, or the panel when it is gone.
     if (!inBody) return;
     const again = field ? fields.get(field) : undefined;
-    if (again && !again.disabled) again.focus();
+    if (again && !again.disabled) again.focus({ preventScroll: true });
     else dev.panel?.focus();
   }
 
@@ -2440,7 +2724,6 @@ type Any = any;
   /** The agent's work, by status: each group's first cards, and "Ver mais" for the rest. Read only: nothing here writes. */
   function drawDevCards(out: DevAndamento): void {
     if (!dev.body) return;
-    dev.drawn = true;
     dev.cards = out;
     const inBody = devHasFocus() && document.activeElement !== dev.panel && !!dev.body.contains(document.activeElement);
     const items = Array.isArray(out.items) ? out.items : [];
@@ -2474,7 +2757,7 @@ type Any = any;
       }
       parts.push(group);
     }
-    dev.body.replaceChildren(...parts);
+    fillDev(...parts);
     // What had the focus (a "Ver mais") was drawn again or is gone: the panel keeps it.
     if (inBody) dev.panel?.focus();
   }
@@ -2622,11 +2905,13 @@ type Any = any;
   }
 
   /**
-   * Asks the person for a place on the page: the panel steps aside (on a narrow screen it covers the page), a bar says
-   * what to do, and the page answers with the element clicked, or the focused one on Enter. Esc or Cancelar gives up.
+   * Asks the person for a place on the page: the panel stays beside it (on a narrow window, where it covers the page, it
+   * steps aside), a bar says what to do, and the page answers with the element clicked, or the focused one on Enter. Esc or Cancelar gives up.
    */
   function startPointing(made: DevCompose): void {
-    if (made.sending || dev.pointing || !dev.open || !dev.panel || !frame) return;
+    // Pressed again meanwhile (the panel stays beside the page): it gives up.
+    if (dev.pointing) return stopPointing(true);
+    if (made.sending || !dev.open || !dev.panel || !frame) return;
     if (!ready) {
       made.said.textContent = 'A página ainda não abriu. Espere e tente de novo.';
       return;
@@ -2650,7 +2935,7 @@ type Any = any;
     dev.pointBar.hidden = false;
     // Said once the bar is shown, so it is read out.
     (dev.pointBar.children[0] as HTMLElement).textContent = 'Clique no lugar da página que está com problema. Pelo teclado: Tab até ele e Enter. Esc cancela.';
-    dev.panel.hidden = true;
+    layoutDev();
     toPage({ __open_artifacts_point: true, on: true, nonce: dev.pointing });
     frame.focus();
   }
@@ -2662,7 +2947,7 @@ type Any = any;
     toPage({ __open_artifacts_point: true, on: false });
     if (dev.pointBar) dev.pointBar.hidden = true;
     if (!dev.panel || !dev.open) return;
-    dev.panel.hidden = false;
+    layoutDev();
     if (!refocus) return;
     if (dev.tab === 'notas' && dev.compose && dev.body?.contains(dev.compose.form)) dev.compose.point.focus();
     else dev.panel.focus();
@@ -2776,6 +3061,9 @@ type Any = any;
       return;
     }
     const hadFocus = devHasFocus();
+    // Still asking for its place (the panel stays in view meanwhile): the note goes without one, and a place chosen
+    // later must not land in the next note.
+    stopPointing(false);
     made.sending = true;
     syncDevCompose(made);
     drawDevPhotos(made);
@@ -2886,7 +3174,6 @@ type Any = any;
     const at = document.activeElement;
     const inHistory = devHasFocus() && (at as HTMLElement | null)?.id === 'devHistory';
     const first = !dev.drawn;
-    dev.drawn = true;
     const total = out.total ?? { open: out.open.length, history: out.history.length };
     const count = total.open === 0 ? 'Nenhuma nota aberta.' : total.open === 1 ? '1 nota aberta.' : `${total.open} notas abertas.`;
     const lists: HTMLElement[] = [devState(`${count}${out.open.length < total.open ? ` Mostrando as ${out.open.length} mais novas.` : ''}`)];
@@ -2917,8 +3204,11 @@ type Any = any;
     const kept = dev.body.children[0];
     const listed = dev.body.children[1];
     const formed = !first && !!dev.compose && kept === dev.compose.form;
-    if (out.write === 'yes' && formed && listed) listed.replaceChildren(...lists);
-    else {
+    if (out.write === 'yes' && formed && listed) {
+      const top = dev.body.scrollTop;
+      listed.replaceChildren(...lists);
+      dev.body.scrollTop = top;
+    } else {
       const box = devEl('div', 'dev-notes');
       box.append(...lists);
       const inBody = devHasFocus() && at !== dev.panel && dev.body.contains(at);
@@ -2926,7 +3216,7 @@ type Any = any;
         out.write === 'yes'
           ? (dev.compose ??= makeDevCompose()).form
           : devEl('p', 'dev-locked', out.write === 'no_db' ? 'Aqui não dá para escrever notas: este artefato não tem banco de dados ligado (db). Peça ao agente para ligar.' : 'Você pode ler as notas, mas as regras deste artefato não deixam você escrever.');
-      dev.body.replaceChildren(head, box);
+      fillDev(head, box);
       if (inBody) dev.panel?.focus();
     }
     // Only on a change: the form's own redraw would take the focus from a button in it.
@@ -2934,7 +3224,7 @@ type Any = any;
       dev.compose.photosOn = !dev.compose.photosOn;
       syncDevCompose(dev.compose);
     }
-    if (inHistory) (toggle ?? dev.panel)?.focus();
+    if (inHistory) (toggle ?? dev.panel)?.focus({ preventScroll: true });
   }
 
   /** Reads the notes and draws them; a read started after this one draws instead. */
@@ -3127,9 +3417,14 @@ type Any = any;
     $('problemNote').textContent = out?.error ? `Could not reach the agent: ${out.error.message || out.error}` : 'The agent has been asked.';
   };
   document.addEventListener('keydown', (ev) => {
-    // Esc in the Dev panel closes it and gives the focus back to its button; anywhere else, as before.
-    if (ev.key === 'Escape' && dev.pointing) stopPointing(true);
-    else if (ev.key === 'Escape' && devHasFocus()) closeDev(true);
+    // Esc gives up what is under way first (a drag of the panel's edge, the asking for a place, a word being composed);
+    // in the Dev panel, or with the panel over the whole page, it then closes it and gives the focus back to its button;
+    // anywhere else, as before.
+    if (ev.key === 'Escape' && dev.drag) endDevDrag(false);
+    else if (ev.key === 'Escape' && dev.pointing) stopPointing(true);
+    else if (ev.key === 'Escape' && (devHasFocus() || dev.covers)) {
+      if (!ev.defaultPrevented && !ev.isComposing && ev.keyCode !== 229) dismissDev(true);
+    }
     else if (ev.key === 'Escape') onEscape();
     else if (session?.comments?.available && !document.fullscreenElement && isCommentShortcut(ev)) {
       ev.preventDefault();
@@ -3141,7 +3436,10 @@ type Any = any;
   });
   document.addEventListener('visibilitychange', () => toPage({ __frame_host_visible: { visible: hostVisible() } }));
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => toPage({ __frame_theme: { theme: theme() } }));
-  window.addEventListener('resize', () => toPage(viewportMessage()));
+  window.addEventListener('resize', () => {
+    layoutDev();
+    toPage(viewportMessage());
+  });
   window.addEventListener('pageshow', () => {
     chrome.sent = Math.min(chrome.sent, 7);
     if (chrome.snapshot) sendChromeAnswer();

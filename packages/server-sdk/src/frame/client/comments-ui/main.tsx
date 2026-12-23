@@ -112,18 +112,17 @@ interface FrameAnchor {
 /** What a comment on the whole page is on: the empty anchor, as the shell stores it. */
 const WHOLE_PAGE: FrameAnchor = { value: '', label: 'Whole artifact' };
 
-/** The shell's pixels are the page's viewport pixels: no camera. */
+/** The views' pixels are the page's viewport pixels (they lie exactly over its frame): no camera. */
 const CAMERA = { x: 0, y: 0, zoom: 1 };
 
-/** The window's size, kept current. */
-function useWindowSize(): { width: number; height: number } {
-  const read = () => ({ width: window.innerWidth, height: window.innerHeight });
-  const [size, setSize] = useState(read);
+/** The size of the views' element, which is the page's viewport, kept current: less than the window beside a Dev panel. */
+function useSizeOf(host: HTMLElement): { width: number; height: number } {
+  const [size, setSize] = useState(() => ({ width: host.clientWidth, height: host.clientHeight }));
   useEffect(() => {
-    const update = (): void => setSize(read());
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
-  }, []);
+    const watch = new ResizeObserver(() => setSize({ width: host.clientWidth, height: host.clientHeight }));
+    watch.observe(host);
+    return () => watch.disconnect();
+  }, [host]);
   return size;
 }
 
@@ -314,7 +313,7 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     const all = store((s) => s.threads);
     const agentNow = bridge.agent();
     const agent = useMemo((): AgentBadge => ({ available: agentNow.available, name: agentNow.name, wakesIdle: agentNow.wakesIdle }), [agentNow.available, agentNow.name, agentNow.wakesIdle]);
-    const viewport = useWindowSize();
+    const viewport = useSizeOf(host);
     const place = useCallback(
       (anchor: FrameAnchor): PinPlace | null => {
         // A thread's pin is where the page put it; the open one, until then, where its card was opened.
@@ -350,7 +349,7 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
             </CommentPopover>
           </CommentsLayer>
         ) : null}
-        <AllComments comments={comments} agent={agent} top={12} hint="Turn on commenting and click the page." />
+        <AllComments comments={comments} agent={agent} top={12} viewport={viewport} hint="Turn on commenting and click the page." />
         {options.launcher && !pageButton ? (
           <div className="frame-comments-launcher">
             <CommentsButton comments={comments} side="top" />

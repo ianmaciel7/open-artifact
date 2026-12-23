@@ -50,28 +50,30 @@ export interface AllCommentsProps<A> {
   hint?: string;
   /** Run the window's full height (down to the same gap from the bottom) rather than fit the threads. */
   fill?: boolean;
+  /** The size of the area it is in, where that is not the window (a containing block narrower than it, as a frame's page). */
+  viewport?: { width: number; height: number };
 }
 
 /**
  * The "All comments" panel, while the comments store says it is open; and the open card of a thread on the whole
  * artifact, which has no pin to open by.
  */
-export function AllComments<A>({ comments, agent, top = PANEL_GAP, hint, fill = false }: AllCommentsProps<A>): ReactNode {
+export function AllComments<A>({ comments, agent, top = PANEL_GAP, hint, fill = false, viewport }: AllCommentsProps<A>): ReactNode {
   const available = comments.store((s) => s.available);
   const open = comments.store((s) => s.listOpen);
   const thread = comments.store((s) => (s.active ? s.threads.find((t) => t.id === s.active && t.messages.length > 0 && comments.isWhole(t)) : undefined));
   if (!available || (!open && !thread)) return null;
   return (
     <CommentsLayer mark="data-comments-panel-layer">
-      {open ? <Panel comments={comments} agent={agent} top={top} hint={hint} fill={fill} /> : null}
-      {thread ? <WholeCard comments={comments} agent={agent} thread={thread} top={top} beside={open} /> : null}
+      {open ? <Panel comments={comments} agent={agent} top={top} hint={hint} fill={fill} viewport={viewport} /> : null}
+      {thread ? <WholeCard comments={comments} agent={agent} thread={thread} top={top} beside={open} area={viewport} /> : null}
     </CommentsLayer>
   );
 }
 
 const firstAt = (thread: CommentThread): string => thread.messages[0]?.at ?? '';
 
-function Panel<A>({ comments, agent, top, hint, fill }: Required<Omit<AllCommentsProps<A>, 'hint'>> & { hint?: string }): ReactNode {
+function Panel<A>({ comments, agent, top, hint, fill, viewport }: AllCommentsProps<A> & { top: number; fill: boolean }): ReactNode {
   const { dark } = useCdsRoot();
   const threads = comments.store((s) => s.threads);
   const showResolved = comments.store((s) => s.showResolved);
@@ -100,7 +102,7 @@ function Panel<A>({ comments, agent, top, hint, fill }: Required<Omit<AllComment
         top,
         right: PANEL_GAP,
         width: PANEL_WIDTH,
-        maxWidth: `calc(100vw - ${PANEL_GAP * 2}px)`,
+        maxWidth: `calc(${viewport ? `${viewport.width}px` : '100vw'} - ${PANEL_GAP * 2}px)`,
         [fill ? 'height' : 'maxHeight']: `calc(100dvh - ${top + PANEL_GAP}px)`,
         zIndex: 40,
         // Over a host that lets the pointer through (a frame's comments layer), the panel still takes it.
@@ -190,8 +192,9 @@ function useWindowSize(): { width: number; height: number } {
 }
 
 /** The open card of a thread on the whole artifact: at the top, just left of the open panel, or at the right edge. */
-function WholeCard<A>({ comments, agent, thread, top, beside }: { comments: CommentsController<A>; agent: AgentBadge; thread: CommentThread; top: number; beside: boolean }): ReactNode {
-  const viewport = useWindowSize();
+function WholeCard<A>({ comments, agent, thread, top, beside, area }: { comments: CommentsController<A>; agent: AgentBadge; thread: CommentThread; top: number; beside: boolean; area?: { width: number; height: number } }): ReactNode {
+  const win = useWindowSize();
+  const viewport = area ?? win;
   const close = (): void => comments.store.getState().setActive(null);
   return (
     <div data-comments-whole-card="" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 }}>
