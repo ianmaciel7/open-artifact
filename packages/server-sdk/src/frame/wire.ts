@@ -94,6 +94,8 @@ export interface FrameSession {
 export interface DevDuvida {
   id: string;
   order: number;
+  /** A message the owner only has to acknowledge, not a question (the document's `kind`); absent: a question. */
+  kind?: 'recado';
   /** The question. */
   q: string;
   /** Why the agent asks; '' when it did not say. */
@@ -168,6 +170,8 @@ export interface DevAndamento {
   items: DevCard[];
   /** Every card, whatever `items` holds. */
   total: number;
+  /** Every card of each status, whatever `items` holds. */
+  counts: Record<DevCardStatus, number>;
   /** The documents of the collection this viewer may read, those that are no card included. */
   documents: number;
   /** When an agent last read what the owner wrote, and which one (`meta/leitura`); null: none said so. */

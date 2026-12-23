@@ -277,6 +277,16 @@ describe('dev.ts: the open questions and their pages', () => {
     for (const d of open) assert.deepEqual(Object.keys(d).sort(), ['conf', 'id', 'options', 'order', 'q', 'rec', 'why']);
   });
 
+  it('a message (`kind: "recado"`) is listed as one; any other `kind` is a question as before', () => {
+    const open = openDuvidas([
+      { id: 'm1', data: { order: 1, kind: 'recado', q: 'The names became icons', why: 'It can be undone.' } },
+      { id: 'm2', data: { order: 2, kind: 'recado', q: 'Seen already', answer: 'Pode seguir' } },
+      ...['pergunta', 'Recado', true, null].map((kind, i) => ({ id: `q${i}`, data: { order: 3 + i, kind, q: `Q ${i}` } })),
+    ]);
+    assert.deepEqual(open.map((d) => [d.id, d.kind]), [['m1', 'recado'], ['q0', undefined], ['q1', undefined], ['q2', undefined], ['q3', undefined]]);
+    assert.equal('kind' in open[1]!, false);
+  });
+
   it('is the same list whatever order the documents come in', () => {
     assert.deepEqual(openDuvidas([...docs].reverse()), openDuvidas(docs));
   });
@@ -1181,6 +1191,7 @@ describe('dev.ts: the agent’s work and its last read', () => {
     const out = cardsOf(docsOf(WORK));
     assert.deepEqual(out.items.map((c) => c.id), WORK_ORDER);
     assert.equal(out.total, 6);
+    for (const [status, n] of Object.entries(out.counts)) assert.equal(n, out.items.filter((c) => c.status === status).length, status);
     assert.deepEqual(out.items[3], { id: 'w01', order: 2, status: 'fazendo', title: 'Build the list', detail: 'Half way.', who: 'agent-a', updatedAt: 1_700_000_000_000 });
     // What the agent did not write, or wrote as something else, is '' or null; the title is trimmed.
     assert.deepEqual(out.items[0], { id: 'w06', order: 0, status: 'voce', title: 'Read the draft', detail: '', who: '', updatedAt: null });
@@ -1204,6 +1215,7 @@ describe('dev.ts: the agent’s work and its last read', () => {
     const out = cardsOf(docsOf(many));
     assert.equal(out.items.length, DEV_CARDS_MAX);
     assert.equal(out.total, DEV_CARDS_MAX + 31);
+    assert.deepEqual(out.counts, { voce: 1, fazendo: 0, fila: 0, feito: DEV_CARDS_MAX + 30 }, 'each status is counted whole too');
     assert.equal(out.items[0]!.id, 'mine');
   });
 
@@ -1224,7 +1236,7 @@ describe('GET /api/frame/dev/andamento: the owner reads the agent’s work', () 
       seed(root, 'duvidas', FIXTURE);
       const r = await andamento(core, 'owner');
       assert.equal(r.status, 200, r.text);
-      assert.deepEqual(Object.keys(r.body).sort(), ['documents', 'items', 'read', 'total']);
+      assert.deepEqual(Object.keys(r.body).sort(), ['counts', 'documents', 'items', 'read', 'total']);
       assert.deepEqual(r.body.items.map((c) => c.id), WORK_ORDER);
       assert.equal(r.body.total, 6);
       // Every document of the collection the store lists (it lists no file that is not a JSON object: x05).
@@ -1242,7 +1254,7 @@ describe('GET /api/frame/dev/andamento: the owner reads the agent’s work', () 
       seed(root, 'duvidas', FIXTURE);
       const r = await andamento(core, 'owner');
       assert.equal(r.status, 200, r.text);
-      assert.deepEqual(r.body, { items: [], total: 0, documents: 0, read: null });
+      assert.deepEqual(r.body, { items: [], total: 0, counts: { voce: 0, fazendo: 0, fila: 0, feito: 0 }, documents: 0, read: null });
     } finally {
       core.close();
     }
