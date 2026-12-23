@@ -9,9 +9,13 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /*
+   * "Inter Variable" is the Inter that editor-kit's stylesheet bundles (@fontsource-variable/inter); "Inter" alone
+   * matches only an installed copy, so without it the chrome fell back to a system face.
+   */
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   /* Data and Motion historically include Roboto; do not change other editors’ fallback order. */
-  --font-sans-roboto: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans-roboto: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Default control weight. Sheets and compact collaboration comments retain local overrides. */
