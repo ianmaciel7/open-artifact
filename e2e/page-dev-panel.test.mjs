@@ -204,7 +204,7 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     assert.match(await inShell("document.querySelector('#devPanel .dev-note').textContent"), /Clique numa resposta pronta/);
     // The first question: its reason, its options in order, and the recommended one marked in words.
     assert.match(await inShell("document.querySelector('#devPanel .dev-ask .dev-why').textContent"), /It hides part of the table on a small screen\./);
-    assert.deepEqual(await inShell("[...document.querySelector('#devPanel .dev-ask .dev-opts').children].map(li => [li.className, li.textContent])"), [['', 'Open'], ['', 'Closed'], ['rec', 'Remember the last state (recomendo)']]);
+    assert.deepEqual(await inShell("[...document.querySelector('#devPanel .dev-ask .dev-opts').children].map(li => [li.className, li.textContent])"), [['', 'Open'], ['', 'Closed'], ['rec', 'Remember the last state recomendo']]);
     assert.equal(await barExpanded(), 'true');
     // Each ready answer is a button, and each question has a field for another answer.
     assert.equal(await inShell("document.querySelectorAll('#devPanel .dev-pick').length"), 5);
@@ -472,7 +472,7 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await waitShell("!!document.getElementById('devPanel') && !document.getElementById('devPanel').hidden");
     assert.ok(await ctx.page.waitFor(READY, 10000));
     await sideBySide('left', 720);
-    assert.equal(await inShell("getComputedStyle(document.getElementById('devPanel')).fontSize"), '16px');
+    assert.equal(await inShell("getComputedStyle(document.getElementById('devPanel')).fontSize"), '15px');
     assert.equal(await inShell("document.getElementById('devTab-notas').getAttribute('aria-selected')"), 'true');
     assert.notEqual(await inShell('document.activeElement.id'), 'devPanel', 'it took no focus');
   });

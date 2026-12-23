@@ -2040,6 +2040,22 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
   });
 });
 
+describe('the Dev panel looks as the Shell’s Chat pane does', () => {
+  it('its colours are the Shell’s own, light and dark: that package’s styles are not loaded in the frame, so they are copied', () => {
+    const css = (...at: string[]): string => readFileSync(join(import.meta.dirname, '..', '..', ...at), 'utf8');
+    /** The variables of a rule's body; a colour as its numbers, however it is written. */
+    const vars = (body: string): Map<string, string> => new Map([...body.matchAll(/--([\w-]+): ([^;]+);/g)].map((m) => [m[1]!.replace('open-artifacts-', ''), m[2]!.startsWith('#') ? m[2]! : m[2]!.match(/[\d.]+/g)!.join()]));
+    const [light, dark] = [...css('ui', 'src', 'styles.css').matchAll(/:root[^{]*\{\s*color-scheme[^}]*\}/g)].map((m) => vars(m[0]));
+    const mine = [...css('server-sdk', 'src', 'frame', 'client', 'shell.css').matchAll(/\.dev-open, \.dev-panel, \.dev-point \{[^}]*\}/g)].map((m) => vars(m[0]));
+    const names = { card: 'surface', soft: 'surface-2', hover: 'hover', line: 'line', fg: 'fg', muted: 'fg-muted', subtle: 'fg-subtle', accent: 'accent', 'accent-fg': 'accent-fg', 'accent-soft': 'accent-soft', danger: 'danger', warning: 'warning', success: 'success' };
+    assert.ok(mine.length >= 2);
+    for (const [i, theirs] of [light!, dark!].entries()) for (const [name, as] of Object.entries(names)) {
+      assert.ok(theirs.get(as), as);
+      assert.equal(mine[i]!.get(name), theirs.get(as), `${i ? 'dark' : 'light'} --${name}`);
+    }
+  });
+});
+
 describe('the Dev panel docked beside the page', () => {
   const KEY = 'open-artifacts.dev-panel.art_x';
   const start = (more: ShellOptions = {}): Promise<Shell> => innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1)], 50), ...more });

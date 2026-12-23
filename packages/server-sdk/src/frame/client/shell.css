@@ -106,7 +106,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-open:focus-visible, .dev-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .dev-panel {
   position: fixed; top: 0; bottom: 0; right: 0; z-index: 20; width: 420px; max-width: 100%; padding-left: 9px; display: flex; flex-direction: column;
-  background: var(--card); color: var(--fg); font-size: 13px;
+  background: var(--card); color: var(--fg); font-size: 13px; container: dev-panel / inline-size;
 }
 .dev-panel[data-side="left"] { right: auto; left: 0; padding: 0 9px 0 0; }
 .dev-panel[data-narrow] { left: 0; right: 0; width: auto; padding: 0; }
@@ -141,8 +141,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-panel .dev-tool svg { width: 16px; height: 16px; }
 .dev-panel .dev-back { min-height: 32px; margin-left: 4px; }
 /* How much there is of each thing: a button each, that goes to its list. */
-.dev-counts { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 4px; }
-.dev-panel .dev-count { flex: 1 1 auto; flex-direction: column; gap: 0; padding: 0.3em 0.6em; }
+.dev-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 10px 14px 4px; }
+/* Four across, or two by two where the letter is large for the width (em: the panel's own). */
+@container dev-panel (max-width: 22em) {
+  .dev-counts { grid-template-columns: repeat(2, 1fr); }
+}
+.dev-panel .dev-count { flex-direction: column; gap: 0; padding: 0.3em 0.6em; }
 .dev-count b { font-size: 1.1538em; font-weight: 500; font-variant-numeric: tabular-nums; }
 .dev-count span { font-size: 0.9231em; font-weight: 400; color: var(--muted); white-space: nowrap; }
 /* The panel's tabs: the one shown is underlined in the accent. */
@@ -242,9 +246,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-wait { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 0.9231em; }
 .dev-wait span { overflow-wrap: anywhere; }
 .dev-wait span:not(:empty), .dev-panel .dev-wait button { margin-top: 8px; }
-.dev-answer { display: flex; align-items: flex-end; gap: 8px; margin-top: 8px; }
+.dev-answer { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .dev-answer textarea {
-  flex: 1; min-width: 0; min-height: 2.4615em; max-height: 40vh; field-sizing: content; resize: vertical; font: inherit; color: inherit;
+  flex: 1 1 11em; min-width: 0; min-height: 2.4615em; max-height: 40vh; field-sizing: content; resize: vertical; font: inherit; color: inherit;
 }
 .dev-panel .dev-answer textarea { padding: 0.4em 12px; }
 .dev-panel .dev-send { min-height: 2.4615em; padding: 0 0.9231em; border-color: transparent; background: var(--accent); color: var(--accent-fg); }

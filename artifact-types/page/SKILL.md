@@ -144,7 +144,8 @@ What each capability does here, and what does not work on this computer, is in
   page's frame for this artifact. The artifact's owner then gets a Dev button (in the top bar) that lists the open
   questions kept in the `duvidas` collection (documents with a question `q` and no `answer`: a `false` or `0` answer
   counts, a blank one does not), on this computer and on a site; with `db` declared too, the owner answers them there (`answer` and `answeredAt` are
-  written). In its Notas tab the owner writes what is wrong with the page, as documents of `dev_notes`: read them, and
+  written). A document with `kind: "recado"` is a message that only needs an acknowledgement: the owner answers
+  *Pode seguir*, *Não* or *Depois*. In its Notas tab the owner writes what is wrong with the page, as documents of `dev_notes`: read them, and
   mark each `status: "seen"` with a one-line `understood`, then `"fixing"`, then `"fixed"` with `done`
   (`artifact-type/reference/capabilities.md`). Nobody else sees it, nor does the owner on a site
   while the artifact is public or shared by a link. Declare it only when the person asks for the Dev panel.
