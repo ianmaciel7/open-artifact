@@ -212,6 +212,18 @@ function generatedFiles(indexText: string | undefined, conflicted: ReadonlySet<s
   return out;
 }
 
+/**
+ * Saves at once (the Shell's Save now, its retry after a failed save): the
+ * waiting timer and the offline back-off are dropped, and the next failure
+ * starts backing off from the beginning again.
+ */
+export function saveNow(): Promise<void> {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  offlineDelay = 2_000;
+  return flush();
+}
+
 /** Saves now (coalescing with a save already running). */
 export async function flush(): Promise<void> {
   if (useFiles.getState().readOnly) return;
