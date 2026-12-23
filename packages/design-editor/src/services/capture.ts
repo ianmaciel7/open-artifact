@@ -58,7 +58,7 @@ export function liveElementOf(board: string, item: ElementSelection, { descend =
 }
 
 /** The rendered element of the single selected element, or a selected artboard's page. */
-function selectedLiveElement(): Element | null {
+export function selectedLiveElement(): Element | null {
   const { selection } = useView.getState();
   // A whole artboard: its page.
   if (selection.kind === 'objects' && selection.boards.length === 1 && !selection.notes.length) return frameOf(selection.boards[0]!)?.contentDocument?.body ?? null;
@@ -89,7 +89,7 @@ function outlineRoom(element: Element): number {
 }
 
 /** The element as SVG markup and its size (its outline included); with `fontCss`, carrying those fonts (a drawing that is rasterized). */
-async function captureSvg(element: Element, fontCss?: string): Promise<{ svg: string; width: number; height: number }> {
+export async function captureSvg(element: Element, fontCss?: string): Promise<{ svg: string; width: number; height: number }> {
   return withoutTransform(element, async () => {
     const rect = element.getBoundingClientRect();
     const room = outlineRoom(element);

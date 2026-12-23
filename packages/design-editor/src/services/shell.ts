@@ -34,6 +34,7 @@ export function exportScene(): ExportScene {
   return {
     artboard: path && sizes ? { path, png: [sizes[0]!.fits, sizes[1]!.fits],
       ...(preview && width ? { preview: { width, fits: [preview[0]!.fits, preview[1]!.fits] } } : {}),
+      ...(view.mode === 'canvas' && view.selection.kind === 'elements' && view.selection.items.length === 1 && view.selection.board === path ? { element: true } : {}),
     } : null,
     page,
     pageArtboards: pageArtboards(page).length,

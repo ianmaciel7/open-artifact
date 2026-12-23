@@ -16,6 +16,7 @@
 - **打印与分页排版**：支持 Letter / A4 纸张及流式分页（`print: "flow"`），导出规范的多页打印 PDF。
 - **丰富的导出方式**：
   - **PNG / JPEG**（单画板或按预览宽度导出的 1×/2× 整页长图）
+  - **SVG** — 选中的画板或元素导出成矢量文件，内容与 **Copy as SVG** 相同（不嵌入网页字体）
   - **PDF**（固定画幅或自动分页打印）
   - **HTML** — 独立网页、**Figma 采集专用 HTML**（在 Chrome 打开后用 Figma 插件一键采集），或 **Entire project (.zip)**（项目的全部文件连同 `canvas.json`、上传的素材、运行时、索引与 README；以点开头的隐藏文件不打包，项目太大时分成几个编号的 zip，没打进去的文件 README 里都列出来）。单文件 HTML 会把画板用 `@import` 引入的样式表一起嵌进去；铺满窗口的页面如果画框比内容高出一大截，导出时会提示文件末尾留了多少空白。
 
@@ -54,7 +55,7 @@
 - **直达链接**：在 URL 后附加 `#artboard-<name>`、`#play-<name>` 或 `#page-<id>` 直接定位到指定画板或页面。`#play-<name>` 会把可交互画板作为 Prototype 视图的一屏打开，其他画板则在画布上原地运行。
   使用 `#element=<id>`（可与 `#page=<id>` 共存，例如 `#element=<id>&page=<page-id>`）可在 Shell（`/a/<artifact-id>#element=<id>`）或独立编辑器（`<editor-url>#element=<id>`）中直接打开并选中单个对象。右键点击任意单个便笺（含 HTML 嵌入）、带框画板、无框碎片或静态模板元素，**Copy** 下方均提供 **Copy link to selection** 和 **Copy ID**。画板与无框碎片首次复制时会在 `canvas.json` 中惰性保存与文件名无关的 `linkId`（`b_<32hex>`）；静态模板元素首次复制时会惰性写入 `data-oa-selection-id="e_<32hex>"`。只读模式下仅对已持久化 ID 的对象显示这两个操作，不会写入任何修改。多选时不显示这两个操作以免复制错对象；复制与粘贴会剥离原 ID，确保副本拥有独立 ID。链接要求接收者已有访问权限；复制链接不会创建或复制邀请。
 - **画板内部元素**：画板模板中非根包裹标签（`html`、`head`、`body`、`x-dc`）且不在动态/非静态容器（`sc-for`、`sc-if`、`dc-import`、`x-import`、`helmet`、`script`、`style`、`template`、`defs`）内的普通静态 HTML 元素可声明或惰性获得 `data-oa-selection-id="e_<32 lowercase hex digits>"`。该 ID 在整个作品的模板中必须唯一。不存在、已删除、重复、有条件或循环的目标会安全忽略，不会修改内容。
-- **导出**：打开 **Share → Export** 导出 PNG、JPEG、PDF、Figma 采集 HTML 或打包整个项目的 ZIP。
+- **导出**：打开 **Share → Export** 导出 PNG、JPEG、PDF、SVG、Figma 采集 HTML 或打包整个项目的 ZIP。要把单个元素或画板下载成 SVG 文件，选中它后在右键菜单选择 **Download as SVG**，或用 **Share → Export → SVG**。
 
 ### 把 claude.ai 上的设计搬过来
 
