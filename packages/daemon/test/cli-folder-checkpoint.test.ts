@@ -71,6 +71,7 @@ test('folder handoff: the summary names what to open as it is now and what is un
   assert.match(text, /Open these as they are now \(no revision is pinned\):\n {2}1\. Spec v2 \(art_0000000000aaaaaa\), specification, changed since this checkpoint was recorded\n {2}2\. art_0000000000bbbbbb, memory: in the trash, not available/);
   assert.match(text, /Unknown: whether anyone has opened or read these sources/);
   assert.match(text, /what changed in a source marked changed/);
+  assert.match(text, /unchanged means the same file paths, sizes and modification times, not that what they hold was compared/);
   const unchanged = folderHandoffText(view({ ...checkpoint, sources: [{ ...checkpoint.sources[0]!, sinceCheckpoint: 'unchanged' }, { ...checkpoint.sources[0]!, artifact: B, sinceCheckpoint: 'unknown' }] }));
   assert.match(unchanged, /1\. Spec v2 \(art_0000000000aaaaaa\), specification, unchanged since this checkpoint was recorded\n {2}2\. Spec v2 \(art_0000000000bbbbbb\), specification, not known whether it changed since\n/);
   assert.doesNotMatch(text, /has read|was read|adopted/);

@@ -126,7 +126,7 @@ export function folderHandoffText(view: FolderView): string {
     ...list('Decisions', c.decisions),
     ...list('Open questions', c.questions),
     ...(c.sources.length ? ['Open these as they are now (no revision is pinned):', ...c.sources.map((s, i) => sourceLine(s, i + 1))] : ['Sources: none selected.']),
-    'Unknown: whether anyone has opened or read these sources, and what changed in a source marked changed; it records only what was written here.',
+    'Unknown: whether anyone has opened or read these sources, and what changed in a source marked changed (unchanged means the same file paths, sizes and modification times, not that what they hold was compared); it records only what was written here.',
   ].join('\n');
 }
 

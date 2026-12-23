@@ -133,6 +133,7 @@ import {
   webShareAccountUrl,
 } from '@openartifactsai/protocol';
 import { archiveEntries, sendArchive as sendFolderArchive, zipBytes } from '@openartifactsai/server-sdk/zip';
+import { contentPrint, isContentPath } from './content-print.ts';
 import { DATA_TYPE, DataRefresher } from './data-refresh.ts';
 import { HarnessHub, SESSION_MODEL_TEXT_MAX, systemBrowse, systemLaunchDesktop, type PollParams } from './harness.ts';
 import { embedOrigins, remoteOf, type ViewSink } from './harness-embed.ts';
@@ -257,12 +258,6 @@ interface StartedTask {
   caller: SessionRef;
   write: boolean;
   at: number;
-}
-
-/** Whether a file under an artifact's root is content (not a marker, agent state, a blob or the version history). */
-function isContentPath(rel: string): boolean {
-  const parts = rel.split('/');
-  return !!rel && !parts.some((part) => part.startsWith('.')) && parts[0] !== '_agent' && parts[0] !== '_blobs' && parts[0] !== 'history';
 }
 
 /** Whether the folder holds any content file (looks a few levels deep). */
@@ -704,6 +699,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   private readonly shellOpens = new Map<string, ShellOpening>();
   private readonly watchers = new Map<string, { watcher: FSWatcher; stop: () => void }>();
   private readonly contentStamps = new Map<string, { at: number; value: string }>();
+  /** {@link contentPrint} by root, kept 5 s for views; `null` when the files could not all be read. */
+  private readonly contentPrints = new Map<string, { at: number; value: string | null }>();
   /** Long actions the agent started, by `<type>:<task>`. */
   private readonly tasks = new Map<string, StartedTask>();
   /** Ends that came before their start was known (a quick task), by `<type>:<task>`. */
@@ -733,12 +730,15 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     const log = (line: string): void => this.log(line);
     this.types = new TypeRegistry(() => this.settings, options.builtinTypesDir !== undefined ? { builtinDir: options.builtinTypesDir } : {});
     this.store = new ArtifactStore(options.workspaceFoldersOnly === true);
-    // A checkpoint keeps when each source's files last changed, so its view can say which changed since.
+    // A checkpoint keeps a fingerprint of each source's files, so its view can say which changed since.
     this.folders = new FolderStore(this.store, undefined, (id, fresh) => {
       const record = this.store.get(id);
       if (!record) return null;
-      if (fresh) this.contentStamps.delete(record.root);
-      return this.contentAt(record);
+      const have = this.contentPrints.get(record.root);
+      if (!fresh && have && Date.now() - have.at < 5000) return have.value;
+      const value = contentPrint(record.root);
+      this.contentPrints.set(record.root, { at: Date.now(), value });
+      return value;
     });
     this.harnessSources = new HarnessSources({
       // The hub is made below; it is there before any call asks.
@@ -1990,6 +1990,12 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     }
   }
 
+  /** Drops what was read of a folder's content ({@link contentAt}, {@link contentPrint}), once it is known to change. */
+  private forgetContent(root: string): void {
+    this.contentStamps.delete(root);
+    this.contentPrints.delete(root);
+  }
+
   /** The newest change in the artifact's folder; a bounded walk, kept for 5 s. */
   private contentAt(record: ArtifactRecord): string {
     const now = Date.now();
@@ -2084,7 +2090,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       const title = this.typeOf(record)?.title ?? record.type;
       throw new OpenArtifactsError('unsupported', `${title} writes no starting files: an agent writes this artifact.`);
     }
-    this.contentStamps.delete(record.root);
+    this.forgetContent(record.root);
     this.broadcast({ type: 'artifacts/changed', id: record.id });
     return this.store.get(record.id) ?? record;
   }
@@ -2710,7 +2716,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         timer = setTimeout(() => {
           const paths = [...changed];
           changed.clear();
-          this.contentStamps.delete(record.root);
+          this.forgetContent(record.root);
           this.broadcast({ type: 'artifacts/changed', id: record.id, paths });
         }, 150);
       });
@@ -3005,7 +3011,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case TYPE_API_ROUTES.touch: {
         const record = theirs(body.id);
         const title = typeof body.title === 'string' ? body.title.trim().slice(0, 200) : '';
-        this.contentStamps.delete(record.root);
+        this.forgetContent(record.root);
         const author = String(body.author ?? '');
         const patch: Partial<ArtifactRecord> = {};
         if (title && title !== record.title) patch.title = title;
@@ -3942,7 +3948,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         // Its page, watcher and stamps were the old folder's.
         this.closePage(record);
         this.shellOpens.delete(record.id);
-        this.contentStamps.delete(record.root);
+        this.forgetContent(record.root);
         const next = this.store.update(record.id, { root, updatedAt: record.updatedAt });
         this.log(`audit: relocated ${record.id} from ${record.root} to ${root}, asked by ${this.askedBy(req, name)}`);
         this.broadcast({ type: 'artifacts/changed', id: record.id });

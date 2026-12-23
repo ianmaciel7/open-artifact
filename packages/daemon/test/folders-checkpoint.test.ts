@@ -137,7 +137,8 @@ test('folder checkpoint: no next test, text too long or with control characters,
 
 test('folder checkpoint: each source says whether its content changed since the checkpoint was recorded, or that it is not known', () => {
   const file = join(tempDir('open-artifacts-folder-checkpoint-stamps-'), 'folders.json');
-  // The newest change in each artifact's files, as the daemon reads it; `fresh` is asked for when a checkpoint is recorded.
+  // Each artifact's content fingerprint, as the daemon reads it (none: its files cannot all be read); `fresh` is asked
+  // for when a checkpoint is recorded.
   const stamps = new Map<string, string>();
   const asked: boolean[] = [];
   const contentOf = (id: string, fresh: boolean): string | null => {
@@ -149,27 +150,27 @@ test('folder checkpoint: each source says whether its content changed since the 
   const spec = artifact('Stamped spec');
   const plan = artifact('Stamped plan');
   const unread = artifact('No stamp');
-  stamps.set(spec.id, '2026-12-23T10:00:00.000Z');
-  stamps.set(plan.id, '2026-12-23T10:05:00.000Z');
+  stamps.set(spec.id, 'print-spec-1');
+  stamps.set(plan.id, 'print-plan-1');
   const checkpoint = { next: 'Open both.', sources: [spec.id, plan.id, unread.id] };
   const recorded = folders.update(made.id, {
     refs: [{ artifact: spec.id, role: 'specification' }, { artifact: plan.id, role: 'validation' }, { artifact: unread.id, role: 'reference' }],
     checkpoint,
   });
-  assert.ok(asked.length > 0 && asked.every(Boolean), 'recording reads each stamp fresh');
-  // The stamps are kept with the checkpoint (a source without one has none), across a fresh read of folders.json.
-  assert.deepEqual(recorded.checkpoint!.contentAt, { [spec.id]: '2026-12-23T10:00:00.000Z', [plan.id]: '2026-12-23T10:05:00.000Z' });
+  assert.ok(asked.length > 0 && asked.every(Boolean), 'recording reads each fingerprint fresh');
+  // The fingerprints are kept with the checkpoint (a source without one has none), across a fresh read of folders.json.
+  assert.deepEqual(recorded.checkpoint!.contentPrint, { [spec.id]: 'print-spec-1', [plan.id]: 'print-plan-1' });
   assert.deepEqual(new FolderStore(artifacts, file, contentOf).get(made.id)!.checkpoint, recorded.checkpoint);
   const since = () => folders.view(folders.get(made.id)!).checkpoint!.sources.map((source) => source.sinceCheckpoint);
   asked.length = 0;
   assert.deepEqual(since(), ['unchanged', 'unchanged', 'unknown']);
-  assert.ok(asked.every((fresh) => !fresh), 'a view may read a recent stamp');
+  assert.ok(asked.every((fresh) => !fresh), 'a view may read a recent fingerprint');
 
   // The spec is edited after the checkpoint: it is labelled changed, and still opens as it is now.
-  stamps.set(spec.id, '2026-12-23T11:00:00.000Z');
+  stamps.set(spec.id, 'print-spec-2');
   const view = folders.view(folders.get(made.id)!).checkpoint!;
   assert.deepEqual(view.sources[0], { artifact: spec.id, role: 'specification', state: 'available', title: 'Stamped spec', folderId: null, revision: 'current', sinceCheckpoint: 'changed' });
-  assert.ok(!('contentAt' in view), 'the view gives no stamp');
+  assert.ok(!('contentPrint' in view), 'the view gives no fingerprint');
   assert.deepEqual(since(), ['changed', 'unchanged', 'unknown']);
 
   // Recording the same text again takes the sources as they are now.
@@ -177,18 +178,24 @@ test('folder checkpoint: each source says whether its content changed since the 
   assert.equal(again.etag, recorded.etag + 1);
   assert.deepEqual(since(), ['unchanged', 'unchanged', 'unknown']);
 
+  // A source whose files cannot all be read now is unknown, not unchanged; once they can be read again, it compares.
+  stamps.delete(plan.id);
+  assert.deepEqual(since(), ['unchanged', 'unknown', 'unknown']);
+  stamps.set(plan.id, 'print-plan-1');
+  assert.deepEqual(since(), ['unchanged', 'unchanged', 'unknown']);
+
   // A source in the trash is not known to have changed or not, and nothing of it is read.
   artifacts.remove(plan.id);
   asked.length = 0;
   assert.deepEqual(since(), ['unchanged', 'unknown', 'unknown']);
-  assert.equal(asked.length, 1, 'only an available source with a recorded time is read');
+  assert.equal(asked.length, 1, 'only an available source with a recorded fingerprint is read');
   artifacts.restore(plan.id);
 
-  // Without a way to read content times (a store made without one), every source is unknown and none is stamped.
+  // Without a way to read fingerprints (a store made without one), every source is unknown and none is kept.
   const plain = new FolderStore(artifacts, file);
   assert.deepEqual(plain.view(plain.get(made.id)!).checkpoint!.sources.map((source) => source.sinceCheckpoint), ['unknown', 'unknown', 'unknown']);
   const unstamped = new FolderStore(artifacts, join(tempDir('open-artifacts-folder-checkpoint-plain-'), 'folders.json'));
   const other = unstamped.create('Plain');
   unstamped.update(other.id, { refs: [{ artifact: spec.id, role: 'specification' }], checkpoint: { next: 'x', sources: [spec.id] } });
-  assert.equal(unstamped.get(other.id)!.checkpoint!.contentAt, undefined);
+  assert.equal(unstamped.get(other.id)!.checkpoint!.contentPrint, undefined);
 });

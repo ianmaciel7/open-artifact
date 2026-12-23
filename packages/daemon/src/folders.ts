@@ -168,22 +168,23 @@ const textInFile = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter(
 function checkpointInFile(raw: unknown): FolderCheckpoint | undefined {
   if (!isObject(raw) || typeof raw.next !== 'string' || !raw.next) return undefined;
   const sources = textInFile(raw.sources).filter((id) => ARTIFACT_ID.test(id));
-  const recorded = isObject(raw.contentAt) ? raw.contentAt : {};
-  const contentAt: Record<string, string> = {};
-  for (const id of sources) if (typeof recorded[id] === 'string' && recorded[id]) contentAt[id] = recorded[id] as string;
+  const recorded = isObject(raw.contentPrint) ? raw.contentPrint : {};
+  const contentPrint: Record<string, string> = {};
+  for (const id of sources) if (typeof recorded[id] === 'string' && recorded[id]) contentPrint[id] = recorded[id] as string;
   return {
     decisions: textInFile(raw.decisions),
     questions: textInFile(raw.questions),
     next: raw.next,
     sources,
-    ...(Object.keys(contentAt).length ? { contentAt } : {}),
+    ...(Object.keys(contentPrint).length ? { contentPrint } : {}),
     at: typeof raw.at === 'string' ? raw.at : '',
   };
 }
 
 /**
  * The checkpoint a request gives, checked: `next` and the texts trimmed, each source one of `refs` (the folder's
- * references after the same change), `at` now, and each source's newest content change as `contentOf` reads it now.
+ * references after the same change), `at` now, and each source's content fingerprint as `contentOf` reads it now (none
+ * where its files cannot all be read).
  * `null` clears it.
  */
 function checkpointOf(raw: unknown, refs: readonly FolderRef[], now: string, contentOf: (artifact: string) => string | null): FolderCheckpoint | null {
@@ -220,12 +221,12 @@ function checkpointOf(raw: unknown, refs: readonly FolderRef[], now: string, con
     if (!referenced.has(artifact)) throw bad(`${artifact} is not one of the folder's references: pin it first (refs).`);
     sources.push(artifact);
   }
-  const contentAt: Record<string, string> = {};
+  const contentPrint: Record<string, string> = {};
   for (const artifact of sources) {
-    const stamp = contentOf(artifact);
-    if (stamp) contentAt[artifact] = stamp;
+    const print = contentOf(artifact);
+    if (print) contentPrint[artifact] = print;
   }
-  return { decisions, questions, next, sources, ...(Object.keys(contentAt).length ? { contentAt } : {}), at: now };
+  return { decisions, questions, next, sources, ...(Object.keys(contentPrint).length ? { contentPrint } : {}), at: now };
 }
 
 const sameCheckpoint = (a: FolderCheckpoint | null, b: FolderCheckpoint | undefined): boolean =>
@@ -333,8 +334,9 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
   private readonly artifacts: ArtifactStore;
   private readonly file: string;
   /**
-   * The newest change in an artifact's files (ISO), or null when it cannot be read; `fresh` when a checkpoint is being
-   * recorded (a view may take a time read a few seconds ago). Without it, no checkpoint keeps times.
+   * A fingerprint of an artifact's content files (`contentPrint` in `content-print.ts`), or null when they cannot all be
+   * read; `fresh` when a checkpoint is being recorded (a view may take one read a few seconds ago). Without it, no
+   * checkpoint keeps fingerprints.
    */
   private readonly contentOf: ((artifact: string, fresh: boolean) => string | null) | null;
   /** What sharing adds to each view; set by the daemon once its sharing is made. */
@@ -451,13 +453,13 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
   /**
    * A folder's checkpoint with its sources as they resolve now, as {@link refViews} resolves references: each labelled
    * `current`, since no revision is pinned, with its role while it is still one of the folder's references, and whether
-   * it changed since the checkpoint was recorded (only an available source with a recorded time is read).
+   * it changed since the checkpoint was recorded (only an available source with a recorded fingerprint is read).
    */
   checkpointView(record: FolderRecord): FolderCheckpointView | undefined {
     const checkpoint = record.checkpoint;
     if (!checkpoint) return undefined;
     const roles = new Map((record.refs ?? []).map((ref) => [ref.artifact, ref.role]));
-    const { contentAt: recorded, ...rest } = checkpoint;
+    const { contentPrint: recorded, ...rest } = checkpoint;
     return {
       ...rest,
       sources: checkpoint.sources.map((id) => {

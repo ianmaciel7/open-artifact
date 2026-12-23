@@ -6,7 +6,7 @@
 
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import {
@@ -327,6 +327,54 @@ test('folders.update records a checkpoint over HTTP, answers its sources as they
   assert.deepEqual(recorded.body.folder.checkpoint?.sources, [{ artifact: spec.id, role: 'specification', state: 'available', title: 'Checkpoint spec', folderId: null, revision: 'current', sinceCheckpoint: 'unchanged' }]);
   const listedNow = (await get<FoldersResponse>('folders')).folders.find((f) => f.id === overview.id)!;
   assert.equal(listedNow.checkpoint?.next, 'Open the spec.');
+  assert.equal(JSON.stringify(listedNow).includes('contentPrint'), false, 'the view gives no fingerprint');
   const refused = await post<{ code: string }>('folders.update', { id: overview.id, checkpoint: { next: 'x', sources: [other.id] } });
   assert.deepEqual([refused.status, refused.body.code], [400, 'folder_checkpoint_invalid']);
+});
+
+test('folders.update checkpoint: a source is changed when a file that is not its newest goes or comes back older, and unknown when it cannot be read', async () => {
+  const overview = (await post<FolderResponse>('folders.create', { name: 'Drift overview' })).body.folder;
+  const spec = await artifact('Drift spec');
+  const root = daemon.store.get(spec.id)!.root;
+  // A (older) and B (newer), with a modification time the newest of the folder.
+  writeFileSync(join(root, 'a-notes.md'), 'A');
+  writeFileSync(join(root, 'b-notes.md'), 'B');
+  utimesSync(join(root, 'a-notes.md'), new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+  utimesSync(join(root, 'b-notes.md'), new Date('2099-01-01T00:00:00Z'), new Date('2099-01-01T00:00:00Z'));
+  const pinned = await post<FolderResponse>('folders.update', { id: overview.id, refs: [{ artifact: spec.id, role: 'specification' }] });
+  const recorded = await post<FolderResponse>('folders.update', { id: overview.id, etag: pinned.body.folder.etag, checkpoint: { next: 'Open the spec.', sources: [spec.id] } });
+  assert.equal(recorded.status, 200, JSON.stringify(recorded.body));
+  // What a view reads is kept a few seconds; each step below reads afresh, as a view does once that has passed.
+  const since = async (): Promise<string | undefined> => {
+    (daemon as unknown as { contentPrints: Map<string, unknown> }).contentPrints.clear();
+    return (await get<FoldersResponse>('folders')).folders.find((f) => f.id === overview.id)!.checkpoint?.sources[0]?.sinceCheckpoint;
+  };
+  assert.equal(await since(), 'unchanged');
+
+  rmSync(join(root, 'a-notes.md'));
+  assert.equal(await since(), 'changed', 'removing a file that is not the newest is a change');
+  writeFileSync(join(root, 'a-notes.md'), 'A');
+  utimesSync(join(root, 'a-notes.md'), new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+  assert.equal(await since(), 'unchanged', 'the same files again');
+  writeFileSync(join(root, 'c-notes.md'), 'C');
+  utimesSync(join(root, 'c-notes.md'), new Date('2019-01-01T00:00:00Z'), new Date('2019-01-01T00:00:00Z'));
+  assert.equal(await since(), 'changed', 'a new file with an older preserved time is a change');
+  rmSync(join(root, 'c-notes.md'));
+  renameSync(join(root, 'a-notes.md'), join(root, 'a-renamed.md'));
+  assert.equal(await since(), 'changed', 'renaming a file that is not the newest is a change');
+  renameSync(join(root, 'a-renamed.md'), join(root, 'a-notes.md'));
+  assert.equal(await since(), 'unchanged');
+
+  // Its folder cannot be read (here, gone): not known, though the artifact is still in the library.
+  renameSync(root, `${root}-away`);
+  assert.equal(await since(), 'unknown');
+  renameSync(`${root}-away`, root);
+  assert.equal(await since(), 'unchanged');
+
+  // A checkpoint recorded while the folder cannot be read keeps no fingerprint: unknown once it can be read again.
+  renameSync(root, `${root}-away`);
+  const unread = await post<FolderResponse>('folders.update', { id: overview.id, checkpoint: { next: 'Open it later.', sources: [spec.id] } });
+  assert.equal(unread.status, 200, JSON.stringify(unread.body));
+  renameSync(`${root}-away`, root);
+  assert.equal(await since(), 'unknown');
 });

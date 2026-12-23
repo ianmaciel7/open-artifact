@@ -140,11 +140,15 @@ A folder of your computer's library can carry more than a name. Each of these is
 - **A handoff checkpoint**: where the work stands, for whoever picks it up next: the next concrete test (what to try
   and what should happen), the decisions made and the questions still open (up to 20 each, 500 characters each), and
   the references to open, chosen among the folder's references. It records what was written and nothing more: it does
-  not say that anyone read the sources, and it pins no revision, so each source opens as it is now. It does keep when
-  each source's files last changed as it was recorded, so the handoff says of each source whether it **changed since
-  this checkpoint was recorded**, is **unchanged**, or that this is **not known** (it does not say what changed; record
-  the checkpoint again to take the sources as they are now). A source put in the trash or no longer in the library is
-  listed by its id only. Like references, it is this computer's library only.
+  not say that anyone read the sources, and it pins no revision, so each source opens as it is now. It does keep a
+  fingerprint of each source's files as it was recorded (the path, size and modification time of each content file, not
+  what the files hold), so the handoff says of each source whether it **changed since this checkpoint was recorded** (a
+  file added, removed, renamed, resized or modified), is **unchanged** (the same files with the same sizes and times; an
+  edit that keeps both is not seen), or that this is **not known**: its files could not all be read, then or now (a
+  folder that cannot be listed, or one of more than 4,000 entries or more than five folder levels deep), or it is not
+  available. It does not say what changed; record the checkpoint again to take the sources as they are now. A source put
+  in the trash or no longer in the library is listed by its id only. Like references, it is this computer's library
+  only.
 - **A source**: a project (a folder on disk where agent sessions work) or one agent session. The source's artifacts that
   are in no folder are **suggested** for the folder; you file one by moving it in, or pass over it so it is not
   suggested again. Made with a source and no artifacts named, the folder takes the source's artifacts that are in no
@@ -189,8 +193,8 @@ On the library page:
   "sources": ["art_…"] }`, `null` clears it; a source that is not one of the folder's references, after the same
   change's `refs`, is refused with `folder_checkpoint_invalid`), and the folder's view answers each source with its
   `state`, its `role` while it is still a reference, `revision: "current"`, and `sinceCheckpoint`: `unchanged`,
-  `changed` or `unknown` (no time was recorded for it, or it is not available now). A change made a few seconds before
-  a view may show only on the next one.
+  `changed` or `unknown` (no fingerprint was recorded for it, its files cannot all be read now, or it is not available
+  now). A change made a few seconds before a view may show only on the next one.
 - On a site's library page the description and the home page work the same for whoever may rename the folder (its
   owner); everyone who can open the folder sees them. A source, suggestions and sharing from a computer are this
   computer's library only.

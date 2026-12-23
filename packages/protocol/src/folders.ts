@@ -211,8 +211,8 @@ export const FOLDER_CHECKPOINT_LIMITS = { items: 20, text: 500 } as const;
 
 /**
  * Where a folder's work stands, for whoever picks it up next ({@link FolderRecord.checkpoint}). It records what people
- * wrote, nothing more: it does not say that anyone read its sources, and it pins no revision of them. It does keep when
- * each source's files last changed as it was recorded, so a view can say whether a source changed since.
+ * wrote, nothing more: it does not say that anyone read its sources, and it pins no revision of them. It does keep a
+ * fingerprint of each source's files as it was recorded, so a view can say whether a source changed since.
  */
 export interface FolderCheckpoint {
   /** What was decided, in order. */
@@ -224,18 +224,21 @@ export interface FolderCheckpoint {
   /** The references the next collaborator is meant to open, by artifact id: each one of the folder's references when recorded. */
   sources: string[];
   /**
-   * The newest change in each source's files when the checkpoint was recorded (ISO), by artifact id: for a source that
-   * was available and whose files could be read then; absent for the others, or where the library cannot read them.
+   * A fingerprint of each source's content files when the checkpoint was recorded, by artifact id: a hash of their paths,
+   * sizes and modification times (not of what they hold). Only for a source that was available and whose files could
+   * all be read then; absent for the others, or where the library cannot read them.
    */
-  contentAt?: Record<string, string>;
+  contentPrint?: Record<string, string>;
   /** ISO; when it was recorded. */
   at: string;
 }
 
 /**
- * Whether a checkpoint's source changed since the checkpoint was recorded: its files' newest change is the one recorded
- * (`unchanged`) or another (`changed`), or that is `unknown` (no time was recorded for it, or it is not available now).
- * It says nothing of what changed, and nothing of whether anyone read it.
+ * Whether a checkpoint's source changed since the checkpoint was recorded, by its files' fingerprint: the same paths,
+ * sizes and modification times as recorded (`unchanged`), others (`changed`: a file added, removed, renamed, resized or
+ * modified), or `unknown` (no fingerprint was recorded for it, it is not available now, or its files cannot all be read
+ * now). `unchanged` does not see an edit that keeps a file's size and modification time. It says nothing of what
+ * changed, and nothing of whether anyone read it.
  */
 export type FolderCheckpointSince = 'unchanged' | 'changed' | 'unknown';
 
@@ -257,8 +260,8 @@ export interface FolderCheckpointSourceView {
   sinceCheckpoint: FolderCheckpointSince;
 }
 
-/** A {@link FolderCheckpoint} as the folder's view answers it: its sources resolved, and no recorded times. */
-export interface FolderCheckpointView extends Omit<FolderCheckpoint, 'sources' | 'contentAt'> {
+/** A {@link FolderCheckpoint} as the folder's view answers it: its sources resolved, and no recorded fingerprints. */
+export interface FolderCheckpointView extends Omit<FolderCheckpoint, 'sources' | 'contentPrint'> {
   sources: FolderCheckpointSourceView[];
 }
 
