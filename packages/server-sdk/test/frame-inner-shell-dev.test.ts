@@ -216,7 +216,7 @@ interface ShellOptions {
   /** Answers `GET dev/notes`. */
   notes?: () => Response | Promise<Response>;
   /** Answers `POST dev/notes`, given the body sent. */
-  note?: (body: Any) => Response | Promise<Response>;
+  note?: (body: Any, key: string) => Response | Promise<Response>;
   /** Answers `POST upload`, given the picture sent. */
   upload?: (file: Blob, url: URL) => Response | Promise<Response>;
   /** Answers `POST dev/duvidas/answer`, given the body sent. */
@@ -302,7 +302,11 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     }
     if (path.startsWith('dev/duvidas') && opts.duvidas) return opts.duvidas(url);
     if (path === 'dev/andamento' && opts.andamento) return opts.andamento();
-    if (path === 'dev/notes' && init?.method === 'POST' && opts.note) return opts.note(JSON.parse(String(init.body)));
+    if (path === 'dev/notes' && init?.method === 'POST' && opts.note) return ((): Response | Promise<Response> => {
+      const { key, ...note } = JSON.parse(String(init.body)) as Any;
+      assert.match(key, /^[0-9a-z]{32}$/, 'each note is sent under a key');
+      return opts.note!(note, key);
+    })();
     if (path === 'dev/notes' && opts.notes) return opts.notes();
     if (path.startsWith('upload?') && opts.upload) return opts.upload(init!.body as Blob, url);
     return json({ error: { code: 'not_found', message: path } }, 404);
@@ -322,7 +326,8 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     document,
     history: { replaceState: () => undefined, state: null },
     navigator: { language: 'pt-BR' },
-    crypto: globalThis.crypto,
+    // As on plain http in a local network, where a browser has no randomUUID.
+    crypto: { getRandomValues: (a: Uint8Array) => globalThis.crypto.getRandomValues(a) },
     fetch,
     WebSocket: FakeSocket,
     Element: El,
@@ -1352,6 +1357,67 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     submit(shell).click();
     await shell.until(() => !shell.panel()!.shown, 'the panel to go');
     assert.equal(shell.button()!.shown, false);
+    assert.equal(body(shell).children.length, 0, 'the words are not in the document');
+    // The panel is theirs again: so are the words.
+    shell.session.dev = { duvidas: false };
+    shell.event({ t: 'rewired', brokerGen: 9, caps: [], reason: 'files' });
+    await shell.until(() => shell.button()!.shown, 'the button again');
+    shell.button()!.click();
+    shell.panel()!.all().find((e) => e.id === 'devTab-notas')!.click();
+    await shell.until(() => !!field(shell), 'the form again');
+    assert.equal(field(shell)!.value, 'Keep me');
+    assert.equal(field(shell)!.disabled, false);
+    assert.equal(said(shell), 'A nota não foi enviada.');
+  });
+
+  it('the same note sent again keeps its key, so it is written once; another note, or other words, has its own', async () => {
+    const keys: string[] = [];
+    let lost = true;
+    const shell = await opened({
+      notes: () => notes([]),
+      note: (_b, key) => {
+        keys.push(key);
+        if (lost) throw new TypeError('the answer was lost');
+        return json({ id: key, createdAt: 1 });
+      },
+    });
+    const send = async (words: string): Promise<void> => {
+      const n = keys.length;
+      field(shell)!.type_(words);
+      submit(shell).click();
+      await shell.until(() => keys.length === n + 1 && !submit(shell).disabled, words);
+    };
+    await send('One');
+    await send('One');
+    await send('One, reworded');
+    lost = false;
+    await send('One, reworded');
+    await send('One, reworded');
+    assert.equal(keys[1], keys[0]);
+    assert.notEqual(keys[2], keys[1]);
+    assert.equal(keys[3], keys[2]);
+    assert.notEqual(keys[4], keys[3], 'written: the same words again are another note');
+  });
+
+  it('a picture the server refuses is named as the reason, and the next try uploads it again', async () => {
+    let up = 0;
+    let refuse = true;
+    const sent: Any[] = [];
+    const shell = await opened({
+      notes: () => notes([], [], { photos: true }),
+      upload: () => json({ result: { id: ID(++up) } }),
+      note: (b) => (sent.push(b), refuse ? json({ error: { code: 'photo_refused', message: 'no' } }, 400) : json({ id: 'n1', createdAt: 1 })),
+    });
+    paste(shell, [png('a')]);
+    field(shell)!.type_('Look');
+    submit(shell).click();
+    await shell.until(() => /Uma foto não foi aceita/.test(said(shell)), 'the reason');
+    assert.equal(field(shell)!.value, 'Look');
+    assert.equal(chosen(shell).length, 1);
+    refuse = false;
+    submit(shell).click();
+    await shell.until(() => said(shell) === 'Nota enviada.', 'the note');
+    assert.deepEqual(sent.map((b) => b.photos), [[ID(1)], [ID(2)]]);
   });
 
   // ---- pictures ----

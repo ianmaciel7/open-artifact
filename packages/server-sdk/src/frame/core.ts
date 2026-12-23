@@ -978,20 +978,28 @@ export class FrameCore {
   }
 
   /**
-   * `POST /api/frame/dev/notes` `{text, photos?, place?}`: a new note of the owner's, as one new `dev_notes` document
-   * (its id, `status: "new"` and `createdAt` are the server's). `forbidden` (403) as {@link devNotes};
-   * `invalid_argument` (400) for any other body (`noteAsk`) or a photo that is not a picture this artifact holds;
+   * `POST /api/frame/dev/notes` `{key?, text, photos?, place?}`: a new note of the owner's, as one new `dev_notes`
+   * document (`status: "new"` and `createdAt` are the server's, and its id where no `key` names it). Sent again with
+   * the same key (the first answer was lost), it is answered as the first time and nothing is written; `conflict` (409)
+   * when that key's note says something else. `forbidden` (403) as {@link devNotes};
+   * `invalid_argument` (400) for any other body (`noteAsk`), `photo_refused` (400) for a photo that is not a picture this artifact holds;
    * `not_granted` (403) where the `db` capability would not let this viewer write it, or for photos without `assets`.
    * Every open view that may read the document hears of it, and the daemon records it, as of any db write.
    */
   private devNoted(viewer: FrameViewer, body: unknown): DevNoted {
     this.mustDev(viewer);
     const ask = noteAsk(body);
-    const id = newDocId();
+    const id = ask.key ?? newDocId();
     if (!this.mayDevWrite(viewer, id, DEV_NOTES)) throw new FrameError('not_granted', 'This artifact’s db capability does not let this viewer write notes.', 403);
+    // Nothing awaits between this read and the write: the same note sent twice at once is written once too.
+    const have = ask.key ? this.db.readDoc(`${DEV_NOTES}/${id}`) : null;
+    if (have) {
+      if (have.text !== ask.text || typeof have.createdAt !== 'number') throw new FrameError('conflict', 'Another note has this key: nothing was written.', 409);
+      return { id, createdAt: have.createdAt };
+    }
     if (ask.photos.length && !this.mayDevPhotos(viewer)) throw new FrameError('not_granted', `assets: ${UNDECLARED_MESSAGE}`, 403);
     if (ask.photos.some((photo) => !DEV_NOTE_PHOTO_TYPES.has(this.blobs.meta(photo)?.contentType ?? ''))) {
-      throw new FrameError('invalid_argument', 'Each photo is a picture uploaded to this artifact (PNG, JPEG, GIF or WebP).');
+      throw new FrameError('photo_refused', 'Each photo is a picture uploaded to this artifact (PNG, JPEG, GIF or WebP).');
     }
     const createdAt = Date.now();
     const { path } = this.db.add(DEV_NOTES, newNote(ask, createdAt), id);

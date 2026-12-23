@@ -1400,6 +1400,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   /** The shell's name for the asking under way, given back with the answer; null: none. */
   let pointing: string | null = null;
   let pointCursor: HTMLStyleElement | null = null;
+  /** What a press is made of before its click: a menu or a drag of the page that starts on one must not. */
+  const POINT_PRESS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'touchstart', 'touchend'] as const;
   function setPointing(nonce: string | null): void {
     const was = pointing !== null;
     pointing = nonce;
@@ -1407,12 +1409,14 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     if (was === on) return;
     if (on) {
       document.addEventListener('click', pointClick, true);
+      for (const name of POINT_PRESS) document.addEventListener(name, pointPress, true);
       document.addEventListener('keydown', pointKey, true);
       pointCursor = document.createElement('style');
       pointCursor.textContent = '*, *::before, *::after { cursor: crosshair !important; }';
       document.head.append(pointCursor);
     } else {
       document.removeEventListener('click', pointClick, true);
+      for (const name of POINT_PRESS) document.removeEventListener(name, pointPress, true);
       document.removeEventListener('keydown', pointKey, true);
       pointCursor?.remove();
       pointCursor = null;
@@ -1433,6 +1437,11 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     ev.preventDefault();
     ev.stopImmediatePropagation();
     answerPoint(fallbackTarget(ev), ev);
+  }
+  function pointPress(ev: Event): void {
+    ev.stopImmediatePropagation();
+    // No focus moves and nothing is dragged. A touch keeps its default, which is what makes the click.
+    if (ev.type === 'mousedown') ev.preventDefault();
   }
   function pointKey(ev: KeyboardEvent): void {
     const at = document.activeElement;

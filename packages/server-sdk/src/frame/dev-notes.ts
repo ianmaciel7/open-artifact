@@ -38,7 +38,8 @@ export const DEV_NOTE_REPLY_MAX = 4000;
 
 const STATUS: readonly DevNoteStatus[] = ['new', 'seen', 'fixing', 'fixed'];
 const PHOTO_ID = /^[0-9a-f]{32}$/;
-const FIELDS: readonly string[] = ['text', 'photos', 'place'];
+const NOTE_KEY = /^[0-9a-z]{16,64}$/;
+const FIELDS: readonly string[] = ['key', 'text', 'photos', 'place'];
 const PLACE_FIELDS: readonly string[] = ['path', 'x', 'y', 'label', 'detail'];
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -48,6 +49,8 @@ const timeOf = (v: unknown): number | null => (typeof v === 'number' && Number.i
 
 /** A note as the panel sends it, checked. */
 export interface DevNoteAsk {
+  /** The panel's name for this note, the same when it is sent again: the document's id, so it is written once. */
+  key: string | null;
   text: string;
   photos: string[];
   place: DevNotePlace | null;
@@ -64,21 +67,22 @@ function placeAsk(raw: unknown, bad: (what: string) => FrameError): DevNotePlace
 }
 
 /**
- * The body of `POST /api/frame/dev/notes`, checked: `{text, photos?, place?}` and no other field. Throws
+ * The body of `POST /api/frame/dev/notes`, checked: `{key?, text, photos?, place?}` and no other field. Throws
  * `invalid_argument` (400) for anything else; it never repeats what the body held.
  */
 export function noteAsk(body: unknown): DevNoteAsk {
-  const bad = (what: string): FrameError => new FrameError('invalid_argument', `A note is {text, photos?, place?}: ${what}.`);
+  const bad = (what: string): FrameError => new FrameError('invalid_argument', `A note is {key?, text, photos?, place?}: ${what}.`);
   if (!isObject(body)) throw bad('the body is a JSON object');
   if (Object.keys(body).some((key) => !FIELDS.includes(key))) throw bad('no other field is taken');
-  const { text, photos = [], place } = body;
+  const { key = null, text, photos = [], place } = body;
+  if (key !== null && (typeof key !== 'string' || !NOTE_KEY.test(key))) throw bad('key is 16 to 64 lowercase letters and digits');
   if (typeof text !== 'string') throw bad('text is text');
   const said = text.trim();
   if (!said) throw bad('text is not blank');
   if (said.length > DEV_NOTE_MAX) throw bad(`text is at most ${DEV_NOTE_MAX} characters`);
   if (!Array.isArray(photos) || photos.length > DEV_NOTE_PHOTOS_MAX) throw bad(`photos is a list of at most ${DEV_NOTE_PHOTOS_MAX}`);
   if (photos.some((id) => typeof id !== 'string' || !PHOTO_ID.test(id))) throw bad('each photo is an asset’s id');
-  return { text: said, photos: [...new Set(photos as string[])], place: place === undefined || place === null ? null : placeAsk(place, bad) };
+  return { key, text: said, photos: [...new Set(photos as string[])], place: place === undefined || place === null ? null : placeAsk(place, bad) };
 }
 
 /** The document of a new note: only what the owner wrote, and the server's time. */

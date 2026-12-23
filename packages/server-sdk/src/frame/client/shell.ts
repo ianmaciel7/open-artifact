@@ -2520,9 +2520,14 @@ type Any = any;
     photosOn: boolean;
     /** A note is on its way: no other is sent meanwhile. */
     sending: boolean;
+    /** The last try and its key: the same note sent again keeps it, so the server writes it once. */
+    tried: { note: string; key: string } | null;
   }
 
-  /** A picture chosen for the note being written: uploaded only when the note is sent, so a removed one leaves nothing behind. */
+  /**
+   * A picture chosen for the note being written, uploaded only when the note is sent. One removed after a try that
+   * uploaded it stays among the artifact's assets: the panel deletes no file.
+   */
   interface DevPhoto {
     file: File;
     /** The picture as shown here, until it is dropped. */
@@ -2562,7 +2567,7 @@ type Any = any;
     // Opened by the button, which is what the keyboard and a screen reader reach.
     file.hidden = true;
     const noPhotos = devEl('p', 'dev-meta', 'Aqui não dá para pôr fotos: este artefato não guarda arquivos (assets). A nota vai só com o texto.');
-    const out: DevCompose = { form, field, submit, said, photos: [], strip, add, file, place: null, point, placeLine, noPhotos, photosOn: false, sending: false };
+    const out: DevCompose = { form, field, submit, said, photos: [], strip, add, file, place: null, point, placeLine, noPhotos, photosOn: false, sending: false, tried: null };
     add.addEventListener('click', () => file.click());
     point.addEventListener('click', () => startPointing(out));
     file.addEventListener('change', () => {
@@ -2628,7 +2633,8 @@ type Any = any;
     }
     setMode(false);
     made.said.textContent = '';
-    dev.pointing = crypto.randomUUID();
+    // Not randomUUID, which a browser has only on https and localhost: a site may be on plain http in a local network.
+    dev.pointing = randomId(20);
     if (!dev.pointBar) {
       const bar = (dev.pointBar = devEl('div', 'dev-point'));
       bar.id = 'devPointBar';
@@ -2781,8 +2787,11 @@ type Any = any;
     let code = '';
     if (uploaded) {
       const photos = made.photos.map((photo) => photo.id);
+      const words = { text, ...(photos.length ? { photos } : {}), ...(made.place ? { place: made.place } : {}) };
+      const note = JSON.stringify(words);
+      if (made.tried?.note !== note) made.tried = { note, key: randomId(32).toLowerCase() };
       try {
-        const r = await fetch(api('dev/notes'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ text, ...(photos.length ? { photos } : {}), ...(made.place ? { place: made.place } : {}) }) });
+        const r = await fetch(api('dev/notes'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ key: made.tried.key, ...words }) });
         status = r.status;
         if (!r.ok) code = String(((await r.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code ?? '');
       } catch {
@@ -2790,10 +2799,19 @@ type Any = any;
       }
     }
     made.sending = false;
-    for (const photo of made.photos) photo.state = '';
+    for (const photo of made.photos) {
+      photo.state = '';
+      // The server no longer has one of them (it does not say which): the next try uploads them again.
+      if (code === 'photo_refused') photo.id = '';
+    }
     if (status === 200) made.place = null;
+    if (status === 200 || status === 409) made.tried = null;
     syncDevCompose(made);
-    if (status === 403 && code !== 'not_granted') return devRefused();
+    if (status === 403 && code !== 'not_granted') {
+      made.said.textContent = 'A nota não foi enviada.';
+      drawDevPhotos(made);
+      return devRefused();
+    }
     if (status === 200) {
       made.field.value = '';
       dropDevPhotos(made);
@@ -2807,6 +2825,8 @@ type Any = any;
         ? 'Nota enviada.'
         : status === 403
           ? 'Este artefato não deixa gravar notas por aqui.'
+          : code === 'photo_refused'
+            ? 'Uma foto não foi aceita, e a nota ainda não foi gravada. Tente de novo (as fotos sobem outra vez) ou remova a foto.'
           : status === 400 || status === 413
             ? 'Essa nota não pôde ser gravada: está vazia ou é longa demais.'
             : 'Não foi possível enviar a nota. Tente de novo.';
@@ -3019,10 +3039,8 @@ type Any = any;
   /** The server took the panel away (the artifact is no longer this viewer's alone, or turned it off): the button goes with it. */
   function devRefused(): void {
     if (session) delete session.dev;
-    dev.drafts.clear();
-    if (dev.compose) dropDevPhotos(dev.compose);
+    // What the person typed is kept, out of the page: it is there again if the panel comes back.
     stopPointing(false);
-    dev.compose = null;
     syncDev();
   }
 

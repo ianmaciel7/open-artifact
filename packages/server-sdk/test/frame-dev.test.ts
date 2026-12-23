@@ -1366,8 +1366,10 @@ describe('dev-notes.ts: a note’s body, and the notes as the panel shows them',
   it('text alone, or with photos and a place; anything else is refused without repeating it', () => {
     const place = { path: '#save', x: 0.5, y: 1, label: 'button "Save"', detail: 'selector #save' };
     const id = 'a'.repeat(32);
-    assert.deepEqual(noteAsk({ text: ' Broken ' }), { text: 'Broken', photos: [], place: null });
-    assert.deepEqual(noteAsk({ text: 'x', photos: [id, id], place }), { text: 'x', photos: [id], place });
+    assert.deepEqual(noteAsk({ text: ' Broken ' }), { key: null, text: 'Broken', photos: [], place: null });
+    assert.deepEqual(noteAsk({ text: 'x', photos: [id, id], place }), { key: null, text: 'x', photos: [id], place });
+    assert.equal(noteAsk({ key: 'k'.repeat(32), text: 'x' }).key, 'k'.repeat(32));
+    for (const key of ['short', 'K'.repeat(32), '../' + 'a'.repeat(20), 'a'.repeat(65), 7]) assert.throws(() => noteAsk({ key, text: 'x' }), { code: 'invalid_argument' }, String(key));
     assert.equal(noteAsk({ text: 'é'.repeat(DEV_NOTE_MAX) }).text.length, DEV_NOTE_MAX);
     const refused: unknown[] = [
       null,
@@ -1544,6 +1546,28 @@ describe('the Dev panel’s notes, through the core', () => {
     }
   });
 
+  it('sent again under its key a note is written once, also when sent twice at once or handled meanwhile; other words are refused', async () => {
+    const m = mount();
+    try {
+      const body = { key: 'k'.repeat(32), text: 'Once' };
+      const [a, b] = await Promise.all([sendNote(m.core, 'owner', body), sendNote(m.core, 'owner', body)]);
+      assert.equal(a.status, 200, a.text);
+      assert.deepEqual(b.body, a.body);
+      m.core.db.update(`dev_notes/${a.body.id}`, { status: 'seen', understood: 'Read' });
+      const kept = readFileSync(join(m.root, 'db', 'dev_notes', `${a.body.id}.json`), 'utf8');
+      assert.deepEqual((await sendNote(m.core, 'owner', body)).body, a.body);
+      const other = await sendNote(m.core, 'owner', { ...body, text: 'Other words' });
+      assert.deepEqual([other.status, other.body.error.code], [409, 'conflict']);
+      assert.equal(readFileSync(join(m.root, 'db', 'dev_notes', `${a.body.id}.json`), 'utf8'), kept, 'the agent’s words are still there');
+      assert.deepEqual((await readNotes(m.core)).body.total, { open: 1, history: 0 });
+      // Without a key each is its own, as before.
+      await sendNote(m.core, 'owner', { text: 'Once' });
+      assert.equal((await readNotes(m.core)).body.total.open, 2);
+    } finally {
+      m.core.close();
+    }
+  });
+
   it('db rules that keep a note from the owner keep it out of the list', async () => {
     const m = mount({ db: { rules: [{ path: 'dev_notes/{self}', read: 'view', write: 'view' }, { path: 'dev_notes', read: 'self', write: 'self' }] } });
     try {
@@ -1591,7 +1615,10 @@ describe('the Dev panel’s notes, through the core', () => {
       };
       const photo = await upload('image/png', 'png bytes');
       const text = await upload('text/plain', 'just words');
-      for (const id of [text, 'f'.repeat(32)]) assert.equal((await sendNote(m.core, 'owner', { text: 'x', photos: [id] })).status, 400);
+      for (const id of [text, 'f'.repeat(32)]) {
+        const no = await sendNote(m.core, 'owner', { text: 'x', photos: [id] });
+        assert.deepEqual([no.status, no.body.error.code], [400, 'photo_refused']);
+      }
       assert.equal((await readNotes(m.core)).body.total.open, 0, 'nothing written');
       const r = await sendNote(m.core, 'owner', { text: 'Look', photos: [photo] });
       assert.equal(r.status, 200, r.text);

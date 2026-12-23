@@ -353,6 +353,23 @@ describe('pointing: the Dev panel asks for one place on the page', () => {
     assert.equal(p.tag()!.style.display, 'none');
   });
 
+  it('the page gets no part of the press while pointing: not its start, not its end; a touch still makes its click', () => {
+    const p = page();
+    const NAMES = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'touchstart', 'touchend'];
+    assert.ok(!NAMES.some((name) => p.docListeners.has(name)));
+    ask(p);
+    const save = element('button', { id: 'save', rect: [0, 0, 200, 50], parent: p.body });
+    for (const name of NAMES) {
+      const kept: string[] = [];
+      p.fire(name, { ...p.pointer(save, 5, 5), type: name, preventDefault: () => kept.push('prevented'), stopImmediatePropagation: () => kept.push('stopped') });
+      assert.deepEqual(kept, name === 'mousedown' ? ['stopped', 'prevented'] : ['stopped'], name);
+    }
+    assert.deepEqual(answers(p), [], 'the click is what answers');
+    press(p, save, 5, 5);
+    assert.equal(answers(p).length, 1);
+    assert.ok(!NAMES.some((name) => p.docListeners.has(name)), 'the page has its presses back');
+  });
+
   it('Esc gives up, Enter takes the focused element, and other keys stay the page’s', () => {
     const p = page();
     const press1 = (key: string, active: FakeElement | null) => {
