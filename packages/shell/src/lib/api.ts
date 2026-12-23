@@ -392,7 +392,9 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
   return {
     async artifacts() {
       const out = await call<{ artifacts?: ArtifactView[] }>(LIBRARY_ROUTES.artifacts);
-      return Array.isArray(out.artifacts) ? out.artifacts : [];
+      // An answer cut off or not JSON reads as `{}`: a failed read, not an empty library.
+      if (!Array.isArray(out.artifacts)) throw new ApiError('error', 'The daemon sent no artifact list.', 200);
+      return out.artifacts;
     },
     artifact: (id) => call<ArtifactDetail>(LIBRARY_ROUTES.artifact, { query: { id } }),
     async types() {
