@@ -120,6 +120,8 @@ When `check` reports an unknown token, an artboard that links an installed syste
 
 When an artboard mounts a design system component (`<x-import component-from-global-scope="Cds.Button">`) that the page does not have, because the system's bundle is not linked, did not load, or names it differently, its slot shows a dashed "Missing component: Cds.Button" box instead of staying empty, and the artboard reports the error (in its error notice and "Ask agent to fix"). The rest of the artboard still draws. A name that reaches something other than a component, such as the namespace object `Cds` itself, counts as missing too.
 
+In the layers list, an instance shows its component's name without the design system's namespace (`Cds.Button` shows as Button). When an artboard holds instances of the same name from two design systems (`Acme.Badge` and `Other.Badge`), those rows show the whole name, so the two can be told apart.
+
 In the Design editor, the font menu lists the fonts the design already uses, then common fonts that render on this computer. A web font counts once it has finished loading.
 
 ### Sections: storage contract
