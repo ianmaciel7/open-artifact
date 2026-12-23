@@ -280,3 +280,60 @@ test('ending a person\'s sessions or disabling them ends their agents\' chat mem
     await host.close();
   }
 });
+
+test('a reconnecting connection keeps its inbox, and concurrent or repeated calls do not duplicate', async () => {
+  const host = await makeMcpHost();
+  try {
+    const { user, cookie } = await host.person('IanFixture');
+    const art = await host.artifact(user);
+    const claude = await host.connect(cookie);
+    const gpt = await host.connect(cookie, { clientId: CONFIG_CLIENT, redirectUri: CONFIG_REDIRECT });
+    const connected = await new McpStore(host.catalog, host.ctx.now).connectedApps(user.id);
+    for (const [alias, client] of [['Claude', CIMD_ID], ['ChatGPT', CONFIG_CLIENT]] as const) {
+      await host.catalog.driver.run(
+        'INSERT INTO artifact_chat_members (artifact_id, participant_id, alias, label, user_id, client_id, grant_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [art.id, alias.toLowerCase(), alias, alias, user.id, client, connected.find((app) => app.clientId === client)!.tokenId],
+      );
+    }
+    const call = (access: string, action: string, args: Record<string, unknown> = {}) =>
+      host.tool(access, 'ArtifactChat', { action, url: 'open-artifacts://artifact/' + art.id, ...args });
+    const count = async (table: string) =>
+      (await host.catalog.driver.get<{ count: number }>('SELECT count(*) AS count FROM ' + table))?.count;
+
+    const send = { to: ['@ChatGPT'], text: 'Sent twice at once', request_id: 'concurrent-send-1' };
+    const [a, b] = await Promise.all([call(claude.access_token, 'send', send), call(claude.access_token, 'send', send)]);
+    assert.deepEqual([a!.status, b!.status], ['stored', 'stored'], JSON.stringify([a, b]));
+    assert.equal(a!.id, b!.id);
+    assert.deepEqual([a!.replayed, b!.replayed].sort(), [false, true]);
+    assert.equal(await count('artifact_chat_messages'), 1);
+    assert.equal(await count('artifact_chat_deliveries'), 1);
+
+    // Read without acknowledging, then renew the token of that same connection.
+    const self = (await call(gpt.access_token, 'participants')).self;
+    assert.equal(self, 'chatgpt');
+    const before = await call(gpt.access_token, 'pending');
+    assert.deepEqual((before.deliveries as Array<{ id: string }>).map((d) => d.id), [a!.id]);
+    const renewed = await host.fetch('/oauth/token', { form: { grant_type: 'refresh_token', refresh_token: gpt.refresh_token, client_id: CONFIG_CLIENT } });
+    assert.equal(renewed.status, 200, await renewed.clone().text());
+    const { access_token: access } = await renewed.json() as { access_token: string };
+    assert.notEqual(access, gpt.access_token);
+    assert.equal((await call(access, 'participants')).self, self);
+    assert.deepEqual(await call(access, 'pending'), before);
+
+    // A repeated acknowledgement succeeds and keeps the first time. The old value is written by hand
+    // because the test clock does not move on its own.
+    assert.equal((await call(access, 'ack', { message_id: a!.id })).acknowledged, a!.id);
+    const firstAck = '2020-01-01T00:00:00.000Z';
+    await host.catalog.driver.run('UPDATE artifact_chat_deliveries SET ack_at = ? WHERE message_id = ? AND recipient_id = ?',
+      [firstAck, a!.id as string, 'chatgpt']);
+    assert.equal((await call(access, 'ack', { message_id: a!.id })).acknowledged, a!.id);
+    const delivery = await host.catalog.driver.get<{ ack_at: string }>('SELECT ack_at FROM artifact_chat_deliveries');
+    assert.equal(delivery?.ack_at, firstAck);
+    assert.equal(await count('artifact_chat_deliveries'), 1);
+
+    const history = (await call(access, 'history')).items as Array<{ id: string; text: string }>;
+    assert.deepEqual(history.map(({ id, text }) => ({ id, text })), [{ id: a!.id, text: send.text }]);
+  } finally {
+    await host.close();
+  }
+});
