@@ -277,7 +277,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     }
     if (d.__frame_room_ev === true) return onRoomEvent(d);
     if (d.__open_artifacts_inspect === true) return setInspect(d.on === true, d.grid === true);
-    if (d.__open_artifacts_point === true) return setPointing(d.on === true && typeof d.nonce === 'string' ? d.nonce : null);
+    if (d.__open_artifacts_notes === true) return onNotes(d);
     if (d.__open_artifacts_comments === true) onCommentsEvent(d);
   });
 
@@ -955,7 +955,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     return words ? `${tagAndClasses(el)} "${words}"` : tagAndClasses(el);
   }
   function labelFor(el: Element | null): string {
-    return el ? squeeze(elementName(el), 80) : 'the page';
+    // The whole document's words name nothing (its scripts are among them).
+    return el && el !== document.documentElement && el !== document.body ? squeeze(elementName(el), 80) : 'the page';
   }
   /** What the agent gets beside the label: where the element is found again, its size, the point and the viewport. */
   function detailFor(el: Element | null, anchor: PageElementAnchor): string {
@@ -1038,11 +1039,13 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   }
   const onPlaceMove = (): void => {
     if (pinsShown()) queuePlaced(true);
+    if (notesShown() && !notesFrame) notesFrame = requestAnimationFrame(sendNotesPlaced);
   };
   window.addEventListener('scroll', onPlaceMove, { capture: true, passive: true });
   window.addEventListener('resize', onPlaceMove);
-  /** The fallback's pins follow the page's layout while comment mode is on. */
-  function watchLayout(on: boolean): void {
+  /** The fallback's pins follow the page's layout while comment mode is on, and the Dev panel's while they show. */
+  function watchLayout(): void {
+    const on = fallbackOn || notesShown();
     if (on && !placeObserver && typeof MutationObserver === 'function' && document.body) {
       placeObserver = new MutationObserver(onPlaceMove);
       placeObserver.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
@@ -1116,7 +1119,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     }
     const r = el.getBoundingClientRect();
     // Amber while commenting (as in the editors) or pointing, blue while only inspecting.
-    const color = fallbackOn || pointing !== null ? 'rgba(245, 158, 11, 0.8)' : INSPECT_BLUE;
+    const color = fallbackOn || noting !== null ? 'rgba(245, 158, 11, 0.8)' : INSPECT_BLUE;
     Object.assign(hoverBox.style, { display: 'block', borderColor: color, left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
     const gaps = inspectOn ? gapsOf(el, r) : null;
     paintHoverTag(el, r, gaps);
@@ -1315,10 +1318,10 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     if (gridOn) paintGrid();
   });
 
-  /** The pointer is followed while commenting (the fallback's mode), pointing or inspecting. */
+  /** The pointer is followed while commenting (the fallback's mode, or the Dev panel's) or inspecting. */
   let hoverListening = false;
   function syncHover(): void {
-    const want = fallbackOn || inspectOn || pointing !== null;
+    const want = fallbackOn || inspectOn || noting !== null;
     if (want === hoverListening) return;
     hoverListening = want;
     if (want) {
@@ -1380,7 +1383,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       cursorStyle = document.createElement('style');
       cursorStyle.textContent = `*, *::before, *::after { cursor: ${COMMENT_CURSOR} !important; }`;
       document.head.append(cursorStyle);
-      watchLayout(true);
+      watchLayout();
       queuePlaced();
     } else {
       document.removeEventListener('click', fallbackClick, true);
@@ -1388,69 +1391,101 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       cursorStyle?.remove();
       cursorStyle = null;
       fallbackLeave();
-      watchLayout(false);
+      watchLayout();
       fallbackDraft = null;
     }
   }
 
-  // ---- pointing: the shell's Dev panel asks for one place on the page -------------------------------------------------
-  // Not comment mode, which is the page's `comments` grant, may be the page's own (custom anchors) and opens a composer:
-  // here the next click, or Enter on the focused element, names one element for the shell, and nothing is written.
+  // ---- the Dev panel's comments ------------------------------------------------------------------------------------------
+  // The owner's notes, kept outside the page's `comments`: they work whether the page has that grant or not, and beside
+  // custom anchors. The shell says which there are and whether the person is placing one (`__open_artifacts_notes`, the
+  // whole of it each time); the page answers where their pins go, and the element clicked, or the focused one on Enter.
 
-  /** The shell's name for the asking under way, given back with the answer; null: none. */
-  let pointing: string | null = null;
-  let pointCursor: HTMLStyleElement | null = null;
+  /** The shell's name for the placing under way, given back with each answer; null: none. */
+  let noting: string | null = null;
+  let notePins: { id: string; anchor: unknown }[] = [];
+  let noteCursor: HTMLStyleElement | null = null;
+  let notesFrame = 0;
+  /** The last places told: the same ones are not told again. */
+  let notesTold = '';
+  function notesShown(): boolean {
+    return notePins.length > 0;
+  }
+  function sendNotesPlaced(): void {
+    if (notesFrame) cancelAnimationFrame(notesFrame);
+    notesFrame = 0;
+    const map: Record<string, PagePoint | null> = {};
+    for (const pin of notePins) map[pin.id] = fallbackPoint(pin.anchor);
+    const told = JSON.stringify(map);
+    if (told === notesTold) return;
+    notesTold = told;
+    post({ __open_artifacts_notes_placed: true, map });
+  }
+  function onNotes(d: Record<string, unknown>): void {
+    const pins: unknown[] = Array.isArray(d.pins) ? d.pins : [];
+    notePins = pins.filter(isRecord).map((pin) => ({ id: String(pin.id), anchor: pin.anchor }));
+    setNoting(d.on === true && typeof d.nonce === 'string' ? d.nonce : null);
+    watchLayout();
+    if (typeof d.reveal === 'string') revealAnchor(notePins.find((pin) => pin.id === d.reveal)?.anchor);
+    // The shell may have forgotten them: told whatever they were.
+    notesTold = '';
+    sendNotesPlaced();
+  }
   /** What a press is made of before its click: a menu or a drag of the page that starts on one must not. */
-  const POINT_PRESS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'touchstart', 'touchend'] as const;
-  function setPointing(nonce: string | null): void {
-    const was = pointing !== null;
-    pointing = nonce;
+  const NOTE_PRESS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'touchstart', 'touchend'] as const;
+  function setNoting(nonce: string | null): void {
+    const was = noting !== null;
+    noting = nonce;
     const on = nonce !== null;
     if (was === on) return;
     if (on) {
-      document.addEventListener('click', pointClick, true);
-      for (const name of POINT_PRESS) document.addEventListener(name, pointPress, true);
-      document.addEventListener('keydown', pointKey, true);
-      pointCursor = document.createElement('style');
-      pointCursor.textContent = '*, *::before, *::after { cursor: crosshair !important; }';
-      document.head.append(pointCursor);
+      document.addEventListener('click', noteClick, true);
+      for (const name of NOTE_PRESS) document.addEventListener(name, notePress, true);
+      document.addEventListener('keydown', noteKey, true);
+      noteCursor = document.createElement('style');
+      noteCursor.textContent = `*, *::before, *::after { cursor: ${COMMENT_CURSOR} !important; }`;
+      document.head.append(noteCursor);
     } else {
-      document.removeEventListener('click', pointClick, true);
-      for (const name of POINT_PRESS) document.removeEventListener(name, pointPress, true);
-      document.removeEventListener('keydown', pointKey, true);
-      pointCursor?.remove();
-      pointCursor = null;
+      document.removeEventListener('click', noteClick, true);
+      for (const name of NOTE_PRESS) document.removeEventListener(name, notePress, true);
+      document.removeEventListener('keydown', noteKey, true);
+      noteCursor?.remove();
+      noteCursor = null;
       fallbackLeave();
     }
     syncHover();
   }
-  /** The answer: the element (with the point in it), or null when the person gave up. Pointing ends with it. */
-  function answerPoint(el: Element | null, ev?: MouseEvent): void {
-    const nonce = pointing;
-    if (nonce === null) return;
-    setPointing(null);
+  /** The answer: the element (with the point in it), or null when the person gave up. The shell ends the placing. */
+  function answerNote(el: Element | null, ev?: MouseEvent): void {
+    if (noting === null) return;
     const anchor = el ? anchorFor(el, ev) : null;
-    post({ __open_artifacts_pointed: true, nonce, place: el && anchor ? { ...anchor, label: labelFor(el), detail: detailFor(el, anchor) } : null });
+    fallbackLeave();
+    post({
+      __open_artifacts_note_at: true,
+      nonce: noting,
+      place: el && anchor ? { ...anchor, label: labelFor(el), detail: detailFor(el, anchor) } : null,
+      at: ev ? { x: ev.clientX, y: ev.clientY } : anchor ? fallbackPoint(anchor) : null,
+    });
   }
-  function pointClick(ev: MouseEvent): void {
+  function noteClick(ev: MouseEvent): void {
     // The page does not get this click: a link is not followed, a button does nothing.
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    answerPoint(fallbackTarget(ev), ev);
+    answerNote(fallbackTarget(ev), ev);
   }
-  function pointPress(ev: Event): void {
+  function notePress(ev: Event): void {
     ev.stopImmediatePropagation();
     // No focus moves and nothing is dragged. A touch keeps its default, which is what makes the click.
     if (ev.type === 'mousedown') ev.preventDefault();
   }
-  function pointKey(ev: KeyboardEvent): void {
+  function noteKey(ev: KeyboardEvent): void {
     const at = document.activeElement;
     const pick = ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229 && !!at && at !== document.body && at !== document.documentElement;
     // Every other key stays the page's: Tab moves between its elements.
     if (!pick && ev.key !== 'Escape') return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    answerPoint(pick ? at : null);
+    answerNote(pick ? at : null);
   }
 
   function onCommentsEvent(d: Record<string, unknown>): void {
@@ -1486,15 +1521,17 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
 
   /** A fallback thread brought into view: its element scrolled to, then its pin follows. */
   function revealFallback(id: unknown): void {
-    const t = shellThreads.find((x) => x.id === id);
-    if (!t || !isRecord(t.anchor)) return;
+    revealAnchor(shellThreads.find((x) => x.id === id)?.anchor);
+    queuePlaced(true);
+  }
+  function revealAnchor(anchor: unknown): void {
+    if (!isRecord(anchor)) return;
     try {
-      const el = t.anchor.path ? document.querySelector(String(t.anchor.path)) : null;
+      const el = anchor.path ? document.querySelector(String(anchor.path)) : null;
       el?.scrollIntoView({ block: 'center', inline: 'nearest' });
     } catch {
       // a path this page no longer has
     }
-    queuePlaced(true);
   }
 
   /** A pin dropped at a viewport point: the page's `move` callback names the anchor there (within two seconds). */

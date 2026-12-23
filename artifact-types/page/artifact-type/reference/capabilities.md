@@ -321,14 +321,14 @@ owner is whoever opens it. On a site only the owner gets it, and only while the 
 viewer or a guest, and not the owner either while the artifact is public or shared by a link. A snapshot never shows
 it. Taking `dev` out of the declaration turns it off again.
 
-In the panel's Notas tab the owner writes what is wrong with the page. Each note is one document of `dev_notes`; read
+In the panel's Comentários tab, or right on the page, the owner writes what is wrong with it. Each note is one document of `dev_notes`; read
 them with `ArtifactData`, and say what became of each by updating the same document (the open panel shows it at once):
 
 | Field | Written by | Meaning |
 | --- | --- | --- |
 | `text`, `createdAt` | the panel | the owner's words, and when (milliseconds) |
 | `photos` | the panel | ids of the note's pictures, among the artifact's assets (the file is `_blobs/<id>`); only with `assets` declared |
-| `place` | the panel | only when the owner pointed at one: `{path, x, y, label, detail}`, the element's CSS selector (empty when it has none), the point in it (0 to 1), its name and its size |
+| `place` | the panel | only when it was written on the page: `{path, x, y, label, detail}`, the element's CSS selector (empty when it has none), the point in it (0 to 1), its name and its size |
 | `status` | the panel: `"new"`; then you | `"seen"` once you read it, `"fixing"` while you work on it, `"fixed"` when it is done (it moves to the history) |
 | `understood` | you | one line: how you read the note |
 | `done` | you | what you did, how to check it and whether it is live |

@@ -15,7 +15,7 @@
  * for another: either POSTs `{id, answer, if_match}` once, and the list is read again. What the server refuses is said
  * (or takes the panel away), and nothing typed is lost while the list is drawn again.
  *
- * "Notas" is where the owner writes what is wrong: a form that POSTs `{text}` once, kept as it is while the notes are
+ * "Comentários" is where the owner writes what is wrong, there or on the page (the comment views, faked here): a form that POSTs `{text}` once, kept as it is while the notes are
  * read again, and no form (with the reason) where the server says no note can be written. Each note shows where it
  * stands and what the agent said; a fixed one is in the folded history.
  *
@@ -246,6 +246,8 @@ const WAIT = 4000;
 const OUTER = 'http://127.0.0.1:5000';
 
 interface ShellOptions {
+  /** The comment views' bundle (comments.js); none: it did not load. */
+  views?: Views;
   dev?: { duvidas: boolean };
   snapshot?: boolean;
   duvidas?: Route;
@@ -411,6 +413,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
       return { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
     },
   });
+  if (opts.views) win.__openArtifactsFrameComments = { mount: opts.views.mount };
   win.window = win;
   win.self = win;
   win.top = win;
@@ -468,6 +471,70 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     event: (m) => sockets.at(-1)?.onmessage?.({ data: JSON.stringify(m) }),
     until,
   };
+}
+
+/** Stands in for the comment views (comments-ui/main.tsx): what the shell gave them, and the person's part. */
+interface Views {
+  mount: (host: El, bridge: Any, options: Any) => Any;
+  host: El | null;
+  bridge: Any;
+  options: Any;
+  threads: Any[];
+  placed: Any;
+  draft: Any;
+  text: string;
+  active: string | null;
+  /** The person sends the box's words; whether they were written. */
+  send(text: string): Promise<boolean>;
+}
+function fakeViews(): Views {
+  const views: Views = {
+    host: null, bridge: null, options: null, threads: [], placed: {}, draft: null, text: '', active: null,
+    mount(host, bridge, options) {
+      assert.equal(views.host, null, 'mounted once');
+      Object.assign(views, { host, bridge, options });
+      const set = (draft: Any, active: string | null): void => {
+        const was = { draft: views.draft, active: views.active };
+        Object.assign(views, { draft, active }, draft ? {} : { text: '' });
+        if (was.active !== active) bridge.activeChanged(active);
+        if ((was.draft === null) !== (draft === null)) bridge.composingChanged(draft !== null);
+      };
+      return {
+        setThreads: (threads: Any[]) => void (views.threads = JSON.parse(JSON.stringify(threads))),
+        setPlaced: (placed: Any) => void (views.placed = JSON.parse(JSON.stringify(placed))),
+        compose: (anchor: Any, at: Any, label: string, detail: string) => set(JSON.parse(JSON.stringify({ anchor, at, label, detail })), null),
+        reveal: (id: string) => {
+          if (!views.threads.some((t) => t.id === id)) return false;
+          bridge.reveal(id);
+          set(null, id);
+          return true;
+        },
+        close: () => set(null, null),
+        outsidePress: () => undefined,
+        active: () => views.active,
+        open: () => views.draft !== null || views.active !== null,
+        draftText: () => (views.draft === null ? null : views.text),
+        sent: (id: string) => set(null, id),
+      };
+    },
+    async send(text) {
+      views.text = text;
+      const { anchor, label, detail } = views.draft;
+      try {
+        const out = await views.bridge.cap('create', { anchor, text, label, detail });
+        await views.bridge.refresh();
+        views.draft = null;
+        views.text = '';
+        views.active = out.threadId;
+        views.bridge.activeChanged(out.threadId);
+        views.bridge.composingChanged(false);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+  return views;
 }
 
 /** Answers `dev/duvidas` from a list, `size` questions a page, as the server does (the cursor is the next start). */
@@ -559,8 +626,8 @@ describe('the Dev panel: opening, the list, keyboard and focus', () => {
     assert.deepEqual(panel.byClass('dev-list')[0]!.all().filter((e) => (e.tagName === 'BUTTON' && e.className !== 'dev-toggle') || e.tagName === 'TEXTAREA' || e.tagName === 'INPUT'), []);
 
     const made = shell.fetched.slice(before);
-    assert.deepEqual(made.map((f) => f.method), ['GET', 'GET', 'GET', 'GET'], 'opening only reads');
-    assert.deepEqual(made.map((f) => f.path), ['dev/andamento', 'dev/duvidas?limit=50', 'dev/duvidas?limit=50&cursor=2', 'dev/duvidas?limit=50&cursor=4']);
+    assert.deepEqual(made.map((f) => f.method), ['GET', 'GET', 'GET', 'GET', 'GET'], 'opening only reads');
+    assert.deepEqual(made.map((f) => f.path), ['dev/andamento', 'dev/duvidas?limit=50', 'dev/notes', 'dev/duvidas?limit=50&cursor=2', 'dev/duvidas?limit=50&cursor=4']);
   });
 
   it('a confidence word it does not know says nothing, a property name of every object included', async () => {
@@ -1510,7 +1577,7 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     const [voce, , andamento] = tabs(shell) as [El, El, El];
     assert.deepEqual(tabs(shell).map((t) => [t.tagName, t.type, t.textContent, t.getAttribute('aria-selected'), t.tabIndex]), [
       ['BUTTON', 'button', 'Para você 2', 'true', 0],
-      ['BUTTON', 'button', 'Notas', 'false', -1],
+      ['BUTTON', 'button', 'Comentários', 'false', -1],
       ['BUTTON', 'button', 'Andamento 1', 'false', -1],
     ]);
     assert.deepEqual(tabs(shell).map((t) => t.getAttribute('aria-label')), ['Para você: 2 esperando', null, 'Andamento: 1 fazendo agora']);
@@ -1823,7 +1890,7 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
         return json({ id: 'n1', createdAt: 1 });
       },
     });
-    assert.equal(state(shell), 'Nenhuma nota aberta.');
+    assert.equal(state(shell), 'Nenhum comentário aberto.');
     const at = field(shell)!;
     submit(shell).click();
     assert.match(said(shell), /Escreva o que está errado/);
@@ -1834,7 +1901,7 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     submit(shell).click();
     await shell.until(() => rows(shell).length === 1, 'the note in the list');
     assert.deepEqual(sent, [{ text: 'The button <b>jumps</b>' }], 'sent once, whatever is pressed meanwhile');
-    assert.equal(said(shell), 'Nota enviada.');
+    assert.equal(said(shell), 'Comentário enviado.');
     assert.equal(field(shell), at, 'the form is the same element');
     assert.equal(at.value, '');
     assert.equal(at.disabled, false);
@@ -1869,14 +1936,14 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     assert.match(rows(shell)[0]!.textContent, /Entendi assim: The save button moves on hover\./);
     answer = () => notes([], [note(1, { status: 'fixed', understood: 'It moves.', done: 'Removed the margin.', statusAt: Date.UTC(2026, 0, 3) })]);
     shell.event({ t: 'db', paths: ['dev_notes/n1'] });
-    await shell.until(() => state(shell) === 'Nenhuma nota aberta.', 'the note to leave the open ones');
+    await shell.until(() => state(shell) === 'Nenhum comentário aberto.', 'the note to leave the open ones');
     assert.equal(field(shell), at);
     assert.equal(at.value, 'Another one, half');
     assert.equal(shell.doc.activeElement, at, 'the focus never left the field');
 
     // It is in the history, folded until asked for, and stays unfolded when the notes are read again.
     const toggle = (): El => body(shell).all().find((e) => e.id === 'devHistory')!;
-    assert.equal(toggle().textContent, 'Histórico: notas consertadas (1)');
+    assert.equal(toggle().textContent, 'Histórico: comentários resolvidos (1)');
     assert.equal(toggle().getAttribute('aria-expanded'), 'false');
     assert.equal(rows(shell)[0]!.shown, false);
     toggle().focus();
@@ -1913,8 +1980,8 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     field(shell)!.type_('Keep me');
     for (const [s, c, why] of [
       [500, 'upstream_error', /Tente de novo/],
-      [413, 'too_large', /longa demais/],
-      [400, 'invalid_argument', /longa demais/],
+      [413, 'too_large', /longo demais/],
+      [400, 'invalid_argument', /longo demais/],
       [403, 'not_granted', /não deixa gravar/],
     ] as const) {
       [status, code] = [s, c];
@@ -1945,7 +2012,7 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     await shell.until(() => !!field(shell), 'the form again');
     assert.equal(field(shell)!.value, 'Keep me');
     assert.equal(field(shell)!.disabled, false);
-    assert.equal(said(shell), 'A nota não foi enviada.');
+    assert.equal(said(shell), 'O comentário não foi enviado.');
   });
 
   it('the same note sent again keeps its key, so it is written once; another note, or other words, has its own', async () => {
@@ -1994,7 +2061,7 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     assert.equal(chosen(shell).length, 1);
     refuse = false;
     submit(shell).click();
-    await shell.until(() => said(shell) === 'Nota enviada.', 'the note');
+    await shell.until(() => said(shell) === 'Comentário enviado.', 'the note');
     assert.deepEqual(sent.map((b) => b.photos), [[ID(1)], [ID(2)]]);
   });
 
@@ -2115,20 +2182,25 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
   // ---- a place on the page ----
 
   const PLACE = { path: '#save', x: 0.25, y: 0.5, label: 'button "Save"', detail: 'selector #save' };
+  const AT = { x: 40, y: 60 };
   const pointBar = (shell: Shell): El | undefined => shell.body.all().find((e) => e.id === 'devPointBar');
-  const asked = (shell: Shell): Any => shell.toPage.filter((m) => m.__open_artifacts_point).at(-1);
-  /** Presses "Apontar na página", the page being ready; the name of the asking. */
-  const point = (shell: Shell): string => {
+  const told = (shell: Shell): Any => shell.toPage.filter((m) => m.__open_artifacts_notes).at(-1);
+  const comment = (shell: Shell): El => shell.panel()!.all().find((e) => e.id === 'devComment')!;
+  /** Presses "Comentar na página", the page being ready; the name of the asking. */
+  const ask = (shell: Shell): string => {
     shell.fromPage({ __frame_ready: true });
-    form(shell).all().find((e) => e.id === 'devPoint')!.click();
-    assert.equal(asked(shell).on, true);
-    return asked(shell).nonce;
+    comment(shell).click();
+    assert.equal(told(shell).on, true);
+    return told(shell).nonce;
   };
+  const pick = (shell: Shell, more: Record<string, unknown> = {}): void => shell.fromPage({ __open_artifacts_note_at: true, nonce: told(shell).nonce, place: PLACE, at: AT, ...more });
 
-  it('pointing: the panel stays beside the page, the page is asked, and the place goes with the note and shows on it', async () => {
+  it('a comment on the page: the button is there on every tab, the box opens at the place, and what is sent has it', async () => {
     const sent: Any[] = [];
     let list: unknown[] = [];
+    const views = fakeViews();
     const shell = await opened({
+      views,
       notes: () => notes(list),
       note: (b) => {
         sent.push(b);
@@ -2136,107 +2208,161 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
         return json({ id: 'n1', createdAt: 1 });
       },
     });
-    field(shell)!.type_('It jumps');
-    const nonce = point(shell);
+    for (const tab of ['andamento', 'voce']) {
+      shell.panel()!.all().find((e) => e.id === `devTab-${tab}`)!.click();
+      assert.equal(comment(shell).shown, true, tab);
+    }
+    const nonce = ask(shell);
+    assert.equal(comment(shell).getAttribute('aria-pressed'), 'true');
     assert.equal(shell.panel()!.shown, true, 'it covers nothing of the page, which keeps its size');
-    assert.equal(shell.root.style['--dock-right'], '420px');
     assert.equal(pointBar(shell)!.shown, true);
     assert.equal(shell.doc.activeElement, shell.frame, 'keys go to the page');
     // Another asking's answer, or one with no name, is nothing.
-    shell.fromPage({ __open_artifacts_pointed: true, nonce: 'other', place: PLACE });
-    shell.fromPage({ __open_artifacts_pointed: true, place: PLACE });
-    assert.equal(pointBar(shell)!.shown, true);
-    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: PLACE });
-    assert.equal(shell.panel()!.shown, true);
-    assert.equal(pointBar(shell)!.shown, false);
-    assert.equal(asked(shell).on, false);
-    assert.equal((shell.doc.activeElement as El).id, 'devPoint', 'the focus is back in the form');
-    assert.equal(field(shell)!.value, 'It jumps');
-    assert.match(form(shell).textContent, /Onde: button "Save"/);
-    assert.deepEqual(posts(shell), [], 'pointing writes nothing');
-    // Late, once the asking is over: nothing.
-    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: { ...PLACE, label: 'late' } });
-    assert.doesNotMatch(form(shell).textContent, /late/);
-
-    submit(shell).click();
-    await shell.until(() => rows(shell).length === 1, 'the note');
-    assert.deepEqual(sent, [{ text: 'It jumps', place: PLACE }]);
-    assert.match(rows(shell)[0]!.textContent, /Onde: button "Save"/);
-    assert.doesNotMatch(form(shell).textContent, /Onde:/, 'the next note starts with no place');
-  });
-
-  it('pointing on a narrow window: the panel, which covers the page, steps aside and comes back', async () => {
-    const shell = await opened({ width: 500, notes: () => notes([]) });
-    const nonce = point(shell);
-    assert.equal(shell.panel()!.shown, false, 'nothing of the page is covered');
-    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: PLACE });
-    assert.equal(shell.panel()!.shown, true);
-    assert.match(form(shell).textContent, /Onde: button "Save"/);
-  });
-
-  it('pointing with the panel in view: the button pressed again, or another tab, gives it up', async () => {
-    const shell = await opened({ notes: () => notes([]) });
-    point(shell);
-    form(shell).all().find((e) => e.id === 'devPoint')!.click();
-    assert.equal(asked(shell).on, false);
-    assert.equal(pointBar(shell)!.shown, false);
-    point(shell);
+    pick(shell, { nonce: 'other' });
+    pick(shell, { nonce: undefined });
+    pick(shell, { place: { ...PLACE, label: ' ' } });
+    assert.equal(views.draft, null);
     shell.panel()!.all().find((e) => e.id === 'devTab-andamento')!.click();
-    assert.equal(asked(shell).on, false);
-    assert.equal(pointBar(shell)!.shown, false);
+    assert.equal(told(shell).on, true, 'another tab does not give it up');
+    pick(shell);
+    assert.deepEqual(views.draft, { anchor: { path: '#save', x: 0.25, y: 0.5 }, at: AT, label: 'button "Save"', detail: 'selector #save' });
+    assert.equal(pointBar(shell)!.shown, false, 'the place is chosen');
+    assert.deepEqual(told(shell).pins, [{ id: 'composer', anchor: { path: '#save', x: 0.25, y: 0.5 } }], 'the page says where the box goes as it scrolls');
+    assert.deepEqual(posts(shell), [], 'nothing is written yet');
+    assert.equal(await views.send('It jumps'), true);
+    assert.deepEqual(sent, [{ text: 'It jumps', place: PLACE }]);
+    assert.equal(told(shell).on, false, 'the page has its clicks back');
+    assert.deepEqual(told(shell).pins, [{ id: 'n1', anchor: { path: '#save', x: 0.25, y: 0.5 } }], 'and the pin stays');
+    assert.equal(views.active, 'n1');
+    // Late, once the asking is over: nothing.
+    pick(shell, { nonce });
+    assert.equal(views.draft, null);
   });
 
-  it('a note sent while its place is being asked for goes without one, and the asking is over', async () => {
-    const sent: Any[] = [];
-    const shell = await opened({ notes: () => notes([]), note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })) });
-    field(shell)!.type_('It jumps');
-    const nonce = point(shell);
-    submit(shell).click();
-    assert.equal(asked(shell).on, false);
-    assert.equal(pointBar(shell)!.shown, false);
-    await shell.until(() => field(shell)!.value === '', 'the note sent');
-    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: PLACE });
-    assert.deepEqual(sent, [{ text: 'It jumps' }]);
-    assert.doesNotMatch(form(shell).textContent, /Onde:/, 'the next note starts with no place');
+  it('the pins go where the page says while the panel is open, and a comment of the list is shown at its place', async () => {
+    const views = fakeViews();
+    const shell = await opened({ views, notes: () => notes([note(1, { place: PLACE }), note(2)], [note(3, { place: { ...PLACE, path: '#gone' }, status: 'fixed' })]) });
+    assert.deepEqual(views.threads.map((t) => [t.id, t.resolved, t.messages[0].text]), [['n1', false, 'Defect 1'], ['n3', true, 'Defect 3']]);
+    shell.fromPage({ __open_artifacts_notes_placed: true, map: { n1: { x: 5, y: 6, more: 1 }, n3: null, other: { x: 1, y: 1 } } });
+    assert.deepEqual(views.placed, { n1: { x: 5, y: 6 }, n3: null }, 'only its own notes');
+    const row = (words: string): El => rows(shell).find((r) => r.textContent.includes(words))!;
+    row('Defect 1').byClass('dev-where')[0]!.fire('click', { target: null });
+    row('Defect 1').fire('click', { target: null });
+    assert.equal(told(shell).reveal, 'n1');
+    assert.equal(told(shell).on, false, 'the next click is still the page’s');
+    assert.equal(views.active, 'n1');
+    assert.equal(row('Defect 2').byClass('dev-where').length, 0, 'one about no place goes nowhere');
+    const card = views.options.notes.card('n3') as El;
+    assert.match(card.textContent, /^Consertada/);
+    shell.key(ESC);
+    assert.equal(views.active, null, 'Esc closes the card first');
+    assert.equal(shell.panel()!.shown, true);
+    shell.panel()!.all().find((e) => e.id === 'devClose')!.click();
+    assert.deepEqual(told(shell).pins, [], 'closed, it leaves nothing on the page');
   });
 
-  it('pointing ends with Esc, Cancelar, the page’s own Esc, a reload, or the panel’s close; no place is taken and links stay shut meanwhile', async () => {
-    const shell = await opened({ notes: () => notes([]) });
+  it('on a narrow window the panel, which covers the page, steps aside until the box or the card is closed', async () => {
+    const views = fakeViews();
+    const shell = await opened({ views, width: 500, notes: () => notes([note(1, { place: PLACE })]) });
+    ask(shell);
+    assert.equal(shell.panel()!.shown, false);
+    pick(shell);
+    assert.equal(shell.panel()!.shown, false, 'the box is on the page');
+    shell.key(ESC);
+    assert.equal(views.draft, null);
+    assert.equal(shell.panel()!.shown, true);
+    rows(shell)[0]!.fire('click', { target: null });
+    assert.equal(shell.panel()!.shown, false, 'the comment is seen');
+    shell.key(ESC);
+    assert.equal(shell.panel()!.shown, true);
+  });
+
+  it('it is given up with Esc, Cancelar, the page’s own Esc, the button again or the panel’s close; links stay shut meanwhile', async () => {
+    const shell = await opened({ views: fakeViews(), notes: () => notes([]) });
     const ended = (why: string): void => {
       assert.equal(pointBar(shell)!.shown, false, why);
-      assert.equal(asked(shell).on, false, why);
-      assert.doesNotMatch(form(shell).textContent, /Onde:/, why);
+      assert.equal(told(shell).on, false, why);
     };
-    point(shell);
-    shell.key(ESC);
-    ended('Esc');
-    assert.equal(shell.panel()!.shown, true, 'Esc ends the pointing, not the panel');
-    point(shell);
-    pointBar(shell)!.all().find((e) => e.tagName === 'BUTTON')!.click();
-    ended('Cancelar');
-    const nonce = point(shell);
-    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: null });
-    ended('Esc in the page');
-    point(shell);
-    shell.fromPage({ __frame_connect: true });
-    ended('the page loaded again');
-    assert.equal(shell.panel()!.shown, true);
-    point(shell);
+    const ways: [string, () => void][] = [
+      ['Esc', () => shell.key(ESC)],
+      ['Cancelar', () => pointBar(shell)!.all().find((e) => e.tagName === 'BUTTON')!.click()],
+      ['Esc in the page', () => pick(shell, { place: null })],
+      ['the button again', () => comment(shell).click()],
+    ];
+    for (const [why, end] of ways) {
+      ask(shell);
+      end();
+      ended(why);
+      assert.equal(shell.panel()!.shown, true, why);
+      assert.equal(shell.doc.activeElement, comment(shell), why);
+    }
+    ask(shell);
     shell.panel()!.all().find((e) => e.id === 'devClose')!.click();
-    assert.equal(pointBar(shell)!.shown, false);
+    ended('the panel closed');
     assert.equal(shell.panel()!.shown, false);
   });
 
-  it('what the page answers is cut to the limits, and a place without a name is none', async () => {
+  it('a page loaded again keeps the box being written, and is told of it', async () => {
+    const views = fakeViews();
+    const shell = await opened({ views, notes: () => notes([]) });
+    ask(shell);
+    pick(shell);
+    views.text = 'Half a thought';
+    pick(shell, { place: { ...PLACE, path: '#other' } });
+    assert.equal(views.draft.anchor.path, '#save', 'a box with words in it stays where it is');
+    const before = shell.toPage.length;
+    shell.fromPage({ __frame_connect: true });
+    const again = shell.toPage.slice(before).find((m) => m.__open_artifacts_notes);
+    assert.equal(again.on, true);
+    assert.equal(again.pins[0].id, 'composer');
+    assert.equal(views.text, 'Half a thought');
+  });
+
+  it('what the page answers is cut to the limits; a comment refused keeps its box, says why, and goes under the same key', async () => {
     const sent: Any[] = [];
-    const shell = await opened({ notes: () => notes([]), note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })) });
-    shell.fromPage({ __open_artifacts_pointed: true, nonce: point(shell), place: { ...PLACE, label: ' ' } });
-    assert.doesNotMatch(form(shell).textContent, /Onde:/);
-    shell.fromPage({ __open_artifacts_pointed: true, nonce: point(shell), place: { path: 'p'.repeat(1001), x: 7, y: 'no', label: 'l'.repeat(900), detail: 'd'.repeat(9000), more: 1 } });
-    field(shell)!.type_('Long');
-    submit(shell).click();
-    await shell.until(() => sent.length === 1, 'the note');
+    const keys: string[] = [];
+    let ok = false;
+    const views = fakeViews();
+    const shell = await opened({ views, notes: () => notes([]), note: (b, key) => (keys.push(key), ok ? (sent.push(b), json({ id: 'n1', createdAt: 1 })) : json({ error: { code: 'x' } }, 500)) });
+    ask(shell);
+    pick(shell, { place: { path: 'p'.repeat(1001), x: 7, y: 'no', label: 'l'.repeat(900), detail: 'd'.repeat(9000), more: 1 }, at: { x: 'no' } });
+    const box = views.options.notes.composer() as El;
+    assert.equal(views.draft.at, null);
+    assert.equal(await views.send('Long'), false);
+    assert.match(box.byClass('dev-said')[0]!.textContent, /Não foi possível enviar o comentário/);
+    assert.ok(views.draft);
+    ok = true;
+    assert.equal(await views.send('Long'), true);
+    assert.equal(new Set(keys).size, 1);
     assert.deepEqual(sent[0].place, { path: '', x: 0.5, y: 0.5, label: 'l'.repeat(200), detail: 'd'.repeat(1500) });
+  });
+
+  it('pictures join the box on the page and go with its comment, not with the panel’s form', async () => {
+    const sent: Any[] = [];
+    const views = fakeViews();
+    const shell = await opened({ views, notes: () => notes([], [], { photos: true }), upload: () => json({ result: { id: ID(1) } }), note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })) });
+    ask(shell);
+    pick(shell);
+    const { files, composer } = views.options.notes;
+    files([png('a')]);
+    assert.equal((composer() as El).byClass('dev-photo').length, 1);
+    assert.equal(chosen(shell).length, 0);
+    assert.equal(await views.send('See'), true);
+    assert.deepEqual(sent, [{ text: 'See', photos: [ID(1)], place: PLACE }]);
+    assert.equal((composer() as El).byClass('dev-photo').length, 0);
+  });
+
+  it('Alt+C puts a comment on a page that declares no comments; where none can be written there is no button', async () => {
+    const shell = await opened({ views: fakeViews(), notes: () => notes([]) });
+    shell.fromPage({ __frame_connect: true });
+    assert.ok(shell.toPage.find((m) => m.__frame_init)!.__frame_init.hostKeys.length >= 2, 'the page passes the key up');
+    shell.fromPage({ __frame_ready: true });
+    shell.key({ key: 'c', code: 'KeyC', keyCode: 67, altKey: true });
+    assert.equal(told(shell).on, true);
+    shell.key({ key: 'c', code: 'KeyC', keyCode: 67, altKey: true });
+    assert.equal(told(shell).on, false);
+    const locked = await opened({ views: fakeViews(), notes: () => notes([], [], { write: 'no_db' }) });
+    assert.equal(comment(locked).shown, false);
   });
 
   it('the notes read again, well or not, leave the form and the focus in it alone', async () => {
@@ -2244,19 +2370,18 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     const shell = await opened({ notes: () => (fail ? json({ error: { code: 'upstream_error', message: 'down' } }, 500) : notes([note(1)])) });
     const at = field(shell)!;
     at.type_('Half a note');
-    shell.fromPage({ __open_artifacts_pointed: true, nonce: point(shell), place: PLACE });
-    const drop1 = form(shell).byClass('dev-place')[0]!.all().find((e) => e.tagName === 'BUTTON')!;
+    const drop1 = submit(shell);
     drop1.focus();
     let reads = shell.fetched.length;
     shell.event({ t: 'db', paths: ['dev_notes/n1'] });
     await shell.until(() => shell.fetched.length > reads, 'the read');
     await new Promise((r) => setTimeout(r, 20));
-    assert.equal(form(shell).byClass('dev-place')[0]!.all().includes(drop1), true, 'the button in focus is still there');
+    assert.equal(form(shell).all().includes(drop1), true, 'the button in focus is still there');
 
     at.focus();
     fail = true;
     shell.event({ t: 'db', paths: ['dev_notes/n1'] });
-    await shell.until(() => state(shell) === 'Não foi possível carregar as notas.', 'the failure');
+    await shell.until(() => state(shell) === 'Não foi possível carregar os comentários.', 'the failure');
     assert.equal(field(shell), at);
     assert.equal(at.value, 'Half a note');
     assert.equal(shell.doc.activeElement, at);
@@ -2274,7 +2399,7 @@ describe('the Dev panel looks as the Shell’s Chat pane does', () => {
     /** The variables of a rule's body; a colour as its numbers, however it is written. */
     const vars = (body: string): Map<string, string> => new Map([...body.matchAll(/--([\w-]+): ([^;]+);/g)].map((m) => [m[1]!.replace('open-artifacts-', ''), m[2]!.startsWith('#') ? m[2]! : m[2]!.match(/[\d.]+/g)!.join()]));
     const [light, dark] = [...css('ui', 'src', 'styles.css').matchAll(/:root[^{]*\{\s*color-scheme[^}]*\}/g)].map((m) => vars(m[0]));
-    const mine = [...css('server-sdk', 'src', 'frame', 'client', 'shell.css').matchAll(/\.dev-open, \.dev-panel, \.dev-point \{[^}]*\}/g)].map((m) => vars(m[0]));
+    const mine = [...css('server-sdk', 'src', 'frame', 'client', 'shell.css').matchAll(/\.dev-open, \.dev-panel, \.dev-point, \.dev-slot \{[^}]*\}/g)].map((m) => vars(m[0]));
     const names = { card: 'surface', soft: 'surface-2', hover: 'hover', line: 'line', fg: 'fg', muted: 'fg-muted', accent: 'accent', 'accent-fg': 'accent-fg', 'accent-soft': 'accent-soft', danger: 'danger', warning: 'warning', success: 'success' };
     assert.ok(mine.length >= 2);
     for (const [i, theirs] of [light!, dark!].entries()) for (const [name, as] of Object.entries(names)) {

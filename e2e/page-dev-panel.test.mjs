@@ -371,8 +371,15 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
       assert.equal(out.error, undefined, JSON.stringify(out.error));
       return out;
     };
-    const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Docked', capabilities: { db: true, dev: true }, open: 'never' });
+    const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Docked', capabilities: { db: true, dev: true, assets: true }, open: 'never' });
     await tool('Artifact', { action: 'publish', url: made.url, files: { 'index.html': PAGE.replace('margin: 40px 40px 40px 460px; width: 560px;', 'margin: 40px;') } });
+    ctx.write = (path, data) => tool('ArtifactData', { action: 'update', url: made.url, path, data });
+    ctx.notes = async () => (await tool('ArtifactData', { action: 'list', url: made.url, path: 'dev_notes' }));
+    ctx.withComments = async () => {
+      const both = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Both', capabilities: { db: true, dev: true, comments: true }, open: 'never' });
+      await tool('Artifact', { action: 'publish', url: both.url, files: { 'index.html': PAGE.replace('margin: 40px 40px 40px 460px; width: 560px;', 'margin: 40px;') } });
+      return (await ctx.daemon.openPage(ctx.daemon.store.require(both.url))).page;
+    };
     ctx.address = (await ctx.daemon.openPage(ctx.daemon.store.require(made.url))).page;
     ctx.browser = await launch({ width: 1280, height: 800 });
     ctx.page = await ctx.browser.load(ctx.address, { ready: READY, ignore: [/favicon\.ico/, /comments\.(js|css)/] });
@@ -440,21 +447,162 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await sideBySide(420);
   });
 
-  it('a place pointed at beside the panel is the element under the mouse', T, async () => {
-    const tab = await middle('#devTab-notas');
-    await ctx.page.click(tab.x, tab.y);
-    await waitShell("!!document.getElementById('devPoint')");
-    const point = await middle('#devPoint');
-    await ctx.page.click(point.x, point.y);
+  /** `find` over the shell's document and the shadow roots in it. */
+  const DEEP = `const deep = (sel, root = document) => { const hit = root.querySelector(sel); if (hit) return hit; for (const el of root.querySelectorAll('*')) { const found = el.shadowRoot && deep(sel, el.shadowRoot); if (found) return found; } return null; };`;
+  const deep = body => `(() => { ${DEEP} ${body} })()`;
+  const waitDeep = (selector, more = 'true') => waitShell(deep(`const el = deep(${JSON.stringify(selector)}); return !!el && el.getBoundingClientRect().width > 0 && (${more});`));
+  const deepMiddle = selector => inShell(deep(`const r = deep(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`));
+  const press = async at => ctx.page.click(at.x, at.y);
+  const save = () => inPage("(() => { const r = document.getElementById('save').getBoundingClientRect(); return { x: r.left + r.width / 4, y: r.top + r.height / 2 }; })()");
+  /** Another place, clear of the first comment's pin. */
+  const elsewhere = async () => { const at = await save(); return { x: at.x + 150, y: at.y + 120 }; };
+  const PIN = '[data-comment-pin]';
+
+  it('a comment on the page, from any tab: the box opens at the click, the comment is sent, its pin stays and the list goes to it', T, async () => {
+    await press(await middle('#devTab-andamento'));
+    await press(await middle('#devComment'));
     await waitShell("!document.getElementById('devPointBar').hidden");
     await sideBySide(420);
     const bar = await rect('#devPointBar');
     assert.ok(Math.abs((bar.left + bar.right) / 2 - 860 / 2) < 1, 'the line that says so is in the middle of the page');
-    const save = await inPage("(() => { const r = document.getElementById('save').getBoundingClientRect(); return { x: r.left + r.width / 4, y: r.top + r.height / 2 }; })()");
-    await ctx.page.click(save.x, save.y);
-    await waitShell("document.getElementById('devPointBar').hidden");
+    const at = await save();
+    await press(at);
+    await waitDeep('[data-cds=CommentComposer] textarea', 'el.getRootNode().activeElement === el');
+    const box = await inShell(deep("const r = deep('[data-cds=CommentComposer]').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };"));
+    assert.ok(Math.abs(box.left - at.x) < 60 && Math.abs(box.top - at.y) < 120 && box.right <= 860, `the box is at ${JSON.stringify(box)}, the click at ${JSON.stringify(at)}`);
+    await ctx.page.type('It jumps when saved');
+    await shots(ctx.page, 'dev-panel-6-comment-box.png');
+    await ctx.page.press('Enter');
+    await waitDeep(PIN);
+    await waitDeep('[data-cds=CommentCard]', "el.textContent.includes('It jumps when saved')");
+    await waitShell(deep("return !!deep('[data-shell-part]')?.shadowRoot.textContent.includes('Nova');"));
+    await shots(ctx.page, 'dev-panel-7-comment-card.png');
+    // The mode is over: the page's own button works again, and closes the card.
+    await press(await save());
+    await waitShell(deep("return !deep('[data-cds=CommentCard]') && !!deep('[data-comment-pin]');"));
+    await press(await middle('#devTab-notas'));
+    await waitShell("!!document.querySelector('.dev-where')");
     assert.match(await inShell("document.querySelector('.dev-place').textContent"), /Save draft/);
-    await shots(ctx.page, 'dev-panel-6-pointed.png');
+    await inPage("(document.body.style.paddingBottom = '3000px', scrollTo(0, 2000), true)");
+    await waitShell(deep("return !deep('[data-comment-pin]');"));
+    await press(await middle('.dev-detail'));
+    await waitDeep('[data-cds=CommentCard]', "el.textContent.includes('It jumps when saved')");
+    await waitDeep(PIN);
+    assert.ok(await inPage('scrollY < 2000'), 'the page came back to it');
+    const [pin, there] = [await deepMiddle(PIN), await save()];
+    assert.ok(Math.abs(pin.x - there.x) < 30 && Math.abs(pin.y - there.y) < 40, `the pin is at ${JSON.stringify(pin)}, the place at ${JSON.stringify(there)}`);
+    await shots(ctx.page, 'dev-panel-8-comment-from-list.png');
+    await ctx.page.press('Escape');
+    await waitShell(deep("return !deep('[data-cds=CommentCard]') && !document.getElementById('devPanel').hidden;"));
+    await inPage("(document.body.style.paddingBottom = '', scrollTo(0, 0), true)");
+  });
+
+  it('a comment given up keeps its words for the next one; a narrow window shows the page meanwhile', T, async () => {
+    await press(await middle('#devComment'));
+    await waitShell("!document.getElementById('devPointBar').hidden");
+    await press(await elsewhere());
+    await waitDeep('[data-cds=CommentComposer] textarea', 'el.getRootNode().activeElement === el');
+    await ctx.page.type('Half a thought');
+    await ctx.page.press('Escape');
+    await waitShell(deep("return !deep('[data-cds=CommentComposer]') && document.activeElement.id === 'devComment';"));
+    try {
+      await windowIs(500, 700);
+      await waitShell("document.getElementById('devPanel').dataset.narrow === ''");
+      await press(await middle('#devComment'));
+      await waitShell("document.getElementById('devPanel').hidden");
+      await press(await elsewhere());
+      await waitDeep('[data-cds=CommentComposer] textarea', "el.value === 'Half a thought'");
+      assert.equal(await inShell(deep("return deep('[data-cds=CommentComposer]').textContent.includes('a página')")), true, 'a click on nothing in particular is about the page');
+      await shots(ctx.page, 'dev-panel-9-comment-narrow.png');
+      await ctx.page.press('Escape');
+      await waitShell("!document.getElementById('devPanel').hidden");
+    } finally {
+      await windowIs(1280, 800);
+    }
+    await sideBySide(420);
+  });
+
+  it('a picture pasted in the box on the page goes with the comment, and the open card follows what the agent says', T, async () => {
+    await press(await middle('#devComment'));
+    await waitShell("!document.getElementById('devPointBar').hidden");
+    await press(await elsewhere());
+    await waitDeep('[data-cds=CommentComposer] textarea', 'el.getRootNode().activeElement === el');
+    await inShell(`(async () => { ${DEEP}
+      const canvas = Object.assign(document.createElement('canvas'), { width: 40, height: 30 });
+      canvas.getContext('2d').fillRect(0, 0, 40, 30);
+      const blob = await new Promise(r => canvas.toBlob(r));
+      const data = new DataTransfer();
+      data.items.add(new File([blob], 'shot.png', { type: 'image/png' }));
+      deep('[data-cds=CommentComposer] textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, composed: true, cancelable: true }));
+    })()`);
+    await waitDeep('[data-shell-part] img, .dev-photo img', 'el.naturalWidth === 40');
+    await ctx.page.evaluate(deep("const t = deep('[data-cds=CommentComposer] textarea'); t.focus(); t.select();"));
+    await ctx.page.type('Look at this');
+    await shots(ctx.page, 'dev-panel-10-comment-photo.png');
+    await ctx.page.press('Enter');
+    await waitDeep('[data-cds=CommentCard]', "el.textContent.includes('Look at this')");
+    await waitDeep('[data-cds=CommentCard] [data-shell-part]', "el.shadowRoot.querySelector('img')?.naturalWidth === 40");
+    const ids = new Set([...JSON.stringify(await ctx.notes()).matchAll(/dev_notes\/([\w-]+)/g)].map(m => m[1]));
+    assert.equal(ids.size, 2);
+    for (const one of ids) await ctx.write(`dev_notes/${one}`, { status: 'fixing', understood: 'The words are cut' });
+    await waitDeep('[data-cds=CommentCard] [data-shell-part]', "/Em conserto/.test(el.shadowRoot.textContent) && /The words are cut/.test(el.shadowRoot.textContent)");
+    await shots(ctx.page, 'dev-panel-11-comment-photo-card.png');
+    await ctx.page.press('Escape');
+    await waitShell(deep("return !deep('[data-cds=CommentCard]');"));
+  });
+
+  it('a comment that cannot be written keeps its words and says why, whole up to 4000 characters; closed while it goes, its words do not come back', T, async () => {
+    const box = '[data-cds=CommentComposer] textarea';
+    const start = async () => {
+      await press(await middle('#devComment'));
+      await waitShell("!document.getElementById('devPointBar').hidden");
+      await press(await elsewhere());
+      await waitDeep(box, 'el.getRootNode().activeElement === el');
+    };
+    const sent = async () => new Set([...JSON.stringify(await ctx.notes()).matchAll(/dev_notes\/([\w-]+)/g)].map(m => m[1])).size;
+    const had = await sent();
+    // The next POST of a note fails, or is held until told.
+    await inShell(`(() => { const real = window.fetch; window.fetch = async (url, init) => {
+      if (!String(url).includes('dev/notes')) return real(url, init);
+      if (init?.method !== 'POST') return window.readsFail ? new Response('{}', { status: 500 }) : real(url, init);
+      if (window.noteFails) { window.noteFails = false; return new Response('{"error":{"code":"upstream_error","message":"down"}}', { status: 500 }); }
+      if (window.noteHeld) await window.noteHeld;
+      return real(url, init);
+    }; window.noteFails = true; })()`);
+    await start();
+    // 3000 letters, 6000 bytes: more than a page's own comment holds, and what the form in the panel takes.
+    await inShell(deep(`const el = deep('${box}'); el.focus(); document.execCommand('insertText', false, 'ç'.repeat(3000));`));
+    const ctrlEnter = async () => { for (const type of ['keyDown', 'keyUp']) await ctx.page.cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 }); };
+    await ctrlEnter();
+    await waitDeep('[data-shell-part]', "/Não foi possível enviar o comentário/.test(el.shadowRoot.textContent)");
+    assert.equal(await inShell(deep(`return deep('${box}').value.length;`)), 3000);
+    assert.equal(await inShell("/could not be saved|too long/.test(document.body.innerText)"), false);
+    assert.equal(await sent(), had);
+    await shots(ctx.page, 'dev-panel-12-comment-failed.png');
+    await waitDeep(box, '!el.readOnly');
+    // Written, but the list cannot be read after it: the box closes all the same, so it is not sent twice.
+    await inShell(deep(`window.readsFail = true; deep('${box}').focus();`));
+    await ctrlEnter();
+    await waitDeep('[data-cds=CommentCard]', "el.textContent.includes('ççç')");
+    await inShell('(window.readsFail = false, true)');
+    assert.equal(await sent(), had + 1);
+    await ctx.page.press('Escape');
+
+    await start();
+    await inShell("(window.noteHeld = new Promise(go => { window.noteGo = go; }), true)");
+    await ctx.page.type('Already on its way');
+    await ctx.page.press('Enter');
+    await waitDeep(box, 'el.readOnly');
+    await ctx.page.press('Escape');
+    await inShell("(window.noteGo(), window.noteHeld = null, true)");
+    await waitShell("document.getElementById('devBody').textContent.includes('Already on its way')");
+    if (await inShell(deep("return !!deep('[data-cds=CommentCard]') || !!deep('[data-cds=CommentComposer]');"))) await ctx.page.press('Escape');
+    await waitShell(deep("return !deep('[data-cds=CommentCard]') && !deep('[data-cds=CommentComposer]');"));
+    await start();
+    assert.equal(await inShell(deep(`return deep('${box}').value;`)), '');
+    assert.equal(await sent(), had + 2);
+    await ctx.page.press('Escape');
+    await waitShell(deep("return !deep('[data-cds=CommentComposer]');"));
   });
 
   it('loaded again, it is open as it was: width and tab, its text as large as that width has it', T, async () => {
@@ -495,5 +643,56 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await shots(ctx.page, 'dev-panel-8-narrow.png');
     await windowIs(1000);
     await sideBySide(320);
+  });
+
+  it('on a page with comments of its own the two are apart: one mode at a time, each pin opens its own card, and the tab lists both', T, async () => {
+    const page = await ctx.withComments();
+    const other = await ctx.browser.load(page, { ready: READY, ignore: [/favicon\.ico/] });
+    const mine = ctx.page;
+    ctx.page = other;
+    try {
+      await windowIs(1280, 800);
+      await waitShell("!!document.getElementById('devOpen') && !document.getElementById('devOpen').hidden");
+      if (await inShell("!document.getElementById('devPanel') || document.getElementById('devPanel').hidden")) await press(await middle('#devOpen'));
+      await waitShell("!!document.getElementById('devComment') && !document.getElementById('devPanel').hidden");
+      const inHost = (host, body) => deep(`const el = deep(${JSON.stringify(body)}, document.getElementById('${host}') ?? document.createElement('i')); return el;`);
+      const has = (host, sel) => `!!${inHost(host, sel)}`;
+      const at = async (host, sel) => inShell(`(() => { const r = ${inHost(host, sel)}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      const altC = async () => { for (const type of ['keyDown', 'keyUp']) await ctx.page.cdp('Input.dispatchKeyEvent', { type, key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67, modifiers: 1 }); };
+      // The page's own comment, by its key.
+      await altC();
+      await new Promise(r => setTimeout(r, 300));
+      await press(await save());
+      await waitShell(has('comments-ui', '[data-cds=CommentComposer] textarea'));
+      await ctx.page.type('For everyone');
+      await ctx.page.press('Enter');
+      await waitShell(has('comments-ui', PIN));
+      // The owner's, while the other mode may still be on.
+      await press(await middle('#devComment'));
+      await waitShell("!document.getElementById('devPointBar').hidden");
+      await press(await elsewhere());
+      await waitShell(has('notes-ui', '[data-cds=CommentComposer] textarea'));
+      assert.equal(await inShell(has('comments-ui', '[data-cds=CommentComposer]')), false, 'one box');
+      await ctx.page.type('For the agent');
+      await ctx.page.press('Enter');
+      await waitShell(has('notes-ui', '[data-cds=CommentCard]'));
+      await ctx.page.press('Escape');
+      await waitShell(`!${has('notes-ui', '[data-cds=CommentCard]')}`);
+      // The page's own pins are there in its own mode only, as ever; the owner's stay.
+      await altC();
+      await waitShell(`${has('comments-ui', PIN)} && ${has('notes-ui', PIN)}`);
+      await press(await at('comments-ui', PIN));
+      await waitShell(`${has('comments-ui', '[data-cds=CommentCard]')} && !${has('notes-ui', '[data-cds=CommentCard]')}`);
+      await shots(ctx.page, 'dev-panel-13-both.png');
+      await press(await at('notes-ui', PIN));
+      await waitShell(`${has('notes-ui', '[data-cds=CommentCard]')} && !${has('comments-ui', '[data-cds=CommentCard]')}`);
+      await press(await middle('#devTab-notas'));
+      await waitShell("['For everyone', 'For the agent'].every(t => document.getElementById('devBody').textContent.includes(t))");
+      await ctx.page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+      await new Promise(r => setTimeout(r, 300));
+      await shots(ctx.page, 'dev-panel-14-both-light.png');
+    } finally {
+      ctx.page = mine;
+    }
   });
 });

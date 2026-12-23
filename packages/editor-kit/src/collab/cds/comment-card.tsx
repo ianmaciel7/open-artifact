@@ -110,6 +110,7 @@ export function CommentCard({
   active = false,
   onExpand,
   onClose,
+  closeLabel,
   labelledBy,
   reply,
   maxHeight,
@@ -126,6 +127,8 @@ export function CommentCard({
   /** A click or Enter on a collapsed card, away from its controls. */
   onExpand?: () => void;
   onClose?: () => void;
+  /** The close button's name (default: "Close"). */
+  closeLabel?: string;
   labelledBy?: string;
   /** The ReplyField, drawn under the comments while the card is expanded. */
   reply?: ReactNode;
@@ -143,7 +146,7 @@ export function CommentCard({
   const expandable = Boolean(onExpand) && !expanded;
   return (
     <CardContext.Provider value={{ expanded }}>
-      <CloseContext.Provider value={onClose ? { onClose } : null}>
+      <CloseContext.Provider value={onClose ? { onClose, closeLabel } : null}>
         <article
           data-cds="CommentCard"
           data-variant={variant}

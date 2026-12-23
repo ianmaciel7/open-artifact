@@ -1617,7 +1617,10 @@ How the person has it is kept in that origin's `localStorage` (`open-artifacts.d
 `bridge.ts` closes the Chat pane or the panel when the other opens; on a page with the panel the Chat draft
 outlives its pane (`ask-draft.ts`). The button only places the panel; who may read and answer is the frame server's rule
 (`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`; the owner's notes, `frame/dev-notes.ts`:
-`GET` and `POST api/frame/dev/notes`). The panel's counters come from the same reads: the `total` of the open questions
+`GET` and `POST api/frame/dev/notes`). The notes' pins, box and card on the page are the
+comment views (`client/comments-ui/main.tsx`) mounted a second time, in `#notes-ui`: the shell tells the page which places
+to follow and whether the next click is one (`__open_artifacts_notes`), and the page answers with `__open_artifacts_note_at`
+and `__open_artifacts_notes_placed`; no comment thread is made. The panel's counters come from the same reads: the `total` of the open questions
 and the `counts` by status of `GET api/frame/dev/andamento` (whole, where `items` is cut). Its colours, sizes and controls
 are the Shell's (`packages/ui` `styles.css` and `button.tsx`) copied into `client/shell.css`, whose document does not load
 that package; a test compares the colours. The Shell covers the frame while its document loads and lifts the cover on the page's
