@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildClock, filmSeconds, makePointCommentAnchor, type SceneBuildSummary } from '@openartifactsai/motion-core';
 import {
+  anchorForAgent,
   anchorOnFilm,
   anchorShowsAt,
   anchorSpan,
@@ -86,6 +87,40 @@ test('a comment on a hidden or trimmed stretch is off the film, and comes back w
   const trimmed = buildClock([{ key: 'a', name: 'A', dur: filmSeconds(3), start: filmSeconds(1) }]);
   assert.equal(anchorOnFilm(point(0.5), trimmed, 3), false);
   assert.equal(anchorOnFilm(point(1), trimmed, 3), true);
+});
+
+test('the edges of a removed stretch are exact to the stored millisecond', () => {
+  const cut = buildClock([
+    { key: 'a', name: 'A', dur: filmSeconds(2), start: filmSeconds(0) },
+    { key: 'c', name: 'C', dur: filmSeconds(2), start: filmSeconds(4) },
+  ]);
+  for (const t of [2, 2.001, 3.998, 3.999, 6.001, 6.002]) assert.equal(anchorOnFilm(point(t), cut, 4), false, `point ${t}`);
+  for (const t of [1.999, 4, 4.001, 5.999, 6]) assert.equal(anchorOnFilm(point(t), cut, 4), true, `point ${t}`);
+  assert.equal(anchorOnFilm(stretch(1, 2.001), cut, 4), false);
+  assert.equal(anchorOnFilm(stretch(3.999, 5), cut, 4), false);
+  assert.equal(anchorOnFilm(stretch(5, 6.001), cut, 4), false);
+  assert.equal(anchorOnFilm(point(4.001), null, 4), false);
+  // Scene lengths finer than a millisecond: the stored moment, rounded up, is still the film's.
+  const thirds = buildClock([{ key: 'a', name: 'A', dur: filmSeconds(10 / 3), start: filmSeconds(0) }]);
+  assert.equal(anchorOnFilm(point(3.334), thirds, 10 / 3), true);
+  assert.equal(anchorOnFilm(point(3.335), thirds, 10 / 3), false);
+});
+
+test('the agent is told an off-film comment by the film’s own seconds, not by the current clock', () => {
+  // The film's [2,4] is hidden, so the clock shows its second 3 at 0:02.
+  const cut = buildClock([
+    { key: 'a', name: 'A', dur: filmSeconds(2), start: filmSeconds(0) },
+    { key: 'c', name: 'C', dur: filmSeconds(2), start: filmSeconds(4) },
+  ]);
+  const hidden = anchorForAgent(point(3), cut, 4);
+  assert.equal(hidden.label, '3 s of the film (not in it now)');
+  assert.equal(hidden.detail, 'at 3 s of the film (this moment is not in the film as it plays now), the point at x 50% y 50% of the frame');
+  const across = anchorForAgent(stretch(1, 3), cut, 4);
+  assert.equal(across.label, '1 s to 3 s of the film (not all in it now)');
+  assert.equal(across.detail, 'from 1 s to 3 s of the film (not all of this stretch is in the film as it plays now)');
+  // Shown again, the same anchor reads as usual.
+  const whole = buildClock([{ key: 'a', name: 'A', dur: filmSeconds(6), start: filmSeconds(0) }]);
+  assert.equal(anchorForAgent(point(3), whole, 6).label, '0:03');
 });
 
 test('the whole-film anchor has no pin, no span and no mark', () => {

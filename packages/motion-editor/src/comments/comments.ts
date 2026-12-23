@@ -12,7 +12,6 @@ import { createComments, openMessageCount } from '@openartifactsai/editor-kit';
 import {
   ANCHOR_ROOT,
   decodeAnimationAnchor,
-  describeAnimationAnchor,
   encodeAnimationAnchor,
   makeRangeCommentAnchor,
   playSeconds,
@@ -24,7 +23,7 @@ import { onShellCommand, setShellReport } from '../host/shell.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useWorking } from '../stores/working.ts';
-import { anchorOnFilm, FILM_ANCHOR, filmMomentOf, pointAnchorAt, revealTime, type VideoAnchor } from './anchor-place.ts';
+import { anchorForAgent, anchorOnFilm, FILM_ANCHOR, filmMomentOf, pointAnchorAt, revealTime, type VideoAnchor } from './anchor-place.ts';
 import * as words from './words.ts';
 
 export const MAX_THREADS = 500;
@@ -33,14 +32,15 @@ const HOST_MODE_ATTR = 'data-comment-mode';
 
 const clock = (): AnchorClock => useFilm.getState().clock;
 const onFilm = (anchor: VideoAnchor): boolean => anchorOnFilm(anchor, useFilm.getState().clock, useFilm.getState().meta?.duration ?? null);
+const told = (anchor: Exclude<VideoAnchor, { kind: 'film' }>) => anchorForAgent(anchor, useFilm.getState().clock, useFilm.getState().meta?.duration ?? null);
 
 export const filmComments = createComments<VideoAnchor>({
   notify: (message) => toast.add(message),
   parse: (text) => decodeAnimationAnchor(text) ?? FILM_ANCHOR,
   serialize: (anchor) => (anchor.kind === 'film' ? ANCHOR_ROOT : encodeAnimationAnchor(anchor)),
-  label: (anchor) => (anchor.kind === 'film' ? words.WHOLE_ANIMATION : describeAnimationAnchor(anchor, clock()).label),
-  detail: (anchor) => (anchor.kind === 'film' ? undefined : describeAnimationAnchor(anchor, clock()).detail),
-  location: (anchor) => ({ location: anchor.kind === 'film' ? words.WHOLE_ANIMATION : describeAnimationAnchor(anchor, clock()).label }),
+  label: (anchor) => (anchor.kind === 'film' ? words.WHOLE_ANIMATION : told(anchor).label),
+  detail: (anchor) => (anchor.kind === 'film' ? undefined : told(anchor).detail),
+  location: (anchor) => ({ location: anchor.kind === 'film' ? words.WHOLE_ANIMATION : told(anchor).label }),
   state: (anchor) => (onFilm(anchor) ? 'ok' : 'orphaned'),
   stateNote: (state) => (state === 'orphaned' ? words.NOT_IN_FILM : null),
   reveal: (anchor) => {

@@ -5,6 +5,7 @@
 
 import {
   anchorPlayTime,
+  describeAnimationAnchor,
   makePointCommentAnchor,
   playSeconds,
   toFilmAnchorTime,
@@ -55,8 +56,9 @@ export function anchorSpan(anchor: VideoAnchor, clock: AnchorClock): { from: num
   }
 }
 
-/** Anchors are stored to the millisecond. */
-const STORED_SLACK_S = 0.002;
+/** Anchors are stored in whole milliseconds; a part's edge finer than that rounds up, as a stored moment does. */
+const storedMs = (seconds: number): number => Math.round(seconds * 1000);
+const storedEndMs = (seconds: number): number => Math.ceil(seconds * 1000 - 1e-3);
 
 /**
  * The moment, or both ends of the stretch, are in the film as played: not past a shortened film's end, nor in a
@@ -71,7 +73,7 @@ export function anchorOnFilm(anchor: VideoAnchor, clock: Pick<FilmClock, 'parts'
   for (const part of parts) {
     const last = played[played.length - 1];
     const to = part.filmStart + part.filmDur;
-    if (last !== undefined && part.filmStart <= last.to + STORED_SLACK_S) last.to = to;
+    if (last !== undefined && storedMs(part.filmStart) <= storedEndMs(last.to)) last.to = to;
     else played.push({ from: part.filmStart, to });
   }
   if (played.length === 0) {
@@ -81,8 +83,30 @@ export function anchorOnFilm(anchor: VideoAnchor, clock: Pick<FilmClock, 'parts'
   const end = played[played.length - 1]!.to;
   // At a cut the frame after it is already another stretch's, or hidden; the film's last instant is its own.
   const has = (t: number, closes: boolean): boolean =>
-    played.some(({ from, to }) => t >= from - STORED_SLACK_S && (closes || to === end ? t <= to + STORED_SLACK_S : t < to - 1e-6));
+    played.some(({ from, to }) => {
+      const at = storedMs(t);
+      return at >= storedMs(from) && (closes || to === end ? at <= storedEndMs(to) : at < storedEndMs(to));
+    });
   return anchor.kind === 'point' ? has(anchor.t, false) : has(anchor.from, false) && has(anchor.to, true);
+}
+
+/**
+ * What the agent is told of where a comment points. Off the film the current clock would name a neighbouring
+ * frame, so it is told the film's own seconds, and that they are not playing.
+ */
+export function anchorForAgent(anchor: CommentAnchor, clock: FilmClock | null, total: number | null): { label: string; detail: string } {
+  const told = describeAnimationAnchor(anchor, clock);
+  if (anchorOnFilm(anchor, clock, total)) return told;
+  // The place on the frame, after the moment, stays as it was.
+  const plain = describeAnimationAnchor(anchor).detail;
+  const place = plain.slice(plain.indexOf(', '));
+  if (anchor.kind === 'point') {
+    return { label: `${anchor.t} s of the film (not in it now)`, detail: `at ${anchor.t} s of the film (this moment is not in the film as it plays now)${place}` };
+  }
+  return {
+    label: `${anchor.from} s to ${anchor.to} s of the film (not all in it now)`,
+    detail: `from ${anchor.from} s to ${anchor.to} s of the film (not all of this stretch is in the film as it plays now)`,
+  };
 }
 
 /** The pin shows at the moment `now` (seconds as played). */
