@@ -384,8 +384,7 @@ export function TabStrip(props: TabStripProps) {
       if (strip.contains(document.activeElement)) document.getSelection()?.removeAllRanges();
       current.el.style.transition = 'none';
       setPopup(null);
-      settle.cancel();
-      setDragId(current.id);
+      settle.begin(() => setDragId(current.id));
     }
     event.preventDefault();
     const { shown } = latest.current;

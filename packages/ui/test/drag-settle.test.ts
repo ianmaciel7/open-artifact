@@ -25,6 +25,20 @@ describe('createDragSettle', () => {
     assert.equal(clear.mock.callCount(), 0);
   });
 
+  it('keeps a new drag of the same tab when it starts before the last one settled', () => {
+    let dragId: string | null = null;
+    const settle = createDragSettle();
+    const start = (id: string) => settle.begin(() => (dragId = id));
+    // The cleanup `TabStrip` schedules at the end of a drag: it clears the state of the tab it dragged.
+    const end = (id: string) => settle.schedule(() => (dragId = dragId === id ? null : dragId), 200);
+    start('a');
+    end('a');
+    mock.timers.tick(50);
+    start('a');
+    mock.timers.tick(1000);
+    assert.equal(dragId, 'a');
+  });
+
   it('runs only the last of two scheduled, once', () => {
     const first = mock.fn();
     const second = mock.fn();

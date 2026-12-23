@@ -9,6 +9,11 @@ export function createDragSettle() {
     timer = undefined;
   };
   return {
+    /** A new drag starts: the pending cleanup goes first, then `apply` sets the new drag's state. */
+    begin(apply: () => void) {
+      cancel();
+      apply();
+    },
     schedule(fn: () => void, ms: number) {
       cancel();
       timer = setTimeout(() => {
