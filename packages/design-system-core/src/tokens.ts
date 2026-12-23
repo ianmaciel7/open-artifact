@@ -662,7 +662,8 @@ export function normalizeTokens(input: unknown): NormalizeResult {
           fontSize,
         };
         const field = (key: 'lineHeight' | 'fontWeight' | 'letterSpacing', read: (value: unknown) => string | null): void => {
-          if (style[key] === undefined) return;
+          // null and "" are a field left unset, not a value that was lost.
+          if (style[key] === undefined || style[key] === null || style[key] === '') return;
           const value = read(style[key]);
           if (value) normalized[key] = value;
           else note(`type.${groupName}: style ${name}: ${key} ${JSON.stringify(style[key])} is not a value the page reads; ignored.`);

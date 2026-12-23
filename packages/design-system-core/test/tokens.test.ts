@@ -115,7 +115,7 @@ describe('tokens', () => {
     assert.match(errors[1]!, /style body: fontWeight 1001.*ignored/);
     assert.match(errors[2]!, /style body: letterSpacing "nope".*ignored/);
     // Values that are read, and letterSpacing "normal" (the same as the default 0), say nothing.
-    for (const style of [{}, { lineHeight: 1.4, fontWeight: 'bold', letterSpacing: '-0.01em' }, { lineHeight: '22px', fontWeight: '300 800', letterSpacing: 'normal' }]) {
+    for (const style of [{}, { lineHeight: 1.4, fontWeight: 'bold', letterSpacing: '-0.01em' }, { lineHeight: '22px', fontWeight: '300 800', letterSpacing: 'normal' }, { lineHeight: null, fontWeight: '', letterSpacing: null }]) {
       assert.deepEqual(normalizeTokens(tokens(style)).notes, [], JSON.stringify(style));
     }
   });
