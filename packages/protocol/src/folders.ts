@@ -585,6 +585,8 @@ export interface UpdateFolderRequest {
   etag?: string;
   /** Checked as {@link folderDescription}; empty clears it. */
   description?: string;
+  /** Checked as `folderInstructions` (`folder-instructions.ts`); empty or `null` clears them. On a site: its owner only. */
+  instructions?: string | null;
   /** An artifact directly in the folder ({@link isFolderHome}; else `folder_home_invalid`), or `null` to clear it. */
   home?: string | null;
   /**
