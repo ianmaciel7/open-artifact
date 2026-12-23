@@ -87,7 +87,7 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./pitch     # 放
 | 查看选中项 | `Artifact {action: "call", url, name: "context"}` | `open-artifacts context <root>` |
 
 ### Agent 关键规则
-1. 选色和选字体前先检查是否存在可复用的 `design-system`；若安装，需把 `tokens.json` 与用到的字体/素材复制到 `project/ds/<folder>/` 并在 `project/deck.css` 中声明变量。
+1. 选色和选字体前先检查是否存在可复用的 `design-system`；若安装，需把 `tokens.json` 与用到的字体/素材复制到 `project/ds/<folder>/` 并在 `project/deck.css` 中声明变量。如果 `designSystems` 记录没有对应的 `project/ds/<folder>/tokens.json`，或某个 `project/ds/<folder>/` 副本没有记录，`check` 会给出警告：只有两者都在时，编辑器的颜色菜单、文字样式和主题面板才会提供该设计系统。
 2. 先写 `project/deck.json`、`project/deck.css` 和封面页，再分批写入其余页面（每轮最多并行写 3 页），方便用户实时看到页面陆续生成。
 3. 禁止在幻灯片中引用外部 `http(s)` 图片链接或 `data:` URI，媒体和字体必须通过 `upload` 上传后引用 `/_blob/<id>`（或 `project/ds/<folder>/...`）。
 4. 写完务必运行 `check`，修复所有错误、警告、布局提示和被丢弃的样式。
