@@ -141,6 +141,7 @@ Design 项目可包含 `project/fidelity-contract.json`（`id: "FID-003"`，版�
 
 其他分区命令的要求相同；每条命令都是一次完整编辑，无法完成时会整体拒绝，不会只改一部分：
 
+- `design-section-create <dir> <id> <title> <x> <y> <width> <height> [--page <page>] <sha256>` 在指定页面上添加一个空分区边框；不带 `--page` 时放在第一个页面。位于其范围内的画板不会自动成为成员，也不会移动；请用 `design-section-add` 加入。已被使用的 ID、未知页面或小于 48 px 的边框会被拒绝。
 - `design-section-move <dir> <id> <x> <y> <sha256>` 将分区边框移动到 x,y，并将其画板移动相同距离，保持画板之间以及画板与边框的相对位置。若有成员已锁定，则拒绝移动。
 - `design-section-add <dir> <id> <artboard> <sha256>` 将分区所在页面上未锁定的画板加入分区；`design-section-detach <dir> <artboard> <sha256>` 将画板移出分区。两者都不会移动画板。
 - `design-section-remove <dir> <id> <sha256>` 只删除分区边框及其成员关系元数据，画板保留在原位。
