@@ -135,7 +135,9 @@ page skips it. Declare each `var()` token in `project/deck.css`, or its value is
 Update: the same steps again; the files land on the same paths and the record's `copiedAt` is replaced. When
 only the system's files changed, `open-artifacts ds-sync <root> <namespace>` copies the changed ones again and
 stamps `copiedAt` (`--check` lists them first; `--from <system folder>` when the record's `artifact` is not
-found); `check` warns "Stale copy" while a copy is behind.
+found); `check` warns "Stale copy" while a copy is behind. It also writes the record's `files`, the copy's files
+it found in the system, so a file the system later drops is reported as removed while a note added to the copy is
+not; never write or edit `files` yourself.
 A copy never changes by itself. A file of the earlier copy this one no longer has: delete it from
 `project/ds/<folder>/`.
 

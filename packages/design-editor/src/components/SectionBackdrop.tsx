@@ -1,11 +1,12 @@
-import { useRef, useState, type CSSProperties, type ComponentPropsWithoutRef } from 'react';
-import { editDesignSections, MAX_SECTION_SIZE, MIN_SECTION_SIZE, pageOf, readDesignSections, type DesignSection } from '@openartifactsai/design-core';
+import { useEffect, useRef, useState, type CSSProperties, type ComponentPropsWithoutRef } from 'react';
+import { editDesignSections, pageOf, readDesignSections, type DesignSection } from '@openartifactsai/design-core';
 import { isComposingKey, toast } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { useOpenSectionSettings } from './CanvasMenu.tsx';
 import { BOARD_THEME_COLORS, CONTAINER_TITLE_GAP_SCALED, containerTitleScaledGap, containerTitleScaleForZoom, hasRoomForContainerTitle, sectionFillColor, sectionInkColor, sectionLineColor, shapePathData } from '@openartifactsai/whiteboard-core';
 import { useLiveCamera } from '../services/camera-frame.ts';
+import { clampedSectionSize, followSectionGesture, releasedSectionEdit, sectionGestureKey, type SectionGesture, type SectionHandleKind } from '../lib/section-gesture.ts';
 import './section-backdrop.css';
 
 type Item = [id: string, item: DesignSection];
@@ -41,12 +42,9 @@ export function SectionBackdrop({ items, hoveredId }: { items: readonly Item[]; 
   );
 }
 
-type HandleKind = 'move' | 'resize';
-type SectionDrag = {
-  id: string; kind: HandleKind; pointer: number; x: number; y: number;
-  worldX: number; worldY: number; zoom: number; started: boolean; item: DesignSection;
-};
-const clampedSize = (value: number) => Math.min(MAX_SECTION_SIZE, Math.max(MIN_SECTION_SIZE, value));
+type HandleKind = SectionHandleKind;
+type SectionDrag = SectionGesture;
+const clampedSize = clampedSectionSize;
 
 /** Only title and corner controls have a hit area. Keep the frame interior transparent. */
 export function SectionHandles({ items, boardPaths, onTitleHover }: { items: readonly Item[]; boardPaths: readonly string[]; onTitleHover: (id: string | null) => void }) {
@@ -88,6 +86,23 @@ export function SectionHandles({ items, boardPaths, onTitleHover }: { items: rea
   const reset = () => { drag.current = null; setGhost(null); };
   const cameraMatches = (d: SectionDrag) => d.worldX === camera.x && d.worldY === camera.y && d.zoom === camera.zoom;
 
+  // Escape drops the section's own drag, as it drops a board drag: no ghost, and the release edits nothing.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      const action = sectionGestureKey(drag.current, event);
+      if (action === 'ignore') return;
+      ignoreClick.current = true;
+      drag.current = null;
+      setGhost(null);
+      if (action === 'cancel') {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
   const handlers = (id: string, item: DesignSection, kind: HandleKind): ComponentPropsWithoutRef<'button'> => ({
     onPointerDown: e => {
       e.stopPropagation();
@@ -101,11 +116,10 @@ export function SectionHandles({ items, boardPaths, onTitleHover }: { items: rea
       if (d?.id !== id || d.kind !== kind || d.pointer !== e.pointerId) return;
       e.stopPropagation();
       if (!cameraMatches(d)) { ignoreClick.current = true; reset(); return; }
-      const dx = e.clientX - d.x, dy = e.clientY - d.y;
-      if (!d.started && Math.hypot(dx, dy) < 4) return;
-      d.started = true;
+      const offset = followSectionGesture(d, e.clientX, e.clientY);
+      if (!offset) return;
       ignoreClick.current = true;
-      setGhost({ id, kind, dx, dy });
+      setGhost({ id, kind, ...offset });
     },
     onPointerUp: e => {
       const d = drag.current;
@@ -118,10 +132,9 @@ export function SectionHandles({ items, boardPaths, onTitleHover }: { items: rea
       const entries = readDesignSections(doc.canvas.sections)?.items;
       if (doc.readOnly || view.screen || view.tool !== 'select' || view.spacePan || !entries || entries[id] !== d.item ||
         pageOf(doc.canvas, d.item) !== view.page || !cameraMatches(d)) return;
-      const dx = Math.round((e.clientX - d.x) / d.zoom), dy = Math.round((e.clientY - d.y) / d.zoom);
-      const w = clampedSize(item.w + dx), h = clampedSize(item.h + dy);
-      if ((!dx && !dy) || (kind === 'resize' && w === item.w && h === item.h)) return;
-      const next = editDesignSections(doc.canvas, kind === 'move' ? { kind, id, dx, dy } : { kind, id, w, h });
+      const edit = releasedSectionEdit(d, e.clientX, e.clientY);
+      if (!edit) return;
+      const next = editDesignSections(doc.canvas, edit);
       if (!next) {
         toast.add({ title: kind === 'move' ? 'Could not move this section. Check if a member is locked.' : 'Could not resize this section.' });
         return;

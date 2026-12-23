@@ -4,7 +4,9 @@
  * normalized and handed to the editor, which turns it into what its menus
  * offer. The copies are read again when the installed list changes or a
  * `tokens.json` under `project/ds/` changes; an older read that finishes
- * late is dropped. Pure (no DOM).
+ * late is dropped. Each folder is read once, for the first record that
+ * names it, and a namespace that is not a folder name is not read at all.
+ * Pure (no DOM).
  */
 
 import { installedKey, normalizeTokens, type NormalizedTokens } from '@openartifactsai/design-system-core';
@@ -12,6 +14,23 @@ import type { ArtifactCapability } from '@openartifactsai/runtime';
 
 /** Where installed systems live, as an artifact path. */
 export const DS_DIR = 'project/ds/';
+
+/** A design system's folder name under {@link DS_DIR} (as the Design and Slides checks require). */
+export const DS_FOLDER_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+/**
+ * The records the loader reads: one per folder (the first that names it, so
+ * a duplicated record does not offer the same system twice) and only those
+ * whose namespace is a folder name (never `''` or a path like `../x`).
+ */
+export function recordsToRead<R extends InstalledRecord>(records: readonly R[]): R[] {
+  const seen = new Set<string>();
+  return records.filter((record) => {
+    if (typeof record.namespace !== 'string' || !DS_FOLDER_PATTERN.test(record.namespace) || seen.has(record.namespace)) return false;
+    seen.add(record.namespace);
+    return true;
+  });
+}
 
 /** An installed copy as an artifact's index records it. */
 export interface InstalledRecord {
@@ -58,7 +77,7 @@ export function createSystemsLoader<R extends InstalledRecord, S>(adapter: Syste
     const artifact = adapter.artifact();
     if (!artifact) return;
     const run = ++generation;
-    const records = adapter.records();
+    const records = recordsToRead(adapter.records());
     const results = await Promise.all(
       records.map(async (record) => {
         const text = await artifact.readText(`${DS_DIR}${record.namespace}/tokens.json`).catch(() => null);

@@ -20,12 +20,13 @@
  * {@link sfntCaptureEmbedding} (font-subset.ts), the same check captures use
  * before they inline a font: a face marked Restricted License or bitmap-only
  * is `'blocked'`. Its tables are compressed in WOFF and WOFF2 files, so there
- * it is `'unknown'`.
+ * it is `'unknown'`; {@link readFontFile} inflates a WOFF file's OS/2 table
+ * to read it (WOFF2 stays `'unknown'`).
  *
  * Pure: no DOM, loads in `node --test`.
  */
 
-import { sfntCaptureEmbedding } from './font-subset.ts';
+import { fontCaptureEmbedding, sfntCaptureEmbedding } from './font-subset.ts';
 
 /** The container a font file holds. */
 export type FontContainer = 'truetype' | 'opentype' | 'woff' | 'woff2' | 'collection';
@@ -139,4 +140,16 @@ export function inspectFontFile(bytes: Uint8Array): FontFileInspection {
   if (head.startsWith('<')) return { ok: false, problem: 'it is a web page or XML, not a font (a failed download?)' };
   if (signature >>> 16 === 0x504b) return { ok: false, problem: 'it is a ZIP archive: unzip it and choose the font files inside' };
   return { ok: false, problem: 'it is not a TrueType, OpenType, WOFF or WOFF2 font' };
+}
+
+/**
+ * {@link inspectFontFile}, with a WOFF 1.0 file's licence read too: its OS/2
+ * table is inflated ({@link fontCaptureEmbedding}), so a WOFF font marked
+ * Restricted License or bitmap-only is `'blocked'` as the same font as a TTF
+ * is. WOFF2 stays `'unknown'`. Never throws.
+ */
+export async function readFontFile(bytes: Uint8Array): Promise<FontFileInspection> {
+  const found = inspectFontFile(bytes);
+  if (!found.ok || found.container !== 'woff') return found;
+  return { ...found, embedding: await fontCaptureEmbedding(bytes) };
 }

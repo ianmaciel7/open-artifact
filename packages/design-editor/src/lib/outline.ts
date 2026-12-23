@@ -99,15 +99,38 @@ export function selectorOf(element: HtmlElement): string {
   return `<${element.tag}>`;
 }
 
+/** The global a component instance names (`Acme.Button`), or null when it is dynamic or absent. */
+function staticBinding(element: HtmlElement): string | null {
+  if (element.tag !== 'x-import' && element.tag !== 'dc-import') return null;
+  const binding = attributeValue(element, 'component-from-global-scope')?.trim() ?? '';
+  return /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(binding) ? binding : null;
+}
+
+/**
+ * Component names that instances in `elements` bind from more than one
+ * place (`Acme.Badge` and `Other.Badge`): those rows show the whole binding,
+ * so two design systems' components with one name can be told apart.
+ */
+function sharedComponentNames(elements: readonly HtmlElement[]): Set<string> {
+  const bindings = new Map<string, Set<string>>();
+  for (const element of elements) {
+    const binding = staticBinding(element);
+    if (!binding) continue;
+    const name = componentName(binding);
+    let seen = bindings.get(name);
+    if (!seen) bindings.set(name, (seen = new Set()));
+    seen.add(binding);
+  }
+  return new Set([...bindings].filter(([, seen]) => seen.size > 1).map(([name]) => name));
+}
+
 /** Name and glyph of an element. */
 export function describeElement(element: HtmlElement, layout?: OutlineLayout): { name: string; glyph: OutlineGlyph } {
   const tag = element.tag;
   if (tag === 'x-import' || tag === 'dc-import') {
-    const binding = attributeValue(element, 'component-from-global-scope')?.trim() ?? '';
+    const binding = staticBinding(element);
     // Dynamic expressions are not component names; do not guess what they render.
-    const name = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(binding)
-      ? cut(componentName(binding), 48)
-      : 'Component';
+    const name = binding ? cut(componentName(binding), 48) : 'Component';
     return { name, glyph: 'component' };
   }
   if (tag === 'sc-if') return { name: 'Conditional group', glyph: 'conditional' };
@@ -159,6 +182,11 @@ export function detailOf(element: HtmlElement): string {
 
 /** Builds the layers tree of a template. */
 export function buildOutline(model: TemplateModel, layoutOf?: (tid: number) => OutlineLayout | undefined): OutlineNode[] {
+  const shared = sharedComponentNames(model.elements);
+  const nameOf = (element: HtmlElement, name: string): string => {
+    const binding = shared.size ? staticBinding(element) : null;
+    return binding && shared.has(componentName(binding)) ? cut(binding, 48) : name;
+  };
   const build = (list: HtmlElement[]): OutlineNode[] =>
     list
       .filter((element) => !HIDDEN.has(element.tag))
@@ -167,7 +195,7 @@ export function buildOutline(model: TemplateModel, layoutOf?: (tid: number) => O
         const shape = loneShapeOf(element);
         if (shape) return loneRow(model, element, shape);
         const { name, glyph } = describeElement(element, layoutOf?.(tid));
-        return { tid, path: elementPath(model, element), name, detail: detailOf(element), glyph, children: build(elementChildren(element)) };
+        return { tid, path: elementPath(model, element), name: nameOf(element, name), detail: detailOf(element), glyph, children: build(elementChildren(element)) };
       });
   return build(elementChildren(model.nodes));
 }

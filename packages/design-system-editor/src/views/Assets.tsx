@@ -32,6 +32,12 @@ const TILE: Record<TileSize, number> = { xl: 320, l: 240, m: 176, s: 128, xs: 96
 const VIDEO = /\.(mp4|webm|mov|ogv)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp)$/i;
 
+/** What the listing says an asset kept as a file holds, read at the click (an upload has no listed hash). */
+function listedBytes(item: AssetItem): { sha256: string } | undefined {
+  const listed = item.path ? useFiles.getState().listing[item.path] : undefined;
+  return listed ? { sha256: listed.hash } : undefined;
+}
+
 /** Where an asset's bytes are served. */
 function assetUrl(item: AssetItem): string | null {
   if (item.blob) return new URL(`/_blob/${encodeURIComponent(item.blob)}`, location.href).href;
@@ -93,7 +99,7 @@ function AssetActions({ item, editable }: { item: AssetItem; editable: boolean }
       </MenuItem>
       {url ? (
         <>
-          <MenuItem icon={<Download className="size-3.5" />} onSelect={() => void downloadUrl(url, item.name.split('/').pop() ?? item.name)}>
+          <MenuItem icon={<Download className="size-3.5" />} onSelect={() => void downloadUrl(url, item.name.split('/').pop() ?? item.name, listedBytes(item))}>
             Download
           </MenuItem>
           <MenuItem icon={<Copy className="size-3.5" />} onSelect={() => void copyText(url, 'the URL')}>
@@ -451,7 +457,7 @@ function AssetDetails({ item, editable }: { item: AssetItem; editable: boolean }
       <div className="flex flex-wrap gap-1.5">
         {url ? (
           <>
-            <Button size="sm" icon={<Download className="size-3.5" />} onClick={() => void downloadUrl(url, item.name.split('/').pop() ?? item.name)}>
+            <Button size="sm" icon={<Download className="size-3.5" />} onClick={() => void downloadUrl(url, item.name.split('/').pop() ?? item.name, listedBytes(item))}>
               Download
             </Button>
             <Button size="sm" icon={<Copy className="size-3.5" />} onClick={() => void copyText(url, 'the URL')}>
