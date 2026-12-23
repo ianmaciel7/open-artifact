@@ -14,8 +14,14 @@
  * - Conflicts: a generated file is simply regenerated; the index is merged
  *   key by key; any other file both sides changed raises the conflict bar
  *   and is not written until the viewer chooses.
- * - Remote changes: applied in place; a file with unsaved local changes is
- *   handled like a conflict.
+ * - Remote changes: the changed files of one announcement are read together
+ *   and recorded at once (`lib/remote-changes.ts`); a file with unsaved local
+ *   changes, even ones typed while it was being read, is merged or handled
+ *   like a conflict, and a read overtaken by a newer one is dropped. When the
+ *   change stream starts again after it was down, the listing is compared with
+ *   what this tab holds and the difference is taken the same way.
+ * - Generated files are built from the files as the save leaves them: a file
+ *   in the conflict bar counts with the server's text (`lib/saved-view.ts`).
  */
 
 import { hasMarker, fileRole, generateSystemFiles } from '@openartifactsai/design-system-core';
@@ -24,8 +30,9 @@ import { toast } from '@openartifactsai/ui';
 import { dirtyPaths, fromDisk, isDirty, toDisk, useFiles, type AckFile, type FilesState, type ListedFile } from '../state/files.ts';
 import { deriveModel } from '../state/model.ts';
 import { startRecovery } from './recovery.ts';
-import { autoMerge } from '../lib/merge.ts';
 import { createFileReader } from '../lib/read-retry.ts';
+import { createRemoteChanges, listingChanges } from '../lib/remote-changes.ts';
+import { savedView } from '../lib/saved-view.ts';
 import { readListedText } from '../lib/listed-text.ts';
 import { artifactPath, projectPath, session } from './session.ts';
 
@@ -87,7 +94,7 @@ export async function loadSystem(): Promise<void> {
     store.fail(error instanceof Error ? error.message : String(error));
     return;
   }
-  artifact.onChange((event) => void applyRemote(event.changes));
+  artifact.onChange((event) => void (event.resync ? catchUp() : applyRemote(event.changes)));
   useFiles.subscribe((state, previous) => {
     if (state.texts !== previous.texts) schedule();
   });
@@ -181,7 +188,7 @@ async function collect(): Promise<{ batch: PublishBatch; sent: Sent }> {
     }
   }
 
-  const generated = Object.entries(generatedFiles(indexText)).filter(([path]) => !conflicted.has(path));
+  const generated = Object.entries(generatedFiles(conflicted.has(INDEX) ? undefined : indexText, conflicted)).filter(([path]) => !conflicted.has(path));
   const differs = await Promise.all(generated.map(async ([path, text]) => {
     if (text === null) return path in state.listing;
     const disk = state.server[path];
@@ -197,10 +204,11 @@ async function collect(): Promise<{ batch: PublishBatch; sent: Sent }> {
   return { batch, sent };
 }
 
-/** The generated files as they should be now (`null`: remove). */
-function generatedFiles(indexText: string | undefined): Record<string, string | null> {
+/** The generated files as they should be once the batch lands (`null`: remove). */
+function generatedFiles(indexText: string | undefined, conflicted: ReadonlySet<string>): Record<string, string | null> {
   const state = useFiles.getState();
-  const model = deriveModel(state);
+  // Files left in the conflict bar are not written: the generated files describe the server's version of them.
+  const model = deriveModel({ ...state, texts: savedView(state, conflicted) });
   if (model.empty || model.indexError) return {};
   const files = new Map(model.files);
   if (indexText !== undefined) files.set(INDEX, indexText);
@@ -275,12 +283,30 @@ async function resolveConflicts(paths: readonly ConflictPath[]): Promise<void> {
   await applyRemote(changes, { force: true });
 }
 
+/** Reads of changed files, tried again while the server fails or the connection drops. */
+const remoteRead = createFileReader({ transient: (error) => isArtifactError(error, 'unavailable') });
+
+const takeRemote = createRemoteChanges({
+  store: useFiles,
+  read: (path) => remoteRead(() => session().artifact.readText(path)),
+  projectPath,
+  isGenerated,
+  isEager,
+  merged: (path) => {
+    if (path !== INDEX) toast.add({ title: `Merged changes to ${path}`, description: 'Your edits and the ones made elsewhere touched different parts; both are kept.' });
+  },
+  // A version opened while the files were being read: the changes wait until it closes.
+  paused: () => useFiles.getState().preview !== null,
+  hold: (changes) => {
+    held = { ...(held ?? {}), ...changes };
+  },
+});
+
 /**
  * Applies changes made elsewhere. `changes` maps artifact paths to their new
  * hash (`null`: deleted). Changes we already have are skipped.
  */
 export async function applyRemote(changes: Record<string, string | null>, options: { force?: boolean } = {}): Promise<void> {
-  const { artifact } = session();
   // While a version is previewed, changes wait until the preview ends.
   if (useFiles.getState().preview !== null) {
     held = { ...(held ?? {}), ...changes };
@@ -291,48 +317,7 @@ export async function applyRemote(changes: Record<string, string | null>, option
   // (one that undid it back to the text before reads as no change at all). A conflict inside a save comes here with
   // `force` and must not wait for itself.
   if (!options.force) while (saving) await saving;
-  for (const [path, hash] of Object.entries(changes)) {
-    const project = projectPath(path);
-    if (!project || project.startsWith('_blobs/')) continue;
-    const state = useFiles.getState();
-    if (!options.force && state.listing[project]?.hash === hash) continue;
-    const dirty = dirtyPaths(state).includes(project) && !isGenerated(project);
-
-    if (hash === null) {
-      if (dirty && state.texts[project] !== null) state.addConflict({ path: project, mine: state.texts[project] ?? null, theirs: null, theirsHash: null });
-      else state.acknowledge({ [project]: { hash: null } });
-      continue;
-    }
-    // Files nobody has opened only need their new hash.
-    const loaded = project in state.server || isEager(project);
-    if (!loaded) {
-      state.acknowledge({ [project]: { hash } });
-      continue;
-    }
-    let text: string;
-    try {
-      text = await artifact.readText(path);
-    } catch {
-      continue;
-    }
-    const now = useFiles.getState();
-    const mine = now.texts[project];
-    if (!dirty || isGenerated(project) || (typeof mine === 'string' && fromDisk(project, text) === mine)) {
-      now.acknowledge({ [project]: { text, hash, adopt: !dirty || isGenerated(project) } });
-      continue;
-    }
-    // Both sides changed it: merge when they changed different parts.
-    if (typeof mine === 'string' && project in now.server) {
-      const merged = autoMerge(project, fromDisk(project, now.server[project]!), mine, fromDisk(project, text));
-      if (merged !== null) {
-        now.acknowledge({ [project]: { text, hash } });
-        useFiles.setState({ texts: { ...useFiles.getState().texts, [project]: merged } });
-        if (project !== INDEX) toast.add({ title: `Merged changes to ${project}`, description: 'Your edits and the ones made elsewhere touched different parts; both are kept.' });
-        continue;
-      }
-    }
-    now.addConflict({ path: project, mine: mine ?? null, theirs: text, theirsHash: hash });
-  }
+  await takeRemote(changes, options);
   // A changed index may switch the page to read-only ("off" / "code").
   const state = useFiles.getState();
   const mode = editingMode(state.server[INDEX]);
@@ -340,6 +325,26 @@ export async function applyRemote(changes: Record<string, string | null>, option
     useFiles.setState({ readOnly: mode !== null, readOnlyReason: mode, save: mode ? 'readonly' : 'saved' });
   }
   schedule();
+}
+
+/**
+ * The change stream started again after it was down: the changes it carried
+ * meanwhile were not heard. Compares the host's listing with what this tab
+ * holds and takes the difference like announced changes.
+ */
+async function catchUp(): Promise<void> {
+  // A save that has written but not answered still holds the old hashes here.
+  while (saving) await saving;
+  let listing: Awaited<ReturnType<ReturnType<typeof session>['artifact']['list']>>;
+  try {
+    listing = await session().artifact.list();
+  } catch {
+    return; // Still unreachable: the next start of the stream tries again.
+  }
+  const state = useFiles.getState();
+  const ours = state.preview !== null && stashed ? stashed.listing : state.listing;
+  const changes = listingChanges(listing, ours, projectPath, artifactPath);
+  if (Object.keys(changes).length) await applyRemote(changes);
 }
 
 /* -------------------------------------------------------------------------- */
