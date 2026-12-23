@@ -12,7 +12,7 @@
 
 import { componentProps } from './props.ts';
 import { parseTokensFile } from './edit.ts';
-import { buildManifest, listAssets, listComponents, listSections, parseCardMarker, normalizeSystemIndex, parseBundleHeader, type SystemIndex, type SystemManifest } from './system.ts';
+import { buildManifest, COMPONENT_NAME, hasMarker, listAssets, listComponents, listSections, parseCardMarker, normalizeSystemIndex, parseBundleHeader, type SystemIndex, type SystemManifest } from './system.ts';
 import { compileTokensCss, normalizeTokens, type NormalizedTokens } from './tokens.ts';
 
 /** Markers around the generated block of `README.md`. */
@@ -258,6 +258,33 @@ export function buildApiCards(input: GenerateInput): Record<string, string> {
 /* All generated files                                                         */
 /* -------------------------------------------------------------------------- */
 
+/** The `api/` cards with fixed names. */
+const FIXED_CARDS = new Set(['api/README.md', 'api/tokens.md', 'api/assets.md', 'api/icons.md']);
+
+/**
+ * True for a path {@link generateSystemFiles} writes: `tokens.css`, `manifest.json` and the `api/` cards it makes
+ * (fixed cards, `api/components/<Comp>.md`, `api/assets/<group>.md`). Any other file under `api/` (notes brought
+ * with an imported system, a picture) is a person's: never regenerated, never removed.
+ */
+export function isGeneratedPath(path: string): boolean {
+  if (path === 'tokens.css' || path === 'manifest.json' || FIXED_CARDS.has(path)) return true;
+  const component = /^api\/components\/([^/]+)\.md$/.exec(path);
+  if (component) return COMPONENT_NAME.test(component[1]!);
+  return /^api\/assets\/[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?\.md$/.test(path);
+}
+
+/**
+ * True when the parsed index is a system kept in files that the generator may write over: it has the marker,
+ * version 3 or later, layout `"files"` and no content envelope still to unpack. Anything else (a legacy or
+ * partly converted index) is left as it is, as the page leaves it read-only.
+ */
+export function isGeneratableIndex(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !hasMarker(raw)) return false;
+  const fields = raw as Record<string, unknown>;
+  const envelope = fields.content !== null && typeof fields.content === 'object' && !Array.isArray(fields.content);
+  return typeof fields.v === 'number' && fields.v >= 3 && fields.layout === 'files' && !envelope;
+}
+
 /** What {@link generateSystemFiles} reads. */
 export interface GenerateFilesInput {
   /** Project files by path: text files with their text; binary files may map to any string. */
@@ -269,8 +296,11 @@ export interface GenerateFilesInput {
 /**
  * Every generated file as it should be now: `tokens.css`, `manifest.json`,
  * the `api/` cards and the README with its usage block. `null` removes a
- * file (an `api/` card of a component that is gone). Returns nothing when
- * there is no readable index.
+ * file (an `api/` card of a component or asset group that is gone; other
+ * files under `api/` are left alone, see {@link isGeneratedPath}). Returns
+ * nothing when there is no readable index, or when the index is not yet a
+ * system kept in files ({@link isGeneratableIndex}): nothing is written over
+ * a legacy system before its clean-up.
  *
  * The page calls this on every save; `open-artifacts generate` calls it for
  * agents that edited files with the page closed. Both write the same bytes.
@@ -281,7 +311,9 @@ export function generateSystemFiles({ files, fallbackTitle }: GenerateFilesInput
   if (indexText === undefined) return out;
   let index: SystemIndex;
   try {
-    index = normalizeSystemIndex(JSON.parse(indexText));
+    const raw = JSON.parse(indexText) as unknown;
+    if (!isGeneratableIndex(raw)) return out;
+    index = normalizeSystemIndex(raw);
   } catch {
     return out;
   }
@@ -302,7 +334,7 @@ export function generateSystemFiles({ files, fallbackTitle }: GenerateFilesInput
   out['manifest.json'] = `${JSON.stringify(buildManifest(index, files, previous), null, 2)}\n`;
 
   const cards = buildApiCards(input);
-  for (const path of files.keys()) if (path.startsWith('api/') && !(path in cards)) out[path] = null;
+  for (const path of files.keys()) if (isGeneratedPath(path) && path.startsWith('api/') && !(path in cards)) out[path] = null;
   Object.assign(out, cards);
 
   const { readme } = listSections(files);

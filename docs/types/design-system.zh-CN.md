@@ -62,7 +62,7 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./brand     # 放
   - `project/README.md`（及可选 `*.md` 章节）— 品牌手册；不要改动 `<!-- open-artifacts:usage -->` 自动生成块内部。
   - `project/components/<Comp>/` — `preview.html`、`README.md`、`<Comp>.d.ts`，以及 `components/bundle.js`、`bundle.css`、`index.d.ts`、`lib/*.js` 和 `components/Cover/preview.html`。
   - `project/assets/<Group>/<file>` 与 `project/fonts/<file>` — 优先保存为真实文件而非上传项，便于其他作品安装时完整复制。
-  - **自动生成文件（禁止手写）**：`tokens.css`、`manifest.json`、`api/*`。
+  - **自动生成文件（禁止手写）**：`tokens.css`、`manifest.json`、`api/*` 卡片。过时的卡片会被移除；`api/` 下的其他文件（例如随导入系统带来的说明）会保留。索引没有标记时（清理前的旧版系统）不会生成任何内容。
 - **来自 claude.ai**：claude.ai 上公开分享的设计系统，用 `Artifact {action: "import", source: "https://claude.ai/artifact/<id>"}` 就能变成一个 design-system 作品；有素材没搬过来时，结果的 `notes` 会写明（见[把 claude.ai 上的设计系统搬过来](#把-claudeai-上的设计系统搬过来)）。
 
 ### 常用工作流与命令
