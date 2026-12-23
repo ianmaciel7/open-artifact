@@ -126,3 +126,181 @@ describe('Keep as copy: saved only once the server has the copy', () => {
     assert.equal(useFiles.getState().texts['notes-mine.md'], 'mine', 'the copy is kept');
   });
 });
+
+const NOT_YET = 'Your copy is not saved yet';
+const NOT_SAVED = 'Your copy was not saved';
+const COPY = 'notes-mine.md';
+
+describe('Keep as copy, then the copy is deleted before it saves', () => {
+  it('a local delete: the deleted copy is gone from texts and not published', async () => {
+    sync.saveMineAsCopy('notes.md');
+    assert.deepEqual(await sync.deleteFiles([COPY]), [COPY]);
+    assert.equal(typeof useFiles.getState().texts[COPY], 'undefined');
+    await sync.flush();
+    assert.equal(published.length, 0, 'nothing to publish: the flush had no batch');
+    assert.ok(!titles().includes(SAVED));
+  });
+
+  it('offline on another file after an empty flush: no notice for the deleted copy', async () => {
+    sync.saveMineAsCopy('notes.md');
+    await sync.deleteFiles([COPY]);
+    await sync.flush();
+    assert.equal(published.length, 0);
+    next = async () => { throw new Error('fetch failed'); };
+    useFiles.getState().edit({ 'notes.md': 'theirs, edited' });
+    await sync.flush();
+    assert.equal(useFiles.getState().save, 'offline');
+    assert.ok(!titles().includes(NOT_YET), `no "not saved yet" for a deleted copy: ${JSON.stringify(titles())}`);
+    assert.ok(!titles().includes(SAVED));
+  });
+
+  it('offline on another file without an empty flush first: no notice for the deleted copy', async () => {
+    sync.saveMineAsCopy('notes.md');
+    await sync.deleteFiles([COPY]);
+    next = async () => { throw new Error('fetch failed'); };
+    useFiles.getState().edit({ 'notes.md': 'theirs, edited' });
+    await sync.flush();
+    assert.equal(useFiles.getState().save, 'offline');
+    assert.ok(!titles().includes(NOT_YET), JSON.stringify(titles()));
+  });
+
+  it('not_writer on another file after an empty flush: no notice for the deleted copy', async () => {
+    sync.saveMineAsCopy('notes.md');
+    await sync.deleteFiles([COPY]);
+    await sync.flush();
+    next = async () => { throw artifactError('not_writer'); };
+    useFiles.getState().edit({ 'notes.md': 'theirs, edited' });
+    await sync.flush();
+    assert.equal(useFiles.getState().readOnly, true);
+    assert.ok(!titles().includes(NOT_SAVED), `no "not saved" for a deleted copy: ${JSON.stringify(titles())}`);
+  });
+
+  it('a copy that is not the deleted one keeps its pending notice', async () => {
+    sync.saveMineAsCopy('notes.md');
+    // A second conflict, on other.md, kept as a copy too.
+    useFiles.getState().acknowledge({ 'other.md': { text: 'base', hash: 'o0' } });
+    useFiles.getState().edit({ 'other.md': 'mine' });
+    useFiles.getState().addConflict({ path: 'other.md', mine: 'mine', theirs: 'theirs', theirsHash: 'o1' });
+    sync.saveMineAsCopy('other.md');
+    await sync.deleteFiles([COPY]);
+    next = async () => { throw new Error('fetch failed'); };
+    await sync.flush();
+    const notices = toasts.filter((t) => t.title === NOT_YET);
+    assert.equal(notices.length, 1, JSON.stringify(titles()));
+    assert.match(notices[0]!.description ?? '', /other-mine\.md/);
+  });
+
+  it('the name can be used again after the delete, and that copy is tracked anew', async () => {
+    sync.saveMineAsCopy('notes.md');
+    await sync.deleteFiles([COPY]);
+    await sync.flush();
+    // A new conflict on notes.md, kept as a copy under the same name.
+    useFiles.getState().edit({ 'notes.md': 'mine again' });
+    useFiles.getState().addConflict({ path: 'notes.md', mine: 'mine again', theirs: 'theirs 2', theirsHash: 'h2' });
+    sync.saveMineAsCopy('notes.md');
+    assert.equal(useFiles.getState().texts[COPY], 'mine again', 'the freed name is used');
+    next = async () => { throw new Error('fetch failed'); };
+    await sync.flush();
+    assert.equal(titles().filter((t) => t === NOT_YET).length, 1, 'the new copy is told offline once');
+    next = answer;
+    await sync.flush();
+    assert.equal(titles().filter((t) => t === SAVED).length, 1);
+    assert.equal(useFiles.getState().server[COPY], 'mine again');
+  });
+
+  it('a delete after the copy saved: published as a delete, the saved toast only once', async () => {
+    sync.saveMineAsCopy('notes.md');
+    await sync.flush();
+    assert.deepEqual(titles(), ['Your version was kept as a copy', SAVED]);
+    assert.deepEqual(await sync.deleteFiles([COPY]), [COPY]);
+    assert.equal(published.at(-1)!['project/notes-mine.md'], null);
+    next = async () => { throw new Error('fetch failed'); };
+    useFiles.getState().edit({ 'notes.md': 'theirs, edited' });
+    await sync.flush();
+    assert.equal(titles().filter((t) => t === SAVED).length, 1);
+    assert.ok(!titles().includes(NOT_YET));
+  });
+
+  it('a delete that fails keeps the saved copy', async () => {
+    sync.saveMineAsCopy('notes.md');
+    await sync.flush();
+    // Already saved: a delete that fails leaves it as it was; no notice either way.
+    next = async () => { throw new Error('fetch failed'); };
+    assert.deepEqual(await sync.deleteFiles([COPY]), []);
+    assert.equal(useFiles.getState().texts[COPY], 'mine');
+  });
+
+  it('deleted while the save carrying it is on its way: the delete waits for it and removes the saved copy', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    next = async (batch) => { await gate; return answer(batch); };
+    sync.saveMineAsCopy('notes.md');
+    const saving = sync.flush();
+    await Promise.resolve();
+    const deleting = sync.deleteFiles([COPY]);
+    release();
+    await saving;
+    assert.deepEqual(await deleting, [COPY]);
+    await sync.flush();
+    assert.equal(typeof useFiles.getState().texts[COPY], 'undefined');
+    assert.ok(!(COPY in useFiles.getState().listing), 'the copy is not left on the server');
+    assert.equal(published.at(-1)!['project/notes-mine.md'], null, 'the saved copy is deleted on the server');
+    assert.ok(titles().filter((t) => t === SAVED).length <= 1);
+    assert.ok(!titles().includes(NOT_YET));
+  });
+
+  it('a historical preview does not drop a copy still waiting to save', async () => {
+    let releaseFiles!: () => void;
+    const filesGate = new Promise<void>((resolve) => { releaseFiles = resolve; });
+    let releasePublish!: () => void;
+    const publishGate = new Promise<void>((resolve) => { releasePublish = resolve; });
+    provideSession({
+      artifact: { publish: (batch: PublishBatch) => (published.push(batch), next(batch)) },
+      viewer: { name: 'Ana' },
+      canEdit: true,
+      isOwner: true,
+      history: {
+        files: async () => { await filesGate; return { 'project/notes.md': { sha256: 'v3', size: 3 } }; },
+        read: async () => 'old',
+      },
+      assets: null, agent: null, room: null, downloads: null, comments: null, shell: null,
+    } as unknown as Parameters<typeof provideSession>[0]);
+    // Offline: the save before the version is shown does not carry the copy through.
+    next = async () => { throw new Error('fetch failed'); };
+    sync.saveMineAsCopy('notes.md');
+    // A version is opened; while it is being read, a save starts, and it fails once the version is shown.
+    const previewing = sync.enterPreview(3);
+    await new Promise((resolve) => setImmediate(resolve));
+    next = async () => { await publishGate; throw new Error('fetch failed'); };
+    const saving = sync.flush();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(published.length, 2, 'the second save is on its way');
+    releaseFiles();
+    await previewing;
+    assert.equal(useFiles.getState().preview, 3);
+    assert.equal(typeof useFiles.getState().texts[COPY], 'undefined', 'the version does not have the copy');
+    releasePublish();
+    await saving;
+    await sync.exitPreview();
+    assert.equal(useFiles.getState().texts[COPY], 'mine');
+    next = answer;
+    await sync.flush();
+    assert.equal(titles().filter((t) => t === SAVED).length, 1, JSON.stringify(titles()));
+  });
+});
+
+describe('Keep as copy: confirmed only with a real hash', () => {
+  it('an ack with a null hash for the copy does not say saved', async () => {
+    next = async (batch) => ({ hashes: Object.fromEntries(Object.keys(batch).map((p) => [p, p === 'project/notes-mine.md' ? null : `${p}-saved`])) });
+    sync.saveMineAsCopy('notes.md');
+    await sync.flush();
+    assert.ok(!titles().includes(SAVED), JSON.stringify(titles()));
+  });
+
+  it('an ack with an empty hash for the copy does not say saved', async () => {
+    next = async (batch) => ({ hashes: Object.fromEntries(Object.keys(batch).map((p) => [p, p === 'project/notes-mine.md' ? '' : `${p}-saved`])) });
+    sync.saveMineAsCopy('notes.md');
+    await sync.flush();
+    assert.ok(!titles().includes(SAVED), JSON.stringify(titles()));
+  });
+});
