@@ -183,7 +183,7 @@ type Any = any;
       for (const id of subs.keys()) rerun.add(id);
       scheduleRerun();
       // Questions written while the stream was down.
-      scheduleDev();
+      devChanged([]);
       // The count is the open threads' messages, worked out from the list.
       void refreshThreads();
       // Missed while the stream was down: the server moved on.
@@ -193,7 +193,7 @@ type Any = any;
       const paths = Array.isArray(m.paths) ? m.paths : [];
       for (const [id, s] of subs) if (!paths.length || paths.some((p) => touches(s, p))) rerun.add(id);
       scheduleRerun();
-      if (!paths.length || paths.some((p) => devReads(p))) scheduleDev();
+      devChanged(paths);
     } else if (m.t === 'room') {
       toPage({ __frame_room_ev: true, kind: 'msg', topic: m.topic, data: m.data, from: m.from, by: m.by });
     } else if (m.t === 'peers') {
@@ -1979,7 +1979,17 @@ type Any = any;
    * not, a note can be written), and the server refuses the reads and the writes to anyone else whatever this script
    * does. Its words are in Portuguese, as the questions are.
    */
-  const DEV_DUVIDAS = 'duvidas';
+  /** The panel's icons, as paths of a 24 px square. */
+  const DEV_ICONS = {
+    side: 'M4 5h16v14H4zM14 5v14',
+    wide: 'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6',
+    close: 'M6 6l12 12M18 6L6 18',
+    ask: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M10 10a2 2 0 1 1 2.5 2v1M12.3 16v.1',
+    message: 'M4 5h16v14H4zM4 7l8 6 8-6',
+    ok: 'M5 12.5l4.5 4.5L19 7.5',
+    later: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8v4l3 2',
+  };
+  const DEV_DUVIDAS = 'duvidas' as const;
   const DEV_PAGE = 50;
   /** Pages read for one list: past this many the list says there is more. */
   const DEV_MAX_PAGES = 40;
@@ -1992,16 +2002,28 @@ type Any = any;
   const DEV_ANSWER_MAX = 4000;
   /** How long what an answer got (written, or why not) is said above the list, however often it is drawn again. */
   const DEV_NOTICE_MS = 8000;
+  /**
+   * How long a ready answer waits once chosen, so the person can take it back: nothing reopens an answered question.
+   * It goes by itself only while its Cancelar is in view ({@link holdDevWait}), and the time does not run while the
+   * keyboard's focus is in the card.
+   */
+  const DEV_WAIT_MS = 4000;
   /** The agent's confidence words, as the panel says them (a map: a word that is not one of these says nothing). */
   const DEV_CONF = new Map([
-    ['certo', 'Tenho certeza'],
-    ['provavel', 'Acho provável'],
-    ['chute', 'É um chute'],
+    ['certo', { word: 'Tenho certeza', icon: DEV_ICONS.ok }],
+    ['provavel', { word: 'Acho provável', icon: DEV_ICONS.later }],
+    ['chute', { word: 'É um chute', icon: DEV_ICONS.ask }],
   ]);
+  /** The quick answers of a message (`kind: "recado"`), written as any other answer is. */
+  const DEV_REPLIES = [
+    { text: 'Pode seguir', icon: DEV_ICONS.ok },
+    { text: 'Não', icon: DEV_ICONS.close },
+    { text: 'Depois', icon: DEV_ICONS.later },
+  ];
   const DEV_NOTE_READ = 'Só leitura. Responda no painel da página.';
   const DEV_NOTE_ANSWER = 'Clique numa resposta pronta ou escreva a sua.';
   const DEV_NOTE_WORK = 'Só leitura: o trabalho do agente, como ele mesmo registrou.';
-  const DEV_ANDAMENTO = 'andamento';
+  const DEV_ANDAMENTO = 'andamento' as const;
   const DEV_LEITURA = 'meta/leitura';
   const DEV_NOTES = 'dev_notes';
   /** The longest note the field takes (the server's limit, dev-notes.ts). */
@@ -2015,7 +2037,7 @@ type Any = any;
   /** What each tab says above its list, before anything of it is read. */
   const DEV_NOTE_OF: Record<DevTab, string> = { voce: DEV_NOTE_READ, notas: 'O que você achou de errado, e o que o agente fez com cada nota.', andamento: DEV_NOTE_WORK };
   const DEV_FAILED: Record<DevTab, string> = {
-    voce: 'Não foi possível carregar as dúvidas.',
+    voce: 'Não foi possível carregar as perguntas.',
     notas: 'Não foi possível carregar as notas.',
     andamento: 'Não foi possível carregar o andamento.',
   };
@@ -2036,6 +2058,15 @@ type Any = any;
     ['feito', 'Feito'],
   ];
   const DEV_GROUP_FIRST = 5;
+  /** What the panel counts, and where each number comes from: the open questions, or the agent's work by status. */
+  type DevCount = 'voce' | 'espera' | 'fazendo' | 'fila' | 'feito';
+  const DEV_COUNTS: readonly (readonly [DevCount, string])[] = [
+    ['voce', 'Para você'],
+    ['espera', 'Esperando você'],
+    ['fazendo', 'Fazendo'],
+    ['fila', 'Na fila'],
+    ['feito', 'Feito'],
+  ];
   /**
    * The panel's width, in px: what it starts with, its limits, the most of the window it takes (the page keeps the
    * rest), and what one arrow key adds or takes.
@@ -2043,11 +2074,10 @@ type Any = any;
   const DEV_WIDTH = { start: 420, min: 320, max: 720, share: 0.6, step: 24 };
   /** On a window narrower than this there is no room beside the page: the panel takes the whole width, over it. */
   const DEV_NARROW = 760;
-  /** The panel's text sizes, in px, and the one it starts with. */
-  const DEV_FONTS: readonly number[] = [12, 14, 16, 18, 20];
+  /** The panel's text sizes, in px, and the one it starts with: the Shell's own, so it reads as its Chat pane does. */
+  const DEV_FONTS: readonly number[] = [12, 13, 15, 17, 19];
   const DEV_FONT_START = 1;
-  /** The icons of the panel's own buttons, as paths of a 24 px square. */
-  const DEV_ICONS = { side: 'M4 5h16v14H4zM14 5v14', wide: 'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6' };
+  type DevCounted = 'duvidas' | 'andamento';
   const dev = {
     button: null as HTMLButtonElement | null,
     panel: null as HTMLElement | null,
@@ -2081,6 +2111,16 @@ type Any = any;
     /** The work last read, drawn again when a group is opened whole; and the groups that are. */
     cards: null as DevAndamento | null,
     more: new Set<DevCardStatus>(),
+    /** The counters under the header, and their numbers; one that is not known has none, never 0. */
+    counters: new Map<DevCount, { button: HTMLButtonElement; number: HTMLElement }>(),
+    totals: new Map<DevCount, number>(),
+    /** The collections whose numbers are to be read (again); and, by collection, which read of them is the latest. */
+    stale: new Set<DevCounted>(),
+    tally: { duvidas: 0, andamento: 0 } as Record<DevCounted, number>,
+    /** The counter pressed: once its list is drawn, the focus goes to that part of it. */
+    goto: null as DevCount | null,
+    /** The shown tab's list is to be read again, not only the numbers. */
+    again: false,
     /** The new note's form, made once and kept as it is while the lists are drawn again, or the panel is closed. */
     compose: null as DevCompose | null,
     /** The notes already handled are shown. */
@@ -2099,6 +2139,22 @@ type Any = any;
     reported: '',
     /** What was typed and not sent yet, by question: kept while the list is drawn again, never in the document once closed. */
     drafts: new Map<string, string>(),
+    /** The questions whose explanation is open, while the panel is. */
+    whys: new Set<string>(),
+    /** The cards drawn now, by question, in order; and what can take the focus in the list, by name ({@link devKeep}). */
+    rows: new Map<string, DevRow>(),
+    keys: new Map<string, HTMLElement>(),
+    /** The questions around the one just answered, nearest first: the next list gives the focus to the card of one. */
+    next: [] as string[],
+    /** The ready answers chosen and about to go ({@link DEV_WAIT_MS}), by question. No `timer`: the time does not run now. */
+    waiting: new Map<string, { item: DevDuvida; at: number; text: string; how: string; timer: ReturnType<typeof setTimeout> | null }>(),
+    /**
+     * The answers that did not go (held back, or `failed`), by question, and why: the card says it until the person
+     * sends one. `at`: the ready answer that stays chosen (-1: none, the text is in the field or cannot be sent again).
+     */
+    kept: new Map<string, { item: DevDuvida; at: number; text: string; why: string; failed: boolean }>(),
+    /** The person last used the keyboard, not the pointer. */
+    keyboard: false,
     /** The question whose answer is on its way; no other is sent meanwhile. */
     sending: null as string | null,
     /**
@@ -2202,7 +2258,11 @@ type Any = any;
     if (covers && !dev.covers && document.hasFocus() && at !== dev.panel && !dev.panel.contains(at)) dev.panel.focus();
     dev.covers = covers;
     // There the way out is the way back to the page.
-    dev.close.textContent = narrow ? 'Ver o app' : 'Fechar';
+    const face = narrow ? 'dev-back' : 'dev-tool';
+    if (dev.close.className !== face) {
+      dev.close.className = face;
+      dev.close.replaceChildren(narrow ? 'Ver o app' : devIcon(DEV_ICONS.close));
+    }
     devName(dev.close, narrow ? 'Ver o app (fecha o painel Dev)' : 'Fechar o painel Dev');
     dev.edge.setAttribute('aria-valuemin', String(DEV_WIDTH.min));
     dev.edge.setAttribute('aria-valuemax', String(max));
@@ -2317,20 +2377,23 @@ type Any = any;
     return edge;
   }
 
+  /** One of {@link DEV_ICONS}: always beside a word, or on a button that has a name. */
+  function devIcon(d: string): SVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+    return svg;
+  }
+
   /** One of the panel's own buttons: an icon, or a letter with its sign. */
   function devTool(id: string, face: string | { icon: string }, press: () => void): HTMLButtonElement {
     const button = devEl('button', 'dev-tool', typeof face === 'string' ? face : undefined) as HTMLButtonElement;
     button.id = id;
     button.type = 'button';
-    if (typeof face !== 'string') {
-      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svg.setAttribute('viewBox', '0 0 24 24');
-      svg.setAttribute('aria-hidden', 'true');
-      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', face.icon);
-      svg.append(path);
-      button.append(svg);
-    }
+    if (typeof face !== 'string') button.append(devIcon(face.icon));
     button.addEventListener('click', press);
     return button;
   }
@@ -2373,17 +2436,31 @@ type Any = any;
       saveDev();
     });
     dev.wideButton = devTool('devWide', { icon: DEV_ICONS.wide }, toggleDevWide);
-    const close = devEl('button', '', 'Fechar') as HTMLButtonElement;
+    const close = devEl('button', '') as HTMLButtonElement;
     close.id = 'devClose';
     close.type = 'button';
     dev.close = close;
     close.addEventListener('click', () => dismissDev(true));
     head.append(title, dev.smaller, dev.larger, dev.sideButton, dev.wideButton, close);
+    const counts = devEl('div', 'dev-counts');
+    counts.setAttribute('role', 'group');
+    counts.setAttribute('aria-label', 'Resumo');
+    for (const [count, label] of DEV_COUNTS) {
+      const el = devEl('button', 'dev-count') as HTMLButtonElement;
+      el.id = `devCount-${count}`;
+      el.type = 'button';
+      const number = devEl('b', '');
+      el.append(number, ' ', devEl('span', '', label));
+      el.addEventListener('click', () => gotoDev(count));
+      dev.counters.set(count, { button: el, number });
+      counts.append(el);
+    }
     const tabs = devEl('div', 'dev-tabs');
     tabs.setAttribute('role', 'tablist');
     tabs.setAttribute('aria-label', 'Partes do painel Dev');
     DEV_TABS.forEach(([tab, label], i) => {
-      const el = devEl('button', 'dev-tab', label) as HTMLButtonElement;
+      const el = devEl('button', 'dev-tab') as HTMLButtonElement;
+      el.append(label);
       el.id = `devTab-${tab}`;
       el.type = 'button';
       el.setAttribute('role', 'tab');
@@ -2405,8 +2482,9 @@ type Any = any;
     const body = devEl('div', 'dev-body');
     body.id = 'devBody';
     body.setAttribute('role', 'tabpanel');
+    body.addEventListener('scroll', () => holdDevWaits('o cartão saiu da tela antes', (id) => !devCancelSeen(id)));
     dev.edge = makeDevEdge();
-    panel.append(dev.edge, head, tabs, note, body);
+    panel.append(dev.edge, head, counts, tabs, note, body);
     // A picture dropped anywhere on the panel joins the note; any other file does nothing (the browser would open it here).
     const holdsFiles = (ev: Event): boolean => [...((ev as DragEvent).dataTransfer?.types ?? [])].includes('Files');
     panel.addEventListener('dragover', (ev) => {
@@ -2425,6 +2503,7 @@ type Any = any;
     dev.note = note;
     dev.body = body;
     syncDevTabs();
+    syncDevCounts();
     layoutDev();
     return wasOpen;
   }
@@ -2452,16 +2531,107 @@ type Any = any;
     dev.body?.setAttribute('aria-labelledby', `devTab-${dev.tab}`);
   }
 
+  /** Writes the numbers known now: on the counters, and beside the tabs that have one. */
+  function syncDevCounts(): void {
+    for (const [count, label] of DEV_COUNTS) {
+      const made = dev.counters.get(count);
+      if (!made) continue;
+      const total = dev.totals.get(count);
+      made.number.textContent = total === undefined ? '–' : String(total);
+      devName(made.button, `${label}: ${total ?? 'número ainda não lido'}. ${count === 'voce' ? 'Ver as perguntas' : 'Ver em Andamento'}`);
+    }
+    for (const [tab, count, what] of [['voce', 'voce', 'esperando'], ['andamento', 'fazendo', 'fazendo agora']] as const) {
+      const el = dev.tabs.get(tab);
+      const label = DEV_TABS.find(([name]) => name === tab)![1];
+      const total = dev.totals.get(count);
+      el?.replaceChildren(label, ...(total ? [' ', devEl('span', 'dev-tab-n', String(total))] : []));
+      if (total) el?.setAttribute('aria-label', `${label}: ${total} ${what}`);
+      else el?.removeAttribute('aria-label');
+    }
+  }
+
+  /** A whole read of one collection: its numbers. `null`: it could not be read, so they are not known. */
+  function countDev(of: DevCounted, out: Pick<DevDuvidasPage, 'total'> | Pick<DevAndamento, 'counts'> | null): void {
+    if (of === 'duvidas') {
+      const total = (out as DevDuvidasPage | null)?.total;
+      if (typeof total === 'number') dev.totals.set('voce', total);
+      else dev.totals.delete('voce');
+    } else {
+      const counts = (out as DevAndamento | null)?.counts;
+      for (const [count, status] of [['espera', 'voce'], ['fazendo', 'fazendo'], ['fila', 'fila'], ['feito', 'feito']] as const) {
+        if (typeof counts?.[status] === 'number') dev.totals.set(count, counts[status]);
+        else dev.totals.delete(count);
+      }
+    }
+    // What could not be read is asked for again with the next read. What was read is not marked as read here: it may
+    // have changed again meanwhile.
+    if (!out) dev.stale.add(of);
+    syncDevCounts();
+  }
+
+  /** The collection the shown tab lists, whose numbers come with it. */
+  function devListed(): DevCounted | undefined {
+    return dev.tab === 'voce' ? DEV_DUVIDAS : dev.tab === 'andamento' ? DEV_ANDAMENTO : undefined;
+  }
+
+  /** A tab's list is no longer wanted: its numbers are, if another tab is shown now. */
+  function leftDevList(of: DevCounted): void {
+    if (!dev.open || devListed() === of) return;
+    dev.stale.add(of);
+    loadDevCounts(devListed());
+  }
+
+  /** Reads the numbers that are to be read again and that the shown tab's own list (`but`) does not bring. */
+  function loadDevCounts(but?: DevCounted): void {
+    const read = async (of: DevCounted, ask: () => Promise<DevDuvidasPage | DevAndamento | number>): Promise<void> => {
+      if (of === but || !dev.stale.has(of)) return;
+      dev.stale.delete(of);
+      const n = ++dev.tally[of];
+      const out = await ask();
+      if (n !== dev.tally[of] || !dev.open) return;
+      if (out === 403) return devRefused();
+      countDev(of, typeof out === 'number' ? null : out);
+    };
+    void read('duvidas', () => devPage(1, undefined));
+    void read('andamento', devWork);
+  }
+
+  /** A counter was pressed: its list is shown, and the focus goes to that part of it (once it is there). */
+  function gotoDev(count: DevCount): void {
+    const tab: DevTab = count === 'voce' ? 'voce' : 'andamento';
+    const there = tab === dev.tab && dev.drawn;
+    pickDevTab(tab, false);
+    dev.goto = count;
+    if (there) arriveDev();
+  }
+
+  /** The list is drawn: a counter pressed before it takes the person to its part, unless they went elsewhere since. */
+  function arriveDev(): void {
+    const count = dev.goto;
+    if (!count) return;
+    dev.goto = null;
+    const to = count === 'voce' ? [...dev.rows.values()][0]?.row : dev.keys.get(`group:${count === 'espera' ? 'voce' : count}`);
+    const at = document.activeElement;
+    if (!to || (at && at !== document.body && at !== dev.panel && at !== dev.counters.get(count)?.button)) return;
+    to.focus({ preventScroll: true });
+    to.scrollIntoView({ block: 'start' });
+  }
+
   /** Shows one of the panel's tabs and reads what it lists; `focus`: the keyboard moved there, so the focus follows. */
   function pickDevTab(tab: DevTab, focus: boolean): void {
     if (tab !== dev.tab) {
       // The place asked for is the note's, whose form goes.
       stopPointing(false);
+      holdDevWaits('você mudou de aba antes');
       keepDevScroll();
       dev.tab = tab;
       dev.drawn = false;
       dev.notice = '';
       dev.cards = null;
+      dev.rows.clear();
+      dev.keys.clear();
+      dev.next = [];
+      dev.goto = null;
       dev.body?.replaceChildren();
       if (dev.note) dev.note.textContent = DEV_NOTE_OF[tab];
       syncDevTabs();
@@ -2471,16 +2641,27 @@ type Any = any;
     if (focus) dev.tabs.get(tab)?.focus();
   }
 
-  /** Whether a change at a db path is one the panel shows: a question always; the rest only while its tab is open. */
+  /** Whether a change at a db path is one of the shown list: a question always (closed too); the rest only while its tab is open. */
   function devReads(path: string): boolean {
-    if (path.startsWith(`${DEV_DUVIDAS}/`)) return true;
+    if (path.startsWith(`${DEV_DUVIDAS}/`)) return !dev.open || dev.tab === 'voce';
     if (dev.open && dev.tab === 'notas') return path.startsWith(`${DEV_NOTES}/`);
     return dev.open && dev.tab === 'andamento' && (path.startsWith(`${DEV_ANDAMENTO}/`) || path === DEV_LEITURA);
+  }
+
+  /** The db changed at `paths` (none: it may have, anywhere): what the panel shows of it is read again, shortly after. */
+  function devChanged(paths: readonly string[]): void {
+    const any = (test: (path: string) => boolean): boolean => !paths.length || paths.some(test);
+    if (dev.open) for (const name of [DEV_DUVIDAS, DEV_ANDAMENTO]) if (any((p) => p.startsWith(`${name}/`))) dev.stale.add(name);
+    const list = any(devReads);
+    if (list) dev.again = true;
+    if (list || (dev.open && dev.stale.size)) scheduleDev();
   }
 
   /** Shows or hides the button as the session says; a panel left open closes when the session takes it away. */
   function syncDev(): void {
     if (!devShown()) {
+      for (const id of [...dev.waiting.keys()]) dropDevWait(id);
+      dev.kept.clear();
       closeDev(false);
       if (dev.button) dev.button.hidden = true;
       return devTell();
@@ -2505,6 +2686,7 @@ type Any = any;
   function openDev(byPerson = true): void {
     if (dev.open || !dev.panel || !dev.button) return;
     dev.open = true;
+    dev.stale.add(DEV_DUVIDAS).add(DEV_ANDAMENTO);
     layoutDev();
     dev.button.setAttribute('aria-expanded', 'true');
     // One way in at a time.
@@ -2529,14 +2711,23 @@ type Any = any;
     endDevDrag(false);
     keepDevScroll();
     const hadFocus = devHasFocus();
+    holdDevWaits('o painel foi fechado antes');
     dev.open = false;
     dev.read++;
     dev.drawn = false;
     dev.notice = '';
     layoutDev();
     dev.body?.replaceChildren();
-    // It opens again on the same tab, with the same parts of its lists open, but keeps nothing of what it showed.
+    // It opens again on the same tab, but keeps nothing of what it showed.
     dev.cards = null;
+    dev.whys.clear();
+    dev.goto = null;
+    dev.stale.clear();
+    dev.totals.clear();
+    syncDevCounts();
+    dev.rows.clear();
+    dev.keys.clear();
+    dev.next = [];
     if (dev.note) dev.note.textContent = DEV_NOTE_OF[dev.tab];
     dev.button.setAttribute('aria-expanded', 'false');
     dev.button.hidden = !devShown() || devInBar();
@@ -2569,123 +2760,347 @@ type Any = any;
     return line;
   }
 
-  /** The field of a question that had the focus, if one did: the list drawn next gives it back. */
-  function devFieldInFocus(): string | null {
-    const at = document.activeElement as HTMLElement | null;
-    return devHasFocus() && at?.dataset?.devField ? at.dataset.devField : null;
+  /** Names a control, so that when the list is drawn again the focus goes back to the same one ({@link devRefocus}). */
+  function devKeep<T extends HTMLElement>(el: T, key: string): T {
+    el.dataset.devKey = key;
+    dev.keys.set(key, el);
+    return el;
   }
 
-  /** A question's row, and what of it can be pressed or typed in (its field apart, when it has one). */
+  /** What of the panel's list has the focus, before the list is drawn again: its name, and where the caret is in a field. */
+  interface DevFocus {
+    key: string;
+    caret: [number, number] | null;
+  }
+  function devFocused(): DevFocus | null {
+    const at = document.activeElement as HTMLTextAreaElement | null;
+    if (!devHasFocus() || !at || at === dev.panel || !dev.body?.contains(at)) return null;
+    return { key: at.dataset.devKey ?? '', caret: at.tagName === 'TEXTAREA' && typeof at.selectionStart === 'number' ? [at.selectionStart, at.selectionEnd] : null };
+  }
+
+  /** The list was drawn again: what had the focus takes it back, or the panel when that is gone. */
+  function devRefocus(was: DevFocus | null): void {
+    if (!was) return;
+    const again = dev.keys.get(was.key) as HTMLTextAreaElement | undefined;
+    if (!again || again.disabled) return dev.panel?.focus();
+    again.focus({ preventScroll: true });
+    if (was.caret) again.setSelectionRange?.(...was.caret);
+  }
+
+  /** A question's card, and what of it can be pressed or typed in (its field apart, when it has one). */
   interface DevRow {
     row: HTMLElement;
     field: HTMLTextAreaElement | null;
+    /** The ready answers, in the order shown. */
+    picks: HTMLButtonElement[];
     controls: (HTMLButtonElement | HTMLTextAreaElement)[];
+    /** That a ready answer was chosen and is about to go (read out), and the buttons that take it back and send it now. */
+    wait: HTMLElement;
+    cancel: HTMLButtonElement;
+    go: HTMLButtonElement;
+    /** What became of the last try. */
+    said: HTMLElement;
   }
 
-  /** One question's row. With `sha256` (the server lets this viewer answer it): its answers can be pressed, and one written. */
-  function devRow(item: DevDuvida): DevRow {
-    const row = devEl('li', 'dev-ask');
-    const out: DevRow = { row, field: null, controls: [] };
+  /**
+   * One question's card, or a message's. With `sha256` (the server lets this viewer answer it): its answers can be
+   * pressed, and one written; a message has three quick answers instead, the same for every one.
+   */
+  function devRow(item: DevDuvida, at: number): DevRow {
+    const message = item.kind === 'recado';
+    const row = devKeep(devEl('li', 'dev-ask'), `card:${item.id}`);
+    // Focusable from here only: the focus comes to the next card once one is answered.
+    row.tabIndex = -1;
     const canAnswer = typeof item.sha256 === 'string' && !!item.sha256;
-    const busy = dev.sending !== null;
-    row.append(devEl('p', 'dev-kind', 'Pergunta'), devEl('h3', '', item.q));
-    if (item.why) {
-      const why = devEl('p', 'dev-why');
-      why.append(devEl('b', '', 'Por que perguntei: '), item.why);
-      row.append(why);
-    }
+    const busy = dev.sending === item.id;
     const said = devEl('p', 'dev-said');
     said.setAttribute('role', 'alert');
-    const send = (text: string): void => void answerDev(item, text, out, said);
-    if (item.options.length) {
-      const options = devEl('ul', 'dev-opts');
+    const wait = devEl('span', '');
+    wait.setAttribute('role', 'status');
+    const cancel = devKeep(devEl('button', '', 'Cancelar') as HTMLButtonElement, `cancel:${item.id}`);
+    cancel.type = 'button';
+    cancel.title = 'Não enviar esta resposta';
+    cancel.addEventListener('click', () => {
+      const chosen = dev.waiting.get(item.id) ?? dev.kept.get(item.id);
+      dev.kept.delete(item.id);
+      said.textContent = '';
+      if (!dropDevWait(item.id)) drawDevWait(item.id);
+      if (chosen) out.picks[chosen.at]?.focus();
+    });
+    const go = devKeep(devEl('button', '') as HTMLButtonElement, `go:${item.id}`);
+    go.type = 'button';
+    go.addEventListener('click', () => {
+      const chosen = dev.waiting.get(item.id) ?? dev.kept.get(item.id);
+      if (chosen) void answerDev(item, chosen.text, out, chosen.at);
+    });
+    const out: DevRow = { row, field: null, picks: [], controls: [], wait, cancel, go, said };
+    const kind = devEl('p', 'dev-kind');
+    kind.append(devIcon(message ? DEV_ICONS.message : DEV_ICONS.ask), message ? 'Recado' : 'Pergunta');
+    const title = devEl('h3', '', item.q);
+    title.id = `devAsk-${at}`;
+    row.setAttribute('aria-labelledby', title.id);
+    row.append(kind, title);
+
+    // How sure the agent is comes before the answers: it helps to choose one.
+    const meta = devEl('div', 'dev-about');
+    const conf = item.conf ? DEV_CONF.get(item.conf) : undefined;
+    if (conf) {
+      const badge = devEl('span', `dev-conf dev-conf-${item.conf}`);
+      badge.title = 'O quanto o agente tem certeza do que recomenda';
+      badge.append(devIcon(conf.icon), devEl('span', 'dev-sr', 'Certeza do agente: '), conf.word);
+      meta.append(badge);
+    }
+    if (item.why) {
+      const why = devEl('p', 'dev-why');
+      why.id = `devWhy-${at}`;
+      why.hidden = !dev.whys.has(item.id);
+      why.append(devEl('b', '', message ? 'Detalhes: ' : 'Por que perguntei: '), item.why);
+      const toggle = devKeep(devEl('button', 'dev-toggle', message ? 'Ver detalhes' : 'Ver explicação') as HTMLButtonElement, `why:${item.id}`);
+      toggle.type = 'button';
+      toggle.setAttribute('aria-expanded', String(!why.hidden));
+      toggle.setAttribute('aria-controls', why.id);
+      toggle.addEventListener('click', () => {
+        why.hidden = !why.hidden;
+        if (why.hidden) dev.whys.delete(item.id);
+        else dev.whys.add(item.id);
+        toggle.setAttribute('aria-expanded', String(!why.hidden));
+      });
+      meta.append(toggle);
+      row.append(meta, why);
+    } else if (conf) row.append(meta);
+
+    const ready: readonly { text: string; icon?: string }[] = !message ? item.options.map((text) => ({ text })) : canAnswer ? DEV_REPLIES : [];
+    if (ready.length) {
+      const options = devEl('ul', canAnswer ? 'dev-opts' : 'dev-opts dev-opts-read');
       options.setAttribute('aria-label', canAnswer ? 'Respostas prontas: clique para responder' : 'Respostas prontas');
-      item.options.forEach((text, i) => {
-        const option = devEl('li', i === item.rec ? 'rec' : '');
+      ready.forEach(({ text, icon }, i) => {
+        // Recommended is a word beside the answer, never the look of one already chosen.
+        const recommended = !message && i === item.rec;
+        const option = devEl('li', recommended ? 'rec' : '');
+        const face = canAnswer ? (devKeep(devEl('button', 'dev-pick'), `pick:${i}:${item.id}`) as HTMLButtonElement) : option;
+        if (icon) face.append(devIcon(icon));
+        face.append(canAnswer ? devEl('span', '', text) : text);
+        if (recommended) face.append(' ', devEl('small', '', 'recomendo'));
         if (canAnswer) {
-          const pick = devEl('button', 'dev-pick', text) as HTMLButtonElement;
+          const pick = face as HTMLButtonElement;
           pick.type = 'button';
           pick.disabled = busy;
-          if (i === item.rec) pick.append(' ', devEl('small', '', '(recomendo)'));
-          pick.addEventListener('click', () => send(text));
+          if (i < 9) pick.title = `Tecla ${i + 1}, com o foco neste cartão`;
+          pick.addEventListener('click', (ev) => {
+            // Pressed by a key, or by a screen reader: no pointer did it.
+            if ((ev as MouseEvent | undefined)?.detail === 0) dev.keyboard = true;
+            chooseDev(item, i, text);
+          });
+          out.picks.push(pick);
           out.controls.push(pick);
           option.append(pick);
-        } else {
-          option.textContent = text;
-          if (i === item.rec) option.append(' ', devEl('small', '', '(recomendo)'));
         }
         options.append(option);
       });
       row.append(options);
+      if (canAnswer) {
+        const line = devEl('div', 'dev-wait');
+        line.append(wait, cancel, go);
+        row.append(line);
+      }
     }
-    if (canAnswer) {
+    if (canAnswer && !message) {
       const form = devEl('div', 'dev-answer');
-      const field = devEl('textarea', '') as HTMLTextAreaElement;
-      field.rows = 2;
+      const field = devKeep(devEl('textarea', '') as HTMLTextAreaElement, `field:${item.id}`);
+      field.rows = 1;
       field.maxLength = DEV_ANSWER_MAX;
-      field.dataset.devField = item.id;
       field.value = dev.drafts.get(item.id) ?? '';
       field.disabled = busy;
-      field.placeholder = item.options.length ? 'Outra resposta' : 'Sua resposta';
+      field.placeholder = item.options.length ? 'Outra resposta (se quiser)' : 'Sua resposta';
       field.setAttribute('aria-label', `Sua resposta para: ${item.q}`);
-      const submit = devEl('button', 'dev-send', 'Enviar') as HTMLButtonElement;
+      const submit = devKeep(devEl('button', 'dev-send', 'Enviar') as HTMLButtonElement, `send:${item.id}`);
       submit.type = 'button';
       submit.disabled = busy;
+      submit.title = 'Enviar (Ctrl+Enter)';
+      // Looks off while there is nothing to send, and still says why when pressed.
+      const written = (): void => submit.setAttribute('aria-disabled', String(!field.value.trim()));
+      written();
+      const send = (): void => void answerDev(item, field.value, out);
       field.addEventListener('input', () => {
         if (field.value) dev.drafts.set(item.id, field.value);
         else dev.drafts.delete(item.id);
+        written();
+        // Another answer is being written: the one chosen before does not go over it.
+        if (dropDevWait(item.id)) said.textContent = 'A resposta pronta não foi enviada, porque você começou a escrever outra.';
+        else if (dev.kept.delete(item.id)) {
+          said.textContent = '';
+          drawDevWait(item.id);
+        }
       });
       field.addEventListener('keydown', (ev) => {
         // Enter alone is a new line; with Ctrl or ⌘ it sends, as the button does.
         const key = ev as KeyboardEvent;
         if (key.key === 'Enter' && (key.ctrlKey || key.metaKey) && !key.isComposing && key.keyCode !== 229) {
           key.preventDefault();
-          send(field.value);
+          send();
         }
       });
-      submit.addEventListener('click', () => send(field.value));
+      submit.addEventListener('click', send);
       out.field = field;
       out.controls.push(field, submit);
       form.append(field, submit);
       row.append(form);
     }
-    const conf = item.conf ? DEV_CONF.get(item.conf) : undefined;
-    if (conf) row.append(devEl('p', 'dev-conf', `Certeza: ${conf}`));
     if (canAnswer) row.append(said);
+    drawDevWait(item.id, out);
+    // The keyboard's focus in the card stops the time; out of the card, it runs from the start.
+    row.addEventListener('focusin', () => {
+      const chosen = dev.waiting.get(item.id);
+      if (!chosen || !dev.keyboard) return;
+      if (chosen.timer !== null) clearTimeout(chosen.timer);
+      chosen.timer = null;
+    });
+    row.addEventListener('focusout', (ev) => {
+      // No other element takes it when the whole window loses it: it is still here.
+      if (!row.contains(((ev as FocusEvent).relatedTarget as Node | null) ?? document.activeElement)) runDevWait(item.id);
+    });
+    row.addEventListener('keydown', (ev) => {
+      const key = ev as KeyboardEvent;
+      if ((key.target as HTMLElement | null)?.tagName === 'TEXTAREA' || key.ctrlKey || key.metaKey || key.altKey) return;
+      // A key held down presses once: the focus may have moved to another button meanwhile.
+      if (key.repeat && (key.key === 'Enter' || key.key === ' ')) return key.preventDefault();
+      const pick = /^[1-9]$/.test(key.key) && !key.repeat ? out.picks[Number(key.key) - 1] : undefined;
+      if (!pick) return;
+      key.preventDefault();
+      pick.click();
+    });
     return out;
+  }
+
+  /** Shows in a question's card the ready answer that is about to go, the one that did not, or that there is none. */
+  function drawDevWait(id: string, made = dev.rows.get(id)): void {
+    if (!made) return;
+    const chosen = dev.waiting.get(id);
+    const kept = chosen ? undefined : dev.kept.get(id);
+    const at = chosen?.at ?? kept?.at ?? -1;
+    made.picks.forEach((pick, i) => pick.setAttribute('aria-pressed', String(i === at)));
+    made.wait.textContent = chosen?.how ?? '';
+    if (kept) made.said.textContent = kept.why;
+    made.cancel.hidden = made.go.hidden = at < 0;
+    made.go.textContent = chosen ? 'Enviar agora' : kept?.failed ? 'Tentar de novo' : 'Enviar esta';
+  }
+
+  /** Whether the person can see, and press, the button that takes a question's chosen answer back. */
+  function devCancelSeen(id: string): boolean {
+    const made = dev.rows.get(id);
+    if (!made || !dev.open || !dev.body || !hostVisible()) return false;
+    const at = made.cancel.getBoundingClientRect();
+    const view = dev.body.getBoundingClientRect();
+    const middle = (at.top + at.bottom) / 2;
+    return at.height > 0 && middle >= view.top && middle <= view.bottom;
+  }
+
+  /** A ready answer was pressed: it goes shortly after, unless it is taken back or another one is chosen meanwhile. */
+  function chooseDev(item: DevDuvida, at: number, text: string): void {
+    if (dev.sending === item.id || dev.waiting.get(item.id)?.at === at) return;
+    dropDevWait(item.id);
+    dev.kept.delete(item.id);
+    const made = dev.rows.get(item.id);
+    if (made) made.said.textContent = '';
+    const stays = dev.keyboard && !!made?.row.contains(document.activeElement);
+    // Said once, in words that stay true: they do not change while the focus comes and goes.
+    const how = `“${text}” será enviada ${stays ? 'quando você sair deste cartão' : 'em instantes'}${dev.drafts.get(item.id)?.trim() ? ', no lugar do que você escreveu' : ''}.`;
+    dev.waiting.set(item.id, { item, at, text, how, timer: null });
+    drawDevWait(item.id);
+    if (!devCancelSeen(item.id)) made?.cancel.scrollIntoView({ block: 'nearest' });
+    if (!stays) runDevWait(item.id);
+  }
+
+  /** The time of a chosen answer runs, from the start; at the end it goes, if it can still be taken back. */
+  function runDevWait(id: string): void {
+    const waits = dev.waiting.get(id);
+    if (!waits || waits.timer !== null) return;
+    const send = (): void => {
+      const chosen = dev.waiting.get(id);
+      if (!chosen) return;
+      if (!devCancelSeen(id)) return holdDevWait(id, 'o cartão saiu da tela antes');
+      // One at a time: another answer is still on its way.
+      if (dev.sending !== null) return void (chosen.timer = setTimeout(send, 200));
+      void answerDev(chosen.item, chosen.text, dev.rows.get(id) ?? null, chosen.at);
+    };
+    waits.timer = setTimeout(send, DEV_WAIT_MS);
+  }
+
+  /**
+   * A chosen answer can no longer be taken back by the person (its Cancelar is out of view, whatever the reason): it
+   * does not go. It stays chosen, said not to be sent, until they send it on purpose.
+   */
+  function holdDevWait(id: string, why: string): void {
+    const chosen = dev.waiting.get(id);
+    if (!chosen) return;
+    dev.kept.set(id, { item: chosen.item, at: chosen.at, text: chosen.text, why: `“${chosen.text}” não foi enviada: ${why}.`, failed: false });
+    dropDevWait(id);
+  }
+  function holdDevWaits(why: string, which: (id: string) => boolean = () => true): void {
+    for (const id of [...dev.waiting.keys()]) if (which(id)) holdDevWait(id, why);
+  }
+
+  /** The ready answer chosen for a question does not go (or goes now); says whether there was one. */
+  function dropDevWait(id: string): boolean {
+    const chosen = dev.waiting.get(id);
+    if (!chosen) return false;
+    if (chosen.timer !== null) clearTimeout(chosen.timer);
+    dev.waiting.delete(id);
+    drawDevWait(id);
+    return true;
+  }
+
+  /** How many wait for the owner, in words. */
+  function devWaiting(items: readonly DevDuvida[], total: number, more: boolean): string {
+    if (more) return `${total} itens abertos. Mostrando os primeiros ${items.length}.`;
+    const messages = items.filter((item) => item.kind === 'recado').length;
+    const asked = items.length - messages;
+    const questions = asked === 1 ? '1 pergunta aberta' : `${asked} perguntas abertas`;
+    const said = messages === 1 ? '1 recado' : `${messages} recados`;
+    return !messages ? questions : !asked ? said : `${questions} e ${said}`;
   }
 
   function drawDev(items: DevDuvida[], total: number, more: boolean): void {
     if (!dev.body) return;
+    // A question that changed, or was answered elsewhere, is not answered with what was chosen for the one before.
+    holdDevWaits('a lista foi atualizada antes');
+    for (const [id, { item, failed }] of [...dev.kept]) {
+      if (items.some((now) => now.id === id && now.sha256 === item.sha256)) continue;
+      dev.kept.delete(id);
+      // One that failed may have been written all the same.
+      devSay(failed ? 'Uma pergunta mudou ou já foi respondida. Confira a lista.' : 'Uma pergunta mudou antes de a resposta sair, e nada foi enviado. Confira a lista.');
+    }
     const said = dev.notice && Date.now() < dev.noticeUntil ? `${dev.notice} ` : '';
-    const field = devFieldInFocus();
-    const inBody = devHasFocus() && document.activeElement !== dev.panel && !!dev.body.contains(document.activeElement);
+    const was = devFocused();
+    // An answer was just written: its card is gone, and the next one takes the focus the panel kept meanwhile.
+    const next = document.activeElement === dev.panel ? dev.next.find((id) => items.some((item) => item.id === id)) : undefined;
+    dev.next = [];
     if (dev.note) dev.note.textContent = items.some((item) => !!item.sha256) ? DEV_NOTE_ANSWER : DEV_NOTE_READ;
     for (const id of [...dev.drafts.keys()]) if (!items.some((item) => item.id === id)) dev.drafts.delete(id);
+    dev.keys.clear();
+    dev.rows.clear();
     if (!items.length) {
-      fillDev(devState(`${said}Nada esperando você. Nenhuma dúvida aberta.`));
-      if (inBody) dev.panel?.focus();
-      return;
+      fillDev(devState(`${said}Nenhuma pergunta aberta.`));
+      if (was) dev.panel?.focus();
+      return arriveDev();
     }
     const list = devEl('ol', 'dev-list');
-    const fields = new Map<string, HTMLTextAreaElement>();
-    for (const item of items) {
-      const made = devRow(item);
+    items.forEach((item, i) => {
+      const made = devRow(item, i);
+      dev.rows.set(item.id, made);
       list.append(made.row);
-      if (made.field) fields.set(item.id, made.field);
-    }
-    const count = total === 1 ? '1 dúvida aberta' : `${total} dúvidas abertas`;
-    fillDev(devState(`${said}${more ? `${count}. Mostrando as primeiras ${items.length}.` : count}`), list);
-    // What had the focus was drawn again: the same field takes it back, or the panel when it is gone.
-    if (!inBody) return;
-    const again = field ? fields.get(field) : undefined;
-    if (again && !again.disabled) again.focus({ preventScroll: true });
-    else dev.panel?.focus();
+    });
+    fillDev(devState(said + devWaiting(items, total, more)), list);
+    // The list stays where it is: the next card came up to the place of the one answered.
+    if (next) dev.rows.get(next)?.row.focus({ preventScroll: true });
+    else devRefocus(was);
+    arriveDev();
   }
 
   function drawDevError(): void {
     if (!dev.body) return;
     dev.drawn = false;
+    const was = devFocused();
     const retry = devEl('button', '', 'Tentar de novo') as HTMLButtonElement;
     retry.type = 'button';
     retry.addEventListener('click', () => {
@@ -2698,7 +3113,13 @@ type Any = any;
     if (lists) {
       dev.drawn = true;
       lists.replaceChildren(...said);
-    } else dev.body.replaceChildren(...said);
+    } else {
+      holdDevWaits('a lista não carregou');
+      dev.body.replaceChildren(...said);
+      dev.rows.clear();
+      dev.keys.clear();
+      devRefocus(was);
+    }
   }
 
   /** A time as the panel says it: day, month, hour and minute, in Portuguese. */
@@ -2725,7 +3146,8 @@ type Any = any;
   function drawDevCards(out: DevAndamento): void {
     if (!dev.body) return;
     dev.cards = out;
-    const inBody = devHasFocus() && document.activeElement !== dev.panel && !!dev.body.contains(document.activeElement);
+    const was = devFocused();
+    dev.keys.clear();
     const items = Array.isArray(out.items) ? out.items : [];
     const total = typeof out.total === 'number' ? out.total : items.length;
     const count = total === 0 ? 'Nada em andamento.' : total === 1 ? '1 trabalho.' : `${total} trabalhos.`;
@@ -2736,16 +3158,21 @@ type Any = any;
     for (const [status, label] of DEV_GROUPS) {
       const cards = items.filter((card) => card.status === status);
       const group = devEl('section', 'dev-group');
-      group.append(devEl('h3', '', `${label} (${cards.length})`));
+      // The list may be cut: how many there are is the server's count.
+      const count = out.counts?.[status] ?? cards.length;
+      const head = devKeep(devEl('h3', '', `${label} (${count})`), `group:${status}`);
+      // Focusable from here only: a counter brings the focus to it.
+      head.tabIndex = -1;
+      group.append(head);
       if (!cards.length) {
-        group.append(devEl('p', 'dev-none', 'Nada.'));
+        group.append(devEl('p', 'dev-none', count ? 'Não couberam nesta lista.' : 'Nada.'));
       } else {
         const whole = dev.more.has(status) || cards.length <= DEV_GROUP_FIRST;
         const list = devEl('ul', 'dev-cards');
         for (const card of whole ? cards : cards.slice(0, DEV_GROUP_FIRST)) list.append(devCard(card));
         group.append(list);
         if (!whole) {
-          const more = devEl('button', 'dev-more', `Ver mais (${cards.length - DEV_GROUP_FIRST})`) as HTMLButtonElement;
+          const more = devKeep(devEl('button', 'dev-more', `Ver mais (${cards.length - DEV_GROUP_FIRST})`) as HTMLButtonElement, `more:${status}`);
           more.type = 'button';
           more.setAttribute('aria-label', `Ver mais de ${label}: ${cards.length - DEV_GROUP_FIRST}`);
           more.addEventListener('click', () => {
@@ -2758,8 +3185,20 @@ type Any = any;
       parts.push(group);
     }
     fillDev(...parts);
-    // What had the focus (a "Ver mais") was drawn again or is gone: the panel keeps it.
-    if (inBody) dev.panel?.focus();
+    devRefocus(was);
+    arriveDev();
+  }
+
+  /** The agent's work, or the status of the answer that refused it (0: no answer, or not the work). */
+  async function devWork(): Promise<DevAndamento | number> {
+    try {
+      const r = await fetch(api('dev/andamento'), { credentials: 'same-origin' });
+      if (!r.ok) return r.status;
+      const out = (await r.json()) as DevAndamento;
+      return out && Array.isArray(out.items) ? out : 0;
+    } catch {
+      return 0;
+    }
   }
 
   /** Reads the agent's work and draws it; a read started after this one draws instead. */
@@ -2767,16 +3206,13 @@ type Any = any;
     const n = ++dev.read;
     if (!dev.open || !dev.body) return;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
-    let out: DevAndamento | number = 0;
-    try {
-      const r = await fetch(api('dev/andamento'), { credentials: 'same-origin' });
-      out = r.ok ? ((await r.json()) as DevAndamento) : r.status;
-    } catch {
-      out = 0;
-    }
-    if (n !== dev.read) return;
+    dev.tally.andamento++;
+    dev.stale.delete(DEV_ANDAMENTO);
+    const out = await devWork();
+    if (n !== dev.read) return leftDevList(DEV_ANDAMENTO);
     if (out === 403) return devRefused();
-    if (typeof out === 'number' || !out || !Array.isArray(out.items)) return drawDevError();
+    countDev(DEV_ANDAMENTO, typeof out === 'number' ? null : out);
+    if (typeof out === 'number') return drawDevError();
     drawDevCards(out);
   }
 
@@ -3253,24 +3689,36 @@ type Any = any;
 
   /**
    * Writes the owner's answer to one question, then reads the list again. The server checks everything again (who,
-   * the document, that it is still the one read): what it refuses is said in the row, or takes the panel away.
+   * the document, that it is still the one read): what it refuses is said in the card (`made`; none while it is not
+   * drawn), or takes the panel away. `at`: which ready answer it is (-1: the text of the field).
    */
-  async function answerDev(item: DevDuvida, text: string, made: DevRow, said: HTMLElement): Promise<void> {
+  async function answerDev(item: DevDuvida, text: string, made: DevRow | null, at = -1): Promise<void> {
     const answer = text.trim();
-    if (dev.sending !== null || !item.sha256) return;
-    if (!answer) {
-      said.textContent = 'Escreva a resposta antes de enviar.';
-      return;
+    if (!item.sha256 || dev.sending === item.id) return;
+    const say = (what: string): void => {
+      if (made) made.said.textContent = what;
+    };
+    if (!answer) return say('Escreva a resposta antes de enviar.');
+    // The text is what the person sends: a ready answer chosen before does not go in its place.
+    if (at < 0) {
+      dropDevWait(item.id);
+      dev.kept.delete(item.id);
+      drawDevWait(item.id);
     }
+    if (dev.sending !== null) return say('A outra resposta ainda está sendo gravada. Espere um instante e tente de novo.');
     dev.sending = item.id;
     dev.notice = '';
     const read = dev.read;
-    const hadFocus = devHasFocus();
-    const inField = hadFocus && document.activeElement === made.field;
-    for (const c of made.controls) c.disabled = true;
+    const active = document.activeElement as HTMLElement | null;
+    const focused = made && active && made.row.contains(active) ? (active.dataset.devKey ?? '') : null;
+    dev.kept.delete(item.id);
+    if (!dropDevWait(item.id)) drawDevWait(item.id);
+    const ids = [...dev.rows.keys()];
+    const around = [...ids.slice(ids.indexOf(item.id) + 1), ...ids.slice(0, Math.max(0, ids.indexOf(item.id))).reverse()];
+    if (made) for (const c of made.controls) c.disabled = true;
     // A disabled control keeps no focus: it stays in the panel, where Esc still closes it.
-    if (hadFocus) dev.panel?.focus();
-    said.textContent = 'Gravando…';
+    if (focused !== null) dev.panel?.focus();
+    say('Gravando…');
     let status = 0;
     let code = '';
     try {
@@ -3278,6 +3726,8 @@ type Any = any;
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
+        // Sent already: the page being left does not stop it.
+        keepalive: true,
         body: JSON.stringify({ id: item.id, answer, if_match: item.sha256 }),
       });
       status = r.status;
@@ -3287,31 +3737,36 @@ type Any = any;
     }
     dev.sending = null;
     if (status === 403 && code !== 'not_granted') return devRefused();
-    if (!dev.open) return;
-    if (status === 200) {
-      dev.drafts.delete(item.id);
-      devSay('Resposta gravada.');
-      return void loadDev();
-    }
-    if (status === 409 || status === 404) {
-      // Someone else answered or changed it meanwhile: nothing was written over it.
-      devSay('Uma dúvida mudou antes de a resposta chegar, e nada foi gravado. Confira a lista.');
-      return void loadDev();
-    }
+    if (status === 200) dev.drafts.delete(item.id);
     const why =
       status === 403
         ? 'Este artefato não deixa gravar respostas por aqui. Responda no painel da página.'
         : status === 400
           ? 'Essa resposta não pôde ser gravada: está vazia ou é longa demais.'
           : 'Não foi possível gravar a resposta. Tente de novo.';
-    // The list was read again while this was on its way: its rows are new ones, so it is said above them.
+    // Kept with the choice, so its card says it whenever it is drawn, and offers another try where one may help.
+    if (status !== 200) dev.kept.set(item.id, { item, at: status === 403 || status === 400 ? -1 : at, text: answer, why, failed: true });
+    // Its list is not shown now (the panel closed, or another tab): a failure is there when it is.
+    if (!dev.open || dev.tab !== 'voce') return;
+    if (status === 200) {
+      dev.next = focused !== null ? around : [];
+      devSay('Resposta gravada.');
+      return void loadDev();
+    }
+    if (status === 409 || status === 404) {
+      // Someone else answered or changed it meanwhile: nothing was written over it.
+      dev.kept.delete(item.id);
+      devSay('Uma pergunta mudou antes de a resposta chegar, e nada foi gravado. Confira a lista.');
+      return void loadDev();
+    }
+    // The list was read again while this was on its way: its cards are new ones, so it is said above them.
     if (read !== dev.read) {
       devSay(why);
       return void loadDev();
     }
-    for (const c of made.controls) c.disabled = false;
-    said.textContent = why;
-    if (inField && devHasFocus()) made.field?.focus();
+    if (made) for (const c of made.controls) c.disabled = false;
+    drawDevWait(item.id, made ?? undefined);
+    if (focused !== null && document.activeElement === dev.panel) (dev.keys.get(focused) ?? made?.row)?.focus();
   }
 
   /** One page of the open questions, or the status of the answer that refused it (0: no answer, or not a page). */
@@ -3336,18 +3791,21 @@ type Any = any;
 
   /** Reads every page of the open questions and draws them; a read started after this one draws instead. */
   async function loadDev(): Promise<void> {
+    if (dev.open) loadDevCounts(devListed());
     if (dev.tab === 'andamento') return loadDevCards();
     if (dev.tab === 'notas') return loadDevNotes();
     const n = ++dev.read;
     if (!dev.open || !dev.body) return;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
+    dev.tally.duvidas++;
+    dev.stale.delete(DEV_DUVIDAS);
     let items: DevDuvida[] = [];
     let total = 0;
     let cursor: string | undefined;
     let restarts = 0;
     for (let page = 0; page < DEV_MAX_PAGES; page++) {
       const out = await devPage(DEV_PAGE, cursor);
-      if (n !== dev.read) return;
+      if (n !== dev.read) return leftDevList(DEV_DUVIDAS);
       if (out === 409 && cursor && restarts < DEV_RESTARTS) {
         // The questions changed between two pages: what was read is of another revision, so it is read again whole.
         restarts++;
@@ -3356,12 +3814,17 @@ type Any = any;
         page = -1;
         continue;
       }
-      if (typeof out === 'number') return out === 403 ? devRefused() : drawDevError();
+      if (out === 403) return devRefused();
+      if (typeof out === 'number') {
+        countDev(DEV_DUVIDAS, null);
+        return drawDevError();
+      }
       items.push(...out.items);
       total = typeof out.total === 'number' ? out.total : items.length;
       cursor = typeof out.next_cursor === 'string' && out.next_cursor ? out.next_cursor : undefined;
       if (!cursor) break;
     }
+    countDev(DEV_DUVIDAS, { total });
     drawDev(items, total, cursor !== undefined);
   }
 
@@ -3370,13 +3833,17 @@ type Any = any;
     if ((await devPage(1, undefined)) === 403) devRefused();
   }
 
-  /** The questions changed (or may have): the open list is read again, the closed button checked, shortly after. */
+  /** What the panel shows changed (or may have): the open list, or only the numbers, are read again; closed, the button is checked. */
   function scheduleDev(): void {
     if (!session?.dev || session.snapshot || dev.timer) return;
     dev.timer = setTimeout(() => {
       dev.timer = null;
       if (!session?.dev) return;
-      void (dev.open ? loadDev() : checkDev());
+      const again = dev.again;
+      dev.again = false;
+      if (!dev.open) void checkDev();
+      else if (again) void loadDev();
+      else loadDevCounts();
     }, 200);
   }
 
@@ -3434,7 +3901,13 @@ type Any = any;
       if (!ev.repeat) toggleInspect();
     }
   });
-  document.addEventListener('visibilitychange', () => toPage({ __frame_host_visible: { visible: hostVisible() } }));
+  document.addEventListener('visibilitychange', () => {
+    toPage({ __frame_host_visible: { visible: hostVisible() } });
+    if (!hostVisible()) holdDevWaits('a janela saiu da tela antes');
+  });
+  // In the capture phase: known before the card hears the same press.
+  document.addEventListener('keydown', () => void (dev.keyboard = true), true);
+  document.addEventListener('pointerdown', () => void (dev.keyboard = false), true);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => toPage({ __frame_theme: { theme: theme() } }));
   window.addEventListener('resize', () => {
     layoutDev();
