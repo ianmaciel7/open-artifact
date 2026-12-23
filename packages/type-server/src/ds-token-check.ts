@@ -34,11 +34,96 @@ export function installedTokenFindings(files: ReadonlyMap<string, string>): Chec
     }
   }
   findings.push(...tokenCollisionFindings(files, [...seen]));
+  findings.push(...unknownTokenFindings(files, [...seen]));
   return findings;
 }
 
-/** A `tokens.css` link to an installed copy: `ds/<folder>/tokens.css`, after any number of `../`. */
-const tokensLink = /<link\b[^>]*\bhref\s*=\s*["'](?:\.\.\/)*(?:\.\/)?ds\/([a-z0-9][a-z0-9_-]{0,63})\/tokens\.css["'][^>]*>/gi;
+/** Raw-text elements whose content is not markup. */
+const rawText = new Set(['script', 'style', 'textarea', 'title']);
+const openTag = /<([a-zA-Z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
+const attribute = /([^\s"'=<>/`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+const entities: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', '#39': "'", '#34': '"' };
+const decode = (value: string) => value.replace(/&(amp|quot|apos|lt|gt|#39|#34);/g, (_, name: string) => entities[name]!);
+
+interface Markup {
+  /** `href` of each `<link>` whose `rel` includes `stylesheet`. */
+  stylesheets: string[];
+  scripts: { src: string | null; text: string }[];
+  /** Contents of `<style>` elements and `style` attributes. */
+  css: string[];
+}
+
+/**
+ * The parts of an artboard a browser acts on: markup outside comments, real
+ * attributes (`data-href` is not `href`), and raw-text elements kept apart so
+ * a `<link>` written inside a script or text is not taken for one.
+ */
+function parseMarkup(html: string): Markup {
+  const markup: Markup = { stylesheets: [], scripts: [], css: [] };
+  for (let at = html.indexOf('<'); at !== -1; at = html.indexOf('<', at)) {
+    if (html.startsWith('<!--', at)) {
+      const end = html.indexOf('-->', at + 4);
+      if (end === -1) break;
+      at = end + 3;
+      continue;
+    }
+    openTag.lastIndex = at;
+    const tag = openTag.exec(html);
+    if (!tag) { at++; continue; }
+    at = openTag.lastIndex;
+    const name = tag[1]!.toLowerCase();
+    const attrs = new Map<string, string>();
+    for (const match of tag[2]!.matchAll(attribute)) {
+      const key = match[1]!.toLowerCase();
+      if (!attrs.has(key)) attrs.set(key, decode(match[2] ?? match[3] ?? match[4] ?? ''));
+    }
+    const style = attrs.get('style');
+    if (style) markup.css.push(style);
+    let text = '';
+    if (rawText.has(name)) {
+      const close = html.slice(at).search(new RegExp(`</${name}[\\s>/]`, 'i'));
+      text = close === -1 ? html.slice(at) : html.slice(at, at + close);
+      at = close === -1 ? html.length : at + close;
+    }
+    const rel = (attrs.get('rel') ?? '').toLowerCase().split(/\s+/);
+    if (name === 'link' && attrs.has('href') && rel.includes('stylesheet')) markup.stylesheets.push(attrs.get('href')!);
+    else if (name === 'script') markup.scripts.push({ src: attrs.has('src') ? attrs.get('src')! : null, text });
+    else if (name === 'style') markup.css.push(text);
+  }
+  return markup;
+}
+
+/**
+ * Resolves a reference from `from` to a path in the design, or `null` for one
+ * outside it (another origin, a root-relative or data URL). Extra `../` stop at
+ * the design's root, as copies written for a deeper artboard expect.
+ */
+function resolvePath(from: string, ref: string): string | null {
+  const trimmed = ref.trim().replace(/[?#][\s\S]*$/, '');
+  if (!trimmed || /^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith('/')) return null;
+  const parts = from.split('/').slice(0, -1);
+  for (const segment of trimmed.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') parts.pop();
+    else {
+      try { parts.push(decodeURIComponent(segment)); } catch { parts.push(segment); }
+    }
+  }
+  return parts.join('/');
+}
+
+/** `ds/<folder>/tokens.css`: the token sheet of an installed copy. */
+const tokensPath = /^ds\/([a-z0-9][a-z0-9_-]{0,63})\/tokens\.css$/i;
+
+/** Installed copies whose `tokens.css` the artboard really links, in link order. */
+function linkedSystems(file: string, markup: Markup): string[] {
+  const linked: string[] = [];
+  for (const href of markup.stylesheets) {
+    const namespace = tokensPath.exec(resolvePath(file, href) ?? '')?.[1]?.toLowerCase();
+    if (namespace && !linked.includes(namespace)) linked.push(namespace);
+  }
+  return linked;
+}
 
 /**
  * Two installed copies whose `tokens.css` declare one variable or type style
@@ -64,11 +149,7 @@ function tokenCollisionFindings(files: ReadonlyMap<string, string>, namespaces: 
   const findings: CheckFinding[] = [];
   for (const [file, text] of files) {
     if (!file.endsWith('.html') || file.startsWith('ds/')) continue;
-    const linked: string[] = [];
-    for (const match of text.matchAll(tokensLink)) {
-      const namespace = match[1]!.toLowerCase();
-      if (recorded.has(namespace) && !linked.includes(namespace)) linked.push(namespace);
-    }
+    const linked = linkedSystems(file, parseMarkup(text)).filter((namespace) => recorded.has(namespace));
     if (linked.length < 2) continue;
     const names: string[] = [];
     const between = new Set<string>();
@@ -93,6 +174,158 @@ function tokenCollisionFindings(files: ReadonlyMap<string, string>, namespaces: 
       file,
       level: 'warning',
       message: `Token collision: ${copies} declare ${shown} differently, and this artboard links both tokens.css; the one linked last wins, so the other system's styles change. Ask which system to follow there, or keep the systems on separate artboards; check did not change any files.`,
+    });
+  }
+  return findings;
+}
+
+/** Custom properties the artboard runtime sets itself (support.js, the canvas). */
+const runtimeVariable = /^--(?:dc|board)-/;
+/** A custom property declared in CSS (`--x:`) or named as a string (`setProperty("--x", …)`). */
+const declaredVariable = /(--[A-Za-z_][\w-]*)\s*:|["'`](--[A-Za-z_][\w-]*)["'`]/g;
+/** A use of a custom property. */
+const usedVariable = /\bvar\(\s*(--[A-Za-z_][\w-]*)/g;
+/** A script that names custom properties at run time: `setProperty(name, …)`, `` `--${…}` ``, `"--" + …`. */
+const computedVariable = /\.setProperty\(\s*(?!(?:"[^"\\]*"|'[^'\\]*'|`[^`$\\]*`)\s*[,)])|`--\$\{|["'`]--["'`]\s*\+/;
+/** `@import` in a stylesheet. */
+const importRule = /@import\s+(?:url\(\s*)?["']?([^"')\s;]+)/gi;
+/** Stylesheets that declare no custom properties (font faces only). */
+const fontsOnly = /^https:\/\/fonts\.googleapis\.com\//i;
+const withoutComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--[\s\S]*?-->/g, '');
+
+function declaredIn(text: string, into: Set<string>): void {
+  for (const match of withoutComments(text).matchAll(declaredVariable)) into.add((match[1] ?? match[2])!);
+}
+
+/** Edit distance, capped: enough to suggest the token a typo meant. */
+function distance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]!;
+}
+
+/**
+ * Variables an artboard uses in CSS (`var(--x)` in its `<style>`, its `style`
+ * attributes and the stylesheets it links) that nothing applicable to it
+ * declares (#72): a typo or a token the system does not have renders as the
+ * fallback or not at all, so the result no longer follows the system.
+ * Applicable means the stylesheets of the systems it links, its own `<style>`,
+ * `style` attributes and scripts, the stylesheets and scripts it loads, and the
+ * runtime; never a README, a stylesheet it does not link, or text on the page.
+ * An artboard that links no system gets no verdict. One whose linked system,
+ * stylesheet or script cannot be read, or whose scripts name properties at run
+ * time, is reported as not verified rather than guessed at.
+ */
+function unknownTokenFindings(files: ReadonlyMap<string, string>, namespaces: readonly string[]): CheckFinding[] {
+  const recorded = new Set(namespaces);
+  const systems = new Map<string, Set<string> | null>();
+  const systemOf = (namespace: string): Set<string> | null => {
+    if (!systems.has(namespace)) {
+      const base = `ds/${namespace}/`;
+      const names = new Set<string>();
+      let readable = files.has(base + 'tokens.css');
+      try {
+        const raw = JSON.parse(files.get(base + 'tokens.json') ?? 'null') as unknown;
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          for (const name of tokensCssDeclarations(normalizeTokens(raw).tokens).keys()) if (name.startsWith('--')) names.add(name);
+          readable = true;
+        }
+      } catch { /* Reported as a malformed source by the design check. */ }
+      for (const [file, text] of files) if (file.startsWith(base) && /\.css$/i.test(file)) declaredIn(text, names);
+      systems.set(namespace, readable ? names : null);
+    }
+    return systems.get(namespace)!;
+  };
+  const findings: CheckFinding[] = [];
+  for (const [file, text] of files) {
+    if (!file.endsWith('.html') || file.startsWith('ds/')) continue;
+    const markup = parseMarkup(text);
+    const linked = linkedSystems(file, markup);
+    if (!linked.length) continue;
+    const copies = linked.map((namespace) => `ds/${namespace}/`).join(' and ');
+    const unreadable = linked.filter((namespace) => !recorded.has(namespace) || !systemOf(namespace));
+    if (unreadable.length) {
+      findings.push({
+        file,
+        level: 'info',
+        message: `Token references not verified: ${unreadable.map((namespace) => `ds/${namespace}/`).join(' and ')} has no readable tokens.css or tokens.json, or no record in canvas.json designSystems, so the variables this artboard uses could not be compared with the system.`,
+      });
+      continue;
+    }
+    const known = new Set<string>();
+    for (const namespace of linked) for (const name of systemOf(namespace)!) known.add(name);
+    const uses: string[] = [...markup.css];
+    const unverified: string[] = [];
+    const visited = new Set<string>();
+    const visitCss = (from: string, ref: string) => {
+      const path = resolvePath(from, ref);
+      if (path === null) {
+        if (!fontsOnly.test(ref.trim())) unverified.push(`loads ${ref.trim()}, outside this design`);
+        return;
+      }
+      if (tokensPath.test(path) || visited.has(path)) return;
+      visited.add(path);
+      const css = files.get(path);
+      if (css === undefined) { unverified.push(`links ${path}, which this design does not have`); return; }
+      declaredIn(css, known);
+      if (!path.startsWith('ds/')) uses.push(css);
+      for (const match of withoutComments(css).matchAll(importRule)) visitCss(path, match[1]!);
+    };
+    for (const href of markup.stylesheets) visitCss(file, href);
+    for (const css of markup.css) declaredIn(css, known);
+    let computed = false;
+    for (const script of markup.scripts) {
+      let source = script.text;
+      if (script.src !== null) {
+        const path = resolvePath(file, script.src);
+        if (path === null) { unverified.push(`loads ${script.src.trim()}, outside this design`); continue; }
+        const loaded = files.get(path);
+        if (loaded === undefined) {
+          // The page serves the artboard runtime itself; its variables are `--dc-…` and `--board-…`.
+          if (path.split('/').pop() !== 'support.js') unverified.push(`loads ${path}, which this design does not have`);
+          continue;
+        }
+        source = loaded;
+      }
+      declaredIn(source, known);
+      if (computedVariable.test(withoutComments(source))) computed = true;
+    }
+    if (computed) unverified.push('a script names custom properties at run time');
+    const missing: string[] = [];
+    for (const css of uses) {
+      for (const match of withoutComments(css).matchAll(usedVariable)) {
+        const name = match[1]!;
+        if (!known.has(name) && !runtimeVariable.test(name) && !missing.includes(name)) missing.push(name);
+      }
+    }
+    if (!missing.length) continue;
+    if (unverified.length) {
+      findings.push({
+        file,
+        level: 'info',
+        message: `Token references not verified: this artboard ${[...new Set(unverified)].join('; ')}, so it could not be told whether ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ', …' : ''} is declared. Link files that are in this design, then check again.`,
+      });
+      continue;
+    }
+    const named = missing.slice(0, 5).map((name) => {
+      let best = '';
+      let score = 3;
+      for (const candidate of known) {
+        const d = distance(name, candidate);
+        if (d < score) { score = d; best = candidate; }
+      }
+      return best ? `${name} (did you mean ${best}?)` : name;
+    });
+    const shown = named.join(', ') + (missing.length > 5 ? `, … (${missing.length} in all)` : '');
+    findings.push({
+      file,
+      level: 'warning',
+      message: `Unknown token: this artboard uses ${shown}, which ${copies} (linked here) and the artboard's own styles, scripts and linked files do not declare; it renders as its fallback or not at all. Use a token the system declares, then check again; check did not change any files.`,
     });
   }
   return findings;
