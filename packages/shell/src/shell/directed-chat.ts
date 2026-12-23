@@ -19,7 +19,13 @@ export async function chatRequest<T>(id: string, action: string, args: Record<st
   return response.json() as Promise<T>;
 }
 export function mentionPrefix(text: string, cursor: number): string | null {
-  return text.slice(0, cursor).match(/^\s*(?:@[a-z][a-z0-9_-]*[ \t]+)*@([a-z0-9_-]*)$/i)?.[1] ?? null;
+  return text.slice(0, cursor).match(/^\s*(?:@[a-z][a-z0-9_-]*[,.:;!?]?\s+)*@([a-z0-9_-]*)$/i)?.[1] ?? null;
+}
+/** Where an arrow key moves from suggestion `current` of `total`: an option's index, -1 for the text field, or null for any other key. */
+export function nextMentionFocus(key: string, current: number, total: number): number | null {
+  if (key === 'ArrowDown') return Math.min(current + 1, total - 1);
+  if (key === 'ArrowUp') return current - 1;
+  return null;
 }
 /** Only a leading address list routes delivery. Mentions quoted in the body are ordinary text. */
 export function mentionedRecipients(text: string, roster: ChatRoster | null): string[] | null {
