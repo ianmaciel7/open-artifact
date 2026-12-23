@@ -106,6 +106,42 @@ test('the hosted MCP persists group delivery and replies between separate authen
   }
 });
 
+test('messages stored in the same millisecond keep the order they were sent in', async () => {
+  const host = await makeMcpHost();
+  try {
+    const { user, cookie } = await host.person('IanFixture');
+    const art = await host.artifact(user);
+    const url = 'open-artifacts://artifact/' + art.id;
+    const claude = (await host.connect(cookie, { clientId: CIMD_ID })).access_token;
+    const gpt = (await host.connect(cookie, { clientId: CONFIG_CLIENT, redirectUri: CONFIG_REDIRECT })).access_token;
+    const connected = await new McpStore(host.catalog, host.ctx.now).connectedApps(user.id);
+    for (const [alias, clientId] of [['Claude', CIMD_ID], ['ChatGPT', CONFIG_CLIENT]] as const) {
+      await host.catalog.driver.run(
+        'INSERT INTO artifact_chat_members (artifact_id, participant_id, alias, label, user_id, client_id, grant_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [art.id, alias.toLowerCase(), alias, alias, user.id, clientId, connected.find((app) => app.clientId === clientId)!.tokenId],
+      );
+    }
+    // The fixture clock only moves through host.advance, so every send below is stored at the same instant.
+    const texts = Array.from({ length: 12 }, (_, i) => 'm' + String(i + 1).padStart(2, '0'));
+    for (const [i, text] of texts.entries()) {
+      const sent = await host.tool(claude, 'ArtifactChat', {
+        url, action: 'send', to: ['@ChatGPT'], text, request_id: 'same-ms-' + String(i + 1).padStart(2, '0'),
+      });
+      assert.equal(sent.status, 'stored', JSON.stringify(sent));
+    }
+    type Stored = { text: string; sent_at: string };
+    const pending = (await host.tool(gpt, 'ArtifactChat', { url, action: 'pending' })).deliveries as Stored[];
+    const history = (await host.tool(claude, 'ArtifactChat', { url, action: 'history' })).items as Stored[];
+    assert.equal(new Set(pending.map((m) => m.sent_at)).size, 1);
+    assert.deepEqual(
+      { pending: pending.map((m) => m.text), history: history.map((m) => m.text) },
+      { pending: texts, history: texts },
+    );
+  } finally {
+    await host.close();
+  }
+});
+
 test('a replacement OAuth connection can reuse an alias without inheriting the old inbox', async () => {
   const host = await makeMcpHost();
   try {
