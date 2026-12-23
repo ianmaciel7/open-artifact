@@ -19,6 +19,7 @@ Open Artifacts ships with **9 built-in artifact types**. Each type combines a pl
 | `page` | [Page](types/page.md) | Small interactive pages no other type fits: widgets, tools, calculators, mini games, explainer pages, polls and checklists | The folder itself (`index.html`, capabilities in `.artifact.json`) | Any files the page loads; a page shared on claude.ai, from its link | — (publishes to a Node or Cloudflare site) | No |
 
 Design supports area comments that follow the reviewed part of a layout and tell your agent which elements were inside.
+Its version history can also show two versions side by side, each drawn with its own styles and tokens.
 
 ### Making one without an agent
 

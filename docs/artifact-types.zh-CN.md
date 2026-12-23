@@ -19,6 +19,7 @@ Open Artifacts 内置了 **9 种 Artifact 类型**。每种类型都包含一套
 | `page` | [Page 自由页面](types/page.zh-CN.md) | 其他类型都不合适的小型交互页面：小部件、小工具、计算器、小游戏、解释页、投票和清单 | 文件夹本身（`index.html`，能力声明在 `.artifact.json`） | 页面要加载的任意文件；claude.ai 上分享的网页（用它的链接） | —（可发布到 Node 或 Cloudflare 站点） | 否 |
 
 Design 支持拖框评论。评论框随对应布局移动或缩放，Agent 可以读到留言时框内元素的摘要。
+它的版本历史还可以并排显示两个版本，每个版本都用自己的样式和设计令牌来画。
 
 ### 不经 Agent 新建
 

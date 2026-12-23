@@ -124,7 +124,8 @@ The server keeps the canvas's versions in `<root>/history/` (leave it): who chan
   left it; `open-artifacts history <root> restore <n> [path…]` brings version `n` back, whole or only those paths
   (`canvas.json`, `A.dc.html`: under `project/`). A restore is a new version, so it can be undone too, and open pages
   update. Asked to undo or go back: list first, pick the version by its time and files, and restore only what was
-  meant. The page's History lists the same versions for the person.
+  meant. The page's History lists the same versions for the person, and its **Compare** shows two of them side by
+  side, each with its own styles and tokens.
 - Someone else's save reaches an open page without a reload: the artboards it changed update in place.
 - When you overwrite part of something a person changed a moment before, the version records whose change it
   replaced, and that person gets a notice on the page that offers to bring theirs back. So read before you write, and
