@@ -277,6 +277,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     }
     if (d.__frame_room_ev === true) return onRoomEvent(d);
     if (d.__open_artifacts_inspect === true) return setInspect(d.on === true, d.grid === true);
+    if (d.__open_artifacts_point === true) return setPointing(d.on === true && typeof d.nonce === 'string' ? d.nonce : null);
     if (d.__open_artifacts_comments === true) onCommentsEvent(d);
   });
 
@@ -1114,8 +1115,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       document.documentElement.append(hoverBox);
     }
     const r = el.getBoundingClientRect();
-    // Amber while commenting (as in the editors), blue while only inspecting.
-    const color = fallbackOn ? 'rgba(245, 158, 11, 0.8)' : INSPECT_BLUE;
+    // Amber while commenting (as in the editors) or pointing, blue while only inspecting.
+    const color = fallbackOn || pointing !== null ? 'rgba(245, 158, 11, 0.8)' : INSPECT_BLUE;
     Object.assign(hoverBox.style, { display: 'block', borderColor: color, left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
     const gaps = inspectOn ? gapsOf(el, r) : null;
     paintHoverTag(el, r, gaps);
@@ -1314,10 +1315,10 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     if (gridOn) paintGrid();
   });
 
-  /** The pointer is followed while commenting (the fallback's mode) or inspecting. */
+  /** The pointer is followed while commenting (the fallback's mode), pointing or inspecting. */
   let hoverListening = false;
   function syncHover(): void {
-    const want = fallbackOn || inspectOn;
+    const want = fallbackOn || inspectOn || pointing !== null;
     if (want === hoverListening) return;
     hoverListening = want;
     if (want) {
@@ -1390,6 +1391,57 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       watchLayout(false);
       fallbackDraft = null;
     }
+  }
+
+  // ---- pointing: the shell's Dev panel asks for one place on the page -------------------------------------------------
+  // Not comment mode, which is the page's `comments` grant, may be the page's own (custom anchors) and opens a composer:
+  // here the next click, or Enter on the focused element, names one element for the shell, and nothing is written.
+
+  /** The shell's name for the asking under way, given back with the answer; null: none. */
+  let pointing: string | null = null;
+  let pointCursor: HTMLStyleElement | null = null;
+  function setPointing(nonce: string | null): void {
+    const was = pointing !== null;
+    pointing = nonce;
+    const on = nonce !== null;
+    if (was === on) return;
+    if (on) {
+      document.addEventListener('click', pointClick, true);
+      document.addEventListener('keydown', pointKey, true);
+      pointCursor = document.createElement('style');
+      pointCursor.textContent = '*, *::before, *::after { cursor: crosshair !important; }';
+      document.head.append(pointCursor);
+    } else {
+      document.removeEventListener('click', pointClick, true);
+      document.removeEventListener('keydown', pointKey, true);
+      pointCursor?.remove();
+      pointCursor = null;
+      fallbackLeave();
+    }
+    syncHover();
+  }
+  /** The answer: the element (with the point in it), or null when the person gave up. Pointing ends with it. */
+  function answerPoint(el: Element | null, ev?: MouseEvent): void {
+    const nonce = pointing;
+    if (nonce === null) return;
+    setPointing(null);
+    const anchor = el ? anchorFor(el, ev) : null;
+    post({ __open_artifacts_pointed: true, nonce, place: el && anchor ? { ...anchor, label: labelFor(el), detail: detailFor(el, anchor) } : null });
+  }
+  function pointClick(ev: MouseEvent): void {
+    // The page does not get this click: a link is not followed, a button does nothing.
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    answerPoint(fallbackTarget(ev), ev);
+  }
+  function pointKey(ev: KeyboardEvent): void {
+    const at = document.activeElement;
+    const pick = ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229 && !!at && at !== document.body && at !== document.documentElement;
+    // Every other key stays the page's: Tab moves between its elements.
+    if (!pick && ev.key !== 'Escape') return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    answerPoint(pick ? at : null);
   }
 
   function onCommentsEvent(d: Record<string, unknown>): void {

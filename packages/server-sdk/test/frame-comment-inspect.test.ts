@@ -126,7 +126,7 @@ function page() {
   };
   const marked = (attr: string) => documentElement.children.filter((child) => attr in child.attrs);
   const inspects = () => posts.filter((p) => p.__frame_inspect === true).map((p) => ({ on: p.on, grid: p.grid }));
-  return { receive, fire, pointer, tag, composes, docListeners, body, key, marked, posts, inspects };
+  return { document: win.document as Packet, receive, fire, pointer, tag, composes, docListeners, body, key, marked, posts, inspects };
 }
 
 describe('comment mode names what it points at', () => {
@@ -324,5 +324,58 @@ describe('inspect mode names, sizes and measures what it points at, and shows a 
     p.key('Escape', 'Escape');
     await tick();
     assert.deepEqual(p.inspects(), [{ on: false, grid: false }], 'a plain Esc leaves');
+  });
+});
+
+describe('pointing: the Dev panel asks for one place on the page', () => {
+  const ask = (p: ReturnType<typeof page>, nonce = 'n1') => p.receive({ __open_artifacts_point: true, on: true, nonce });
+  const answers = (p: ReturnType<typeof page>) => p.posts.filter((m) => m.__open_artifacts_pointed).map((m) => ({ nonce: m.nonce, place: m.place && { ...m.place } }));
+  /** A click with what it did to the page's own handling. */
+  const press = (p: ReturnType<typeof page>, target: FakeElement, x: number, y: number) => {
+    const kept: string[] = [];
+    p.fire('click', { ...p.pointer(target, x, y), preventDefault: () => kept.push('prevented'), stopImmediatePropagation: () => kept.push('stopped') });
+    return kept;
+  };
+
+  it('the next click names the element, is kept from the page, and ends it; no comment is composed', () => {
+    const p = page();
+    assert.ok(!p.docListeners.has('click'), 'nothing before it is asked');
+    ask(p);
+    const save = element('button', { id: 'save', text: 'Save', rect: [0, 0, 200, 50], parent: p.body });
+    p.fire('mousemove', p.pointer(save, 50, 25));
+    assert.equal(p.tag()!.style.display, 'block', 'the element under the pointer is outlined and named');
+    assert.deepEqual(press(p, save, 50, 25), ['prevented', 'stopped']);
+    assert.deepEqual(answers(p), [
+      { nonce: 'n1', place: { path: '#save', x: 0.25, y: 0.5, label: 'button #save', detail: 'selector #save · size 200×50 px · point 25% × 50% of it · viewport 1280×800' } },
+    ]);
+    assert.deepEqual(p.composes(), []);
+    assert.ok(!p.docListeners.has('click') && !p.docListeners.has('mousemove'), 'the page has its clicks back');
+    assert.equal(p.tag()!.style.display, 'none');
+  });
+
+  it('Esc gives up, Enter takes the focused element, and other keys stay the page’s', () => {
+    const p = page();
+    const press1 = (key: string, active: FakeElement | null) => {
+      p.document.activeElement = active;
+      return p.key(key, key, { stopImmediatePropagation: () => undefined }).prevented;
+    };
+    ask(p);
+    assert.equal(press1('Tab', p.body), false);
+    assert.equal(press1('Enter', p.body), false, 'nothing is focused');
+    assert.deepEqual(answers(p), []);
+    assert.equal(press1('Escape', p.body), true);
+    assert.deepEqual(answers(p), [{ nonce: 'n1', place: null }]);
+    ask(p, 'n2');
+    assert.equal(press1('Enter', element('div', { id: 'total', rect: [0, 0, 10, 10], parent: p.body })), true);
+    const last = answers(p).at(-1)!;
+    assert.deepEqual([last.nonce, last.place.path, last.place.x, last.place.y], ['n2', '#total', 0.5, 0.5]);
+  });
+
+  it('the shell takes it back: the page has its clicks and nothing is answered', () => {
+    const p = page();
+    ask(p);
+    p.receive({ __open_artifacts_point: true, on: false });
+    assert.ok(!p.docListeners.has('click'));
+    assert.deepEqual(answers(p), []);
   });
 });

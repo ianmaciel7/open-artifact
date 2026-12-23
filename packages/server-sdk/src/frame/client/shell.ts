@@ -24,7 +24,7 @@
 
 
 import type { ChromeAction, ChromeCommand, ChromeExportItem, ChromeFormat, ChromeReport, ChromeWhy, PageToShell, ShellToPage, TranslateStatus } from '@openartifactsai/protocol';
-import type { CapErrorBody, DevAndamento, DevCard, DevCardStatus, DevDuvida, DevDuvidasPage, DevNote, DevNotes, DevNoteStatus, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
+import type { CapErrorBody, DevAndamento, DevCard, DevCardStatus, DevDuvida, DevDuvidasPage, DevNote, DevNotePlace, DevNotes, DevNoteStatus, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
 import type { FrameCommentsUi, PageThread } from './comments-ui/main.tsx';
 import type { McpShellHost, McpShellModule } from './mcp-shell.ts';
 
@@ -462,6 +462,8 @@ type Any = any;
       if (comments.on) toPage({ __open_artifacts_comments: true, op: 'mode', on: true });
       // …and one reloaded while inspecting, into inspect mode.
       if (inspect.on) sendInspect();
+      // The page that was asked for a place is gone.
+      stopPointing(true);
       void refreshThreads();
       return;
     }
@@ -547,6 +549,7 @@ type Any = any;
     if (m.__frame_nav === true && typeof m.url === 'string') return openFromPage(m);
     if (m.__frame_blocked === true) return tellBlocked(m.kind);
     if (m.__frame_host_key === true) return hostKey(m.id);
+    if (m.__open_artifacts_pointed === true) return onPointed(m);
     if (m.__frame_inspect === true) {
       // The page left inspect mode (Esc) or showed or hid the grid (G).
       inspect.on = m.on === true;
@@ -614,7 +617,7 @@ type Any = any;
   let lastOpened = 0;
   /**
    * Opens a link the page handed over: a web page in a new tab, an email or phone link in its app, a fragment of the
-   * page in a new tab of this shell. Only right after the person's own click, and never while commenting.
+   * page in a new tab of this shell. Only right after the person's own click, and never while commenting or pointing.
    *
    * Nothing but the fragment for the page of a type somebody else wrote (`outsideLinks: false`): the message is the
    * page's word, and a click anywhere in it would otherwise let its script send what it read to any address. The
@@ -622,7 +625,7 @@ type Any = any;
    */
   function openFromPage(m: Any): void {
     const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
-    if (comments.on || activation?.isActive === false) return;
+    if (comments.on || dev.pointing || activation?.isActive === false) return;
     let url: URL;
     try {
       url = new URL(m.url);
@@ -1737,6 +1740,8 @@ type Any = any;
     if (!session?.comments?.available) return;
     on = !!on;
     if (on === comments.on) return;
+    // One of the two takes the page's clicks at a time.
+    if (on) stopPointing(false);
     comments.on = on;
     if (!on) {
       closeCard();
@@ -2002,6 +2007,8 @@ type Any = any;
   const DEV_PHOTOS_MAX = 10;
   const DEV_PHOTO_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
   const DEV_PHOTO_BYTES = 20 * 1024 * 1024;
+  /** The longest of each of a place's texts (the server's limits, dev-notes.ts). */
+  const DEV_PLACE_MAX = { path: 1000, label: 200, detail: 1500 };
   /** What each tab says above its list, before anything of it is read. */
   const DEV_NOTE_OF: Record<DevTab, string> = { voce: DEV_NOTE_READ, notas: 'O que você achou de errado, e o que o agente fez com cada nota.', andamento: DEV_NOTE_WORK };
   const DEV_FAILED: Record<DevTab, string> = {
@@ -2040,6 +2047,10 @@ type Any = any;
     compose: null as DevCompose | null,
     /** The notes already handled are shown. */
     history: false,
+    /** The name of the asking for a place on the page, while the person is choosing one: the page gives it back. */
+    pointing: null as string | null,
+    /** What is shown instead of the panel meanwhile. */
+    pointBar: null as HTMLElement | null,
     open: false,
     /** Numbers the reads: only the latest one draws. */
     read: 0,
@@ -2231,6 +2242,7 @@ type Any = any;
    */
   function closeDev(refocus: boolean): void {
     if (!dev.open || !dev.panel || !dev.button) return;
+    stopPointing(false);
     const hadFocus = devHasFocus();
     dev.open = false;
     dev.read++;
@@ -2492,6 +2504,10 @@ type Any = any;
     strip: HTMLElement;
     add: HTMLButtonElement;
     file: HTMLInputElement;
+    /** The place on the page the note is about, the button that asks for it, and the line that says it. */
+    place: DevNotePlace | null;
+    point: HTMLButtonElement;
+    placeLine: HTMLElement;
     /** Says pictures cannot be added here, where they cannot. */
     noPhotos: HTMLElement;
     /** The server's word on whether a note may hold pictures here. */
@@ -2528,6 +2544,11 @@ type Any = any;
     const add = devEl('button', '', 'Adicionar foto') as HTMLButtonElement;
     add.type = 'button';
     add.id = 'devPhotoAdd';
+    const point = devEl('button', '', 'Apontar na página') as HTMLButtonElement;
+    point.type = 'button';
+    point.id = 'devPoint';
+    const placeLine = devEl('p', 'dev-place');
+    placeLine.hidden = true;
     const file = devEl('input', '') as HTMLInputElement;
     file.type = 'file';
     file.accept = DEV_PHOTO_TYPES.join(',');
@@ -2535,8 +2556,9 @@ type Any = any;
     // Opened by the button, which is what the keyboard and a screen reader reach.
     file.hidden = true;
     const noPhotos = devEl('p', 'dev-meta', 'Aqui não dá para pôr fotos: este artefato não guarda arquivos (assets). A nota vai só com o texto.');
-    const out: DevCompose = { form, field, submit, said, photos: [], strip, add, file, noPhotos, photosOn: false, sending: false };
+    const out: DevCompose = { form, field, submit, said, photos: [], strip, add, file, place: null, point, placeLine, noPhotos, photosOn: false, sending: false };
     add.addEventListener('click', () => file.click());
+    point.addEventListener('click', () => startPointing(out));
     file.addEventListener('change', () => {
       addDevPhotos(out, [...(file.files ?? [])]);
       // The same file can be chosen again after it is removed.
@@ -2562,17 +2584,98 @@ type Any = any;
     });
     submit.addEventListener('click', () => void sendDevNote(out));
     const row = devEl('div', 'dev-compose-row');
-    row.append(add, submit);
-    form.append(field, strip, row, noPhotos, file, said);
+    row.append(point, add, submit);
+    form.append(field, placeLine, strip, row, noPhotos, file, said);
     syncDevCompose(out);
     return out;
   }
 
   /** The form's controls as they are now: off while a note is on its way, and the picture button only where pictures are taken. */
   function syncDevCompose(made: DevCompose): void {
-    made.field.disabled = made.submit.disabled = made.add.disabled = made.sending;
+    made.field.disabled = made.submit.disabled = made.add.disabled = made.point.disabled = made.sending;
     made.add.hidden = !made.photosOn;
     made.noPhotos.hidden = made.photosOn;
+    made.placeLine.hidden = !made.place;
+    made.placeLine.replaceChildren();
+    if (!made.place) return;
+    const drop = devEl('button', '', 'Tirar o lugar') as HTMLButtonElement;
+    drop.type = 'button';
+    drop.disabled = made.sending;
+    drop.addEventListener('click', () => {
+      made.place = null;
+      syncDevCompose(made);
+      made.point.focus();
+    });
+    made.placeLine.append(devEl('b', '', 'Onde: '), made.place.label, ' ', drop);
+  }
+
+  /**
+   * Asks the person for a place on the page: the panel steps aside (on a narrow screen it covers the page), a bar says
+   * what to do, and the page answers with the element clicked, or the focused one on Enter. Esc or Cancelar gives up.
+   */
+  function startPointing(made: DevCompose): void {
+    if (made.sending || dev.pointing || !dev.open || !dev.panel || !frame) return;
+    if (!ready) {
+      made.said.textContent = 'A página ainda não abriu. Espere e tente de novo.';
+      return;
+    }
+    setMode(false);
+    made.said.textContent = '';
+    dev.pointing = crypto.randomUUID();
+    if (!dev.pointBar) {
+      const bar = (dev.pointBar = devEl('div', 'dev-point'));
+      bar.id = 'devPointBar';
+      bar.lang = 'pt-BR';
+      const text = devEl('p', '');
+      text.setAttribute('role', 'status');
+      const cancel = devEl('button', '', 'Cancelar') as HTMLButtonElement;
+      cancel.type = 'button';
+      cancel.addEventListener('click', () => stopPointing(true));
+      bar.append(text, cancel);
+      document.body.append(bar);
+    }
+    dev.pointBar.hidden = false;
+    // Said once the bar is shown, so it is read out.
+    (dev.pointBar.children[0] as HTMLElement).textContent = 'Clique no lugar da página que está com problema. Pelo teclado: Tab até ele e Enter. Esc cancela.';
+    dev.panel.hidden = true;
+    toPage({ __open_artifacts_point: true, on: true, nonce: dev.pointing });
+    frame.focus();
+  }
+
+  /** Ends the asking, if one is under way, and shows the panel again; `refocus`: the focus goes back to its button. */
+  function stopPointing(refocus: boolean): void {
+    if (!dev.pointing) return;
+    dev.pointing = null;
+    toPage({ __open_artifacts_point: true, on: false });
+    if (dev.pointBar) dev.pointBar.hidden = true;
+    if (!dev.panel || !dev.open) return;
+    dev.panel.hidden = false;
+    if (!refocus) return;
+    if (dev.tab === 'notas' && dev.compose && dev.body?.contains(dev.compose.form)) dev.compose.point.focus();
+    else dev.panel.focus();
+  }
+
+  /**
+   * The page's answer: the place, or that the person gave up. The page's own script could send one too, so it counts
+   * only for the asking under way, is cut to the server's limits, and does no more than fill the draft, as text.
+   */
+  function onPointed(m: Any): void {
+    if (!dev.pointing || m.nonce !== dev.pointing) return;
+    const raw = isObj(m.place) ? m.place : null;
+    const label = typeof raw?.label === 'string' ? raw.label.trim().slice(0, DEV_PLACE_MAX.label) : '';
+    if (dev.compose && raw && label) {
+      const share = (v: unknown): number => (typeof v === 'number' && v >= 0 && v <= 1 ? v : 0.5);
+      dev.compose.place = {
+        // A selector cut short would name another element.
+        path: typeof raw.path === 'string' && raw.path.length <= DEV_PLACE_MAX.path ? raw.path : '',
+        x: share(raw.x),
+        y: share(raw.y),
+        label,
+        detail: typeof raw.detail === 'string' ? raw.detail.slice(0, DEV_PLACE_MAX.detail) : '',
+      };
+      syncDevCompose(dev.compose);
+    }
+    stopPointing(true);
   }
 
   /** Adds pictures to the note being written. One that cannot be taken is left out, and it is said why. */
@@ -2672,7 +2775,7 @@ type Any = any;
     if (uploaded) {
       const photos = made.photos.map((photo) => photo.id);
       try {
-        const r = await fetch(api('dev/notes'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ text, ...(photos.length ? { photos } : {}) }) });
+        const r = await fetch(api('dev/notes'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ text, ...(photos.length ? { photos } : {}), ...(made.place ? { place: made.place } : {}) }) });
         status = r.status;
         if (!r.ok) code = String(((await r.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code ?? '');
       } catch {
@@ -2681,6 +2784,7 @@ type Any = any;
     }
     made.sending = false;
     for (const photo of made.photos) photo.state = '';
+    if (status === 200) made.place = null;
     syncDevCompose(made);
     if (status === 403 && code !== 'not_granted') return devRefused();
     if (status === 200) {
@@ -2712,6 +2816,11 @@ type Any = any;
     const head = devEl('p', 'dev-meta');
     head.append(devEl('b', `dev-status dev-status-${note.status}`, DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new), when ? ` · escrita em ${when}` : '');
     row.append(head, devEl('p', 'dev-detail', note.text));
+    if (note.place) {
+      const where = devEl('p', 'dev-place');
+      where.append(devEl('b', '', 'Onde: '), note.place.label);
+      row.append(where);
+    }
     if (note.photos.length) {
       const strip = devEl('ul', 'dev-photos');
       strip.setAttribute('aria-label', 'Fotos da nota');
@@ -2904,6 +3013,7 @@ type Any = any;
     if (session) delete session.dev;
     dev.drafts.clear();
     if (dev.compose) dropDevPhotos(dev.compose);
+    stopPointing(false);
     dev.compose = null;
     syncDev();
   }
@@ -2992,7 +3102,8 @@ type Any = any;
   };
   document.addEventListener('keydown', (ev) => {
     // Esc in the Dev panel closes it and gives the focus back to its button; anywhere else, as before.
-    if (ev.key === 'Escape' && devHasFocus()) closeDev(true);
+    if (ev.key === 'Escape' && dev.pointing) stopPointing(true);
+    else if (ev.key === 'Escape' && devHasFocus()) closeDev(true);
     else if (ev.key === 'Escape') onEscape();
     else if (session?.comments?.available && !document.fullscreenElement && isCommentShortcut(ev)) {
       ev.preventDefault();

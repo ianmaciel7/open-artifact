@@ -185,6 +185,8 @@ interface Shell {
   /** The bodies of the answers the shell POSTed, as sent. */
   answers: Any[];
   toPage: Any[];
+  /** A message from the page. */
+  fromPage(m: Record<string, unknown>): void;
   /** What the shell sent to the outer Shell (when it has one). */
   toOuter: Any[];
   /** A message from the outer Shell. */
@@ -373,6 +375,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     fetched,
     answers,
     toPage,
+    fromPage: (m) => winListeners.get('message')?.forEach((fn) => fn({ data: m, source: pageWin, origin: CONTENT })),
     toOuter,
     fromOuter,
     reportedDev: () => toOuter.filter((m) => m.openArtifacts === 'chrome_report').at(-1)?.report?.dev,
@@ -1433,7 +1436,7 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     field(shell)!.type_('Two');
     submit(shell).click();
     await shell.until(() => /Não foi possível enviar a foto 2/.test(said(shell)), 'the failure');
-    assert.deepEqual(sent, []);
+    assert.equal(sent.length, 0);
     assert.equal(field(shell)!.value, 'Two');
     assert.equal(chosen(shell).length, 2);
     submit(shell).click();
@@ -1462,5 +1465,96 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     submit(plain).click();
     await plain.until(() => sent.length === 1, 'the note');
     assert.deepEqual(sent, [{ text: 'Only words' }]);
+  });
+
+  // ---- a place on the page ----
+
+  const PLACE = { path: '#save', x: 0.25, y: 0.5, label: 'button "Save"', detail: 'selector #save' };
+  const pointBar = (shell: Shell): El | undefined => shell.body.all().find((e) => e.id === 'devPointBar');
+  const asked = (shell: Shell): Any => shell.toPage.filter((m) => m.__open_artifacts_point).at(-1);
+  /** Presses "Apontar na página", the page being ready; the name of the asking. */
+  const point = (shell: Shell): string => {
+    shell.fromPage({ __frame_ready: true });
+    form(shell).all().find((e) => e.id === 'devPoint')!.click();
+    assert.equal(asked(shell).on, true);
+    return asked(shell).nonce;
+  };
+
+  it('pointing: the panel steps aside, the page is asked, and the place goes with the note and shows on it', async () => {
+    const sent: Any[] = [];
+    let list: unknown[] = [];
+    const shell = await opened({
+      notes: () => notes(list),
+      note: (b) => {
+        sent.push(b);
+        list = [note(1, { text: b.text, place: b.place })];
+        return json({ id: 'n1', createdAt: 1 });
+      },
+    });
+    field(shell)!.type_('It jumps');
+    const nonce = point(shell);
+    assert.equal(shell.panel()!.shown, false, 'nothing of the page is covered');
+    assert.equal(pointBar(shell)!.shown, true);
+    assert.equal(shell.doc.activeElement, shell.frame, 'keys go to the page');
+    // Another asking's answer, or one with no name, is nothing.
+    shell.fromPage({ __open_artifacts_pointed: true, nonce: 'other', place: PLACE });
+    shell.fromPage({ __open_artifacts_pointed: true, place: PLACE });
+    assert.equal(shell.panel()!.shown, false);
+    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: PLACE });
+    assert.equal(shell.panel()!.shown, true);
+    assert.equal(pointBar(shell)!.shown, false);
+    assert.equal(asked(shell).on, false);
+    assert.equal((shell.doc.activeElement as El).id, 'devPoint', 'the focus is back in the form');
+    assert.equal(field(shell)!.value, 'It jumps');
+    assert.match(form(shell).textContent, /Onde: button "Save"/);
+    assert.deepEqual(posts(shell), [], 'pointing writes nothing');
+    // Late, once the asking is over: nothing.
+    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: { ...PLACE, label: 'late' } });
+    assert.doesNotMatch(form(shell).textContent, /late/);
+
+    submit(shell).click();
+    await shell.until(() => rows(shell).length === 1, 'the note');
+    assert.deepEqual(sent, [{ text: 'It jumps', place: PLACE }]);
+    assert.match(rows(shell)[0]!.textContent, /Onde: button "Save"/);
+    assert.doesNotMatch(form(shell).textContent, /Onde:/, 'the next note starts with no place');
+  });
+
+  it('pointing ends with Esc, Cancelar, the page’s own Esc, a reload, or the panel’s close; no place is taken and links stay shut meanwhile', async () => {
+    const shell = await opened({ notes: () => notes([]) });
+    const ended = (why: string): void => {
+      assert.equal(pointBar(shell)!.shown, false, why);
+      assert.equal(asked(shell).on, false, why);
+      assert.doesNotMatch(form(shell).textContent, /Onde:/, why);
+    };
+    point(shell);
+    shell.key(ESC);
+    ended('Esc');
+    assert.equal(shell.panel()!.shown, true, 'Esc ends the pointing, not the panel');
+    point(shell);
+    pointBar(shell)!.all().find((e) => e.tagName === 'BUTTON')!.click();
+    ended('Cancelar');
+    const nonce = point(shell);
+    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: null });
+    ended('Esc in the page');
+    point(shell);
+    shell.fromPage({ __frame_connect: true });
+    ended('the page loaded again');
+    assert.equal(shell.panel()!.shown, true);
+    point(shell);
+    shell.panel()!.all().find((e) => e.id === 'devClose')!.click();
+    assert.equal(pointBar(shell)!.shown, false);
+    assert.equal(shell.panel()!.shown, false);
+  });
+
+  it('what the page answers is cut to the limits, and a place without a name is none', async () => {
+    const sent: Any[] = [];
+    const shell = await opened({ notes: () => notes([]), note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })) });
+    shell.fromPage({ __open_artifacts_pointed: true, nonce: point(shell), place: { ...PLACE, label: ' ' } });
+    assert.doesNotMatch(form(shell).textContent, /Onde:/);
+    shell.fromPage({ __open_artifacts_pointed: true, nonce: point(shell), place: { path: 'p'.repeat(1001), x: 7, y: 'no', label: 'l'.repeat(900), detail: 'd'.repeat(9000), more: 1 } });
+    field(shell)!.type_('Long');
+    submit(shell).click();
+    await shell.until(() => sent.length === 1, 'the note');
+    assert.deepEqual(sent[0].place, { path: '', x: 0.5, y: 0.5, label: 'l'.repeat(200), detail: 'd'.repeat(1500) });
   });
 });
