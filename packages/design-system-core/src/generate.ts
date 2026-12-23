@@ -12,6 +12,7 @@
 
 import { componentProps } from './props.ts';
 import { parseTokensFile } from './edit.ts';
+import { sha256Hex } from './sha256.ts';
 import { buildManifest, COMPONENT_NAME, hasMarker, indexVersionProblem, listAssets, listComponents, listSections, parseCardMarker, normalizeSystemIndex, parseBundleHeader, type SystemIndex, type SystemManifest } from './system.ts';
 import { compileTokensCss, normalizeTokens, type NormalizedTokens } from './tokens.ts';
 
@@ -382,9 +383,11 @@ export function buildApiCards(input: GenerateInput): Record<string, string> {
 const FIXED_CARDS = new Set(['api/README.md', 'api/tokens.md', 'api/assets.md', 'api/icons.md']);
 
 /**
- * True for a path {@link generateSystemFiles} writes: `tokens.css`, `manifest.json` and the `api/` cards it makes
- * (fixed cards, `api/components/<Comp>.md`, `api/assets/<group>.md`). Any other file under `api/` (notes brought
- * with an imported system, a picture) is a person's: never regenerated, never removed.
+ * True for a path {@link generateSystemFiles} may write: `tokens.css`, `manifest.json` and the names of the `api/`
+ * cards it makes (fixed cards, `api/components/<Comp>.md`, `api/assets/<group>.md`). Any other file under `api/`
+ * (notes brought with an imported system, a picture) is a person's: never regenerated, never removed. A name alone
+ * does not make a file the generator's: a stale card at such a name is removed only as
+ * {@link generateSystemFiles} says.
  */
 export function isGeneratedPath(path: string): boolean {
   if (path === 'tokens.css' || path === 'manifest.json' || FIXED_CARDS.has(path)) return true;
@@ -393,26 +396,39 @@ export function isGeneratedPath(path: string): boolean {
   return /^api\/assets\/[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?\.md$/.test(path);
 }
 
+/** True for a card named after the system (`api/components/<Comp>.md`, `api/assets/<group>.md`), not a fixed one. */
+function isNamedCard(path: string): boolean {
+  return /^api\/(?:components|assets)\/[^/]+\.md$/.test(path);
+}
+
+/** The named cards among `cards`, each with the SHA-256 of what was written: `manifest.json`'s `cards`. */
+function cardRecord(cards: Record<string, string>): Record<string, string> {
+  const record: Record<string, string> = {};
+  for (const path of Object.keys(cards).filter(isNamedCard).sort()) record[path] = sha256Hex(cards[path]!);
+  return record;
+}
+
 /**
- * Whether a stale card at a generated name was written by a generate, by what the previous `manifest.json` says it
- * listed: a component card for a component it named, an asset card for an asset group it named. A file at such a
- * name that the last generate never wrote (notes brought by an import, `api/components/Notes.md`) is a person's and is
- * kept. Without a readable previous manifest that lists components, nothing proves either way, and the card name alone
- * decides, as it always has. Fixed cards (`api/README.md`, `api/icons.md`…) are always the generator's.
+ * Whether a stale card may be removed. A fixed card (`api/assets.md`, `api/icons.md`…) is always the generator's. A
+ * card named after a component or asset group is removed only when the previous `manifest.json` recorded it in
+ * `cards` (the generator wrote it) and its text is still what was written then: its SHA-256 is that record's, read
+ * from `files` or, for a path listed but not read, from `hashes`. Anything else at such a name (notes an import put
+ * there, `api/assets/Logos-2.md` the generator never produced, a card a person edited, a card a manifest from before
+ * `cards` named only by its component or group) is kept: nothing proves it is the generator's.
  */
-function wroteStaleCard(previous: Partial<SystemManifest> | undefined): (path: string) => boolean {
-  if (!previous || !Array.isArray(previous.components)) return () => true;
-  const names = (list: unknown): string[] => Array.isArray(list)
-    ? list.flatMap((entry) => entry && typeof entry === 'object' && typeof (entry as { name?: unknown }).name === 'string' ? [(entry as { name: string }).name] : [])
-    : [];
-  const components = new Set(names(previous.components));
-  const slugs = new Set(names(previous.assetGroups).map((name) => assetCardSlug(name).toLowerCase()));
+function removableStaleCard(
+  previous: Partial<SystemManifest> | undefined,
+  files: ReadonlyMap<string, string>,
+  hashes: Readonly<Record<string, string>>,
+): (path: string) => boolean {
+  const record = previous?.cards && typeof previous.cards === 'object' && !Array.isArray(previous.cards) ? previous.cards : {};
   return (path) => {
-    const component = /^api\/components\/([^/]+)\.md$/.exec(path);
-    if (component) return components.has(component[1]!);
-    const asset = /^api\/assets\/([^/]+)\.md$/.exec(path);
-    if (asset) return slugs.has(asset[1]!.toLowerCase()) || slugs.has(asset[1]!.replace(/-\d+$/, '').toLowerCase());
-    return true;
+    if (!isNamedCard(path)) return true;
+    const written = Object.hasOwn(record, path) ? record[path] : undefined;
+    if (typeof written !== 'string') return false;
+    const text = files.get(path);
+    const now = text !== undefined ? sha256Hex(text) : Object.hasOwn(hashes, path) ? hashes[path] : undefined;
+    return typeof now === 'string' && now.toLowerCase() === written.toLowerCase();
   };
 }
 
@@ -438,17 +454,21 @@ export interface GenerateFilesInput {
   /**
    * Paths known to exist whose text `files` may lack (the page lists every
    * file but reads `api/` cards only when opened). Stale `api/` cards among
-   * them are removed too.
+   * them are removed too, when {@link GenerateFilesInput.hashes} proves them
+   * unchanged.
    */
   listed?: Iterable<string>;
+  /** SHA-256 (hex) of listed files whose text `files` lacks, as the listing gives them. */
+  hashes?: Readonly<Record<string, string>>;
 }
 
 /**
  * Every generated file as it should be now: `tokens.css`, `manifest.json`,
  * the `api/` cards and the README with its usage block. `null` removes a
- * file (an `api/` card of a component or asset group that is gone and that
- * the previous `manifest.json` listed; other files under `api/` are left
- * alone, see {@link isGeneratedPath}). `manifest.json` comes last. Returns
+ * file (an `api/` card of a component or asset group that is gone, which
+ * the previous `manifest.json` recorded in `cards` as written and which is
+ * unchanged since; other files under `api/` are left alone, see
+ * {@link isGeneratedPath}). `manifest.json` comes last. Returns
  * nothing when there is no readable index, when the index is not yet a
  * system kept in files, or when it is of a later version than this one
  * reads ({@link isGeneratableIndex}): nothing is written over a legacy
@@ -461,7 +481,7 @@ export interface GenerateFilesInput {
  * The page calls this on every save; `open-artifacts generate` calls it for
  * agents that edited files with the page closed. Both write the same bytes.
  */
-export function generateSystemFiles({ files, fallbackTitle, listed = [] }: GenerateFilesInput): Record<string, string | null> {
+export function generateSystemFiles({ files, fallbackTitle, listed = [], hashes = {} }: GenerateFilesInput): Record<string, string | null> {
   const out: Record<string, string | null> = {};
   const indexText = files.get('design-system.json');
   if (indexText === undefined) return out;
@@ -487,14 +507,14 @@ export function generateSystemFiles({ files, fallbackTitle, listed = [] }: Gener
   } catch {
     previous = undefined;
   }
-  // Written last, in this order: a run stopped part way keeps the previous manifest, which still proves which stale
-  // cards the generator wrote, so running it again removes them.
-  const manifest = `${JSON.stringify(buildManifest(index, files, previous), null, 2)}\n`;
-
   const cards = buildApiCards(input);
-  const wrote = wroteStaleCard(previous);
+  // Written last, in this order: a run stopped part way keeps the previous manifest, which still records the stale
+  // cards the generator wrote, so running it again removes them.
+  const manifest = `${JSON.stringify({ ...buildManifest(index, files, previous), cards: cardRecord(cards) }, null, 2)}\n`;
+
+  const removable = removableStaleCard(previous, files, hashes);
   for (const path of [...files.keys(), ...listed]) {
-    if (isGeneratedPath(path) && path.startsWith('api/') && !(path in cards) && wrote(path)) out[path] = null;
+    if (isGeneratedPath(path) && path.startsWith('api/') && !(path in cards) && removable(path)) out[path] = null;
   }
   Object.assign(out, cards);
   if (error) {

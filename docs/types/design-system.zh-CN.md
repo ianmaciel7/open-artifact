@@ -69,7 +69,7 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./brand     # 放
   - `project/README.md`（及可选 `*.md` 章节）— 品牌手册；不要改动 `<!-- open-artifacts:usage -->` 自动生成块内部。保存时只替换完整的块（开始与结束标记各占一行，且不在代码围栏或缩进代码块内）；缺少结束标记的开始标记之后的文字会原样保留，`check` 会对此给出警告。若 README 中有未闭合的代码围栏，保存时会原样保留 README（否则生成块会落入围栏内），`check` 会一直警告，直到围栏闭合。生成块使用 README 自身的换行符写入（CRLF 的 README 仍保持 CRLF）。已发布系统中没有标记的生成尾部（一条 `---` 分隔线，后接 `## Consuming this system (generated — do not edit)`）只会被移除到第一个未标注为生成内容的 `#` 或 `##` 标题为止，其后的说明会保留。
   - `project/components/<Comp>/` — `preview.html`、`README.md`、`<Comp>.d.ts`，以及 `components/bundle.js`、`bundle.css`、`index.d.ts`、`lib/*.js` 和 `components/Cover/preview.html`。
   - `project/assets/<Group>/<file>` 与 `project/fonts/<file>` — 优先保存为真实文件而非上传项，便于其他作品安装时完整复制。
-  - **自动生成文件（禁止手写）**：`tokens.css`、`manifest.json`、`api/*` 卡片。过时的卡片仅在上一个 `manifest.json` 列出了其组件或资源组时才会被移除；`api/` 下的其他文件（例如随导入系统带来的说明，即使使用了卡片的名称，如 `api/components/Notes.md`）会保留。索引没有标记时（清理前的旧版系统）不会生成任何内容。
+  - **自动生成文件（禁止手写）**：`tokens.css`、`manifest.json`、`api/*` 卡片。过时的组件或资源组卡片，仅当上一个 `manifest.json` 在 `cards` 中记录了它（上次生成写入的卡片，各附其文本的 SHA-256）且此后未被修改时才会被移除；`api/` 下的其他文件（例如随导入系统带来的说明，即使使用了卡片的名称，如 `api/components/Notes.md` 或 `api/assets/Logos-2.md`；被人编辑过的卡片；`cards` 出现之前的卡片）会保留。索引没有标记时（清理前的旧版系统）不会生成任何内容。
 - **来自 claude.ai**：claude.ai 上公开分享的设计系统，用 `Artifact {action: "import", source: "https://claude.ai/artifact/<id>"}` 就能变成一个 design-system 作品；有素材没搬过来时，结果的 `notes` 会写明（见[把 claude.ai 上的设计系统搬过来](#把-claudeai-上的设计系统搬过来)）。
 
 ### 常用工作流与命令
