@@ -57,3 +57,35 @@ test('synthetic Claude and ChatGPT reconnect and reply without copying a duplica
     rmSync(dir, { recursive: true });
   }
 });
+
+test('a stale unacknowledged copy never redelivers a message already acknowledged by another copy', () => {
+  const acked = { ...message, acknowledgedIds: ['chatgpt'] };
+  // Reconnect merges a cached copy (read before the ack) with the server's current one, in either order.
+  assert.deepEqual(pendingChatDeliveries([acked, message], thread, 'chatgpt'), []);
+  assert.deepEqual(pendingChatDeliveries([message, acked], thread, 'chatgpt'), []);
+  // Another recipient's receipt is independent: gemini still has the message once.
+  assert.deepEqual(pendingChatDeliveries([acked, message], thread, 'gemini').map((r) => r.id), [message.id]);
+});
+
+test('copies of one message ID that disagree on thread or recipients deliver nothing', () => {
+  const moved = { ...message, threadId: 'other-thread' };
+  assert.deepEqual(pendingChatDeliveries([moved, message], thread, 'chatgpt'), []);
+  assert.deepEqual(pendingChatDeliveries([message, moved], thread, 'chatgpt'), []);
+  const widened = { ...message, recipientIds: [...message.recipientIds, 'claude'] };
+  assert.deepEqual(pendingChatDeliveries([message, widened], thread, 'claude'), []);
+  assert.deepEqual(pendingChatDeliveries([widened, message], thread, 'claude'), []);
+  assert.deepEqual(pendingChatDeliveries([message, widened], thread, 'chatgpt'), []);
+  // The same recipients listed in another order are the same message.
+  const reordered = { ...message, recipientIds: [...message.recipientIds].reverse() };
+  assert.deepEqual(pendingChatDeliveries([message, reordered], thread, 'chatgpt'), [message]);
+  // A record for this recipient in another thread does not hide an unrelated message here.
+  const next = { ...message, id: 'message-second' };
+  assert.deepEqual(pendingChatDeliveries([moved, message, next], thread, 'chatgpt').map((r) => r.id), [next.id]);
+});
+
+test('replay keeps first-seen order and returns one copy per message', () => {
+  const second = { ...message, id: 'message-second' };
+  const third = { ...message, id: 'message-third' };
+  assert.deepEqual(pendingChatDeliveries([second, message, second, third, message], thread, 'chatgpt')
+    .map((r) => r.id), [second.id, message.id, third.id]);
+});
