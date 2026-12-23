@@ -340,6 +340,51 @@ describe('MCP tools', () => {
     assert.equal(made.length, 1);
   });
 
+  it('refuses a ZIP attachment that would unpack past the native package bounds, before unpacking, and lets the key retry', async (t) => {
+    const folder = await host.catalog.createFolder({ name: 'Archive bomb destination', createdBy: ada.id });
+    const fixture = fileURLToPath(new URL('../../../test-artifacts/whiteboard/elements', import.meta.url));
+    const entries = await archiveEntries(fixture);
+    const top = entries[0]!.name.split('/')[0]!;
+    const mtime = new Date('2026-01-01T00:00:00Z');
+    const zipOf = async (extra: typeof entries): Promise<Buffer> => {
+      const chunks: Buffer[] = [];
+      await writeZip([...entries, ...extra], async (chunk) => { chunks.push(chunk); });
+      return Buffer.concat(chunks);
+    };
+    // A zip bomb: a real whiteboard plus three files of 6 MiB of zeros, each within the per-file limit, a few KiB packed
+    // and 18 MiB unpacked, past the 16 MiB a native TAR.GZ attachment may unpack to.
+    const pad = Buffer.alloc(6 * 1024 * 1024);
+    const bomb = await zipOf([0, 1, 2].map((n) => ({ name: `${top}/project/pad-${n}.bin`, file: '', data: pad, size: pad.byteLength, mode: 0o644, mtime })));
+    assert.ok(bomb.byteLength < 1024 * 1024, `packed ${bomb.byteLength} bytes`);
+    const fine = await zipOf([]);
+    const made: string[] = [];
+    const oldServices = host.services.archiveImports;
+    host.services.archiveImports = {
+      events: host.services.events,
+      typeInfo: (type) => host.services.types.get(type),
+      unpack: async (id, body, format) => {
+        made.push(id);
+        return importArtifactArchive(join(host.dataDir, 'artifacts', id), id, body, [], { tarGzip: format === 'tar.gz' });
+      },
+    };
+    t.after(() => { host.services.archiveImports = oldServices; });
+    let body: Buffer = bomb;
+    t.mock.method(host.services.cimd, 'fetch', async () => new Response(new Uint8Array(body), { headers: { 'content-type': 'application/zip' } }));
+    const chosen = { library_folder: folder.id, idempotency_key: 'native-zip-bomb', file: { file_id: 'file_bomb', download_url: 'https://files.oaiusercontent.com/zip?signature=bomb-no-echo', mime_type: 'application/zip' } };
+    const refused = await host.tool(adaToken, 'ArtifactImportFile', chosen);
+    const error = refused.error as { code: string; message: string; fix?: string };
+    assert.equal(error.code, 'too_large', JSON.stringify(refused));
+    assert.match(String(error.fix), /private upload/);
+    assert.doesNotMatch(JSON.stringify(refused), /bomb-no-echo|signature/);
+    assert.deepEqual(made, [], 'nothing is unpacked');
+    // The refusal claimed nothing: the same key imports the person's real archive afterwards.
+    body = fine;
+    const retried = await host.tool(adaToken, 'ArtifactImportFile', chosen);
+    assert.equal(retried.error, undefined, JSON.stringify(retried));
+    assert.equal(retried.replayed, false);
+    assert.equal(made.length, 1);
+  });
+
   it('writes a package from a GitHub release in one batch, owner only, pinned by its SHA-256', async (t) => {
     const artifact = await host.artifact(ada, { 'project/old.txt': 'old', 'project/keep.txt': 'keep' }, { type: 'design' });
     const url = 'open-artifacts://artifact/' + artifact.id;
