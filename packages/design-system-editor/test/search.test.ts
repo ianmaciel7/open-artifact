@@ -102,6 +102,55 @@ describe('design system search', () => {
   });
 });
 
+describe('searching components as the catalog shows them (#59, T59-2)', () => {
+  const CATALOG = modelOf({
+    'components/Button/preview.html': '<div></div>\n',
+    'components/Button/README.md': '# Button\n\nStarts an action.\n',
+    'components/Button/Button.d.ts': [
+      'export interface ButtonProps {',
+      "  /** How loud the button is. */",
+      "  variant?: 'primary' | 'ghost';",
+      "  size?: 'sm' | 'lg';",
+      '  onClick?: () => void;',
+      '}',
+    ].join('\n'),
+    'components/Badge/preview.html': '<!-- @dsCard group="Status" subtitle="Counts and labels" -->\n<div></div>\n',
+    'components/Landing/preview.html': '<!-- @dsCard page -->\n<main></main>\n',
+  });
+  const components = (query: string) => searchSystem(CATALOG, query).hits.filter((hit) => hit.section === 'components');
+
+  it('names each component by the group its catalog heading shows, default groups included', () => {
+    assert.deepEqual(components('Button').map((hit) => hit.detail), ['Components']);
+    assert.deepEqual(components('Landing').map((hit) => hit.detail), ['Pages']);
+    assert.deepEqual(components('Badge').map((hit) => hit.detail), ['Status']);
+  });
+
+  it('finds the members of a default group by its heading', () => {
+    assert.deepEqual(components('pages').map((hit) => hit.label), ['Landing']);
+  });
+
+  it('finds a component by the subtitle its card shows', () => {
+    assert.deepEqual(components('labels').map((hit) => hit.label), ['Badge']);
+  });
+
+  it('finds a component by a variant or prop its type declares, and says which', () => {
+    const ghost = components('ghost');
+    assert.deepEqual(ghost.map((hit) => [hit.label, hit.detail]), [['Button', 'Components · variant: ghost']]);
+    assert.deepEqual(components('size').map((hit) => [hit.label, hit.detail]), [['Button', 'Components · size']]);
+    assert.deepEqual(components('onclick').map((hit) => hit.label), ['Button'], 'a callback prop is a prop too');
+    assert.equal(ghost[0]!.anchor, anchorId('component', 'Button'));
+  });
+
+  it('keeps a name match ahead of a component that only declares the word', () => {
+    const model = modelOf({
+      'components/Ghost/preview.html': '<div></div>\n',
+      'components/Button/preview.html': '<div></div>\n',
+      'components/Button/Button.d.ts': "export interface ButtonProps { variant?: 'primary' | 'ghost' }",
+    });
+    assert.deepEqual(searchSystem(model, 'ghost').hits.filter((hit) => hit.section === 'components').map((hit) => hit.label), ['Ghost', 'Button']);
+  });
+});
+
 describe('picking a search hit', () => {
   function view() {
     const log: string[] = [];
