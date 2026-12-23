@@ -2,10 +2,10 @@
 
 import { isApplePlatform, isTextField } from '@openartifactsai/editor-kit';
 import { isComposingKey, shortcutLetter } from '@openartifactsai/ui';
-import { useFiles } from '../state/files.ts';
 import { useView } from '../state/view.ts';
 import { flush } from '../services/sync.ts';
 import { runCollabShortcut } from '../services/collab.ts';
+import { redo, undo } from '../services/edit.ts';
 
 const IS_MAC = isApplePlatform();
 
@@ -51,11 +51,11 @@ export function installKeyboard(): () => void {
     if (isTextField(event.target)) return;
     if (mod && key === 'z') {
       event.preventDefault();
-      if (event.shiftKey) useFiles.getState().redoStep();
-      else useFiles.getState().undoStep();
+      if (event.shiftKey) redo();
+      else undo();
     } else if (mod && key === 'y') {
       event.preventDefault();
-      useFiles.getState().redoStep();
+      redo();
     } else if (key === 'escape') {
       const view = useView.getState();
       if (view.composer) view.closeComposer();

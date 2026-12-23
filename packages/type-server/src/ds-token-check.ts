@@ -1,4 +1,4 @@
-import { compileTokensCss, normalizeTokens } from '@openartifactsai/design-system-core';
+import { compileTokensCss, normalizeTokens, tokensCssDeclarations } from '@openartifactsai/design-system-core';
 import type { CheckFinding } from './types.ts';
 
 const generatedHeader = /^\/\* [^\r\n]* — generated from tokens\.json \*\/\r?\n/;
@@ -32,6 +32,68 @@ export function installedTokenFindings(files: ReadonlyMap<string, string>): Chec
     } else if (payload(css) !== payload(compileTokensCss(normalizeTokens(raw).tokens))) {
       findings.push({ file: base + 'tokens.css', level: 'warning', message: 'Installed token drift: generated tokens.css does not match this copy’s tokens.json. Review the source and refresh the installed copy together; check did not change any files.' });
     }
+  }
+  findings.push(...tokenCollisionFindings(files, [...seen]));
+  return findings;
+}
+
+/** A `tokens.css` link to an installed copy: `ds/<folder>/tokens.css`, after any number of `../`. */
+const tokensLink = /<link\b[^>]*\bhref\s*=\s*["'](?:\.\.\/)*(?:\.\/)?ds\/([a-z0-9][a-z0-9_-]{0,63})\/tokens\.css["'][^>]*>/gi;
+
+/**
+ * Two installed copies whose `tokens.css` declare one variable or type style
+ * class differently, linked by the same artboard (#69): every name sits on
+ * `:root` (or a bare class) with no namespace, so the copy linked last wins
+ * and the other system's styles quietly change. Only reported where an
+ * artboard links both; nothing is renamed, merged or chosen.
+ */
+function tokenCollisionFindings(files: ReadonlyMap<string, string>, namespaces: readonly string[]): CheckFinding[] {
+  const recorded = new Set(namespaces);
+  const declarations = new Map<string, Map<string, string> | null>();
+  const declarationsOf = (namespace: string): Map<string, string> | null => {
+    if (!declarations.has(namespace)) {
+      let tokens: Map<string, string> | null = null;
+      try {
+        const raw = JSON.parse(files.get(`ds/${namespace}/tokens.json`) ?? 'null') as unknown;
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) tokens = tokensCssDeclarations(normalizeTokens(raw).tokens);
+      } catch { /* Reported as a malformed source above. */ }
+      declarations.set(namespace, tokens);
+    }
+    return declarations.get(namespace)!;
+  };
+  const findings: CheckFinding[] = [];
+  for (const [file, text] of files) {
+    if (!file.endsWith('.html') || file.startsWith('ds/')) continue;
+    const linked: string[] = [];
+    for (const match of text.matchAll(tokensLink)) {
+      const namespace = match[1]!.toLowerCase();
+      if (recorded.has(namespace) && !linked.includes(namespace)) linked.push(namespace);
+    }
+    if (linked.length < 2) continue;
+    const names: string[] = [];
+    const between = new Set<string>();
+    for (let i = 0; i < linked.length; i++) {
+      const mine = declarationsOf(linked[i]!);
+      if (!mine) continue;
+      for (let j = i + 1; j < linked.length; j++) {
+        const theirs = declarationsOf(linked[j]!);
+        if (!theirs) continue;
+        for (const [name, value] of mine) {
+          const other = theirs.get(name);
+          if (other === undefined || other === value) continue;
+          if (!names.includes(name)) names.push(name);
+          between.add(linked[i]!).add(linked[j]!);
+        }
+      }
+    }
+    if (!names.length) continue;
+    const shown = names.slice(0, 5).join(', ') + (names.length > 5 ? `, … (${names.length} in all)` : '');
+    const copies = linked.filter((namespace) => between.has(namespace)).map((namespace) => `ds/${namespace}/`).join(' and ');
+    findings.push({
+      file,
+      level: 'warning',
+      message: `Token collision: ${copies} declare ${shown} differently, and this artboard links both tokens.css; the one linked last wins, so the other system's styles change. Ask which system to follow there, or keep the systems on separate artboards; check did not change any files.`,
+    });
   }
   return findings;
 }

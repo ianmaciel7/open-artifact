@@ -24,12 +24,13 @@
  *   in the conflict bar counts with the server's text (`lib/saved-view.ts`).
  */
 
-import { hasMarker, fileRole, generateSystemFiles } from '@openartifactsai/design-system-core';
+import { hasMarker, fileRole, generateSystemFiles, isGeneratedPath } from '@openartifactsai/design-system-core';
 import { isArtifactError, type ConflictPath, type PublishBatch } from '@openartifactsai/runtime';
 import { toast } from '@openartifactsai/ui';
 import { dirtyPaths, fromDisk, isDirty, toDisk, useFiles, type AckFile, type FilesState, type ListedFile } from '../state/files.ts';
 import { deriveModel } from '../state/model.ts';
 import { startRecovery } from './recovery.ts';
+import { keepMine as keepMineIn, saveMineAsCopy as saveMineAsCopyIn, takeTheirs, type ConflictEffects } from '../lib/conflict-choices.ts';
 import { createFileReader } from '../lib/read-retry.ts';
 import { createRemoteChanges, listingChanges } from '../lib/remote-changes.ts';
 import { savedView } from '../lib/saved-view.ts';
@@ -46,9 +47,9 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let saving: Promise<void> | null = null;
 let offlineDelay = 2_000;
 
-/** Files the page writes itself; agents never do. */
+/** Files the page writes itself; agents never do. Other files under `api/` are a person's. */
 export function isGenerated(path: string): boolean {
-  return path === 'tokens.css' || path === 'manifest.json' || path.startsWith('api/');
+  return isGeneratedPath(path);
 }
 
 /** Text files read at load. */
@@ -216,8 +217,8 @@ function generatedFiles(indexText: string | undefined, conflicted: ReadonlySet<s
   const disk = state.server['manifest.json'];
   if (disk !== undefined) files.set('manifest.json', disk);
   const out = generateSystemFiles({ files, fallbackTitle: state.title });
-  // Cards of components that are gone, including ones never loaded.
-  for (const path of Object.keys(state.listing)) if (path.startsWith('api/') && !(path in out)) out[path] = null;
+  // Cards of components that are gone, including ones never loaded; other files under api/ stay.
+  for (const path of Object.keys(state.listing)) if (path.startsWith('api/') && isGeneratedPath(path) && !(path in out)) out[path] = null;
   // The README is rewritten only once its text is here.
   if (model.readme && typeof state.texts[model.readme.path] !== 'string') delete out[model.readme.path];
   return out;
@@ -406,40 +407,21 @@ export async function exitPreview(): Promise<void> {
 /* Conflict choices                                                            */
 /* -------------------------------------------------------------------------- */
 
-/** Takes their version and drops ours. */
-export function takeTheirs(path: string): void {
-  const state = useFiles.getState();
-  const conflict = state.conflicts.find((c) => c.path === path);
-  if (!conflict) return;
-  state.acknowledge({ [path]: conflict.theirs === null ? { hash: null, adopt: true } : { text: conflict.theirs, hash: conflict.theirsHash, adopt: true } });
-  state.resolveConflict(path);
-}
+const conflictEffects: ConflictEffects = {
+  schedule: () => schedule(0),
+  savedCopy: (copy) => toast.add({ title: 'Your version was saved as a copy', description: copy }),
+};
+
+export { takeTheirs };
 
 /** Keeps ours: the next save overwrites theirs. */
 export function keepMine(path: string): void {
-  const state = useFiles.getState();
-  const conflict = state.conflicts.find((c) => c.path === path);
-  if (!conflict) return;
-  state.acknowledge({ [path]: conflict.theirs === null ? { hash: null } : { text: conflict.theirs, hash: conflict.theirsHash } });
-  // A deleted file comes back: make sure the working copy is still ours.
-  if (conflict.mine !== null) useFiles.setState({ texts: { ...useFiles.getState().texts, [path]: conflict.mine } });
-  state.resolveConflict(path);
-  schedule(0);
+  keepMineIn(path, conflictEffects);
 }
 
-/** Saves ours next to theirs (`name (mine).ext`) and takes theirs. */
+/** Saves ours next to theirs (`name-mine.ext`) and takes theirs. */
 export function saveMineAsCopy(path: string): void {
-  const state = useFiles.getState();
-  const conflict = state.conflicts.find((c) => c.path === path);
-  if (!conflict || conflict.mine === null) return;
-  const dot = path.lastIndexOf('.');
-  const stem = dot > path.lastIndexOf('/') ? path.slice(0, dot) : path;
-  const ext = dot > path.lastIndexOf('/') ? path.slice(dot) : '';
-  let copy = `${stem}-mine${ext}`;
-  for (let n = 2; copy in state.listing || typeof state.texts[copy] === 'string'; n++) copy = `${stem}-mine-${n}${ext}`;
-  takeTheirs(path);
-  useFiles.getState().edit({ [copy]: conflict.mine });
-  toast.add({ title: 'Your version was saved as a copy', description: copy });
+  saveMineAsCopyIn(path, conflictEffects);
 }
 
 /* -------------------------------------------------------------------------- */
