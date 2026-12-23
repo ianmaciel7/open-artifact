@@ -206,6 +206,14 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
   /** A snapshot's shell path, as the site's MCP makes it. */
   const snapshotPath = async (artifact: ArtifactRow, principal: Principal, ttlSeconds?: number): Promise<string> =>
     `/page/${encodeURIComponent(await core.signPageToken(core.snapshotTokenClaims({ artifact: artifact.id, principal, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date(), ...(ttlSeconds ? { ttlSeconds } : {}) }), KEYS))}/`;
+  /** Both addresses of a snapshot of `page`, read: the shell's and the page's. */
+  const both = async (path: string, host: string, ver: string): Promise<number[]> => [(await at(page, contentHost(page.id), `${path}api/frame/session`)).status, (await at(page, host, `/_f/${ver}/app.js`)).status];
+  const openSnapshot = async (path: string): Promise<{ host: string; ver: string }> => {
+    const answer = await at(page, contentHost(page.id), `${path}api/frame/session`);
+    assert.equal(answer.status, 200, answer.body);
+    const session = JSON.parse(answer.body) as Record<string, any>;
+    return { host: new URL(session.contentOrigin as string).host, ver: String(session.ver) };
+  };
   const sessionOf = async (artifact: ArtifactRow, principal: Principal, role: ArtifactRole): Promise<Record<string, any>> => {
     const answer = await at(artifact, contentHost(artifact.id), `${await shellPath(artifact, principal, role)}api/frame/session`);
     assert.equal(answer.status, 200, answer.body);
@@ -522,16 +530,9 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
   });
 
   it('a snapshot token ends at its expiry and with its maker\'s edit access, on both addresses; a viewer\'s opens nothing', async () => {
-    const both = async (path: string, host: string, ver: string): Promise<number[]> => [(await at(page, contentHost(page.id), `${path}api/frame/session`)).status, (await at(page, host, `/_f/${ver}/app.js`)).status];
-    const open = async (path: string): Promise<{ host: string; ver: string }> => {
-      const answer = await at(page, contentHost(page.id), `${path}api/frame/session`);
-      assert.equal(answer.status, 200, answer.body);
-      const session = JSON.parse(answer.body) as Record<string, any>;
-      return { host: new URL(session.contentOrigin as string).host, ver: String(session.ver) };
-    };
     for (const who of [bob, cam]) assert.equal((await at(page, contentHost(page.id), `${await snapshotPath(page, user(who))}api/frame/session`)).status, 403);
     const short = await snapshotPath(page, user(ada), 6);
-    const opened = await open(short);
+    const opened = await openSnapshot(short);
     assert.deepEqual(await both(short, opened.host, opened.ver), [200, 200]);
     const table = (): number => Number((live.get(page.id)!.storage.db.prepare(`SELECT count(*) AS n FROM ${frames.SNAPSHOT_HOSTS_TABLE} WHERE exp <= ?`).get(Math.floor(Date.now() / 1000)) as { n: number }).n);
     await new Promise((done) => setTimeout(done, 6100));
@@ -540,7 +541,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     const kim = await catalog.createUser({ name: 'Kim' });
     await catalog.upsertGrant({ artifactId: page.id, subjectKind: 'user', subject: kim.id, role: 'editor', createdBy: ada.id });
     const path = await snapshotPath(page, user(kim));
-    const hers = await open(path);
+    const hers = await openSnapshot(path);
     assert.equal(table(), 0, 'the ones that ended went with the next one made');
     assert.deepEqual(await both(path, hers.host, hers.ver), [200, 200]);
     await catalog.upsertGrant({ artifactId: page.id, subjectKind: 'user', subject: kim.id, role: 'viewer', createdBy: ada.id });
@@ -548,6 +549,31 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     await live.get(page.id)!.host.refresh(live.get(page.id)!.room, page.id);
     assert.deepEqual(await both(path, hers.host, hers.ver), [403, 403]);
     await catalog.removeGrant(page.id, 'user', kim.id);
+  });
+
+  it('a new site epoch ends a snapshot address', async () => {
+    const path = await snapshotPath(page, user(ada));
+    const opened = await openSnapshot(path);
+    assert.deepEqual(await both(path, opened.host, opened.ver), [200, 200]);
+    await catalog.bumpSiteEpoch();
+    live.get(page.id)!.host.invalidate(page.id);
+    assert.deepEqual(await both(path, opened.host, opened.ver), [403, 403]);
+    const next = await snapshotPath(page, user(ada));
+    const reopened = await openSnapshot(next);
+    assert.notEqual(reopened.host, opened.host);
+    assert.deepEqual(await both(next, reopened.host, reopened.ver), [200, 200]);
+  });
+
+  it('a snapshot token ends with the agent token that asked for it', async () => {
+    const issued = await catalog.issueAgentToken({ userId: ada.id, label: 'Agent', scopes: ['artifacts.read'], accessTtlMs: 3600_000 });
+    const agent = { kind: 'agent', id: issued.token.id, label: 'Agent' } as Principal;
+    const path = await snapshotPath(page, agent);
+    const opened = await openSnapshot(path);
+    assert.deepEqual(await both(path, opened.host, opened.ver), [200, 200]);
+    await catalog.revokeAgentToken(issued.token.id);
+    // A revocation is not a sharing change: the room forgets its cached answer within 2 s; here at once.
+    live.get(page.id)!.host.invalidate(page.id);
+    assert.deepEqual(await both(path, opened.host, opened.ver), [403, 403]);
   });
 
   it('opens a socket with the inner shell\'s subprotocol; refresh ends it when the role moved, and the page host reads nothing after', async () => {
