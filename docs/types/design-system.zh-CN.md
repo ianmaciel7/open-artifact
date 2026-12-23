@@ -87,7 +87,7 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./brand     # 放
 ### Agent 关键规则
 1. 修改时**只在最后写一次 `project/design-system.json`**，且写入前先重新读取最新版本，避免覆盖用户在页面中新增的改动或素材，并同步更新 `lastChange`。
 2. 切勿手写 `tokens.css`、`manifest.json`、`api/*` 等派生文件，交由打开的页面或 `generate` 自动生成。
-3. `tokens.json` 中避免使用 `var()`、`calc()`、`color-mix()` 或命名色（如 `red`、`transparent`），否则会被解析器丢弃；务必运行 `check` 检查是否有令牌被丢弃。
+3. `tokens.json` 中避免使用 `var()`、`calc()`、`color-mix()` 或命名色（如 `red`、`transparent`），否则会被解析器丢弃；务必运行 `check` 检查是否有令牌被丢弃。它还会指出文字样式中未被读取的 `lineHeight`、`fontWeight` 或 `letterSpacing`（例如 `lineHeight: "normal"`）。
 4. 从代码库或设计工具导入前，先阅读 `artifact-types/design-system/reference/from-code.md` 或 `from-design-tool.md`。
 5. `libraries` 里没有 `file` 的 `react` 或 `react-dom`，只有写成 16 到 18 的精确版本（如 `18.3.1`）时，页面才会从固定版本的 CDN 构建加载。写成版本范围、标签或其他主版本时什么都不加载，`check` 会报错；其他版本的 React 请作为文件放在 `components/lib/` 下。
 

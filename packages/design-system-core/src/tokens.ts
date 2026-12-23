@@ -661,12 +661,16 @@ export function normalizeTokens(input: unknown): NormalizeResult {
           family: familyKey ? `var(--font-${cssIdent(familyKey)})` : inlineStack,
           fontSize,
         };
-        const lh = style.lineHeight === undefined ? undefined : lineHeight(style.lineHeight);
-        if (lh) normalized.lineHeight = lh;
-        const fw = style.fontWeight === undefined ? undefined : fontWeight(style.fontWeight);
-        if (fw) normalized.fontWeight = fw;
-        const ls = style.letterSpacing === undefined ? undefined : length(style.letterSpacing);
-        if (ls) normalized.letterSpacing = ls;
+        const field = (key: 'lineHeight' | 'fontWeight' | 'letterSpacing', read: (value: unknown) => string | null): void => {
+          if (style[key] === undefined) return;
+          const value = read(style[key]);
+          if (value) normalized[key] = value;
+          else note(`type.${groupName}: style ${name}: ${key} ${JSON.stringify(style[key])} is not a value the page reads; ignored.`);
+        };
+        field('lineHeight', lineHeight);
+        field('fontWeight', fontWeight);
+        // "normal" is what a style without letterSpacing gets (0): nothing is lost.
+        if (style.letterSpacing !== 'normal') field('letterSpacing', length);
         if (style.fontStyle === 'italic' || style.fontStyle === 'normal') normalized.fontStyle = style.fontStyle;
         if (typeof style.opticalSize === 'number' && Number.isFinite(style.opticalSize)) normalized.opticalSize = style.opticalSize;
         if (typeof style.textTransform === 'string' && /^(none|uppercase|lowercase|capitalize)$/.test(style.textTransform)) {

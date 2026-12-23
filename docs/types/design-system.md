@@ -91,7 +91,7 @@ of claude.ai artifact is refused in the dialog, which says how to bring a Claude
 ### Key rules for agents
 1. Write `project/design-system.json` **once, last** after reading it fresh—so you never clobber edits or media a user added in the page. Update `lastChange`.
 2. Never write generated files (`tokens.css`, `manifest.json`, `api/*`); let the open page or `generate` produce them.
-3. In `tokens.json`, avoid CSS functions (`var()`, `calc()`, `color-mix()`) and named colors (`red`, `transparent`), which are dropped by the parser; run `check` to catch any dropped tokens.
+3. In `tokens.json`, avoid CSS functions (`var()`, `calc()`, `color-mix()`) and named colors (`red`, `transparent`), which are dropped by the parser; run `check` to catch any dropped tokens. It also names a type style's `lineHeight`, `fontWeight` or `letterSpacing` that is not read (`lineHeight: "normal"`, for one).
 4. When building from code or a design tool, read `artifact-types/design-system/reference/from-code.md` or `from-design-tool.md` first.
 5. A `react` or `react-dom` listed in `libraries` with no `file` loads from a pinned CDN build only at an exact version from 16 to 18 (`18.3.1`). A range, a tag or another major loads nothing, and `check` reports it as an error; carry any other React as files under `components/lib/`.
 
