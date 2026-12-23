@@ -212,6 +212,19 @@ function generatedFiles(indexText: string | undefined, conflicted: ReadonlySet<s
   return out;
 }
 
+/**
+ * Sessions whose edit access the host took away while the page was open
+ * (a save refused as `not_writer`). The session still says it could edit
+ * when it started, so this is what keeps the page read-only from then on.
+ */
+const revoked = new WeakSet<object>();
+
+/** Whether this page may still edit: it could when it opened, and no save was refused since. */
+function canEditNow(): boolean {
+  const current = session();
+  return current.canEdit && !revoked.has(current);
+}
+
 /** Saves now (coalescing with a save already running). */
 export async function flush(): Promise<void> {
   if (useFiles.getState().readOnly) return;
@@ -253,6 +266,7 @@ async function saveBatch(): Promise<void> {
       // A copy deleted while this save was on its way is not news any more.
       forgetDeletedCopies();
       if (isArtifactError(error, 'not_writer')) {
+        revoked.add(session());
         useFiles.setState({ readOnly: true, save: 'readonly' });
         toast.add({ title: 'You can no longer edit this design system', description: 'Your changes since the last save were not saved.' });
         for (const copy of pendingCopies.keys()) {
@@ -332,7 +346,8 @@ export async function applyRemote(changes: Record<string, string | null>, option
   // A changed index may switch the page to read-only ("off" / "code").
   const state = useFiles.getState();
   const mode = editingModeOf(state.server[INDEX]);
-  if (session().canEdit && mode !== state.readOnlyReason) {
+  // Edit access taken away is not given back by an index that allows editing again.
+  if (canEditNow() && mode !== state.readOnlyReason) {
     useFiles.setState({ readOnly: mode !== null, readOnlyReason: mode, save: mode ? 'readonly' : 'saved' });
   }
   schedule();
