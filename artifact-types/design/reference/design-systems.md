@@ -82,6 +82,9 @@ canvas) or the change (a canvas that exists).
    on an artboard that links both: every name is global on `:root`, so the one linked last wins. `check` warns
    "Token collision" there. Never settle it by link order: ask which system to follow where they overlap, or keep
    them on separate artboards (SKILL.md step 1); the editor's swatches of such a token write the literal colour.
+   Two systems in different folders whose bundles assign the same global (both headers name `Acme`) collide the same
+   way on an artboard that loads both: the bundle loaded last replaces the other's components. `check` warns
+   "Bundle collision" there; settle it as above, never by script order.
 
 A font the system keeps as an upload (`url("/_blob/…")` in its `tokens.css`) has no file under `project/`: it is
 `<its root>/_blobs/<id>.<ext>`. `open-artifacts upload` it into this canvas and give each artboard that uses it `@font-face`
