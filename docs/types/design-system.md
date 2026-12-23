@@ -88,5 +88,6 @@ of claude.ai artifact is refused in the dialog, which says how to bring a Claude
 2. Never write generated files (`tokens.css`, `manifest.json`, `api/*`); let the open page or `generate` produce them.
 3. In `tokens.json`, avoid CSS functions (`var()`, `calc()`, `color-mix()`) and named colors (`red`, `transparent`), which are dropped by the parser; run `check` to catch any dropped tokens.
 4. When building from code or a design tool, read `artifact-types/design-system/reference/from-code.md` or `from-design-tool.md` first.
+5. A `react` or `react-dom` listed in `libraries` with no `file` loads from a pinned CDN build only at an exact version from 16 to 18 (`18.3.1`). A range, a tag or another major loads nothing, and `check` reports it as an error; carry any other React as files under `components/lib/`.
 
 For complete schema, cover, and bundling rules, read [artifact-types/design-system/SKILL.md](../../artifact-types/design-system/SKILL.md) and `artifact-types/design-system/reference/`.
