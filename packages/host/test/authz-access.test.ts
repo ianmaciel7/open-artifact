@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AccessCache, currentRole, principalRef } from '../src/core/authz/access.ts';
+import { AccessCache, currentRole, principalRef, privateOwnerLookup, type PrincipalRef } from '../src/core/authz/access.ts';
 import { Catalog } from '../src/core/catalog/catalog.ts';
 import { HostEvents } from '../src/core/events.ts';
 import type { HostConfig } from '../src/core/types.ts';
@@ -112,6 +112,84 @@ test('AccessCache keeps answers at most maxAgeMs, and no later than a grant expi
   assert.equal(await cache.role(art.id, eveRef), null, 'the grant expired and the answer with it');
   cache.invalidate();
   assert.equal(await cache.role(art.id, eveRef), null);
+});
+
+test('privateOwnerLookup: the artifact\'s own owner, while no link or public access reaches it or a folder above it', async () => {
+  const { catalog, ada, eve, root } = await setup();
+  const now = new Date();
+  const page = await catalog.createArtifact({ type: 'page', title: 'Notes', ownerUser: ada.id });
+  assert.equal(page.generalAccess, 'restricted');
+  let reads = 0;
+  const owns = privateOwnerLookup({
+    artifactFolderId: (id) => {
+      reads++;
+      return catalog.artifactFolderId(id);
+    },
+    folderChain: (id) => catalog.folderChain(id),
+  });
+  const accessOf = async (ref: PrincipalRef) => (await currentRole(catalog, config, page.id, ref, now))!;
+  const asOwner = async (): Promise<boolean> => owns(await accessOf({ kind: 'user', id: ada.id }));
+
+  assert.equal(await asOwner(), true, 'the owner of a restricted artifact at the top level');
+
+  // The `owner` role is not enough: a site admin has it on every artifact, and is not this one's owner.
+  const admin = await accessOf({ kind: 'user', id: root.id });
+  assert.equal(admin.role, 'owner');
+  assert.equal(await owns(admin), false);
+  // Nor is the owner's agent token the owner.
+  const { token } = await catalog.issueAgentToken({ userId: ada.id, label: 'Claude Code', scopes: [], accessTtlMs: 60_000 });
+  const agent = await accessOf({ kind: 'agent', id: token.id });
+  assert.equal(agent.role, 'owner');
+  assert.equal(await owns(agent), false);
+
+  // Someone added by name: not theirs, and the owner's answer does not change.
+  await catalog.upsertGrant({ artifactId: page.id, subjectKind: 'user', subject: eve.id, role: 'editor', createdBy: ada.id });
+  const editor = await accessOf({ kind: 'user', id: eve.id });
+  assert.equal(editor.role, 'editor');
+  assert.equal(await owns(editor), false);
+  assert.equal(await asOwner(), true, 'people added by name do not change it');
+
+  // A link or public access to the artifact itself.
+  for (const general of ['link', 'public'] as const) {
+    await catalog.setGeneralAccess(page.id, general);
+    assert.equal(await asOwner(), false, general);
+  }
+  await catalog.setGeneralAccess(page.id, 'restricted');
+  assert.equal(await asOwner(), true, 'restricted again');
+
+  // A folder above it, at any depth, that a link opens.
+  const outer = await catalog.createFolder({ name: 'Outer', createdBy: ada.id });
+  const inner = await catalog.createFolder({ name: 'Inner', parentId: outer.id, createdBy: ada.id });
+  await catalog.moveArtifactToFolder(page.id, inner.id);
+  assert.equal(await asOwner(), true, 'restricted folders change nothing');
+  await catalog.setFolderGeneralAccess(outer.id, 'link');
+  assert.equal(await asOwner(), false, 'the outer folder is shared by a link');
+  await catalog.setFolderGeneralAccess(outer.id, 'restricted');
+  assert.equal(await asOwner(), true);
+  await catalog.setFolderGeneralAccess(inner.id, 'link');
+  assert.equal(await asOwner(), false, 'the folder it is in is shared by a link');
+  await catalog.moveArtifactToFolder(page.id, null);
+  assert.equal(await asOwner(), true, 'moved out of it');
+
+  // The folders are read once while who may open the artifact stays as it is.
+  reads = 0;
+  for (let i = 0; i < 3; i++) assert.equal(await asOwner(), true);
+  assert.equal(reads, 0, 'answered from the read made after the move');
+  await owns(await accessOf({ kind: 'user', id: eve.id }));
+  assert.equal(reads, 0, 'nobody else\'s question reads the folders');
+
+  // A read that fails answers no, and is made again the next time.
+  let fails = true;
+  const flaky = privateOwnerLookup({
+    artifactFolderId: async (id) => {
+      if (fails) throw new Error('the catalog is away');
+      return catalog.artifactFolderId(id);
+    },
+    folderChain: (id) => catalog.folderChain(id),
+  });
+  assert.equal(await flaky(await accessOf({ kind: 'user', id: ada.id })), false);
+  fails = false;
+  assert.equal(await flaky(await accessOf({ kind: 'user', id: ada.id })), true);
 });
 
 test('HostEvents: typed listeners, unsubscribe, a throwing listener does not stop the rest', () => {
