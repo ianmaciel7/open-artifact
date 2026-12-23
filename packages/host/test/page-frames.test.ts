@@ -619,6 +619,21 @@ describe('page artifacts on the site', () => {
       await catalog.upsertGrant({ artifactId: page.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
       await until(async () => (await both(page, path, opened)).every((status) => status === REFUSED), 12_000);
     });
+
+    it('a new site epoch ends a snapshot address', async () => {
+      const path = await snapshotPath(page);
+      const opened = await open(page, path);
+      assert.deepEqual(await both(page, path, opened), [200, 200]);
+      assert.equal(await rooms.frames!.pageHostAllowed(opened.host), true);
+      await catalog.bumpSiteEpoch();
+      await rooms.refresh(page.id);
+      assert.deepEqual(await both(page, path, opened), [REFUSED, REFUSED]);
+      assert.equal(await rooms.frames!.pageHostAllowed(opened.host), false);
+      const next = await snapshotPath(page);
+      const reopened = await open(page, next);
+      assert.notEqual(reopened.host, opened.host);
+      assert.deepEqual(await both(page, next, reopened), [200, 200]);
+    });
   });
 
   it('a page host of someone whose access went reads nothing; TLS ask follows the same rule', async () => {
