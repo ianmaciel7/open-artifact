@@ -180,7 +180,8 @@ What each capability does here, and what does not work on this computer, is in
   CDN may not load: the page runs on its own origin, a site that hosts it loads them only from the CDNs its operator
   allows, and the person may be offline. A write's `notes` name what an HTML file loads from other sites and which
   addresses have no exact version: pin `name@1.2.3`, or ship a licensed copy beside the page. On a site (hosted MCP),
-  they also name the CDNs the site allows and the origins that are not among them. They read the HTML as
+  they also name the CDNs the site allows and the origins that are not among them (a plain `http://` one never
+  loads on a site). They read the HTML as
   text, so they are a hint, not a check: a version in an address does not vouch for the bytes, and code that loads
   more at run time is not seen.
 - The page can replace itself: `(await window.openArtifacts.use('artifact')).publish(html)` writes a new `index.html`, as long

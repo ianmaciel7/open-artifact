@@ -314,6 +314,23 @@ function usedArgs(args: object, keys: readonly string[]): void {
   }
 }
 
+/** How much of a page's HTML file the write's notes read (#114); the file itself is written whole. */
+export const PAGE_NOTE_MAX_BYTES = 1024 * 1024;
+
+/**
+ * What a page's HTML file loads from other sites, against this site's CDNs (#114), read from its first
+ * {@link PAGE_NOTE_MAX_BYTES}. A hint: it never fails a write that has already happened.
+ */
+function pageLoadNotes(file: string, bytes: Uint8Array, cdnOrigins: readonly string[]): string[] {
+  try {
+    const cut = bytes.byteLength > PAGE_NOTE_MAX_BYTES;
+    const notes = pageDependencyNotes(file, pageDependencies(new TextDecoder().decode(cut ? bytes.subarray(0, PAGE_NOTE_MAX_BYTES) : bytes)), { cdnOrigins });
+    return cut ? [...notes, `${file} is over ${PAGE_NOTE_MAX_BYTES / 1024 / 1024} MB: these notes read only its first ${PAGE_NOTE_MAX_BYTES / 1024 / 1024} MB, so what it loads after that is not named.`] : notes;
+  } catch {
+    return [];
+  }
+}
+
 const changedNote = (count: number): string =>
   `The person changed ${count === 1 ? 'a file' : `${count} files`} (changed_files) since you last read this artifact: read ${count === 1 ? 'it' : 'them'} before changing ${count === 1 ? 'it' : 'them'}.`;
 
@@ -1517,9 +1534,7 @@ export class HostTools {
     // A page runs with no build step: say what its HTML loads from other sites, against this site's CDNs, and which of
     // those versions float (#114), as the daemon does for this computer. Nothing is refused or rewritten.
     const loads = artifact.type === PAGE_TYPE
-      ? plan.flatMap(({ clean, bytes }) => (bytes !== null && /\.html?$/i.test(clean)
-        ? pageDependencyNotes(clean, pageDependencies(new TextDecoder().decode(bytes)), { cdnOrigins: this.#ctx.config.pageCdnOrigins ?? [] })
-        : []))
+      ? plan.flatMap(({ clean, bytes }) => (bytes !== null && /\.html?$/i.test(clean) ? pageLoadNotes(clean, bytes, this.#ctx.config.pageCdnOrigins ?? []) : []))
       : [];
     const notes = [...(changed.length ? [changedNote(changed.length)] : []), ...loads];
     const result: ToolCallResult = {

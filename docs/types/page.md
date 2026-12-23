@@ -112,8 +112,9 @@ Cloudflare host runs pages as the Node site does ([Page artifacts](../hosting-cl
    (`@latest`, a major only, none): pin `name@1.2.3`, or ship a licensed copy beside the page. An address is named
    by origin and path only (no query, fragment or user info). On a site, the hosted MCP's write answers the same
    notes, naming the CDNs the site allows (`OA_PAGE_CDN_ORIGINS`) and the origins the HTML loads from that are not
-   among them, which load there only where pages may reach any HTTPS origin (`OA_PAGE_NETWORK=https`). The notes read
-   the HTML as text and are a conservative
+   among them. An HTTPS origin outside the list loads there only where pages may reach any HTTPS origin
+   (`OA_PAGE_NETWORK=https`); a plain `http://` origin stays unavailable on a site either way, and its note says so.
+   A site's notes read at most the first 1 MB of each file. The notes read the HTML as text and are a conservative
    hint, not an integrity check: an exact version does not vouch for the bytes served (an `integrity` hash does), and
    what code loads at run time, CSS `@import`, fonts and images are not seen.
 2. Give it a `<title>`.

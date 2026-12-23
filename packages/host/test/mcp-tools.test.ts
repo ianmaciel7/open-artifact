@@ -940,6 +940,19 @@ describe('MCP tools', () => {
     }
   });
 
+  it("reads only the first MB of a page's HTML for its notes, says so, and writes the file whole", async () => {
+    const row = await host.artifact(ada, { 'index.html': '<!doctype html><title>Lab</title>' }, { type: 'page', title: 'Big page' });
+    const url = `open-artifacts://artifact/${row.id}`;
+    const html = `<!doctype html><script src="https://unpkg.com/a@1.0.0/a.js"></script>${' '.repeat(1024 * 1024)}<script src="https://late.example/b@1.0.0/b.js"></script>`;
+    const written = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'index.html': html }, if_match: { 'index.html': '*' } });
+    assert.equal(written.error, undefined, JSON.stringify(written));
+    const notes = (written.notes ?? []) as string[];
+    assert.match(notes[0]!, /^index\.html loads 1 file\(s\) from other sites \(https:\/\/unpkg\.com\)/);
+    assert.doesNotMatch(JSON.stringify(notes), /late\.example/);
+    assert.match(notes.at(-1)!, /index\.html is over 1 MB: these notes read only its first 1 MB/);
+    assert.equal(await readFile(join(host.dataDir, 'artifacts', row.id, 'index.html'), 'utf8'), html);
+  });
+
   it('tells the agent when an artifact is of a type someone published to the site', async () => {
     host.services.publishedType = (type) => (type === 'poll-kit' ? { name: 'Poll kit', description: 'Polls.' } : null);
     try {
