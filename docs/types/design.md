@@ -146,6 +146,7 @@ To resize only the frame without moving or scaling any member artboard, run `ope
 
 The same requirements apply to the other section commands; each is one edit that refuses rather than half-applies:
 
+- `design-section-create <dir> <id> <title> <x> <y> <width> <height> [--page <page>] <sha256>` adds an empty frame on the named page, or on the first page without `--page`. Artboards inside its bounds do not become members and nothing moves; add them with `design-section-add`. An ID already in use, an unknown page or a frame under 48 px is refused.
 - `design-section-move <dir> <id> <x> <y> <sha256>` moves the frame to x,y and its artboards by the same amount, so their positions relative to each other and to the frame are kept. A locked member refuses the move.
 - `design-section-add <dir> <id> <artboard> <sha256>` adds an unlocked artboard on the section's page; `design-section-detach <dir> <artboard> <sha256>` takes one out. Neither moves the artboard.
 - `design-section-remove <dir> <id> <sha256>` removes only the frame and its membership metadata; its artboards stay where they are.
