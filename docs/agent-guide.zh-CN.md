@@ -36,6 +36,8 @@ Windows 上的 CLI 模型调用需要已安装的 .NET Framework 4 编译器。�
 
 托管 MCP 还支持 `move`（明确指定源和目标私有文件夹 ID，顶层用 `top`）、`rename`（库标题）、`pin`、`unpin`、`list {trashed: true}` 和 `restore`。改变共享权限的移动必须通过库界面完成。恢复时重新应用已有访问设置。这些操作不修改内容文件。
 
+站点能永久删除时，托管 MCP 还有 `empty_trash`，只在用户要求时使用：`Artifact` `empty_trash` with no arguments 是预览，什么都不删（给出 `count`、`items`，以及正好指向这些作品的 `plan`）；用户看过数量并同意后，`Artifact` `empty_trash {plan, confirm: true}` 把它们永久删除，并逐个给出结果（`purged`；`gone`，已经删掉、不计数；`conflict`，预览后被恢复或再次移到回收站，保留；`refused`，被站点插件拒绝；`failed`，留在回收站且不能再恢复，可再试一次）。它需要 `artifacts.write`，只作用于用户自己回收站里的作品。作品正在被删除时（清空回收站、永久删除或回收站定时清理）去恢复它，会得到 `conflict`。在电脑上，`open-artifacts trash empty [--site <站点>] --dry-run` 列出同样的预览；`--confirm` 会真正删除，只能由用户自己运行（在 agent 会话里会被拒绝）。
+
 托管 MCP 提供 `ArtifactFolders`：`list`、`read`、`create`、`rename`、`move`、`delete`、`pin`、`unpin`。重命名、移动和删除必须传入当前 `etag`，移动还须指定 `from_folder` 与 `parent_id`（顶层使用 `top`）。文件夹结构变更仅限自己拥有的私有文件夹；非空文件夹（含回收站作品）和已链接文件夹不可删除。共享变更仍通过库界面处理。
 
 托管 MCP 还提供 `ArtifactUploadFile`，用于将 ChatGPT 附件上传到登录用户自己拥有的受限 Design 作品。请通过工具的文件输入传入实际附件，不要传入本地路径。此工具只向 Design 作品添加文件，不会发布或更改作品类型。

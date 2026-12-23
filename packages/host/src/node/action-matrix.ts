@@ -25,6 +25,7 @@ export const ACTION_MATRIX_FILE = 'docs/references/mcp-action-matrix.md';
 
 /** The optional services that add hosted tools or actions, and how the matrix names the condition. */
 const HOSTED_OPTIONS: ReadonlyArray<{ when: string; services: Partial<McpServices> }> = [
+  { when: 'when the server can delete artifacts for good', services: { removeArtifact: async () => undefined } },
   { when: 'when the server can copy artifacts', services: { copyPage: async () => ({ files: 0, bytes: 0 }), removeArtifact: async () => undefined } },
   { when: 'when the server takes archive attachments', services: { archiveImports: {} as McpServices['archiveImports'] } },
 ];
@@ -39,6 +40,7 @@ export const HOSTED_NOTES: Readonly<Record<string, string>> = {
   'Artifact open': 'Shows no page: returns `view_url` for the person (`opened: false`).',
   'Artifact share': 'Only reports how it is shared (access, links, people); the person changes sharing in the Share panel.',
   'Artifact call': 'Type actions: see the type actions table.',
+  'Artifact empty_trash': 'Without `plan`, a preview that deletes nothing; with the preview\'s `plan` and `confirm: true`, deletes exactly those trashed artifacts of the person for good, with a result for each.',
   'ArtifactComments wait': `Holds the request at most ${MCP_WAIT_CAP_MS / 1000} s.`,
 };
 

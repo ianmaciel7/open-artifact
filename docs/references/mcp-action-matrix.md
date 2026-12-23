@@ -43,6 +43,7 @@ broken down here; their own descriptions list what they take.
 | `Artifact` | `restore` | no | yes | Takes `url`. |
 | `Artifact` | `pin` | no | yes | Takes `url`. |
 | `Artifact` | `unpin` | no | yes | Takes `url`. |
+| `Artifact` | `empty_trash` | no | yes, when the server can delete artifacts for good | Takes `plan`, `confirm`. Not in the local schema: `plan`, `confirm`. Without `plan`, a preview that deletes nothing; with the preview's `plan` and `confirm: true`, deletes exactly those trashed artifacts of the person for good, with a result for each. |
 | `Artifact` | `copy` | no | yes, when the server can copy artifacts | Takes `url`, `library_folder`, `title`, `copy_key`. Not in the local schema: `copy_key`. |
 | `ArtifactData` | `get` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`. Refuses `out_file` (`unsupported`). |
 | `ArtifactData` | `list` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`, `limit`, `cursor`. Refuses `out_file` (`unsupported`). |
