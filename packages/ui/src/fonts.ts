@@ -310,7 +310,15 @@ export function detectInstalledFonts(candidates: readonly string[] = COMMON_SYST
   const found = new Map<string, string>();
   for (const family of candidates) {
     const key = family.trim().toLowerCase();
-    if (typeof document !== 'undefined' && hasPreview(document, key)) continue;
+    if (typeof document !== 'undefined') {
+      // While a preview is in, measuring sees its subset: only what was proven before it counts.
+      if (hasPreview(document, key)) {
+        if (localBeforePreview.get(document)?.has(key)) found.set(key, family);
+        continue;
+      }
+      // A preview that ended takes its proof and any measurement made under it along.
+      if (localBeforePreview.get(document)?.delete(key)) availability.delete(key);
+    }
     if (isFontAvailable(family)) found.set(key, family);
   }
   if (typeof document !== 'undefined' && document.fonts) {
@@ -328,23 +336,35 @@ export function detectInstalledFonts(candidates: readonly string[] = COMMON_SYST
 
 const stylesheetLinks = new WeakMap<Document, Map<string, { link: HTMLLinkElement; preview?: string }>>();
 const nonPreviewFaces = new WeakMap<Document, WeakSet<FontFace>>();
+/** Families a document rendered from this computer before their preview went in. */
+const localBeforePreview = new WeakMap<Document, Set<string>>();
 
 function hasPreview(doc: Document, family: string): boolean {
   return [...(stylesheetLinks.get(doc)?.values() ?? [])].some((record) =>
     record.preview === family && record.link.isConnected !== false);
 }
 
-/** Faces already loaded before our first active preview are not that subset. */
-function rememberExistingFaces(doc: Document, family: string): void {
+/** What `family` had before our first active preview, which is therefore not that subset. */
+function rememberBeforePreview(doc: Document, family: string): void {
   if (hasPreview(doc, family)) return;
   let faces = nonPreviewFaces.get(doc);
   if (!faces) {
     faces = new WeakSet();
     nonPreviewFaces.set(doc, faces);
   }
+  let loaded = false;
   doc.fonts?.forEach((face) => {
-    if (face.status === 'loaded' && face.family.replace(/^["']|["']$/g, '').trim().toLowerCase() === family) faces.add(face);
+    if (face.status !== 'loaded' || face.family.replace(/^["']|["']$/g, '').trim().toLowerCase() !== family) return;
+    faces.add(face);
+    loaded = true;
   });
+  let local = localBeforePreview.get(doc);
+  if (!local) localBeforePreview.set(doc, (local = new Set()));
+  local.delete(family);
+  // A loaded face would answer the measurement itself, and it is tracked above.
+  if (loaded || typeof document === 'undefined' || doc !== document) return;
+  availability.delete(family);
+  if (isFontAvailable(family)) local.add(family);
 }
 
 /** Deduplicate a pending or loaded link per document, but retry failure or removal. */
@@ -359,7 +379,7 @@ export function ensureFontStylesheet(doc: Document, href: string, previewFamily?
   if (previous && previous.link.isConnected !== false) return;
 
   const preview = previewFamily?.trim().toLowerCase();
-  if (preview !== undefined) rememberExistingFaces(doc, preview);
+  if (preview !== undefined) rememberBeforePreview(doc, preview);
   const link = doc.createElement('link');
   link.rel = 'stylesheet';
   link.href = href;

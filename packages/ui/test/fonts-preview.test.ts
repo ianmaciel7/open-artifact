@@ -9,8 +9,10 @@ class Link extends EventTarget {
 }
 function setup() {
   const links: Link[] = [];
-  const fonts = new Set<{ family: string; status: string }>();
-  const d = { links, fonts, createElement: () => new Link(),
+  const fonts = Object.assign(new Set<{ family: string; status: string }>(), { addEventListener() {}, removeEventListener() {} });
+  // Nothing renders unless a test says so.
+  const canvas = { getContext: () => ({ font: '', measureText: () => ({ width: 1 }) }) };
+  const d = { links, fonts, createElement: (tag?: string): unknown => (tag === 'canvas' ? canvas : new Link()),
     head: { appendChild(link: Link) { link.isConnected = true; links.push(link); } } };
   return d;
 }
@@ -53,4 +55,49 @@ test('multiple preview links and different families remain independent', () => f
  a.links[0].dispatchEvent(new Event('error')); assert.deepEqual(detectInstalledFonts([]),[]);
  a.fonts.clear(); a.links[1].dispatchEvent(new Event('error')); add(a,'Multi'); add(a,'Other');
  assert.deepEqual(detectInstalledFonts([]),['Multi']);
+}));
+
+/** A document whose canvas renders installed families, and previewed ones while their link is in. */
+function rendering(installed: Set<string>, withFontSet = true) {
+  const d = setup();
+  const renders = (font: string) => {
+    // CSS matches family names without regard to case.
+    const family = /"(.+)"/.exec(font)?.[1]?.toLowerCase();
+    return family !== undefined && [...installed, ...live(d).map((l) => l.dataset.fontPreview)].some((f) => f?.toLowerCase() === family);
+  };
+  d.createElement = (tag?: string) => (tag === 'canvas'
+    ? { getContext: () => ({ font: '', measureText() { return { width: renders(this.font) ? 2 : 1 }; } }) }
+    : new Link());
+  if (!withFontSet) Object.defineProperty(d, 'fonts', { value: undefined });
+  return d;
+}
+test('an installed family stays installed after its Google preview', () => fixture(() => {
+ const a=rendering(new Set(['Ubuntu'])); use(a);
+ ensureFontPreview('Ubuntu'); add(a,'Ubuntu');
+ assert.deepEqual(detectInstalledFonts(['Ubuntu']),['Ubuntu']);
+}));
+test('without FontFaceSet, a local family survives an active preview', () => fixture(() => {
+ const a=rendering(new Set(['Arial']),false); use(a);
+ ensureFontPreview('Arial'); ensureFontStylesheet(asDoc(a),'/again.css','Arial');
+ assert.deepEqual(detectInstalledFonts(['Arial']),['Arial']);
+}));
+test('a family that only renders because of its preview stays excluded', () => fixture(() => {
+ const a=rendering(new Set()); use(a);
+ ensureFontPreview('Ubuntu Mono'); add(a,'Ubuntu Mono');
+ assert.deepEqual(detectInstalledFonts(['Ubuntu Mono']),[]);
+}));
+test('a full face loaded before the preview is not remembered as a local install', () => fixture(() => {
+ const a=rendering(new Set(['Ubuntu'])); use(a); const full=add(a,'Ubuntu');
+ ensureFontPreview('Ubuntu'); add(a,'Ubuntu');
+ a.fonts.delete(full);
+ assert.deepEqual(detectInstalledFonts(['Ubuntu']),[]);
+}));
+test('local availability is measured again once the preview ends', () => fixture(() => {
+ const installed=new Set(['Ubuntu']); const a=rendering(installed); use(a);
+ ensureFontPreview('Ubuntu');
+ assert.deepEqual(detectInstalledFonts(['Ubuntu']),['Ubuntu']);
+ installed.delete('Ubuntu'); live(a)[0].remove();
+ assert.deepEqual(detectInstalledFonts(['Ubuntu']),[]);
+ ensureFontPreview('Ubuntu');
+ assert.deepEqual(detectInstalledFonts(['Ubuntu']),[]);
 }));
