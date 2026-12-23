@@ -4,12 +4,15 @@
  * their paths matter here.
  */
 
+import { unclosedCodeFence, unclosedUsageMarkers } from './generate.ts';
 import { normalizeTokens } from './tokens.ts';
 import {
   COMPONENT_NAME,
   MAX_SECTIONS,
   fileRole,
+  SYSTEM_VERSION,
   hasMarker,
+  indexVersionProblem,
   isAssetGroupName,
   listSections,
   normalizeSystemIndex,
@@ -51,6 +54,9 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
   const indexText = files.get('design-system.json');
   let namespace = '';
   const restored = new Set<string>();
+  /** Upload id per logical path, to catch one path restored from different uploads. */
+  const uploadIds = new Map<string, string>();
+  const conflicting = new Set<string>();
   if (indexText === undefined) {
     add('design-system.json', 'error', 'project/design-system.json is missing: the page treats the system as empty.');
   } else {
@@ -59,8 +65,10 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
       if (!hasMarker(raw)) add('design-system.json', 'error', 'The index has no createdOnFiles or convertedFrom marker; the page opens read-only.');
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Expected an index object.');
       const fields = raw as Record<string, unknown>;
-      if (typeof fields.v !== 'number' || fields.v < 3 || fields.layout !== 'files') {
-        add('design-system.json', 'error', 'Expected version 3 or later with layout "files".');
+      const version = indexVersionProblem(fields);
+      if (version === 'format') add('design-system.json', 'error', `Expected version ${SYSTEM_VERSION} with layout "files".`);
+      if (version === 'newer') {
+        add('design-system.json', 'error', `The index is version ${String(fields.v)}, newer than the version ${SYSTEM_VERSION} this Open Artifacts reads: update Open Artifacts before changing this system. Until then the page opens it read-only and generate leaves its files as they are.`);
       }
       const index = normalizeSystemIndex(raw);
       namespace = index.namespace;
@@ -96,7 +104,18 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
             issue(`${location}.${key} needs a 32-character hex upload id.`);
           } else if (!files.has(prefix + record.name) && blobExists && !blobExists(String(record.blob))) {
             issue(`Missing upload for ${prefix}${record.name}: ${record.blob}.`);
-          } else restored.add(prefix + record.name);
+          } else {
+            const path = prefix + record.name;
+            restored.add(path);
+            if (files.has(path)) continue;
+            const id = String(record.blob);
+            const seen = uploadIds.get(path);
+            if (seen === undefined) uploadIds.set(path, id);
+            else if (seen !== id && !conflicting.has(path)) {
+              conflicting.add(path);
+              issue(`Several upload records name ${path} with different upload ids; keep one record for it.`);
+            }
+          }
         }
       };
       records(fields.blobs, 'blobs');
@@ -175,7 +194,14 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
     if (role === 'font' && !/\.(woff2?|ttf|otf|ttc)$/i.test(path)) add(path, 'warning', 'fonts/ holds font binaries only.');
   }
 
-  const { overflow } = listSections(files);
+  const { readme, overflow } = listSections(files);
+  const readmeText = readme ? files.get(readme.path) : undefined;
+  if (readme && readmeText !== undefined && unclosedUsageMarkers(readmeText)) {
+    add(readme.path, 'warning', 'An "open-artifacts:usage" opening marker has no closing marker; the text after it is kept as written. Delete that marker line.');
+  }
+  if (readme && readmeText !== undefined && unclosedCodeFence(readmeText)) {
+    add(readme.path, 'warning', 'A code fence never closes, so the generated "How to use this system" block cannot be placed and the README is kept as written. Close the fence with a matching ``` line.');
+  }
   if (overflow.length) add(overflow[0]!, 'info', `More than ${MAX_SECTIONS} sections; ${overflow.length} stay files.`);
   if (!files.has('components/Cover/preview.html')) add('components/Cover/preview.html', 'info', 'No cover: Overview opens with the brand book.');
   return out;

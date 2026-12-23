@@ -21,6 +21,7 @@ import {
   REQUEST_HEADER,
   SHELL_PARAMS,
   actionKindOf,
+  localRefusalOf,
   agentPrompt,
   toolDefinitions,
   quickstartSteps,
@@ -704,6 +705,9 @@ export class Tools {
   // ---- Artifact ----------------------------------------------------------------------------------------------------
 
   private async artifact(args: ArtifactArgs, caller: SessionRef): Promise<ToolCallResult> {
+    // What only a hosted server has: refused before anything runs, with the way on this computer (#121).
+    const hostedOnly = localRefusalOf('Artifact', args as Record<string, unknown>);
+    if (hostedOnly) throw new OpenArtifactsError(hostedOnly.code, hostedOnly.message, { fix: hostedOnly.fix });
     const action = args.action ?? 'publish';
     switch (action) {
       case 'quickstart':

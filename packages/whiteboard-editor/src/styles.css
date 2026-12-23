@@ -131,10 +131,11 @@ body,
   overscroll-behavior: none;
 }
 
+/* The chrome takes the shared stack (the bundled Inter first); the board keeps --wb-face (.wb-surface). */
 body {
   background: var(--wb-paper);
   color: var(--wb-ink);
-  font-family: var(--wb-face);
+  font-family: var(--font-sans);
   font-synthesis: weight style;
   -webkit-font-smoothing: antialiased;
 }
@@ -148,7 +149,9 @@ body {
   container: wb / inline-size;
 }
 
+/* The board's own face, the stack the PNG exporter measures with (lib/fonts.ts), whatever the chrome around it uses. */
 .wb-surface {
+  font-family: var(--wb-face);
   position: absolute;
   inset: 0;
   overflow: hidden;

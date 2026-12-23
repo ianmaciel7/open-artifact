@@ -12,7 +12,7 @@
 - **Real-time multiplayer collaboration**: Live cursors, presence avatars, shared editing, and built-in workshop timers when shared on a LAN or hosted site.
 - **Spatial AI teammate**: The agent understands what you have selected or anchored a comment to, rearranges/tidies layouts cleanly, extends existing sections without duplicating them, and shifts neighboring items to prevent overlap.
 - **Comments & "Send to agent"**: Pin comment threads to specific elements or areas and send them straight to your agent.
-- **Exports & archives**: Export the board as **PNG** from **Share → Export** (or as an **animated GIF** or **MP4 video** when it has flowing arrows), or archive the entire board (documents, uploads, comments, history) as a portable `.zip`.
+- **Exports & archives**: Export the board as **PNG** or as a **board file** (JSON) from **Share → Export** (or as an **animated GIF** or **MP4 video** when it has flowing arrows), or archive the entire board (documents, uploads, comments, history) as a portable `.zip`.
 
 ## How to use (for users)
 
@@ -33,13 +33,14 @@ Or start with no agent: on the home page, click the **Whiteboard** tile under **
 - **Flowing arrows**: Select an arrow, open **Line** and pick **Flowing**: its dashes keep travelling towards the head, to show where something moves (requests, data, money). **Dashed** stills it again. To keep lines still on your own screen, turn off **Animate lines** in the zoom menu; they also stay still when your system asks for reduced motion.
 - **Ask your agent in context**: Select a cluster of stickies or pin a comment (e.g. *"cluster these by theme and summarize top 3 risks"*), then click **Send to agent**. A request sent while the agent's session cannot take it yet says **Queued**; it says **Sent** once the session takes it and **Done** when the session's turn ends, whether or not the agent marked the ground it works on.
 - **Bring a Claude whiteboard over**: A whiteboard on claude.ai cannot be copied from its link: what is on it stays in claude.ai's live store, and its link shares only Claude's editor. Download it as a PNG from its Export menu and drop the picture on a whiteboard here, or ask an agent to redraw it here as a whiteboard.
-- **Export**: Open **Share → Export** to download a PNG image, or, on a board with flowing arrows, an **Animated GIF** of them that loops (half a second, ten frames, framed like the PNG) or an **MP4 video** (six silent seconds, longest edge 1920 pixels). A browser that cannot make videos shows the MP4 row greyed out, with the reason.
+- **Export**: Open **Share → Export** to download a PNG image, or, on a board with flowing arrows, an **Animated GIF** of them that loops (half a second, ten frames, framed like the PNG) or an **MP4 video** (six silent seconds, longest edge 1920 pixels). A browser that cannot make videos shows the MP4 row greyed out, with the reason. **Board file** downloads the board as one self-contained JSON file: its elements without authorship, its text in reading order, a small preview picture and the uploaded pictures embedded. A file that would pass the host's download cap leaves out the embedded pictures, largest first, then the preview. It never carries the board's address.
 
 ## How to use (for agents)
 
 - **Type ID**: `whiteboard` (`type_url: "open-artifacts://type/whiteboard"`)
 - **Storage model**: Live JSON document store under `<root>/db/`:
   - `db/board/meta.json` — board title and element stacking order.
+  - `db/board/pages.json` — optional list of the board's pages; without it the board has one page, `page-1`.
   - `db/elements/<id>.json` — one JSON document per board element (sticky, shape, section, text, arrow, ink, image, table, sticker, timer, link card, embed).
 
 ### Workflow & commands
@@ -60,6 +61,7 @@ Or start with no agent: on the home page, click the **Whiteboard** tile under **
 4. Use `ArtifactData` `batch` (up to 500 writes per batch) so updates apply atomically; use `{"__delete__": true}` inside `update` to remove fields.
 5. Make an arrow flow with `"dash": true, "flow": true` only when something moving along it is the point; it counts as one of the board's marks, so say what it means in a key or label (`check` warns about a `flow` without `dash`).
 6. Link to elements of the same board with `#element=<id>` (a link card, a picture's `href`, or `[label](#element=<id>)` in text) for an index or a path through a large board; fix or remove the links when deleting their target (`check` warns).
+7. Leave `db/board/pages.json` alone when a board has it: it lists the board's pages (`{v: 1, pages: [{id, title}, …]}`, at most 40, always with the default `page-1`). `check` reports a list the board cannot read, which it then ignores, showing every element on one page, and an element whose `pageId` names no page (it shows on `page-1`).
 
 For full element schemas, drawing craft, and ideation guidance, read [artifact-types/whiteboard/SKILL.md](../../artifact-types/whiteboard/SKILL.md) and `artifact-types/whiteboard/reference/`.
 

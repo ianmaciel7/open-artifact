@@ -22,6 +22,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from 'node:path';
 import { currentMcpUiUri, type DaemonState } from '@openartifactsai/protocol';
 import { openArtifactsHome, writeJson } from './paths.ts';
+import { mayResend, neverSent, unknownResult } from './mcp-resend.ts';
 
 /** The card's resource. */
 export const CARD_URI = 'ui://open-artifacts/card.html';
@@ -95,7 +96,12 @@ export async function serveChatGpt(options: ChatGptOptions): Promise<Server> {
   const path = `/mcp/${options.secret}`;
   let state = await options.daemon();
 
+  /**
+   * One request to the daemon's `/mcp`, sent once more (to a daemon started if need be) when it was not answered; a
+   * tool call only when it never reached the daemon, since once it did it may have run (mcp-resend.ts).
+   */
   const daemonCall = async (message: Rpc): Promise<{ status: number; body: string }> => {
+    const resend = mayResend(message);
     for (let attempt = 0; ; attempt++) {
       try {
         const response = await fetch(`${state.url}/mcp`, {
@@ -110,6 +116,8 @@ export async function serveChatGpt(options: ChatGptOptions): Promise<Server> {
         });
         return { status: response.status, body: await response.text() };
       } catch (error) {
+        // Either fetch itself failed, or the answer broke off.
+        if (!resend && !neverSent(error)) return { status: 200, body: JSON.stringify(unknownResult(message.id ?? null)) };
         if (attempt) throw error;
         state = await options.daemon();
       }

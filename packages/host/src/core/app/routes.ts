@@ -32,6 +32,7 @@ import { ADMIN_AUDIT_PATH, auditPage, auditQueryOf } from './audit.ts';
 import { answerSiteDiscovery, isDiscoveryPath } from './discovery.ts';
 import { asPageWhenNavigating } from './error-page.ts';
 import { folderShareRoutes } from './folder-share.ts';
+import { folderRequestsRoutes } from './folder-requests.ts';
 import { folderRoutes } from './folders.ts';
 import { libraryRoutes } from './library.ts';
 import { artifactChatRoutes } from './chat.ts';
@@ -125,6 +126,7 @@ export function appRouter(options: { providers?: ProviderDeps } = {}): Router<Ap
   libraryRoutes(router);
   artifactChatRoutes(router);
   folderRoutes(router);
+  folderRequestsRoutes(router);
   shareRoutes(router);
   folderShareRoutes(router);
   linkRoutes(router);

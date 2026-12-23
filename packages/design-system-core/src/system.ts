@@ -107,6 +107,36 @@ export function hasMarker(index: unknown): boolean {
   return !!raw && [raw.createdOnFiles, raw.convertedFrom].some((marker) => marker !== null && typeof marker === 'object' && !Array.isArray(marker));
 }
 
+/**
+ * Why a parsed index is not one this version reads and writes, or `null`: `'format'` for an older version, a `v`
+ * that is not a number or a layout other than `"files"`; `'newer'` for a later version than {@link SYSTEM_VERSION},
+ * written by a newer Open Artifacts, which this one leaves as it is.
+ */
+export function indexVersionProblem(index: unknown): 'format' | 'newer' | null {
+  const raw = (index && typeof index === 'object' && !Array.isArray(index) ? index : {}) as Record<string, unknown>;
+  if (typeof raw.v !== 'number' || !Number.isFinite(raw.v) || raw.v < SYSTEM_VERSION || raw.layout !== 'files') return 'format';
+  return raw.v > SYSTEM_VERSION ? 'newer' : null;
+}
+
+/**
+ * Why the page may not edit a system, from its index text, or `null` when it may: `'index'` (no readable files index
+ * of this version, or no marker), `'newer'` (a later version: {@link indexVersionProblem}), `'off'` and `'code'` (its
+ * `editing`).
+ */
+export function editingModeOf(indexText: string | undefined): 'index' | 'newer' | 'off' | 'code' | null {
+  let index: unknown;
+  try {
+    index = JSON.parse(indexText ?? '{}');
+  } catch {
+    return 'index';
+  }
+  const problem = indexVersionProblem(index);
+  if (problem === 'newer') return 'newer';
+  if (problem || !hasMarker(index)) return 'index';
+  const editing = (index as Record<string, unknown>).editing;
+  return editing === 'off' || editing === 'code' ? editing : null;
+}
+
 /** Normalizes a parsed index, keeping unknown keys. */
 export function normalizeSystemIndex(input: unknown): SystemIndex {
   const raw = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
@@ -166,6 +196,94 @@ export function decodeAssetKey(key: string): string {
 /** Also recognizes older Open Artifacts indexes that used literal group keys. */
 export function assetGroupKey(groups: Record<string, AssetGroup>, name: string): string {
   return Object.keys(groups).find((key) => (groups[key]?.name ?? decodeAssetKey(key)) === name) ?? assetKey(name);
+}
+
+/** Why an asset record edit was refused (the index is left as it was). */
+export class AssetIndexError extends Error {
+  readonly code: 'AMBIGUOUS' | 'TAKEN';
+  constructor(code: 'AMBIGUOUS' | 'TAKEN', message: string) {
+    super(message);
+    this.name = 'AssetIndexError';
+    this.code = code;
+  }
+}
+
+/** Compares asset names the way people read them (`Café` typed or decomposed is one name). */
+export function sameAssetName(a: string, b: string): boolean {
+  return a === b || a.normalize('NFC') === b.normalize('NFC');
+}
+
+function recordName(files: Record<string, unknown>, key: string): string {
+  const record = files[key] as { name?: unknown } | null | undefined;
+  return record && typeof record.name === 'string' ? record.name : decodeAssetKey(key);
+}
+
+/**
+ * The key of the upload record named `name` in a group's `files`. Older
+ * indexes keep records under literal (`Café.svg`) or differently normalized
+ * keys, so the record is found by its name, not by {@link assetKey} alone.
+ * Returns `undefined` when no record has that name and throws
+ * {@link AssetIndexError} `AMBIGUOUS` when several do.
+ */
+export function findAssetRecordKey(files: Record<string, unknown>, name: string): string | undefined {
+  const keys = Object.keys(files);
+  const exact = keys.filter((key) => recordName(files, key) === name);
+  const found = exact.length ? exact : keys.filter((key) => sameAssetName(recordName(files, key), name));
+  if (found.length > 1) throw new AssetIndexError('AMBIGUOUS', `More than one upload in the index is named ${name}; fix design-system.json first.`);
+  return found[0];
+}
+
+function withoutName(order: readonly string[], name: string, exact: string): string[] {
+  return order.filter((entry) => entry !== name && entry !== exact);
+}
+
+/**
+ * Renames the upload `from` to `to` in a group, re-keying its record under
+ * the canonical {@link assetKey} and keeping its blob, size, type and any
+ * other fields. Never overwrites another record: a name or key already taken
+ * throws `TAKEN`, several records named `from` throw `AMBIGUOUS`. A group
+ * without such a record only has its order updated (a file-backed tile).
+ */
+export function renameAssetRecord(group: AssetGroup, from: string, to: string): AssetGroup {
+  const files = { ...group.files };
+  const key = findAssetRecordKey(files, from);
+  const oldName = key === undefined ? from : recordName(files, key);
+  for (const other of Object.keys(files)) {
+    if (other !== key && sameAssetName(recordName(files, other), to)) throw new AssetIndexError('TAKEN', `${to} already exists in ${group.name}.`);
+  }
+  const target = assetKey(to);
+  if (target !== key && Object.hasOwn(files, target)) throw new AssetIndexError('TAKEN', `The index already has a record at ${target}.`);
+  if (key !== undefined) {
+    const record = files[key]!;
+    delete files[key];
+    files[target] = { ...record, name: to };
+  }
+  const order: string[] = [];
+  for (const entry of group.order ?? []) {
+    const next = entry === from || entry === oldName ? to : entry;
+    if (!order.includes(next)) order.push(next);
+  }
+  return { ...group, files, order };
+}
+
+/** Removes the upload `name` (under whatever key it is stored) and its place in the order. */
+export function removeAssetRecord(group: AssetGroup, name: string): AssetGroup {
+  const files = { ...group.files };
+  const key = findAssetRecordKey(files, name);
+  const exact = key === undefined ? name : recordName(files, key);
+  if (key !== undefined) delete files[key];
+  return { ...group, files, order: withoutName(group.order ?? [], name, exact) };
+}
+
+/** Adds a new upload record under its canonical key, never replacing another record. */
+export function addAssetRecord(group: AssetGroup, record: AssetRecord): AssetGroup {
+  const files = { ...group.files };
+  const key = assetKey(record.name);
+  if (findAssetRecordKey(files, record.name) !== undefined || Object.hasOwn(files, key)) {
+    throw new AssetIndexError('TAKEN', `${record.name} already exists in ${group.name}.`);
+  }
+  files[key] = record;
+  return { ...group, files };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -422,7 +540,13 @@ export function assetGroupOf(path: string): { group: string; name: string } {
   return slash === -1 ? { group: 'Other', name: rest } : { group: rest.slice(0, slash), name: rest.slice(slash + 1) };
 }
 
-/** Uploads restored to their logical paths when an exported system has no physical copy. */
+/**
+ * Uploads restored to their logical paths when an exported system has no
+ * physical copy. When several records name one path, the first one the Assets
+ * view lists wins (groups in index order, then top-level `blobs`), so the
+ * bytes served match the tile and `manifest.json`; `check` reports such
+ * conflicts.
+ */
 export function indexedUploads(index: SystemIndex): Map<string, AssetRecord> {
   const uploads = new Map<string, AssetRecord>();
   const collect = (entries: Record<string, unknown>, prefix: string) => {
@@ -430,11 +554,14 @@ export function indexedUploads(index: SystemIndex): Map<string, AssetRecord> {
       const record = value as AssetRecord | null;
       if (!record || typeof record.name !== 'string' || !/^[0-9a-f]{32}$/.test(record.blob)) continue;
       const path = prefix + record.name;
-      if (!pathProblem(path) && (path.startsWith('assets/') || path.startsWith('fonts/'))) uploads.set(path, record);
+      if (!pathProblem(path) && (path.startsWith('assets/') || path.startsWith('fonts/')) && !uploads.has(path)) uploads.set(path, record);
     }
   };
+  for (const key of new Set([...index.groups, ...Object.keys(index.assetGroups)])) {
+    const group = index.assetGroups[key];
+    if (group) collect(group.files, `assets/${group.name}/`);
+  }
   collect(index.blobs, '');
-  for (const group of Object.values(index.assetGroups)) collect(group.files, `assets/${group.name}/`);
   return uploads;
 }
 
