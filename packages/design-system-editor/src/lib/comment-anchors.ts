@@ -12,7 +12,10 @@
  * - a brand-book section or an asset group's note: `{"kind":"section","name":"README.md"}`
  *   (`assets/<group>` for a group)
  * - a file: `{"kind":"file","name":"components/Button/README.md"}`
- * - the whole system: `{}`
+ * - the whole system: `{}` (or the empty string)
+ *
+ * Anything else (damaged, or of a kind this version does not know) is `unavailable`: the thread keeps its stored text
+ * and says its place cannot be shown, and is never taken for a comment on the whole system.
  */
 
 import type { CommentThread } from '@openartifactsai/runtime';
@@ -24,26 +27,41 @@ export interface SystemItem {
   family?: string;
 }
 
+/** A stored anchor that names no item this version can read; `raw` is its text as stored. */
+export interface UnavailableAnchor {
+  kind: 'unavailable';
+  raw: string;
+}
+
 /** Where a thread sits (`null`: the whole system). */
-export type SystemAnchor = SystemItem | null;
+export type SystemAnchor = SystemItem | UnavailableAnchor | null;
 
 const KINDS = new Set<SystemItem['kind']>(['token', 'style', 'component', 'asset', 'section', 'file', 'cover']);
 
-/** Serializes an anchor (stable key order, so equal anchors compare equal). */
+/** Serializes an anchor (stable key order, so equal anchors compare equal; an unavailable one as it was stored). */
 export function serializeAnchor(anchor: SystemAnchor): string {
   if (!anchor) return '{}';
+  if (anchor.kind === 'unavailable') return anchor.raw;
   return JSON.stringify(anchor.family ? { kind: anchor.kind, family: anchor.family, name: anchor.name } : { kind: anchor.kind, name: anchor.name });
 }
 
-/** Reads a stored anchor; anything unreadable is the whole system. */
+/** Reads a stored anchor; one that names no item it can read is `unavailable`, not the whole system. */
 export function parseAnchor(text: string): SystemAnchor {
+  if (text === '') return null;
+  const unavailable: UnavailableAnchor = { kind: 'unavailable', raw: text };
+  let value: unknown;
   try {
-    const value = JSON.parse(text) as Partial<SystemItem> | null;
-    if (!value || typeof value !== 'object' || typeof value.name !== 'string' || value.name.length > 512 || !KINDS.has(value.kind as SystemItem['kind'])) return null;
-    return { kind: value.kind as SystemItem['kind'], name: value.name, ...(typeof value.family === 'string' && value.family.length <= 64 ? { family: value.family } : {}) };
+    value = JSON.parse(text);
   } catch {
-    return null;
+    return unavailable;
   }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return unavailable;
+  if (Object.keys(value).length === 0) return null;
+  const { kind, name, family } = value as Partial<SystemItem>;
+  if (!KINDS.has(kind as SystemItem['kind']) || typeof name !== 'string' || name.length > 512) return unavailable;
+  // A family that cannot be read is not left out: a token without one is shown among the colors.
+  if (family !== undefined && (typeof family !== 'string' || family.length > 64)) return unavailable;
+  return { kind: kind as SystemItem['kind'], name, ...(family === undefined ? {} : { family }) };
 }
 
 const KIND_LABEL: Record<SystemItem['kind'], string> = {
@@ -59,6 +77,7 @@ const KIND_LABEL: Record<SystemItem['kind'], string> = {
 /** A short label: `Color ink`, `Text style body`, `Component Button`. */
 export function anchorLabel(anchor: SystemAnchor): string {
   if (!anchor) return 'Whole design system';
+  if (anchor.kind === 'unavailable') return 'Location unavailable';
   if (anchor.kind === 'token' && anchor.family) return `${anchor.family.charAt(0).toUpperCase()}${anchor.family.slice(1)} ${anchor.name}`;
   if (anchor.kind === 'cover') return 'Cover';
   if (anchor.kind === 'section' && anchor.name.startsWith('assets/')) return `Asset group ${anchor.name.slice(7)}`;

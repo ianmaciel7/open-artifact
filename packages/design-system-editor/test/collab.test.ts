@@ -14,10 +14,18 @@ describe('comment anchors', () => {
     assert.equal(serializeAnchor(null), '{}');
   });
 
-  it('reads anything else as the whole system', () => {
+  it('reads only the empty object and the empty string as the whole system', () => {
     assert.equal(parseAnchor('{}'), null);
-    assert.equal(parseAnchor('not json'), null);
-    assert.equal(parseAnchor('{"kind":"element","name":"x"}'), null);
+    assert.equal(parseAnchor(''), null);
+  });
+
+  it('keeps an anchor it cannot read as unavailable, with its text as stored', () => {
+    for (const raw of ['not json', 'null', '[]', '"ink"', '{"kind":"element","name":"x"}', '{"kind":"token"}', `{"kind":"style","name":"${'x'.repeat(513)}"}`, '{"kind":"token","family":7,"name":"ink"}', '{ "kind": "hologram" }']) {
+      const anchor = parseAnchor(raw);
+      assert.deepEqual(anchor, { kind: 'unavailable', raw });
+      assert.equal(serializeAnchor(anchor), raw);
+      assert.equal(anchorLabel(anchor), 'Location unavailable');
+    }
   });
 
   it('labels anchors', () => {
@@ -34,6 +42,12 @@ describe('comment anchors', () => {
     assert.equal(map.has('{}'), false);
     assert.equal(threadsByAnchor(threads, true).get('{}')?.length, 1);
     assert.equal(openCount(threads), 2);
+  });
+
+  it('does not count an unreadable anchor among the whole system’s', () => {
+    const map = threadsByAnchor([thread('{}'), thread('not json'), thread('not json')]);
+    assert.equal(map.get('{}')?.length, 1);
+    assert.equal(map.get('not json')?.length, 2);
   });
 });
 
