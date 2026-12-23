@@ -446,7 +446,8 @@ editorSuite({
       const shown = `document.getElementById('ds-component-Button')?.checkVisibility({ visibilityProperty: true }) === true`;
       const listed = `!!document.querySelector('[data-tree-item]')`;
       const treeButtons = `[...document.querySelectorAll('[data-ds-nav] button')].filter(b => b.textContent === 'Collapse all' || b.textContent === 'Expand all' || b.getAttribute('aria-label') === 'Actions group').length`;
-      const stored = `Object.entries(localStorage).find(([key]) => key.startsWith('open-artifacts-design-system:groups:'))?.[1]`;
+      // Earlier cases may leave their own entries in this browser: this artifact's is the one naming its group.
+      const stored = `Object.entries(localStorage).find(([key, value]) => key.startsWith('open-artifacts-design-system:groups:') && value.includes('Extra group'))?.[1] ?? ''`;
       const components = `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Components'))`;
       try {
         await clickOn(page, `document.querySelector('[data-ds-tree-toggle]')`, 'Component groups');
