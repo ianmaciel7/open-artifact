@@ -39,6 +39,7 @@ export {
   attachmentHeader,
   crc32,
   sendArchive,
+  withoutDevNotes,
   writeArchive,
   writeZip,
   type ArchiveEntry,

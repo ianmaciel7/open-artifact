@@ -1528,14 +1528,17 @@ describe('the Dev panel’s notes, through the core', () => {
             ['delete', { path }],
           ] as const) {
             const r = await cap(m.core, who, method, args);
-            assert.ok(r.body.error, `${who} ${method} ${args.path}: ${r.text}`);
+            assert.match(String(r.body.error?.message), /may not write/, `${who} ${method} ${args.path}: ${r.text}`);
           }
           const read = await cap(m.core, who, 'get', { path });
           assert.ok(!read.text.includes('The owner’s words'), `${who} reads it: ${read.text}`);
           await w.unchanged(who);
         }
         // Not the fixture refusing everything: the same call elsewhere goes in.
-        assert.ok(!(await cap(m.core, 'interact', 'set', { path: 'shared/a', data: { ok: true } })).body.error);
+        for (const [method, args] of [['add', { path: 'shared', data: { ok: true } }], ['set', { path: 'shared/a', data: { ok: true } }], ['update', { path: 'shared/a', data: { ok: false } }], ['delete', { path: 'shared/a' }]] as const) {
+          const r = await cap(m.core, 'interact', method, args);
+          assert.ok(!r.body.error, `${method}: ${r.text}`);
+        }
         // The agent's data tool, and the owner, still write.
         m.core.db.writeDb([{ op: 'update', path, data: { status: 'seen', understood: 'Read' } }], { requireIfMatch: true });
         assert.ok(!(await cap(m.core, 'owner', 'update', { path, data: { text: 'Reworded' } })).body.error);

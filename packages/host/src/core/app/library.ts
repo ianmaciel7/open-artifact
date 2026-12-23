@@ -332,7 +332,7 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     const { access, principal } = await reach(request, ctx, id);
     if (!mayExport(access.role, access.artifact)) throw refused('The owner does not let viewers download this artifact.');
     await guards.export(ctx, principal, access.artifact, { format: 'zip' });
-    return ctx.archive(access.artifact.id, request.method === 'HEAD' ? 'HEAD' : 'GET');
+    return ctx.archive(access.artifact.id, request.method === 'HEAD' ? 'HEAD' : 'GET', { forOthers: access.role !== 'owner' });
   });
 
   router.post('/api/open-artifacts.artifacts.import', async (request, ctx) => {

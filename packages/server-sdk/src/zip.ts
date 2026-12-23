@@ -22,6 +22,7 @@ import { lstat, mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { deflateRaw as deflateRawCallback, inflateRaw as inflateRawCallback, inflateRawSync } from 'node:zlib';
+import { devNotePhotoIds, isDevNotesPath, uploadIdOfPath } from '@openartifactsai/protocol';
 
 /* -------------------------------------------------------------------------- */
 /* Reading                                                                    */
@@ -312,6 +313,29 @@ export async function archiveEntries(root: string, skip: string[] = []): Promise
   const bound = entries.reduce((sum, entry) => sum + entry.size + 2 * (46 + Buffer.byteLength(entry.name)), 22);
   if (bound > MAX_BYTES) throw new ArchiveTooLarge(`The folder holds ${(bound / 2 ** 30).toFixed(1)} GiB, more than a zip holds (4 GiB); copy the folder itself instead.`);
   return entries;
+}
+
+/**
+ * `entries` as a zip for someone who is not the artifact's owner: without the Dev panel's notes (the owner's own) and
+ * the uploads that only they use. An upload whose id another file of the zip holds too is the artifact's and stays.
+ */
+export async function withoutDevNotes(entries: readonly ArchiveEntry[]): Promise<ArchiveEntry[]> {
+  const inner = (entry: ArchiveEntry): string => entry.name.slice(entry.name.indexOf('/') + 1);
+  const bytesOf = async (entry: ArchiveEntry): Promise<Buffer> => (entry.data ? Buffer.from(entry.data) : entry.file ? readFile(entry.file).catch(() => Buffer.alloc(0)) : Buffer.alloc(0));
+  const ids = new Set<string>();
+  const kept: ArchiveEntry[] = [];
+  for (const entry of entries) {
+    if (!isDevNotesPath(inner(entry))) kept.push(entry);
+    else for (const id of devNotePhotoIds((await bytesOf(entry)).toString('utf8'))) ids.add(id);
+  }
+  for (const entry of kept) {
+    if (!ids.size) break;
+    // Not the page: other uploads, and kept versions (a page artifact, the only one with a Dev panel, keeps none).
+    if (uploadIdOfPath(inner(entry)) || inner(entry).startsWith('history/')) continue;
+    const bytes = await bytesOf(entry);
+    for (const id of ids) if (bytes.includes(id)) ids.delete(id);
+  }
+  return kept.filter((entry) => !ids.has(uploadIdOfPath(inner(entry)) ?? ''));
 }
 
 /* -------------------------------------------------------------------------- */

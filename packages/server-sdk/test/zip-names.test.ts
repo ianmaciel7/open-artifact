@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { ArchiveNameClash, checkArchiveNames, checkZip, sendArchive, writeArchive, writeZip, zipBytes, type ArchiveEntry, type ZipRules } from '../src/zip.ts';
+import { ArchiveNameClash, checkArchiveNames, checkZip, sendArchive, withoutDevNotes, writeArchive, writeZip, zipBytes, type ArchiveEntry, type ZipRules } from '../src/zip.ts';
 
 const RULES: ZipRules = { noun: 'a test zip', maxFiles: 10, maxBytes: 1 << 20, maxFileBytes: 1 << 19 };
 const tmp = mkdtempSync(join(tmpdir(), 'open-artifacts-zip-names-'));
@@ -47,6 +47,24 @@ describe('checkArchiveNames', () => {
     const entries = ['art/project/Logo.svg', 'art/project/logo-dark.svg', 'art/project/notes/a.md', 'art/project/caf\u00e9.md'].map((name) => entry(name));
     checkArchiveNames(entries);
     assert.equal(checkZip(await zipBytes(entries), RULES).files.length, 4);
+  });
+});
+
+describe('withoutDevNotes: the zip for someone who is not the owner', () => {
+  it('leaves out the notes and the uploads only they name; one another file names stays, and so does one no file names', async () => {
+    const [own, both, loose] = ['1'.repeat(32), '2'.repeat(32), '3'.repeat(32)] as const;
+    const entries = [
+      entry('art/index.html', `<img src="_blob/${both}">`),
+      entry('art/db/dev_notes/n1.json', JSON.stringify({ text: 'Private', photos: [own, both] })),
+      entry('art/db/Dev_Notes/n2.json', '{'),
+      entry('art/db/duvidas/q1.json', '{}'),
+      entry(`art/_blobs/${own}`),
+      entry(`art/_blobs/${own}.json`),
+      entry(`art/_blobs/${both}.png`),
+      entry(`art/_blobs/${loose}.png`),
+    ];
+    assert.deepEqual((await withoutDevNotes(entries)).map((e) => e.name), ['art/index.html', 'art/db/duvidas/q1.json', `art/_blobs/${both}.png`, `art/_blobs/${loose}.png`]);
+    assert.equal(entries.length, 8, 'the owner’s own list is as it was');
   });
 });
 

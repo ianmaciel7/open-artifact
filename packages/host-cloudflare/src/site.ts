@@ -410,12 +410,12 @@ export class Site {
         },
       },
       typeInfo: (type) => this.typeInfo(type),
-      archive: async (id, method) => {
+      archive: async (id, method, options) => {
         const artifact = await catalog.getArtifact(id);
         if (!artifact) throw httpError('not_found', `No artifact ${id}.`, { status: 404 });
         const folder = zipNameOf(artifact.title);
         const headers = { 'content-type': 'application/zip', 'content-disposition': attachment(`${folder}.zip`), 'cache-control': 'no-store' };
-        const body = await this.room(id).archive(method, folder);
+        const body = await this.room(id).archive(method, folder, options);
         return new Response(method === 'HEAD' ? null : body, { headers });
       },
       importArchive: async (id, bytes, tarGzip) => {
