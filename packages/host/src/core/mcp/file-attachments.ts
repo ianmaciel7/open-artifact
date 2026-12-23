@@ -31,9 +31,11 @@ export const artifactUploadFileTool = {
     properties: {
       url: { type: 'string', description: 'Existing artifact URL.' },
       filename: { type: 'string', description: 'Destination name, e.g. dataprev-2026-cartao-de-respostas-tipo-1.pdf.' },
-      file: fileInput,
+      // Optional in the schema so a client without a file input still reaches the tool, which answers that the file
+      // was not forwarded (code unsupported) instead of the client refusing the call unseen.
+      file: { ...fileInput, description: 'The selected attachment, as the app forwards it. Required to save anything; a call without it is answered as a client that cannot forward files.' },
     },
-    required: ['url', 'filename', 'file'],
+    required: ['url', 'filename'],
     additionalProperties: false,
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -50,12 +52,14 @@ export const artifactImportFileTool = {
     properties: {
       library_folder: { type: 'string', description: 'Existing destination folder ID.' },
       idempotency_key: { type: 'string', description: 'Stable per-import key; reuse on retries.' },
-      file: fileInput,
+      // Optional in the schema: a retry with idempotency_key and expected_sha256 recovers a committed import without
+      // it, and a client without a file input still reaches the tool, which answers code unsupported.
+      file: { ...fileInput, description: 'The selected archive, as the app forwards it. Required for a first import; may be left out only on a retry with the same idempotency_key and expected_sha256 of a committed import. Without it otherwise, the call is answered as a client that cannot forward files (or, for a key already used, with how to retry using expected_sha256).' },
       type: { type: 'string', description: 'Require the detected type to match this installed native type.' },
       title: { type: 'string', description: 'Optional title for the new artifact.' },
       expected_sha256: { type: 'string', description: 'Optional expected SHA-256 of the compressed archive; on a retry, the sha256 the first call returned.' },
     },
-    required: ['library_folder', 'idempotency_key', 'file'],
+    required: ['library_folder', 'idempotency_key'],
     additionalProperties: false,
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -63,6 +67,18 @@ export const artifactImportFileTool = {
 };
 
 const reject = (message: string): Error => httpError('invalid_argument', message);
+
+/**
+ * The client did not hand a selected file to the tool: no `file`, or a value the model filled in itself (a URL, a
+ * path, a Library ID), or an object with no host-supplied `download_url`. That is a missing client capability, not a
+ * bad argument, so it is classified apart and offers the person's direct private upload. It names nothing it was given.
+ */
+function fileNotForwarded(file: unknown): boolean {
+  return !file || typeof file !== 'object' || Array.isArray(file) || typeof (file as Record<string, unknown>).download_url !== 'string';
+}
+const notForwarded = (): Error => httpError('unsupported', 'This app did not forward a selected file to the tool, so nothing was read or imported.', {
+  fix: 'Do not pass a URL, path or ID instead. Ask the person to use the private upload instead: Upload (or Upload here, in a folder) on the Open Artifacts library page, or the editor\u2019s own upload; or to retry from an app that forwards files to tools.',
+});
 
 export function attachmentPath(filename: unknown): string {
   if (typeof filename !== 'string' || filename.length > 180 || !/^[a-z0-9][a-z0-9_-]*\.(pdf|jpe?g|png)$/.test(filename)) {
@@ -110,7 +126,7 @@ function mimeMatches(value: unknown, allowed: string[]): boolean {
 }
 
 async function fetchAttachmentBytes(file: unknown, allowedMimes: string[], deps: AttachmentDeps, label: string): Promise<{ bytes: Uint8Array; declaredMime: unknown; contentType?: string }> {
-  if (!file || typeof file !== 'object' || Array.isArray(file)) throw reject('Select a ChatGPT file first.');
+  if (fileNotForwarded(file)) throw notForwarded();
   const f = file as Record<string, unknown>;
   if (typeof f.file_id !== 'string' || !/^file[-_][a-zA-Z0-9_-]{1,250}$/.test(f.file_id) || typeof f.download_url !== 'string' || f.download_url.length > 16384) {
     throw reject('A ChatGPT-authorized file object with file_id and download_url is required.');
