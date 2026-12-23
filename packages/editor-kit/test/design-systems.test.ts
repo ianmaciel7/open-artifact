@@ -57,4 +57,41 @@ describe('createSystemsLoader', () => {
     await settle();
     assert.equal(reads.length, 3);
   });
+
+  it('reads each folder once and skips a namespace that is not a folder name', async () => {
+    const files: Record<string, string> = {
+      [`${DS_DIR}brand/tokens.json`]: JSON.stringify({ name: 'Brand' }),
+      [`${DS_DIR}other/tokens.json`]: JSON.stringify({ name: 'Other' }),
+    };
+    const asked: string[] = [];
+    const artifact = {
+      readText: async (path: string) => {
+        asked.push(path);
+        if (!(path in files)) throw new Error('missing');
+        return files[path]!;
+      },
+      onChange: () => () => undefined,
+    } as unknown as ArtifactCapability;
+    const records = [
+      { namespace: 'brand', copiedAt: '1', title: 'Brand' },
+      { namespace: 'brand', copiedAt: '2', title: 'Brand (again)' },
+      { namespace: '', copiedAt: '1', title: 'Nameless' },
+      { namespace: '../other', copiedAt: '1', title: 'Outside' },
+      { namespace: 'Other', copiedAt: '1', title: 'Capitals' },
+      { namespace: 'other', copiedAt: '1', title: 'Other' },
+    ];
+    const reads: SystemsRead<string>[] = [];
+    const loader = createSystemsLoader<{ namespace: string; copiedAt: string; title: string }, string>({
+      artifact: () => artifact,
+      records: () => records,
+      subscribe: () => undefined,
+      read: (record) => record.title,
+      loaded: (result) => void reads.push(result),
+    });
+    loader.start();
+    await settle();
+    // The first record of a folder is the one offered; the second names the same copy.
+    assert.deepEqual(reads, [{ systems: ['Brand', 'Other'], missing: [] }]);
+    assert.deepEqual(asked.sort(), [`${DS_DIR}brand/tokens.json`, `${DS_DIR}other/tokens.json`]);
+  });
 });
