@@ -73,6 +73,8 @@ Shell 的 **Ask** 面板会去掉消息首尾的空白，按 UTF-8 最多接受 
 
 站点上的页面和本地一样，从 Agent 状态的 `requests` 里读这些行。站点的 `artifacts.ask` 回答里带请求的 `id`；`GET /api/open-artifacts.artifact?id=` 给可以向 Agent 提问的人列出 `requests`；所有者的电脑回报变化时，站点的事件流发 `request/state`。staged 请求（`deliver: "stage"`）带着 staged 标记过去（`wake` 事件上的 `stage`），在所有者电脑上和本地 staged 的一样等着。
 
+站点作品库里的文件夹可以当作一个项目来读：`GET /api/open-artifacts.folders.requests?id=<文件夹>` 对这个文件夹和它里面各层文件夹中的每份作品，数出它的请求和评论线程各处在哪个状态，按这份作品的 `requests` 列出的那样数。只有登录、并且在这个文件夹上有角色的人才得到回答（没人分享给他的文件夹回答 404，和其他文件夹路由一样）；回答只列出回收站以外、他可以向 Agent 提问的作品：他自己的，以及所有者允许编辑者提问时他能编辑的。其余作品一字不提，连有几份都不说。列出来但全是 0 的作品，表示现在没有列出的请求。回答（`{ folderId, at, artifacts: [{ id, folderId, counts }], next? }`）不含请求的 id、文字或发送者，按作品 id 分页（`limit` 取 1 到 50，不给时是 25；`after` 是上一页的 `next`），而且只读：过了时间的行不计数，也不删除任何东西。
+
 ## 载荷
 
 `wake.deliver` 携带：

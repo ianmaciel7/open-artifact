@@ -43,6 +43,9 @@ export const maybeSession = slot.maybeSession;
 /** The session; throws before {@link startSession} resolved. */
 export const session = slot.session;
 
+/** Stores a session made elsewhere (tests give a stand-in host). */
+export const provideSession = slot.set;
+
 /** Connects to the host. Rejects when the artifact capability is unavailable. */
 export async function startSession(): Promise<Session> {
   const { caps, viewer, abilities, shell } = await connectHost(['artifact', 'assets', 'agent', 'room', 'downloads', 'comments', 'history']);

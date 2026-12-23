@@ -111,6 +111,12 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./landing   # 放
 
 当 `check` 报告已安装的设计令牌不一致时，表示副本中的 `tokens.json` 和生成的 `tokens.css` 不匹配。请检查来源并同时更新两个文件。此警告不会修改文件，也不验证组件变体或实际渲染样式。
 
+当 `check` 报告令牌冲突（token collision）时，表示某个画板同时链接了两个已安装设计系统的 `tokens.css`，而它们对同一个变量或文字样式类的声明不同（例如都设置了 `--brand`）。这些名称都声明在 `:root` 上，没有命名空间，所以后链接的系统会生效，另一个系统的样式随之改变。请询问该处应遵循哪个系统，或把两个系统放在不同的画板上；不会自动合并或改名。在编辑器中，如果另一个已安装系统对某个颜色令牌的声明不同，该颜色色板会直接写入颜色值，而不是 `var(--token, …)`，确保看到的就是所选的颜色。只有一个系统，或令牌声明一致时，色板仍像以前一样写入 `var(--token, …)`。
+
+当 `check` 报告未知令牌（unknown token）时，表示某个链接了已安装设计系统 `tokens.css` 的画板在 CSS 中（其 `<style>`、`style` 属性或它链接的样式表里）使用了一个变量（如 `var(--brnd)`），而适用于它的来源都没有声明它：它链接的设计系统的样式表、画板自己的 `<style>`、`style` 属性和脚本、它加载的样式表和脚本，以及画板运行时（`--dc-…`、`--board-…`）。README、画板没有链接的样式表、HTML 注释中的链接或 `data-href`，以及页面上的文字都不计入。这个变量会按回退值显示，或完全不生效，画板因此不再遵循该设计系统。警告最多列出五个这样的变量，并在有相近的已声明令牌时给出提示（`did you mean --brand?`）；请改用设计系统声明的令牌，并在交付前再次运行 `check`。没有链接任何设计系统的画板不会得到结论。如果某个已链接设计系统的令牌无法读取（没有 `tokens.css`，也没有可读的 `tokens.json`，或在 `designSystems` 中没有记录），或者画板链接了 `check` 无法读取的样式表或脚本（设计中没有该文件，或位于设计之外且不是 Google Fonts），或者某个脚本在运行时才确定自定义属性名（`setProperty(name, …)`），`check` 会说明这些引用未经核实，而不是猜测。此检查不会修改文件，也不评估组件变体或实际渲染样式。
+
+画板挂载的设计系统组件（`<x-import component-from-global-scope="Cds.Button">`）在页面上不存在时（设计系统的组件包没有链接、没有加载成功，或组件名不同），该位置不会留空，而是显示一个虚线框“Missing component: Cds.Button”，画板同时报告这个错误（出现在画板的错误提示和“Ask agent to fix”中）。画板的其余部分照常绘制。名称指向的不是组件（例如命名空间对象 `Cds` 本身）时，也按缺失处理。
+
 在 Design 编辑器里，字体菜单先列出设计中已用到的字体，再列出本机能正常显示的常用字体。网页字体加载完成后才会算作可用。
 
 ### 分区存储协议
@@ -128,6 +134,14 @@ Design 项目可包含 `project/fidelity-contract.json`（`id: "FID-003"`，版�
 如需重命名已在**本地**类型服务器中打开的 Design 作品的分区，请运行 `open-artifacts-type-server design-section-rename <dir> <id> <title> <sha256>`。修订值来自 `design-sections <dir>`；如发生冲突，请重新读取。此命令不会修改未打开的文件夹或托管作品。
 
 若只需调整分区边框大小而不移动或缩放任何成员画板，请运行 `open-artifacts-type-server design-section-resize <dir> <id> <width> <height> <sha256>`。本地服务器和修订值要求相同。
+
+其他分区命令的要求相同；每条命令都是一次完整编辑，无法完成时会整体拒绝，不会只改一部分：
+
+- `design-section-move <dir> <id> <x> <y> <sha256>` 将分区边框移动到 x,y，并将其画板移动相同距离，保持画板之间以及画板与边框的相对位置。若有成员已锁定，则拒绝移动。
+- `design-section-add <dir> <id> <artboard> <sha256>` 将分区所在页面上未锁定的画板加入分区；`design-section-detach <dir> <artboard> <sha256>` 将画板移出分区。两者都不会移动画板。
+- `design-section-remove <dir> <id> <sha256>` 只删除分区边框及其成员关系元数据，画板保留在原位。
+
+每条命令都会以 `sha256` 输出新的修订值。只重写本次编辑改变的字段，未知字段会保留。
 
 ### 本地 HTML 嵌入
 

@@ -67,3 +67,69 @@ test('archive transport checks MIME against the actual envelope and retains the 
   }), /8 MiB/);
   for (const name of ['fixture.zip', 'fixture.tar.gz']) assert.throws(() => attachmentPath(name), /PDF, JPG or PNG/);
 });
+
+/** A body whose cancel never settles (a stalled transport) and that records whether it was asked to cancel. */
+function stallingBody(chunks: Uint8Array[], end = true): { body: ReadableStream<Uint8Array>; cancelled: () => boolean } {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const next = chunks.shift();
+      if (next) controller.enqueue(next);
+      else if (end) controller.close();
+      else return new Promise<void>(() => undefined); // more is coming, slowly
+    },
+    cancel() { cancelled = true; return new Promise<void>(() => undefined); },
+  });
+  return { body, cancelled: () => cancelled };
+}
+
+const within = <T>(promise: Promise<T>, ms: number): Promise<T> => Promise.race([
+  promise,
+  new Promise<never>((_, fail) => setTimeout(() => fail(new Error(`still waiting after ${ms} ms`)), ms).unref()),
+]);
+
+test('a refused download never waits on a body cancel that hangs, and aborts only on failure', async () => {
+  const signals: AbortSignal[] = [];
+  const fetchWith = (body: ReadableStream<Uint8Array>, headers: Record<string, string> = {}) => async (_: string, init?: RequestInit) => {
+    signals.push(init!.signal!);
+    return new Response(body, { headers });
+  };
+  // Over the limit while streaming.
+  const big = stallingBody([new Uint8Array(MAX_ATTACHMENT_BYTES), new Uint8Array(1)], false);
+  await within(assert.rejects(fetchAttachment(file, path, { fetch: fetchWith(big.body) }), /limit/), 2000);
+  await new Promise((resolve) => setTimeout(resolve, 20)); // the cancel is requested, not awaited
+  assert.equal(big.cancelled(), true);
+  assert.equal(signals.at(-1)!.aborted, true);
+  // Wrong MIME before the body is read, and a redirect: refused at once too.
+  const html = stallingBody([pdf], false);
+  await within(assert.rejects(fetchAttachment(file, path, { fetch: fetchWith(html.body, { 'content-type': 'text/html' }) }), /MIME/), 2000);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(html.cancelled(), true);
+  const moved = stallingBody([]);
+  await within(assert.rejects(fetchAttachment(file, path, { fetch: async () => new Response(moved.body, { status: 302, headers: { location: 'https://evil.example/' } }) }), /redirected/), 2000);
+  // Success reads to the end and neither cancels nor aborts.
+  const fine = stallingBody([pdf]);
+  assert.deepEqual(await within(fetchAttachment(file, path, { fetch: fetchWith(fine.body) }), 2000), pdf);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(fine.cancelled(), false);
+  assert.equal(signals.at(-1)!.aborted, false);
+});
+
+test('the download deadline holds against a fetch adapter or a body that ignores the abort signal', async () => {
+  await within(assert.rejects(fetchAttachment(file, path, { timeoutMs: 50, fetch: () => new Promise<Response>(() => undefined) }), /failed or expired/), 2000);
+  const silent = new ReadableStream<Uint8Array>({ pull: () => new Promise<void>(() => undefined) });
+  await within(assert.rejects(fetchArchiveAttachment(file, { timeoutMs: 50, fetch: async () => new Response(silent) }), /interrupted/), 2000);
+});
+
+test('refusals name no attachment URL or file bytes', async () => {
+  const secret = 'https://files.oaiusercontent.com/private-fixture?sig=do-not-echo';
+  const cases: Array<() => Promise<unknown>> = [
+    () => fetchAttachment({ ...file, download_url: secret }, path, { fetch: async () => new Response(null, { status: 403 }) }),
+    () => fetchAttachment({ ...file, download_url: secret }, path, { fetch: async () => { throw new Error(`fetch failed for ${secret}`); } }),
+    () => fetchArchiveAttachment({ ...file, download_url: secret }, { fetch: async () => new Response('do-not-echo-bytes') }),
+    () => fetchAttachment({ ...file, download_url: secret.replace('files.oaiusercontent.com', 'evil.example') }, path, { fetch: async () => new Response(pdf) }),
+  ];
+  for (const run of cases) {
+    await assert.rejects(run(), (error: Error) => !/do-not-echo|oaiusercontent|evil\.example/.test(`${error.message} ${JSON.stringify(error)}`));
+  }
+});

@@ -159,6 +159,11 @@ export const LINK_ROUTES = {
   /** `POST` {@link LinkUnpublishRequest} → `{}`. */
   unpublish: 'unpublish',
   /**
+   * `POST` {@link TrashEmptyRequest} → {@link TrashEmptyPreview} or {@link TrashEmptyResult}: Empty trash on the host
+   * for the person who connected (`open-artifacts trash empty`), the same contract as the Library's `trash.empty`.
+   */
+  trashEmpty: 'trash.empty',
+  /**
    * `POST` a type package (`<id>-<version>.oatype`, `application/zip`) with query `visibility` (`private`, `site` or
    * `link`; a new type defaults to `private`, a new version keeps the type's) → {@link LinkTypeImportResult}. Only on
    * a host whose `hello` says `features.types`; who may publish is the site's `OA_TYPES_PUBLISH`
@@ -480,8 +485,9 @@ export interface LinkHello {
    * {@link LINK_SHARE_SCOPE} scope too ({@link LinkHello.scopes}).
    * `folders: 1`: {@link LINK_FOLDER_ROUTES} (library folders shared from the computer); how the site takes them is its
    * `live.folders` (`SyncCaps.folders`, in its discovery document or {@link capabilities}).
+   * `trash: 1`: {@link LINK_ROUTES.trashEmpty} (Empty trash, `open-artifacts trash empty`).
    */
-  features?: { pages?: 1; types?: 1; requests?: 1; share?: 1; folders?: 1 };
+  features?: { pages?: 1; types?: 1; requests?: 1; share?: 1; folders?: 1; trash?: 1 };
   /** With `features.types`: who may publish a type ({@link TypesPublishPolicy}). */
   typesPublish?: TypesPublishPolicy;
   /**

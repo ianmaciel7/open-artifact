@@ -7,6 +7,12 @@ import type { McpStore } from './store.ts';
 
 type Binding = ChatParticipant & { clientId: string; userId: string; grantId: string };
 type ChatRow = { id: string; thread_id: string; reply_to: string | null; sender_id: string; sender_label?: string | null; text: string; sent_at: string; ack_at?: string | null };
+/**
+ * An enabled roster row (`m`) that may take part now: the owner's own row, or an agent's whose grant is still unrevoked.
+ * Checked on every use, so a revocation by any path takes effect at once, without relying on the row being disabled.
+ */
+export const ACTIVE_CHAT_MEMBER = "m.disabled_at IS NULL AND (m.client_id = '' OR EXISTS (SELECT 1 FROM agent_tokens t " +
+  'WHERE t.id = m.grant_id AND t.user_id = m.user_id AND t.revoked_at IS NULL))';
 const invalid = (message: string) => httpError('invalid_argument', message, { status: 400 });
 const notVisible = () => httpError('not_found', 'No directed chat message is visible to this participant.', { status: 404 });
 
@@ -40,7 +46,8 @@ export async function directedChat(
   now: () => Date,
 ): Promise<Record<string, unknown>> {
   const roster = await driver.all<Binding>(
-    'SELECT participant_id AS id, alias, label, client_id AS clientId, user_id AS userId, grant_id AS grantId FROM artifact_chat_members WHERE artifact_id = ? AND disabled_at IS NULL ORDER BY alias',
+    'SELECT m.participant_id AS id, m.alias, m.label, m.client_id AS clientId, m.user_id AS userId, m.grant_id AS grantId ' +
+    'FROM artifact_chat_members m WHERE m.artifact_id = ? AND ' + ACTIVE_CHAT_MEMBER + ' ORDER BY m.alias',
     [artifactId],
   );
   const actor = caller.kind === 'owner'

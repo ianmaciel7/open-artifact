@@ -11,6 +11,8 @@ const listenerErrorArgument: Record<string, number> = {
   'room.on': 2, 'room.onPeers': 1, 'room.onConnection': 1, 'room.onFollow': 1, 'comments.onSendToAgent': 1,
 };
 const namePattern = /^[a-z][a-z0-9]{0,23}$/;
+/** References that are themselves called: `sample` (`await sample(prompt)`), like the runtime's own namespace. */
+const callable = new Set(['sample']);
 const blocked = (name: string) => Object.assign(new Error(`This page does not have the ${name} capability.`), { code: 'not_granted' });
 
 function reference(name: string, options?: PageImportOptions): Reference {
@@ -26,10 +28,12 @@ function reference(name: string, options?: PageImportOptions): Reference {
   // The injected runtime exposes only this page's initial grants as own namespace objects.
   // Its builder and subscription methods can be used synchronously, including before the handshake.
   const initial = frame && Object.hasOwn(frame, key) ? Reflect.get(frame, key) as unknown : null;
-  let current: Namespace | null = typeof initial === 'object' && initial !== null ? initial as Namespace : null;
+  const isNamespace = (value: unknown): value is Namespace => (typeof value === 'object' && value !== null) || typeof value === 'function';
+  let current: Namespace | null = isNamespace(initial) ? initial : null;
   const ready = frame ? frame.use(key).then(granted => { current = granted; }) : Promise.resolve();
   let pending = 0;
-  const invoke = async (member: string, args: unknown[], enabled = () => true): Promise<unknown> => {
+  /** `member` null: call the namespace itself (a callable reference). */
+  const invoke = async (member: string | null, args: unknown[], enabled = () => true): Promise<unknown> => {
     if (pending >= 256) throw Object.assign(new Error('Too many capability calls are waiting for the frame.'), { code: 'queue_overflow' });
     pending++;
     try {
@@ -39,14 +43,24 @@ function reference(name: string, options?: PageImportOptions): Reference {
       await ready;
       if (!enabled()) return;
       if (!current) throw blocked(key);
+      if (member === null) {
+        if (typeof current !== 'function') throw new TypeError(`${key} is not a function.`);
+        return Reflect.apply(current, undefined, captured);
+      }
       const method = current[member];
       if (typeof method !== 'function') throw new TypeError(`${key}.${member} is not a method.`);
       return Reflect.apply(method, current, captured);
     } finally { pending--; }
   };
 
-  const target: Namespace = Object.create(null);
+  // A callable reference needs a callable target (`typeof` and calls follow the target); an arrow function has no
+  // non-configurable own properties, so the traps below may report the namespace's keys alone.
+  const target: Namespace = callable.has(key) ? Object.setPrototypeOf(() => undefined, null) as Namespace : Object.create(null);
   const namespace = new Proxy(target, {
+    apply(_target, _this, args: unknown[]) {
+      if (typeof current === 'function') return Reflect.apply(current, undefined, args);
+      return invoke(null, args);
+    },
     get(_target, member) {
       if (typeof member !== 'string' || reserved.has(member)) return undefined;
       if (member === 'available') return current !== null;

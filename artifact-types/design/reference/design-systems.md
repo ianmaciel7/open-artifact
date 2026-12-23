@@ -78,6 +78,10 @@ canvas) or the change (a canvas that exists).
    order the README gives, `tokens.css` where the README puts it, else first. A README that names no `tokens.css` for a canvas
    but says a stylesheet or script reads variables from it: link `ds/<folder>/tokens.css` too, first. The colour pickers and
    Text style menu read `ds/<folder>/tokens.json` by themselves.
+   Two systems whose `tokens.css` declare one variable or type style class differently (both set `--brand`) collide
+   on an artboard that links both: every name is global on `:root`, so the one linked last wins. `check` warns
+   "Token collision" there. Never settle it by link order: ask which system to follow where they overlap, or keep
+   them on separate artboards (SKILL.md step 1); the editor's swatches of such a token write the literal colour.
 
 A font the system keeps as an upload (`url("/_blob/…")` in its `tokens.css`) has no file under `project/`: it is
 `<its root>/_blobs/<id>.<ext>`. `open-artifacts upload` it into this canvas and give each artboard that uses it `@font-face`
@@ -198,4 +202,6 @@ class Component extends DCLogic {
 ### Check installed tokens
 
 `check` compares an installed Open Artifacts-generated `tokens.css` with the `tokens.json` beside it. It reports drift without writing anything or visiting the source. The comparison does not apply to handwritten stylesheets, or validate rendered component variants. Review and refresh the two files together if the generated file is stale.
+
+It also compares each artboard that links a system's `tokens.css` with what applies to it: a `var(--…)` in its `<style>`, a `style` attribute or a stylesheet it links that no linked system's stylesheets, the artboard's own styles and scripts, the stylesheets and scripts it loads, or the runtime (`--dc-…`, `--board-…`) declares is an unknown token, named with the nearest declared token when one is close. A README, an unlinked stylesheet, a commented-out link and page text do not count. Replace it with a token the system declares and check again before presenting. An artboard that links no system gets no verdict; one whose linked system, stylesheet or script cannot be read, or whose script names properties at run time, is reported as not verified.
 

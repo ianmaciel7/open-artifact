@@ -24,16 +24,39 @@ export function decideChatReceipt(
   return record.acknowledgedIds.includes(recipientId) ? 'already-acknowledged' : 'acknowledge';
 }
 
-/** Reading pending messages never consumes them; reconnect can replay unacknowledged IDs. */
+function sameRecipients(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((id) => right.has(id));
+}
+
+/**
+ * Reading pending messages never consumes them; reconnect can replay unacknowledged IDs.
+ * A batch may hold several copies of one message ID (a cached read merged with a fresh one). They count as one
+ * message: a receipt on any copy holds for all, since an acknowledgement is never undone, and copies that disagree
+ * on the thread or the recipients deliver nothing, rather than letting whichever copy came first decide.
+ * Each message is returned once, as its first copy, in the order first seen.
+ */
 export function pendingChatDeliveries<T extends DirectedChatDelivery>(
   records: readonly T[],
   threadId: string,
   recipientId: string,
 ): readonly T[] {
-  const seen = new Set<string>();
-  return records.filter((r) => {
-    if (decideChatReceipt(r, threadId, recipientId) !== 'acknowledge' || seen.has(r.id)) return false;
-    seen.add(r.id);
-    return true;
-  });
+  const copies = new Map<string, T[]>();
+  for (const record of records) {
+    const group = copies.get(record.id);
+    if (group) group.push(record);
+    else copies.set(record.id, [record]);
+  }
+  const pending: T[] = [];
+  for (const [id, group] of copies) {
+    const first = group[0]!;
+    if (group.some((r) => r.threadId !== first.threadId || !sameRecipients(r.recipientIds, first.recipientIds))) continue;
+    const merged: DirectedChatDelivery = {
+      id, threadId: first.threadId, recipientIds: first.recipientIds,
+      acknowledgedIds: group.flatMap((r) => r.acknowledgedIds),
+    };
+    if (decideChatReceipt(merged, threadId, recipientId) === 'acknowledge') pending.push(first);
+  }
+  return pending;
 }

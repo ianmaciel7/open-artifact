@@ -62,6 +62,7 @@ export {
   bulkCapabilities,
   bulkMoveOptions,
   marqueeSelection,
+  outermostSubjects,
   parseSelectionKey,
   pruneSelection,
   rangeSelection,

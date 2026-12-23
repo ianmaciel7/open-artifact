@@ -2197,6 +2197,13 @@ body {
   -webkit-touch-callout: default;
 }
 
+/* Cells, the records of a table and the measuring box: the cells' stack, not the chrome's (theme.css). */
+.sheet-grid,
+.sheet-records,
+.sheet-wrapped-text-counter {
+  font-family: var(--ui-font-cells);
+}
+
 .sheet-grid,
 .sheet-wrapped-text-counter {
   font-variant-numeric: tabular-nums;

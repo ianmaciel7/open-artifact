@@ -27,6 +27,7 @@ import { IS_IOS_BROWSER, IS_MAC_SAFARI } from './cell-drawing-values.ts';
 import { IS_APPLE_PLATFORM } from '../ui/dom-events.ts';
 import { toSheetPixels } from '../view/device-pixels.ts';
 import { IS_ANDROID_SHEET_BROWSER } from '../agent/changes-by-agent-marks.tsx';
+import { cellsFontFamilyOf } from './cell-faces.ts';
 /** A color as it shows on a light page and on a dark one. */
 export interface PaintPair {
   onLight: string;
@@ -167,7 +168,7 @@ export function createTextWidthMeasurer(ownerDocument: Document): MeasureTextWid
   let canvasContext = ownerDocument.createElement('canvas').getContext('2d');
   let bodyStyle = ownerDocument.defaultView?.getComputedStyle(ownerDocument.body);
   if (canvasContext === null || bodyStyle === undefined) return null;
-  let fontFamily = bodyStyle.fontFamily;
+  let fontFamily = cellsFontFamilyOf(bodyStyle);
   let displayFontFamily = bodyStyle.getPropertyValue(DISPLAY_FONT_VAR);
   let widths = new Map<string, number>();
   return (text, font) => {

@@ -28,7 +28,7 @@ import { ago, copyText } from '../../lib/format.ts';
 import { cloudAskLine } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
-import { DirectedChatError, chatRequest, defaultAlias, mentionPrefix, mentionedRecipients, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
+import { DirectedChatError, chatRequest, defaultAlias, directedRoute, holdsDirectedDrafts, mentionPrefix, showsDirectedChat, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
 import { takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
@@ -275,14 +275,24 @@ export function AskPane() {
   const [menu, setMenu] = useState(true);
   const [chatStatus, setChatStatus] = useState('');
   const [reload, setReload] = useState(0);
+  /**
+   * The artifact this pane offered directed chat for, recorded when it is offered rather than when the roster answers:
+   * an addressed draft stays directed if directed chat goes away, also while the roster is loading or was refused.
+   */
+  const [offeredFor, setOfferedFor] = useState<string | null>(null);
+  const held = holdsDirectedDrafts(offeredFor, boot.id, directedAvailable);
   const readingChat = useRef<AbortController | null>(null);
   const inFlight = useRef(false);
   const request = useRef<{ signature: string; key: string } | null>(null);
   useEffect(() => {
-    setRoster(null); setChat([]); setReplyTo(null); setChatStatus(''); request.current = null;
+    setRoster(null); setChat([]); setReplyTo(null); setChatStatus(''); setOfferedFor(null); request.current = null;
   }, [boot.id]);
   useEffect(() => {
-    if (!directedAvailable) return;
+    if (directedAvailable) setOfferedFor(boot.id);
+  }, [boot.id, directedAvailable]);
+  useEffect(() => {
+    // Losing the owner's role (or the host) while the pane is open takes the directed history and its actions away.
+    if (!directedAvailable) { setRoster(null); setChat([]); return; }
     const controller = new AbortController();
     readingChat.current = controller;
     void chatRequest<ChatRoster>(boot.id, 'participants', {}, controller.signal).then(async (next) => {
@@ -302,7 +312,7 @@ export function AskPane() {
       if (readingChat.current === controller) readingChat.current = null;
     };
   }, [boot.id, directedAvailable, reload]);
-  const chatEnabled = roster !== null && directedAvailable;
+  const chatEnabled = showsDirectedChat(directedAvailable, roster);
   useEffect(() => {
     // AskPane is unmounted when closed. Never poll for an unenrolled artifact
     // or an invisible/offline tab; polling never delivers or acknowledges a message.
@@ -326,7 +336,7 @@ export function AskPane() {
       window.removeEventListener('online', refreshIfVisible);
     };
   }, [boot.id, chatEnabled]);
-  const pendingCount = roster ? chat.filter((message) =>
+  const pendingCount = chatEnabled ? chat.filter((message) =>
     message.receipts.some((r) => r.recipient_id === roster.self && !r.ack_at)).length : 0;
   const statusId = useId();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -336,8 +346,7 @@ export function AskPane() {
   // Counted as claude.ai's Ask box counts it: the trimmed text in UTF-8 bytes. A longer draft stays here to edit.
   const trimmed = text.trim();
   const tooLong = utf8Bytes(trimmed) > MAX_ASK_BYTES;
-  const destinations = directedAvailable ? mentionedRecipients(trimmed, roster) : [];
-  const directed = directedAvailable && (replyTo !== null || destinations === null || destinations.length > 0);
+  const { directed, destinations } = directedRoute(trimmed, roster, { available: directedAvailable, held, replying: replyTo !== null });
   const canSend = !busy && trimmed !== '' && !tooLong && (!directed || !!destinations?.length);
   const prefix = directedAvailable && menu ? mentionPrefix(text, cursor) : null;
   const suggestions = prefix === null || !roster ? [] : roster.participants
@@ -441,7 +450,7 @@ export function AskPane() {
           ))}
         </ol>
         {directedAvailable ? <ChatParticipants key={boot.id} artifactId={boot.id} onChanged={() => setReload((n) => n + 1)} /> : null}
-        {roster ? <div className="mt-3 border-t border-line pt-2">
+        {showsDirectedChat(directedAvailable, roster) ? <div className="mt-3 border-t border-line pt-2">
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" onClick={() => setReload((n) => n + 1)}>Atualizar mensagens dirigidas</Button>
             <span role="status" aria-live="polite" aria-atomic="true" className="text-xs text-fg-muted">
@@ -507,7 +516,7 @@ export function AskPane() {
           {picks && !directed ? null : (
             <div className="mt-2 flex items-center gap-2">
               <span role="status" className={`min-w-0 flex-1 text-xs ${tooLong ? 'text-danger' : 'text-fg-muted'}`}>
-                {tooLong ? <span id={statusId}>{t('askTooLong')}</span> : chatStatus || (directed && !destinations?.length ? 'Escolha uma @menção autorizada.' : status)}
+                {tooLong ? <span id={statusId}>{t('askTooLong')}</span> : chatStatus || (directed && !destinations?.length ? (directedAvailable ? 'Escolha uma @menção autorizada.' : 'Mensagens dirigidas indisponíveis. O rascunho foi mantido; tire a @menção para perguntar ao agente.') : status)}
               </span>
               <Button type="submit" size="lg" variant="primary" disabled={!canSend} icon={<Send className="size-3.5" />}>
                 {directed ? 'Enviar para mencionados' : sendLabel}

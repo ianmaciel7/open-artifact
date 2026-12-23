@@ -287,7 +287,8 @@ installs, you can install or update the others.
 On a [site](hosting.md) the home page is the same page, titled with the site's name. Its Settings has the site's own
 sections, each only where it applies: **Types** (the types published to the site that you may see, each a link to its
 page), **Models**, **Access & limits** and **Usage** (your model keys kept in this browser, when the site lets viewers
-use their own key), and **Trash** (Restore, and Delete forever for the owner). Someone not signed in has no Settings.
+use their own key), and **Trash** (Restore, and Delete forever for the owner; **Empty trash** deletes everything in it for good after a
+confirmation that says how many, and says which ones it kept). Someone not signed in has no Settings.
 `/#types`, `/#models` and `/#trash`, the site's addresses from before, open those sections.
 
 ## Models, permissions and connectors

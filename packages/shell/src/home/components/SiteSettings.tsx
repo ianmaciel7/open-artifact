@@ -1,7 +1,8 @@
 /**
  * A site's own sections of the library page's Settings tab, drawn with the page's settings blocks: Types (the types
  * published to the site that the person may list, each a link to its page, and whether they may publish here) and Trash
- * (Restore, and the owner's Delete forever after a confirmation; how long the site keeps it). The models of this browser
+ * (Restore, and the owner's Delete forever after a confirmation; Empty trash, after a confirmation that says how many;
+ * how long the site keeps it). The models of this browser
  * are the page's shared sections (site-library.ts's `siteSettings`). Every result is a line in its section.
  */
 
@@ -20,11 +21,11 @@ import { useEffect, useState } from 'react';
 import { ago } from '../../lib/format.ts';
 import { locale, t, type MessageKey } from '../../lib/i18n.ts';
 import { createSiteTypesApi, typePageHref } from '../../lib/site-types.ts';
-import { loadTrash, purgeTrashed, restoreTrashed } from '../actions.ts';
+import { confirmEmptyTrash, loadTrash, purgeTrashed, restoreTrashed, startEmptyTrash } from '../actions.ts';
 import { homeBoot } from '../host.ts';
 import type { SiteSection } from '../site-library.ts';
 import { useHome } from '../store.ts';
-import { keepNote, offersPurge, trashRows, type TrashRow } from '../trash.ts';
+import { emptyTrashTitle, keepNote, offersEmptyTrash, offersPurge, trashRows, type TrashRow } from '../trash.ts';
 import { siteStore } from './SiteHome.tsx';
 
 const siteTypes = createSiteTypesApi();
@@ -138,6 +139,8 @@ function TrashSection() {
   }, [changes]);
   // A result belongs to the visit of the section it was said in.
   useEffect(() => () => useHome.getState().setTrashNote(null), []);
+  const unsupported = useHome((state) => state.purgeUnsupported);
+  const busy = useHome((state) => state.emptyBusy);
   const kept = keepNote(homeBoot.cloud?.trashDays);
   const rows = trash === null ? null : trashRows(trash);
   return (
@@ -154,7 +157,17 @@ function TrashSection() {
       {rows === null ? (
         failed ? null : <SettingsNote>{t('loading')}</SettingsNote>
       ) : (
-        <SettingsGroup>{rows.length ? rows.map((row) => <TrashItem key={row.id} row={row} />) : <SettingsRow hint={t('trashEmpty')} />}</SettingsGroup>
+        <SettingsGroup
+          action={
+            unsupported ? undefined : (
+              <SettingsButton variant="danger" data-home-empty-trash="" disabled={!offersEmptyTrash(rows, unsupported, busy)} onClick={() => void startEmptyTrash()}>
+                {t('emptyTrash')}
+              </SettingsButton>
+            )
+          }
+        >
+          {rows.length ? rows.map((row) => <TrashItem key={row.id} row={row} />) : <SettingsRow hint={t('trashEmpty')} />}
+        </SettingsGroup>
       )}
     </div>
   );
@@ -184,6 +197,32 @@ export function PurgeDialog() {
           }}
         >
           {t('deleteForever')}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * "Empty trash?": how many the preview found, that it cannot be undone and that what is restored or trashed from now on
+ * is kept. Cancel comes first and has the keyboard; Escape closes it.
+ */
+export function EmptyTrashDialog() {
+  const emptying = useHome((state) => state.emptying);
+  if (!emptying) return null;
+  const close = (): void => useHome.getState().setEmptying(null);
+  const title = emptyTrashTitle(emptying.count);
+  const label = t(title.key, title.vars);
+  return (
+    <Dialog label={label} onClose={close}>
+      <h2>{label}</h2>
+      <p>{t('emptyTrashBody')}</p>
+      <div className="oa-dialog-actions">
+        <button type="button" className="oa-btn" onClick={close}>
+          {t('cancel')}
+        </button>
+        <button type="button" className="oa-btn" data-danger="true" data-home-empty-trash-confirm="" onClick={() => void confirmEmptyTrash(() => void siteStore.getState().reload())}>
+          {t('emptyTrashConfirm')}
         </button>
       </div>
     </Dialog>

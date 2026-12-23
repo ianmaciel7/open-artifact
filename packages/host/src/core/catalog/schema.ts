@@ -524,6 +524,26 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE INDEX artifact_chat_pending ON artifact_chat_deliveries (recipient_id, message_id) WHERE ack_at IS NULL',
     ],
   },
+  {
+    version: 23,
+    name: 'trash-purge-claims',
+    // A permanent deletion claims the trashed artifact first (`Catalog.claimPurge`): while `purge_claim` is set a
+    // restore is refused (409), so a restore during a purge, the trash's timer or Empty trash never loses an
+    // artifact that was put back. `purge_claimed_at` lets a later deletion take over a claim that failed or stalled.
+    statements: ['ALTER TABLE artifacts ADD COLUMN purge_claim TEXT', 'ALTER TABLE artifacts ADD COLUMN purge_claimed_at TEXT'],
+  },
+  {
+    version: 24,
+    name: 'archive-import-ttl',
+    // When a private archive import was claimed (a pending claim older than its TTL may be taken over by a retry with
+    // the same key) and when its artifact was committed (a durable receipt: the key never makes a second artifact,
+    // even after the first is deleted). Claims from before this migration read as expired pending or as committed by
+    // their artifact row.
+    statements: [
+      'ALTER TABLE archive_import_requests ADD COLUMN claimed_at TEXT',
+      'ALTER TABLE archive_import_requests ADD COLUMN committed_at TEXT',
+    ],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

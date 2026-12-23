@@ -44,7 +44,7 @@ export const artifactUploadFileTool = {
 export const artifactImportFileTool = {
   name: 'ArtifactImportFile',
   title: 'Import a ChatGPT archive into Open Artifacts',
-  description: 'Import an explicitly selected ChatGPT ZIP or TAR.GZ package (up to 8 MiB compressed) as a new native artifact in a private library folder you own. Pass the actual attachment in file, not a local path or an invented URL. Reuse the same idempotency key for a retry. Does not overwrite an existing artifact.',
+  description: 'Import an explicitly selected ChatGPT ZIP or TAR.GZ package (up to 8 MiB compressed) as a new native artifact in a private library folder you own. Pass the actual attachment in file, not a local path, Library ID, public release or invented URL. Reuse the same idempotency key for a retry, with expected_sha256 set to the sha256 a first call returned: a committed import then answers without downloading again, even after the attachment link expired. One key never makes a second artifact; a key still in progress answers a conflict with when to retry. Does not overwrite an existing artifact or publish a partial one.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -53,7 +53,7 @@ export const artifactImportFileTool = {
       file: fileInput,
       type: { type: 'string', description: 'Require the detected type to match this installed native type.' },
       title: { type: 'string', description: 'Optional title for the new artifact.' },
-      expected_sha256: { type: 'string', description: 'Optional expected SHA-256 of the compressed archive.' },
+      expected_sha256: { type: 'string', description: 'Optional expected SHA-256 of the compressed archive; on a retry, the sha256 the first call returned.' },
     },
     required: ['library_folder', 'idempotency_key', 'file'],
     additionalProperties: false,
@@ -80,7 +80,10 @@ function hasSignature(bytes: Uint8Array, mime: string): boolean {
   return bytes.length >= signature.length && signature.every((byte, i) => bytes[i] === byte);
 }
 
-type AttachmentDeps = Pick<CimdDeps, 'fetch' | 'lookup'>;
+type AttachmentDeps = Pick<CimdDeps, 'fetch' | 'lookup'> & {
+  /** The whole download's deadline (tests shorten it). */
+  timeoutMs?: number;
+};
 const ZIP_MIMES = ['application/zip', 'application/x-zip-compressed'];
 const GZIP_MIMES = ['application/gzip', 'application/x-gzip'];
 
@@ -125,11 +128,15 @@ async function fetchAttachmentBytes(file: unknown, allowedMimes: string[], deps:
     if (!addresses.length || addresses.some(isPrivateAddress)) throw reject('Attachment host resolves to an unsafe address.');
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  // A fetch adapter or a body that ignores the signal must not hold the call past its deadline.
+  const deadline = new Promise<never>((_, fail) => controller.signal.addEventListener('abort', () => fail(new Error('aborted')), { once: true }));
+  deadline.catch(() => undefined);
+  const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? TIMEOUT_MS);
   let response: Response | undefined;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let done = false;
   try {
-    try { response = await deps.fetch(target.href, { method: 'GET', redirect: 'manual', credentials: 'omit', signal: controller.signal, headers: { accept: allowedMimes.join(', ') } }); }
+    try { response = await Promise.race([deps.fetch(target.href, { method: 'GET', redirect: 'manual', credentials: 'omit', signal: controller.signal, headers: { accept: allowedMimes.join(', ') } }), deadline]); }
     catch { throw reject('Attachment download failed or expired. Select the original file again.'); }
     if (response.status !== 200 || !response.body) throw reject('Attachment download was refused or redirected. Select the original file again.');
     const declared = response.headers.get('content-length');
@@ -141,7 +148,7 @@ async function fetchAttachmentBytes(file: unknown, allowedMimes: string[], deps:
     let size = 0;
     for (;;) {
       let step: ReadableStreamReadResult<Uint8Array>;
-      try { step = await reader.read(); } catch { throw reject('Attachment download was interrupted. Select the original file again.'); }
+      try { step = await Promise.race([reader.read(), deadline]); } catch { throw reject('Attachment download was interrupted. Select the original file again.'); }
       if (step.done) break;
       size += step.value.byteLength;
       if (size > MAX_ATTACHMENT_BYTES) throw reject('Attachment exceeds the 8 MiB limit.');
@@ -151,10 +158,15 @@ async function fetchAttachmentBytes(file: unknown, allowedMimes: string[], deps:
     const bytes = new Uint8Array(size);
     let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    done = true;
     return { bytes, declaredMime: f.mime_type, contentType: contentType || undefined };
   } finally {
     clearTimeout(timer);
-    if (reader) await reader.cancel().catch(() => undefined);
-    else await response?.body?.cancel().catch(() => undefined);
+    if (!done) {
+      // Stop the transfer, then release the body without waiting: a refusal never waits on a cancel that hangs.
+      // A complete read has nothing left to cancel, and success never aborts.
+      controller.abort();
+      void (reader ? reader.cancel() : response?.body?.cancel())?.catch(() => undefined);
+    }
   }
 }

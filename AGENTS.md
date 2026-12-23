@@ -125,4 +125,6 @@ Read these only when relevant to your task:
 - [docs/references/build-test-release.md](docs/references/build-test-release.md) — Build pipeline details, WASM & plugin builds, testing, npm publishing & release checks.
 - [docs/references/docs-maintenance.md](docs/references/docs-maintenance.md) — Full documentation inventory, sync rules, bilingual parity, and style guide.
 - [docs/references/mcp-action-matrix.md](docs/references/mcp-action-matrix.md) — Generated: agent tools and actions, local against hosted (`node scripts/build-action-matrix.mjs`).
+- [docs/references/design-system-evidence.md](docs/references/design-system-evidence.md) — Versioned, source-linked matrix of Claude's native Design System against this type (#55, #106); its format is tested.
+- [docs/references/export-matrix.md](docs/references/export-matrix.md) — Each type's Export tab against its declared `exports` and Claude's documented exports (#135); checked against the editors' code.
 - [docs/README.md](docs/README.md) — User & agent documentation index (EN / zh-CN).
