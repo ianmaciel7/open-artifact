@@ -68,7 +68,7 @@ What each hook sees and when:
   forgets one artifact's answers, `invalidate()` all of them (open pages pick the change up at once).
 - Guards cover the paths in `GUARD_PATHS` (`packages/host/src/core/plugins/hooks.ts`). PDF and PowerPoint exports are
   made in the page, not by the host, so `artifact.export` sees only the archive (`.zip`) downloads.
-- `wake.deliver` is offered a wake that carries requests only (the Ask pane); one with comment threads goes to the
+- `wake.deliver` is offered a wake that carries requests only (the Chat pane); one with comment threads goes to the
   outbox always, because the agent answers in those threads from the owner's computer.
 - `ctx.host.users.endSessions(userId)` ends every session and agent token of a user (audited as
   `user.sessions_ended`) and answers `{sessions, tokens}`; the account stays, so refuse the person in `auth.identity`

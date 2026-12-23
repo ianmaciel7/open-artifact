@@ -103,6 +103,29 @@ export interface DevDuvida {
   rec: number | null;
   /** The agent's confidence word (`certo`, `provavel`, `chute`), as written; null: none. */
   conf: string | null;
+  /**
+   * The document's sha256, only where this viewer may answer the question from the panel (the declaration's `db`
+   * capability lets them write the document): what `POST /api/frame/dev/duvidas/answer` takes as `if_match`. Absent:
+   * the question is shown, and answered elsewhere.
+   */
+  sha256?: string;
+}
+
+/** `POST /api/frame/dev/duvidas/answer`: the owner's answer to one open question, and no other field. */
+export interface DevAnswer {
+  /** The question's id. */
+  id: string;
+  /** The answer: text that is not blank. */
+  answer: string;
+  /** The question's `sha256` as it was read: the answer is written only while the document still has it (else 409). */
+  if_match: string;
+}
+
+/** What `POST /api/frame/dev/duvidas/answer` answers once the answer is written. */
+export interface DevAnswered {
+  id: string;
+  /** When the server wrote it (milliseconds), as the document's `answeredAt` has it. */
+  answeredAt: number;
 }
 
 /** `GET /api/frame/dev/duvidas?limit=&cursor=`: one page of the open questions, in `order` then id. */
@@ -118,6 +141,36 @@ export interface DevDuvidasPage {
    * the start.
    */
   next_cursor?: string;
+}
+
+/** Where a piece of the agent's work stands, as its `andamento` document says: with the owner, being done, queued, done. */
+export type DevCardStatus = 'voce' | 'fazendo' | 'fila' | 'feito';
+
+/** One piece of work of the Dev panel's Andamento: an `andamento` document's fields the panel shows, and no other. */
+export interface DevCard {
+  id: string;
+  order: number;
+  status: DevCardStatus;
+  /** What the work is. */
+  title: string;
+  /** More about it; '' when the agent wrote none. */
+  detail: string;
+  /** Who does it, as the agent wrote it; '' when it did not say. */
+  who: string;
+  /** When the agent last changed it (milliseconds); null: it did not say. */
+  updatedAt: number | null;
+}
+
+/** `GET /api/frame/dev/andamento`: the agent's work, by status then `order` then id. Read only. */
+export interface DevAndamento {
+  /** The first cards, at most `DEV_CARDS_MAX`. */
+  items: DevCard[];
+  /** Every card, whatever `items` holds. */
+  total: number;
+  /** The documents of the collection this viewer may read, those that are no card included. */
+  documents: number;
+  /** When an agent last read what the owner wrote, and which one (`meta/leitura`); null: none said so. */
+  read: { at: number; by: string } | null;
 }
 
 export interface LocalUser {

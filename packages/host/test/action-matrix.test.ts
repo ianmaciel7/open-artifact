@@ -8,9 +8,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
+import { frameActions } from '@openartifactsai/server-sdk/frame/core';
+import { localFrameActions } from '@openartifactsai/server-sdk/frame/snapshot-action';
 import { ARTIFACT_ACTIONS, COMMENTS_ACTIONS, DATA_ACTIONS, LOCAL_REFUSALS, TOOL_DEFINITIONS, TOOL_SCHEMAS, localRefusalOf, type LocalRefusal } from '@openartifactsai/protocol';
 import { HOSTED_ARGS, HOSTED_REFUSALS, HOSTED_URL_ARGS, type HostedRefusal } from '../src/core/mcp/tools.ts';
 import { ACTION_MATRIX_FILE, actionRefusal, HOSTED_NOTES, hostedArgsOf, localActionRefusal, renderActionMatrix, stubHostTools } from '../src/node/action-matrix.ts';
+import { readMcpTypes } from '../src/node/mcp.ts';
 import { makeMcpHost } from './mcp-fixture.ts';
 
 const repo = resolve(import.meta.dirname, '..', '..', '..');
@@ -93,6 +96,20 @@ describe('action matrix', () => {
     const text = renderActionMatrix();
     assert.match(text, /^\| `Artifact` \| `empty_trash` \| no \(`unsupported`\) \|/m);
     assert.match(text, /^## Refused locally$/m);
+  });
+
+  it("lists the page type's actions, local and hosted (#121)", () => {
+    const text = renderActionMatrix();
+    const start = text.indexOf('## Page actions');
+    assert.ok(start >= 0, 'the matrix has a page actions section');
+    const rows = text.slice(start, text.indexOf('\n## ', start + 1)).split('\n').filter((line) => line.startsWith('| `'));
+    const visible = (actions: typeof frameActions): string[] => Object.keys(actions).filter((name) => !actions[name]!.hidden);
+    for (const name of visible(localFrameActions)) assert.ok(rows.some((line) => line.startsWith(`| \`${name}\` |`)), `page ${name} has a row`);
+    assert.ok(!rows.some((line) => line.includes('open-artifacts.')), 'no reserved action has a row');
+    // The hosted page type writes its list by hand (node/mcp.ts): it has to name what the frame core serves.
+    const page = readMcpTypes(join(repo, 'artifact-types'), { pages: true }).get('page');
+    assert.deepEqual(page?.actions.map((a) => a.name).sort(), visible(frameActions).sort());
+    assert.ok(rows.some((line) => line.startsWith('| `snapshot` | yes | yes, differs |')), 'snapshot differs on hosted');
   });
 
   it('the arguments it lists as refused are refused by the host, with its message', async (t) => {

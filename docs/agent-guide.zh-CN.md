@@ -44,7 +44,7 @@ Windows 上的 CLI 模型调用需要已安装的 .NET Framework 4 编译器。�
 
 托管 MCP 提供 `ArtifactFolders`：`list`、`read`、`create`、`rename`、`move`、`delete`、`pin`、`unpin`。重命名、移动和删除必须传入当前 `etag`，移动还须指定 `from_folder` 与 `parent_id`（顶层使用 `top`）。文件夹结构变更仅限自己拥有的私有文件夹；非空文件夹（含回收站作品）和已链接文件夹不可删除。共享变更仍通过库界面处理。
 
-托管 MCP 还提供 `ArtifactUploadFile`，用于将 ChatGPT 附件上传到登录用户自己拥有的受限 Design 作品。请通过工具的文件输入传入实际附件，不要传入本地路径。此工具只向 Design 作品添加文件，不会发布或更改作品类型。
+托管 MCP 还提供 `ArtifactUploadFile`，用于将 ChatGPT 附件上传到登录用户自己拥有的受限 Design 作品。请通过工具的文件输入传入实际附件，不要传入本地路径；客户端未传递文件时，调用会在下载前返回 `unsupported`，其 `fix` 建议私密上传。此工具只向 Design 作品添加文件，不会发布或更改作品类型。
 
 对于无法内联发送的大型生成作品（数百个文件、数 MB 的构建库），作品所有者的 Agent 可以把文件打包为 `.tar.gz`（仅普通文件和文件夹，路径相对于作品根目录），附加到公开 GitHub 仓库的 Release 上，然后调用 the `Artifact` tool's `publish` with `url` and `package: {url, sha256}`，传入 Release 下载链接（`https://github.com/<owner>/<repo>/releases/download/<tag>/<name>.tar.gz`）和该文件的 SHA-256。站点只下载一次，仅跟随 GitHub 到其资源主机的重定向；SHA-256 不符、包含链接或其他条目、超过 1000 个文件、压缩后超过 32 MiB 或解压后超过 64 MiB 都会被拒绝；文件与同一调用中的内联 `files`（`null` 表示删除）和 `if_match` 一起作为一个批次写入。只有作品所有者可以这样做。
 
@@ -155,7 +155,7 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
 
 你在 Orca 的终端里空闲、又没有 Orca 插件负责你时（比如在远程 Orca 服务器上），daemon 会自己让你开始这一轮：你完成之后，它往你的终端输入固定的一行 `Open Artifacts: new messages from an artifact page are waiting. Handle them.`（用户可以用 `orca.wakeLine` 改），接着你的 hook 把消息交给你。没有 Open Artifacts hook 的 agent（通过 `orca` MCP 服务器接入的）收到的那一行会写明该调用哪个工具，比如 `ArtifactComments {action: "read", url: "open-artifacts://artifact/<id>"}`。这一行里从来没有页面上的文字，把它当作去处理等着的消息的信号。你的 hook 会告诉 daemon 你在哪个终端里（`ORCA_PANE_KEY`）；`orca.wakeIdleAgents`（`auto`、`on` 或 `off`）只由用户来改。
 
-评论发给拥有这份作品的会话。没有会话拥有的作品（用户在主页新建或从文件夹打开的）发出的消息会一直等着，直到有会话成为它的归属，然后只交给这个会话、只交一次，开头有一句说明原因：这是用户新建的作品、用户在页面的 Ask 面板里选了这个会话，或者做它的那个会话已经不是归属了。这句还会写明消息是什么时候发的（不知道时也会直说）：旧请求先确认仍然有效再动手。会话成为归属的方式有三种：调 `Artifact {action: "adopt", url}`；通过工具写这份作品（结果的 `notes` 会说它现在归你）；用户选中它，可以是此刻在线的会话，也可以是用户让某个已连接的应用为这份作品新开的会话。
+评论发给拥有这份作品的会话。没有会话拥有的作品（用户在主页新建或从文件夹打开的）发出的消息会一直等着，直到有会话成为它的归属，然后只交给这个会话、只交一次，开头有一句说明原因：这是用户新建的作品、用户在页面的 聊天面板里选了这个会话，或者做它的那个会话已经不是归属了。这句还会写明消息是什么时候发的（不知道时也会直说）：旧请求先确认仍然有效再动手。会话成为归属的方式有三种：调 `Artifact {action: "adopt", url}`；通过工具写这份作品（结果的 `notes` 会说它现在归你）；用户选中它，可以是此刻在线的会话，也可以是用户让某个已连接的应用为这份作品新开的会话。
 
 在评论框里（新评论、回复或编辑时）可以输入 `@` 点名房间里的人；有会话在等这份作品时也可以点名 agent。点名 agent 的评论会像 **Send to agent** 一样发给你，被点名的人记在消息的 `to` 里。在 Docs 的已有线程里，只要提交时勾选 **Send to agent**，用户直接写下的追问也会发给你。评论可以编辑，每种类型的 All comments 面板里都有 **Add comment** 输入框。
 
@@ -164,7 +164,7 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
 2. 如果评论指代当前画面（“这个卡片”“把它加宽”）而锚点不够明确，调用 `Artifact {action: "call", url, name: "context"}` 查看用户当前视角和选中项。
 3. 重新读取作品最新内容（用户可能在留评论的同时手动改了页面）。
 4. 完成修改，必要时运行 `check`。
-5. **只回复发给你的线程或 Ask 面板请求**：
+5. **只回复发给你的线程或 聊天面板请求**：
    ```json
    ArtifactComments {
      "action": "reply",
@@ -174,7 +174,7 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
      "resolve": true
    }
    ```
-   对于来自作品侧边 Ask 面板的 `[Artifact edit request sent to agent]` 消息（`Request: ask_…`），可以把 `ask_…` 作为 `thread_id` 传入来回传回复（无需 `resolve`）；在安装了 `Stop` hook 的应用里，也可以直接在每轮最终回复中作答，hook 会自动把本轮回复同步回 Ask 面板。
+   对于来自作品侧边 聊天面板的 `[Artifact edit request sent to agent]` 消息（`Request: ask_…`），可以把 `ask_…` 作为 `thread_id` 传入来回传回复（无需 `resolve`）；在安装了 `Stop` hook 的应用里，也可以直接在每轮最终回复中作答，hook 会自动把本轮回复同步回 聊天面板。
 6. 回复页面钉选评论线程后，在主对话里简短告知已在评论线程中回复即可。
 
 ### 新建作品类型（`/open-artifacts new-type`）
@@ -250,9 +250,9 @@ PNG，或者重画；数据看板按它的数据来源重做成一个 `data` 作
   - 把作品分享到网上（分享服务上的只读链接，或站点上的分享）只能由用户本人做：没有工具能做，`open-artifacts share`、`open-artifacts account login` 和 `open-artifacts site add | login | logout | remove | default | enable | disable` 在你的会话里会被拒绝。为用户打开分享面板（`Artifact {action: "open", url, panel: "share"}`，其中的“任何拿到链接的人”一节），或请用户在自己的终端里运行 `open-artifacts share <id>`（见[把作品分享到网上](sharing.zh-CN.md)）；`open-artifacts share <id> --status --json`、`open-artifacts site list --json` 和 `open-artifacts share list --site <site> --json` 你可以读。
   - 分享调用返回 `scope_missing`，表示这台电脑需要重新连接站点：由用户运行 `open-artifacts site login <site>`。返回 `upgrade_required`，表示用户在那里的方案不包含这项功能：告诉用户，并给出错误里带的地址（`current.url`）；不要换别的办法。
   - 仅在用户明确要求时才 `delete` 作品，或 `adopt` 别的会话拥有的作品（注意：`delete` 仅移出列表，磁盘上的文件夹仍会保留，需告知用户；已分享到网上的链接仍然有效，答复里的 `web_share` 会给出它：告诉用户，由用户停止）。
-  - 用户在主页新建或从文件夹添加的作品不属于任何会话（`owner` 为空），直到有会话 adopt 它、通过工具写它（文件、数据行、会写入的类型动作；只读不算），或者用户在它的页面上把它交给某个会话（在 Ask 面板里，或者在空作品自己的页面上，那里还会写明要做什么：此刻在线的会话，让能新开会话的应用为它新开一个，或者一个最近用过的会话：它的应用会用一条消息唤醒它，说用户把这份作品交给了它）。用户也可以在那里把一份已有会话拥有的作品转给别的会话或新会话；被转走的那个会话不会再收到这份作品页面发来的消息。消息说这是用户新建的、用户选了你或者把它交给了你时，先调 `Artifact {action: "adopt", url}` 取类型说明，刚调过就不用。从空白开始的作品（在主页新建时，或在 Shell 里点「从空白开始」，后者不改变归属）已经有该类型的初始文件，可能还有用户自己写的内容：改之前先读，在原有内容上修改，不要整体替换。接管消息给的 url 调 `adopt` 返回 `not_found` 时，说明这条消息来自另一个 home 上的 Open Artifacts 应用（比如开发版 Desktop 自己的 home，或另一个 `OPEN_ARTIFACTS_HOME`）：不要改为按文件夹 adopt，那个应用的页面看不到你写的内容；请告诉用户从你这个 home 上的应用发消息，或者把你连到那个应用的 home。
+  - 用户在主页新建或从文件夹添加的作品不属于任何会话（`owner` 为空），直到有会话 adopt 它、通过工具写它（文件、数据行、会写入的类型动作；只读不算），或者用户在它的页面上把它交给某个会话（在 聊天面板里，或者在空作品自己的页面上，那里还会写明要做什么：此刻在线的会话，让能新开会话的应用为它新开一个，或者一个最近用过的会话：它的应用会用一条消息唤醒它，说用户把这份作品交给了它）。用户也可以在那里把一份已有会话拥有的作品转给别的会话或新会话；被转走的那个会话不会再收到这份作品页面发来的消息。消息说这是用户新建的、用户选了你或者把它交给了你时，先调 `Artifact {action: "adopt", url}` 取类型说明，刚调过就不用。从空白开始的作品（在主页新建时，或在 Shell 里点「从空白开始」，后者不改变归属）已经有该类型的初始文件，可能还有用户自己写的内容：改之前先读，在原有内容上修改，不要整体替换。接管消息给的 url 调 `adopt` 返回 `not_found` 时，说明这条消息来自另一个 home 上的 Open Artifacts 应用（比如开发版 Desktop 自己的 home，或另一个 `OPEN_ARTIFACTS_HOME`）：不要改为按文件夹 adopt，那个应用的页面看不到你写的内容；请告诉用户从你这个 home 上的应用发消息，或者把你连到那个应用的 home。
   - 模型来源和许可由用户决定：哪个模型替页面回答、哪些页面可以用模型或连接器、限额是多少，都在用户的对话框、页面的 **AI 模型**面板和首页的**设置**（**模型**、**权限与限额**）里定，不由你定。不要编辑 `models.json`、`grants.json` 或 `connectors.json`；改它们的接口会拒绝来自你会话内部的请求。见[设置](settings.zh-CN.md#模型允许和连接器)。
-  - 库文件夹是用户整理作品库的方式，不是磁盘上的位置：把作品归到文件夹不会移动它的任何文件。`Artifact` 工具只有一个相关参数：创建时（带 `type_url` 的 `publish`）的 `library_folder: "fld_…"`，只在用户或你的提示词给了文件夹 id 时才传（不要猜 id，也不要自作主张给作品归类；它不是 `folder`，后者是磁盘上的位置；文件夹不存在时在创建前以 `not_found` 拒绝，什么都不会建；本地和站点作品库均支持）。`Artifact {action: "list"}` 给出每个作品的 `library_folder`（`{ id, path }`）。整理没有工具，所以用户没要求就不要新建、移动、重命名、写简介或删除文件夹；用户要求时，用 `open-artifacts folder list | show | create | rename | describe | home | ref | unref | move | delete`（你的程序则用 Library API 的 `folders`、`folders.create`、`folders.update`、`folders.delete`、`folders.move` 和 `artifacts.create` 的 `folderId`），不要手动改 `folders.json`。你放进已分享到站点的文件夹的东西会在那里等着、不发送，等用户处理；你的移动从不预览，也从不发送任何东西。分享文件夹、停止分享、从分享里排除东西和 `follow auto` 都是用户的事：`open-artifacts folder share`（`--status` 除外）和 `folder follow <id> auto` 在你的会话里会被拒绝，已分享的文件夹不能删除。见[作品库页面和文件夹](library.zh-CN.md)和 [Harness API](spec/harness-api.zh-CN.md#库文件夹)。
+  - 库文件夹是用户整理作品库的方式，不是磁盘上的位置：把作品归到文件夹不会移动它的任何文件。`Artifact` 工具只有一个相关参数：创建时（带 `type_url` 的 `publish`）的 `library_folder: "fld_…"`，只在用户或你的提示词给了文件夹 id 时才传（不要猜 id，也不要自作主张给作品归类；它不是 `folder`，后者是磁盘上的位置；文件夹不存在时在创建前以 `not_found` 拒绝，什么都不会建；本地和站点作品库均支持）。`Artifact {action: "list"}` 给出每个作品的 `library_folder`（`{ id, path }`）。整理没有工具，所以用户没要求就不要新建、移动、重命名、写简介或删除文件夹；用户要求时，用 `open-artifacts folder list | show | create | rename | describe | home | ref | unref | checkpoint | handoff | move | delete`（你的程序则用 Library API 的 `folders`、`folders.create`、`folders.update`、`folders.delete`、`folders.move` 和 `artifacts.create` 的 `folderId`），不要手动改 `folders.json`。你放进已分享到站点的文件夹的东西会在那里等着、不发送，等用户处理；你的移动从不预览，也从不发送任何东西。分享文件夹、停止分享、从分享里排除东西和 `follow auto` 都是用户的事：`open-artifacts folder share`（`--status` 除外）和 `folder follow <id> auto` 在你的会话里会被拒绝，已分享的文件夹不能删除。见[作品库页面和文件夹](library.zh-CN.md)和 [Harness API](spec/harness-api.zh-CN.md#库文件夹)。
   - 设置同样由用户决定：`open-artifacts config set | unset`（作品放哪、Open Artifacts 文件夹、端口）在 agent 会话里会被拒绝，也不要替用户去编辑任何一份设置文件。`open-artifacts config` 和 `config get <key>` 只读取，在哪都能用。见[设置](settings.zh-CN.md)。
   - 0.23 之前（Open Artifacts 还叫「Open Artifact」时）的名字仍然有效，原样留着：`~/.agents/open-artifact`（daemon 会自己搬它的 home）、`~/OpenArtifact`、项目里的 `.agents/open-artifact/settings.json`、`OPEN_ARTIFACT_*` 环境变量。不要自己把它们改名、搬走或复制成新名字。见 [0.23 之前的名字](settings.zh-CN.md#023-之前的名字)。
   - 停用或启用类型（`open-artifacts types enable | disable`）、信任项目里的类型（`types trust | untrust`），以及安装、更新、卸载类型（`types install | update | uninstall`）由用户决定：在 agent 会话里运行这些命令会被拒绝。请用户在自己的终端或首页的**设置 → 类型**里操作。重启 daemon（`open-artifacts daemon restart`）也一样，重启后每个已连接的应用和打开的页面都要重新连接。
@@ -264,6 +264,6 @@ PNG，或者重画；数据看板按它的数据来源重做成一个 `data` 作
 
 仅在用户要求时使用 `ArtifactFolders` 列出、读取、创建、重命名、移动或删除空文件夹。移动到根目录明确传入 `to: null`。更改访问权限的移动需要用户确认预览。创建作品使用 `library_folder` 和稳定的 `idempotency_key`，重试时复用同一键；完成后独立读取确认实际位置，未完成的创建应核对原 ID，避免重复创建。
 
-如果当前 MCP 目录提供 `ArtifactImportFile`，并且客户端能通过附件输入提供用户选中的 ChatGPT 文件，可以将原生 ZIP 或 TAR.GZ（压缩后最多 8 MiB）导入自己拥有的私有文件夹。传入 `library_folder` 和真实的 `file`，重试时复用 `idempotency_key`。可选的 `expected_sha256` 校验压缩归档字节，可选的 `type` 必须匹配检测结果。保存首次调用返回的 `sha256`，每次重试都作为 `expected_sha256` 传入：已提交的导入会直接返回同一作品（`replayed: true`、`operation.status: "replayed"`），不会再次下载附件，即使其临时链接已过期；若同一键用于不同的字节、文件夹、类型或标题，会在下载前被拒绝。同一键绝不会创建第二个作品，即使第一个已被删除。仍在进行中的键返回冲突并说明何时重试；崩溃的尝试留下的占用在 10 分钟后过期，之后的重试会清理其残留并只导入一次。被拒绝或失败的导入不会发布任何内容，错误信息也不会回显附件链接或其字节。不要代填本地路径、Library ID、公开 Release 或上传地址，或虚构链接。客户端无法传递附件时，用已登录的作品库上传。此功能不会转换任意项目，也不表示支持 Claude 附件传输：在 Claude 中，只使用平台向工具公开的文件交接方式，否则由用户直接私密上传到作品库。
+如果当前 MCP 目录提供 `ArtifactImportFile`，并且客户端能通过附件输入提供用户选中的 ChatGPT 文件，可以将原生 ZIP 或 TAR.GZ（压缩后最多 8 MiB）导入自己拥有的私有文件夹。传入 `library_folder` 和真实的 `file`，重试时复用 `idempotency_key`。可选的 `expected_sha256` 校验压缩归档字节，可选的 `type` 必须匹配检测结果。保存首次调用返回的 `sha256`，每次重试都作为 `expected_sha256` 传入：已提交的导入会直接返回同一作品（`replayed: true`、`operation.status: "replayed"`），不会再次下载附件，即使其临时链接已过期；若同一键用于不同的字节、文件夹、类型或标题，会在下载前被拒绝。同一键绝不会创建第二个作品，即使第一个已被删除。仍在进行中的键返回冲突并说明何时重试；崩溃的尝试留下的占用在 10 分钟后过期，之后的重试会清理其残留并只导入一次。被拒绝或失败的导入不会发布任何内容，错误信息也不会回显附件链接或其字节。不要代填本地路径、Library ID、公开 Release 或上传地址，或虚构链接。客户端无法传递附件时，用已登录的作品库上传：如果 `file` 缺失、是普通字符串（链接、路径或 ID），或是没有宿主提供的 `download_url` 的对象，调用会在下载任何内容之前返回 `unsupported`（"did not forward a selected file"），其 `fix` 建议由用户私密上传。已提交的导入仍可仅凭 `idempotency_key` 和 `expected_sha256` 找回，无需文件；唯一的例外是已用过的键在既没有 `file` 也没有 `expected_sha256` 时调用，会返回 `invalid_argument`，其 `fix` 说明改用 `expected_sha256` 重试。为了让按列出的 schema 校验参数的客户端仍能发出这些调用，两个工具的 `required` 列表都不含 `file`（除上述找回外，由工具自身要求提供）；这类客户端仍可能在工具运行前自行拒绝不是对象的 `file`。此功能不会转换任意项目，也不表示支持 Claude 附件传输：在 Claude 中，只使用平台向工具公开的文件交接方式，否则由用户直接私密上传到作品库。
 
 对于本地 Design 文件夹，`open-artifacts-type-server design-sections <dir>` 会以 JSON 列出分区边界、页面和成员画板。对于已在本地类型服务器中打开的 Design 作品，可使用 `design-section-move`、`design-section-add`、`design-section-detach` 和 `design-section-remove`（以及 `design-section-rename` 和 `-resize`），按该命令输出的修订值编辑分区；详见 [Design 指南](types/design.zh-CN.md)。

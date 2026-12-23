@@ -28,7 +28,7 @@ import { ago, copyText } from '../../lib/format.ts';
 import { cloudAskLine } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
-import { DirectedChatError, chatRequest, defaultAlias, directedRoute, holdsDirectedDrafts, mentionPrefix, showsDirectedChat, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
+import { DirectedChatError, chatRequest, defaultAlias, directedRoute, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, showsDirectedChat, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
 import { takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
@@ -416,7 +416,7 @@ export function AskPane() {
 
   return (
     <aside
-      aria-label={t('ask', { agent })}
+      aria-label={t('messageAgent', { agent })}
       className="flex w-[360px] max-w-full shrink-0 flex-col border-l border-line bg-surface max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-10 max-md:shadow-popup"
     >
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line pl-3.5 pr-1.5">
@@ -494,8 +494,8 @@ export function AskPane() {
             onChange={(event) => { setText(event.target.value); setCursor(event.target.selectionStart); setMenu(true); setChatStatus(''); }}
             onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
             onKeyDown={(event) => {
-              if (event.key === 'Escape' && suggestions.length) { event.preventDefault(); setMenu(false); return; }
-              if (event.key === 'ArrowDown' && suggestions.length) {
+              if (event.key === 'Escape' && suggestions.length && !isComposingKey(event.nativeEvent)) { event.preventDefault(); setMenu(false); return; }
+              if (event.key === 'ArrowDown' && suggestions.length && !isComposingKey(event.nativeEvent)) {
                 event.preventDefault(); document.getElementById(statusId + '-mention-0')?.focus(); return;
               }
               if (event.key === 'Enter' && !event.shiftKey && !isComposingKey(event.nativeEvent)) {
@@ -509,7 +509,14 @@ export function AskPane() {
           />
           {suggestions.length ? <ul aria-label="Sugestões de menção" className="m-0 max-h-32 list-none overflow-y-auto p-1">
             {suggestions.map((p, i) => <li key={p.id}><Button size="sm" type="button" id={statusId + '-mention-' + i}
-              onClick={() => choosePerson(p)} onKeyDown={(event) => { if (event.key === 'Escape') { setMenu(false); input.current?.focus(); } }}>
+              onClick={() => choosePerson(p)} onKeyDown={(event) => {
+                if (event.key === 'Escape') { event.preventDefault(); setMenu(false); input.current?.focus(); return; }
+                const next = nextMentionFocus(event.key, i, suggestions.length);
+                if (next === null) return;
+                event.preventDefault();
+                if (next < 0) input.current?.focus();
+                else document.getElementById(statusId + '-mention-' + next)?.focus();
+              }}>
               @{p.alias} · {p.label}
             </Button></li>)}
           </ul> : null}

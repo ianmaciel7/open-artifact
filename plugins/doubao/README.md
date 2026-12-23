@@ -179,7 +179,7 @@ Pages open in your computer's browser. The agent gives you the link (`view_url`)
 ## Send to Doubao
 
 Doubao Work cannot be woken from outside, and a personal plugin has no hooks. So when you press "Send to Doubao" on a
-page (or name Doubao with `@` in a comment, or ask in the Ask pane), the page says the comments wait. The agent says so
+page (or name Doubao with `@` in a comment, or ask in the Chat pane), the page says the comments wait. The agent says so
 too whenever it gives you a link. Go back to the task that made the artifact and say 「看评论」 ("check the comments"):
 the agent reads them, makes the changes, checks the artifact and replies in the threads, resolving them. They also come
 along in the result of the agent's next Open Artifacts command in that task.
@@ -205,7 +205,7 @@ model (`use("sample")`) is not offered Doubao's.
 
 In Doubao Work 2.40.3 on macOS, this plugin uploaded as a personal plugin and used in a 「本地电脑」 task: asked by
 name, the agent made a deck (its files written in the task folder's `artifacts/`), ran the check and opened it, with
-the link in its reply. A request sent from the page's Ask pane waited; after 「看评论」 the agent read it, changed the
+the link in its reply. A request sent from the page's Chat pane waited; after 「看评论」 the agent read it, changed the
 deck, checked it again and replied in the thread, resolving it. With no runtime on the computer, the first call
 downloaded about 26 MB in 4 seconds from `registry.npmjs.org`. With the profile's rules as they are now, the agent
 ended the reply that gave the link to a doc it made by telling you to come back and say 「看评论」.

@@ -8,6 +8,8 @@
  *                                                               source's artifacts that are in no folder yet go in
  *   folder rename <id> <name> | describe <id> <text> | home <id> <artifact>|none | follow <id> off|suggest|auto
  *   folder ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>…   its references, by id and role
+ *   folder checkpoint <id> --next <text> [--decision <text>]… [--question <text>]… [--source <artifact>]… | --clear
+ *   folder handoff <id>                                          the checkpoint as a summary to give the next collaborator
  *   folder move <folder|artifact> <folder>|top [--yes] [--publish]   a move into or out of a shared folder asks first
  *   folder delete <id> [--up]                                   only an empty folder, unless --up moves what it holds up a level
  *   folder suggestions <id> | dismiss <id> <artifact>…           the source's artifacts suggested for it
@@ -30,6 +32,7 @@ import {
   type FolderShareStatus,
   type FolderSuggestionsResponse,
   type FolderRefView,
+  type FolderCheckpointSourceView,
   type FolderView,
   type FoldersResponse,
   type ArtifactView,
@@ -79,7 +82,7 @@ const looksLikeArtifact = (value: string): boolean => /^art_|^open-artifacts:\/\
 const looksLikeFolder = (value: string): boolean => /^fld_/.test(value);
 
 const USAGE =
-  'folder list | show <id> | create <name> [--in <folder>] [--description <text>] [--project [<dir>]] [--session <id> --harness <app>] [--follow off|suggest|auto] [<artifact>…] | rename <id> <name> | describe <id> <text> | home <id> <artifact>|none | follow <id> off|suggest|auto | ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>… | move <folder|artifact> <folder>|top [--yes] [--publish] | delete <id> [--up] | suggestions <id> | dismiss <id> <artifact>… | share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes] | share <id> --status|--stop|--exclude <item>…|--include <item>… [--site <site>]';
+  'folder list | show <id> | create <name> [--in <folder>] [--description <text>] [--project [<dir>]] [--session <id> --harness <app>] [--follow off|suggest|auto] [<artifact>…] | rename <id> <name> | describe <id> <text> | home <id> <artifact>|none | follow <id> off|suggest|auto | ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>… | checkpoint <id> --next <text> [--decision <text>]… [--question <text>]… [--source <artifact>]… | checkpoint <id> --clear | handoff <id> | move <folder|artifact> <folder>|top [--yes] [--publish] | delete <id> [--up] | suggestions <id> | dismiss <id> <artifact>… | share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes] | share <id> --status|--stop|--exclude <item>…|--include <item>… [--site <site>]';
 
 /** Where a folder's source is, in words. */
 function sourceText(view: FolderView): string | null {
@@ -91,6 +94,39 @@ function sourceText(view: FolderView): string | null {
 function refText(ref: FolderRefView, at: number): string {
   if (ref.state === 'available') return `  ${at}. ${ref.title ?? ref.artifact} (${ref.artifact}), ${ref.role}`;
   return `  ${at}. ${ref.artifact}, ${ref.role}: ${ref.state === 'trashed' ? 'in the trash' : 'no longer in the library'}`;
+}
+
+/** Every value of a flag given more than once (`--decision a --decision b`), in order. */
+const everyValueOf = (args: string[], name: string): string[] => {
+  const values: string[] = [];
+  for (let value = valueOf(args, name); value !== undefined; value = valueOf(args, name)) values.push(value);
+  return values;
+};
+
+/** One checkpoint source as text: one that is not available shows by id only, and says it is not. */
+function sourceLine(source: FolderCheckpointSourceView, at: number): string {
+  const role = source.role ? `, ${source.role}` : ', no longer a reference';
+  if (source.state === 'available') return `  ${at}. ${source.title ?? source.artifact} (${source.artifact})${role}`;
+  return `  ${at}. ${source.artifact}${role}: ${source.state === 'trashed' ? 'in the trash' : 'no longer in the library'}, not available`;
+}
+
+/**
+ * A folder's checkpoint as the summary a next collaborator is given, to copy or open explicitly: the next test, the
+ * decisions and open questions, the sources to open as they are now, and what it cannot know. It never says that a
+ * source was read.
+ */
+export function folderHandoffText(view: FolderView): string {
+  const c = view.checkpoint;
+  if (!c) return `No checkpoint is recorded for ${view.name} (${view.id}): open-artifacts folder checkpoint ${view.id} --next <text>.`;
+  const list = (title: string, items: string[]) => (items.length ? [`${title}:`, ...items.map((item) => `  - ${item}`)] : [`${title}: none recorded.`]);
+  return [
+    `Handoff for ${view.name} (${view.id}), recorded ${c.at}.`,
+    `Next test: ${c.next}`,
+    ...list('Decisions', c.decisions),
+    ...list('Open questions', c.questions),
+    ...(c.sources.length ? ['Open these as they are now (no revision is pinned):', ...c.sources.map((s, i) => sourceLine(s, i + 1))] : ['Sources: none selected.']),
+    'Unknown: whether anyone has opened or read these sources, and what changed in them since the checkpoint; it records only what was written here.',
+  ].join('\n');
 }
 
 /** A folder's references as `folders.update` takes them back. */
@@ -106,6 +142,10 @@ export function folderText(view: FolderView, artifacts: Array<{ id: string; titl
   if (source) lines.push(`Follows ${source}: ${view.follow ?? 'suggest'}.`);
   if (view.home) lines.push(`Home page: ${view.home}`);
   if (view.refs?.length) lines.push(['References:', ...view.refs.map((ref, i) => refText(ref, i + 1))].join('\n'));
+  if (view.checkpoint) {
+    const c = view.checkpoint;
+    lines.push(`Checkpoint (${c.at}): next test: ${c.next} ${c.decisions.length} decision(s), ${c.questions.length} open question(s), ${c.sources.length} source(s): open-artifacts folder handoff ${view.id}`);
+  }
   for (const [site, share] of Object.entries(view.shares ?? {})) {
     const behind = share.behind
       ? `; behind: ${[share.behindBy?.list ? 'the tree' : '', share.behindBy?.members.length ? `${share.behindBy.members.length} artifact(s) changed` : ''].filter(Boolean).join(', ') || 'changed'} (folder share ${view.id} --update --site ${site})`
@@ -282,6 +322,27 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
       const left = refs.filter((ref) => !gone.has(ref.artifact));
       if (left.length === refs.length) return out(json ? { folder } : `${[...gone].join(', ')}: not one of its references. Nothing changed.`);
       return update({ id, etag: folder.etag, refs: left }, 'Removed from its references (the artifacts are not changed).');
+    }
+    case 'checkpoint': {
+      const line = 'folder checkpoint <id> --next <text> [--decision <text>]… [--question <text>]… [--source <artifact>]… | folder checkpoint <id> --clear';
+      const clear = has(args, 'clear');
+      const next = valueOf(args, 'next');
+      const decisions = everyValueOf(args, 'decision');
+      const questions = everyValueOf(args, 'question');
+      const sources = everyValueOf(args, 'source').map(artifactId);
+      const [id] = args;
+      if (!id || args.length > 1) throw usage(line);
+      if (clear && (next !== undefined || decisions.length || questions.length || sources.length)) throw usage(`${line}: --clear alone.`);
+      if (!clear && next === undefined) throw usage(`${line}: --next is the next concrete test.`);
+      const folder = await find(id);
+      if (clear) return update({ id, etag: folder.etag, checkpoint: null }, 'The checkpoint is cleared (the artifacts are not changed).');
+      return update({ id, etag: folder.etag, checkpoint: { next, decisions, questions, sources } }, `Checkpoint recorded: open-artifacts folder handoff ${id} shows it.`);
+    }
+    case 'handoff': {
+      const [id] = args;
+      if (!id || args.length > 1) throw usage('folder handoff <id>');
+      const folder = await find(id);
+      return out(json ? { folder: folder.id, checkpoint: folder.checkpoint ?? null } : folderHandoffText(folder));
     }
     case 'follow': {
       const [id, follow] = args;

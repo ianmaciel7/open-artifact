@@ -112,7 +112,7 @@ the methods are `method_not_found`. Walk-through: [docs/integrating/connectors.m
 ### Starting a new session for the person
 
 `startSession: ({ text, artifact }) => …` lets the person start a new session of your app from an artifact's page:
-`hello` declares `caps.sessions.start` (daemon feature `session.start`), and the Ask pane of an artifact no session
+`hello` declares `caps.sessions.start` (daemon feature `session.start`), and the Chat pane of an artifact no session
 owns offers "New session" in your app, also while none of your sessions is attached. The callback gets `text` (the new
 session's first message: what the person asked for, then how to take the artifact over; give it to the agent as it is)
 and `artifact` (`{ id, url, title, type, root }`). Start the session and return within 30 s, without waiting for its

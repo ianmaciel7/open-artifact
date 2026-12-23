@@ -50,6 +50,28 @@ release workflows' version), on Ubuntu, for every pull request and every push to
 workflow of its own. The Linux Check workflow can run `visual-audit` on manual opt-in only. Tests must pass on both: see "Tests that also run on Windows" in
 `docs/references/build-test-release.md`.
 
+## Issues, branches and pull requests (mandatory)
+
+When you take an issue:
+
+1. **Branch from the issue.** `gh issue develop --list N` shows its linked branch: use that one, brought up to date with
+   `main`. Once a pull request is open the issue lists that instead of the branch, so look for one too.
+   With neither, `gh issue develop N --name issue/N-short-title --base main` creates it.
+2. **Say who has it.** Assign the account you work as (`gh issue edit N --add-assignee @me`) and comment on the issue
+   which agent took it.
+3. **Link the pull request to the issue**: open it from the linked branch, or write `Closes #N` in its description.
+   `Refs #N` alone links nothing. Still mention the
+   issue in the description (`Refs #N` when the pull request does not finish it): the auto-resolve workflow reads that
+   text, not the `issue/N-…` branch name, to see that the issue is taken.
+4. **Merging a linked pull request into `main` closes the issue**, with or without a closing keyword. So write a keyword
+   only when the pull request finishes the issue, and for one part of an issue open a sub-issue and branch from that.
+
+Post review findings as comments on the pull request before anyone merges it.
+
+Two workflows back this up: `issue-branch.yml` creates `issue/N-…` when the owner, a member or a collaborator opens an
+issue (run it by hand with a number for any other one), and the **Linked issue** check (`pr-linked-issue.yml`) fails
+their pull requests that are linked to no issue, except those opened before the rule (`RULE_START` in that file).
+
 ## Documentation sync rule (mandatory)
 
 Whenever you **add, remove, or modify** a user-facing or agent-facing feature, you MUST update the corresponding
@@ -68,6 +90,17 @@ documentation in the same change—both English (`*.md`) and Simplified Chinese 
 | Build scripts, workspace packages, or release workflow | `AGENTS.md`, `docs/references/build-test-release.md`, `docs/references/architecture.md` (and `CONTRIBUTING.md` when local setup or issue guidelines change). |
 
 See [docs/references/docs-maintenance.md](docs/references/docs-maintenance.md) for the full checklist and writing conventions.
+
+## Appearance preservation
+
+Artifacts and their editors keep the look they have unless the owner asks for another one.
+
+- Do not redesign on your own initiative.
+- For a change that can affect what people see, compare before and after at the same viewport and theme.
+- Keep reduced motion (`prefers-reduced-motion`) working.
+- Never replace a reference capture to hide a difference.
+- An intentional visual change needs the owner's approval.
+- When there is no visual impact, say so.
 
 ## Releasing
 
@@ -127,4 +160,5 @@ Read these only when relevant to your task:
 - [docs/references/mcp-action-matrix.md](docs/references/mcp-action-matrix.md) — Generated: agent tools and actions, local against hosted (`node scripts/build-action-matrix.mjs`).
 - [docs/references/design-system-evidence.md](docs/references/design-system-evidence.md) — Versioned, source-linked matrix of Claude's native Design System against this type (#55, #106); its format is tested.
 - [docs/references/export-matrix.md](docs/references/export-matrix.md) — Each type's Export tab against its declared `exports` and Claude's documented exports (#135); checked against the editors' code.
+- [docs/references/collaboration-matrix.md](docs/references/collaboration-matrix.md) — Comments, version history view and restore for each type, against Claude's documented behavior (#135); checked against the code.
 - [docs/README.md](docs/README.md) — User & agent documentation index (EN / zh-CN).

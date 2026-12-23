@@ -147,8 +147,8 @@ describe('generated files', () => {
         assert.ok(once.includes('Short sentences.') && once.includes('Block one'));
         const twice = withUsageBlock(once, 'Block one');
         assert.equal(twice, once, 'a second generate writes the same bytes');
-        // The README's last line break is written as \n before the block, as for any README.
-        assert.equal(stripUsageBlock(twice), `${readme.trimEnd()}\n`, 'and the notes survive every later generate');
+        // The block is written with the README's own line ending, so taking it out gives back the README byte for byte.
+        assert.equal(stripUsageBlock(twice), readme, 'and the notes survive every later generate');
       }
     }
   });
@@ -237,5 +237,40 @@ describe('generated files', () => {
     assert.match(cards['api/components/Button.md']!, /window\.Acme/);
     assert.match(cards['api/components/Button.md']!, /\| `size\?` \| `"s" \\\| "m"` \|  \| Size\. \|/);
     assert.match(cards['api/tokens.md']!, /`--link`/);
+  });
+});
+
+describe('the README around its generated block (#67)', () => {
+  const TAIL = '---\n\n## Consuming this system (generated — do not edit)\n\nLoad tokens.css.\n\n### Fonts\n\n- Inter\n\n## Index (generated — do not edit)\n\n- `api/tokens.md` — Tokens\n';
+
+  it('ends a published tail at the first heading that is not generated, and keeps the notes after it', () => {
+    const readme = `# Acme\n\nRules.\n\n${TAIL}\n## Changelog\n\nWritten by a person after the tail.\n`;
+    assert.equal(stripUsageBlock(readme), '# Acme\n\nRules.\n\n## Changelog\n\nWritten by a person after the tail.\n');
+    const once = withUsageBlock(readme, 'Block');
+    assert.ok(once.includes('Written by a person after the tail.') && !once.includes('Load tokens.css.'));
+    assert.equal(withUsageBlock(once, 'Block'), once);
+  });
+
+  it('keeps a level-one heading after the tail, and ignores headings inside a fence in it', () => {
+    const readme = `# Acme\n\n${TAIL}\n\`\`\`md\n## Not a heading\n\`\`\`\n\n# Appendix\n\nKeep.\n`;
+    assert.equal(stripUsageBlock(readme), '# Acme\n\n# Appendix\n\nKeep.\n');
+  });
+
+  it('still removes a published tail that runs to the end', () => {
+    assert.equal(stripUsageBlock(`# Acme\n\nRules.\n\n${TAIL}`), '# Acme\n\nRules.\n');
+  });
+
+  it('writes the block with the line endings of a CRLF README, and stays idempotent', () => {
+    const readme = '# Acme\r\n\r\nWritten by a person.\r\nSecond line.\r\n';
+    const once = withUsageBlock(readme, 'Block\nline two');
+    assert.ok(!/(^|[^\r])\n/.test(once), `no bare LF: ${JSON.stringify(once)}`);
+    assert.ok(once.startsWith('# Acme\r\n\r\nWritten by a person.\r\nSecond line.\r\n\r\n'));
+    assert.equal(withUsageBlock(once, 'Block\nline two'), once);
+    assert.equal(stripUsageBlock(once), readme);
+  });
+
+  it('keeps LF READMEs as they were', () => {
+    const once = withUsageBlock('# Acme\n\nText.\n', 'Block');
+    assert.ok(!once.includes('\r'));
   });
 });

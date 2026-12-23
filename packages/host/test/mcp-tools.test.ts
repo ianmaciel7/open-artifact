@@ -28,6 +28,33 @@ import { makeMcpHost, type McpHost } from './mcp-fixture.ts';
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
 const idOf = (url: unknown): string => String(url).replace('open-artifacts://artifact/', '');
 
+/**
+ * What a client that checks tool arguments against the listed `inputSchema` before calling refuses (a strict subset
+ * of JSON Schema: type, required, properties, additionalProperties: false, enum, items), so a test can show a call is
+ * one such a client sends at all. The host itself does not validate here; the handler does.
+ */
+function strictSchemaErrors(schema: unknown, value: unknown, at = 'arguments'): string[] {
+  if (!schema || typeof schema !== 'object') return [];
+  const s = schema as { type?: string | string[]; properties?: Record<string, unknown>; required?: string[]; additionalProperties?: unknown; enum?: unknown[]; items?: unknown };
+  const types = s.type === undefined ? [] : Array.isArray(s.type) ? s.type : [s.type];
+  const is = (type: string): boolean => type === 'object' ? !!value && typeof value === 'object' && !Array.isArray(value)
+    : type === 'array' ? Array.isArray(value) : type === 'null' ? value === null : type === 'integer' ? Number.isInteger(value) : typeof value === type;
+  if (types.length && !types.some(is)) return [`${at} must be ${types.join(' or ')}`];
+  if (s.enum && !s.enum.includes(value)) return [`${at} must be one of ${JSON.stringify(s.enum)}`];
+  const errors: string[] = [];
+  if (Array.isArray(value) && s.items) value.forEach((item, i) => errors.push(...strictSchemaErrors(s.items, item, `${at}[${i}]`)));
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    for (const key of s.required ?? []) if (record[key] === undefined) errors.push(`${at}.${key} is required`);
+    for (const [key, item] of Object.entries(record)) {
+      if (item === undefined) continue;
+      if (s.properties && Object.hasOwn(s.properties, key)) errors.push(...strictSchemaErrors(s.properties[key], item, `${at}.${key}`));
+      else if (s.additionalProperties === false) errors.push(`${at}.${key} is not allowed`);
+    }
+  }
+  return errors;
+}
+
 
 describe('MCP tools', () => {
   let host: McpHost;
@@ -86,6 +113,38 @@ describe('MCP tools', () => {
     const conflict = await host.tool(adaToken, 'ArtifactUploadFile', input);
     assert.equal((conflict.error as { code: string }).code, 'conflict');
     assert.equal(await readFile(join(host.dataDir, 'artifacts', artifact.id, path), 'utf8'), 'different');
+  });
+
+  it('attaches a ChatGPT file only to a restricted design, and checks again after the download', async (t) => {
+    const filename = 'exam-answer-sheet.pdf';
+    const bytes = Buffer.from('%PDF-1.7\nsynthetic-test\n%%EOF\n');
+    const file = { file_id: 'file_test', download_url: 'https://files.oaiusercontent.com/test.pdf?signature=synthetic', mime_type: 'application/pdf' };
+    const fetched: string[] = [];
+    let duringDownload: (() => Promise<unknown>) | undefined;
+    t.mock.method(host.services.cimd, 'fetch', async (input: string) => {
+      fetched.push(input);
+      await duringDownload?.();
+      return new Response(new Uint8Array(bytes), { headers: { 'content-type': 'application/pdf', 'content-length': String(bytes.length) } });
+    });
+    const attach = async (id: string, message: RegExp): Promise<void> => {
+      const refused = await host.tool(adaToken, 'ArtifactUploadFile', { url: 'open-artifacts://artifact/' + id, filename, file });
+      assert.match(String((refused.error as { message: string } | undefined)?.message), message, JSON.stringify(refused));
+      await assert.rejects(readFile(join(host.dataDir, 'artifacts', id, 'project/documents', filename)), { code: 'ENOENT' });
+    };
+
+    const shared = await host.artifact(ada, {}, { type: 'design' });
+    await host.catalog.setGeneralAccess(shared.id, 'link');
+    await attach(shared.id, /requires a restricted design artifact/);
+
+    const board = await host.artifact(ada, {}, { type: 'whiteboard' });
+    assert.equal((await host.catalog.getArtifact(board.id))?.generalAccess, 'restricted');
+    await attach(board.id, /requires a restricted design artifact/);
+    assert.equal(fetched.length, 0, 'refused before any download');
+
+    const opened = await host.artifact(ada, {}, { type: 'design' });
+    duringDownload = () => host.catalog.setGeneralAccess(opened.id, 'link');
+    await attach(opened.id, /no longer a restricted design/);
+    assert.equal(fetched.length, 1);
   });
 
   it('privately imports selected native ZIP and TAR.GZ chat attachments and replays the original artifact', async (t) => {
@@ -212,6 +271,73 @@ describe('MCP tools', () => {
     const inFolder = [];
     for (const row of listed) if (await host.catalog.artifactFolderId(row.id) === folder.id) inFolder.push(row.id);
     assert.deepEqual(inFolder, [idOf(first.url)]);
+  });
+
+  it('classifies a client that forwards no file as a missing capability, and still replays a committed import without one', async (t) => {
+    const folder = await host.catalog.createFolder({ name: 'Archive no-file destination', createdBy: ada.id });
+    const fixture = fileURLToPath(new URL('../../../test-artifacts/whiteboard/elements', import.meta.url));
+    const chunks: Buffer[] = [];
+    await writeZip(await archiveEntries(fixture), async (chunk) => { chunks.push(chunk); });
+    const zip = Buffer.concat(chunks);
+    const digest = createHash('sha256').update(zip).digest('hex');
+    const made: string[] = [];
+    const oldServices = host.services.archiveImports;
+    host.services.archiveImports = {
+      events: host.services.events,
+      typeInfo: (type) => host.services.types.get(type),
+      unpack: async (id, body, format) => {
+        made.push(id);
+        return importArtifactArchive(join(host.dataDir, 'artifacts', id), id, body, [], { tarGzip: format === 'tar.gz' });
+      },
+    };
+    t.after(() => { host.services.archiveImports = oldServices; });
+    const fetched: string[] = [];
+    t.mock.method(host.services.cimd, 'fetch', async (input: string) => {
+      fetched.push(input);
+      return new Response(new Uint8Array(zip), { headers: { 'content-type': 'application/zip' } });
+    });
+    const base = { library_folder: folder.id, idempotency_key: 'native-no-file-input' };
+    // The schemas a client reads from tools/list must let it send these calls at all: a client that checks arguments
+    // against them would otherwise refuse the call without file, and the replay without file, before the handler runs.
+    const listed = (await host.rpc(adaToken, 'tools/list')).body.result as { tools: Array<{ name: string; inputSchema: unknown; _meta?: Record<string, unknown> }> };
+    const schemaOf = (name: string): unknown => listed.tools.find((tool) => tool.name === name)?.inputSchema;
+    const sendable = (name: string, args: Record<string, unknown>): void => assert.deepEqual(strictSchemaErrors(schemaOf(name), args), [], `${name} ${JSON.stringify(args)}`);
+    assert.deepEqual(listed.tools.find((tool) => tool.name === 'ArtifactImportFile')?._meta?.['openai/fileParams'], ['file']);
+    assert.deepEqual(listed.tools.find((tool) => tool.name === 'ArtifactUploadFile')?._meta?.['openai/fileParams'], ['file']);
+    sendable('ArtifactImportFile', base);
+    sendable('ArtifactImportFile', { ...base, expected_sha256: digest });
+    sendable('ArtifactImportFile', { ...base, file: { file_id: 'file_nofile', download_url: 'https://files.oaiusercontent.com/zip?signature=once', mime_type: 'application/zip' } });
+    // A client without a file input: the model left file out or filled in a URL, a local path or a Library ID.
+    for (const file of [undefined, 'https://files.oaiusercontent.com/zip?signature=no-echo', '/tmp/no-echo-kit.zip', 'lib_no-echo']) {
+      const refused = await host.tool(adaToken, 'ArtifactImportFile', file === undefined ? base : { ...base, file });
+      const error = refused.error as { code: string; message: string; fix?: string };
+      assert.equal(error.code, 'unsupported', JSON.stringify(refused));
+      assert.match(error.message, /did not forward a selected file/);
+      assert.match(String(error.fix), /private upload/);
+      assert.doesNotMatch(JSON.stringify(refused), /no-echo|signature/);
+    }
+    const page = await host.artifact(ada, {}, { type: 'design' });
+    const upload = await host.tool(adaToken, 'ArtifactUploadFile', { url: `open-artifacts://artifact/${page.id}`, filename: 'kit.pdf', file: 'https://files.oaiusercontent.com/kit.pdf?signature=no-echo' });
+    assert.equal((upload.error as { code: string }).code, 'unsupported', JSON.stringify(upload));
+    const noFileUpload = { url: `open-artifacts://artifact/${page.id}`, filename: 'kit.pdf' };
+    sendable('ArtifactUploadFile', noFileUpload);
+    const uploadWithout = await host.tool(adaToken, 'ArtifactUploadFile', noFileUpload);
+    assert.equal((uploadWithout.error as { code: string }).code, 'unsupported', JSON.stringify(uploadWithout));
+    assert.equal(fetched.length, 0, 'nothing is downloaded for a file the client did not forward');
+    assert.deepEqual(made, [], 'nothing is unpacked or published');
+    // A committed import is recovered by key and SHA-256 alone, so a retry from a client that lost the file still works.
+    const first = await host.tool(adaToken, 'ArtifactImportFile', { ...base, file: { file_id: 'file_nofile', download_url: 'https://files.oaiusercontent.com/zip?signature=once', mime_type: 'application/zip' } });
+    assert.equal(first.error, undefined, JSON.stringify(first));
+    const replay = await host.tool(adaToken, 'ArtifactImportFile', { ...base, expected_sha256: digest });
+    assert.equal(replay.error, undefined, JSON.stringify(replay));
+    assert.equal(replay.url, first.url);
+    assert.equal(replay.replayed, true);
+    // The one exception: no file and no expected_sha256 for a key already used is a fixable argument, with how to replay.
+    const keyOnly = await host.tool(adaToken, 'ArtifactImportFile', base);
+    const keyError = keyOnly.error as { code: string; fix?: string };
+    assert.equal(keyError.code, 'invalid_argument', JSON.stringify(keyOnly));
+    assert.match(String(keyError.fix), /expected_sha256/);
+    assert.equal(made.length, 1);
   });
 
   it('writes a package from a GitHub release in one batch, owner only, pinned by its SHA-256', async (t) => {

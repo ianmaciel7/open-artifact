@@ -1,11 +1,13 @@
-// End-to-end test of the frame's Dev panel (step 1: the open questions, read only), in Chrome: a real daemon (in this
-// process, from source, in a temporary home) shows a page whose document store holds `duvidas` the agent wrote with
-// ArtifactData. The frame's shell shows a Dev button; pressed from the keyboard it opens the panel with the focus on
-// it and lists the open questions in order, with their reason, options and the recommended one. Esc closes it and the
-// focus is back on the button. A question the agent writes or answers meanwhile shows without a reload. Opening the
-// panel changes no file of the artifact. Inspect mode (Alt+I) keeps working with the panel open. The artifact turns
-// the panel on itself (`capabilities: {dev: true}`); this computer's own view is its owner's, so it shows there. A
-// page with no `duvidas` has no button, and neither has one whose `duvidas` are there but that does not turn it on.
+// End-to-end test of the frame's Dev panel (the open questions, and the owner's answers), in Chrome: a real daemon (in
+// this process, from source, in a temporary home) shows a page whose document store holds `duvidas` the agent wrote
+// with ArtifactData. The Shell's bar shows a Dev button beside the Chat button (the frame's corner button is hidden);
+// pressed from the keyboard it opens the panel with the focus on it and lists the open questions in order, with their
+// reason, options and the recommended one. Esc closes it and the focus is back on the bar's button. A question the
+// agent writes or answers meanwhile shows without a reload. Opening the panel changes no file of the artifact; pressing
+// a ready answer writes it into the question's document. Inspect mode (Alt+I) keeps working with the panel open. The
+// artifact turns the panel on itself (`capabilities: {dev: true}`); this computer's own view is its owner's, so it
+// shows there. A page with no `duvidas` has no button, and neither has one whose `duvidas` are there but that does not
+// turn it on.
 //
 // OA_E2E_SHOTS=<folder> saves what the tab shows at each step (dev-panel-*.png).
 import assert from 'node:assert/strict';
@@ -113,6 +115,14 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     return { x: own.x + offset.x, y: own.y + offset.y };
   }
   const questions = () => inShell("[...document.querySelectorAll('#devPanel .dev-ask h3')].map(h => h.textContent)");
+  /** The bar's own Dev button, in the tab's top document (the Shell). */
+  const BAR = "document.querySelector('header [data-shell-dev]')";
+  const inBar = (expression, page = ctx.page) => page.evaluate(expression);
+  const barFocused = () => inBar(`document.activeElement === ${BAR}`);
+  const barExpanded = () => inBar(`${BAR}.getAttribute('aria-expanded')`);
+  async function barPoint() {
+    return inBar(`(() => { const r = ${BAR}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  }
   const panelOpen = () => inShell("!!document.getElementById('devPanel') && !document.getElementById('devPanel').hidden");
   const focusId = () => inShell('document.activeElement?.id ?? null');
   const tagShown = () => inPage("document.querySelector('[data-open-artifacts-hover-tag]')?.style.display === 'block'");
@@ -161,10 +171,15 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     }
   });
 
-  it('shows the Dev button, with the panel closed', T, async () => {
-    await waitShell("!!document.getElementById('devOpen') && !document.getElementById('devOpen').hidden");
-    assert.equal(await inShell("document.getElementById('devOpen').textContent"), 'Dev');
-    assert.equal(await inShell("document.getElementById('devOpen').getAttribute('aria-expanded')"), 'false');
+  it('shows the Dev button in the bar, beside Chat, with the panel closed and no corner button', T, async () => {
+    assert.ok(await ctx.page.waitFor(`window === top && !!${BAR}`, 10000), 'no Dev button in the bar');
+    assert.equal(await inBar(`${BAR}.textContent`), 'Dev');
+    assert.equal(await barExpanded(), 'false');
+    assert.deepEqual(
+      await inBar(`(() => { const chat = ${BAR}.nextElementSibling; return [chat?.textContent, chat?.getAttribute('aria-label')?.startsWith('Chat with ')]; })()`),
+      ['Chat', true],
+    );
+    await waitShell("!!document.getElementById('devOpen') && document.getElementById('devOpen').hidden");
     assert.equal(await panelOpen(), false);
     await shots(ctx.page, 'dev-panel-1-button.png');
   });
@@ -173,20 +188,22 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     // Past the daemon's own bookkeeping for the page's first load, so the folder is at rest.
     await sleep(1500);
     const before = filesOf(ctx.root);
-    await inShell("document.getElementById('devOpen').focus()");
-    assert.equal(await focusId(), 'devOpen');
+    await inBar(`${BAR}.focus()`);
+    assert.equal(await barFocused(), true);
     await ctx.page.press('Enter');
     await waitShell("!document.getElementById('devPanel').hidden");
     assert.equal(await focusId(), 'devPanel', 'the focus went to the panel');
     await waitShell("document.querySelectorAll('#devPanel .dev-ask').length === 2");
     assert.deepEqual(await questions(), ['Keep the sidebar open by default?', 'Which chart for the weekly view?']);
     assert.equal(await inShell("document.querySelector('#devPanel .dev-state').textContent"), '2 dúvidas abertas');
-    assert.match(await inShell("document.querySelector('#devPanel .dev-note').textContent"), /Responda no painel da página/);
+    assert.match(await inShell("document.querySelector('#devPanel .dev-note').textContent"), /Clique numa resposta pronta/);
     // The first question: its reason, its options in order, and the recommended one marked in words.
     assert.match(await inShell("document.querySelector('#devPanel .dev-ask .dev-why').textContent"), /It hides part of the table on a small screen\./);
     assert.deepEqual(await inShell("[...document.querySelector('#devPanel .dev-ask .dev-opts').children].map(li => [li.className, li.textContent])"), [['', 'Open'], ['', 'Closed'], ['rec', 'Remember the last state (recomendo)']]);
-    // Read only: nothing to press or type in the list.
-    assert.equal(await inShell("document.querySelectorAll('#devPanel .dev-list button, #devPanel .dev-list input, #devPanel .dev-list textarea').length"), 0);
+    assert.equal(await barExpanded(), 'true');
+    // Each ready answer is a button, and each question has a field for another answer.
+    assert.equal(await inShell("document.querySelectorAll('#devPanel .dev-pick').length"), 5);
+    assert.equal(await inShell("document.querySelectorAll('#devPanel .dev-answer textarea').length"), 2);
     // The panel is where it says, on screen, and the page is still there beside it.
     const box = await inShell("(() => { const r = document.getElementById('devPanel').getBoundingClientRect(); return { left: r.left, width: r.width, height: r.height, inner: innerHeight }; })()");
     assert.equal(box.left, 0);
@@ -197,11 +214,11 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     assert.deepEqual(filesOf(ctx.root), before, 'opening the panel changed no file of the artifact');
   });
 
-  it('Esc closes it and the focus is back on the button', T, async () => {
+  it('Esc closes it and the focus is back on the bar’s button', T, async () => {
     await ctx.page.press('Escape');
     await waitShell("document.getElementById('devPanel').hidden");
-    assert.equal(await focusId(), 'devOpen');
-    assert.equal(await inShell("document.getElementById('devOpen').getAttribute('aria-expanded')"), 'false');
+    assert.ok(await ctx.page.waitFor(`window === top && document.activeElement === ${BAR}`, 5000), 'the focus is not on the bar’s button');
+    assert.equal(await barExpanded(), 'false');
     // Enter opens it again, Tab reaches its Close button, Enter there closes it: the focus is back on the Dev button.
     await ctx.page.press('Enter');
     await waitShell("!document.getElementById('devPanel').hidden");
@@ -210,11 +227,11 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     assert.equal(await focusId(), 'devClose');
     await ctx.page.press('Enter');
     await waitShell("document.getElementById('devPanel').hidden");
-    assert.equal(await focusId(), 'devOpen');
+    assert.ok(await ctx.page.waitFor(`window === top && document.activeElement === ${BAR}`, 5000), 'the focus is not on the bar’s button');
   });
 
   it('a question the agent writes or answers shows without a reload', T, async () => {
-    const at = await shellPoint('#devOpen');
+    const at = await barPoint();
     await ctx.page.click(at.x, at.y);
     await waitShell("document.querySelectorAll('#devPanel .dev-ask').length === 2");
     assert.equal(await focusId(), 'devPanel', 'a click opens it with the focus on the panel too');
@@ -228,6 +245,20 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     await shots(ctx.page, 'dev-panel-3-live.png');
   });
 
+  it('a click on a ready answer writes it into the question’s document', T, async () => {
+    const before = await tool('ArtifactData', { action: 'get', url: ctx.url, path: 'duvidas/d3' });
+    assert.ok(!JSON.stringify(before).includes('answeredAt'), 'd3 is still open');
+    // d3 is the last question; its second option is "Lines".
+    const at = await shellPoint('#devPanel .dev-ask:last-child .dev-opts li:nth-child(2) .dev-pick');
+    await ctx.page.click(at.x, at.y);
+    await waitShell("document.querySelectorAll('#devPanel .dev-ask').length === 1");
+    assert.match(await inShell("document.querySelector('#devPanel .dev-state').textContent"), /Resposta gravada\./);
+    const after = JSON.stringify(await tool('ArtifactData', { action: 'get', url: ctx.url, path: 'duvidas/d3' }));
+    assert.match(after, /answeredAt/);
+    assert.match(after, /"answer\\?":\s*\\?"Lines/);
+    await shots(ctx.page, 'dev-panel-3b-answered.png');
+  });
+
   it('inspect mode still works: Alt+I with the focus in the panel, and Esc there closes the panel only', T, async () => {
     assert.equal(await focusId(), 'devPanel');
     await ctx.page.press('i', { alt: true });
@@ -239,7 +270,9 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     assert.equal(await focusId(), 'devPanel');
     await ctx.page.press('Escape');
     await waitShell("document.getElementById('devPanel').hidden");
-    assert.equal(await focusId(), 'devOpen');
+    assert.ok(await ctx.page.waitFor(`window === top && document.activeElement === ${BAR}`, 5000), 'the focus is not on the bar’s button');
+    // Back into the page, so the next Esc is the frame's.
+    await ctx.page.click(save.x, save.y + 120);
     await ctx.page.hover(save.x, save.y + 3);
     await sleep(300);
     assert.equal(await tagShown(), true, 'inspect mode is still on');
@@ -251,6 +284,7 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
   it('a page with no `duvidas` has no Dev button', T, async () => {
     const plain = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.daemon.store.require(ctx.plainUrl).id}`, { ready: `${IN_PAGE} && !!document.getElementById('save')`, ignore: [/favicon\.ico/] });
     await sleep(500);
+    assert.equal(await inBar(`!!${BAR}`, plain), false);
     assert.equal(await inShell("!!document.getElementById('devOpen')", plain), false);
     assert.equal(await inShell("!!document.getElementById('devPanel')", plain), false);
     await shots(plain, 'dev-panel-0-no-button.png');
@@ -260,6 +294,7 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
   it('a page whose `duvidas` are there but that does not turn the panel on has no Dev button', T, async () => {
     const off = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.daemon.store.require(ctx.offUrl).id}`, { ready: `${IN_PAGE} && !!document.getElementById('save')`, ignore: [/favicon\.ico/] });
     await sleep(500);
+    assert.equal(await inBar(`!!${BAR}`, off), false);
     assert.equal(await inShell("!!document.getElementById('devOpen')", off), false);
     assert.equal(await inShell("!!document.getElementById('devPanel')", off), false);
     await off.close?.();

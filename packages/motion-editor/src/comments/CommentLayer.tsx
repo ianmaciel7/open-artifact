@@ -1,5 +1,5 @@
 import { useCallback, useMemo, type ReactElement } from 'react';
-import { CommentCapture, CommentPins, CommentPopover, CommentsLayer, ThreadCard, type AgentBadge } from '@openartifactsai/editor-kit/react';
+import { ALL_COMMENTS_RIGHT, CommentCapture, CommentPins, CommentPopover, CommentsLayer, ThreadCard, type AgentBadge } from '@openartifactsai/editor-kit/react';
 import { toWorldPoint, type Box, type PinPlace, type Point } from '@openartifactsai/editor-kit';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { useFilmSize } from '../player/StageView.tsx';
@@ -69,29 +69,43 @@ export function CommentLayer(): ReactElement | null {
   );
   if (!available || box === null) return null;
   const found = active === null ? undefined : threads.find((t) => t.id === active);
-  // One on the whole animation opens by the list (`AllComments`).
-  const unplaced = found !== undefined && !filmComments.isWhole(found) && (pinWorldPoint(filmComments.anchorOf(found), film) === null || !anchorOnFilm(filmComments.anchorOf(found), clock, total)) && !listOpen ? found : undefined;
+  // One on the whole animation opens by the list (`AllComments`). A thread with no pin opens in a card of its own, also
+  // from a row of the open list; while the list is open only in comment mode, when that row is the current one.
+  const unplaced = found !== undefined && !filmComments.isWhole(found) && (pinWorldPoint(filmComments.anchorOf(found), film) === null || !anchorOnFilm(filmComments.anchorOf(found), clock, total)) && (on || !listOpen) ? found : undefined;
   const close = (): void => {
     const state = useComments.getState();
     state.setDraft(null);
     state.setActive(null);
   };
-  return (
-    // Out of comment mode only the pins and an open thread take presses: the rest reach the words and the picture.
-    <div className="absolute inset-0 z-[5]" style={on ? undefined : { pointerEvents: 'none' }} data-uncommentable="">
-      <CommentCapture comments={filmComments} enabled camera={() => camera} anchorAt={anchorAt} areaAnchor={areaAnchor} highlight={highlight} revision={time} />
-      <CommentPins comments={filmComments} camera={camera} viewport={viewport} place={place} highlight={highlight} agent={agent} revision={time} movable={canMoveThread} onMove={move} piles={false} />
-      <RangeMarkNote />
-      {unplaced === undefined ? null : (
-        <CommentsLayer mark="data-comment-layer" onEscape={() => (close(), true)}>
-          <CommentPopover key={unplaced.id} corner={{ x: viewport.width / 2 - 165, y: 48 }} viewport={viewport} onEscape={close}>
+  // With the list open the card goes to the left of it, over the whole window: outside the overlay, which the list covers.
+  const room = listOpen ? { width: window.innerWidth, height: window.innerHeight } : viewport;
+  const corner = listOpen ? { x: room.width - ALL_COMMENTS_RIGHT - LOOSE_CARD_WIDTH, y: 8 } : { x: viewport.width / 2 - LOOSE_CARD_WIDTH / 2, y: 48 };
+  const card =
+    unplaced === undefined ? null : (
+      <CommentsLayer mark="data-comment-layer" onEscape={() => (close(), true)}>
+        <div style={listOpen ? { position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 } : undefined}>
+          <CommentPopover key={unplaced.id} corner={corner} width={LOOSE_CARD_WIDTH} viewport={room} onEscape={close}>
             {(maxHeight) => <ThreadCard comments={filmComments} agent={agent} thread={unplaced} maxHeight={maxHeight} />}
           </CommentPopover>
-        </CommentsLayer>
-      )}
-    </div>
+        </div>
+      </CommentsLayer>
+    );
+  return (
+    <>
+      {/* Out of comment mode only the pins and an open thread take presses: the rest reach the words and the picture. */}
+      <div className="absolute inset-0 z-[5]" style={on ? undefined : { pointerEvents: 'none' }} data-uncommentable="">
+        <CommentCapture comments={filmComments} enabled camera={() => camera} anchorAt={anchorAt} areaAnchor={areaAnchor} highlight={highlight} revision={time} />
+        <CommentPins comments={filmComments} camera={camera} viewport={viewport} place={place} highlight={highlight} agent={agent} revision={time} movable={canMoveThread} onMove={move} piles={false} />
+        <RangeMarkNote />
+        {listOpen ? null : card}
+      </div>
+      {listOpen && card ? <div data-uncommentable="">{card}</div> : null}
+    </>
   );
 }
+
+/** The width of the card of a thread with no pin (the comments card's own). */
+const LOOSE_CARD_WIDTH = 330;
 
 /** An open point comment moves by dragging its pin, for whoever started it or owns the animation (as the host checks). */
 function canMoveThread(thread: CommentThread): boolean {

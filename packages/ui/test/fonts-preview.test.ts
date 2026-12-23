@@ -101,3 +101,29 @@ test('local availability is measured again once the preview ends', () => fixture
  ensureFontPreview('Ubuntu');
  assert.deepEqual(detectInstalledFonts(['Ubuntu']),[]);
 }));
+
+/** What Chrome does when any sheet with @font-face is removed: CSS faces come back as new objects. */
+function recreate(d: ReturnType<typeof setup>) {
+  const faces = [...d.fonts].map((face) => ({ ...face }));
+  d.fonts.clear();
+  for (const face of faces) d.fonts.add(face);
+}
+const full = 'U+0-10FFFF';
+const face = (d: ReturnType<typeof setup>, family: string, weight: string, unicodeRange = full) => {
+  const added = { family, status: 'loaded', style: 'normal', weight, stretch: 'normal', unicodeRange };
+  d.fonts.add(added);
+  return added;
+};
+test('a face loaded before the preview is still listed after its object is recreated', () => fixture(() => {
+ const a=setup(); use(a); face(a,'Brand','normal'); face(a,'Ranged','400','U+0-FF');
+ ensureFontPreview('Brand'); ensureFontPreview('Ranged');
+ face(a,'Brand','400'); face(a,'Ranged','400');
+ recreate(a);
+ assert.deepEqual(detectInstalledFonts([]),['Brand','Ranged']);
+}));
+test('a removed face is not replaced by the recreated preview face', () => fixture(() => {
+ const a=setup(); use(a); const mine=face(a,'Brand','normal'); const same=face(a,'Exact','400');
+ ensureFontPreview('Brand'); ensureFontPreview('Exact'); face(a,'Brand','400'); face(a,'Exact','400');
+ a.fonts.delete(mine); a.fonts.delete(same); recreate(a);
+ assert.deepEqual(detectInstalledFonts([]),[]);
+}));

@@ -31,7 +31,7 @@ building these by hand is not there yet: Design, Data and Motion open empty, on 
 Write what it should be in **What should it be?** (its subject, content, audience, brand), then pick who builds it
 under **Hand it to an agent** and click **Hand over**: a session that is online now in one of your agent apps, or a
 **New session** in an agent app that can start one: a connected app such as DeepSeek Harness, or Antigravity while it is running. For a new session, where the app lists its models, you also pick the model and its reasoning effort under the picker (an app lists an effort only when it has one): it starts on the app's default (**Default model**, which leaves the choice to the app, when the app names none), and your last choice for that app is kept for the next time. That session gets what you wrote and the artifact, the page
-says it has it, and the artifact shows there as soon as its first file is written. The Ask pane opens beside the page
+says it has it, and the artifact shows there as soon as its first file is written. The Chat pane opens beside the page
 by itself (close it and it stays closed). While no session owns the artifact, its message box hands over too: the
 same picker is under it, **Hand over** takes the place of **Send**, and what you write there goes to the session you
 pick with the artifact (the Enter key does the same). That holds for a written artifact no session owns as well.
@@ -86,7 +86,7 @@ bytes is not sent: the page says “That comment is too long.” and keeps the d
 instead, with a counter under the box (4,000), and are refused the same way when they are over 4,096 bytes. Docs’ Ask
 Agent posts a comment, so it takes what a comment takes, `@Agent ` included.
 
-An editor’s own Ask field (Slides, Design, Design System, Whiteboard, Sheets, Data) takes what the Shell’s Ask takes:
+An editor’s own Ask field (Slides, Design, Design System, Whiteboard, Sheets, Data) takes what the Shell’s Chat takes:
 8,000 bytes of UTF-8 after trimming (about 2,600 Chinese characters). A longer request is not sent: the page says
 “That’s too long to send.” and keeps the draft. A request that fails keeps its draft too. The words are never cut, and
 neither is what the editor adds after them (the selection, the slide). The whiteboard’s cursor chat is a short bubble

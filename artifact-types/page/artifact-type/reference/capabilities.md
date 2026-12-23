@@ -296,9 +296,12 @@ same dialog and kept in their browser. A viewer may have none, and a site may tu
 
 `{"dev": true}` in `capabilities` gives the page nothing: `use('dev')` resolves to `null`. It turns on the Dev panel of
 the page's frame for this artifact. The artifact's owner then gets a Dev button when the `duvidas` collection holds
-documents; it lists, read only, the open questions (documents with a question `q` and no `answer`, by `order`, with
+documents, in the top bar; it lists the open questions (documents with a question `q` and no `answer`, by `order`, with
 `why`, `options`, the recommended `rec` and `conf`). An `answer` is text that is not blank, `true` or `false`, or a
-number (`0` included); a missing, `null`, blank, object or list `answer` leaves the question open. On this computer the
+number (`0` included); a missing, `null`, blank, object or list `answer` leaves the question open. With `db` declared too, and where its rules
+let the owner write the document, the owner answers in the panel: a ready answer or their own words (up to 4000
+characters) are written as `answer`, with `answeredAt` (the server's clock, milliseconds), and nothing else changes; a
+question that changed since it was read is not written over. On this computer the
 owner is whoever opens it. On a site only the owner gets it, and only while the artifact is private: not an editor, a
 viewer or a guest, and not the owner either while the artifact is public or shared by a link. A snapshot never shows
 it. Taking `dev` out of the declaration turns it off again.
