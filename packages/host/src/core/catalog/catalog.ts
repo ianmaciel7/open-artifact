@@ -739,6 +739,11 @@ export class Catalog {
     folderId?: string | null;
     generalAccess?: GeneralAccess;
     settings?: Partial<ArtifactSettings>;
+    /**
+     * A private archive import's claim (`archive-imports.ts`): the row is published only while that claim still names
+     * this id, so an attempt whose expired claim a retry took over can never publish a second artifact for the key.
+     */
+    importClaim?: { userId: string; key: string };
   }): Promise<ArtifactRow> {
     const id = input.id ?? newArtifactId(this.#now());
     if (!ARTIFACT_ID.test(id)) throw httpError('invalid_argument', `Not an artifact id: ${id}`);
@@ -751,14 +756,15 @@ export class Catalog {
       `WITH RECURSIVE ${chainCte('SELECT ?, 0')}
        INSERT INTO artifacts (id, type, type_release, title, owner_user, workspace_id, general_access, settings_json, grants_version, created_at, updated_at, folder_id)
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?
-       WHERE ? IS NULL OR (
+       WHERE (? IS NULL OR (
          EXISTS (SELECT 1 FROM folders WHERE id = ?)
          AND (? = 0 OR NOT EXISTS (
            SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id
            WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted'
              OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id)
          ))
-       )`,
+       ))
+       AND (? IS NULL OR EXISTS (SELECT 1 FROM archive_import_requests WHERE user_id = ? AND request_key = ? AND artifact_id = ?))`,
       [
         folderId,
         id,
@@ -776,9 +782,17 @@ export class Catalog {
         folderId,
         input.privateFolderId !== undefined ? 1 : 0,
         input.ownerUser,
+        input.importClaim ? 1 : null,
+        input.importClaim?.userId ?? null,
+        input.importClaim?.key ?? null,
+        id,
       ],
     );
     if (inserted.changes !== 1) {
+      if (input.importClaim) {
+        const claim = await this.driver.get('SELECT 1 AS held FROM archive_import_requests WHERE user_id = ? AND request_key = ? AND artifact_id = ?', [input.importClaim.userId, input.importClaim.key, id]);
+        if (!claim) throw httpError('conflict', 'A newer attempt with the same import key took over this import. No second artifact was created.', { status: 409 });
+      }
       if (input.privateFolderId !== undefined) throw httpError('conflict', 'The destination folder is no longer private, owned by you, and present.', { status: 409 });
       throw httpError('not_found', 'The destination folder no longer exists.');
     }

@@ -629,7 +629,14 @@ streamable HTTP.
 - **Chat file import:** On clients that populate the actual `openai/fileParams` input, `ArtifactImportFile` turns an
   explicitly selected ChatGPT ZIP or TAR.GZ (8 MiB packed maximum) into a new native artifact in an owned private
   folder. The call requires an idempotency key; it accepts an optional expected SHA-256 and detected type constraint.
-  It does not accept a local path, a Library ID, or an invented link. If the client cannot pass the file object, use
+  With the key and the SHA-256 (the `sha256` a first call returned), a committed import answers before any download,
+  so a retry after a lost reply works once the attachment link has expired; a conflicting key is refused unread. The
+  key's claim (`archive_import_requests`) is pending for at most 10 minutes: a retry after that takes it over, removes
+  the stale attempt's storage, and the catalog write that publishes an artifact is conditional on still holding the
+  claim. A durable receipt (`committed_at`) keeps a key from making a second artifact even after the first is deleted.
+  A refusal never publishes a partial artifact or echoes the link or bytes; a failed download stops the transfer
+  without waiting on the body's cancel, and a deadline holds against a fetch adapter that ignores its signal.
+  It does not accept a local path, a Library ID, a public release, or an invented link. If the client cannot pass the file object, use
   the signed-in library upload. A host offering the tool does not imply support in every connector or in Claude.
 - A browser-based client must call from the app origin or from one listed in `OA_MCP_ORIGINS`.
 - **Feedback as events** (Beta, `OA_MCP_EVENTS`): a client that speaks MCP revision `2026-07-28` with the Events

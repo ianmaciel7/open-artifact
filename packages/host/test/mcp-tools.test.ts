@@ -144,6 +144,76 @@ describe('MCP tools', () => {
     assert.equal(made.length, 2, 'rotating file authorization must not unpack twice');
   });
 
+  it('recovers a committed attachment import after its link expired, refuses a conflicting key unread, and never publishes a refused archive', async (t) => {
+    const folder = await host.catalog.createFolder({ name: 'Archive retry destination', createdBy: ada.id });
+    const fixture = fileURLToPath(new URL('../../../test-artifacts/whiteboard/elements', import.meta.url));
+    const chunks: Buffer[] = [];
+    await writeZip(await archiveEntries(fixture), async (chunk) => { chunks.push(chunk); });
+    const zip = Buffer.concat(chunks);
+    const evil: Buffer[] = [];
+    await writeZip([...(await archiveEntries(fixture)), { name: 'elements/../../outside.txt', file: '', data: Buffer.from('escape'), size: 6, mode: 0o644, mtime: new Date('2026-01-01T00:00:00Z') }], async (chunk) => { evil.push(chunk); });
+    const traversal = Buffer.concat(evil);
+    const digest = createHash('sha256').update(zip).digest('hex');
+    const made: string[] = [];
+    const oldServices = host.services.archiveImports;
+    host.services.archiveImports = {
+      events: host.services.events,
+      typeInfo: (type) => host.services.types.get(type),
+      removeArtifact: async (id) => { await rm(join(host.dataDir, 'artifacts', id), { recursive: true, force: true }); },
+      unpack: async (id, body, format) => {
+        made.push(id);
+        return importArtifactArchive(join(host.dataDir, 'artifacts', id), id, body, [], { tarGzip: format === 'tar.gz' });
+      },
+    };
+    t.after(() => { host.services.archiveImports = oldServices; });
+    const fetched: string[] = [];
+    let expired = false;
+    t.mock.method(host.services.cimd, 'fetch', async (input: string) => {
+      fetched.push(input);
+      if (expired) return new Response(null, { status: 403 });
+      return new Response(new Uint8Array(input.includes('evil') ? traversal : zip), { headers: { 'content-type': 'application/zip' } });
+    });
+    const secret = 'https://files.oaiusercontent.com/zip?signature=private-retry';
+    const chosen = { library_folder: folder.id, idempotency_key: 'native-retry-expired', file: { file_id: 'file_retry', download_url: secret, mime_type: 'application/zip' } };
+    const first = await host.tool(adaToken, 'ArtifactImportFile', chosen);
+    assert.equal(first.error, undefined, JSON.stringify(first));
+    assert.equal(first.sha256, digest);
+    assert.deepEqual(first.operation, { idempotency_key: chosen.idempotency_key, status: 'created' });
+    // The reply was lost and the attachment's temporary link has expired since.
+    expired = true;
+    const blind = await host.tool(adaToken, 'ArtifactImportFile', chosen);
+    const blindError = blind.error as { message: string; fix?: string };
+    assert.match(String(blindError.fix), /expected_sha256/);
+    assert.doesNotMatch(JSON.stringify(blind), /private-retry|signature/);
+    const seen = fetched.length;
+    const recovered = await host.tool(adaToken, 'ArtifactImportFile', { ...chosen, expected_sha256: digest.toUpperCase() });
+    assert.equal(recovered.error, undefined, JSON.stringify(recovered));
+    assert.equal(recovered.url, first.url);
+    assert.equal(recovered.replayed, true);
+    assert.deepEqual(recovered.operation, { idempotency_key: chosen.idempotency_key, status: 'replayed' });
+    assert.equal(fetched.length, seen, 'a committed import answers without downloading again');
+    const conflict = await host.tool(adaToken, 'ArtifactImportFile', { ...chosen, expected_sha256: '0'.repeat(64) });
+    assert.equal((conflict.error as { code: string }).code, 'conflict');
+    assert.equal(fetched.length, seen, 'a conflicting key is refused before any download');
+    // Bo cannot read Ada's receipt through her key and folder.
+    const stranger = await host.tool(boToken, 'ArtifactImportFile', { ...chosen, expected_sha256: digest });
+    assert.ok(stranger.error);
+    assert.doesNotMatch(JSON.stringify(stranger), new RegExp(idOf(first.url)));
+    assert.equal(made.length, 1);
+    // A path-traversal archive is refused, and nothing of it is published or left behind.
+    expired = false;
+    const refused = await host.tool(adaToken, 'ArtifactImportFile', { ...chosen, idempotency_key: 'native-retry-traversal', file: { ...chosen.file, download_url: 'https://files.oaiusercontent.com/evil?signature=x' } });
+    assert.ok(refused.error, JSON.stringify(refused));
+    const attempt = made.at(-1)!;
+    assert.equal(await host.catalog.getArtifact(attempt), undefined);
+    await assert.rejects(readFile(join(host.dataDir, 'artifacts', attempt, '.artifact.json')));
+    await assert.rejects(readFile(join(host.dataDir, 'artifacts', 'outside.txt')));
+    const listed = await host.catalog.listArtifactSummaries({ owner: ada.id, limit: 200 });
+    const inFolder = [];
+    for (const row of listed) if (await host.catalog.artifactFolderId(row.id) === folder.id) inFolder.push(row.id);
+    assert.deepEqual(inFolder, [idOf(first.url)]);
+  });
+
   it('writes a package from a GitHub release in one batch, owner only, pinned by its SHA-256', async (t) => {
     const artifact = await host.artifact(ada, { 'project/old.txt': 'old', 'project/keep.txt': 'keep' }, { type: 'design' });
     const url = 'open-artifacts://artifact/' + artifact.id;
