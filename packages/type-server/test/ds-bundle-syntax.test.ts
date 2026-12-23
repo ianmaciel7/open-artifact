@@ -45,3 +45,19 @@ test('a bundle that parses, one that uses dynamic import(), and a module bundle 
   assert.ok(module.some((x) => /no import or export/.test(x.message)), 'the existing module error stays');
   assert.ok(!module.some((x) => /not valid JavaScript/.test(x.message)), 'not reported twice');
 });
+
+test('a minified module bundle (import or export not at a line start followed by a space) is the module error, reported once', () => {
+  const minified = [
+    'import{createElement as h}from"react";var B=1;export{B as Button};',
+    'var a=1;export{a};',
+    '(function(){})();export default 1;',
+  ];
+  for (const body of minified) {
+    const found = TYPES['design-system'].check(system(`${header}${body}\n`)).filter((x) => x.file === 'components/bundle.js' && x.level === 'error');
+    assert.equal(found.filter((x) => /no import or export/.test(x.message)).length, 1, `${body}: one module error`);
+    assert.equal(found.filter((x) => /not valid JavaScript/.test(x.message)).length, 0, `${body}: not a syntax error too`);
+  }
+  // Line-start module syntax is reported by the Design System check itself, still once.
+  const lineStart = TYPES['design-system'].check(system(`${header}import x from "y";\nexport default x;\n`)).filter((x) => /no import or export/.test(x.message));
+  assert.equal(lineStart.length, 1);
+});

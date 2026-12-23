@@ -4,23 +4,31 @@ import type { CheckFinding } from './types.ts';
 const BUNDLE = 'components/bundle.js';
 /** Larger than this is already an error of its own (the Design System check's cap); it is not parsed too. */
 const MAX_PARSED_BYTES = 6 * 1024 * 1024;
-/** acorn's refusal of top-level `import`/`export` in a script: the Design System check reports that on its own. */
+/** acorn's refusal of top-level `import`/`export` in a script. */
 const moduleSyntax = /sourceType: module/;
+/** The Design System check's own module error (`checkDesignSystem`): it finds only `import`/`export` at a line start. */
+const MODULE_MESSAGE = 'bundle.js must be one classic script: no import or export.';
 
 /**
  * A Design System's `components/bundle.js` that does not parse as one classic script (#70): a build that broke, or
  * stopped half-way, wrote it, and every preview and consumer that loads it gets nothing. Parsed with acorn, never
- * run, so the answer is the same on a host without `vm`.
+ * run, so the answer is the same on a host without `vm`. A module bundle gets the Design System check's module error
+ * exactly once: `reported` is what that check already said, and its line-start test misses minified module syntax
+ * (`var a=1;export{a};`), which acorn finds, so the error is added here only when it is not already there.
  */
-export function bundleSyntaxFindings(files: ReadonlyMap<string, string>): CheckFinding[] {
+export function bundleSyntaxFindings(files: ReadonlyMap<string, string>, reported: readonly CheckFinding[] = []): CheckFinding[] {
   const bundle = files.get(BUNDLE);
   if (bundle === undefined || new TextEncoder().encode(bundle).length > MAX_PARSED_BYTES) return [];
   try {
     parse(bundle, { ecmaVersion: 'latest', sourceType: 'script' });
     return [];
   } catch (error) {
-    if (!(error instanceof SyntaxError) || moduleSyntax.test(error.message)) return [];
+    if (!(error instanceof SyntaxError)) return [];
     const line = (error as SyntaxError & { loc?: { line?: unknown } }).loc?.line;
+    if (moduleSyntax.test(error.message)) {
+      if (reported.some((x) => x.file === BUNDLE && x.message === MODULE_MESSAGE)) return [];
+      return [{ file: BUNDLE, level: 'error', message: MODULE_MESSAGE, ...(typeof line === 'number' ? { line } : {}) }];
+    }
     // acorn ends its message with the position, "(line:column)": the line is reported on its own.
     const reason = error.message.replace(/\s*\(\d+:\d+\)$/, '');
     return [{
