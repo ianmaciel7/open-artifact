@@ -16,7 +16,7 @@
 
 import { AlertTriangle } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { compileTokensCss, parseCardMarker, type Library } from '@openartifactsai/design-system-core';
+import { cdnLibraryUrl, compileTokensCss, parseCardMarker, type Library } from '@openartifactsai/design-system-core';
 import { Button, cn } from '@openartifactsai/ui';
 import { useModel, type SystemModel } from '../state/model.ts';
 import { projectUrl } from '../lib/color.ts';
@@ -28,15 +28,10 @@ import { liveScript, LivePropsLink } from '../lib/live-props.ts';
 import { previewErrorScript } from '../lib/preview-errors.ts';
 import { PREVIEW_FOCUS_HOLD } from '../lib/preview-focus.ts';
 
-/** CDN builds (jsDelivr) for libraries a bundle expects as globals (UMD builds only exist up to React 18). */
+/** A library's script: its file, else the pinned CDN build of React 16–18 at an exact version, else none. */
 function libraryUrl(library: Library): string | null {
   if (library.file) return projectUrl(library.file);
-  const major = Number(/^\d+/.exec(library.version)?.[0] ?? NaN);
-  if ((library.name === 'react' || library.name === 'react-dom') && major >= 16 && major <= 18) {
-    const file = library.name === 'react' ? 'react.production.min.js' : 'react-dom.production.min.js';
-    return `https://cdn.jsdelivr.net/npm/${library.name}@${library.version}/umd/${file}`;
-  }
-  return null;
+  return cdnLibraryUrl(library);
 }
 
 /** Escapes text for an attribute. */
