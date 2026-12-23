@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultAlias, directedRoute, holdsDirectedDrafts, mentionedRecipients, mentionPrefix, showsDirectedChat } from '../src/shell/directed-chat.ts';
+import { defaultAlias, directedRoute, holdsDirectedDrafts, mentionedRecipients, mentionPrefix, nextMentionFocus, showsDirectedChat } from '../src/shell/directed-chat.ts';
 const roster = { self: 'owner', participants: [
   { id: 'owner', alias: 'Ian', label: 'Ian' },
   { id: 'grant_a', alias: 'Dot', label: 'Dot' },
@@ -19,6 +19,19 @@ test('suggestions only appear in the leading address list', () => {
   assert.equal(mentionPrefix('@Dot @ch', 8), 'ch');
   assert.equal(mentionPrefix('Exemplo @ch', 11), null);
   assert.equal(mentionPrefix('@', 1), '');
+});
+test('suggestions follow the address list the way delivery reads it: punctuation and line breaks', () => {
+  for (const text of ['@Dot, @ch', '@Dot\n@ch', '@Dot,\r\n@ChatGPT;\n\n@ch', '\n@Dot: @ch']) assert.equal(mentionPrefix(text, text.length), 'ch', text);
+  for (const text of ['Exemplo @ch', 'Oi, @ch', '@Dot,@ch', '@Dot oi\n@ch']) assert.equal(mentionPrefix(text, text.length), null, text);
+});
+test('arrows move through the suggestions, and up from the first one returns to the field', () => {
+  assert.equal(nextMentionFocus('ArrowDown', 0, 3), 1);
+  assert.equal(nextMentionFocus('ArrowUp', 0, 3), -1);
+  assert.equal(nextMentionFocus('ArrowDown', 2, 3), 2);
+  assert.equal(nextMentionFocus('ArrowUp', 2, 3), 1);
+  assert.equal(nextMentionFocus('ArrowDown', 0, 1), 0);
+  assert.equal(nextMentionFocus('ArrowUp', 0, 1), -1);
+  for (const key of ['Enter', 'Escape', 'Tab', ' ']) assert.equal(nextMentionFocus(key, 0, 3), null, key);
 });
 test('a connection name becomes a valid default alias', () => {
   assert.equal(defaultAlias('Claude Code'), 'ClaudeCode');

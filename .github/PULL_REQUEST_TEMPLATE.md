@@ -9,5 +9,6 @@
 ## Screenshots
 
 <!-- For a change people can see: before and after. Delete this section when nothing visible changed. -->
+<!-- Follow "Appearance preservation" in AGENTS.md; if you delete this section, write "no visual impact" under What changes. -->
 
 <!-- Docs: English and Simplified Chinese are updated together (see CONTRIBUTING.md). -->

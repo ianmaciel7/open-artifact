@@ -271,3 +271,20 @@ test('what decides an eventId, and what counts as feedback', () => {
   assert.equal(isFeedback(task()), false);
   assert.equal(isFeedback({ kind: 'notice', text: 'x', at: '' }), false);
 });
+
+test('feedback put back with an `at` that is no time is still sent from the log on a later poll', () => {
+  const { inbox, hub } = setup();
+  const me = session('a');
+  const key = sessionKeyOf(me)!;
+  const { cursor } = hub.poll(me, request());
+  const messages = [comment('One'), comment('Two')].map((message) => ({ ...message, at: 'soon' }));
+  for (const message of messages) inbox.append(key, message);
+  const first = hub.poll(me, request(cursor, { maxEvents: 1 }));
+  assert.deepEqual(first.events.map((e) => e.eventId), [feedbackEventId(messages[0]!)]);
+  assert.equal(first.hasMore, true);
+  assert.equal(inbox.count(key), 0, 'both were taken');
+  const second = hub.poll(me, request(first.cursor));
+  assert.deepEqual(second.events.map((e) => e.eventId), [feedbackEventId(messages[1]!)]);
+  assert.ok(Number.isFinite(Date.parse(second.events[0]!.timestamp)));
+  assert.deepEqual(hub.poll(me, request(cursor)).events, [...first.events, ...second.events], 'the same again from the first cursor');
+});

@@ -38,9 +38,9 @@ import {
 import type { ArtifactRef, ServerAction } from '../serve.ts';
 import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, type Author, type Thread } from './comments.ts';
 import { compileDbRules, dbAllows, meets, topicLevel, uploadLevel, userScopes, type DbRules } from './access.ts';
-import { DbStore, checkSpec, docPathsOf, newDocId, splitPath } from './db.ts';
+import { DbStore, checkSpec, docPathsOf, docSha256, newDocId, splitPath } from './db.ts';
 import type { Declaration } from './declaration.ts';
-import { DEV_CAPABILITY, DEV_DUVIDAS, devDeclared, mayUseDev, openDuvidas, pageOfDuvidas } from './dev.ts';
+import { DEV_ANDAMENTO, DEV_ANSWER_BODY_MAX, DEV_CAPABILITY, DEV_DUVIDAS, DEV_LEITURA, answerAsk, cardsOf, devDeclared, isOpen, lastRead, mayUseDev, openDuvidas, pageOfDuvidas } from './dev.ts';
 import type { FrameEnv, FrameEventsAsk, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameSampleStream, FrameViewer } from './env.ts';
 import { SAMPLE_BODY_MAX, SAMPLE_STREAM_HEADERS, checkSampleRequest, checkToolRequest, relaySample, sampleError, sampleErrorReply } from './sample-relay.ts';
 import { FrameMcp, MCP_BODY_MAX, MCP_UNSERVED, mcpErrorReply, mcpServed } from './mcp-relay.ts';
@@ -50,6 +50,8 @@ import {
   UNDECLARED_MESSAGE,
   type CapErrorBody,
   type CapReply,
+  type DevAnswered,
+  type DevAndamento,
   type DevDuvidasPage,
   type FrameBoot,
   type FrameEvent,
@@ -650,6 +652,7 @@ export class FrameCore {
       const viewer = this.viewerOf(req);
       if (name === 'session' && req.method === 'GET') return json(200, this.session(viewer));
       if (name === 'dev/duvidas' && req.method === 'GET') return json(200, this.devDuvidas(viewer, url.searchParams));
+      if (name === 'dev/andamento' && req.method === 'GET') return json(200, this.devAndamento(viewer));
       if (p === FRAME_SAMPLE_ROUTES.limits && req.method === 'GET') return json(200, await this.sampleLimits(String(url.searchParams.get('client') ?? ''), viewer));
       if (p === FRAME_SAMPLE_ROUTES.state && req.method === 'GET') return json(200, await this.sampleState(viewer));
       if (p === FRAME_MCP_ROUTES.state && req.method === 'GET') return json(200, await this.mcp.answer(p, {}, url.searchParams, viewer));
@@ -665,6 +668,19 @@ export class FrameCore {
         return json(200, { result: out });
       }
       if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return deny(415, 'JSON only.');
+      if (name === 'dev/duvidas/answer') {
+        // Refused before the body is read: a viewer whose panel it is not sends nothing in, and learns nothing from what it sent.
+        this.mustDev(viewer);
+        // Read outside the `try`: a body over the limit is its own refusal (413), not bad JSON.
+        const raw = bufferOf(await req.body(DEV_ANSWER_BODY_MAX));
+        let body: unknown;
+        try {
+          body = JSON.parse(raw.toString('utf8') || '{}');
+        } catch {
+          throw new FrameError('invalid_argument', 'An answer is a JSON object: {id, answer, if_match}.');
+        }
+        return json(200, this.devAnswer(viewer, body));
+      }
       if (p === FRAME_SAMPLE_ROUTES.call) {
         // An adapter that streams answers this route with sampleStream(); through request() it can only say no.
         const body = JSON.parse(bufferOf(await req.body(SAMPLE_BODY_MAX)).toString('utf8') || '{}') as Args;
@@ -848,17 +864,78 @@ export class FrameCore {
   }
 
   /**
-   * `GET /api/frame/dev/duvidas?limit=&cursor=`: one page of the artifact's open questions, for its owner where the
-   * panel is on (`forbidden`, 403, for anyone else and anywhere else, in the same words: the refusal is here, not in
-   * what the inner shell shows), and `stale_cursor` (409) to its owner for a cursor of a list that has changed since.
-   * It reads and writes nothing: no document, no touch, no event.
+   * The Dev panel is this viewer's, or `forbidden` (403) in the same words for anyone else and anywhere else: the
+   * refusal is here, not in what the inner shell shows.
    */
-  private devDuvidas(viewer: FrameViewer, query: URLSearchParams): DevDuvidasPage {
-    // The declaration as it is now: one that stopped turning the panel on refuses the very next read.
+  private mustDev(viewer: FrameViewer): void {
+    // The declaration as it is now: one that stopped turning the panel on refuses the very next request.
     this.capabilitiesChanged();
     if (!this.mayDev(viewer)) throw new FrameError('forbidden', 'The Dev panel is for the owner of a private page artifact that turns it on.', 403);
+  }
+
+  /**
+   * Whether the viewer may answer a question from the panel: only what the `db` capability would let them write. The
+   * declaration grants `db` to this viewer, it is served here, and its rules let them write that document.
+   */
+  private mayDevWrite(viewer: FrameViewer, id: string): boolean {
+    return !this.stubs.db && this.grantsFor(viewer).includes('db') && this.mayDb(viewer, [DEV_DUVIDAS, id], 'write');
+  }
+
+  /**
+   * `GET /api/frame/dev/duvidas?limit=&cursor=`: one page of the artifact's open questions, for its owner where the
+   * panel is on (`forbidden`, 403, for anyone else: {@link mustDev}), and `stale_cursor` (409) to its owner for a
+   * cursor of a list that has changed since. A question the viewer may answer here carries its `sha256`
+   * ({@link mayDevWrite}). It reads and writes nothing: no document, no touch, no event.
+   */
+  private devDuvidas(viewer: FrameViewer, query: URLSearchParams): DevDuvidasPage {
+    this.mustDev(viewer);
     const docs = this.devDocs(viewer);
-    return { ...pageOfDuvidas(openDuvidas(docs), { limit: query.get('limit'), cursor: query.get('cursor') }), documents: docs.length };
+    const page = pageOfDuvidas(openDuvidas(docs), { limit: query.get('limit'), cursor: query.get('cursor') });
+    const stored = new Map(docs.map((d) => [d.id, d.data]));
+    const items = page.items.map((item) => (this.mayDevWrite(viewer, item.id) ? { ...item, sha256: docSha256(stored.get(item.id)) } : item));
+    return { ...page, items, documents: docs.length };
+  }
+
+  /**
+   * `GET /api/frame/dev/andamento`: the agent's work as its `andamento` documents say it, and when an agent last read
+   * the owner's words (`meta/leitura`), for the artifact's owner where the panel is on (`forbidden`, 403, for anyone
+   * else: {@link mustDev}). Never a document the declaration's db rules keep from that viewer. It writes nothing: no
+   * document, no touch, no event.
+   */
+  private devAndamento(viewer: FrameViewer): DevAndamento {
+    this.mustDev(viewer);
+    const docs = this.db.listCollection(DEV_ANDAMENTO).filter((d) => this.mayDb(viewer, [DEV_ANDAMENTO, d.id], 'read'));
+    const read = this.mayDb(viewer, DEV_LEITURA.split('/'), 'read') ? lastRead(this.db.readDoc(DEV_LEITURA)) : null;
+    return { ...cardsOf(docs), documents: docs.length, read };
+  }
+
+  /**
+   * `POST /api/frame/dev/duvidas/answer` `{id, answer, if_match}`: the owner's answer to one open question, written
+   * into its document as `answer` and `answeredAt` (this server's clock, milliseconds) and nothing else.
+   *
+   * - `forbidden` (403) for anyone but the viewer whose panel it is ({@link mustDev}, checked by the route before the
+   *   body is read, and here again);
+   * - `invalid_argument` (400) for a body that is not exactly `{id, answer, if_match}` (`answerAsk`);
+   * - `not_granted` (403) where the `db` capability would not let this viewer write the document ({@link mayDevWrite});
+   * - `not_found` (404) for a question that is not in `duvidas` (or that the db rules keep from this viewer);
+   * - `conflict` (409) when the document is no longer the one that was read (`if_match`), or is answered already.
+   *
+   * Every open view that may read the document hears of it as of any db write (`db` event), and the daemon records it.
+   */
+  private devAnswer(viewer: FrameViewer, body: unknown): DevAnswered {
+    this.mustDev(viewer);
+    const ask = answerAsk(body);
+    const segs = [DEV_DUVIDAS, ask.id];
+    const path = segs.join('/');
+    if (!this.mayDevWrite(viewer, ask.id)) throw new FrameError('not_granted', 'This artifact’s db capability does not let this viewer write its questions.', 403);
+    const have = this.mayDb(viewer, segs, 'read') ? this.db.readDoc(path) : null;
+    if (!have) throw new FrameError('not_found', 'No such question.', 404);
+    // Nothing awaits between this read and the write: no other request of this core comes between them.
+    if (docSha256(have) !== ask.ifMatch || !isOpen(have)) throw new FrameError('conflict', 'The question changed since it was read: nothing was written.', 409);
+    const answeredAt = Date.now();
+    this.db.update(path, { answer: ask.answer, answeredAt });
+    this.touched([`db/${path}`], viewer);
+    return { id: ask.id, answeredAt };
   }
 
   /** The inner shell's own requests: from its origin, never from a page elsewhere. */

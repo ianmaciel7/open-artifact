@@ -206,6 +206,14 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
   /** A snapshot's shell path, as the site's MCP makes it. */
   const snapshotPath = async (artifact: ArtifactRow, principal: Principal, ttlSeconds?: number): Promise<string> =>
     `/page/${encodeURIComponent(await core.signPageToken(core.snapshotTokenClaims({ artifact: artifact.id, principal, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date(), ...(ttlSeconds ? { ttlSeconds } : {}) }), KEYS))}/`;
+  /** Both addresses of a snapshot of `page`, read: the shell's and the page's. */
+  const both = async (path: string, host: string, ver: string): Promise<number[]> => [(await at(page, contentHost(page.id), `${path}api/frame/session`)).status, (await at(page, host, `/_f/${ver}/app.js`)).status];
+  const openSnapshot = async (path: string): Promise<{ host: string; ver: string }> => {
+    const answer = await at(page, contentHost(page.id), `${path}api/frame/session`);
+    assert.equal(answer.status, 200, answer.body);
+    const session = JSON.parse(answer.body) as Record<string, any>;
+    return { host: new URL(session.contentOrigin as string).host, ver: String(session.ver) };
+  };
   const sessionOf = async (artifact: ArtifactRow, principal: Principal, role: ArtifactRole): Promise<Record<string, any>> => {
     const answer = await at(artifact, contentHost(artifact.id), `${await shellPath(artifact, principal, role)}api/frame/session`);
     assert.equal(answer.status, 200, answer.body);
@@ -326,12 +334,32 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
       const artifact = await now();
       return at(artifact, contentHost(made.id), `${await shellPath(artifact, principal, role)}api/frame/dev/duvidas`);
     };
+    const readWork = async (principal: Principal, role: ArtifactRole): Promise<Answer> => {
+      const artifact = await now();
+      return at(artifact, contentHost(made.id), `${await shellPath(artifact, principal, role)}api/frame/dev/andamento`);
+    };
+    /** The sha256 the owner last read the open question with. */
+    let sha = '';
+    /** An answer to the open question, sent to the inner shell's own origin as its panel sends it. */
+    const write = async (principal: Principal, role: ArtifactRole, text: string): Promise<Answer> => {
+      const artifact = await now();
+      return at(artifact, contentHost(made.id), `${await shellPath(artifact, principal, role)}api/frame/dev/duvidas/answer`, { origin: core.contentOriginOf(config, made.id), 'content-type': 'application/json' }, { method: 'POST', body: JSON.stringify({ id: 'q1', answer: text, if_match: sha }) });
+    };
     /** The owner is offered the panel and reads the one open question. */
     const on = async (why: string): Promise<void> => {
       assert.deepEqual((await session(user(ada), 'owner')).dev, { duvidas: true }, why);
       const answer = await read(user(ada), 'owner');
       assert.equal(answer.status, 200, `${why}: ${answer.body}`);
-      assert.deepEqual(JSON.parse(answer.body), { items: [{ id: 'q1', order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo' }], total: 1, documents: 2 }, why);
+      const { items, ...counts } = JSON.parse(answer.body);
+      // `db` is declared, so the owner may answer: the question carries the version an answer is written over.
+      const [{ sha256, ...question }] = items;
+      assert.match(sha256, /^[0-9a-f]{64}$/, why);
+      sha = sha256;
+      // The agent's work is the owner's to read too (none was written here).
+      const work = await readWork(user(ada), 'owner');
+      assert.equal(work.status, 200, `${why}: ${work.body}`);
+      assert.deepEqual(JSON.parse(work.body), { items: [], total: 0, documents: 0, read: null }, why);
+      assert.deepEqual({ items: [question, ...items.slice(1)], ...counts }, { items: [{ id: 'q1', order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo' }], total: 1, documents: 2 }, why);
     };
     /** Someone is told nothing of the panel, and the read is refused with nothing of the questions in it. */
     const off = async (principal: Principal, role: ArtifactRole, why: string): Promise<void> => {
@@ -341,6 +369,15 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
       const answer = await read(principal, role);
       assert.equal(answer.status, 403, `${why}: ${answer.body}`);
       assert.doesNotMatch(answer.body, /Which one|items|total|documents/, why);
+      // Nor the agent's work.
+      const work = await readWork(principal, role);
+      assert.equal(work.status, 403, `${why}: ${work.body}`);
+      assert.doesNotMatch(work.body, /items|total|documents/, why);
+      // Nor may they answer it, with the version its owner last read: refused the same way, and (the owner's next
+      // read still finds the question open) nothing is written.
+      const written = await write(principal, role, 'B');
+      assert.equal(written.status, 403, `${why}: ${written.body}`);
+      assert.doesNotMatch(written.body, /Which one|answeredAt/, why);
     };
 
     await on('the owner of a restricted artifact that declares dev');
@@ -389,6 +426,15 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     const fromPage = await at(await now(), host, '/api/frame/dev/duvidas');
     assert.ok(fromPage.status >= 400, `the page host answered ${fromPage.status}`);
     assert.doesNotMatch(fromPage.body, /Which one/);
+
+    // After every refusal above the question is as it was. Its owner answers it, and it leaves the list.
+    await on('before the owner answers');
+    const answered = await write(user(ada), 'owner', 'B');
+    assert.equal(answered.status, 200, answered.body);
+    assert.deepEqual(Object.keys(JSON.parse(answered.body) as object).sort(), ['answeredAt', 'id']);
+    assert.deepEqual(JSON.parse((await read(user(ada), 'owner')).body), { items: [], total: 0, documents: 2 });
+    // The same answer again: the version it was read with is gone.
+    assert.equal((await write(user(ada), 'owner', 'A')).status, 409);
   });
 
   it('with OA_PAGE_CDN_ORIGINS the page host lets scripts, stylesheets and fonts load from them, and nothing more', async () => {
@@ -522,16 +568,9 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
   });
 
   it('a snapshot token ends at its expiry and with its maker\'s edit access, on both addresses; a viewer\'s opens nothing', async () => {
-    const both = async (path: string, host: string, ver: string): Promise<number[]> => [(await at(page, contentHost(page.id), `${path}api/frame/session`)).status, (await at(page, host, `/_f/${ver}/app.js`)).status];
-    const open = async (path: string): Promise<{ host: string; ver: string }> => {
-      const answer = await at(page, contentHost(page.id), `${path}api/frame/session`);
-      assert.equal(answer.status, 200, answer.body);
-      const session = JSON.parse(answer.body) as Record<string, any>;
-      return { host: new URL(session.contentOrigin as string).host, ver: String(session.ver) };
-    };
     for (const who of [bob, cam]) assert.equal((await at(page, contentHost(page.id), `${await snapshotPath(page, user(who))}api/frame/session`)).status, 403);
     const short = await snapshotPath(page, user(ada), 6);
-    const opened = await open(short);
+    const opened = await openSnapshot(short);
     assert.deepEqual(await both(short, opened.host, opened.ver), [200, 200]);
     const table = (): number => Number((live.get(page.id)!.storage.db.prepare(`SELECT count(*) AS n FROM ${frames.SNAPSHOT_HOSTS_TABLE} WHERE exp <= ?`).get(Math.floor(Date.now() / 1000)) as { n: number }).n);
     await new Promise((done) => setTimeout(done, 6100));
@@ -540,7 +579,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     const kim = await catalog.createUser({ name: 'Kim' });
     await catalog.upsertGrant({ artifactId: page.id, subjectKind: 'user', subject: kim.id, role: 'editor', createdBy: ada.id });
     const path = await snapshotPath(page, user(kim));
-    const hers = await open(path);
+    const hers = await openSnapshot(path);
     assert.equal(table(), 0, 'the ones that ended went with the next one made');
     assert.deepEqual(await both(path, hers.host, hers.ver), [200, 200]);
     await catalog.upsertGrant({ artifactId: page.id, subjectKind: 'user', subject: kim.id, role: 'viewer', createdBy: ada.id });
@@ -548,6 +587,31 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     await live.get(page.id)!.host.refresh(live.get(page.id)!.room, page.id);
     assert.deepEqual(await both(path, hers.host, hers.ver), [403, 403]);
     await catalog.removeGrant(page.id, 'user', kim.id);
+  });
+
+  it('a new site epoch ends a snapshot address', async () => {
+    const path = await snapshotPath(page, user(ada));
+    const opened = await openSnapshot(path);
+    assert.deepEqual(await both(path, opened.host, opened.ver), [200, 200]);
+    await catalog.bumpSiteEpoch();
+    live.get(page.id)!.host.invalidate(page.id);
+    assert.deepEqual(await both(path, opened.host, opened.ver), [403, 403]);
+    const next = await snapshotPath(page, user(ada));
+    const reopened = await openSnapshot(next);
+    assert.notEqual(reopened.host, opened.host);
+    assert.deepEqual(await both(next, reopened.host, reopened.ver), [200, 200]);
+  });
+
+  it('a snapshot token ends with the agent token that asked for it', async () => {
+    const issued = await catalog.issueAgentToken({ userId: ada.id, label: 'Agent', scopes: ['artifacts.read'], accessTtlMs: 3600_000 });
+    const agent = { kind: 'agent', id: issued.token.id, label: 'Agent' } as Principal;
+    const path = await snapshotPath(page, agent);
+    const opened = await openSnapshot(path);
+    assert.deepEqual(await both(path, opened.host, opened.ver), [200, 200]);
+    await catalog.revokeAgentToken(issued.token.id);
+    // A revocation is not a sharing change: the room forgets its cached answer within 2 s; here at once.
+    live.get(page.id)!.host.invalidate(page.id);
+    assert.deepEqual(await both(path, opened.host, opened.ver), [403, 403]);
   });
 
   it('opens a socket with the inner shell\'s subprotocol; refresh ends it when the role moved, and the page host reads nothing after', async () => {

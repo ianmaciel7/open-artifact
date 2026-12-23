@@ -54,7 +54,7 @@ daemon another app started is left running.
 > line; without it, both files stayed and the log had no such line.
 
 Type `make My first note` to have the scripted agent create an artifact; it opens on the right. Comment on it or use
-**Ask**, and the message arrives in the chat as the owner's turn. A card per artifact appears under the transcript.
+**Chat**, and the message arrives in the chat as the owner's turn. A card per artifact appears under the transcript.
 
 ## Files
 

@@ -2,7 +2,7 @@
 
 [English](mcp-events.md)
 
-读完这一页，你的 MCP 客户端就能在人从作品页面发给 Agent 的东西（评论上的“Send to agent”、修改请求、Ask 面板）一发出就收到，
+读完这一页，你的 MCP 客户端就能在人从作品页面发给 Agent 的东西（评论上的“Send to agent”、修改请求、聊天面板）一发出就收到，
 不用等 Agent 下一次调用工具时从结果里拿。
 
 它用的是 MCP Events 扩展（`io.modelcontextprotocol/events`），跑在 MCP 修订版 `2026-07-28` 上。两者都是新东西，所以这项功能

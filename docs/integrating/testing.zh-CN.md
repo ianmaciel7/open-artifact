@@ -67,7 +67,7 @@ await fake.close();
 | `OPEN_ARTIFACTS_BUILTIN_TYPES` | 一个空目录 |
 | `OPEN_ARTIFACTS_WAKE_MERGE_MS` | 一个短的合并窗口，例如 `20` |
 
-页面请求到达你的会话的方式和 Shell 的 **Ask** 发送它的方式一样，经由 Library API：
+页面请求到达你的会话的方式和 Shell 的**聊天** 发送它的方式一样，经由 Library API：
 
 ```js
 import { api, readDaemon } from '@openartifactsai/harness-kit';

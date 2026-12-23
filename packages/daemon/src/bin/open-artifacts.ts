@@ -330,7 +330,7 @@ function toolJson(command: string, sub: string | undefined): string | undefined 
 async function tool(name: string, json: string | undefined): Promise<void> {
   let args: Record<string, unknown>;
   try {
-    args = json ? (JSON.parse(json) as Record<string, unknown>) : {};
+    args = json === undefined ? {} : (JSON.parse(json) as Record<string, unknown>);
   } catch {
     // `{action:list,scope:types}`: what Windows PowerShell 5.1 and cmd pass on of '{"action":"list","scope":"types"}'.
     if (json && /^\s*[{[]/.test(json) && !json.includes('"')) {
@@ -338,6 +338,7 @@ async function tool(name: string, json: string | undefined): Promise<void> {
     }
     die(`${name}: the argument is JSON, like '{"action": "list", "scope": "types"}' (or --file <path>, or - for stdin)`);
   }
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) die(`${name}: the argument is a JSON object, like '{"action": "list", "scope": "types"}'`);
   const who = caller();
   const state = await ensureDaemon();
   const result = await api<ToolCallResult>(state, 'tools.call', { name, arguments: args, caller: who });

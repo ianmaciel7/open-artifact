@@ -73,7 +73,7 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 
 `command` 是一个程序，或按顺序尝试的一组程序（路径、`~/…`、`PATH` 上的名字，或 `${env:NAME}`；列表里的列表是一个程序加上排在前面的参数）。`args` 里的 `${session}` 和 `${text}` 各自成为一个参数。不使用 shell。`env` 增加变量（`${file.<field>}` 读 `envFile`，`${env:NAME}` 读 daemon 自己的环境）。`envFile` 是 `{ dir, pattern, pid? }`：运行中的应用写的一个 JSON 文件；没有进程存活的文件时，什么都不运行。在 Windows 上只运行 `.exe`。
 
-有了 nudge，人还可以把没有会话拥有的作品交给这个应用里没有挂上的会话：nudge 此刻能运行时，daemon 最近 24 小时内有过动静的会话会列在 Ask 面板的「最近的会话」下（`GET harnesses` 的 `recent`，见 [Harness API](harness-api.zh-CN.md#适配器用到的其他-http-路由)）。这时 nudge 的 `${text}` 是怎么接手这份作品，命令成功后这个会话成为所有者。
+有了 nudge，人还可以把没有会话拥有的作品交给这个应用里没有挂上的会话：nudge 此刻能运行时，daemon 最近 24 小时内有过动静的会话会列在 聊天面板的「最近的会话」下（`GET harnesses` 的 `recent`，见 [Harness API](harness-api.zh-CN.md#适配器用到的其他-http-路由)）。这时 nudge 的 `${text}` 是怎么接手这份作品，命令成功后这个会话成为所有者。
 
 这里和 `start` 里，`command` 与 `envFile.dir` 中的 `~/` 指人的主目录；设了 `$OPEN_ARTIFACTS_APP_HOME` 时指它（测试把它设成一个空文件夹，所以测试找不到把文件放在那里的应用，比如正在运行的 Antigravity）。
 

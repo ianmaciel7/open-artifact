@@ -58,13 +58,15 @@ export async function directedChat(
   if (args.action === 'participants') {
     return { self: actor, participants: roster.map(({ id, alias, label }) => ({ id, alias, label })) };
   }
+  // Messages stored in one millisecond keep the order they were written in (rowid), not that of their random ids, in
+  // both 'history' and 'pending'.
   if (args.action === 'history') {
     const items = await driver.all<ChatRow>(
       'SELECT m.id, m.thread_id, m.reply_to, m.sender_id, p.label AS sender_label, m.text, m.sent_at ' +
       'FROM artifact_chat_messages m LEFT JOIN artifact_chat_members p ' +
       'ON p.artifact_id = m.artifact_id AND p.participant_id = m.sender_id WHERE m.artifact_id = ? AND ' +
       '(m.sender_id = ? OR EXISTS (SELECT 1 FROM artifact_chat_deliveries d WHERE d.message_id = m.id AND d.recipient_id = ?)) ' +
-      'ORDER BY m.sent_at DESC, m.id DESC LIMIT 80', [artifactId, actor, actor]);
+      'ORDER BY m.sent_at DESC, m.rowid DESC LIMIT 80', [artifactId, actor, actor]);
     if (!items.length) return { items: [] };
     const ids = items.map((item) => item.id);
     const receipts = await driver.all<{ message_id: string; recipient_id: string; ack_at: string | null }>(
@@ -81,7 +83,7 @@ export async function directedChat(
       'SELECT m.id, m.thread_id, m.reply_to, m.sender_id, p.label AS sender_label, m.text, m.sent_at ' +
       'FROM artifact_chat_deliveries d JOIN artifact_chat_messages m ON m.id = d.message_id ' +
       'LEFT JOIN artifact_chat_members p ON p.artifact_id = m.artifact_id AND p.participant_id = m.sender_id ' +
-      'WHERE m.artifact_id = ? AND d.recipient_id = ? AND d.ack_at IS NULL ORDER BY m.sent_at, m.id LIMIT 50',
+      'WHERE m.artifact_id = ? AND d.recipient_id = ? AND d.ack_at IS NULL ORDER BY m.sent_at, m.rowid LIMIT 50',
       [artifactId, actor],
     );
     return { deliveries: messages };

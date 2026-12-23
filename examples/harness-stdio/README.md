@@ -25,7 +25,7 @@ python3 examples/harness-stdio/main.py --cli "node packages/daemon/src/bin/open-
 ```
 
 It prints `connected`, `attached`, `tools`, `open` (the page `publish` asked it to show) and `ready <url>`. Click
-**Ask** on that page and send a request: the host prints `wake turn request from owner on "Hello from Python"` and,
+**Chat** on that page and send a request: the host prints `wake turn request from owner on "Hello from Python"` and,
 with `--once`, exits.
 
 Options: `--harness` (default `example-stdio`), `--session` (default `py-1`), `--workspace`, `--type` (default: what
@@ -66,4 +66,4 @@ node --test examples/harness-stdio/harness-stdio.test.mjs
 It checks the host's routing (only the owner's words are a turn) and that a reattach's messages for a session the host
 no longer has go back with `inbox.return`. Then it bundles the daemon from source, starts the host against it in a
 temporary `OPEN_ARTIFACTS_HOME`, stops the daemon once to see the session attached again, and sends the request a
-page's **Ask** sends. The root `npm test` runs it too.
+page's **Chat** sends. The root `npm test` runs it too.

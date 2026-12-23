@@ -1,6 +1,6 @@
 /**
- * The Dev panel's read side (step 1): `GET /api/frame/dev/duvidas` and `session.dev`, through the frame core as a
- * site mounts it, and the rules of dev.ts on their own.
+ * The Dev panel: `GET /api/frame/dev/duvidas`, `POST /api/frame/dev/duvidas/answer` and `session.dev`, through the
+ * frame core as a site mounts it, and the rules of dev.ts on their own.
  *
  * - The panel is on only for a page artifact whose own `.artifact.json` declares `dev`: an artifact that does not (or
  *   says `dev: false`) shows nothing and refuses the read, to its owner too, and a type's declaration never turns it
@@ -17,6 +17,15 @@
  * - The session names the panel only to the viewer whose it is, says `duvidas: true` only when the collection holds
  *   documents, and never lists `dev` among the capabilities it tells every viewer.
  * - Opening it writes nothing: no file of the artifact changes, nothing is recorded with the daemon, no event is sent.
+ * - The owner answers an open question from the panel: `answer` and `answeredAt` are written into its document and
+ *   nothing else, the question leaves the open list, and every open view that may read it hears of it. Everyone the
+ *   read refuses is refused here too (403, before the body is read), and so are a snapshot's view, another origin, an
+ *   artifact that does not turn the panel on, a write the `db` capability would not allow (not declared, or its rules),
+ *   a question that is not there (404), a body with any other field or an answer that is not text of a fair length
+ *   (400), and a question that changed since it was read or is answered already (409). No refusal writes anything.
+ * - The owner reads the agent's work (`GET /api/frame/dev/andamento`): the `andamento` documents that are a card, by
+ *   status then order, with the fields the panel shows and no other, and when an agent last read the owner's words.
+ *   The same viewers are refused the same way, the db rules hide the same documents, and the read writes nothing.
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -25,11 +34,29 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { FrameCore, mountFrameCore, replyBytes, snapshotViewer } from '../src/frame/core.ts';
 import type { CapabilityDecl } from '../src/frame/declaration.ts';
-import { DEV_PAGE_DEFAULT, DEV_PAGE_MAX, devDeclared, isAnswer, mayUseDev, openDuvidas, pageOfDuvidas } from '../src/frame/dev.ts';
+import { docSha256 } from '../src/frame/db.ts';
+import {
+  DEV_ANSWER_BODY_MAX,
+  DEV_ANSWER_MAX,
+  DEV_CARDS_MAX,
+  DEV_CARD_DETAIL_MAX,
+  DEV_CARD_TITLE_MAX,
+  DEV_CARD_WHO_MAX,
+  DEV_PAGE_DEFAULT,
+  DEV_PAGE_MAX,
+  answerAsk,
+  cardsOf,
+  devDeclared,
+  isAnswer,
+  lastRead,
+  mayUseDev,
+  openDuvidas,
+  pageOfDuvidas,
+} from '../src/frame/dev.ts';
 import type { FrameEnv, FrameReply, FrameRequest, FrameViewer } from '../src/frame/env.ts';
 import { PLAIN_GUARD } from '../src/frame/files.ts';
 import { localUser } from '../src/frame/local.ts';
-import type { DevDuvida, DevDuvidasPage, FrameEvent, FrameSession } from '../src/frame/wire.ts';
+import type { DevAndamento, DevAnswered, DevDuvida, DevDuvidasPage, FrameEvent, FrameSession } from '../src/frame/wire.ts';
 
 const SHELL = 'https://inner.dev.example.test';
 const PAGE = 'https://page.dev.example.test';
@@ -67,6 +94,8 @@ const VIEWERS: Record<string, FrameViewer> = {
   anonymous: person('anon', 'view', { guest: true, canComment: false, name: 'Anonymous' }),
   // The page's own read-only token, were it sent to the inner shell's origin.
   token: person('u_owner', 'owner', { readOnly: true, canDev: true }),
+  // A site's snapshot view (a remote agent looking at the page), even one marked with the owner's word by mistake.
+  snapshot: person('u_owner', 'owner', { snapshot: true, canDev: true }),
 };
 const REFUSED = ['ownerNoWord', 'editor', 'editorWithWord', 'interact', 'commenter', 'viewer', 'guestEditor', 'guestWithWord', 'anonymous'];
 
@@ -84,7 +113,8 @@ interface Mounted {
 
 /** What a mounted artifact declares: its db rules, and how (or whether) it turns the Dev panel on. */
 interface Declared {
-  db?: CapabilityDecl;
+  /** `null`: the artifact does not declare `db` at all. */
+  db?: CapabilityDecl | null;
   /** `dev` as `.artifact.json` says it; `undefined`: not declared. Default: `true`. */
   dev?: unknown;
   /** false: not a page artifact; the capabilities are its type's. */
@@ -96,7 +126,7 @@ function declare(root: string, capabilities: Record<string, unknown>): void {
   writeFileSync(join(root, '.artifact.json'), `${JSON.stringify({ type: 'page', id: 'art_dev0000001', capabilities })}\n`);
 }
 
-const capabilitiesOf = (db: CapabilityDecl, dev: unknown): Record<string, unknown> => ({ db, user: {}, ...(dev === undefined ? {} : { dev }) });
+const capabilitiesOf = (db: CapabilityDecl | null, dev: unknown): Record<string, unknown> => ({ ...(db === null ? {} : { db }), user: {}, ...(dev === undefined ? {} : { dev }) });
 
 function mount(declared: Declared = {}): Mounted {
   const { db = {}, page = true } = declared;
@@ -320,17 +350,21 @@ describe('GET /api/frame/dev/duvidas: the owner reads what the store holds', () 
       seed(root, 'duvidas', FIXTURE);
       seed(root, 'andamento', { a1: { order: 1, status: 'voce', title: 'Not a question' } });
       // What the store itself answers (the agent's read), filtered and ordered as the panel does.
-      const stored = (core.db.readDb('duvidas') as { docs: { id: string; data: Record<string, unknown> }[] }).docs;
+      const stored = (core.db.readDb('duvidas') as { docs: { id: string; sha256: string; data: Record<string, unknown> }[] }).docs;
       const expected = openDuvidas(stored);
       assert.deepEqual(expected.map((d) => d.id), OPEN_IDS);
 
+      // Each also carries its document's sha256 (the store's own, as the agent's read gives it): the owner may answer it.
+      const withSha = expected.map((d) => ({ ...d, sha256: stored.find((doc) => doc.id === d.id)!.sha256 }));
+      for (const d of withSha) assert.match(d.sha256, /^[0-9a-f]{64}$/);
+
       const whole = await duvidas(core, 'owner');
       assert.equal(whole.status, 200, whole.text);
-      assert.deepEqual(whole.body, { items: expected, total: 7, documents: 11 });
+      assert.deepEqual(whole.body, { items: withSha, total: 7, documents: 11 });
 
       for (const limit of [1, 2, 3, 6, 7, 8]) {
         const read = await everyPage(core, 'owner', limit);
-        assert.deepEqual(read.items, expected, `limit ${limit}`);
+        assert.deepEqual(read.items, withSha, `limit ${limit}`);
         assert.equal(read.total, 7);
         assert.equal(read.pages, Math.ceil(7 / limit), `limit ${limit}: no empty last page`);
       }
@@ -344,7 +378,10 @@ describe('GET /api/frame/dev/duvidas: the owner reads what the store holds', () 
     try {
       seed(root, 'duvidas', { a: { order: 1, q: 'Open', answer: '', mentions: ['@someone'], secret: 'kept', history: [{ at: 1 }] } });
       const r = await duvidas(core, 'owner');
-      assert.deepEqual(r.body.items, [{ id: 'a', order: 1, q: 'Open', why: '', options: [], rec: null, conf: null }]);
+      const { sha256, ...shown } = r.body.items[0]!;
+      assert.deepEqual(shown, { id: 'a', order: 1, q: 'Open', why: '', options: [], rec: null, conf: null });
+      assert.equal(sha256, docSha256(core.db.readDoc('duvidas/a')), 'a digest of the document, and nothing of what it holds');
+      assert.equal(r.body.items.length, 1);
       assert.doesNotMatch(r.text, /someone|kept|history|answer/);
     } finally {
       core.close();
@@ -644,6 +681,667 @@ describe('opening the Dev panel writes nothing', () => {
       assert.equal(sent(), eventsBefore, 'no event was sent to any connection');
     } finally {
       core.close();
+    }
+  });
+});
+
+// ---- answering from the panel -------------------------------------------------------------------------------------
+
+const ANSWER = '/api/frame/dev/duvidas/answer';
+
+/** A POST of `body` (an object, or the text to send as it is) to the answer route; `read` counts the bodies the core read. */
+function post(who: string, body: unknown, more: { headers?: Record<string, string>; url?: string; method?: string; read?: { n: number } } = {}): FrameRequest {
+  const text = typeof body === 'string' ? body : JSON.stringify(body);
+  return {
+    method: more.method ?? 'POST',
+    url: more.url ?? ANSWER,
+    headers: { origin: SHELL, 'x-viewer': who, 'content-type': 'application/json', ...more.headers },
+    body: async () => {
+      if (more.read) more.read.n++;
+      return Buffer.from(text);
+    },
+  };
+}
+
+const send = (core: FrameCore, who: string, body: unknown, more: Parameters<typeof post>[2] = {}): Promise<{ status: number; body: DevAnswered & { error?: { code: string; message: string } }; text: string }> =>
+  answer(core, post(who, body, more));
+
+/** The sha256 the owner's panel was given for one question. */
+async function shaOf(core: FrameCore, id: string): Promise<string> {
+  const item = (await duvidas(core, 'owner')).body.items.find((d) => d.id === id);
+  assert.ok(item?.sha256, `${id} is open and the owner may answer it`);
+  return item.sha256;
+}
+
+const SHA_OF_NOTHING = 'a'.repeat(64);
+
+/** What a mounted artifact with listeners looks like before a request, to tell that the request changed nothing. */
+function watch(m: Mounted, who: string[] = ['owner', 'viewer']): { heard: Record<string, FrameEvent[]>; unchanged(what: string): Promise<void> } {
+  const heard: Record<string, FrameEvent[]> = {};
+  for (const w of who) {
+    heard[w] = [];
+    m.core.connect(get(w, '/api/frame/events'), `client_${w}_0001`, { send: (e) => heard[w]!.push(e), end: () => {} });
+  }
+  const before = filesOf(m.root);
+  const events = (): number => Object.values(heard).reduce((n, list) => n + list.length, 0);
+  const eventsBefore = events();
+  return {
+    heard,
+    unchanged: async (what) => {
+      // Past the core's one-second gathering of touches.
+      await new Promise((r) => setTimeout(r, 1200));
+      assert.deepEqual(filesOf(m.root), before, `${what}: the artifact folder is byte for byte as it was`);
+      assert.deepEqual(m.touches, [], `${what}: nothing was recorded with the daemon`);
+      assert.equal(events(), eventsBefore, `${what}: no event was sent`);
+    },
+  };
+}
+
+describe('dev.ts: the body of an answer', () => {
+  const ok = { id: 'q09', answer: 'Yes', if_match: SHA_OF_NOTHING };
+
+  it('takes {id, answer, if_match}, trims the answer, and takes no other field', () => {
+    assert.deepEqual(answerAsk(ok), { id: 'q09', answer: 'Yes', ifMatch: SHA_OF_NOTHING });
+    assert.deepEqual(answerAsk({ ...ok, answer: '  Free text,\nin two lines  ' }).answer, 'Free text,\nin two lines');
+    assert.equal(answerAsk({ ...ok, answer: 'x'.repeat(DEV_ANSWER_MAX) }).answer.length, DEV_ANSWER_MAX);
+    for (const extra of ['answeredAt', 'seenAt', 'result', 'mentions', 'history', 'q', 'options', 'order', 'data', 'path', 'collection', 'ifMatch']) {
+      assert.throws(() => answerAsk({ ...ok, [extra]: 1 }), { code: 'invalid_argument', status: 400 }, extra);
+    }
+  });
+
+  it('refuses an answer that is not text, is blank or is too long; an id that is not one; an if_match that is not a sha256', () => {
+    for (const body of [null, undefined, 'text', 7, [], [ok]]) assert.throws(() => answerAsk(body), { code: 'invalid_argument' }, JSON.stringify(body));
+    for (const value of [undefined, null, 0, 1, true, false, {}, [], ['Yes'], { text: 'Yes' }, '', '   ', '\n\t', 'x'.repeat(DEV_ANSWER_MAX + 1)]) {
+      assert.throws(() => answerAsk({ ...ok, answer: value }), { code: 'invalid_argument' }, `answer ${String(JSON.stringify(value)).slice(0, 30)}`);
+    }
+    for (const id of [undefined, null, 9, '', '.', '..', 'a/b', '../x', 'duvidas/q09', 'a b', 'a\\b', 'x'.repeat(201), ['q09']]) {
+      assert.throws(() => answerAsk({ ...ok, id }), { code: 'invalid_argument' }, `id ${String(JSON.stringify(id)).slice(0, 30)}`);
+    }
+    for (const ifMatch of [undefined, null, '*', '', 'abc', SHA_OF_NOTHING.toUpperCase(), `${SHA_OF_NOTHING}0`, 5, true]) {
+      assert.throws(() => answerAsk({ ...ok, if_match: ifMatch }), { code: 'invalid_argument' }, `if_match ${JSON.stringify(ifMatch)}`);
+    }
+    // The refusal never repeats what was sent.
+    assert.throws(() => answerAsk({ ...ok, secret_field: 'secret value' }), (e: Error) => !/secret/.test(e.message));
+  });
+
+  it('an answer of the longest length fits the body the route reads', () => {
+    assert.ok(Buffer.byteLength(JSON.stringify({ id: 'x'.repeat(200), answer: '\u{1F600}'.repeat(DEV_ANSWER_MAX / 2), if_match: SHA_OF_NOTHING })) < DEV_ANSWER_BODY_MAX);
+  });
+});
+
+describe('POST /api/frame/dev/duvidas/answer: the owner answers an open question', () => {
+  it('a body over the limit is 413, not "not JSON"; nothing is written', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      const before = filesOf(m.root);
+      // As the adapters refuse it: the read itself throws, before there is anything to parse.
+      const over: FrameRequest = {
+        ...post('owner', ''),
+        body: async (limit) => {
+          throw Object.assign(new Error(`The request is over ${limit} bytes.`), { code: 'too_large', status: 413 });
+        },
+      };
+      const r = await answer(m.core, over);
+      assert.equal(r.status, 413, r.text);
+      assert.equal((r.body as { error: { code: string } }).error.code, 'too_large');
+      assert.deepEqual(filesOf(m.root), before);
+      assert.equal((await send(m.core, 'owner', '{not json')).status, 400);
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('writes `answer` and `answeredAt` and nothing else; the question leaves the list; open views hear of it', async () => {
+    const m = mount();
+    const { core, root, touches } = m;
+    try {
+      seed(root, 'duvidas', FIXTURE);
+      seed(root, 'andamento', { a1: { order: 1, status: 'voce', title: 'Not a question' } });
+      const heard: Record<string, FrameEvent[]> = { owner: [], viewer: [] };
+      for (const who of Object.keys(heard)) core.connect(get(who, '/api/frame/events'), `client_${who}_0001`, { send: (e) => heard[who]!.push(e), end: () => {} });
+      const before = filesOf(root);
+      const was = core.db.readDoc('duvidas/q07')!;
+
+      const t0 = Date.now();
+      const r = await send(core, 'owner', { id: 'q07', answer: 'B', if_match: await shaOf(core, 'q07') });
+      const t1 = Date.now();
+      assert.equal(r.status, 200, r.text);
+      assert.deepEqual(Object.keys(r.body).sort(), ['answeredAt', 'id']);
+      assert.equal(r.body.id, 'q07');
+      assert.ok(Number.isInteger(r.body.answeredAt) && r.body.answeredAt >= t0 && r.body.answeredAt <= t1, 'the server’s own clock, in milliseconds');
+
+      // The document: the two fields, and every other one as it was (the mentions and the rest the panel never shows).
+      const now = core.db.readDoc('duvidas/q07')!;
+      assert.deepEqual(now, { ...was, answer: 'B', answeredAt: r.body.answeredAt });
+      assert.deepEqual(Object.keys(now).sort(), [...new Set([...Object.keys(was), 'answer', 'answeredAt'])].sort());
+      // No other file of the artifact changed.
+      const after = filesOf(root);
+      assert.deepEqual(Object.keys(after).sort(), Object.keys(before).sort());
+      for (const name of Object.keys(before)) if (name !== 'db/duvidas/q07.json') assert.equal(after[name], before[name], name);
+
+      // It left the open list; the collection still counts it.
+      const list = await duvidas(core, 'owner');
+      assert.deepEqual(list.body.items.map((d) => d.id), OPEN_IDS.filter((id) => id !== 'q07'));
+      assert.equal(list.body.total, 6);
+      assert.equal(list.body.documents, 11);
+
+      // Open views that may read the document hear of it, as of any db write; the daemon records who wrote.
+      for (const who of ['owner', 'viewer']) assert.deepEqual(heard[who]!.filter((e) => e.t === 'db'), [{ t: 'db', paths: ['duvidas/q07'] }], who);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      assert.equal(touches.length, 1);
+      assert.match(JSON.stringify(touches[0]), /"db\/duvidas\/q07"/);
+    } finally {
+      core.close();
+    }
+  });
+
+  it('free text is written trimmed, at any length up to the limit; a question without options is answered the same way', async () => {
+    const { core, root } = mount();
+    try {
+      seed(root, 'duvidas', FIXTURE);
+      const r = await send(core, 'owner', { id: 'q01', answer: '  Neither: do it another way.\nSecond line.  ', if_match: await shaOf(core, 'q01') });
+      assert.equal(r.status, 200, r.text);
+      assert.equal(core.db.readDoc('duvidas/q01')!.answer, 'Neither: do it another way.\nSecond line.');
+      const long = 'ã'.repeat(DEV_ANSWER_MAX);
+      const second = await send(core, 'owner', { id: 'q05', answer: long, if_match: await shaOf(core, 'q05') });
+      assert.equal(second.status, 200, second.text);
+      assert.equal(core.db.readDoc('duvidas/q05')!.answer, long);
+    } finally {
+      core.close();
+    }
+  });
+
+  it('db rules that keep `duvidas` to the owner change nothing for the owner', async () => {
+    const { core, root } = mount({ db: { rules: [{ path: 'duvidas', read: 'owner', write: 'owner' }] } });
+    try {
+      seed(root, 'duvidas', FIXTURE);
+      const heard: FrameEvent[] = [];
+      core.connect(get('viewer', '/api/frame/events'), 'client_viewer_0001', { send: (e) => heard.push(e), end: () => {} });
+      const r = await send(core, 'owner', { id: 'q09', answer: 'Yes', if_match: await shaOf(core, 'q09') });
+      assert.equal(r.status, 200, r.text);
+      assert.equal(core.db.readDoc('duvidas/q09')!.answer, 'Yes');
+      assert.deepEqual(heard.filter((e) => e.t === 'db'), [], 'a viewer the rules keep the document from hears nothing of it');
+    } finally {
+      core.close();
+    }
+  });
+});
+
+describe('POST /api/frame/dev/duvidas/answer: the server refuses everyone but the owner', () => {
+  it('an editor, an owner without the environment’s word, a viewer, a commenter, a guest and an anonymous visit get 403, their body unread', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      const sha = await shaOf(m.core, 'q09');
+      const w = watch(m);
+      const told = new Set<string>();
+      for (const who of REFUSED) {
+        // A good answer, a broken one and no JSON at all: the refusal is the same, and comes before any of it is read.
+        for (const body of [{ id: 'q09', answer: 'Yes', if_match: sha }, { id: 'nope', answer: 5, extra: true }, '{not json']) {
+          const read = { n: 0 };
+          const r = await send(m.core, who, body, { read });
+          assert.equal(r.status, 403, who);
+          assert.equal(r.body.error?.code, 'forbidden', who);
+          assert.equal(read.n, 0, `${who}: the body was not read`);
+          assert.doesNotMatch(r.text, /First|q09|answer|if_match|sha/i, `${who}: nothing of the questions or of what the route takes`);
+          told.add(r.text);
+        }
+      }
+      assert.equal(told.size, 1, 'every refusal says the same: not which rule refused');
+      assert.equal(told.has((await duvidas(m.core, 'editor')).text), true, 'and the same as the read’s');
+      await w.unchanged('refused viewers');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('the page’s read-only token, a snapshot’s view and a request from another origin are refused before the route', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      const body = { id: 'q09', answer: 'Yes', if_match: await shaOf(m.core, 'q09') };
+      const w = watch(m);
+      for (const who of ['token', 'snapshot']) {
+        const read = { n: 0 };
+        const r = await send(m.core, who, body, { read });
+        assert.equal(r.status, 403, who);
+        assert.equal(read.n, 0, `${who}: the body was not read`);
+        assert.doesNotMatch(r.text, /answeredAt/, who);
+      }
+      for (const origin of [PAGE, 'https://elsewhere.example.test', 'null']) {
+        const r = await send(m.core, 'owner', body, { headers: { origin } });
+        assert.equal(r.status, 403, origin);
+      }
+      // No Origin header: a cross-site request is still told apart.
+      const crossSite = await answer(m.core, { ...post('owner', body), headers: { 'x-viewer': 'owner', 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' } });
+      assert.equal(crossSite.status, 403);
+      await w.unchanged('token, snapshot and other origins');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('only a POST of JSON writes: a GET, a PUT, a DELETE and a form are refused, and a GET with the answer in its address too', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      const sha = await shaOf(m.core, 'q09');
+      const body = { id: 'q09', answer: 'Yes', if_match: sha };
+      const w = watch(m);
+      for (const method of ['GET', 'PUT', 'DELETE', 'PATCH']) {
+        const r = await send(m.core, 'owner', body, { method });
+        assert.ok(r.status === 404 || r.status === 405, `${method} → ${r.status}`);
+      }
+      const inAddress = await send(m.core, 'owner', '', { method: 'GET', url: `${ANSWER}?id=q09&answer=Yes&if_match=${sha}` });
+      assert.ok(inAddress.status === 404 || inAddress.status === 405, `GET with a query → ${inAddress.status}`);
+      for (const type of ['application/x-www-form-urlencoded', 'text/plain', 'multipart/form-data']) {
+        const r = await send(m.core, 'owner', body, { headers: { 'content-type': type } });
+        assert.equal(r.status, 415, type);
+      }
+      await w.unchanged('other methods and content types');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('an artifact that does not turn the panel on refuses its owner too (403), whatever its `duvidas` holds', async () => {
+    for (const declared of [{ dev: undefined }, { dev: false }, { page: false, dev: true }] as Declared[]) {
+      const m = mount(declared);
+      try {
+        seed(m.root, 'duvidas', FIXTURE);
+        const w = watch(m);
+        const read = { n: 0 };
+        const r = await send(m.core, 'owner', { id: 'q09', answer: 'Yes', if_match: docSha256(m.core.db.readDoc('duvidas/q09')) }, { read });
+        assert.equal(r.status, 403, JSON.stringify(declared));
+        assert.equal(r.body.error?.code, 'forbidden');
+        assert.equal(read.n, 0);
+        await w.unchanged(JSON.stringify(declared));
+      } finally {
+        m.core.close();
+      }
+    }
+  });
+
+  it('taking the declaration away refuses the very next answer', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      const body = { id: 'q09', answer: 'Yes', if_match: await shaOf(m.core, 'q09') };
+      declare(m.root, capabilitiesOf({}, undefined));
+      const r = await send(m.core, 'owner', body);
+      assert.equal(r.status, 403, r.text);
+      assert.equal(m.core.db.readDoc('duvidas/q09')!.answer, undefined);
+    } finally {
+      m.core.close();
+    }
+  });
+});
+
+describe('POST /api/frame/dev/duvidas/answer: never more than the db capability would let the viewer write', () => {
+  it('an artifact that does not declare `db`: the questions are shown without a sha256, and an answer is refused (403 not_granted)', async () => {
+    const m = mount({ db: null });
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      const list = await duvidas(m.core, 'owner');
+      assert.equal(list.body.total, 7);
+      for (const item of list.body.items) assert.equal('sha256' in item, false, `${item.id}: nothing to answer with`);
+      const w = watch(m);
+      const r = await send(m.core, 'owner', { id: 'q09', answer: 'Yes', if_match: docSha256(m.core.db.readDoc('duvidas/q09')) });
+      assert.equal(r.status, 403, r.text);
+      assert.equal(r.body.error?.code, 'not_granted');
+      await w.unchanged('db not declared');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('db rules that let the owner read `duvidas` and nobody write it: shown without a sha256, and an answer is refused', async () => {
+    // `write: "self"` on the prefix of a {self} rule: nobody writes a document there that is not their own.
+    const rules = [{ path: 'duvidas', read: 'view', write: 'self' }, { path: 'duvidas/{self}', read: 'view', write: 'view' }];
+    const m = mount({ db: { rules } });
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      assert.equal(m.core.mayDb(VIEWERS.owner!, ['duvidas', 'q09'], 'read'), true, 'the fixture: the owner reads it');
+      assert.equal(m.core.mayDb(VIEWERS.owner!, ['duvidas', 'q09'], 'write'), false, 'the fixture: and may not write it');
+      const list = await duvidas(m.core, 'owner');
+      assert.equal(list.body.total, 7);
+      for (const item of list.body.items) assert.equal('sha256' in item, false, item.id);
+      const w = watch(m);
+      const r = await send(m.core, 'owner', { id: 'q09', answer: 'Yes', if_match: docSha256(m.core.db.readDoc('duvidas/q09')) });
+      assert.equal(r.status, 403, r.text);
+      assert.equal(r.body.error?.code, 'not_granted');
+      await w.unchanged('db rules refuse the write');
+    } finally {
+      m.core.close();
+    }
+  });
+});
+
+describe('POST /api/frame/dev/duvidas/answer: what it takes, and on which document', () => {
+  it('a question that is not in `duvidas` is 404; a document of another collection cannot be named', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      seed(m.root, 'andamento', { a1: { order: 1, q: 'Looks like a question', status: 'voce' } });
+      const w = watch(m);
+      const missing = await send(m.core, 'owner', { id: 'q99', answer: 'Yes', if_match: SHA_OF_NOTHING });
+      assert.equal(missing.status, 404, missing.text);
+      assert.equal(missing.body.error?.code, 'not_found');
+      // The id is one segment of `duvidas`: a1 of `andamento` is not found there, and no path leads to it.
+      const other = docSha256(m.core.db.readDoc('andamento/a1'));
+      assert.equal((await send(m.core, 'owner', { id: 'a1', answer: 'Yes', if_match: other })).status, 404);
+      for (const id of ['../andamento/a1', 'andamento/a1', '..', 'duvidas/q09', '/q09']) {
+        const r = await send(m.core, 'owner', { id, answer: 'Yes', if_match: other });
+        assert.equal(r.status, 400, id);
+        assert.equal(r.body.error?.code, 'invalid_argument', id);
+      }
+      await w.unchanged('missing and misnamed documents');
+      assert.equal(existsNew(m.root), false, 'no document was made');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('any field but id, answer and if_match is refused (400), `answeredAt` included: nothing is written', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      const ok = { id: 'q09', answer: 'Yes', if_match: await shaOf(m.core, 'q09') };
+      const w = watch(m);
+      for (const extra of [{ answeredAt: 1 }, { seenAt: 0 }, { result: 'done' }, { mentions: ['@x'] }, { q: 'Reworded' }, { options: [] }, { order: 0 }, { data: { secret: 1 } }, { path: 'andamento/a1' }]) {
+        const r = await send(m.core, 'owner', { ...ok, ...extra });
+        assert.equal(r.status, 400, JSON.stringify(extra));
+        assert.equal(r.body.error?.code, 'invalid_argument', JSON.stringify(extra));
+      }
+      await w.unchanged('extra fields');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('an answer that is not text, is blank or is too long, an if_match that is not a sha256, and a body that is not JSON are refused (400)', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      const sha = await shaOf(m.core, 'q09');
+      const w = watch(m);
+      const bodies: unknown[] = [
+        ...[5, true, null, {}, ['Yes'], '', '   ', 'x'.repeat(DEV_ANSWER_MAX + 1)].map((value) => ({ id: 'q09', answer: value, if_match: sha })),
+        { id: 'q09', if_match: sha },
+        ...[undefined, null, '*', 'abc', sha.toUpperCase()].map((ifMatch) => ({ id: 'q09', answer: 'Yes', ...(ifMatch === undefined ? {} : { if_match: ifMatch }) })),
+        { answer: 'Yes', if_match: sha },
+        '{not json',
+        '[]',
+        '"Yes"',
+        '',
+      ];
+      for (const body of bodies) {
+        const r = await send(m.core, 'owner', body);
+        assert.equal(r.status, 400, String(JSON.stringify(body)).slice(0, 60));
+        assert.equal(r.body.error?.code, 'invalid_argument');
+      }
+      await w.unchanged('bad bodies');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('a question that changed since it was read is refused (409) and left as it is; read again, it is answered', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      const old = await shaOf(m.core, 'q09');
+      // The agent rewords the question after the panel read it.
+      seed(m.root, 'duvidas', { q09: { ...(FIXTURE.q09 as object), q: 'First, reworded', options: ['Sim', 'Não'] } });
+      const w = watch(m);
+      const stale = await send(m.core, 'owner', { id: 'q09', answer: 'Yes', if_match: old });
+      assert.equal(stale.status, 409, stale.text);
+      assert.equal(stale.body.error?.code, 'conflict');
+      assert.doesNotMatch(stale.text, /reworded|Sim/, 'the refusal carries nothing of the document');
+      await w.unchanged('a stale version');
+
+      const fresh = await shaOf(m.core, 'q09');
+      assert.notEqual(fresh, old);
+      assert.equal((await send(m.core, 'owner', { id: 'q09', answer: 'Sim', if_match: fresh })).status, 200);
+      assert.equal(m.core.db.readDoc('duvidas/q09')!.answer, 'Sim');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('a question answered already is refused (409), by the version it has now too: one answer never lands on another', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      const sha = await shaOf(m.core, 'q09');
+      const first = await send(m.core, 'owner', { id: 'q09', answer: 'Yes', if_match: sha });
+      assert.equal(first.status, 200, first.text);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      m.touches.length = 0;
+      const w = watch(m);
+      // The same press again (a second tab, a double click): the version it read is gone.
+      const again = await send(m.core, 'owner', { id: 'q09', answer: 'No', if_match: sha });
+      assert.equal(again.status, 409);
+      // With the document's version as it is now: it is not open, so it takes no answer.
+      for (const id of ['q09', 'q03', 'q04', 'q08']) {
+        const r = await send(m.core, 'owner', { id, answer: 'No', if_match: docSha256(m.core.db.readDoc(`duvidas/${id}`)) });
+        assert.equal(r.status, 409, id);
+        assert.equal(r.body.error?.code, 'conflict', id);
+      }
+      await w.unchanged('answered and not-a-question documents');
+      assert.equal(m.core.db.readDoc('duvidas/q09')!.answer, 'Yes');
+    } finally {
+      m.core.close();
+    }
+  });
+});
+
+/** Whether the store holds a document the fixtures did not seed. */
+function existsNew(root: string): boolean {
+  const seeded = new Set([...Object.keys(FIXTURE).map((id) => `db/duvidas/${id}.json`), 'db/andamento/a1.json']);
+  return Object.keys(filesOf(root)).some((name) => name.startsWith('db/') && name.endsWith('.json') && !seeded.has(name));
+}
+
+// ---- the agent's work (Andamento), read only ------------------------------------------------------------------------
+
+const andamento = (core: FrameCore, who: string, more: { headers?: Record<string, string>; method?: string } = {}): Promise<{ status: number; body: DevAndamento & { error?: { code: string } }; text: string }> =>
+  answer(core, { ...get(who, '/api/frame/dev/andamento', more.headers), method: more.method ?? 'GET' });
+
+/** Work as an agent leaves it: cards of each status, out of order, and documents that are no card. */
+const WORK: Record<string, unknown> = {
+  w01: { order: 2, status: 'fazendo', title: 'Build the list', detail: 'Half way.', who: 'agent-a', updatedAt: 1_700_000_000_000 },
+  w02: { order: 1, status: 'feito', title: 'Draft the plan', who: 'agent-b', updatedAt: 1_600_000_000_000 },
+  w03: { order: 9, status: 'voce', title: 'Pick a colour', detail: 'Two choices wait.', mark: { v: 'ok', at: 5 }, seenAt: 7, result: 'kept from the panel' },
+  w04: { order: 1, status: 'fila', title: 'Write the tests' },
+  w05: { order: 1, status: 'fazendo', title: 'Wire the button', updatedAt: 'yesterday' },
+  w06: { status: 'voce', title: '  Read the draft  ', who: 7, detail: null },
+  // No card: no title, a blank one, a status that is not one of the four, none, and what is not an object.
+  x01: { order: 0, status: 'fazendo' },
+  x02: { order: 0, status: 'fazendo', title: '   ' },
+  x03: { order: 0, status: 'done', title: 'Another vocabulary' },
+  x04: { order: 0, title: 'No status' },
+  x05: ['fazendo', 'A list'],
+  x06: { order: 0, status: ['voce'], title: 'A status that is a list' },
+};
+const WORK_ORDER = ['w06', 'w03', 'w05', 'w01', 'w04', 'w02'];
+
+describe('dev.ts: the agent’s work and its last read', () => {
+  const docsOf = (docs: Record<string, unknown>): { id: string; data: unknown }[] => Object.entries(docs).map(([id, data]) => ({ id, data }));
+
+  it('keeps the documents that are a card, by status (with the owner first, done last), then order, then id', () => {
+    const out = cardsOf(docsOf(WORK));
+    assert.deepEqual(out.items.map((c) => c.id), WORK_ORDER);
+    assert.equal(out.total, 6);
+    assert.deepEqual(out.items[3], { id: 'w01', order: 2, status: 'fazendo', title: 'Build the list', detail: 'Half way.', who: 'agent-a', updatedAt: 1_700_000_000_000 });
+    // What the agent did not write, or wrote as something else, is '' or null; the title is trimmed.
+    assert.deepEqual(out.items[0], { id: 'w06', order: 0, status: 'voce', title: 'Read the draft', detail: '', who: '', updatedAt: null });
+    assert.equal(out.items[2]!.updatedAt, null);
+    // The same whatever order the store lists them in.
+    assert.deepEqual(cardsOf(docsOf(WORK).reverse()).items, out.items);
+  });
+
+  it('carries only the fields the panel shows, and cuts long texts', () => {
+    const out = cardsOf(docsOf({ a: { status: 'voce', title: 't'.repeat(999), detail: 'd'.repeat(9999), who: 'w'.repeat(999), mark: { v: 'ok' }, seenAt: 1, result: 'r', secret: 's' } }));
+    assert.deepEqual(Object.keys(out.items[0]!).sort(), ['detail', 'id', 'order', 'status', 'title', 'updatedAt', 'who']);
+    assert.equal(out.items[0]!.title.length, DEV_CARD_TITLE_MAX);
+    assert.equal(out.items[0]!.detail.length, DEV_CARD_DETAIL_MAX);
+    assert.equal(out.items[0]!.who.length, DEV_CARD_WHO_MAX);
+  });
+
+  it('gives at most DEV_CARDS_MAX cards, what waits for the owner first, and still counts them all', () => {
+    const many: Record<string, unknown> = {};
+    for (let i = 0; i < DEV_CARDS_MAX + 30; i++) many[`d${String(i).padStart(4, '0')}`] = { order: i, status: 'feito', title: `Done ${i}` };
+    many.mine = { order: 999, status: 'voce', title: 'Waits for the owner' };
+    const out = cardsOf(docsOf(many));
+    assert.equal(out.items.length, DEV_CARDS_MAX);
+    assert.equal(out.total, DEV_CARDS_MAX + 31);
+    assert.equal(out.items[0]!.id, 'mine');
+  });
+
+  it('the last read is {at, by} only when the document holds a time', () => {
+    assert.deepEqual(lastRead({ at: 1_700_000_000_000, by: 'agent-a', extra: 'x' }), { at: 1_700_000_000_000, by: 'agent-a' });
+    assert.deepEqual(lastRead({ at: 5 }), { at: 5, by: '' });
+    assert.equal(lastRead({ at: 5, by: 'w'.repeat(999) })!.by.length, DEV_CARD_WHO_MAX);
+    for (const data of [null, undefined, 'text', 7, [], {}, { by: 'agent-a' }, { at: 'now' }, { at: 0 }, { at: -1 }, { at: Number.NaN }]) assert.equal(lastRead(data), null, JSON.stringify(data));
+  });
+});
+
+describe('GET /api/frame/dev/andamento: the owner reads the agent’s work', () => {
+  it('the cards in order, the count of documents, and the last read; nothing else of a document', async () => {
+    const { core, root } = mount();
+    try {
+      seed(root, 'andamento', WORK);
+      seed(root, 'meta', { leitura: { at: 1_700_000_100_000, by: 'agent-a' }, other: { secret: 'never read' } });
+      seed(root, 'duvidas', FIXTURE);
+      const r = await andamento(core, 'owner');
+      assert.equal(r.status, 200, r.text);
+      assert.deepEqual(Object.keys(r.body).sort(), ['documents', 'items', 'read', 'total']);
+      assert.deepEqual(r.body.items.map((c) => c.id), WORK_ORDER);
+      assert.equal(r.body.total, 6);
+      // Every document of the collection the store lists (it lists no file that is not a JSON object: x05).
+      assert.equal(r.body.documents, 11);
+      assert.deepEqual(r.body.read, { at: 1_700_000_100_000, by: 'agent-a' });
+      assert.doesNotMatch(r.text, /mark|seenAt|result|kept from the panel|never read|Another vocabulary|First/, 'no other field, no other document, no other collection');
+    } finally {
+      core.close();
+    }
+  });
+
+  it('no `andamento` and no `meta/leitura`: an empty answer, not an error', async () => {
+    const { core, root } = mount();
+    try {
+      seed(root, 'duvidas', FIXTURE);
+      const r = await andamento(core, 'owner');
+      assert.equal(r.status, 200, r.text);
+      assert.deepEqual(r.body, { items: [], total: 0, documents: 0, read: null });
+    } finally {
+      core.close();
+    }
+  });
+
+  it('reading it writes nothing: no file changes, nothing is recorded with the daemon, no event is sent', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'andamento', WORK);
+      seed(m.root, 'meta', { leitura: { at: 5, by: 'agent-a' } });
+      const w = watch(m);
+      for (let i = 0; i < 3; i++) assert.equal((await andamento(m.core, 'owner')).status, 200);
+      await w.unchanged('reading the work');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('db rules hide the same documents the db capability would: a card the owner may not read is not shown, nor the last read', async () => {
+    // A {self} rule: under `andamento`, each viewer reads only the document named by their own id.
+    const m = mount({ db: { rules: [{ path: 'andamento', read: 'self', write: 'self' }, { path: 'andamento/{self}', read: 'view', write: 'view' }, { path: 'meta', read: 'self', write: 'self' }, { path: 'meta/{self}', read: 'view', write: 'view' }] } });
+    try {
+      seed(m.root, 'andamento', { ...WORK, u_owner: { status: 'voce', title: 'The owner’s own' } });
+      seed(m.root, 'meta', { leitura: { at: 5, by: 'agent-a' } });
+      assert.equal(m.core.mayDb(VIEWERS.owner!, ['andamento', 'w01'], 'read'), false, 'the fixture: the rules keep w01 from the owner');
+      assert.equal(m.core.mayDb(VIEWERS.owner!, ['meta', 'leitura'], 'read'), false, 'the fixture: and the last read');
+      const r = await andamento(m.core, 'owner');
+      assert.equal(r.status, 200, r.text);
+      assert.deepEqual(r.body.items.map((c) => c.id), ['u_owner']);
+      assert.deepEqual([r.body.total, r.body.documents, r.body.read], [1, 1, null]);
+      assert.doesNotMatch(r.text, /Build the list|agent-a/);
+    } finally {
+      m.core.close();
+    }
+  });
+});
+
+describe('GET /api/frame/dev/andamento: the server refuses everyone but the owner', () => {
+  it('an editor, an owner without the environment’s word, a viewer, a commenter, a guest and an anonymous visit get the questions’ own 403', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'andamento', WORK);
+      seed(m.root, 'meta', { leitura: { at: 5, by: 'agent-a' } });
+      seed(m.root, 'duvidas', FIXTURE);
+      const w = watch(m);
+      const told = new Set<string>();
+      for (const who of REFUSED) {
+        const r = await andamento(m.core, who);
+        assert.equal(r.status, 403, who);
+        assert.equal(r.body.error?.code, 'forbidden', who);
+        assert.doesNotMatch(r.text, /Build the list|agent-a|items|total|documents|read"/, `${who}: nothing of the work`);
+        told.add(r.text);
+      }
+      assert.equal(told.size, 1, 'every refusal says the same');
+      assert.equal(told.has((await duvidas(m.core, 'editor')).text), true, 'and the same as the questions’');
+      await w.unchanged('refused viewers');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('the page’s read-only token, a snapshot’s view and another origin are refused before the route', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'andamento', WORK);
+      for (const who of ['token', 'snapshot']) {
+        const r = await andamento(m.core, who);
+        assert.equal(r.status, 403, who);
+        assert.doesNotMatch(r.text, /Build the list/, who);
+      }
+      for (const origin of [PAGE, 'https://elsewhere.example.test', 'null']) {
+        const r = await andamento(m.core, 'owner', { headers: { origin } });
+        assert.equal(r.status, 403, origin);
+        assert.doesNotMatch(r.text, /Build the list/, origin);
+      }
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('an artifact that does not turn the panel on refuses its owner too; and it is a GET only', async () => {
+    for (const declared of [{ dev: undefined }, { dev: false }, { page: false, dev: true }] as Declared[]) {
+      const m = mount(declared);
+      try {
+        seed(m.root, 'andamento', WORK);
+        const r = await andamento(m.core, 'owner');
+        assert.equal(r.status, 403, JSON.stringify(declared));
+        assert.doesNotMatch(r.text, /Build the list/);
+      } finally {
+        m.core.close();
+      }
+    }
+    const m = mount();
+    try {
+      seed(m.root, 'andamento', WORK);
+      const w = watch(m);
+      for (const method of ['POST', 'PUT', 'DELETE', 'PATCH']) {
+        const r = await answer(m.core, { ...post('owner', { id: 'w01', status: 'feito' }, { url: '/api/frame/dev/andamento' }), method });
+        assert.ok(r.status >= 400, `${method} → ${r.status}`);
+        assert.doesNotMatch(r.text, /Build the list/, method);
+      }
+      await w.unchanged('other methods');
+      // Taking the declaration away refuses the very next read.
+      declare(m.root, capabilitiesOf({}, undefined));
+      assert.equal((await andamento(m.core, 'owner')).status, 403);
+    } finally {
+      m.core.close();
     }
   });
 });

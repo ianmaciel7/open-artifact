@@ -7,7 +7,7 @@ agent, or a web app with a local helper, in JavaScript or not. After reading it 
 
 1. your agent makes artifacts (decks, designs, docs, sheets, dashboards, boards, films) with Open Artifacts' tools;
 2. the artifacts' pages show inside your UI;
-3. what people write on those pages (comments, **Ask**, page requests) comes back into the right agent session.
+3. what people write on those pages (comments, **Chat**, page requests) comes back into the right agent session.
 
 You can stop at any level below and have something that works. Each level says what to write, what the person sees,
 and how to check it.
@@ -21,7 +21,7 @@ and how to check it.
                        wakes, pages)          stdio bridge)                              ▼
                                                                                Shell page  /a/<id>
  your UI ◀── iframe or top-level view ──────────────────────────────────────── (title bar, comments, share,
-                                                                                export, "Ask") around the page
+                                                                                export, "Chat") around the page
 ```
 
 - **The daemon** (`open-artifacts daemon`) runs once per computer and per Open Artifacts home (`~/.agents/open-artifacts`,
@@ -43,7 +43,7 @@ and how to check it.
 | 0. Skill + command line | Copy the skill; the agent runs `open-artifacts …` in a shell | A link to the page in the chat | In the result of the agent's next call, or while it runs `open-artifacts wait` |
 | 1. MCP | An MCP server entry (and hooks, if your app has them) | A link, or your app's browser | In the next tool result; with hooks, at session start, with the next message, at the end of a turn; with MCP events (Beta), as they are sent |
 | 2. The kit | An adapter: sessions, native tools, a `wake` callback | A link | Right away, into the session that owns the artifact |
-| 3. Pages in your UI | An `open` callback and an embedding | The page beside the chat | As above, plus **Ask** starts or opens your sessions |
+| 3. Pages in your UI | An `open` callback and an embedding | The page beside the chat | As above, plus **Chat** starts or opens your sessions |
 | 4. The library | Cards or a list from artifact events | Cards under messages, or your own artifact list | As above |
 
 The shipped integrations sit at these levels: Claude Code, Codex, Cursor, Copilot, Antigravity, Grok Build, ZCode,
@@ -241,7 +241,7 @@ permissions.
 
 ### Take wakes
 
-When the person sends comments or uses **Ask** on a page, the daemon calls `wake.deliver` on the adapter of the session
+When the person sends comments or uses **Chat** on a page, the daemon calls `wake.deliver` on the adapter of the session
 that owns the artifact. From [`examples/harness-node/wakes.mjs`](../examples/harness-node/wakes.mjs):
 
 ```js
@@ -335,7 +335,7 @@ app has tabs. To show an artifact the person picked in your app, with no agent a
 `view.open`). [Embedding](integrating/embedding.md) has the whole
 list and a webview checklist; [embed reference](spec/embed.md) has every message.
 
-- **What the person sees:** the page opens beside the chat; **Ask** goes to your session; thumbnails appear in the
+- **What the person sees:** the page opens beside the chat; **Chat** goes to your session; thumbnails appear in the
   library.
 - **Check:** `main.mjs` prints `opened in-host` when your `open` callback took the page; your view loads only origins in
   the allowlist.
@@ -465,7 +465,7 @@ An app with no adapter can still be offered as "New session" for an artifact no 
 names the command line the daemon runs to start one ([profile reference](spec/profile.md#start)).
 
 Give your app's display name as the profile `title`; with the kit, `createHarness({ profile: { title: 'My App' } })`
-reports it in `hello`. The Shell uses it wherever it names the harness to a person: the Ask pane ("Messages go to the
+reports it in `hello`. The Shell uses it wherever it names the harness to a person: the Chat pane ("Messages go to the
 My App session…"), the open-session button and menu item, and the owner badge on the home page. Without a title the
 Shell shows your harness name as it is.
 

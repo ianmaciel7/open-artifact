@@ -325,7 +325,8 @@ export function detectInstalledFonts(candidates: readonly string[] = COMMON_SYST
     document.fonts.forEach((face) => {
       if (face.status !== 'loaded') return;
       const family = face.family.replace(/^["']|["']$/g, '');
-      if (hasPreview(document, family.trim().toLowerCase()) && !nonPreviewFaces.get(document)?.has(face)) return;
+      const key = family.trim().toLowerCase();
+      if (hasPreview(document, key) && !wasThereBeforePreview(document, key, face)) return;
       if (!found.has(family.toLowerCase())) found.set(family.toLowerCase(), family);
     });
   }
@@ -336,12 +337,32 @@ export function detectInstalledFonts(candidates: readonly string[] = COMMON_SYST
 
 const stylesheetLinks = new WeakMap<Document, Map<string, { link: HTMLLinkElement; preview?: string }>>();
 const nonPreviewFaces = new WeakMap<Document, WeakSet<FontFace>>();
+/** {@link faceSignature}s of the faces a family had loaded before its preview. */
+const signaturesBeforePreview = new WeakMap<Document, Map<string, Set<string>>>();
 /** Families a document rendered from this computer before their preview went in. */
 const localBeforePreview = new WeakMap<Document, Set<string>>();
 
 function hasPreview(doc: Document, family: string): boolean {
   return [...(stylesheetLinks.get(doc)?.values() ?? [])].some((record) =>
     record.preview === family && record.link.isConnected !== false);
+}
+
+/**
+ * A face's descriptors, to know it again: browsers recreate the `FontFace`
+ * objects of CSS rules when a stylesheet with `@font-face` is removed. Null
+ * for a face a preview could be mistaken for (upright, one numeric weight,
+ * every character), which is then known only as the same object.
+ */
+function faceSignature(face: FontFace): string | null {
+  const { style, weight = '400', stretch, unicodeRange = 'U+0-10FFFF' } = face;
+  if ((style ?? 'normal') === 'normal' && /^\d+$/.test(weight) && unicodeRange.toUpperCase() === 'U+0-10FFFF') return null;
+  return JSON.stringify([style, weight, stretch, unicodeRange]);
+}
+
+function wasThereBeforePreview(doc: Document, family: string, face: FontFace): boolean {
+  if (nonPreviewFaces.get(doc)?.has(face)) return true;
+  const signature = faceSignature(face);
+  return signature !== null && Boolean(signaturesBeforePreview.get(doc)?.get(family)?.has(signature));
 }
 
 /** What `family` had before our first active preview, which is therefore not that subset. */
@@ -352,10 +373,16 @@ function rememberBeforePreview(doc: Document, family: string): void {
     faces = new WeakSet();
     nonPreviewFaces.set(doc, faces);
   }
+  let families = signaturesBeforePreview.get(doc);
+  if (!families) signaturesBeforePreview.set(doc, (families = new Map()));
+  const signatures = new Set<string>();
+  families.set(family, signatures);
   let loaded = false;
   doc.fonts?.forEach((face) => {
     if (face.status !== 'loaded' || face.family.replace(/^["']|["']$/g, '').trim().toLowerCase() !== family) return;
     faces.add(face);
+    const signature = faceSignature(face);
+    if (signature !== null) signatures.add(signature);
     loaded = true;
   });
   let local = localBeforePreview.get(doc);

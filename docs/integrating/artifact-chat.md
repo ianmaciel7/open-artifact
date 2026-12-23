@@ -9,15 +9,15 @@ name, OAuth application name, or text starting with an @mention is not proof of
 identity. The server binds every action to the owner-approved grant.
 
 Prefix a draft with one or more `@aliases` to address it. Unknown aliases are
-not sent to the ordinary Ask channel. Replies stay in the original thread and
+not sent to the ordinary Chat channel. Replies stay in the original thread and
 cannot add recipients who did not receive the parent. The standard undirected
-Ask path is unchanged.
+Chat path is unchanged.
 
 If directed messages stop being available while the pane is open (the owner
 role is lost, or the host no longer offers them), the pane hides the directed
 history, its receipts and its Reply and Acknowledge buttons. A draft that starts
 with @aliases, or a reply in progress, stays in the box unsent rather than going
-to the ordinary Ask channel; remove the leading @aliases and leave the reply to
+to the ordinary Chat channel; remove the leading @aliases and leave the reply to
 ask the owner's agent instead.
 
 ## Remote MCP agent instructions

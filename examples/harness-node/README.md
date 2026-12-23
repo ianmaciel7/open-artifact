@@ -17,7 +17,7 @@ entry file. An app of your own passes the runtime folder it ships ([runtime](../
 Then it attaches session `chat-1`, registers the tools in the
 agent's own tool registry, installs the skill, makes an artifact (`quickstart` → `publish` → writes a file → `open`),
 reads the page context, and then prints every message the page sends until you stop it (`--once`: after the first).
-Open the printed page address, comment on the artifact or use **Ask**, and the line `wake turn …` appears.
+Open the printed page address, comment on the artifact or use **Chat**, and the line `wake turn …` appears.
 
 With an OpenAI-compatible endpoint in the environment it also answers pages' model calls (the page capability `sample`)
 with that model, streamed; without one it declares no `sample` cap and the daemon never asks it:
@@ -63,5 +63,5 @@ node --test examples/harness-node/harness-node.test.mjs
 The test covers the shared modules, `mcp.mjs` and `sample.mjs` (against the kit's fake daemon and a local stand-in for an
 OpenAI-compatible endpoint: a streamed round, HTTP 429, a cancel that stops the request), then bundles the daemon from source into a temporary folder, starts `main.mjs`
 against it in a temporary `OPEN_ARTIFACTS_HOME` with a small user type, sends a page request
-(`POST /api/open-artifacts.artifacts.ask`, what the Shell's **Ask** sends), and checks that the session got it live as
+(`POST /api/open-artifacts.artifacts.ask`, what the Shell's **Chat** sends), and checks that the session got it live as
 the owner's turn. The root `npm test` runs it.

@@ -93,6 +93,17 @@ documentation in the same change—both English (`*.md`) and Simplified Chinese 
 
 See [docs/references/docs-maintenance.md](docs/references/docs-maintenance.md) for the full checklist and writing conventions.
 
+## Appearance preservation
+
+Artifacts and their editors keep the look they have unless the owner asks for another one.
+
+- Do not redesign on your own initiative.
+- For a change that can affect what people see, compare before and after at the same viewport and theme.
+- Keep reduced motion (`prefers-reduced-motion`) working.
+- Never replace a reference capture to hide a difference.
+- An intentional visual change needs the owner's approval.
+- When there is no visual impact, say so.
+
 ## Releasing
 
 Every release gets a `CHANGELOG.md` entry written from commit history; the Publish to npm workflow refuses a tag
@@ -151,4 +162,5 @@ Read these only when relevant to your task:
 - [docs/references/mcp-action-matrix.md](docs/references/mcp-action-matrix.md) — Generated: agent tools and actions, local against hosted (`node scripts/build-action-matrix.mjs`).
 - [docs/references/design-system-evidence.md](docs/references/design-system-evidence.md) — Versioned, source-linked matrix of Claude's native Design System against this type (#55, #106); its format is tested.
 - [docs/references/export-matrix.md](docs/references/export-matrix.md) — Each type's Export tab against its declared `exports` and Claude's documented exports (#135); checked against the editors' code.
+- [docs/references/collaboration-matrix.md](docs/references/collaboration-matrix.md) — Comments, version history view and restore for each type, against Claude's documented behavior (#135); checked against the code.
 - [docs/README.md](docs/README.md) — User & agent documentation index (EN / zh-CN).

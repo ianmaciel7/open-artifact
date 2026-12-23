@@ -158,6 +158,8 @@ export interface ShellState {
   bootGen: number;
   /** The problem state offers to try again (the boot request failed, or the frame was refused). */
   canRetry: boolean;
+  /** The page's frame has taken long with no `load` and no report: said over the cover while it keeps loading. */
+  frameSlow: boolean;
   /** The page in the frame said it is ready (or its `load` stands for that): the cover over it goes. */
   pageReady: boolean;
   /** The artifact as the library has it (owner status, pinned, size). */
@@ -225,6 +227,7 @@ export interface ShellActions {
    */
   setBoot(boot: ShellBoot | null, error?: string | null, canRetry?: boolean): void;
   setPageReady(ready: boolean): void;
+  setFrameSlow(slow: boolean): void;
   setArtifact(artifact: ArtifactDetail | null): void;
   /** Merges a library answer (e.g. after `artifacts.update`) into the artifact. */
   mergeArtifact(patch: Partial<ArtifactDetail>): void;
@@ -283,6 +286,7 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   bootError: null,
   bootGen: 0,
   canRetry: false,
+  frameSlow: false,
   pageReady: false,
   artifact: null,
   report: {},
@@ -317,13 +321,14 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   setBoot: (given, error = null, canRetry = false) => set((state) => {
     const boot = given && bootAsKept(given);
     return {
-      boot, bootError: error, canRetry, bootGen: state.bootGen + 1,
+      boot, bootError: error, canRetry, frameSlow: false, bootGen: state.bootGen + 1,
       pageReady: !boot?.pending && (!boot?.page || !!boot.empty || !!boot.problem),
       report: {}, rememberedChrome: boot && (boot.pending || (boot.page && !boot.empty && !boot.problem)) ? restoreSlots(boot.id) : {},
     };
   }),
   setFrameLoading: () => set({ report: {}, pageReady: false }),
   setPageReady: (pageReady) => set({ pageReady }),
+  setFrameSlow: (frameSlow) => set({ frameSlow }),
   setArtifact: (artifact) => set({ artifact }),
   mergeArtifact: (patch) => {
     const current = get().artifact;

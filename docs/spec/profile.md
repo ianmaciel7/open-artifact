@@ -28,7 +28,7 @@ profiles that ship. The type is `HarnessProfile` in `packages/protocol/src/harne
 | Field | Type | Adapter may set | Means |
 | --- | --- | --- | --- |
 | `name` | string | no (it is `hello.harness`) | the harness name |
-| `title` | string | yes | shown to people: the Shell's Ask pane, open-session button and menu, and the home page's owner badge (left out, the harness name is shown as it is) |
+| `title` | string | yes | shown to people: the Shell's Chat pane, open-session button and menu, and the home page's owner badge (left out, the harness name is shown as it is) |
 | `agentName` | string | yes | what the harness calls its agent |
 | `level` | `L1` \| `L2` \| `L3` | yes | a short name: MCP only (or the command line only), MCP and hooks, a full adapter |
 | `entry` | `harness-api` \| `mcp` \| `mod` \| `cli` | yes | how the harness reaches the daemon: its adapter over the Harness API, an MCP server, a mod of the app, or the command line its agent runs (`cli`: a skill whose launcher runs `open-artifacts`, for an app whose plugins can carry only skills) |
@@ -83,7 +83,7 @@ is used. `env` adds variables (`${file.<field>}` reads `envFile`, `${env:NAME}` 
 only an `.exe` runs.
 
 A nudge also lets the person hand an artifact no session owns to a session of the app that is not attached: while
-the nudge can run, the sessions the daemon heard from in the last 24 hours are listed in the Ask pane under **Recent
+the nudge can run, the sessions the daemon heard from in the last 24 hours are listed in the Chat pane under **Recent
 sessions** (`recent` of `GET harnesses`, [Harness API](harness-api.md#other-http-routes-an-adapter-uses)). The nudge
 then runs with how to take the artifact over as `${text}`, and the session becomes the owner when the command
 succeeds.

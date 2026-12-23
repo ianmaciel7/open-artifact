@@ -227,7 +227,7 @@ bar of your own:
   date and time on hover), then your rows (links, actions and separators). With no updated time and no rows, the title
   is plain text.
 - Right: at most one main action (a labelled button with an icon that can show progress and failure).
-- Never: the artifact menu, Share, History, comments, Ask (nor the Ask pane, even with `?ask=1`), who else is here, the
+- Never: the artifact menu, Share, History, comments, Chat (nor the Chat pane, even with `?ask=1`), who else is here, the
   save state, the account, Close, the AI mark or the usage notice.
 - On a narrow screen the title truncates, "Read-only" is left to screen readers and the main action keeps only its icon
   (its name stays for screen readers); a docs artifact keeps its shorter bar.
