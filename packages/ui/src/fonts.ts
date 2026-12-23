@@ -308,12 +308,16 @@ export function isFontAvailable(family: string): boolean {
  */
 export function detectInstalledFonts(candidates: readonly string[] = COMMON_SYSTEM_FONTS): string[] {
   const found = new Map<string, string>();
-  for (const family of candidates) if (isFontAvailable(family)) found.set(family.toLowerCase(), family);
+  for (const family of candidates) {
+    const key = family.trim().toLowerCase();
+    if (typeof document !== 'undefined' && hasPreview(document, key)) continue;
+    if (isFontAvailable(family)) found.set(key, family);
+  }
   if (typeof document !== 'undefined' && document.fonts) {
     document.fonts.forEach((face) => {
       if (face.status !== 'loaded') return;
       const family = face.family.replace(/^["']|["']$/g, '');
-      if (previewFamilies.has(family.toLowerCase())) return;
+      if (hasPreview(document, family.trim().toLowerCase()) && !nonPreviewFaces.get(document)?.has(face)) return;
       if (!found.has(family.toLowerCase())) found.set(family.toLowerCase(), family);
     });
   }
@@ -322,29 +326,59 @@ export function detectInstalledFonts(candidates: readonly string[] = COMMON_SYST
 
 /* -------------------------------- previews -------------------------------- */
 
-const previewFamilies = new Set<string>();
-const stylesheetLinks = new WeakMap<Document, Set<string>>();
+const stylesheetLinks = new WeakMap<Document, Map<string, { link: HTMLLinkElement; preview?: string }>>();
+const nonPreviewFaces = new WeakMap<Document, WeakSet<FontFace>>();
 
-/** Deduplicate a pending or loaded preview per document, but let a failed request be retried. */
+function hasPreview(doc: Document, family: string): boolean {
+  return [...(stylesheetLinks.get(doc)?.values() ?? [])].some((record) =>
+    record.preview === family && record.link.isConnected !== false);
+}
+
+/** Faces already loaded before our first active preview are not that subset. */
+function rememberExistingFaces(doc: Document, family: string): void {
+  if (hasPreview(doc, family)) return;
+  let faces = nonPreviewFaces.get(doc);
+  if (!faces) {
+    faces = new WeakSet();
+    nonPreviewFaces.set(doc, faces);
+  }
+  doc.fonts?.forEach((face) => {
+    if (face.status === 'loaded' && face.family.replace(/^["']|["']$/g, '').trim().toLowerCase() === family) faces.add(face);
+  });
+}
+
+/** Deduplicate a pending or loaded link per document, but retry failure or removal. */
 export function ensureFontStylesheet(doc: Document, href: string, previewFamily?: string): void {
   let links = stylesheetLinks.get(doc);
   if (!links) {
-    links = new Set();
+    links = new Map();
     stylesheetLinks.set(doc, links);
   }
   const key = JSON.stringify([href, previewFamily ?? null]);
-  if (links.has(key)) return;
+  const previous = links.get(key);
+  if (previous && previous.link.isConnected !== false) return;
 
+  const preview = previewFamily?.trim().toLowerCase();
+  if (preview !== undefined) rememberExistingFaces(doc, preview);
   const link = doc.createElement('link');
   link.rel = 'stylesheet';
   link.href = href;
   if (previewFamily !== undefined) link.dataset.fontPreview = previewFamily;
-  links.add(key);
+  const record = { link, preview };
+  links.set(key, record);
   link.addEventListener('error', () => {
+    if (links.get(key) !== record) return;
     links.delete(key);
     link.remove();
+    if (doc === measureDocument) invalidateAvailability();
   }, { once: true });
-  doc.head.appendChild(link);
+  try {
+    doc.head.appendChild(link);
+  } catch (error) {
+    if (links.get(key) === record) links.delete(key);
+    link.remove();
+    throw error;
+  }
 }
 
 /**
@@ -354,6 +388,5 @@ export function ensureFontStylesheet(doc: Document, href: string, previewFamily?
 export function ensureFontPreview(family: string, font?: GoogleFont): void {
   if (typeof document === 'undefined') return;
   const href = googleFontStylesheetUrl(family, { weights: font?.weights.includes(400) ? [400] : font ? [font.weights[0]!] : [400], text: family, display: 'block' }, font);
-  previewFamilies.add(family.toLowerCase());
   ensureFontStylesheet(document, href, family);
 }
