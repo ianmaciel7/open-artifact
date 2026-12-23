@@ -102,6 +102,15 @@ export function lookTabStop(shown: readonly string[], current: string): string |
   return shown.includes(current) ? current : (shown[0] ?? null);
 }
 
+/**
+ * The Recent looks row: the remembered looks after the first (the current look), the current one left out. A look
+ * whose design system is no longer installed is `available: false` once the installed systems were read: switching
+ * back to it would find nothing to apply. Original look is always available (it needs no system).
+ */
+export function recentLooks(recent: readonly LookEntry[] | undefined, current: string, shown: readonly string[], loaded: boolean): { entry: LookEntry; available: boolean }[] {
+  return (recent ?? []).slice(1).filter((r) => r.look !== current).map((entry) => ({ entry, available: !lookGone(shown, entry.look, loaded) }));
+}
+
 /** Memory after `applied` became the current look: it goes first, the previous current second. */
 export function nextMemory(memory: ThemeMemory | null, original: LookEntry, applied: LookEntry): ThemeMemory {
   const previous = memory?.recent ?? [];

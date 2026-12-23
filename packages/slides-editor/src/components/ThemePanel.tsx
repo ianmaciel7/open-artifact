@@ -24,7 +24,7 @@ import { deckOrder, useDeck } from '../state/deck.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { useDesignSystems } from '../services/design-systems.ts';
 import { MAX_RESTYLE_COLORS } from '../services/theme/analysis.ts';
-import { ORIGINAL_LOOK, lookGone, lookTabStop, readThemeMemory } from '../services/theme/restyle.ts';
+import { ORIGINAL_LOOK, lookGone, lookTabStop, readThemeMemory, recentLooks } from '../services/theme/restyle.ts';
 import { ROLE_LABELS } from '../services/theme/system.ts';
 import { applyCurrentLookToAll, applyLook, familyChoices, lookOptions, lookTitle, readThemeState, setDeckFamily, type LookOption } from '../services/theme/theme.ts';
 import { Button, Note, Row, Section, SelectInput } from './properties/kit.tsx';
@@ -147,7 +147,7 @@ export function ThemePanel(): ReactNode {
   const shown = options.filter((o) => o.id !== ORIGINAL_LOOK || memory);
   const tabStop = lookTabStop(shown.map((o) => o.id), current);
   const gone = lookGone(shown.map((o) => o.id), current, systemsLoaded);
-  const recent = memory?.recent.slice(1).filter((r) => r.look !== current) ?? [];
+  const recent = recentLooks(memory?.recent, current, shown.map((o) => o.id), systemsLoaded);
   const disabled = readOnly;
 
   return (
@@ -187,13 +187,32 @@ export function ThemePanel(): ReactNode {
         </div>
         {recent.length ? (
           <Row label="Recent">
-            {recent.map((r) => (
-              <Button key={r.look || 'original'} variant="ghost" className="min-w-0 truncate px-1.5" disabled={disabled} onClick={() => pick(r.look)} title={`Switch back to ${titleOf(r.look)}`}>
-                <Swatches className="h-3" colors={[r.colors.background, r.colors.text, r.colors.accent].filter((c): c is string => Boolean(c))} />
-                <span className="truncate">{titleOf(r.look)}</span>
-              </Button>
-            ))}
+            {recent.map(({ entry: r, available }) =>
+              available ? (
+                <Button key={r.look || 'original'} variant="ghost" className="min-w-0 truncate px-1.5" disabled={disabled} onClick={() => pick(r.look)} title={`Switch back to ${titleOf(r.look)}`}>
+                  <Swatches className="h-3" colors={[r.colors.background, r.colors.text, r.colors.accent].filter((c): c is string => Boolean(c))} />
+                  <span className="truncate">{titleOf(r.look)}</span>
+                </Button>
+              ) : (
+                // Its design system was removed: nothing to switch back to. It stays focusable (aria-disabled, not
+                // disabled) so its reason can be reached by keyboard and read by a screen reader.
+                <Button
+                  key={r.look}
+                  variant="ghost"
+                  className="min-w-0 cursor-default truncate px-1.5 opacity-40 hover:bg-transparent"
+                  aria-disabled
+                  aria-label={`${titleOf(r.look)}, unavailable: no installed design system offers it now`}
+                  title={`${titleOf(r.look)} is unavailable: no installed design system offers it now`}
+                >
+                  <Swatches className="h-3" colors={[r.colors.background, r.colors.text, r.colors.accent].filter((c): c is string => Boolean(c))} />
+                  <span className="truncate">{titleOf(r.look)}</span>
+                </Button>
+              ),
+            )}
           </Row>
+        ) : null}
+        {recent.some((r) => !r.available) ? (
+          <Note>Dimmed recent looks came from a design system that is no longer installed; Original look still goes back.</Note>
         ) : null}
         {strays.length && memory?.recent[0] ? (
           <div className="mx-4 mt-1 flex flex-col gap-1.5 rounded-[8px] bg-chrome-field p-2.5">

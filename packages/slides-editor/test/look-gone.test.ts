@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { storeSystems, useDesignSystems } from '../src/services/design-systems.ts';
-import { ORIGINAL_LOOK, lookGone, lookTabStop } from '../src/services/theme/restyle.ts';
+import { ORIGINAL_LOOK, lookGone, lookTabStop, recentLooks, type LookEntry } from '../src/services/theme/restyle.ts';
 
 describe('theme: a look whose system is gone', () => {
   it('is called out only when the deck wears a system look the list does not show', () => {
@@ -39,5 +39,31 @@ describe('theme: a look whose system is gone', () => {
     // Never restyled (the original tile is hidden): the first system look, as before.
     assert.equal(lookTabStop(['brand/light', 'brand/dark'], ORIGINAL_LOOK), 'brand/light');
     assert.equal(lookTabStop([], 'brand/dark'), null);
+  });
+
+  // A recent look whose design system was removed can't be switched back to (applyLook finds nothing): it is shown
+  // unavailable, with its reason, instead of a button that does nothing. Original look always stays available.
+  const entry = (look: string): LookEntry => ({ look, title: look || 'Original look', colors: { background: '#fff' } });
+  const ids = (looks: ReturnType<typeof recentLooks>) => looks.map((r) => [r.entry.look, r.available]);
+
+  it('marks a recent look unavailable when its system was removed, while the current look is still offered', () => {
+    const recent = [entry('brand/dark'), entry('old/light'), entry(ORIGINAL_LOOK)];
+    assert.deepEqual(ids(recentLooks(recent, 'brand/dark', ['', 'brand/light', 'brand/dark'], true)), [['old/light', false], ['', true]]);
+  });
+
+  it('marks it unavailable when the current look is gone too, and keeps Original look and offered looks available', () => {
+    const recent = [entry('brand/dark'), entry('old/light'), entry('other/light'), entry(ORIGINAL_LOOK)];
+    assert.deepEqual(ids(recentLooks(recent, 'brand/dark', ['', 'other/light'], true)), [['old/light', false], ['other/light', true], ['', true]]);
+  });
+
+  it('says nothing is unavailable while the installed systems are still being read', () => {
+    const recent = [entry('brand/dark'), entry('old/light')];
+    assert.deepEqual(ids(recentLooks(recent, 'brand/dark', [''], false)), [['old/light', true]]);
+  });
+
+  it('leaves out the first (current) look and lists nothing without memory', () => {
+    assert.deepEqual(ids(recentLooks([entry('a/y'), entry('a/x')], 'a/y', ['', 'a/x', 'a/y'], true)), [['a/x', true]]);
+    assert.deepEqual(ids(recentLooks([entry('a/x'), entry('a/y')], 'a/y', ['', 'a/x', 'a/y'], true)), [], 'the current look is never listed as recent');
+    assert.deepEqual(recentLooks(undefined, 'a/y', ['a/y'], true), []);
   });
 });
