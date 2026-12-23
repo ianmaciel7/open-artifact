@@ -65,7 +65,7 @@ of claude.ai artifact is refused in the dialog, which says how to bring a Claude
 - **Storage model**: Project files under `<root>/project/`:
   - `project/design-system.json` — index (`v: 3`, `layout: "files"`, `createdOnFiles`, `title`, `namespace`, `libraries`, `groups`, `assetGroups`, `lastChange`). **Always write this file LAST.**
   - `project/tokens.json` — structured list-based tokens (`{"tokens": [{"name","value","usage"}]}` per family; `type` uses `fonts`, `families`, `groups`). *Note: Convert W3C DTCG map-shaped JSON to list shape before writing.*
-  - `project/README.md` (+ optional `*.md` sections) — brand book; never edit inside the `<!-- open-artifacts:usage -->` block.
+  - `project/README.md` (+ optional `*.md` sections) — brand book; never edit inside the `<!-- open-artifacts:usage -->` block. Only a complete block (opening and closing marker, each on its own line, outside code fences and indented code blocks) is replaced on save; text after an opening marker that never closes is kept as written, and `check` warns about it. While a code fence in the README never closes, the save leaves the README as written (the block would land inside the fence) and `check` warns until the fence is closed.
   - `project/components/<Comp>/` — `preview.html`, `README.md`, `<Comp>.d.ts`, plus `components/bundle.js`, `bundle.css`, `index.d.ts`, `lib/*.js`, and `components/Cover/preview.html`.
   - `project/assets/<Group>/<file>` & `project/fonts/<file>` — prefer real files over uploads so they copy cleanly when installed into other artifacts.
   - **Generated (never hand-write)**: `tokens.css`, `manifest.json`, `api/*`.
