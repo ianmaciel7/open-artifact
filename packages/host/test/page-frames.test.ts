@@ -383,7 +383,7 @@ describe('page artifacts on the site', () => {
       // The agent's work is the owner's to read too (none was written here).
       const work = await readWork(user(ada), 'owner');
       assert.equal(work.status, 200, `${why}: ${work.body}`);
-      assert.deepEqual(JSON.parse(work.body), { items: [], total: 0, documents: 0, read: null }, why);
+      assert.deepEqual(JSON.parse(work.body), { items: [], total: 0, counts: { voce: 0, fazendo: 0, fila: 0, feito: 0 }, documents: 0, read: null }, why);
       assert.deepEqual({ items: [question, ...items.slice(1)], ...counts }, { items: [{ id: 'q1', order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo' }], total: 1, documents: 2 }, why);
     };
     /** Someone is told nothing of the panel, and the read is refused with nothing of the questions in it. */

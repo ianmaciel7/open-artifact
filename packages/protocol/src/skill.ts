@@ -64,7 +64,7 @@ export interface SkillTypeLine {
 // ---- the pieces ----------------------------------------------------------------------------------------------------
 
 const DESCRIPTION =
-  'Make an Open Artifacts (a slide deck, a design canvas, a whiteboard, a data dashboard, a doc, a short animated motion piece, …) as a folder of files that opens as a live local page where the person views, edits, comments and exports, with their comments coming back to you. Use when the person types `/{{command}} <type> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo, notes or other writing to keep, share or comment on; a short animated video, an explainer, a promo, motion graphics or a GIF; a widget or mini game - or asks to keep or share a diagram you drew. Not for answers read once, code, or a file in a format they named.';
+  'Make and change Open Artifacts, live local pages the person views, edits, comments on and exports. Use when the person types `/{{command}} <type> <what to make>`, or wants something to keep, change, comment on or present - a presentation, slide or pitch deck; app screens, a mockup, a landing page, a poster, flyer, graphic or design options; a design system or brand kit; a brainstorm or retro board, a flowchart or an architecture sketch; a spreadsheet, budget or tracker; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes; a short video, explainer, promo, motion graphics or GIF; a widget or mini game. Use also to keep or share a diagram you drew, or when a comment or request arrives from one of these pages. Not for answers read once, code, or a file in a format they named.';
 
 const HEADING = '# Make an artifact: `/{{command}} <type> <what to make>`';
 
@@ -268,10 +268,13 @@ const STEP_SHOW_SYSTEM = `**Show it.** With \`open: "after_first_write"\` (the d
 const STEP_SHOW_LINK = `**Show it.** Your app cannot show pages, and nothing opens by itself: ${WHEN_WRITTEN} give the person
    \`view_url\` as a link to open. The page refreshes by itself after later changes.`;
 
-const STEP_TELL = `**Tell them** in a sentence or two what you made, and that they can comment on the page and press "Send to {{agent}}"
-   to send you their comments. **Always include \`view_url\`** as a link in your final reply so they can open or return
-   to the page anytime, even if it already opened or was shown earlier. When the artifact's \`root\` is outside your
-   working folder, say where its files are.`;
+const STEP_TELL = `**Tell them** in a few short sentences what you made; then, only when there is something to say, the next step,
+   what you need from them, what you assumed and what you did not verify (anything the type's instructions told you to
+   check and you could not, and any number or link you are unsure of). If the type has a check, first run it again after
+   your last write, revisions included, unless the type's instructions say otherwise. They can comment on the page and
+   press "Send to {{agent}}" to send you their comments: say so. **Always include \`view_url\`** as a link in your final
+   reply so they can open or return to the page anytime, even if it already opened or was shown earlier. When the
+   artifact's \`root\` is outside your working folder, say where its files are.`;
 
 const PENDING = `An action that answers \`{task, pending: true}\` runs in the background; its result comes later as a message. Do not
 run it again meanwhile.`;
@@ -293,7 +296,8 @@ const COMMENTS_WAIT_CLI = `- when you wait for them: \`ArtifactComments {action:
 const COMMENTS_WAIT_TOOL = `- when you wait for them: \`ArtifactComments {action: "wait", timeout_ms: 600000}\`. Otherwise tell the person to say
   "check the comments" after sending, and then read them.`;
 
-const COMMENTS_HANDLE = `To handle them: read the threads with \`ArtifactComments {action: "read", url}\`, read the artifact's files again (the
+const COMMENTS_HANDLE = `To handle them: read every open thread sent to you with \`ArtifactComments {action: "read", url}\` before you change anything
+(when one is unclear, ask in its thread, without \`resolve\`, before what depends on it), read the artifact's files again (the
 person may have edited them in the page), make the change, then answer each thread with
 \`ArtifactComments {action: "reply", url, thread_id, text, resolve: true}\` in one or two lines on what you changed, or
 why you did not. For an \`[Artifact edit request sent to agent]\` message from the Ask pane (\`Request: ask_…\`), pass its \`ask_…\` ID as \`thread_id\` to send your reply back to the Ask pane (or answer in your final response when your app's \`Stop\` hook is installed). In the conversation, say only that you answered in the threads when you replied to comment threads. Answer only threads or requests sent to you. A Docs follow-up submitted with "Send to {{agent}}" checked comes back in the same thread.

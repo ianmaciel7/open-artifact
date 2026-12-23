@@ -4,7 +4,7 @@
  * has one of four statuses and a kind of evidence, every Claude behavior names a first-party source listed with its
  * page revision and the date it was reviewed, the standalone product is never a source, a "present" row points at a
  * test, every scenario of the #55 test matrix has a result, the test run it reports names the version and commit it
- * was made at, and every file and heading it links to exists.
+ * was made at, the commands of that run cover every test a row cites, and every file and heading it links to exists.
  */
 
 import assert from 'node:assert/strict';
@@ -217,6 +217,28 @@ describe('design system evidence matrix', () => {
     const history = table(section(doc, 'Version history'));
     const current = history.find((row) => row['Version'] === version)!;
     assert.equal(current['Revision audited'], `\`${audited}\``, 'the version history gives the current version the revision audited');
+  });
+
+  it('runs every test a row cites with the commands its recorded run names', () => {
+    // A run that reports "passed M tests" certifies only the files it ran (#55, #106): a row citing a test outside the
+    // command would borrow a pass that never covered it, and an E2E suite outside --only was never run with the rest.
+    const doc = text();
+    const commands = section(doc, 'Repeatable comparison');
+    const unit = commands.match(/^\s*node --import \.\/scripts\/test-env\.mjs --test (.+)$/m);
+    assert.ok(unit, 'a "node --import ./scripts/test-env.mjs --test <files>" command');
+    const globs = unit[1]!.trim().split(/\s+/).map((glob) => new RegExp(`^${glob.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}$`));
+    const e2e = commands.match(/^\s*npm run e2e -- --only (\S+)$/m);
+    assert.ok(e2e, 'an "npm run e2e -- --only <suites>" command');
+    const suites = new Set(e2e[1]!.split(','));
+    const base = dirname(resolve(repo, FILE));
+    for (const row of table(section(doc, 'Matrix'))) {
+      for (const url of links(row['Open Artifacts entry point and evidence']!).map(withoutFragment)) {
+        const path = resolve(base, decodeURI(url)).slice(repo.length + 1).replace(/\\/g, '/');
+        if (/^packages\/[^/]+\/test\/.+\.test\.ts$/.test(path)) assert.ok(globs.some((glob) => glob.test(path)), `${row['ID']} cites ${path}, which the recorded command runs`);
+        const suite = /^e2e\/([^/]+)\.test\.mjs$/.exec(path)?.[1];
+        if (suite) assert.ok(suites.has(suite), `${row['ID']} cites the E2E suite ${suite}, which --only names`);
+      }
+    }
   });
 
   it('links only files and headings that exist in this repository', () => {
