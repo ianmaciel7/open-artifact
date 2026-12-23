@@ -28,7 +28,7 @@ import { ago, copyText } from '../../lib/format.ts';
 import { cloudAskLine } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
-import { DirectedChatError, chatRequest, defaultAlias, directedRoute, mentionPrefix, showsDirectedChat, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
+import { DirectedChatError, chatRequest, defaultAlias, directedRoute, holdsDirectedDrafts, mentionPrefix, showsDirectedChat, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
 import { takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
@@ -275,14 +275,21 @@ export function AskPane() {
   const [menu, setMenu] = useState(true);
   const [chatStatus, setChatStatus] = useState('');
   const [reload, setReload] = useState(0);
-  /** This pane loaded the artifact's roster: an addressed draft stays directed if directed chat goes away. */
-  const [held, setHeld] = useState(false);
+  /**
+   * The artifact this pane offered directed chat for, recorded when it is offered rather than when the roster answers:
+   * an addressed draft stays directed if directed chat goes away, also while the roster is loading or was refused.
+   */
+  const [offeredFor, setOfferedFor] = useState<string | null>(null);
+  const held = holdsDirectedDrafts(offeredFor, boot.id, directedAvailable);
   const readingChat = useRef<AbortController | null>(null);
   const inFlight = useRef(false);
   const request = useRef<{ signature: string; key: string } | null>(null);
   useEffect(() => {
-    setRoster(null); setChat([]); setReplyTo(null); setChatStatus(''); setHeld(false); request.current = null;
+    setRoster(null); setChat([]); setReplyTo(null); setChatStatus(''); setOfferedFor(null); request.current = null;
   }, [boot.id]);
+  useEffect(() => {
+    if (directedAvailable) setOfferedFor(boot.id);
+  }, [boot.id, directedAvailable]);
   useEffect(() => {
     // Losing the owner's role (or the host) while the pane is open takes the directed history and its actions away.
     if (!directedAvailable) { setRoster(null); setChat([]); return; }
@@ -290,7 +297,7 @@ export function AskPane() {
     readingChat.current = controller;
     void chatRequest<ChatRoster>(boot.id, 'participants', {}, controller.signal).then(async (next) => {
       if (controller.signal.aborted) return;
-      setRoster(next); setHeld(true);
+      setRoster(next);
       const history = await chatRequest<{ items: ChatMessage[] }>(boot.id, 'history', {}, controller.signal);
       if (!controller.signal.aborted) setChat(history.items);
     }).catch((error: unknown) => {

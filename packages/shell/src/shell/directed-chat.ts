@@ -46,8 +46,9 @@ export function defaultAlias(label: string): string {
 /**
  * Where the Ask box's draft goes. `destinations`: the aliases to send to, or null when the draft is addressed but cannot
  * go (an unknown alias, or directed chat no longer available); `directed` false sends it as an ordinary Ask.
- * `held`: this pane loaded the artifact's roster. Once it has, an addressed draft or a reply stays directed after the
- * role or the host takes directed chat away, so it never falls back to the owner's agent.
+ * `held`: this pane offered directed chat for the artifact (see `holdsDirectedDrafts`). Once it has, an addressed draft
+ * or a reply stays directed after the role or the host takes directed chat away, so it never falls back to the owner's
+ * agent.
  */
 export function directedRoute(
   text: string,
@@ -60,6 +61,14 @@ export function directedRoute(
   }
   if (held && (replying || mentionedRecipients(text, null) === null)) return { directed: true, destinations: null };
   return { directed: false, destinations: [] };
+}
+/**
+ * Whether the pane holds an addressed draft back for `artifactId`: from the moment directed chat is offered for it, not
+ * only once its roster answers, so a role lost while `participants` is still loading, or after it was refused, cannot
+ * turn an @-addressed draft into an ordinary Ask. `offeredFor` is the artifact the pane last offered directed chat for.
+ */
+export function holdsDirectedDrafts(offeredFor: string | null, artifactId: string, available: boolean): boolean {
+  return available || offeredFor === artifactId;
 }
 /** Directed history, receipts and replies show only while directed chat is available and the roster is loaded. */
 export function showsDirectedChat(available: boolean, roster: ChatRoster | null): roster is ChatRoster {
