@@ -625,8 +625,11 @@ at a file that exists in this repository.
   `folder_refs_invalid`; the view resolves each by id to `available` with its title and folder, or `trashed` /
   `missing` with neither; never sent to a site; `folder ref` / `unref` in `cli-folders.ts`), and `checkpoint`
   (`FolderCheckpoint`: `next`, `decisions`, `questions`, `sources` chosen among `refs`, `at`; `FOLDER_CHECKPOINT_LIMITS`;
-  refused with 400 `folder_checkpoint_invalid`; `FolderStore.checkpointView` resolves each source as `refs` are, with
-  `revision: 'current'`; never sent to a site; `folder checkpoint` / `handoff` and `folderHandoffText`). `FolderStore.view` adds the
+  refused with 400 `folder_checkpoint_invalid`; `contentPrint`, each source's fingerprint when recorded (`contentPrint`
+  in `content-print.ts`: a hash of each content file's path, size and modification time, `null` when a listing or a stat
+  fails or the walk's bounds are passed), read fresh through the `contentOf` the daemon gives `FolderStore`;
+  `FolderStore.checkpointView` resolves each source as `refs` are, with `revision: 'current'` and `sinceCheckpoint`
+  (`unchanged` / `changed` / `unknown`), never the recorded fingerprints; never sent to a site; `folder checkpoint` / `handoff` and `folderHandoffText`). `FolderStore.view` adds the
   rule-derived fields (`shared`, `sharedBy`, `home` through `folderHomeOf`, `refs` through `FolderStore.refViews`), and `FolderShares.extendView` (wired as
   `FolderStore.extend`) the share state (`shares` with `behind`, `behindBy`, `unsent`, `suggested`, `can` `share`). A
   share covers the folder's tree minus `excluded` (`folderShareContent`). To a share service (`snapshot.folders`) it
