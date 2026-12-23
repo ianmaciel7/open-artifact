@@ -124,6 +124,26 @@ export function setThemedValue(raw: RawTokens, family: 'color' | 'shadow', name:
   return updateEntry(raw, family, name, { value: collapsed ? values[0] : map });
 }
 
+/**
+ * Why `setThemedValue` with these arguments would not be kept, or `null`
+ * when it would. The file takes any text, but the page reads it through the
+ * normalizer, which drops a value that is not a color (or shadow), an alias
+ * of a missing token, of the token itself, or one that closes a circle, and
+ * may drop the whole token with it. So the edit is read back the same way,
+ * and the first problem it adds is the reason; what was already wrong
+ * elsewhere is not blamed on it.
+ */
+export function themedValueProblem(raw: RawTokens, family: 'color' | 'shadow', name: string, value: string, theme: string | null): string | null {
+  const next = setThemedValue(raw, family, name, value, theme);
+  if (next === raw) return null;
+  const before = new Set(normalizeTokens(raw).notes.map((note) => note.message));
+  const after = normalizeTokens(next);
+  const added = after.notes.find((note) => !before.has(note.message));
+  if (added) return added.message;
+  const kept = (family === 'color' ? after.tokens.colors : after.tokens.shadows).some((token) => token.name === name);
+  return kept ? null : `${family}.${name}: ${JSON.stringify(value)} would leave the token without a value.`;
+}
+
 /** Restores inheritance for one secondary theme, keeping all other overrides. */
 export function clearThemeOverride(raw: RawTokens, family: string, name: string, theme: string): RawTokens {
   const themes = themeIds(raw);

@@ -15,6 +15,8 @@ import {
   renameAssetRecord,
   sameAssetName,
   serializeTokens,
+  setThemedValue,
+  themedValueProblem,
   type AssetGroup,
   type AssetItem,
   type RawTokens,
@@ -39,6 +41,24 @@ export function editTokens(update: (raw: RawTokens) => RawTokens, key?: string):
   const next = update(model.raw);
   if (next === model.raw) return;
   useFiles.getState().edit({ 'tokens.json': serializeTokens(next) }, key);
+}
+
+/**
+ * Sets a color or shadow value typed on the page (one theme, or all with
+ * `null`). A value the page would not keep (not a color or shadow, an alias
+ * of a missing token, of the token itself, or one that closes a circle) is
+ * refused with the reason, and `tokens.json` is left as it was.
+ */
+export function editThemedValue(family: 'color' | 'shadow', name: string, value: string, theme: string | null, key?: string): void {
+  const model = deriveModel(useFiles.getState());
+  if (!model.tokensError) {
+    const problem = themedValueProblem(model.raw, family, name, value, theme);
+    if (problem) {
+      toast.add({ title: `${value} was not saved`, description: problem });
+      return;
+    }
+  }
+  editTokens((raw) => setThemedValue(raw, family, name, value, theme), key);
 }
 
 /** Edits the index as raw JSON (unknown keys kept). */

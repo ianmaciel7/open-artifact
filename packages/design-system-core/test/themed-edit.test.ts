@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { clearThemeOverride, compileTokensCss, familyEntries, normalizeTokens, setThemedValue } from '../src/index.ts';
+import { clearThemeOverride, compileTokensCss, familyEntries, normalizeTokens, setThemedValue, themedValueProblem } from '../src/index.ts';
 
 const THEMES = [{ id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }, { id: 'dim', name: 'Dim' }];
 
@@ -84,5 +84,41 @@ describe('stored text survives', () => {
     assert.deepEqual(familyEntries(edited, 'color')[0]!.value, { light: '#FFFFFF', dim: '#222', dark: '#000' });
     const cleared = clearThemeOverride(input, 'color', 'link', 'dim');
     assert.equal(familyEntries(cleared, 'color')[1]!.value, '{--bg}');
+  });
+});
+
+describe('a value the page would not keep is refused with the reason (T58-3)', () => {
+  it('accepts a valid color, a valid alias and a valid shadow', () => {
+    assert.equal(themedValueProblem(raw(), 'color', 'ink', '#222222', 'dark'), null);
+    assert.equal(themedValueProblem(raw(), 'color', 'ink', '#222222', null), null);
+    assert.equal(themedValueProblem(raw(), 'color', 'scrim', '{ink}', 'dim'), null);
+    assert.equal(themedValueProblem(raw(), 'shadow', 'raise', '0 1px 2px #0003', 'light'), null);
+  });
+
+  it('refuses a value that is not a color, naming the token and the theme', () => {
+    const problem = themedValueProblem(raw(), 'color', 'ink', 'bluish', 'dark');
+    assert.match(problem ?? '', /color\.ink: value "bluish" for "dark"/);
+  });
+
+  it('refuses a token that would point at itself, at a missing token, or round in a circle', () => {
+    assert.match(themedValueProblem(raw(), 'color', 'ink', '{ink}', 'light') ?? '', /color\.ink: alias \{ink\} in "light" does not resolve/);
+    assert.match(themedValueProblem(raw(), 'color', 'ink', '{nowhere}', 'dark') ?? '', /alias \{nowhere\} in "dark" does not resolve/);
+    // text is {ink} in light; ink pointing back at {text} closes a circle, which would drop both.
+    assert.match(themedValueProblem(raw(), 'color', 'ink', '{text}', 'light') ?? '', /does not resolve/);
+  });
+
+  it('refuses a value that would drop the only theme a token has', () => {
+    const single = { color: { tokens: [{ name: 'ink', value: '#111111' }] } };
+    assert.match(themedValueProblem(single, 'color', 'ink', 'bluish', null) ?? '', /color\.ink/);
+  });
+
+  it('refuses a shadow the normalizer does not take (a var() in it)', () => {
+    assert.match(themedValueProblem(raw(), 'shadow', 'raise', '0 0 4px var(--glow)', 'dark') ?? '', /shadow\.raise: value "0 0 4px var\(--glow\)" for "dark"/);
+  });
+
+  it('does not blame the edit for what was already wrong elsewhere', () => {
+    // veil's light value was invalid before the edit; editing ink leaves that note as it was.
+    assert.ok(normalizeTokens(raw()).notes.some((n) => n.message.startsWith('color.veil')));
+    assert.equal(themedValueProblem(raw(), 'color', 'ink', '#333333', 'light'), null);
   });
 });
