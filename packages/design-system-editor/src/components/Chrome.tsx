@@ -91,6 +91,8 @@ export function ReadOnlyBar() {
   const text =
     reason === 'index'
       ? 'Editing is paused until design-system.json has a valid files index and creation or conversion marker.'
+      : reason === 'newer'
+      ? 'This design system was saved by a newer version of Open Artifacts. Update Open Artifacts to edit it.'
       : reason === 'code'
       ? 'This design system is synced from code. Change it in the code and sync again.'
       : reason === 'off'

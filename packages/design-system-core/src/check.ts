@@ -9,7 +9,9 @@ import {
   COMPONENT_NAME,
   MAX_SECTIONS,
   fileRole,
+  SYSTEM_VERSION,
   hasMarker,
+  indexVersionProblem,
   isAssetGroupName,
   listSections,
   normalizeSystemIndex,
@@ -59,8 +61,10 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
       if (!hasMarker(raw)) add('design-system.json', 'error', 'The index has no createdOnFiles or convertedFrom marker; the page opens read-only.');
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Expected an index object.');
       const fields = raw as Record<string, unknown>;
-      if (typeof fields.v !== 'number' || fields.v < 3 || fields.layout !== 'files') {
-        add('design-system.json', 'error', 'Expected version 3 or later with layout "files".');
+      const version = indexVersionProblem(fields);
+      if (version === 'format') add('design-system.json', 'error', `Expected version ${SYSTEM_VERSION} with layout "files".`);
+      if (version === 'newer') {
+        add('design-system.json', 'error', `The index is version ${String(fields.v)}, newer than the version ${SYSTEM_VERSION} this Open Artifacts reads: update Open Artifacts before changing this system. Until then the page opens it read-only and generate leaves its files as they are.`);
       }
       const index = normalizeSystemIndex(raw);
       namespace = index.namespace;

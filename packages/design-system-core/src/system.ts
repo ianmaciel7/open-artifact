@@ -107,6 +107,36 @@ export function hasMarker(index: unknown): boolean {
   return !!raw && [raw.createdOnFiles, raw.convertedFrom].some((marker) => marker !== null && typeof marker === 'object' && !Array.isArray(marker));
 }
 
+/**
+ * Why a parsed index is not one this version reads and writes, or `null`: `'format'` for an older version, a `v`
+ * that is not a number or a layout other than `"files"`; `'newer'` for a later version than {@link SYSTEM_VERSION},
+ * written by a newer Open Artifacts, which this one leaves as it is.
+ */
+export function indexVersionProblem(index: unknown): 'format' | 'newer' | null {
+  const raw = (index && typeof index === 'object' && !Array.isArray(index) ? index : {}) as Record<string, unknown>;
+  if (typeof raw.v !== 'number' || !Number.isFinite(raw.v) || raw.v < SYSTEM_VERSION || raw.layout !== 'files') return 'format';
+  return raw.v > SYSTEM_VERSION ? 'newer' : null;
+}
+
+/**
+ * Why the page may not edit a system, from its index text, or `null` when it may: `'index'` (no readable files index
+ * of this version, or no marker), `'newer'` (a later version: {@link indexVersionProblem}), `'off'` and `'code'` (its
+ * `editing`).
+ */
+export function editingModeOf(indexText: string | undefined): 'index' | 'newer' | 'off' | 'code' | null {
+  let index: unknown;
+  try {
+    index = JSON.parse(indexText ?? '{}');
+  } catch {
+    return 'index';
+  }
+  const problem = indexVersionProblem(index);
+  if (problem === 'newer') return 'newer';
+  if (problem || !hasMarker(index)) return 'index';
+  const editing = (index as Record<string, unknown>).editing;
+  return editing === 'off' || editing === 'code' ? editing : null;
+}
+
 /** Normalizes a parsed index, keeping unknown keys. */
 export function normalizeSystemIndex(input: unknown): SystemIndex {
   const raw = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>;

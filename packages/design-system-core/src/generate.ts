@@ -12,7 +12,7 @@
 
 import { componentProps } from './props.ts';
 import { parseTokensFile } from './edit.ts';
-import { buildManifest, listAssets, listComponents, listSections, parseCardMarker, normalizeSystemIndex, parseBundleHeader, type SystemIndex, type SystemManifest } from './system.ts';
+import { buildManifest, listAssets, listComponents, listSections, parseCardMarker, indexVersionProblem, normalizeSystemIndex, parseBundleHeader, type SystemIndex, type SystemManifest } from './system.ts';
 import { compileTokensCss, normalizeTokens, type NormalizedTokens } from './tokens.ts';
 
 /** Markers around the generated block of `README.md`. */
@@ -270,7 +270,8 @@ export interface GenerateFilesInput {
  * Every generated file as it should be now: `tokens.css`, `manifest.json`,
  * the `api/` cards and the README with its usage block. `null` removes a
  * file (an `api/` card of a component that is gone). Returns nothing when
- * there is no readable index.
+ * there is no readable index, or the index is of a later version than
+ * this one reads ({@link indexVersionProblem}).
  *
  * The page calls this on every save; `open-artifacts generate` calls it for
  * agents that edited files with the page closed. Both write the same bytes.
@@ -281,7 +282,10 @@ export function generateSystemFiles({ files, fallbackTitle }: GenerateFilesInput
   if (indexText === undefined) return out;
   let index: SystemIndex;
   try {
-    index = normalizeSystemIndex(JSON.parse(indexText));
+    const raw: unknown = JSON.parse(indexText);
+    // A later version than this one reads is left as it is: what it means by its files is not known here.
+    if (indexVersionProblem(raw) === 'newer') return out;
+    index = normalizeSystemIndex(raw);
   } catch {
     return out;
   }

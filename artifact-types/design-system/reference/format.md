@@ -77,7 +77,7 @@ so. (`readme.md` in any case is read as the README.)
 
 ## Index fields (design-system.json)
 
-- `v` 3; `layout` `"files"` (else error); the marker `createdOnFiles` `{v, at}` or `convertedFrom` (none: error).
+- `v` 3; `layout` `"files"` (else error; a later `v` is a newer Open Artifacts' system: an error, the page opens it read-only and `generate` writes nothing, so leave it as it is and say so); the marker `createdOnFiles` `{v, at}` or `convertedFrom` (none: error).
 - `title`: the system's name. `namespace`: the bundle's global, a JS identifier (else error); missing, the title
   without other characters (`"Acme UI"` → `AcmeUI`).
 - `libraries`: `[{"name","version","global"?,"file"?}]`, in load order.

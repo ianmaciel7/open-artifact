@@ -18,7 +18,7 @@
  *   handled like a conflict.
  */
 
-import { hasMarker, fileRole, generateSystemFiles } from '@openartifactsai/design-system-core';
+import { editingModeOf, fileRole, generateSystemFiles } from '@openartifactsai/design-system-core';
 import { isArtifactError, type ConflictPath, type PublishBatch } from '@openartifactsai/runtime';
 import { toast } from '@openartifactsai/ui';
 import { dirtyPaths, fromDisk, isDirty, toDisk, useFiles, type AckFile, type FilesState, type ListedFile } from '../state/files.ts';
@@ -79,7 +79,7 @@ export async function loadSystem(): Promise<void> {
           server[path] = await read(() => artifact.readText(artifactPath(path)));
         }),
     );
-    const mode = editingMode(server[INDEX]);
+    const mode = editingModeOf(server[INDEX]);
     store.load({ title, readOnly: !canEdit || mode !== null, listing, server });
     useFiles.setState({ readOnlyReason: canEdit ? mode : null });
     await startRecovery();
@@ -99,18 +99,6 @@ export async function loadSystem(): Promise<void> {
   });
   // Bring generated files up to date with what the agent wrote.
   schedule(0);
-}
-
-/** `editing` of an index text: `"off"` and `"code"` make the page read-only. */
-function editingMode(indexText: string | undefined): FilesState['readOnlyReason'] {
-  try {
-    const index = JSON.parse(indexText ?? '{}');
-    if (!hasMarker(index) || typeof index.v !== 'number' || index.v < 3 || index.layout !== 'files') return 'index';
-    const editing = index.editing;
-    return editing === 'off' || editing === 'code' ? editing : null;
-  } catch {
-    return 'index';
-  }
 }
 
 /** Reads a file that was not loaded yet. */
@@ -335,7 +323,7 @@ export async function applyRemote(changes: Record<string, string | null>, option
   }
   // A changed index may switch the page to read-only ("off" / "code").
   const state = useFiles.getState();
-  const mode = editingMode(state.server[INDEX]);
+  const mode = editingModeOf(state.server[INDEX]);
   if (session().canEdit && mode !== state.readOnlyReason) {
     useFiles.setState({ readOnly: mode !== null, readOnlyReason: mode, save: mode ? 'readonly' : 'saved' });
   }

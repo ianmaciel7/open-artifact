@@ -34,6 +34,7 @@ hand** goes to its sections, where you add colors, type, spacing and assets your
 - **Undo your own edits**: Edits save by themselves. Undo (Command+Z on Mac, Control+Z elsewhere) and Redo (Shift+Command+Z or Control+Y) revert only your own steps: a change your agent or another viewer made since stays. When it touched the same token, key or lines as the step, nothing changes and the page says so.
 - **Reuse in other artifacts**: When creating a deck, UI design, dashboard, or film, tell your agent *"use our Acme design system"*.
 - **Keep in sync**: If a system is synced from code (`"editing": "code"`), edit the source code and ask your agent to re-sync.
+- **Newer systems stay as they are**: A design system whose index has a later version than this Open Artifacts reads (`v` above 3) opens read-only, `open-artifacts check` reports it as an error, and `open-artifacts generate` changes nothing. Update Open Artifacts to edit it.
 - **Comment & revise**: Pin comments on tokens, components, or docs and click **Send to agent**.
 - **Pick fonts**: In the Typography section, the font picker lists the design system's fonts, fonts installed on this computer and the Google Fonts catalog. If the catalog cannot be loaded, the picker shows an error and a **Retry** button; the design system's and installed fonts stay available, and the current font is not changed. Reopening the picker can retry previews that failed to load while offline.
 
