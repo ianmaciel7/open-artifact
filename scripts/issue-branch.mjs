@@ -1,0 +1,77 @@
+// Gives one issue its linked branch, `issue/<number>-<slug>` from `main`, and comments on the issue with its name.
+// Run by .github/workflows/issue-branch.yml with ISSUE_NUMBER, GITHUB_REPOSITORY and GH_TOKEN set, inside a checkout
+// (`gh issue develop` needs a git directory). Does nothing when the issue already has a linked branch or an
+// `issue/<number>` branch already exists.
+//
+// The issue title is untrusted text: it is read here from the API, never passed through a shell, and only its slug
+// (a-z, 0-9 and hyphens) reaches a command. Node built-ins only, so the job needs no `npm ci`.
+import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SLUG_LENGTH = 40;
+
+export function slugify(title) {
+  return String(title ?? '')
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, SLUG_LENGTH)
+    .replace(/-+$/, '')
+    // A trailing number would read as an issue number to scripts/auto-resolve.mjs.
+    .replace(/(^|-)\d+(-\d+)*$/, '');
+}
+
+export function branchName(number, title) {
+  const slug = slugify(title);
+  return slug ? `issue/${number}-${slug}` : `issue/${number}`;
+}
+
+const QUERY = `query ($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) { title linkedBranches(first: 10) { nodes { ref { name } } } }
+  }
+}`;
+
+/** `gh` runs the GitHub CLI with an argument list and returns what it printed. */
+export function run({ number, repository, gh, log = console.log }) {
+  if (!/^[1-9][0-9]{0,8}$/.test(number ?? '')) throw new Error(`Not an issue number: ${JSON.stringify(number)}`);
+  const [owner, repo] = repository.split('/');
+  // Fails, and so does the job, when the number is not an issue of this repository.
+  const answer = gh(['api', 'graphql', '-f', `query=${QUERY}`, '-f', `owner=${owner}`, '-f', `repo=${repo}`, '-F', `number=${number}`]);
+  const { issue } = JSON.parse(answer).data.repository;
+
+  const linked = issue.linkedBranches.nodes.flatMap((node) => (node.ref ? [node.ref.name] : []));
+  if (linked.length) return log(`Issue #${number} already has a linked branch: ${linked.join(', ')}`);
+
+  // By prefix, so a title edited since the first run does not make a second branch.
+  const refs = JSON.parse(gh(['api', `repos/${repository}/git/matching-refs/heads/issue/${number}`]));
+  const own = new RegExp(`^refs/heads/issue/${number}(-|$)`);
+  const existing = refs.find((ref) => own.test(ref.ref));
+  if (existing) return log(`A branch for issue #${number} already exists: ${existing.ref}`);
+
+  const name = branchName(number, issue.title);
+  gh(['issue', 'develop', number, '-R', repository, '--name', name, '--base', 'main']);
+  const body = [
+    `Branch \`${name}\` was created from \`main\` and linked to this issue. To work on it:`,
+    '',
+    '```sh',
+    `git fetch origin ${name}`,
+    `git switch ${name}`,
+    '```',
+    '',
+    'Assign yourself, and say in a comment who took the issue.',
+  ].join('\n');
+  gh(['issue', 'comment', number, '-R', repository, '--body', body]);
+  log(`Created ${name} for issue #${number}`);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  run({
+    number: process.env.ISSUE_NUMBER,
+    repository: process.env.GITHUB_REPOSITORY,
+    gh: (args) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }),
+  });
+}
