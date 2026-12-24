@@ -5594,6 +5594,86 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally { await page.close(); }
     });
 
+    it('Download as SVG: the whole artboard at its size, an element as it stands, and a copy meanwhile leaves the page as it was', T, async () => {
+      const { root, url } = await ctx.openNew('download-svg', (_ctx, root) => {
+        copyFixture('design', root);
+        const file = path.join(root, BOARD);
+        fs.writeFileSync(path.join(root, 'project', 'dot.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle fill="rgb(0, 200, 0)" cx="10" cy="10" r="10"/></svg>');
+        // All of it is out of the page's flow, so its body has no height; the ground is the page's.
+        const template = `<x-dc><helmet><style>@font-face{font-family:Block;src:url(fonts/Block.ttf)}html{background:rgb(255, 247, 214)}body{margin:8px}</style></helmet>
+          <div class="tilted" data-label="Tilted card" style="position:absolute;left:100px;top:100px;width:200px;height:120px;transform:rotate(10deg);background:rgb(200, 20, 50);font-family:Block">
+          <img src="dot.svg" alt="" style="width:20px;height:20px"></div></x-dc>`;
+        const source = fs.readFileSync(file, 'utf8');
+        const written = template => source.replace(/<x-dc>[\s\S]*?<\/x-dc>/, template);
+        fs.writeFileSync(file, written(template));
+        // One whose ground is the body's, with little in it, and a picture named inside a drawing of its own.
+        const index = canvasOf(root);
+        const { x, y, w, h } = index.boards['Main.dc.html'];
+        index.boards['Short.dc.html'] = { x: x + w + 80, y, w, h, title: 'Short' };
+        index.order?.push('Short.dc.html');
+        fs.writeFileSync(path.join(root, 'project', 'canvas.json'), JSON.stringify(index, null, 2));
+        fs.writeFileSync(path.join(root, 'project', 'Short.dc.html'), written('<x-dc><helmet><style>body{margin:0;overflow:hidden;background:linear-gradient(rgb(1, 2, 3) 50%, rgb(4, 50, 6) 50%)}</style></helmet><div style="position:absolute;left:0;top:0"><div style="position:absolute;left:300px;top:300px;width:50px;height:50px;background:rgb(200, 0, 200)"></div></div><svg width="40" height="40" style="display:block"><image href="dot.svg" width="40" height="40"></image></svg></x-dc>'));
+      });
+      const board = JSON.parse(fs.readFileSync(path.join(root, 'project', 'canvas.json'), 'utf8')).boards['Main.dc.html'];
+      const editor = new URL('index.html', url);
+      const card = `document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument?.querySelector('.tilted')`;
+      const browser = await ctx.browser();
+      const page = await browser.load(editor.href, { ready: card, settle: 800, ignore: [/Block\.ttf/] });
+      const item = words => `[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.startsWith(${JSON.stringify(words)}) && el.getAttribute('aria-disabled') !== 'true')`;
+      const saved = async name => {
+        const file = path.join(ctx.downloads, name);
+        assert.ok(await until(() => fs.existsSync(file) && fs.statSync(file).size > 0, 20000), `${name} is saved: ${fs.existsSync(ctx.downloads) && fs.readdirSync(ctx.downloads)}`);
+        return fs.readFileSync(file, 'utf8');
+      };
+      try {
+        await page.cdp('Browser.grantPermissions', { origin: editor.origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+        const at = await page.evaluate(`(() => {
+          const frame = document.querySelector('iframe[data-board="Main.dc.html"]');
+          const rect = frame.getBoundingClientRect(), box = ${card}.getBoundingClientRect(), zoom = rect.width / frame.offsetWidth;
+          return [rect.left + (box.left + box.width / 2) * zoom, rect.top + (box.top + box.height / 2) * zoom];
+        })()`);
+        // Reading the picture takes a while, so the copy is still drawing when the download is asked for.
+        await page.evaluate(`(() => { const real = window.fetch; window.fetch = async (...args) => { if (String(args[0]?.url ?? args[0]).includes('dot.svg')) await new Promise(done => setTimeout(done, 1500)); return real(...args); }; })()`);
+        const style = await page.evaluate(`${card}.getAttribute('style')`);
+        await page.click(...at);
+        for (const words of ['Copy as SVG', 'Download as SVG']) {
+          await page.rightClick(...at);
+          await clickOn(page, item(words), words);
+        }
+        const element = await saved('Tilted card.svg');
+        assert.match(element, /^<svg[^>]* width="200" height="120"/, element.slice(0, 300));
+        assert.match(element, /href="data:image\/svg/, 'its picture is in the file');
+        assert.doesNotMatch(element, /127\.0\.0\.1|localhost/, 'no address of this computer');
+        assert.ok(await page.waitFor(textIn('Copied as SVG'), 20000));
+        assert.equal(await page.evaluate(`${card}.getAttribute('style')`), style, 'the page is as it was');
+
+        /** The colours of a saved artboard at some points, as a browser shows the file. */
+        const colours = (text, points) => page.evaluate(`(async () => {
+          const image = new Image();
+          image.src = URL.createObjectURL(new Blob([${JSON.stringify(text)}], { type: 'image/svg+xml' }));
+          await image.decode();
+          const g = new OffscreenCanvas(${board.w}, ${board.h}).getContext('2d');
+          g.drawImage(image, 0, 0);
+          return ${JSON.stringify(points)}.map(([x, y]) => [...g.getImageData(x, y, 1, 1).data].join());
+        })()`);
+        const download = async (name, title) => {
+          await clickOn(page, `document.querySelector('[data-board-title="${name}.dc.html"]')`, 'the artboard');
+          await page.rightClick(...await page.evaluate(`(() => { const r = document.querySelector('[data-board-title="${name}.dc.html"]').getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2]; })()`));
+          await clickOn(page, item('Download as SVG'), 'Download as SVG');
+          const text = await saved(`${title}.svg`);
+          assert.ok(text.startsWith('<svg') && text.slice(0, 400).includes(` width="${board.w}" height="${board.h}"`), text.slice(0, 400));
+          assert.doesNotMatch(text, /127\.0\.0\.1|localhost/);
+          return text;
+        };
+        const styles = () => page.evaluate(`[...document.querySelectorAll('iframe[data-board]')].map(f => [f.contentDocument.documentElement, f.contentDocument.body].map(el => el.getAttribute('style'))).join('|')`);
+        const was = await styles();
+        assert.deepEqual(await colours(await download('Main', board.title || 'Main'), [[board.w - 3, board.h - 3], [200, 200]]), ['255,247,214,255', '200,20,50,255'], 'the page’s ground to its last corner, and the card on it');
+        assert.deepEqual(await colours(await download('Short', 'Short'), [[board.w - 3, 3], [board.w - 3, board.h - 3], [20, 20], [320, 320]]), ['1,2,3,255', '4,50,6,255', '0,200,0,255', '200,0,200,255'], 'the body’s ground too, a gradient down the artboard, the picture of a drawing and a layer the body does not clip');
+        assert.equal(await styles(), was, 'the artboards are as they were');
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
     // The width and height of the JPEG that starts at `at`, from its start-of-frame marker.
     const jpegSize = (bytes, at) => {
       at += 2;

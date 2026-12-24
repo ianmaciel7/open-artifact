@@ -15,6 +15,7 @@
 import { blobToDataUrl, browserDrawing, captureHtml, cleanSvg, cssUrls, documentFonts, elementOutline, elementSvg, needsBrowserPaint, outlineReach, rasterize, SVG_NS } from '@openartifactsai/export-kit';
 import { canWriteClipboard, writeClipboard } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
+import { useDocument } from '../state/document.ts';
 import { useView, type ElementSelection } from '../state/view.ts';
 import { frameOf } from './frames.ts';
 import { maybeSession } from './session.ts';
@@ -58,7 +59,7 @@ export function liveElementOf(board: string, item: ElementSelection, { descend =
 }
 
 /** The rendered element of the single selected element, or a selected artboard's page. */
-function selectedLiveElement(): Element | null {
+export function selectedLiveElement(): Element | null {
   const { selection } = useView.getState();
   // A whole artboard: its page.
   if (selection.kind === 'objects' && selection.boards.length === 1 && !selection.notes.length) return frameOf(selection.boards[0]!)?.contentDocument?.body ?? null;
@@ -66,8 +67,24 @@ function selectedLiveElement(): Element | null {
   return liveElementOf(selection.board, selection.items[0]!);
 }
 
-/** Runs a capture with the element's own placement transforms neutralised. */
-async function withoutTransform<T>(element: Element, run: () => Promise<T>): Promise<T> {
+let captures: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs a drawing of the page after those before it: one lends an element a style and takes it back, which another at the
+ * same time (a copy and a download) would draw, or keep as the element's own.
+ */
+function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const turn = captures.then(run);
+  captures = turn.catch(() => undefined);
+  return turn;
+}
+
+/** Runs a capture, in its turn, with the element's own placement transforms neutralised. */
+function withoutTransform<T>(element: Element, run: () => Promise<T>): Promise<T> {
+  return inTurn(() => neutralised(element, run));
+}
+
+async function neutralised<T>(element: Element, run: () => Promise<T>): Promise<T> {
   const style = (element as HTMLElement).style;
   if (!style) return run();
   const saved = ['transform', 'rotate', 'scale', 'translate'].map((name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)] as const);
@@ -88,22 +105,76 @@ function outlineRoom(element: Element): number {
   return element === element.ownerDocument.body ? 0 : outlineReach(elementOutline(element));
 }
 
-/** The element as SVG markup and its size (its outline included); with `fontCss`, carrying those fonts (a drawing that is rasterized). */
-async function captureSvg(element: Element, fontCss?: string): Promise<{ svg: string; width: number; height: number }> {
-  return withoutTransform(element, async () => {
-    const rect = element.getBoundingClientRect();
-    const room = outlineRoom(element);
-    const area = { x: rect.x - room, y: rect.y - room, width: rect.width + room * 2, height: rect.height + room * 2 };
-    const doc = await elementSvg(element, area, fontCss === undefined ? {} : { fontCss });
+/**
+ * Runs a drawing of a whole page with its root as a browser shows it. On a page the root's (or the body's) background
+ * fills the window, and what the root hides is what leaves the window; drawn as shapes, both would be the root's own
+ * box, which is as tall as what flows in it: nothing, for a page of placed layers. So would what the body hides, which a
+ * browser takes for the window's too.
+ */
+async function asCanvas<T>(page: Document, height: number, run: () => Promise<T>): Promise<T> {
+  const { documentElement: root, body } = page;
+  const saved = [root, body].map((element) => [element, element.getAttribute('style')] as const);
+  const paint = (element: Element) => {
+    const style = page.defaultView!.getComputedStyle(element);
+    return { image: style.backgroundImage, color: style.backgroundColor, style };
+  };
+  const own = paint(root);
+  if (own.image === 'none' && /^(transparent|rgba\(.*, 0\))$/.test(own.color)) {
+    const from = paint(body).style;
+    for (const name of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'background-clip']) root.style.setProperty(name, from.getPropertyValue(name), 'important');
+    body.style.setProperty('background', 'none', 'important');
+  }
+  for (const { style } of [root, body]) style.setProperty('overflow', 'visible', 'important');
+  root.style.setProperty('scrollbar-width', 'none', 'important');
+  root.style.setProperty('min-height', `${height}px`, 'important');
+  try {
+    return await run();
+  } finally {
+    for (const [element, style] of saved) {
+      if (style === null) element.removeAttribute('style');
+      else element.setAttribute('style', style);
+    }
+  }
+}
+
+/** What {@link captureSvg} draws besides the element. */
+interface SvgCapture {
+  /** The fonts the drawing carries (one that is rasterized); none by default, and no address of one either. */
+  fontCss?: string;
+  /** The element is a whole artboard's page: the drawing is the artboard, this big, with the page's background. */
+  artboard?: { width: number; height: number };
+}
+
+/** The element as SVG markup and its size (its outline included), and how many of its pictures could not be read. */
+export function captureSvg(element: Element, { fontCss = '', artboard }: SvgCapture = {}): Promise<{ svg: string; width: number; height: number; lost: number }> {
+  const draw = async (target: Element, area: { x: number; y: number; width: number; height: number }) => {
+    const doc = await elementSvg(target, area, { fontCss });
     const root = doc.documentElement;
     cleanSvg(root);
     root.setAttribute('width', String(Math.round(area.width * 100) / 100));
     root.setAttribute('height', String(Math.round(area.height * 100) / 100));
     for (const node of [...root.childNodes]) if (node.nodeType === Node.COMMENT_NODE) node.remove();
-    return { svg: new XMLSerializer().serializeToString(doc), width: area.width, height: area.height };
+    const lost = [...root.querySelectorAll('image')].filter((image) => !image.getAttribute('href') && !image.getAttribute('xlink:href')).length;
+    return { svg: new XMLSerializer().serializeToString(doc), width: area.width, height: area.height, lost };
+  };
+  if (artboard) {
+    const page = element.ownerDocument;
+    // From its top, also while its content is scrolled on the canvas.
+    return inTurn(() => asCanvas(page, artboard.height, () => draw(page.documentElement, { x: -page.defaultView!.scrollX, y: -page.defaultView!.scrollY, ...artboard })));
+  }
+  return withoutTransform(element, () => {
+    const rect = element.getBoundingClientRect();
+    const room = outlineRoom(element);
+    return draw(element, { x: rect.x - room, y: rect.y - room, width: rect.width + room * 2, height: rect.height + room * 2 });
   });
 }
 
+/** The size of the artboard a selection takes whole; undefined for an element of one. */
+function selectedArtboard(): { width: number; height: number } | undefined {
+  const { selection } = useView.getState();
+  const entry = selection.kind === 'objects' ? useDocument.getState().canvas.boards[selection.boards[0]!] : undefined;
+  return entry && { width: entry.w, height: entry.h };
+}
 
 async function selectionPng(element: Element): Promise<Blob> {
   const fonts = await documentFonts(element.ownerDocument);
@@ -116,7 +187,7 @@ async function selectionPng(element: Element): Promise<Blob> {
       });
     } catch { /* Fall back to native SVG shapes when foreignObject is unavailable. */ }
   }
-  const { svg, width, height } = await captureSvg(element, fonts.css);
+  const { svg, width, height } = await captureSvg(element, { fontCss: fonts.css });
   if (width < 1 || height < 1) throw new Error('The element has no size.');
   return rasterize(svg, width, height);
 }
@@ -179,7 +250,7 @@ export async function copyAs(format: CaptureFormat): Promise<void> {
   // Start the clipboard write on the press; the content can finish later. Where
   // the browser keeps the clipboard from the framed editor, the Shell writes it.
   const content: Promise<Blob | string> = format === 'png' ? selectionPng(element)
-    : format === 'svg' ? captureSvg(element).then(({ svg }) => svg)
+    : format === 'svg' ? captureSvg(element, { artboard: selectedArtboard() }).then(({ svg }) => svg)
       : captureHtml(element).then((html) => {
         if (!html.trim()) throw new Error('The element is empty.');
         if (html.length > MAX_HTML) throw new Error('The element is too large to copy as HTML.');

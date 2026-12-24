@@ -154,7 +154,7 @@ Decide this before you make anything. When the person typed \`/{{command}} <type
 - **A type by name.** "Make this in slides", "put it on a whiteboard" mean that type, not a look to imitate in some
   other format. Pick the type that fits what they are making, usually the one they named.
 - **How it leaves later is not a file format.** Emailed, printed, presented or uploaded: the person exports from the
-  page (a deck as PDF, PPTX, HTML or PNG; a design as PNG, JPEG, PDF or HTML; a board as PNG; a dashboard as PDF, HTML or JSON; a motion piece as MP4, GIF, HTML or a source ZIP; other types list theirs
+  page (a deck as PDF, PPTX, HTML or PNG; a design as PNG, JPEG, PDF, SVG or HTML; a board as PNG; a dashboard as PDF, HTML or JSON; a motion piece as MP4, GIF, HTML or a source ZIP; other types list theirs
   in \`exports\`). Make a plain file instead only when the person names the format ("a .pptx file", "a Keynote file"),
   says the result goes into their own code or site, or no type fits. Code is always a file.
 - **What the type cannot do.** When they ask for something the type cannot give, still make it from the type and say
