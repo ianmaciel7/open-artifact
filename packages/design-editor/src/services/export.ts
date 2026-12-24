@@ -331,8 +331,9 @@ export function exportSvg(path: string, element: boolean): Promise<ExportOutcome
   return run('SVG', async () => {
     const entry = entryOf(path);
     const draw = async (target: Element): Promise<string> => {
-      const { svg, width, height } = await captureSvg(target);
-      if (width < 1 || height < 1) throw new Error(element ? 'The element has no size.' : 'The artboard has no size.');
+      const { svg, width, height, lost } = await captureSvg(target, element ? {} : { artboard: { width: entry.w, height: entry.h } });
+      if (width < 1 || height < 1) throw new Error('The element has no size.');
+      if (lost) note(lost === 1 ? 'A picture could not be read and is left out.' : `${lost} pictures could not be read and are left out.`);
       return svg;
     };
     let name = boardName(path);

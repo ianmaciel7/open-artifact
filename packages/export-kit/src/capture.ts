@@ -17,6 +17,7 @@
 import { elementToSVG, inlineResources } from 'dom-to-svg';
 import { withCaptureSafeDom } from './capture-safe.ts';
 import { cssUrls } from './fonts.ts';
+import { blobToDataUrl } from './pictures.ts';
 import { drawOutlines, markOutlines } from './outline.ts';
 
 /** A transparent 1×1 GIF: stands in for pictures a capture leaves out. */
@@ -243,6 +244,44 @@ export function linkImages(root: Element): void {
   }
 }
 
+/** How long one picture of a capture may take to read, ms. */
+const PICTURE_TIMEOUT = 10_000;
+
+/**
+ * Puts the drawing's pictures in it, as data. dom-to-svg does it for photos only: it redraws a picture that is an SVG
+ * from its computed style, which a drawing in no window has none of, and the picture is gone. They are out of the
+ * drawing meanwhile, so it leaves them alone; the function returned puts them back. One that cannot be read keeps no
+ * address.
+ */
+async function embedPictures(root: Element): Promise<() => void> {
+  const pictures = await Promise.all(
+    Array.from(root.getElementsByTagNameNS(SVG_NS, 'image')).map(async (image) => {
+      const address = image.getAttributeNS(XLINK_NS, 'href') ?? image.getAttribute('href');
+      if (address && !address.startsWith('data:')) {
+        let data: string | null = null;
+        try {
+          const answer = await fetch(address, { signal: AbortSignal.timeout(PICTURE_TIMEOUT) });
+          if (answer.ok) data = await blobToDataUrl(await answer.blob());
+        } catch {
+          // left out
+        }
+        image.removeAttribute('href');
+        image.removeAttributeNS(XLINK_NS, 'href');
+        if (data) image.setAttributeNS(XLINK_NS, 'xlink:href', data);
+      }
+      return image;
+    }),
+  );
+  const places = pictures.map((image) => {
+    const place = root.ownerDocument.createComment('');
+    image.replaceWith(place);
+    return [place, image] as const;
+  });
+  return () => {
+    for (const [place, image] of places) place.replaceWith(image);
+  };
+}
+
 /** An `<img>`'s content box and how its picture fills it, as dom-to-svg places its `<image>`. */
 interface ImageFit {
   x: number;
@@ -346,7 +385,9 @@ export async function elementSvg(element: Element, area?: CaptureArea, options: 
   // dom-to-svg's own rules sit in the first <style>; emptied, there is nothing for it to download a second time.
   const fontStyle = options.fontCss === undefined ? null : Array.from(doc.documentElement.children).find((child) => child.localName === 'style');
   if (fontStyle) fontStyle.textContent = '';
+  const back = await embedPictures(doc.documentElement);
   await inlineResources(doc.documentElement);
+  back();
   if (fontStyle) fontStyle.textContent = options.fontCss!;
   else if (options.fontCss) {
     const style = doc.createElementNS(SVG_NS, 'style');
