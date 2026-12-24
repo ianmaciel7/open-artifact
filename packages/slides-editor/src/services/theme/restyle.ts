@@ -430,9 +430,11 @@ export function usedFamilies(slides: readonly Slide[]): Set<string> {
 
 /**
  * The deck's faces once `wanted` faces are carried: faces no slide names are
- * dropped first; null when more than `limit` would remain.
+ * dropped first; null when more than `limit` would remain. A face of the
+ * deck in `kept` (lower-cased families) stays while there is room for it,
+ * also when no slide names it.
  */
-export function carryFaces(faces: Record<string, DeckFace>, wanted: readonly [string, DeckFace][], used: ReadonlySet<string>, limit: number): Record<string, DeckFace> | null {
+export function carryFaces(faces: Record<string, DeckFace>, wanted: readonly [string, DeckFace][], used: ReadonlySet<string>, limit: number, kept: ReadonlySet<string> = new Set()): Record<string, DeckFace> | null {
   const out: Record<string, DeckFace> = {};
   const have = new Set<string>();
   for (const [key, face] of Object.entries(faces)) {
@@ -445,7 +447,16 @@ export function carryFaces(faces: Record<string, DeckFace>, wanted: readonly [st
     out[key] = face;
     have.add(face.family.toLowerCase());
   }
+  for (const [key, face] of Object.entries(faces)) {
+    if (Object.keys(out).length >= limit) break;
+    if (!(key in out) && kept.has(face.family.toLowerCase())) out[key] = face;
+  }
   return Object.keys(out).length > limit ? null : out;
+}
+
+/** Every family a remembered look names, lower-cased. */
+export function lookFamilies(look: LookEntry | undefined): Set<string> {
+  return new Set([look?.heading, look?.body].flatMap((stack) => familyList(stack ?? '')).map((name) => name.toLowerCase()));
 }
 
 /** `stack` reduced to the families the deck can render (declared faces and generics). */
