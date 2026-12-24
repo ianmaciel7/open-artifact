@@ -1210,7 +1210,16 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         if ('problem' in checked) return checked.problem === 'too_long' ? t('fs.instructLong', { max: String(FOLDER_INSTRUCTIONS_MAX) }) : t('fs.instructChars');
         if (checked.instructions !== (folder.instructions ?? '')) {
           try {
-            const saved = await api.folders.update(folder.id, { instructions: checked.instructions }, folder.etag);
+            const write = (etag: string) => api.folders!.update(folder.id, { instructions: checked.instructions }, etag);
+            const saved = await write(folder.etag).catch(async (error: unknown) => {
+              if (errorCode(error) !== 'folder_stale') throw error;
+              // The list is read again either way: opened again, the dialog has the current text. When something else of
+              // the folder changed, and not the text the person read, theirs is saved over that one.
+              await get().reload();
+              const now = get().folders.find((f) => f.id === folder.id);
+              if (!now || now.etag === folder.etag || (now.instructions ?? '') !== (folder.instructions ?? '')) throw error;
+              return write(now.etag);
+            });
             // A cleared text is absent from the answer: set it either way.
             patchFolder(folder.id, { ...(saved && saved.id ? saved : {}), instructions: checked.instructions || undefined });
           } catch (error) {

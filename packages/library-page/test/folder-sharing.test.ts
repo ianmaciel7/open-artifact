@@ -256,7 +256,7 @@ describe('the words and the routes', () => {
 });
 
 /** A store over a library of `folders` and `artifacts`; `call` answers the folder routes (this computer's library only). */
-function store(options: { folders: PageFolder[]; artifacts?: PageArtifact[]; call?: (route: string, init?: { query?: Record<string, string>; body?: unknown }) => Promise<unknown>; move?: FolderApi['move']; remove?: FolderApi['remove']; update?: FolderApi['update'] }) {
+function store(options: { folders: PageFolder[]; artifacts?: PageArtifact[]; call?: (route: string, init?: { query?: Record<string, string>; body?: unknown }) => Promise<unknown>; move?: FolderApi['move']; remove?: FolderApi['remove']; update?: FolderApi['update']; list?: () => PageFolder[] }) {
   let folders = options.folders;
   const artifacts = options.artifacts ?? [];
   const updates: unknown[][] = [];
@@ -265,7 +265,7 @@ function store(options: { folders: PageFolder[]; artifacts?: PageArtifact[]; cal
   const calls: unknown[][] = [];
   let onEvent: ((event?: unknown) => void) | null = null;
   const folderApi: FolderApi = {
-    list: async () => ({ folders, limits: FOLDER_LIMITS }),
+    list: async () => ({ folders: options.list?.() ?? folders, limits: FOLDER_LIMITS }),
     create: async (name, parentId, more) => {
       creates.push([name, parentId, more]);
       const made = fold(`fld_new${folders.length}000000`, name, parentId, more?.source ? { source: more.source, follow: more.follow ?? 'suggest' } : {});
@@ -347,6 +347,26 @@ describe('the store on this computer’s library', () => {
 
   const talks = fold('fld_tal0000000', 'Talks', null, { can: [...ALL, 'share'], shares: { a: share({ unsent: 1 }) } });
   const status = (folder: PageFolder, p: Record<string, FolderShareProgress> = {}): FolderShareStatus => ({ folder, progress: p });
+
+  it('a folder changed otherwise since does not hold its instructions back; one whose text changed does, and shows it next', async () => {
+    const read = fold('fld_tea0000000', 'Team', null, { can: ALL, instructions: 'old', etag: '3' });
+    const sent: (string | undefined)[] = [];
+    let kept = { ...read };
+    const update: FolderApi['update'] = async (_id, patch, etag) => {
+      sent.push(etag);
+      if (etag !== kept.etag) throw new RouteError('The folder changed.', 'folder_stale');
+      return (kept = { ...kept, ...patch, etag: String(Number(kept.etag) + 1) } as PageFolder);
+    };
+    const { store: s } = store({ folders: [read], update, list: () => [kept] });
+    await s.getState().reload();
+    kept = { ...kept, pinned: true, etag: '4' };
+    assert.equal(await s.getState().instructFolder(read, 'mine'), null);
+    assert.deepEqual(sent, ['3', '4']);
+    kept = { ...kept, instructions: 'theirs', etag: '9' };
+    assert.equal(await s.getState().instructFolder(read, 'mine again'), en['fs.instructStale']);
+    assert.equal(kept.instructions, 'theirs');
+    assert.equal(s.getState().folders[0]?.instructions, 'theirs', 'opened again, the dialog has it');
+  });
 
   it('shares on the page: Share opens the folder’s sharing; progress comes from the events, not a reload', async () => {
     const { store: s, event } = store({ folders: [talks], call: async () => status(talks) });

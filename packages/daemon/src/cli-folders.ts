@@ -314,7 +314,15 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
       const file = valueOf(args, 'file');
       const [id, ...rest] = args;
       if (!id || [clear, file !== undefined, rest.length > 0].filter(Boolean).length > 1) throw usage(line);
-      if (clear) return update({ id, instructions: null }, 'The instructions are cleared.');
+      // Written over the folder as it is read here, and what goes is printed: a text the writer had not seen is not lost.
+      const replace = async (instructions: string | null, said: string): Promise<void> => {
+        const now = (await all()).find((f) => f.id === id);
+        const old = now?.instructions && now.instructions !== instructions ? now.instructions : null;
+        const { folder } = await io.call<{ folder: FolderView }>(R.foldersUpdate, { id, instructions, ...(now ? { etag: now.etag } : {}) });
+        if (json) return out({ folder, ...(old ? { replaced_instructions: old } : {}) });
+        show(folder, `${said}${old ? `\nThey replace:\n${old.split('\n').map((l) => `  | ${l}`).join('\n')}\n` : ''}`);
+      };
+      if (clear) return replace(null, 'The instructions are cleared.');
       if (file === undefined && !rest.length) {
         const folders = await all();
         if (!folders.some((f) => f.id === id)) throw new OpenArtifactsError('not_found', `No folder ${JSON.stringify(id)}.`, { fix: 'open-artifacts folder list shows the folders.' });
@@ -331,9 +339,10 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
         }
       }
       // A mistyped option must not replace the text every agent gets.
-      if (rest[0]?.startsWith('--')) throw usage(`${line}: ${rest[0]} is not an option of it; put a text that starts that way in a file.`);
+      const stray = rest.length > 1 || rest[0]?.startsWith('--') ? rest.find((word) => word.startsWith('--')) : undefined;
+      if (stray) throw usage(`${line}: ${stray} is not an option of it; quote the text, or put it in a file.`);
       if (!text.trim()) throw usage(`${line}: the text is empty; --clear removes the instructions.`);
-      return update({ id, instructions: text }, 'Instructions saved: agents get them with every artifact in the folder.');
+      return replace(text, 'Instructions saved: agents get them with every artifact in the folder.');
     }
     case 'home': {
       const [id, artifact] = args;

@@ -98,7 +98,7 @@
 open-artifacts folder create "Q3 复盘" --description "数据和幻灯片" --project .   # 这个项目的作品
 open-artifacts folder create "试验" --session <id> --harness claude-code --follow auto
 open-artifacts folder describe <id> "它是做什么的"      # 文字为空就清掉简介
-open-artifacts folder instructions <id> "使用公制单位"   # 或 --file rules.md，或 --clear；不带文字：显示生效的指令
+open-artifacts folder instructions <id> "使用公制单位"   # 或 --file rules.md，或 --clear（会打印被替换的文字）；不带文字：显示生效的指令
 open-artifacts folder home <id> <artifact>              # 或者：none
 open-artifacts folder ref <id> <artifact> --role specification [--at 1]   # 加上它，或者移动它 / 改它的角色
 open-artifacts folder unref <id> <artifact>…            # 作品本身不会被改动

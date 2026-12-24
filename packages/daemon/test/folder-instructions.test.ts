@@ -116,10 +116,11 @@ test('open-artifacts folder instructions: writes, from a file too, shows what ap
   assert.match(await cli(sub.id), /from the folder above Cli [\s\S]*owner of this library folder[\s\S]*\| Be brief/);
   assert.equal((await cli(sub.id, '--json')).folder_instructions.text, 'Be brief');
   writeFileSync(join(workspace, 'rules.md'), '\uFEFF# Rules\n- one\n');
-  assert.match(await cli(top.id, '--file', 'rules.md'), /\| # Rules\n {2}\| - one/);
+  assert.match(await cli(top.id, '--file', 'rules.md'), /They replace:\n {2}\| Be brief[\s\S]*\| # Rules\n {2}\| - one/);
+  assert.equal((await cli(top.id, 'Be brief', '--json')).replaced_instructions, '# Rules\n- one');
   await assert.rejects(cli(top.id, 'text', '--clear'), { code: 'invalid_argument' });
   await assert.rejects(cli(top.id, '  '), { code: 'invalid_argument' });
   assert.match(await cli(top.id, '--clear'), /cleared/);
-  await assert.rejects(cli(top.id, '--flie', 'rules.md'), /not an option/);
+  for (const args of [['--flie', 'rules.md'], ['Be brief', '--flie', 'rules.md']]) await assert.rejects(cli(top.id, ...args), /not an option/);
   assert.match(await cli(top.id), /No instructions here/);
 });

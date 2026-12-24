@@ -163,7 +163,7 @@ A folder of your computer's library can carry more than a name. Each of these is
 open-artifacts folder create "Q3 review" --description "Numbers and the deck" --project .   # this project's artifacts
 open-artifacts folder create "Spike" --session <id> --harness claude-code --follow auto
 open-artifacts folder describe <id> "What it is for"     # empty text clears it
-open-artifacts folder instructions <id> "Use metric units"   # or --file rules.md, or --clear; alone: shows what applies
+open-artifacts folder instructions <id> "Use metric units"   # or --file rules.md, or --clear (prints the text it replaces); alone: shows what applies
 open-artifacts folder home <id> <artifact>               # or: none
 open-artifacts folder ref <id> <artifact> --role specification [--at 1]   # adds it, or moves it / changes its role
 open-artifacts folder unref <id> <artifact>…             # the artifacts themselves are not changed
