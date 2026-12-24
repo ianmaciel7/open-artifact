@@ -6,7 +6,8 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync, statSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseDeadline, waitForReleaseChecks } from './release-checks.mjs';
+import { githubReader, releaseDeadline, waitForReleaseChecks } from './release-checks.mjs';
+import { assertManualPromotionMain } from './promotion-main-guard.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 // The fifth argument is optional and no longer a gate: older build settings still pass a version ID there.
@@ -98,6 +99,10 @@ try {
     if (original.type === 'd1' && actual.id !== original.id) throw new Error('D1 binding changed.');
     if (original.type === 'durable_object_namespace' && actual.namespace_id !== original.namespace_id) throw new Error('Durable Object namespace changed: ' + original.name);
     if (original.type === 'plain_text' && actual.text !== original.text) throw new Error('Runtime variable changed: ' + original.name);
+  }
+  // Guarded direct promotion only: legacy builds keep their existing gate.
+  if (process.env.OA_MANUAL_PROMOTION === '1') {
+    await assertManualPromotionMain({ github: githubReader({ deadline: Date.now() + 30_000 }), repo: repository(), sha, env: process.env });
   }
   await assertActiveVersion();
   run('versions', 'deploy', version + '@100%', '--yes');

@@ -1,0 +1,11 @@
+import { assertManualPromotionMain as run } from '../deploy/cloudflare/promotion-main-guard.mjs';
+import assert from 'node:assert/strict';
+const sha='a'.repeat(40),repo='ianmaciel7/open-artifact',env={OA_MANUAL_PROMOTION:'1',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REF:'refs/heads/main',GITHUB_RUN_ATTEMPT:'1',REQUESTED_SHA:sha,GITHUB_SHA:sha};
+const head={object:{sha,type:'commit'}};
+const call=(changes={},answer=head)=>run({github:async()=>answer,repo,sha,env:{...env,...changes}});
+await call();
+for(const changes of [{OA_MANUAL_PROMOTION:undefined},{GITHUB_REF:'refs/pull/1/merge'},{GITHUB_RUN_ATTEMPT:'2'}]) await assert.rejects(call(changes));
+await assert.rejects(call({}, {object:{sha:'b'.repeat(40),type:'commit'}}));
+await assert.rejects(call({},{}));
+await assert.rejects(run({github:async()=>{throw Error('503')},repo,sha,env}));
+console.log('manual guard: 7/7');
