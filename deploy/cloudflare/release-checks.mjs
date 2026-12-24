@@ -32,6 +32,8 @@ const WAIT_UNKNOWN_START = 8 * MINUTE;
 // two, so even a wait of 17.5 minutes stays under 50.
 const POLL_INTERVAL = 45_000;
 const REQUEST_TIMEOUT = 30_000;
+// The look taken at the deadline itself still gets this long to be answered.
+const LAST_REQUEST_TIMEOUT = 10_000;
 
 /** When to stop waiting, from the time the repository was checked out (the build's start, near enough). */
 export function releaseDeadline(checkedOutAt, now) {
@@ -60,7 +62,7 @@ export function githubReader({ deadline, fetch = globalThis.fetch, sleep = pause
       try {
         const response = await fetch('https://api.github.com' + path, {
           headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'open-artifacts-release' },
-          signal: AbortSignal.timeout(Math.max(1000, Math.min(REQUEST_TIMEOUT, deadline - now()))),
+          signal: AbortSignal.timeout(Math.max(LAST_REQUEST_TIMEOUT, Math.min(REQUEST_TIMEOUT, deadline - now()))),
         });
         if (response.ok) return await response.json();
         problem = String(response.status);

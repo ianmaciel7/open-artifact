@@ -117,6 +117,17 @@ test('waits for checks that are running, and looks once more at the deadline', a
   assert.equal(never.minutes, 10);
 });
 
+test('the look at the deadline has time to be answered', async t => {
+  const timeouts = [];
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    timeouts.push(ms);
+    return new AbortController().signal;
+  });
+  await gate(() => pending);
+  assert.equal(timeouts[0], 30_000);
+  assert.equal(timeouts.at(-1), 10_000);
+});
+
 test('a check that ends badly while the gate waits is refused', async () => {
   for (const conclusion of ['cancelled', 'failure', 'skipped', 'timed_out', 'action_required']) {
     const seen = await gate((_, minutes) => (minutes < 3 ? pending : { ...valid, conclusion }));
