@@ -9,11 +9,17 @@
  * Design System's page makes) asks the daemon again first. So an artifact that turns read-only while its page is open
  * (a newer type release wrote it, `release-guard.ts`) has its next sync or save refused at once, with the refusal a
  * viewer gets, while its reads go on with the role they had and an editor who still may write writes as before.
+ *
+ * Answers that overlap (#381): an answer older than the newest one applied is dropped, so a late "writable" never
+ * undoes a newer "read-only"; and a write let through is checked again just before it writes, after any wait. When
+ * the daemon cannot be asked, a write to a daemon's artifact is refused (`503 unavailable`, retryable) and nothing is
+ * written; reads go on, and a server with no daemon (the standalone CLI) writes as before.
  */
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -297,5 +303,191 @@ describe('the page’s design system copy route', () => {
       assert.equal((await post(opened.url, body)).status, 400, JSON.stringify(body));
     }
     assert.equal(await copy('Bad'), OLD);
+  });
+});
+
+describe('a design system write while the daemon’s answers overlap or fail (#381)', () => {
+  let dir: string;
+  let server: TypeServer;
+  /** What the daemon answers now, unless held: an answer, or an error it throws. */
+  let answer: { read_only?: boolean } | Error = { read_only: false };
+  /** Held answers: the server's questions waiting, oldest first, until the test answers them. */
+  let holding = false;
+  const held: Array<(answer: { read_only?: boolean } | Error) => void> = [];
+  const daemon = {
+    artifact: async () => {
+      const now = holding ? await new Promise<{ read_only?: boolean } | Error>((resolve) => held.push(resolve)) : answer;
+      if (now instanceof Error) throw now;
+      return now;
+    },
+    wake: async () => ({ status: 'queued', via: 'inbox' }),
+    presence: async () => ({ presence: 'none', canSend: false, canSendSession: false, busy: false, agentName: 'Agent' }),
+    touch: async () => ({}),
+  } as unknown as TypeApiLike;
+
+  const note = (text: string) => ({ 'project/notes.md': { content: text } });
+  const publish = (page: string, files: Record<string, unknown>): Promise<Response> =>
+    fetch(new URL('_api/publish', page), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client: 'page', files }) });
+  const role = async (page: string): Promise<string> => ((await (await fetch(new URL('_api/session', page))).json()) as { viewer: { role: string } }).viewer.role;
+  const notes = (root: string): Promise<string | null> => readFile(join(root, 'project', 'notes.md'), 'utf8').catch(() => null);
+  /** Waits until the server has `n` questions held. */
+  async function waitHeld(n: number): Promise<void> {
+    for (let i = 0; i < 400 && held.length < n; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(held.length, n, `${n} questions held`);
+  }
+  async function system(name: string): Promise<string> {
+    const root = join(dir, name);
+    await mkdir(join(root, 'project'), { recursive: true });
+    await writeFile(join(root, 'project', 'design-system.json'), JSON.stringify({ title: name, namespace: name }));
+    return root;
+  }
+  async function assetsDir(): Promise<string> {
+    const assets = join(dir, 'assets');
+    await mkdir(join(assets, 'editors', 'design-system'), { recursive: true });
+    await writeFile(join(assets, 'editors', 'design-system', 'index.html'), '<!doctype html><title>design-system</title>');
+    await mkdir(join(assets, 'shell'), { recursive: true });
+    await writeFile(join(assets, 'shell/index.html'), '<script>window.boot = /*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'support.js'), '/* runtime */');
+    return assets;
+  }
+
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-recheck-'));
+    server = createTypeServer({ assetsDir: await assetsDir(), secret: 'test-secret', idleMs: 0, daemon, lanAddresses: () => [] });
+    await server.listen();
+  });
+
+  after(async () => {
+    await server.stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('a late "writable" answer older than a newer "read-only" one is dropped: the page stays a viewer’s', async () => {
+    const root = await system('Race');
+    const opened = await server.open({ id: 'art_race', root, type: 'design-system', title: 'Race' });
+    holding = true;
+    try {
+      const older = publish(opened.url, note('older'));
+      await waitHeld(1);
+      const newer = publish(opened.url, note('newer'));
+      await waitHeld(2);
+      // The newer question is answered first (read-only), the older one after (writable).
+      held[1]!({ read_only: true });
+      const refused = await newer;
+      assert.equal(refused.status, 403);
+      assert.equal(((await refused.json()) as { code: string }).code, 'not_writer');
+      held[0]!({ read_only: false });
+      const late = await older;
+      assert.equal(late.status, 403, 'the older answer does not let its write through');
+      assert.equal(((await late.json()) as { code: string }).code, 'not_writer');
+    } finally {
+      holding = false;
+      held.length = 0;
+    }
+    answer = { read_only: true };
+    try {
+      assert.equal(await role(opened.url), 'viewer', 'the late answer did not give the owner’s role back');
+      assert.equal(await notes(root), null, 'nothing was written');
+    } finally {
+      answer = { read_only: false };
+    }
+  });
+
+  it('a write let through is checked again just before it writes: read-only meanwhile, it is refused', async () => {
+    const root = await system('Boundary');
+    const opened = await server.open({ id: 'art_boundary', root, type: 'design-system', title: 'Boundary' });
+    // The first save is let through (writable), then waits for the rest of its body.
+    const body = JSON.stringify({ client: 'page', files: note('slow') });
+    const target = new URL('_api/publish', opened.url);
+    const slow = new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = httpRequest(target, { method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => (text += chunk));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text }));
+      });
+      req.on('error', reject);
+      req.write(body.slice(0, 5));
+      holding = true;
+      void waitHeld(1)
+        .then(() => {
+          held.shift()!({ read_only: false });
+          return new Promise((resolve) => setTimeout(resolve, 50));
+        })
+        .then(async () => {
+          // Meanwhile another save learns it is read-only now.
+          const other = publish(opened.url, note('other'));
+          await waitHeld(1);
+          held.shift()!({ read_only: true });
+          assert.equal((await other).status, 403);
+          holding = false;
+          req.end(body.slice(5));
+        })
+        .catch(reject);
+    });
+    try {
+      const done = await slow;
+      assert.equal(done.status, 403, done.body);
+      assert.equal((JSON.parse(done.body) as { code: string }).code, 'not_writer');
+      assert.equal(await notes(root), null, 'nothing was written');
+    } finally {
+      holding = false;
+      held.length = 0;
+      answer = { read_only: false };
+    }
+  });
+
+  it('the daemon cannot be asked: a write is refused (503, retryable) and nothing is written; a read still works', async () => {
+    const root = await system('Down');
+    const opened = await server.open({ id: 'art_down', root, type: 'design-system', title: 'Down' });
+    const saved = await publish(opened.url, note('one'));
+    assert.equal(saved.status, 200, await saved.text());
+    answer = new Error('connect ECONNREFUSED');
+    try {
+      const refused = await publish(opened.url, note('two'));
+      assert.equal(refused.status, 503);
+      const error = (await refused.json()) as { code: string; retryable?: boolean; message?: string; error?: { code: string; retryable?: boolean } };
+      const code = error.code ?? error.error?.code;
+      const retryable = error.retryable ?? error.error?.retryable;
+      assert.equal(code, 'unavailable');
+      assert.equal(retryable, true);
+      assert.equal(await notes(root), 'one', 'nothing was written');
+      const read = await fetch(new URL('_api/file?path=project/notes.md', opened.url));
+      assert.equal(read.status, 200, 'a read still works');
+      assert.equal(await read.text(), 'one');
+      assert.equal(await role(opened.url), 'owner', 'the role is unchanged');
+    } finally {
+      answer = { read_only: false };
+    }
+    const again = await publish(opened.url, note('three'));
+    assert.equal(again.status, 200, 'once the daemon answers again, the write goes through');
+    assert.equal(await notes(root), 'three');
+  });
+
+  it('an artifact the daemon does not know (opened by the CLI) writes as before', async () => {
+    const root = await system('Cli');
+    const opened = await server.open({ id: 'art_cli', root, type: 'design-system', title: 'Cli' });
+    answer = Object.assign(new Error('not found'), { code: 'not_found' });
+    try {
+      const saved = await publish(opened.url, note('cli'));
+      assert.equal(saved.status, 200, await saved.text());
+      assert.equal(await notes(root), 'cli');
+    } finally {
+      answer = { read_only: false };
+    }
+  });
+
+  it('a server with no daemon (the standalone CLI) writes as before', async () => {
+    const alone = createTypeServer({ assetsDir: join(dir, 'assets'), secret: 'test-secret', idleMs: 0, lanAddresses: () => [] });
+    await alone.listen();
+    try {
+      const root = await system('Alone');
+      const opened = await alone.open({ id: 'art_alone', root, type: 'design-system', title: 'Alone' });
+      const saved = await publish(opened.url, note('alone'));
+      assert.equal(saved.status, 200, await saved.text());
+      assert.equal(await notes(root), 'alone');
+    } finally {
+      await alone.stop();
+    }
   });
 });
