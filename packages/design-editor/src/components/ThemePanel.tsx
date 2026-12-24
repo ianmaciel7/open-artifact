@@ -3,6 +3,11 @@
  * (`project/ds/<folder>/` plus a `designSystems` record in canvas.json),
  * each with its colors, type styles, font families and scales.
  *
+ * With a system installed, a picker says which one the agent should use
+ * (#60): the default (no pick), one system, or No design system. It is kept
+ * on this device for this canvas and only goes into what is sent to the
+ * agent; this tab and the pickers keep listing every installed system.
+ *
  * Picking a color or a type style applies it to the selected elements
  * (colors as `var(--token, literal)`, styles as plain declarations). Each
  * system's copied README opens read-only.
@@ -18,10 +23,12 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { styleSelection } from '../services/commands.ts';
-import { confirmationStands, conflictingTokens, copyStatusLine, copyStatusView, latestRequest, readmePath, swatchValue, syncConfirmation, systemStylePatch, useDesignSystems, type CopyStatusError, type InstalledSystem } from '../services/design-systems.ts';
+import { confirmationStands, conflictingTokens, copyStatusLine, copyStatusView, currentSystemChoice, latestRequest, readmePath, swatchValue, syncConfirmation, systemChoice, systemStylePatch, useDesignSystems, type CopyStatusError, type InstalledSystem } from '../services/design-systems.ts';
+import { choiceFromValue, choiceValue, systemChoiceOptions } from '../lib/system-choice.ts';
+import type { SystemChoice } from '@openartifactsai/editor-kit';
 import { session } from '../services/session.ts';
 import { announce } from '../services/announce.ts';
-import { PButton, PNote, PRow, PSection, PSegments } from './fields.tsx';
+import { PButton, PNote, PRow, PSection, PSegments, PSelect } from './fields.tsx';
 import { Tip } from '@openartifactsai/editor-kit/react';
 import { boardsReached, elementGroupsOf } from '../lib/selection.ts';
 
@@ -278,6 +285,32 @@ function SystemCard({ system, target, onReadme, conflicting }: { system: Install
   );
 }
 
+/** Which installed system the agent should use, kept on this device for this canvas. */
+function AgentSystemPicker({ systems, missing }: { systems: readonly InstalledSystem[]; missing: readonly string[] }) {
+  const [choice, setChoice] = useState<SystemChoice | null>(null);
+  // Read again whenever what is installed changes: a pick whose system went is dropped.
+  useEffect(() => setChoice(currentSystemChoice()), [systems, missing]);
+  const options = useMemo(() => systemChoiceOptions(systems, missing), [systems, missing]);
+  return (
+    <PSection title="Design system for the agent">
+      <PRow label="Use">
+        <PSelect
+          className="flex-1"
+          aria-label="Design system the agent uses"
+          value={choiceValue(choice)}
+          options={options}
+          onChange={(value) => {
+            const next = choiceFromValue(value);
+            systemChoice().write(next);
+            setChoice(next);
+          }}
+        />
+      </PRow>
+      <PNote className="py-0.5">Tells the agent which system to use. Kept in this browser, for this canvas.</PNote>
+    </PSection>
+  );
+}
+
 /** The Theme tab body. */
 export function ThemePanel() {
   const systems = useDesignSystems((s) => s.systems);
@@ -321,6 +354,7 @@ export function ThemePanel() {
           ) : null}
         </PSection>
       )}
+      {systems.length || missing.length ? <AgentSystemPicker systems={systems} missing={missing} /> : null}
       {systems.map((system) => (
         <SystemCard key={system.namespace} system={system} target={target} conflicting={conflicting} onReadme={() => setReadme(system)} />
       ))}

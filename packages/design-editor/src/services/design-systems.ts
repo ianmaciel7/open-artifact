@@ -14,10 +14,11 @@
 
 import { useMemo } from 'react';
 import { create } from 'zustand';
-import { createSystemsLoader } from '@openartifactsai/editor-kit';
+import { createSystemsLoader, systemChoiceMemory, type SystemChoice, type SystemChoiceMemory } from '@openartifactsai/editor-kit';
 import type { DesignSystemRecord } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { DS_DIR, conflictingTokens, installedRecords, swatchValue, systemFromTokens, type InstalledSystem, type SystemColor, type SystemTextStyle } from '../lib/design-systems.ts';
+import { installedNamespaces } from '../lib/system-choice.ts';
 import { session } from './session.ts';
 
 export * from '../lib/design-systems.ts';
@@ -80,3 +81,26 @@ export function startDesignSystems(): void {
 
 /** The address of an installed copy's README (shown read-only in the Theme tab). */
 export const readmePath = (namespace: string): string => `${DS_DIR}${namespace}/README.md`;
+
+/* -------------------------------------------------------------------------- */
+/* The design system picked for the agent (#60)                                */
+/* -------------------------------------------------------------------------- */
+
+let choiceMemory: SystemChoiceMemory | null = null;
+
+/** This artifact's design system pick, remembered on this device (`systemChoiceMemory`, `@openartifactsai/editor-kit`). */
+export function systemChoice(): SystemChoiceMemory {
+  choiceMemory ??= systemChoiceMemory(session().artifact.id);
+  return choiceMemory;
+}
+
+/**
+ * The pick, checked against the systems installed now (a pick whose system is
+ * no longer installed is dropped). `null`: no pick, or the systems are not read
+ * yet (nothing is dropped before they are).
+ */
+export function currentSystemChoice(): SystemChoice | null {
+  const { systems, missing, loaded } = useDesignSystems.getState();
+  if (!loaded) return null;
+  return systemChoice().read(installedNamespaces(systems, missing));
+}
