@@ -105,6 +105,37 @@ function outlineRoom(element: Element): number {
   return element === element.ownerDocument.body ? 0 : outlineReach(elementOutline(element));
 }
 
+/**
+ * Runs a drawing of a whole page with its root as a browser shows it. On a page the root's (or the body's) background
+ * fills the window, and what the root hides is what leaves the window; drawn as shapes, both would be the root's own
+ * box, which is as tall as what flows in it: nothing, for a page of placed layers.
+ */
+async function asCanvas<T>(page: Document, height: number, run: () => Promise<T>): Promise<T> {
+  const { documentElement: root, body } = page;
+  const saved = [root, body].map((element) => [element, element.getAttribute('style')] as const);
+  const paint = (element: Element) => {
+    const style = page.defaultView!.getComputedStyle(element);
+    return { image: style.backgroundImage, color: style.backgroundColor, style };
+  };
+  const own = paint(root);
+  if (own.image === 'none' && /^(transparent|rgba\(.*, 0\))$/.test(own.color)) {
+    const from = paint(body).style;
+    for (const name of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'background-clip']) root.style.setProperty(name, from.getPropertyValue(name), 'important');
+    body.style.setProperty('background', 'none', 'important');
+  }
+  root.style.setProperty('overflow', 'visible', 'important');
+  root.style.setProperty('scrollbar-width', 'none', 'important');
+  root.style.setProperty('min-height', `${height}px`, 'important');
+  try {
+    return await run();
+  } finally {
+    for (const [element, style] of saved) {
+      if (style === null) element.removeAttribute('style');
+      else element.setAttribute('style', style);
+    }
+  }
+}
+
 /** What {@link captureSvg} draws besides the element. */
 interface SvgCapture {
   /** The fonts the drawing carries (one that is rasterized); none by default, and no address of one either. */
@@ -128,7 +159,7 @@ export function captureSvg(element: Element, { fontCss = '', artboard }: SvgCapt
   if (artboard) {
     const page = element.ownerDocument;
     // From its top, also while its content is scrolled on the canvas.
-    return inTurn(() => draw(page.documentElement, { x: -page.defaultView!.scrollX, y: -page.defaultView!.scrollY, ...artboard }));
+    return inTurn(() => asCanvas(page, artboard.height, () => draw(page.documentElement, { x: -page.defaultView!.scrollX, y: -page.defaultView!.scrollY, ...artboard })));
   }
   return withoutTransform(element, () => {
     const rect = element.getBoundingClientRect();

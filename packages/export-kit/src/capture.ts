@@ -251,16 +251,16 @@ const PICTURE_TIMEOUT = 10_000;
  * Puts the drawing's pictures in it, as data. dom-to-svg does it for photos only: it redraws a picture that is an SVG
  * from its computed style, which a drawing in no window has none of, and the picture is gone. They are out of the
  * drawing meanwhile, so it leaves them alone; the function returned puts them back. One that cannot be read keeps no
- * address.
+ * address. `base`: the page's, which an `<image>` of its own may name its picture from.
  */
-async function embedPictures(root: Element): Promise<() => void> {
+async function embedPictures(root: Element, base: string): Promise<() => void> {
   const pictures = await Promise.all(
     Array.from(root.getElementsByTagNameNS(SVG_NS, 'image')).map(async (image) => {
       const address = image.getAttributeNS(XLINK_NS, 'href') ?? image.getAttribute('href');
       if (address && !address.startsWith('data:')) {
         let data: string | null = null;
         try {
-          const answer = await fetch(address, { signal: AbortSignal.timeout(PICTURE_TIMEOUT) });
+          const answer = await fetch(new URL(address, base), { signal: AbortSignal.timeout(PICTURE_TIMEOUT) });
           if (answer.ok) data = await blobToDataUrl(await answer.blob());
         } catch {
           // left out
@@ -385,7 +385,7 @@ export async function elementSvg(element: Element, area?: CaptureArea, options: 
   // dom-to-svg's own rules sit in the first <style>; emptied, there is nothing for it to download a second time.
   const fontStyle = options.fontCss === undefined ? null : Array.from(doc.documentElement.children).find((child) => child.localName === 'style');
   if (fontStyle) fontStyle.textContent = '';
-  const back = await embedPictures(doc.documentElement);
+  const back = await embedPictures(doc.documentElement, element.ownerDocument.baseURI);
   await inlineResources(doc.documentElement);
   back();
   if (fontStyle) fontStyle.textContent = options.fontCss!;
