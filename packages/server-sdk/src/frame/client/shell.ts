@@ -2136,6 +2136,8 @@ type Any = any;
     /** The button that puts a comment on the page, whatever tab is shown. */
     comment: null as HTMLButtonElement | null,
     open: false,
+    /** The panel is this viewer's, as far as this shell last heard. */
+    granted: false,
     /** Says the times shown again ({@link tickDev}). */
     tick: null as ReturnType<typeof setInterval> | null,
     /** Numbers the reads: only the latest one draws. */
@@ -2613,13 +2615,20 @@ type Any = any;
       for (const id of [...dev.waiting.keys()]) dropDevWait(id);
       dev.kept.clear();
       closeDev(false);
+      // How much waited is not this viewer's any more, nor is an answer still on its way; given back, it is read anew.
+      dev.granted = false;
+      dev.tally.duvidas++;
+      dev.tally.andamento++;
+      dev.totals.clear();
+      syncDevCounts();
       if (dev.button) dev.button.hidden = true;
       return devTell();
     }
     // Open when the page was last left: open again, and the focus stays where it is. Not on a narrow window, where it
     // would come back over the whole page.
-    if (!dev.button) {
-      const wasOpen = buildDev();
+    const wasOpen = !dev.button && buildDev();
+    if (!dev.granted) {
+      dev.granted = true;
       dev.stale.add(DEV_DUVIDAS).add(DEV_ANDAMENTO);
       if (wasOpen && !devNarrow()) openDev(false);
       else loadDevCounts();

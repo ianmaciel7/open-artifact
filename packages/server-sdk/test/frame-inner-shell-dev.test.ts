@@ -831,6 +831,38 @@ describe('the Dev panel: none, failed, refused, and changes', () => {
     assert.equal(reads(), before, 'a later change of the collection asks the server nothing');
   });
 
+  it('taken away and given back while closed, the button counts anew; an answer on its way from before is not taken', async () => {
+    let list = [ask(1), ask(2), ask(3)];
+    let hold = false;
+    const held: (() => void)[] = [];
+    const shell = await innerShell({
+      dev: { duvidas: true },
+      duvidas: (url) => {
+        const answer = pagesOf(() => list, 50)(url);
+        return hold ? new Promise((resolve) => held.push(() => resolve(answer))) : answer;
+      },
+    });
+    const button = shell.button()!;
+    await shell.until(() => button.textContent === 'Dev 3', 'the number');
+    // A read is on its way when the panel is taken away.
+    hold = true;
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => held.length === 1, 'the read');
+    const given = shell.session.dev;
+    delete shell.session.dev;
+    shell.event({ t: 'rewired', brokerGen: 4, caps: [], reason: 'files' });
+    await shell.until(() => !button.shown, 'the button to go');
+    assert.equal(button.textContent, 'Dev', 'no number is left');
+    hold = false;
+    list = [ask(1)];
+    shell.session.dev = given;
+    shell.event({ t: 'rewired', brokerGen: 5, caps: [], reason: 'files' });
+    await shell.until(() => button.shown && button.textContent === 'Dev 1', 'the number as it is now');
+    held[0]!();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(button.textContent, 'Dev 1');
+  });
+
   it('reads the open list again when a question changes, and only then', async () => {
     let list = [ask(1), ask(2)];
     const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => list, 50) });
