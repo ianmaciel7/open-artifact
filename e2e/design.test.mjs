@@ -3,6 +3,7 @@
 // canvas.json the editor must leave alone.
 //
 import assert from 'node:assert/strict';
+import { screenshots } from './lib/browser.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer } from 'node:http';
@@ -22,6 +23,7 @@ const T = { timeout: 90000 };
 // design-3.test.mjs import it as `design.test.mjs?part=2` and `?part=3` (see editorSuite in lib/editor.mjs).
 const PART = { index: Number(new URL(import.meta.url).searchParams.get('part') ?? 1), of: 3 };
 const BOARD = 'project/Main.dc.html';
+const shots = screenshots();
 const canvasOf = root => JSON.parse(fs.readFileSync(path.join(root, 'project', 'canvas.json'), 'utf8'));
 /**
  * Ctrl+wheel from zoom `from` to `to` at (x, y): one wheel event zooms by exp(-deltaY × 0.01), at most 1.25× (zooming
@@ -5514,6 +5516,50 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally {
         await page.close();
       }
+    });
+
+    it('⇧G and Show grids in the zoom menu show the grid of every artboard at once, and write nothing', T, async () => {
+      const { root, url } = await ctx.openNew('show-grids', (_ctx, root) => {
+        copyFixture('design', root);
+        const index = canvasOf(root);
+        const main = index.boards['Main.dc.html'];
+        // One with a grid of its own that is turned off, and two with none.
+        Object.assign(main, { x: 0, y: 0, w: 1280, h: 800, guides: [{ kind: 'rows', count: 6, gutter: 16, hidden: true }] });
+        const html = fs.readFileSync(path.join(root, BOARD), 'utf8');
+        for (const [name, w, x] of [['Tablet', 768, 1360], ['Phone', 390, 2210]]) {
+          fs.writeFileSync(path.join(root, 'project', `${name}.dc.html`), html);
+          index.boards[`${name}.dc.html`] = { x, y: 0, w, h: 800, title: name };
+          index.order?.push(`${name}.dc.html`);
+        }
+        fs.writeFileSync(path.join(root, 'project', 'canvas.json'), JSON.stringify(index, null, 2));
+      });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelectorAll('[data-board-title]').length >= 3`, settle: 1200 });
+      const file = () => fs.readFileSync(path.join(root, 'project', 'canvas.json'), 'utf8');
+      const drawn = board => `document.querySelector('[data-board-chrome="${board}.dc.html"] [data-layout-guide]')?.dataset.layoutGuide ?? ''`;
+      const all = `[${['Main', 'Tablet', 'Phone'].map(drawn).join()}].join()`;
+      try {
+        const before = file();
+        assert.equal(await page.evaluate(all), ',,');
+        await shots(page, 'grids-before.png');
+        await page.press('g', { shift: true });
+        assert.ok(await page.waitFor(`${all} === 'rows,columns,columns'`, 5000), await page.evaluate(all));
+        // Each over its own artboard and no further, at this zoom and at the next.
+        const over = `[...document.querySelectorAll('[data-board-chrome]')].map(el => { const a = el.getBoundingClientRect(), b = el.querySelector('[data-layout-guide]').parentElement.getBoundingClientRect(); return Math.max(Math.abs(a.left - b.left), Math.abs(a.right - b.right), Math.abs(a.bottom - b.bottom)) < 1.5; }).join()`;
+        assert.equal(await page.evaluate(over), 'true,true,true');
+        await shots(page, 'grids-after.png');
+        await page.press('g', { shift: true });
+        assert.ok(await page.waitFor(`${all} === ',,'`, 5000));
+        await clickOn(page, `[...document.querySelectorAll('button')].find(b => /^Zoom \\d+%$/.test(b.getAttribute('aria-label') ?? ''))`, 'the zoom menu');
+        const item = `[...document.querySelectorAll('[role^=menuitem]')].find(el => el.textContent.includes('Show grids'))`;
+        assert.ok(await page.waitFor(item, 5000));
+        await new Promise(done => setTimeout(done, 400));
+        await shots(page, 'grids-menu.png');
+        await clickOn(page, item, 'Show grids');
+        assert.ok(await page.waitFor(`${all} === 'rows,columns,columns'`, 5000));
+        await new Promise(done => setTimeout(done, 1500));
+        assert.equal(file(), before, 'the canvas file is as it was');
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
     });
 
     it('Copy as SVG and Copy as PNG draw an element’s outline, and leave the page as it was', T, async () => {
