@@ -284,6 +284,36 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal(script.body, '/* shell.js */');
   });
 
+  it("says in Server-Timing how long each phase of a page's answer took, names and durations only (#285)", async () => {
+    const PHASES = ['enter', 'boot', 'place', 'open', 'answer', 'total'];
+    const phasesOf = (answer: Answer): string[] => {
+      const header = answer.headers.get('server-timing');
+      assert.ok(header, `a Server-Timing header (HTTP ${answer.status})`);
+      const entries = header.split(', ');
+      for (const entry of entries) assert.match(entry, /^[a-z][a-z0-9-]*;dur=\d+(\.\d)?$/, entry);
+      return entries.map((entry) => entry.split(';')[0]!);
+    };
+    const path = await shellPath(page, user(ada), 'owner');
+    // The inner shell's document, one of its files, and its session: each through the artifact's object.
+    for (const rest of ['', 'shell.js', 'api/frame/session']) {
+      const answer = await at(page, contentHost(page.id), `${path}${rest}`);
+      assert.equal(answer.status, 200, answer.body);
+      assert.deepEqual(phasesOf(answer), PHASES, rest || 'the document');
+    }
+    // The page's own files, on its page host.
+    const { host, ver } = await pageHostFor(page, user(bob), 'viewer');
+    const file = await at(page, host, `/_f/${ver}/app.js`);
+    assert.equal(file.status, 200, file.body);
+    assert.deepEqual(phasesOf(file), PHASES);
+    // A refusal says nothing about how long finding out took; nor does the redirect to the trailing slash.
+    const refused = await at(page, contentHost(page.id), '/page/not-a-token/shell.js');
+    assert.equal(refused.status, 403);
+    assert.equal(refused.headers.get('server-timing'), null);
+    const bare = await at(page, contentHost(page.id), path.slice(0, -1));
+    assert.equal(bare.status, 302);
+    assert.equal(bare.headers.get('server-timing'), null);
+  });
+
   it('gives each role its level; one page host per principal, a guest\'s too, kept in the object\'s index', async () => {
     const levels: Array<[Principal, ArtifactRole, boolean, boolean, boolean]> = [
       [user(ada), 'owner', true, true, true],

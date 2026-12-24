@@ -38,7 +38,8 @@ the other pages.
     `"/_blob/<id>"` (an uploaded woff2/woff/ttf/otf, Creating's step 2) or
     `"project/ds/<folder>/<path>"` (below); a rule broken: the entry is ignored, and a family that is
     not here, not a basic face and not generic is dropped from every `font-family`
-    (`reference/fonts.md`). Basic/generic faces need no entry.
+    (`reference/fonts.md`). Basic/generic faces need no entry. A face only `style.theme.original` names is
+    the page's, for its Original look: keep it while there is room.
   - `designSystems`: installed design systems, at most 4 (below).
   - `attachments`, `style` and any other key: the page's; keep them as they are.
   - Keys are written in a fixed order (`v`, `createdOnFiles`, `lists`, `format`, `title`, `size`,

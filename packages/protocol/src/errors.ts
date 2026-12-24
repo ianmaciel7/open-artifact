@@ -103,6 +103,11 @@ export type OpenArtifactsErrorCode =
    */
   | 'folder_home_invalid'
   | 'folder_description_invalid'
+  | 'folder_instructions_invalid'
+  /** A hand-off note (`folder-notes.ts`): not one, holding a credential, or written over one that is not there now. */
+  | 'folder_note_invalid'
+  | 'folder_note_secret'
+  | 'folder_note_stale'
   | 'folder_shared'
   | 'folders_unsupported'
   | 'quota_exceeded'

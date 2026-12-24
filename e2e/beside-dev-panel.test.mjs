@@ -275,7 +275,7 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
   it('a counter takes the person to its part of the work, and back to the first card', T, async () => {
     await open();
     assert.deepEqual(await run("[...document.querySelectorAll('.dev-count')].map(b => b.textContent)"), ['4 Para você', '1 Esperando você', '1 Fazendo', '2 Na fila', '6 Feito']);
-    assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 4', 'Notas', 'Andamento 1']);
+    assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 4', 'Comentários', 'Andamento 1']);
     await press('#devCount-feito');
     await until("document.querySelectorAll('.dev-group').length === 4");
     assert.equal(await focus(), 'group:feito');

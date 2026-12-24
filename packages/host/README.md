@@ -454,7 +454,7 @@ token; every write from the app origin only):
 | --- | --- | --- |
 | `GET folders` | `{ folders, limits }`: their own folders, the folders shared with them (or whose link they opened), and the folders inside those. A `FolderView` has `role`, `owner` (when it is someone else's), `shared`, `can`, `home` (the home page's artifact id, or `null`) and `description` (when set). | signed in |
 | `POST folders.create` `{ name, parentId? }` | 201 `{ folder }`. In someone else's folder, the folder is made in the owner's tree. | the owner; an editor of the parent |
-| `POST folders.update` `{ id, name?, pinned?, description?, home?, etag? }` | Rename; pin is each person's own; `description` (plain text, at most 2,000 code points, empty clears it; 400 `folder_description_invalid`); `home` (an artifact directly in the folder, outside the trash, that the asker can open, or `null`; 400 `folder_home_invalid`). The home is cleared when its artifact is moved out, trashed or deleted. | rename, description, home: the owner; pin: anyone with a role |
+| `POST folders.update` `{ id, name?, pinned?, description?, instructions?, home?, etag? }` | Rename; pin is each person's own; `instructions` (plain text for agents, at most 8,000 code points, empty clears it; only the person whose folder it is, not an admin; 400 `folder_instructions_invalid`); `description` (plain text, at most 2,000 code points, empty clears it; 400 `folder_description_invalid`); `home` (an artifact directly in the folder, outside the trash, that the asker can open, or `null`; 400 `folder_home_invalid`). The home is cleared when its artifact is moved out, trashed or deleted. | rename, description, home: the owner; pin: anyone with a role |
 | `POST folders.delete` `{ id, etag?, contents? }` | `contents: 'up'` moves what it holds up a level (an artifact someone else put in goes back to its owner's top level when the folder was at the top); the folder's shares and links go with it. | the owner |
 | `POST folders.move` `{ kind, id, to, from?, confirm? }` | An artifact (its owner moves it, into a folder that takes artifacts from them) or a folder (its owner, inside their own tree). A move that changes who can open something is answered 409 `move_preview_required` with the `preview` until `confirm` is that preview's `digest`, and 409 `move_preview_stale` with the new preview when it no longer is. | see left |
 | `GET folder.share?id=` | `FolderShareView`: links by role (all of them for the owner; others see only a link that works and gives no more than their own role), the share (`cloud`), and the shared folders above (`inherited`, the nearest first, only those the asker has a role on), `people`, the kinds `OA_SHARE_PEOPLE` allows when it leaves one out (as `ShellCloud.people`), and `guests`: for the owner, the guests of its links and the signed-in people who came in by one (as an artifact's Share view lists them, `online` always `false`; a signed-in person's id is `<link id>.<user id>`), for anyone else `[]`. The owner's first look makes the three role links. | any role |
@@ -495,10 +495,18 @@ has a role on that folder, else `null`.
   skipped without an error). `link.folders.stop` makes the folder restricted (no shares,
   links off) and forgets the keys of it and its subfolders. `link.folder.share` reads and changes the sharing of the
   caller's own folders as `folder.share` does.
+- **Hand-off notes** (`core/app/folder-notes.ts`, `folder_notes`). One plain text a folder (at most 4,000 code points), not
+  inherited. Written only by the folder's own owner and agents of theirs (not an admin): MCP `ArtifactFolders`
+  `set_note`, and the Link's `folder.note` (`GET ?id=[&all=1]`, `POST {id, text, follows}`; `link.hello` says
+  `features.folderNotes`; the `link` scope). `follows` names the current note (`none`: there is none), checked in the
+  statement that writes; another one there is 409 `folder_note_stale` with it in `current`. Whoever has a role on the
+  folder reads the current one; its owner the last 20 (`list_notes`). A text that plainly holds a credential is 400
+  `folder_note_secret`. Deleting the folder deletes them.
 - **Plugins.** The guards `folder.share` and `folder.move` (with `via`: `site` or `link`) and `folder.publish` (a linked
   computer's `link.folders`) ([Plugins](../../docs/plugins.md#guarded-actions)). A folder's sharing sends no
   `share.changed` or `share.invited` event; the audit log has `folder.create`, `folder.rename`, `folder.update`,
-  `folder.delete`, `folder.share`, `folder.join`, `folder.move`, `link.folders` and `link.folders.stop`.
+  `folder.delete`, `folder.share`, `folder.join`, `folder.move`, `folder.note` (never its text), `link.folders` and
+  `link.folders.stop`.
 - Cloudflare registers the same routes (`packages/host-cloudflare`).
 
 ## Getting artifacts onto the host
@@ -795,6 +803,9 @@ backup stop working.
     `access`, `boot` and `shell` (the last two at once) and `total`, in milliseconds, names and durations only. The
     browser's network panel shows them. Every page that opens has them, a public artifact opened signed out and a link
     guest's page included; a refusal, a redirect to sign in, a missing or a trashed artifact has none. A proxy that strips the header hides it.
+  - On a Cloudflare site, a page artifact's requests (the inner shell's, and its page host's) answer one too, from
+    `host-cloudflare/src/frames.ts`: `enter`, `boot`, `place`, `open`, `answer` and `total`, inside the artifact's
+    object (#285). A refusal, a redirect, an event stream or a socket has none.
 - **Live editing or presence does not work behind your own proxy.**
   - The proxy is not passing WebSocket upgrades (`Upgrade` and `Connection` headers).
 - **The library or Link updates arrive late.**

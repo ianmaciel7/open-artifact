@@ -9,7 +9,7 @@ Open Artifacts ships with **9 built-in artifact types**. Each type combines a pl
 | Type ID | Guide | Best for | Storage & folder marker | Imports | Exports | Uses Design System |
 | --- | --- | --- | --- | --- | --- | --- |
 | `slides` | [Slides](types/slides.md) | Presentations, pitch decks, talks, review decks | Project files (`project/deck.json`) | Images, video, fonts; a slide deck shared on claude.ai, from its link | PDF, PPTX, HTML, PNG from **Download** | Yes |
-| `design` | [Design](types/design.md) | UI screens, landing pages, app mockups, clickable prototypes, posters, print pieces | Project files (`project/canvas.json`) | Images, video, fonts, CSS/JS; a design canvas shared on claude.ai, from its link | PNG, JPEG, PDF, HTML (+ Figma capture, Entire project (.zip), split into numbered zips when large) | Yes |
+| `design` | [Design](types/design.md) | UI screens, landing pages, app mockups, clickable prototypes, posters, print pieces | Project files (`project/canvas.json`) | Images, video, fonts, CSS/JS; a design canvas shared on claude.ai, from its link | PNG, JPEG, PDF, SVG, HTML (+ Figma capture, Entire project (.zip), split into numbered zips when large) | Yes |
 | `design-system` | [Design System](types/design-system.md) | Brand books, design tokens, typography, live component previews, asset libraries | Project files (`project/design-system.json`) | Codebases, design files, brand assets; a design system shared on claude.ai, from its link | Installed by other types (auto-generates `tokens.css`, `manifest.json`, `api/`) | — (is the source) |
 | `whiteboard` | [Whiteboard](types/whiteboard.md) | Brainstorms, retros, flowcharts, architecture diagrams, mind maps, workshops | Live doc store (`db/board/meta.json`) | Images, SVGs, embeds | PNG, animated GIF and MP4 video of flowing arrows, board file (JSON) (+ `.zip` archive) | No |
 | `sheets` | [Sheets](types/sheets.md) | Budgets, trackers, schedules, record tables, financial models with live formulas | Workbook edit log (`sheet/sheet.json`) | CSV | XLSX, CSV (+ `.zip` archive) | No |
@@ -19,6 +19,7 @@ Open Artifacts ships with **9 built-in artifact types**. Each type combines a pl
 | `page` | [Page](types/page.md) | Small interactive pages no other type fits: widgets, tools, calculators, mini games, explainer pages, polls and checklists | The folder itself (`index.html`, capabilities in `.artifact.json`) | Any files the page loads; a page shared on claude.ai, from its link | — (publishes to a Node or Cloudflare site) | No |
 
 Design supports area comments that follow the reviewed part of a layout and tell your agent which elements were inside.
+Its version history can also show two versions side by side, each drawn with its own styles and tokens.
 
 ### Making one without an agent
 

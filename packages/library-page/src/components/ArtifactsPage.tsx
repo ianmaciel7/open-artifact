@@ -41,8 +41,8 @@ import { ChangelogFooter, ChangelogView, closeChangelog, useChangelog, VersionBa
 import { UpdatePanel } from '../updates.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
 import { composing, Dialog } from './Dialog.tsx';
-import { contextMenuAnchor, Menu, SubMenu, type MenuPoint } from './Menu.tsx';
-import { AccessBadge, BulkMoveDialog, DragPill, FolderCard, FolderDeleteDialog, FolderDescribeDialog, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
+import { contextMenuAnchor, Menu, NewTabItem, SubMenu, type MenuPoint } from './Menu.tsx';
+import { AccessBadge, BulkMoveDialog, DragPill, FolderCard, FolderDeleteDialog, FolderDescribeDialog, FolderInstructions, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
 import { FolderSharingDialog } from './FolderSharing.tsx';
 import { FolderStrips } from './FolderStrips.tsx';
 import { deleteBlocked, folderItemActs, folderItemMark } from '../folder-sharing.ts';
@@ -273,6 +273,7 @@ function ActionsMenu({
   onExtra,
   canDuplicate = false,
   canCopyArtifact = false,
+  newTabHref,
   move,
   inFolder,
 }: {
@@ -288,6 +289,8 @@ function ActionsMenu({
   canDuplicate?: boolean;
   /** Copy artifact to internal clipboard for pasting into a folder or root. */
   canCopyArtifact?: boolean;
+  /** The artifact's own address, where the host has one a browser tab can open. */
+  newTabHref?: string | null;
   /** Move to, with the host's folders: a panel beside the menu, or a dialog on a narrow page. */
   move?: { narrow: boolean; panel: ReactNode; openDialog(): void };
   /**
@@ -335,6 +338,7 @@ function ActionsMenu({
         return true;
       }}
     >
+      {newTabHref && <NewTabItem href={newTabHref} label={t('action.openNewTab')} anchor={anchor} onClose={onClose} onEnter={() => setOpen(null)} />}
       {item('pin', ICON.pin, t(artifact.pinned ? 'action.unpin' : 'action.pin'), 'P')}
       {acts.rename && item('rename', ICON.rename, t('action.rename'), 'R')}
       {item('copy', ICON.link, t('action.copy'), 'C')}
@@ -1157,6 +1161,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const folderAt = usePage((s) => (hasFolders ? s.folder : null));
   const folderDialog = usePage((s) => s.folderDialog);
   const folderLinks = usePage((s) => s.folderLinks);
+  const newTabLink = usePage((s) => s.newTabLink);
   const folderShare = usePage((s) => s.folderShare);
   const moveConfirm = usePage((s) => s.moveConfirm);
   const localFolders = usePage((s) => s.localFolders);
@@ -1182,7 +1187,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const {
     reload, watchEvents, watchThumbnails, setFilters, setQuery, setLayout, openDialog, closeDialog, open, create, createIn, pin, rename, copyLink, duplicate, copyArtifact, pasteArtifact, share, remove,
     openFolder, openFolderDialog, closeFolderDialog, createFolder, renameFolder, pinFolder, removeFolder, move, copyFolderLink, shareFolder, confirmMove, cancelMove,
-    describeFolder, setFolderHome, setFolderFollow, setExcluded, folderFromProject,
+    describeFolder, instructFolder, setFolderHome, setFolderFollow, setExcluded, folderFromProject,
     setSelected, clearSelection, toggleSelected, selectRange, selectAllVisible, openBulkDialog, closeBulkDialog, bulkPin, bulkMove, bulkRemove,
   } = usePage((s) => s);
   const hasNativeDuplicate = typeof api.duplicate === 'function';
@@ -2114,6 +2119,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
                     {current.description}
                   </p>
                 )}
+                <FolderInstructions folder={current} folders={folders} t={t} />
                 {localFolders && <FolderStrips folder={current} byId={index.byId} t={t} />}
               </>
             )
@@ -2322,6 +2328,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           t={t}
           onClose={closePopup}
           extra={cardActions}
+          newTabHref={actionsFor.openable ? newTabLink({ kind: 'artifact', id: actionsFor.id }) : null}
           canDuplicate={canDuplicateArtifact(actionsFor)}
           canCopyArtifact={canCopyArtifactFor(actionsFor)}
           {...(inFolderActs(actionsFor) ? { inFolder: inFolderActs(actionsFor)! } : {})}
@@ -2416,6 +2423,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           t={t}
           pinToSidebar={pinToSidebar}
           links={folderLinks}
+          newTabHref={newTabLink({ kind: 'folder', id: folderFor.id })}
           share={folderShare}
           local={localFolders}
           pasteLabel={
@@ -2437,6 +2445,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
             } else if (what === 'share') shareFolder(folderFor);
             else if (what === 'rename') openFolderDialog({ kind: 'rename', id: folderFor.id });
             else if (what === 'describe') openFolderDialog({ kind: 'describe', id: folderFor.id });
+            else if (what === 'instruct') openFolderDialog({ kind: 'instruct', id: folderFor.id });
             else if (what === 'move') openFolderDialog({ kind: 'move', what: { kind: 'folder', id: folderFor.id } });
             else openFolderDialog({ kind: 'delete', id: folderFor.id });
           }}
@@ -2478,6 +2487,9 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           onClose={closeFolderDialog}
           onDelete={() => removeFolder(dialogFolder)}
         />
+      )}
+      {folderDialog?.kind === 'instruct' && dialogFolder && (
+        <FolderDescribeDialog folder={dialogFolder} what="instructions" t={t} returnFocus={dialogAnchor.current} onClose={closeFolderDialog} onSave={(text, opened) => instructFolder(opened, text)} />
       )}
       {folderDialog?.kind === 'describe' && dialogFolder && (
         <FolderDescribeDialog folder={dialogFolder} t={t} returnFocus={dialogAnchor.current} onClose={closeFolderDialog} onSave={(text) => describeFolder(dialogFolder, text)} />

@@ -17,7 +17,7 @@ import { createComments } from '@openartifactsai/editor-kit';
 import type { CommentThread, JsonRecord } from '@openartifactsai/runtime';
 import { toast } from '@openartifactsai/ui';
 import { create } from 'zustand';
-import { anchorLabel, parseAnchor, serializeAnchor, type SystemAnchor } from '../lib/comment-anchors.ts';
+import { anchorLabel, parseAnchor, serializeAnchor, type SystemAnchor, type SystemItem } from '../lib/comment-anchors.ts';
 import { focusTarget, useView } from '../state/view.ts';
 import { useAgent } from './agent.ts';
 import { maybeSession, session } from './session.ts';
@@ -32,13 +32,14 @@ export interface CommentTarget {
 /** Where a thread sits, for the agent. */
 function locationOf(anchor: SystemAnchor): JsonRecord {
   if (!anchor) return { section: 'overview' };
+  if (anchor.kind === 'unavailable') return { unavailable: true };
   const target = focusTarget(anchor);
   return { kind: anchor.kind, name: anchor.name, ...(anchor.family ? { family: anchor.family } : {}), section: target.section };
 }
 
-/** Shows the item a thread is on. */
+/** Shows the item a thread is on (nothing to show when its anchor cannot be read: the view stays where it is). */
 function showItem(anchor: SystemAnchor): void {
-  if (!anchor) return;
+  if (!anchor || anchor.kind === 'unavailable') return;
   const target = focusTarget(anchor);
   const view = useView.getState();
   if (target.section === 'files') view.openFile(anchor.name);
@@ -52,6 +53,8 @@ export const systemComments = createComments<CommentTarget>({
   serialize: (target) => serializeAnchor(target.anchor),
   label: (target) => anchorLabel(target.anchor),
   location: (target) => locationOf(target.anchor),
+  state: (target) => (target.anchor?.kind === 'unavailable' ? 'orphaned' : 'ok'),
+  stateNote: (state) => (state === 'orphaned' ? 'Where this comment was placed cannot be read.' : null),
   // A row of the "All comments" panel: the item comes into view with its cards beside its badge.
   reveal(target) {
     showItem(target.anchor);
@@ -90,6 +93,9 @@ export const useCommentScope = create<{ scope: SystemAnchor | undefined }>()(() 
 // The panel's composer closes the item's cards; a comment begun there waits on its badge.
 useComments.subscribe((state, previous) => {
   if (state.draft !== previous.draft && state.draft !== null && systemComments.isWholeAnchor(state.draft)) useCommentScope.setState({ scope: undefined });
+  // So does a comment on the whole system opened from the panel: its card goes where a card with no badge is.
+  const opened = state.active !== null && state.active !== previous.active ? state.threads.find((thread) => thread.id === state.active) : undefined;
+  if (opened && systemComments.isWhole(opened)) useCommentScope.setState({ scope: undefined });
 });
 
 /** Loads the threads and keeps them current; `?comment=<id>` (the protocol's `SHELL_PARAMS.comment`) opens one. */
@@ -106,7 +112,7 @@ export async function startComments(): Promise<void> {
  * Shows an item's threads beside its badge, with a composer for a new one for those who may comment (`undefined`:
  * opens the "All comments" panel instead; `null`, the whole system: the panel, with its composer).
  */
-export function openComments(target?: SystemAnchor): void {
+export function openComments(target?: SystemItem | null): void {
   const comments = useComments.getState();
   if (target === undefined || target === null) {
     comments.setListOpen(true);

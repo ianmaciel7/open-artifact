@@ -18,6 +18,8 @@ import {
   FOLDER_ID,
   FOLDER_LIMITS,
   folderDescription,
+  folderInstructions,
+  FOLDER_INSTRUCTIONS_MAX,
   LIBRARY_ROUTES,
   MOVE_REFUSAL_ERRORS,
   moveRefusal,
@@ -29,7 +31,7 @@ import {
   type MoveToFolderResult,
 } from '@openartifactsai/protocol';
 import { loadPrincipal, principalRef } from '../authz/access.ts';
-import { checkArtifactMove, checkFolderCreate, checkFolderMove, checkFolderOwner, folderRoles, folderViews, movePreview } from '../authz/folders.ts';
+import { checkArtifactMove, checkFolderCreate, checkFolderInstructionsOwner, checkFolderMove, checkFolderOwner, folderRoles, folderViews, movePreview } from '../authz/folders.ts';
 import type { GrantSubjectQuery } from '../catalog/catalog.ts';
 import type { FolderFacts, FolderRow } from '../catalog/folders.ts';
 import type { Authentication } from '../auth/session.ts';
@@ -146,14 +148,14 @@ function previewRefusal(code: string, message: string, preview: FolderMovePrevie
 }
 
 /**
- * The description and home page a folder write asks for, checked (undefined when it asks for neither): the
+ * The description, instructions and home page a folder write asks for, checked (undefined when it asks for none): the
  * description as {@link folderDescription} keeps it (`folder_description_invalid` otherwise; empty clears it), the
  * home an artifact directly in the folder, outside the trash, that the asker may open (`folder_home_invalid`
  * otherwise), or `null` to clear it.
  */
-export async function folderPageChange(ctx: BaseCtx & Pick<AppServices, 'access'>, principal: Principal, folder: FolderRow, body: { description?: unknown; home?: unknown }): Promise<{ description?: string | null; home?: string | null } | undefined> {
-  if (body.description === undefined && body.home === undefined) return undefined;
-  const change: { description?: string | null; home?: string | null } = {};
+export async function folderPageChange(ctx: BaseCtx & Pick<AppServices, 'access'>, principal: Principal, folder: FolderRow, body: { description?: unknown; instructions?: unknown; home?: unknown }): Promise<{ description?: string | null; instructions?: string | null; home?: string | null } | undefined> {
+  if (body.description === undefined && body.instructions === undefined && body.home === undefined) return undefined;
+  const change: { description?: string | null; instructions?: string | null; home?: string | null } = {};
   if (body.description !== undefined) {
     if (typeof body.description !== 'string') throw httpError(FOLDER_ERRORS.descriptionInvalid, 'description is plain text.', { status: 400 });
     const checked = folderDescription(body.description);
@@ -162,6 +164,7 @@ export async function folderPageChange(ctx: BaseCtx & Pick<AppServices, 'access'
     }
     change.description = checked.description || null;
   }
+  if (body.instructions !== undefined) change.instructions = folderInstructionsChange(body.instructions);
   if (body.home !== undefined) {
     if (body.home !== null && typeof body.home !== 'string') throw httpError(FOLDER_ERRORS.homeInvalid, "home is an artifact's id or null.", { status: 400 });
     if (body.home !== null) {
@@ -173,6 +176,17 @@ export async function folderPageChange(ctx: BaseCtx & Pick<AppServices, 'access'
     change.home = body.home;
   }
   return change;
+}
+
+/** The instructions a write asks for as they are kept (`null`, or empty, clears them), or `folder_instructions_invalid`. */
+export function folderInstructionsChange(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string') throw httpError(FOLDER_ERRORS.instructionsInvalid, 'instructions is plain text.', { status: 400 });
+  const checked = folderInstructions(value);
+  if ('problem' in checked) {
+    throw httpError(FOLDER_ERRORS.instructionsInvalid, checked.problem === 'too_long' ? `The instructions are too long: at most ${FOLDER_INSTRUCTIONS_MAX} characters.` : 'The instructions hold a character plain text cannot.', { status: 400 });
+  }
+  return checked.instructions || null;
 }
 
 /** Registers the folder routes of the Library API. */
@@ -216,6 +230,7 @@ export function registerFolderRoutes<C extends FolderCtx & Pick<AppServices, 'ac
     const { folder, role } = await folderRoleOf(ctx, asker.principal, id);
     if (!folder || !role) throw noFolder();
     let changed = false;
+    if (body.instructions !== undefined) checkFolderInstructionsOwner(folder, asker.person.id);
     const page = await folderPageChange(ctx, asker.principal, folder, body);
     if (body.name !== undefined || page) {
       // Renaming, the description and the home page are the owner's; pinning is each person's own (any role).
@@ -224,8 +239,8 @@ export function registerFolderRoutes<C extends FolderCtx & Pick<AppServices, 'ac
       if (updated.etag !== folder.etag) {
         changed = true;
         if (updated.name !== folder.name) await ctx.catalog.appendAudit({ actorKind: asker.principal.kind === 'agent' ? 'agent' : 'user', actorId: asker.principal.kind === 'agent' ? asker.principal.id : asker.person.id, action: 'folder.rename', detail: { folder: id, from: folder.name, to: updated.name } });
-        if (updated.description !== folder.description || updated.homeArtifact !== folder.homeArtifact) {
-          await ctx.catalog.appendAudit({ actorKind: asker.principal.kind === 'agent' ? 'agent' : 'user', actorId: asker.principal.kind === 'agent' ? asker.principal.id : asker.person.id, action: 'folder.update', detail: { folder: id, description: updated.description !== folder.description, home: updated.homeArtifact } });
+        if (updated.description !== folder.description || updated.instructions !== folder.instructions || updated.homeArtifact !== folder.homeArtifact) {
+          await ctx.catalog.appendAudit({ actorKind: asker.principal.kind === 'agent' ? 'agent' : 'user', actorId: asker.principal.kind === 'agent' ? asker.principal.id : asker.person.id, action: 'folder.update', detail: { folder: id, description: updated.description !== folder.description, ...(updated.instructions !== folder.instructions ? { instructions: true } : {}), home: updated.homeArtifact } });
         }
       }
     } else if (body.etag !== undefined) {

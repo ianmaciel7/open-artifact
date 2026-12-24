@@ -92,6 +92,10 @@ The server keeps the system's versions in `<root>/history/` (leave it): who chan
   (`tokens.json`, `README.md`: under `project/`). A restore is a new version, so it can be undone too, and open pages
   update. Asked to undo or go back: list first, pick the version by its time and files, and restore only what was
   meant.
+- Under a host, `Artifact {action: "call", url, name: "versions"}` lists the same versions, each with the name
+  someone gave it (`note`), and `name-version` (`args: {note, n?}`: the current version unless `n` says which, `""`
+  removes the name) names one as the page's History does. Name the current version before a change you may want
+  to undo: a named version is kept longest.
 - Someone else's save reaches an open page without a reload: the files it changed update in place. Two people on one
   file: when the page has unsaved edits on a file someone else just saved, the two are merged first; only when both
   changed the same things does the page ask the person to pick Use theirs or Keep mine.
