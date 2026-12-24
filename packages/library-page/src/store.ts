@@ -618,26 +618,36 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
             if (signal.aborted || !host.visible()) return;
             const next = get().artifacts.find((a) => !a.picked && a.thumbnail !== a.updatedAt && a.openable && !tried.has(`${a.id}\u0000${a.updatedAt}`));
             if (next === undefined) return;
-            tried.add(`${next.id}\u0000${next.updatedAt}`);
+            const key = `${next.id}\u0000${next.updatedAt}`;
+            tried.add(key);
+            let saved = false;
             try {
               const url = await api.preview(next.id);
               if (typeof url !== 'string') throw new Error('no address');
               const jpeg = await capture(url, next.type, signal);
-              // Still the page that was pictured: watched, listed, the same revision, its picture not chosen since.
-              // Otherwise the picture is not saved (a changed revision is taken again on the next turn).
-              const current = () => {
+              // Still the page that was pictured: listed, the same revision, its picture not chosen since.
+              const listed = () => {
                 const now = get().artifacts.find((a) => a.id === next.id);
-                return !signal.aborted && now !== undefined && !now.picked && now.updatedAt === next.updatedAt;
+                return now !== undefined && !now.picked && now.updatedAt === next.updatedAt;
               };
-              if (!current()) continue;
-              const saved = await api.saveThumbnail(next.id, next.updatedAt, jpeg);
-              if (current()) patch(next.id, { thumbnail: saved ?? next.updatedAt });
+              // Otherwise, or once the page stopped watching, the picture is not saved (a changed revision is taken
+              // again on the next turn).
+              if (signal.aborted || !listed()) continue;
+              const thumbnail = await api.saveThumbnail(next.id, next.updatedAt, jpeg);
+              saved = true;
+              // Saved: the list shows it, even if the page stopped watching meanwhile, unless it changed since.
+              if (listed()) patch(next.id, { thumbnail: thumbnail ?? next.updatedAt });
             } catch (error) {
               if (!signal.aborted) console.warn(`Open Artifacts page: no thumbnail for ${next.root}:`, error);
+            } finally {
+              // Cancelled before it was saved: not an attempt, so the next watch takes this revision again.
+              if (signal.aborted && !saved) tried.delete(key);
             }
           }
         } finally {
           taking = false;
+          // The page stopped and watched again while this turn was still running: the new watch's turn runs now.
+          if (watching !== null && watching.signal !== signal) pump();
         }
       })();
     };
