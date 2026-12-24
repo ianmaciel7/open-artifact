@@ -2155,7 +2155,7 @@ type Any = any;
     /** The questions around the one just answered, nearest first: the next list gives the focus to the card of one. */
     next: [] as string[],
     /** The ready answers chosen and about to go ({@link DEV_WAIT_MS}), by question. No `timer`: the time does not run now. */
-    waiting: new Map<string, { item: DevDuvida; at: number; text: string; how: string; byKey: boolean; timer: ReturnType<typeof setTimeout> | null }>(),
+    waiting: new Map<string, { item: DevDuvida; at: number; text: string; instead: string; how: string; byKey: boolean; timer: ReturnType<typeof setTimeout> | null }>(),
     /**
      * The answers that did not go (held back, or `failed`), by question, and why: the card says it until the person
      * sends one. `at`: the ready answer that stays chosen (-1: none, the text is in the field or cannot be sent again).
@@ -2182,6 +2182,8 @@ type Any = any;
     /** Where the one being written is; null: no box is open. */
     at: null as DevNotePlace | null,
     views: null as FrameCommentsUi | null,
+    /** What the panel put last in a note's card on the page: its times go on being true too. */
+    card: null as HTMLElement | null,
     /** As last read ({@link takeNotes}): how many reads were begun, and which of them it is from. */
     last: null as DevNotes | null,
     read: 0,
@@ -2922,6 +2924,11 @@ type Any = any;
       if (!chosen || !dev.keyboard) return;
       if (chosen.timer !== null) clearTimeout(chosen.timer);
       chosen.timer = null;
+      // Chosen with the pointer, and the keyboard is here now: the time stands still, so it is said, with the way to send it.
+      if (chosen.byKey) return;
+      chosen.byKey = true;
+      chosen.how = devHow(chosen.text, chosen.instead, true);
+      drawDevWait(item.id);
     });
     row.addEventListener('focusout', (ev) => {
       // No other element takes it when the whole window loses it: it is still here.
@@ -2966,6 +2973,9 @@ type Any = any;
     return at.height > 0 && middle >= view.top && middle <= view.bottom;
   }
 
+  /** What is said of an answer about to go. */
+  const devHow = (text: string, instead: string, byKey: boolean): string => (byKey ? `“${text}” será enviada${instead} quando você sair deste cartão.` : `Enviando “${text}”${instead}…`);
+
   /** A ready answer was pressed: it goes shortly after, unless it is taken back or another one is chosen meanwhile. */
   function chooseDev(item: DevDuvida, at: number, text: string): void {
     if (dev.sending === item.id || dev.waiting.get(item.id)?.at === at) return;
@@ -2974,10 +2984,9 @@ type Any = any;
     const made = dev.rows.get(item.id);
     if (made) made.said.textContent = '';
     const stays = dev.keyboard && !!made?.row.contains(document.activeElement);
-    // Said once, in words that stay true: they do not change while the focus comes and goes.
+    // Said in words that stay true: they change once at most, when the keyboard comes to the card.
     const instead = dev.drafts.get(item.id)?.trim() ? ' no lugar do que você escreveu' : '';
-    const how = stays ? `“${text}” será enviada${instead} quando você sair deste cartão.` : `Enviando “${text}”${instead}…`;
-    dev.waiting.set(item.id, { item, at, text, how, byKey: stays, timer: null });
+    dev.waiting.set(item.id, { item, at, text, instead, how: devHow(text, instead, stays), byKey: stays, timer: null });
     drawDevWait(item.id);
     if (!devCancelSeen(item.id)) made?.cancel.scrollIntoView({ block: 'nearest' });
     if (!stays) runDevWait(item.id);
@@ -3136,10 +3145,12 @@ type Any = any;
 
   /** The times shown are said again, once a minute while the panel is open. */
   function tickDev(): void {
-    dev.body?.querySelectorAll<HTMLElement>('time[data-at]').forEach((el) => {
-      const said = devWhen(Number(el.dataset.at));
-      if (el.textContent !== said) el.textContent = said;
-    });
+    for (const shown of [dev.body, notes.card]) {
+      shown?.querySelectorAll<HTMLElement>('time[data-at]').forEach((el) => {
+        const said = devWhen(Number(el.dataset.at));
+        if (el.textContent !== said) el.textContent = said;
+      });
+    }
   }
 
   /** A line of small facts, a dot between them; those there are none of are left out. */
@@ -3231,7 +3242,7 @@ type Any = any;
     // Apart from the line that is read out when it changes: the time in it changes by itself.
     const read = devEl('p', 'dev-meta dev-read');
     if (out.read && typeof out.read.at === 'number') read.append(`${out.read.by || 'O agente'} leu `, devTime(out.read.at));
-    else read.textContent = 'O agente ainda não leu.';
+    else read.textContent = 'Sem registro de leitura do agente.';
     const parts: HTMLElement[] = [devState(`${count}${cut}`), read];
     for (const [status, label] of DEV_GROUPS) parts.push(devGroup(out, status, label, () => dev.cards && drawDevCards(dev.cards)));
     fillDev(...parts);
@@ -3679,6 +3690,7 @@ type Any = any;
     const status = devEl('p', 'dev-meta');
     status.append(devEl('b', 'dev-status', DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new), ...(note.statusAt ? [' · ', devTime(note.statusAt)] : []));
     box.append(status, ...devNoteMade(note));
+    notes.card = box;
     return box;
   }
 

@@ -1416,6 +1416,13 @@ describe('the Dev panel: answering a question', () => {
     row.fire('focusin', { target: picks(row)[0] });
     picks(row)[0]!.click();
     assert.equal(shell.waits(), 1);
+    assert.equal(again(row).hidden, true);
+    // The keyboard comes to the card meanwhile: the time stands still, and it says so and can be sent from there.
+    shell.key({ key: 'Tab' });
+    row.fire('focusin', { target: cancel(row) });
+    assert.equal(shell.waits(), 0);
+    assert.equal((row.byClass('dev-wait')[0]!.children[0] as El).textContent, '“No 2” será enviada quando você sair deste cartão.');
+    assert.deepEqual([again(row).textContent, again(row).hidden], ['Enviar agora', false]);
   });
 
   it('the panel taken away while an answer waits: it is not sent', async () => {
