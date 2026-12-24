@@ -1,6 +1,6 @@
 /**
  * Account conversations (#137, first slice): a conversation that belongs to an account, not to an artifact, kept in the
- * host's own database. Storage only: no route, MCP tool or page reads it yet.
+ * host's own database. The store itself; `app-account-conversations.test.ts` covers the owner's routes over it.
  *
  * `packages/host-cloudflare/test/catalog-d1.test.ts` runs this whole file on D1 too.
  */
@@ -10,11 +10,13 @@ import { after, before, describe, it } from 'node:test';
 import {
   appendAccountConversationMessage,
   createAccountConversation,
+  deleteAccountConversation,
   listAccountConversationMessages,
   listAccountConversations,
 } from '../src/core/catalog/account-conversations.ts';
 import { Catalog } from '../src/core/catalog/catalog.ts';
 import { openSqlite } from '../src/node/sqlite.ts';
+import type { SqlDriver } from '../src/core/types.ts';
 
 const status = (code: number) => (e: { status?: number }) => e.status === code;
 
@@ -125,6 +127,42 @@ describe('account conversations in the host database', () => {
     }
     const empty = await conversation(ada, 'ada-empty');
     assert.deepEqual(await listAccountConversationMessages(driver, { userId: ada, conversationId: empty.id }), { items: [] });
+  });
+
+  it('deletes a conversation with its messages and receipts, for its own account only', async () => {
+    const mine = await conversation(ada, 'ada-delete');
+    const root = await append(ada, mine.id, 'bye', 'ada-delete-m', { recipientIds: ['agent-a'] });
+    const kept = await conversation(ada, 'ada-delete-kept');
+    await append(ada, kept.id, 'stays', 'ada-delete-kept-m', { recipientIds: ['agent-a'] });
+    await assert.rejects(deleteAccountConversation(driver, { userId: bob, conversationId: mine.id }), status(404), 'another account’s reads as missing');
+    assert.equal((await listAccountConversationMessages(driver, { userId: ada, conversationId: mine.id })).items.length, 1, 'Bob’s try removed nothing');
+    assert.deepEqual(await deleteAccountConversation(driver, { userId: ada, conversationId: mine.id }), { deleted: mine.id });
+    assert.ok(!(await listAccountConversations(driver, ada)).some((c) => c.id === mine.id));
+    await assert.rejects(listAccountConversationMessages(driver, { userId: ada, conversationId: mine.id }), status(404));
+    await assert.rejects(deleteAccountConversation(driver, { userId: ada, conversationId: mine.id }), status(404), 'a second delete finds nothing');
+    const left = await driver.get<{ messages: number; receipts: number }>(
+      'SELECT (SELECT COUNT(*) FROM account_conversation_messages WHERE conversation_id = ?) AS messages, ' +
+      '(SELECT COUNT(*) FROM account_conversation_deliveries WHERE message_id = ?) AS receipts', [mine.id, root.id]);
+    assert.deepEqual({ messages: Number(left?.messages), receipts: Number(left?.receipts) }, { messages: 0, receipts: 0 });
+    const other = await listAccountConversationMessages(driver, { userId: ada, conversationId: kept.id });
+    assert.deepEqual(other.items.map((m) => [m.text, m.receipts.length]), [['stays', 1]], 'another conversation keeps its messages and receipts');
+  });
+
+  it('a send that loses a race with the delete stores nothing and answers 404', async () => {
+    const doomed = await conversation(ada, 'ada-race');
+    // The delete lands after the send checked the conversation and before it writes.
+    const racing: SqlDriver = {
+      all: (sql, params) => driver.all(sql, params),
+      get: (sql, params) => driver.get(sql, params),
+      run: (sql, params) => driver.run(sql, params),
+      batch: async (statements) => {
+        await deleteAccountConversation(driver, { userId: ada, conversationId: doomed.id });
+        return driver.batch(statements);
+      },
+    };
+    await assert.rejects(appendAccountConversationMessage(racing, { userId: ada, conversationId: doomed.id, senderId: 'owner', requestId: 'ada-race-m', text: 'late', recipientIds: ['agent-a'] }, now), status(404));
+    const left = await driver.get<{ n: number }>('SELECT COUNT(*) AS n FROM account_conversation_messages WHERE conversation_id = ?', [doomed.id]);
+    assert.equal(Number(left?.n), 0, 'no orphan message');
   });
 
   it('a new millisecond orders after the shared one', async () => {

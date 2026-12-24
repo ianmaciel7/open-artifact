@@ -4,10 +4,10 @@
  * conversation in place of the artifact, so the chat-delivery rules (`@openartifactsai/protocol` chat-delivery) apply
  * to them unchanged.
  *
- * Storage only. Every call names the account (`userId`) and reads or writes only that account's conversations: a
- * conversation of another account reads as missing (404), and a cursor or a parent message from it is refused. The
- * caller authenticates the account; routes, the MCP tool and the page come in later slices
- * (docs/references/account-conversations.md).
+ * Every call names the account (`userId`) and reads or writes only that account's conversations: a conversation of
+ * another account reads as missing (404), and a cursor or a parent message from it is refused. The caller authenticates
+ * the account: the owner's browser routes are `../app/account-conversations.ts`; the MCP tool and the page come in later
+ * slices (docs/references/account-conversations.md).
  */
 import { askRequestText } from '@openartifactsai/protocol';
 import { randomId } from '../crypto.ts';
@@ -62,6 +62,11 @@ async function owned(driver: SqlDriver, userId: string, conversationId: unknown)
   return conversationOf(row);
 }
 
+/** One of the account's conversations; another account's, or none, reads as missing (404). */
+export function getAccountConversation(driver: SqlDriver, userId: string, conversationId: string): Promise<AccountConversation> {
+  return owned(driver, userId, conversationId);
+}
+
 /** Creates a conversation for the account; a retry with the same `requestId` gives the same one. */
 export async function createAccountConversation(
   driver: SqlDriver,
@@ -81,6 +86,30 @@ export async function createAccountConversation(
     'SELECT id, title, created_at FROM account_conversations WHERE owner_user = ? AND request_id = ?', [input.userId, key]);
   if (!row || row.title !== title) throw httpError('conflict', 'That request_id was already used for a different conversation.', { status: 409 });
   return { conversation: conversationOf(row), replayed: row.id !== id };
+}
+
+/**
+ * Deletes one of the account's conversations for good, with its messages and their receipts (there is no trash). The
+ * conversation of another account reads as missing (404) and nothing is removed. Every statement names the account,
+ * and the conversation row goes last, in one transaction.
+ */
+export async function deleteAccountConversation(
+  driver: SqlDriver,
+  input: { userId: string; conversationId: string },
+): Promise<{ deleted: string }> {
+  const conversation = await owned(driver, input.userId, input.conversationId);
+  const mine = 'SELECT id FROM account_conversations WHERE id = ? AND owner_user = ?';
+  const key = [conversation.id, input.userId];
+  await driver.batch([
+    {
+      sql: 'DELETE FROM account_conversation_deliveries WHERE message_id IN ' +
+        `(SELECT id FROM account_conversation_messages WHERE conversation_id IN (${mine}))`,
+      params: key,
+    },
+    { sql: `DELETE FROM account_conversation_messages WHERE conversation_id IN (${mine})`, params: key },
+    { sql: 'DELETE FROM account_conversations WHERE id = ? AND owner_user = ?', params: key },
+  ]);
+  return { deleted: conversation.id };
 }
 
 /** The account's conversations, newest first (those created in one millisecond, last written first). */
@@ -123,9 +152,12 @@ export async function appendAccountConversationMessage(
   const fingerprint = JSON.stringify([text, parent, [...recipients].sort()]);
   await driver.batch([
     {
+      // Only while the conversation is still this account's: a delete between the check above and this write leaves
+      // no message behind.
       sql: 'INSERT INTO account_conversation_messages (id, conversation_id, thread_id, reply_to, sender_id, request_id, payload, text, sent_at) ' +
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (conversation_id, sender_id, request_id) DO NOTHING',
-      params: [id, conversation.id, thread, parent, input.senderId, key, fingerprint, text, now().toISOString()],
+        'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM account_conversations WHERE id = ? AND owner_user = ?) ' +
+        'ON CONFLICT (conversation_id, sender_id, request_id) DO NOTHING',
+      params: [id, conversation.id, thread, parent, input.senderId, key, fingerprint, text, now().toISOString(), conversation.id, input.userId],
     },
     // Only when the message above was stored now: a retry adds no receipt.
     ...recipients.map((recipient) => ({
@@ -137,6 +169,7 @@ export async function appendAccountConversationMessage(
     'SELECT id, thread_id, payload FROM account_conversation_messages WHERE conversation_id = ? AND sender_id = ? AND request_id = ?',
     [conversation.id, input.senderId, key],
   );
+  if (!row) await owned(driver, input.userId, conversation.id);
   if (!row || row.payload !== fingerprint) throw httpError('conflict', 'That request_id was already used for different content.', { status: 409 });
   return { id: row.id, thread_id: row.thread_id, status: 'stored', replayed: row.id !== id };
 }
