@@ -42,9 +42,6 @@ class FakePreview extends EventEmitter {
     this.asked++;
     if (!this.deaf) setImmediate(() => this.end(0));
   }
-  kill() {
-    this.end(null, 'SIGKILL');
-  }
   end(code, signal = null) {
     this.connected = false;
     this.emit('exit', code, signal);
@@ -68,7 +65,7 @@ function world({ pulls = [pull(1), pull(2)], permissions = { owner: 'admin' }, d
     launched.push(preview);
     return preview;
   };
-  return { hub: createHub({ source, launch }), launched, asked, pulls, source };
+  return { hub: createHub({ source, launch }), launch, launched, asked, pulls, source };
 }
 
 const refused = (code) => (error) => error.code === code;
@@ -206,11 +203,26 @@ test('a preview that ends by itself, or cannot start, is a failure', async () =>
   assert.equal(w.hub.state().current.failure.reason, 'spawn failed');
 });
 
-test('a preview that does not close when asked is ended', { skip: process.platform === 'win32' && 'ended there with taskkill' }, async () => {
+test('a preview that does not close when asked is ended, but not at once while git may be at work', async () => {
   const w = world({ deaf: true });
-  const hub = createHub({ source: w.source, launch: (change) => (w.launched.push(new FakePreview(change, true)), w.launched.at(-1)), patience: 20 });
+  let killed = 0;
+  const kill = (child) => {
+    killed++;
+    child.end(null, 'SIGKILL');
+  };
+  const hub = createHub({ source: w.source, launch: w.launch, kill, patience: 20, gitPatience: 60000 });
   await hub.start({ number: 1, commit: A });
+  const stopped = hub.stop();
+  void hub.stop(); // a second click does not shorten the wait
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal(killed, 0);
+  assert.equal(hub.state().current.state, 'stopping');
+  w.launched[0].end(130);
+  await stopped;
+  await hub.start({ number: 1, commit: A });
+  w.launched[1].say('building');
   await hub.stop();
+  assert.equal(killed, 1);
   assert.equal(hub.state().current, null);
 });
 

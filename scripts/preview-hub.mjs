@@ -164,8 +164,12 @@ function killTree(child) {
   else child.kill('SIGKILL');
 }
 
-/** The list, and the one preview: what the page asks for, without HTTP. */
-export function createHub({ source = github, launch = launchPreview, patience = 20000 } = {}) {
+/**
+ * The list, and the one preview: what the page asks for, without HTTP. A preview has `patience` to close when asked.
+ * While it is being prepared it hears that only once git has returned, and ending git half-way could leave the preview
+ * folder broken: there it has `gitPatience`.
+ */
+export function createHub({ source = github, launch = launchPreview, kill = killTree, patience = 20000, gitPatience = 180000 } = {}) {
   let changes = [];
   let listedAt = null;
   let listError = null;
@@ -205,10 +209,11 @@ export function createHub({ source = github, launch = launchPreview, patience = 
       return;
     }
     const { child, gone } = running;
+    const wait = (current.stoppedIn ??= current.state) === 'preparing' ? gitPatience : patience;
     current.state = 'stopping';
     current.url = null;
     if (child.connected) child.send({ type: 'stop' }, () => undefined);
-    const late = setTimeout(() => killTree(child), patience);
+    const late = setTimeout(() => kill(child), wait);
     await gone;
     clearTimeout(late);
   }
