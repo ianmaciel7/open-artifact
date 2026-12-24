@@ -1,7 +1,8 @@
 /**
  * The version history panel every editor can mount: versions grouped by day
  * and author, what each changed, a line diff per file, a preview hook, and
- * restoring a whole version or one file (after a confirm).
+ * restoring a whole version or one file (after a confirm), and naming a
+ * version (its note, through `history.note`), which then heads it.
  *
  * It takes the page's `history` capability (`window.openartifacts.history`
  * from `@openartifactsai/runtime`) structurally, so this package keeps no
@@ -12,11 +13,27 @@
  * {history ? <HistoryPanel history={history} viewerId={me.id} onPreview={setPreview} previewing={preview} /> : null}
  * ```
  */
-import { ArrowLeft, Columns2, Eye, FileMinus, FilePen, FilePlus, History as HistoryIcon, RotateCcw, TriangleAlert, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ArrowLeft, Bookmark, Columns2, Eye, FileMinus, FilePen, FilePlus, History as HistoryIcon, RotateCcw, TriangleAlert, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, IconButton } from './button.tsx';
 import { cn } from './cn.ts';
-import { comparePair, diffHunks, diffLines, diffStats, groupVersions, type DiffLine, type VersionPair } from './history-diff.ts';
+import { TextInput } from './fields.tsx';
+import {
+  comparePair,
+  diffHunks,
+  diffLines,
+  diffStats,
+  groupVersions,
+  nameFieldKeyAction,
+  saveNameEdit,
+  VERSION_NAME_MAX_LENGTH,
+  versionHeading,
+  versionNameLine,
+  type DiffLine,
+  type NameEdit,
+  type VersionPair,
+} from './history-diff.ts';
+import { isComposingKey } from './keys.ts';
 import { EmptyState, toast } from './layout.tsx';
 import { ConfirmDialog } from './overlays.tsx';
 import { ScrollBody } from './scroll.tsx';
@@ -42,6 +59,8 @@ export interface HistoryPanelVersion {
   restoredFrom?: number;
   current?: true;
   overwrote?: { path: string; n: number; author: HistoryPanelAuthor }[];
+  /** Its name: what someone who can edit wrote about it (never empty). */
+  note?: string;
 }
 
 /** A lost-change notice (the runtime's `HistoryNotice`). */
@@ -71,6 +90,8 @@ export interface HistoryPanelSource {
   diff(n: number, path: string): Promise<HistoryPanelDiff>;
   restore(n: number, paths?: string[]): Promise<{ version: number | null; changed: string[] }>;
   dismissNotice(id: string): Promise<void>;
+  /** Names version `n` (`""` removes the name). Without it, or for a viewer who cannot restore, there is no Name button. */
+  note?(n: number, text: string): Promise<void>;
   onChange(listener: (event: { n: number | null }) => void): () => void;
 }
 
@@ -135,10 +156,10 @@ function timeRange(version: HistoryPanelVersion): string {
   return first === last ? last : `${first} – ${last}`;
 }
 
-/** A version in a list to pick from: `Version 3 · Today 14:02 · You`. */
+/** A version in a list to pick from: `Version 3 · Today 14:02 · You`, its name after the number (`Version 3 · Before the review · …`). */
 export function versionLabel(version: HistoryPanelVersion, viewerId?: string): string {
   const at = new Date(version.at);
-  return `Version ${version.n} · ${dayLabel(at)} ${timeFormat.format(at)} · ${authorName(version.author, viewerId)}${version.current ? ' (current)' : ''}`;
+  return `${versionHeading(version)} · ${dayLabel(at)} ${timeFormat.format(at)} · ${authorName(version.author, viewerId)}${version.current ? ' (current)' : ''}`;
 }
 
 const OP_ICON = { added: FilePlus, edited: FilePen, deleted: FileMinus } as const;
@@ -206,6 +227,68 @@ export function HistoryDiffView({ diff }: { diff: HistoryPanelDiff }) {
   );
 }
 
+/* ---------------------------------- Naming ---------------------------------- */
+
+/**
+ * The field a version's name is typed in, starting with its name: Enter or Save writes it, Escape or Cancel closes it
+ * unchanged, and a blank name (or Remove name) removes it. `saving`: its own save is running (nothing can be done until
+ * it ends). `held`: another version's save is running (it can be typed in or cancelled, not saved yet).
+ */
+function VersionNameField({
+  version,
+  saving,
+  held,
+  onSave,
+  onCancel,
+}: {
+  version: HistoryPanelVersion;
+  saving: boolean;
+  held: boolean;
+  onSave(typed: string): void;
+  onCancel(): void;
+}) {
+  const input = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    input.current?.focus({ preventScroll: true });
+    input.current?.select();
+  }, []);
+  return (
+    <div className="flex flex-col gap-1 pt-1">
+      <TextInput
+        ref={input}
+        aria-label="Version name"
+        placeholder="Version name"
+        autoComplete="off"
+        maxLength={VERSION_NAME_MAX_LENGTH}
+        defaultValue={version.note === undefined ? '' : versionNameLine(version.note)}
+        readOnly={saving}
+        onKeyDown={(event) => {
+          if (isComposingKey(event.nativeEvent)) return;
+          const action = nameFieldKeyAction(event.key, { saving, held });
+          if (action === null) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (action === 'save') onSave(event.currentTarget.value);
+          else if (action === 'cancel') onCancel();
+        }}
+      />
+      <div className="flex flex-wrap gap-1">
+        <Button size="sm" variant="primary" disabled={saving || held} onClick={() => onSave(input.current?.value ?? '')}>
+          {saving ? 'Saving…' : 'Save'}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={saving} onClick={onCancel}>
+          Cancel
+        </Button>
+        {version.note !== undefined ? (
+          <Button size="sm" variant="ghost" disabled={saving || held} onClick={() => onSave('')}>
+            Remove name
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /* ----------------------------------- Panel ----------------------------------- */
 
 /** The version history of the open artifact. */
@@ -217,6 +300,26 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
   const [diff, setDiff] = useState<HistoryPanelDiff | null>(null);
   const [pending, setPending] = useState<PendingRestore | null>(null);
   const [busy, setBusy] = useState(false);
+  /**
+   * The open name field (its version and which opening it is), and the edit whose save is running. A save closes only
+   * the edit that started it, so opening another version meanwhile is safe. The refs hold the same, for a save's end.
+   */
+  const [naming, setNamingState] = useState<NameEdit | null>(null);
+  const [savingName, setSavingNameState] = useState<NameEdit | null>(null);
+  const namingRef = useRef<NameEdit | null>(null);
+  const savingRef = useRef<NameEdit | null>(null);
+  const nextEdit = useRef(0);
+  const setNaming = (n: number | null): void => {
+    const edit = n === null ? null : { n, id: ++nextEdit.current };
+    namingRef.current = edit;
+    setNamingState(edit);
+  };
+  const setSavingName = (edit: NameEdit | null): void => {
+    savingRef.current = edit;
+    setSavingNameState(edit);
+  };
+  /** The name field closed: its version's Name button takes the focus back as it shows again. */
+  const refocusName = useRef(false);
 
   const reload = useCallback(async () => {
     try {
@@ -266,6 +369,28 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
     }
   };
 
+  const closeName = (): void => {
+    refocusName.current = true;
+    setNaming(null);
+  };
+
+  const saveName = async (edit: NameEdit, version: HistoryPanelVersion, typed: string): Promise<void> => {
+    const note = history.note?.bind(history);
+    if (!note || savingRef.current) return;
+    setSavingName(edit);
+    try {
+      const { outcome, close } = await saveNameEdit({ edit, history: { note }, version, typed, reload, current: () => namingRef.current });
+      if (outcome !== 'unchanged') toast.add({ title: outcome === 'named' ? `Named version ${version.n}` : `Removed the name of version ${version.n}` });
+      // Another version's field opened while this saved: leave it, and its focus, as they are.
+      if (close) closeName();
+    } catch (e) {
+      // The field stays open with what was typed, to try again.
+      toast.add({ title: 'Could not name the version', description: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setSavingName(null);
+    }
+  };
+
   const header = (title: ReactNode, back?: () => void) => (
     <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2">
       {back ? <IconButton label="Back" size="sm" icon={<ArrowLeft className="size-4" />} onClick={back} /> : null}
@@ -301,8 +426,7 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
         {header(formatPath(file.path), () => setFile(null))}
         <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2 text-xs text-fg-muted">
           <span className="min-w-0 flex-1 truncate">
-            Version {file.n}
-            {version ? ` · ${authorName(version.author, viewerId)} · ${timeRange(version)}` : ''}
+            {version ? `${versionHeading(version)} · ${authorName(version.author, viewerId)} · ${timeRange(version)}` : `Version ${file.n}`}
           </span>
           {listing?.canRestore && !version?.current ? (
             <Button size="sm" disabled={busy} icon={<RotateCcw className="size-3.5" />} onClick={() => setPending({ n: file.n, paths: [file.path] })}>
@@ -370,6 +494,8 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                     const isPreview = previewing === version.n;
                     const side = comparing?.before === version.n ? 'Before' : comparing?.after === version.n ? 'After' : null;
                     const pair = expanded && onCompare ? comparePair(listing.versions, version.n) : null;
+                    const name = version.note === undefined ? '' : versionNameLine(version.note);
+                    const canName = Boolean(history.note) && listing.canRestore;
                     return (
                       <div
                         key={version.n}
@@ -379,18 +505,30 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                           type="button"
                           aria-expanded={expanded}
                           className="flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left text-xs hover:bg-hover"
-                          onClick={() => setOpen(expanded ? null : version.n)}
+                          onClick={() => {
+                            setOpen(expanded ? null : version.n);
+                            setNaming(null);
+                          }}
                         >
                           <span className="w-12 shrink-0 text-fg-subtle">{timeFormat.format(new Date(version.at))}</span>
-                          <span className="min-w-0 flex-1 truncate text-fg">{summary(version, formatPath)}</span>
+                          {name ? (
+                            <span className="flex min-w-0 flex-1 flex-col">
+                              <span className="truncate font-medium text-fg" title={name}>
+                                {name}
+                              </span>
+                              <span className="truncate text-[11px] text-fg-subtle">{summary(version, formatPath)}</span>
+                            </span>
+                          ) : (
+                            <span className="min-w-0 flex-1 truncate text-fg">{summary(version, formatPath)}</span>
+                          )}
                           {version.overwrote?.length ? <TriangleAlert className="size-3 shrink-0 text-warning" aria-label="Undid a recent change" /> : null}
                           {version.current ? <span className="shrink-0 rounded bg-accent-soft px-1.5 text-[10px] font-medium text-accent">Current</span> : null}
                           {isPreview || side ? <span className="shrink-0 text-[10px] font-medium text-accent">{side ?? 'Previewing'}</span> : null}
                         </button>
                         {expanded ? (
                           <div className="flex flex-col gap-1 px-2 pb-2">
-                            <div className="text-[11px] text-fg-subtle">
-                              Version {version.n} · {timeRange(version)}
+                            <div className="break-words text-[11px] text-fg-subtle">
+                              {versionHeading(version)} · {timeRange(version)}
                             </div>
                             <ul className="flex flex-col">
                               {version.files.map((change) => {
@@ -427,6 +565,16 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                                 {version.overwrote.map((o) => `${authorName(o.author, viewerId)}’s change to ${formatPath(o.path)}`).join(', ')}.
                               </div>
                             ) : null}
+                            {naming?.n === version.n ? (
+                              <VersionNameField
+                                key={naming.id}
+                                version={version}
+                                saving={savingName?.id === naming.id}
+                                held={savingName !== null && savingName.id !== naming.id}
+                                onSave={(typed) => void saveName(naming, version, typed)}
+                                onCancel={closeName}
+                              />
+                            ) : null}
                             <div className="flex flex-wrap gap-1 pt-1">
                               {onPreview && !version.current ? (
                                 <Button size="sm" icon={<Eye className="size-3.5" />} onClick={() => onPreview(isPreview ? null : version.n)}>
@@ -436,6 +584,20 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                               {pair ? (
                                 <Button size="sm" icon={<Columns2 className="size-3.5" />} onClick={() => onCompare?.(pair)}>
                                   Compare
+                                </Button>
+                              ) : null}
+                              {canName && naming?.n !== version.n ? (
+                                <Button
+                                  ref={(button) => {
+                                    if (!button || !refocusName.current) return;
+                                    refocusName.current = false;
+                                    button.focus({ preventScroll: true });
+                                  }}
+                                  size="sm"
+                                  icon={<Bookmark className="size-3.5" />}
+                                  onClick={() => setNaming(version.n)}
+                                >
+                                  {name ? 'Rename' : 'Name this version'}
                                 </Button>
                               ) : null}
                               {listing.canRestore && !version.current ? (
