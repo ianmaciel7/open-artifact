@@ -18,7 +18,7 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { styleSelection } from '../services/commands.ts';
-import { conflictingTokens, copyStatusLine, readmePath, swatchValue, syncConfirmation, systemStylePatch, useDesignSystems, type InstalledSystem } from '../services/design-systems.ts';
+import { conflictingTokens, copyStatusLine, copyStatusView, latestRequest, readmePath, swatchValue, syncConfirmation, systemStylePatch, useDesignSystems, type CopyStatusError, type InstalledSystem } from '../services/design-systems.ts';
 import { session } from '../services/session.ts';
 import { announce } from '../services/announce.ts';
 import { PButton, PNote, PRow, PSection, PSegments } from './fields.tsx';
@@ -69,48 +69,60 @@ function CopyStatus({ system }: { system: InstalledSystem }) {
   const [status, setStatus] = useState<SystemCopyStatus | null>(null);
   const [confirm, setConfirm] = useState<SystemCopyStatus | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<CopyStatusError>('');
+  // Checks, asks and syncs can overlap (a focus check while another runs): only the newest one's answer is shown.
+  const [begin] = useState(latestRequest);
   const readOnly = useDocument(s => s.readOnly);
   useEffect(() => {
     if (!copy) return;
     let active = true;
-    const refresh = () => copy(system.namespace, 'status').then(value => {
-      if (active) { setStatus(value); setError(''); }
-    }, () => active && setError('Could not check the source.'));
+    const refresh = () => {
+      const current = begin();
+      return copy(system.namespace, 'status').then(value => {
+        if (active && current()) { setStatus(value); setError(''); }
+      }, () => { if (active && current()) setError('check'); });
+    };
     void refresh();
     window.addEventListener('focus', refresh);
     return () => { active = false; window.removeEventListener('focus', refresh); };
-  }, [copy, system.namespace, system.copiedAt]);
+  }, [copy, begin, system.namespace, system.copiedAt]);
   if (!copy) return null;
   // Sync asks first: it checks the source again and names the folder and the changes it would copy.
   const ask = async () => {
     setBusy(true);
+    const current = begin();
     try {
       const value = await copy(system.namespace, 'status');
+      if (!current()) return;
       setStatus(value);
       setError('');
       // A held copy (a source .json that does not parse) asks nothing: its sync would copy nothing.
       if (copyStatusLine(value).canSync && syncConfirmation(system.namespace, value)) setConfirm(value);
-    } catch { setError('Could not check the source.'); }
+    } catch { if (current()) setError('check'); }
     finally { setBusy(false); }
   };
   const sync = async (confirmed: SystemCopyStatus) => {
     setConfirm(null);
     setBusy(true);
+    const current = begin();
     try {
       await flush();
-      setStatus(await copy(system.namespace, 'sync', confirmed.sourceToken));
-      setError('');
+      const value = await copy(system.namespace, 'sync', confirmed.sourceToken);
+      if (current()) { setStatus(value); setError(''); }
     } catch (e) {
-      setError((e as { code?: unknown }).code === 'conflict' ? 'The source changed since it was checked. Sync again to check it.' : 'Could not sync this copy.');
-      copy(system.namespace, 'status').then(setStatus, () => undefined);
+      if (current()) {
+        setError((e as { code?: unknown }).code === 'conflict' ? 'conflict' : 'sync');
+        // The check after a failed sync is a request of its own: a held source it finds shows over the conflict.
+        const after = begin();
+        copy(system.namespace, 'status').then(value => { if (after()) setStatus(value); }, () => undefined);
+      }
     }
     finally { setBusy(false); }
   };
   const text = confirm ? syncConfirmation(system.namespace, confirm) : null;
-  const line = copyStatusLine(status);
+  const line = copyStatusView(status, error);
   return <div className="flex items-center justify-between gap-2 px-3 py-1 text-[12px] text-chrome-secondary">
-    <span role="status">{error || line.text}</span>
+    <span role="status">{line.text}</span>
     {line.canSync && !readOnly ? <PButton disabled={busy} onClick={() => void ask()}>{busy ? 'Syncing…' : 'Sync'}</PButton> : null}
     <Dialog
       open={confirm !== null}

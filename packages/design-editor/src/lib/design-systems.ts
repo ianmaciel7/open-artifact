@@ -271,3 +271,37 @@ export function copyStatusLine(status: { state: string; changed: number; removed
   const text = [first, removed ? `${removed} removed from source` : ''].filter(Boolean).join(' · ');
   return { text, canSync: status.changed > 0 && !held };
 }
+
+/** The last thing that went wrong for an installed copy's line: a check, a sync whose source changed since it was checked, or another failed sync. */
+export type CopyStatusError = '' | 'check' | 'conflict' | 'sync';
+
+const COPY_ERRORS: Record<Exclude<CopyStatusError, ''>, string> = {
+  check: 'Could not check the source.',
+  conflict: 'The source changed since it was checked. Sync again to check it.',
+  sync: 'Could not sync this copy.',
+};
+
+/**
+ * What the Theme tab shows for an installed copy: `copyStatusLine`, or the
+ * last error over it. The conflict's "Sync again" stands only while the
+ * line still offers Sync: once the check after it finds the copy held (or
+ * up to date), that line says why there is no Sync.
+ */
+export function copyStatusView(status: Parameters<typeof copyStatusLine>[0], error: CopyStatusError): { text: string; canSync: boolean } {
+  const line = copyStatusLine(status);
+  if (!error || (error === 'conflict' && !line.canSync)) return line;
+  return { text: COPY_ERRORS[error], canSync: line.canSync };
+}
+
+/**
+ * Hands out one ticket per request; a ticket reads true only while no newer
+ * request has started, so an older answer that arrives late is dropped
+ * rather than shown over a newer one.
+ */
+export function latestRequest(): () => () => boolean {
+  let latest = 0;
+  return () => {
+    const ticket = ++latest;
+    return () => ticket === latest;
+  };
+}

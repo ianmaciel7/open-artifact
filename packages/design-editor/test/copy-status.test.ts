@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { copyStatusLine } from '../src/lib/design-systems.ts';
+import { copyStatusLine, copyStatusView, latestRequest } from '../src/lib/design-systems.ts';
 
 describe('Copy status line', () => {
   it('says the copy is behind and offers Sync when files changed', () => {
@@ -28,5 +28,49 @@ describe('Copy status line', () => {
     assert.deepEqual(copyStatusLine({ state: 'missing', changed: 0, removed: 0 }), { text: 'Installed copy missing', canSync: false });
     assert.deepEqual(copyStatusLine({ state: 'unavailable', changed: 0, removed: 0 }), { text: 'Source not found', canSync: false });
     assert.deepEqual(copyStatusLine(null), { text: 'Checking source…', canSync: false });
+  });
+});
+
+describe('Copy status view (line plus the last error)', () => {
+  const behind = { state: 'behind', changed: 2, removed: 0 };
+  const held = { state: 'behind', changed: 2, removed: 0, invalid: ['tokens.json'] };
+
+  it('says the conflict while Sync is still offered', () => {
+    assert.deepEqual(copyStatusView(behind, 'conflict'), { text: 'The source changed since it was checked. Sync again to check it.', canSync: true });
+  });
+
+  it('a held source after a conflict shows the held line, not "Sync again", with no Sync', () => {
+    assert.deepEqual(copyStatusView(held, 'conflict'), { text: 'tokens.json does not parse in the source, so Sync waits for it', canSync: false });
+    assert.deepEqual(copyStatusView({ state: 'current', changed: 0, removed: 0 }, 'conflict'), { text: 'Up to date', canSync: false });
+  });
+
+  it('says the other errors over the line, and the line when there is none', () => {
+    assert.deepEqual(copyStatusView(held, 'check'), { text: 'Could not check the source.', canSync: false });
+    assert.deepEqual(copyStatusView(behind, 'sync'), { text: 'Could not sync this copy.', canSync: true });
+    assert.deepEqual(copyStatusView(held, ''), copyStatusLine(held));
+  });
+});
+
+describe('Latest request gate', () => {
+  it('drops an older answer that arrives after a newer one', async () => {
+    const begin = latestRequest();
+    let release!: (v: string) => void;
+    const older = new Promise<string>(r => { release = r; });
+    const applied: string[] = [];
+    const run = (answer: Promise<string>) => { const current = begin(); return answer.then(v => { if (current()) applied.push(v); }); };
+    const first = run(older); // the older check: the source still parsed
+    await run(Promise.resolve('held')); // the newer check answers first
+    release('behind');
+    await first;
+    assert.deepEqual(applied, ['held']);
+  });
+
+  it('applies each answer when requests do not overlap', async () => {
+    const begin = latestRequest();
+    const a = begin();
+    assert.equal(a(), true);
+    const b = begin();
+    assert.equal(a(), false);
+    assert.equal(b(), true);
   });
 });
