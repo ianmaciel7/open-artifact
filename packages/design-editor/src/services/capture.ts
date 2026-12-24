@@ -108,7 +108,8 @@ function outlineRoom(element: Element): number {
 /**
  * Runs a drawing of a whole page with its root as a browser shows it. On a page the root's (or the body's) background
  * fills the window, and what the root hides is what leaves the window; drawn as shapes, both would be the root's own
- * box, which is as tall as what flows in it: nothing, for a page of placed layers.
+ * box, which is as tall as what flows in it: nothing, for a page of placed layers. So would what the body hides, which a
+ * browser takes for the window's too.
  */
 async function asCanvas<T>(page: Document, height: number, run: () => Promise<T>): Promise<T> {
   const { documentElement: root, body } = page;
@@ -123,7 +124,7 @@ async function asCanvas<T>(page: Document, height: number, run: () => Promise<T>
     for (const name of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'background-clip']) root.style.setProperty(name, from.getPropertyValue(name), 'important');
     body.style.setProperty('background', 'none', 'important');
   }
-  root.style.setProperty('overflow', 'visible', 'important');
+  for (const { style } of [root, body]) style.setProperty('overflow', 'visible', 'important');
   root.style.setProperty('scrollbar-width', 'none', 'important');
   root.style.setProperty('min-height', `${height}px`, 'important');
   try {

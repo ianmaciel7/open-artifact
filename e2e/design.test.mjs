@@ -5612,7 +5612,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         index.boards['Short.dc.html'] = { x: x + w + 80, y, w, h, title: 'Short' };
         index.order?.push('Short.dc.html');
         fs.writeFileSync(path.join(root, 'project', 'canvas.json'), JSON.stringify(index, null, 2));
-        fs.writeFileSync(path.join(root, 'project', 'Short.dc.html'), written('<x-dc><helmet><style>body{margin:0;background:rgb(1, 2, 3)}</style></helmet><svg width="40" height="40" style="display:block"><image href="dot.svg" width="40" height="40"></image></svg></x-dc>'));
+        fs.writeFileSync(path.join(root, 'project', 'Short.dc.html'), written('<x-dc><helmet><style>body{margin:0;overflow:hidden;background:linear-gradient(rgb(1, 2, 3) 50%, rgb(4, 50, 6) 50%)}</style></helmet><div style="position:absolute;left:0;top:0"><div style="position:absolute;left:300px;top:300px;width:50px;height:50px;background:rgb(200, 0, 200)"></div></div><svg width="40" height="40" style="display:block"><image href="dot.svg" width="40" height="40"></image></svg></x-dc>'));
       });
       const board = JSON.parse(fs.readFileSync(path.join(root, 'project', 'canvas.json'), 'utf8')).boards['Main.dc.html'];
       const editor = new URL('index.html', url);
@@ -5668,7 +5668,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         const styles = () => page.evaluate(`[...document.querySelectorAll('iframe[data-board]')].map(f => [f.contentDocument.documentElement, f.contentDocument.body].map(el => el.getAttribute('style'))).join('|')`);
         const was = await styles();
         assert.deepEqual(await colours(await download('Main', board.title || 'Main'), [[board.w - 3, board.h - 3], [200, 200]]), ['255,247,214,255', '200,20,50,255'], 'the page’s ground to its last corner, and the card on it');
-        assert.deepEqual(await colours(await download('Short', 'Short'), [[board.w - 3, board.h - 3], [20, 20]]), ['1,2,3,255', '0,200,0,255'], 'the body’s ground too, and the picture of a drawing');
+        assert.deepEqual(await colours(await download('Short', 'Short'), [[board.w - 3, 3], [board.w - 3, board.h - 3], [20, 20], [320, 320]]), ['1,2,3,255', '4,50,6,255', '0,200,0,255', '200,0,200,255'], 'the body’s ground too, a gradient down the artboard, the picture of a drawing and a layer the body does not clip');
         assert.equal(await styles(), was, 'the artboards are as they were');
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
