@@ -9,4 +9,3 @@ for(const changes of [{OA_MANUAL_PROMOTION:undefined},{GITHUB_REF:'refs/pull/1/m
 test('manual guard refuses moved main',()=>assert.rejects(call({}, {object:{sha:'b'.repeat(40),type:'commit'}})));
 test('manual guard refuses malformed response',()=>assert.rejects(call({},{})));
 test('manual guard refuses API failure',()=>assert.rejects(run({github:async()=>{throw Error('503')},repo,sha,env})));
-
