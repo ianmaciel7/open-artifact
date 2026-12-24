@@ -395,6 +395,31 @@ test("the person's edits show as changed and changed_files until the agent reads
   assert.equal((await tool('Artifact', { action: 'read', url })).changed_files, undefined, "the agent's own writes are not the person's");
 });
 
+test('a read that fails leaves the notice of changed files for the next one', async () => {
+  const url = await createGreeter('Failed read card');
+  const id = artifactIdOf(url)!;
+  await tool('Artifact', { action: 'read', url });
+  await new Promise((done) => setTimeout(done, 5));
+  const touched = await fetch(`${state.url}/api/open-artifacts.type.touch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${daemon.typeToken('greeter')}` },
+    body: JSON.stringify({ id, author: 'Ada', paths: ['a.txt'] }),
+  });
+  assert.equal(touched.status, 200);
+
+  for (const args of [{ path: 'missing.txt' }, { cursor: 'nonsense' }, { paths: [] }]) {
+    const failed = await tool('Artifact', { action: 'read', url, ...args }).then((out) => (out.error ? null : out), () => null);
+    assert.equal(failed, null, JSON.stringify(args));
+  }
+  // Answered, but nothing of the artifact was read.
+  const none = await tool('Artifact', { action: 'read', url, paths: ['missing.txt'] });
+  assert.equal(none.changed_files, undefined);
+
+  const read = await tool('Artifact', { action: 'read', url });
+  assert.deepEqual(read.changed_files, ['a.txt']);
+  assert.equal((await tool('Artifact', { action: 'read', url })).changed_files, undefined, 'said once');
+});
+
 test('list filters by type and title, and pages', async () => {
   await createGreeter('Paged one');
   await createGreeter('Paged two');
