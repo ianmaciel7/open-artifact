@@ -234,3 +234,55 @@ export async function nameVersion(history: VersionNamer, version: { n: number; n
   await history.note(version.n, next);
   return next === '' ? 'removed' : 'named';
 }
+
+/* ------------------------------ Naming, in turn ------------------------------ */
+
+/**
+ * One opening of a version's name field. `id` is new each time a field opens, so a save can tell whether the field
+ * that started it is still the one open: the person may have opened another version, or this one again, meanwhile.
+ */
+export interface NameEdit {
+  readonly n: number;
+  readonly id: number;
+}
+
+/** Whether `current` is the very edit `edit` (the same opening, not only the same version). */
+export function isSameNameEdit(current: NameEdit | null, edit: NameEdit): boolean {
+  return current !== null && current.id === edit.id && current.n === edit.n;
+}
+
+/**
+ * What a key in the name field does. `saving`: this field's own save is running, so Enter and Escape do nothing, as
+ * Save and Cancel are disabled. `held`: another field's save is running, so Enter waits (Save is disabled) but Escape
+ * still closes this field. `null` leaves the key to the field.
+ */
+export function nameFieldKeyAction(key: string, state: { saving: boolean; held: boolean }): 'save' | 'cancel' | 'ignore' | null {
+  if (key === 'Enter') return state.saving || state.held ? 'ignore' : 'save';
+  if (key === 'Escape') return state.saving ? 'ignore' : 'cancel';
+  return null;
+}
+
+/** What {@link saveNameEdit} did: the name's outcome, and whether to close (and refocus) the field that saved. */
+export interface NameEditResult {
+  outcome: VersionNameOutcome;
+  /** False when the person moved to another edit while it saved: that edit is left as it is. */
+  close: boolean;
+}
+
+/**
+ * Saves the name typed in `edit` and reloads the listing when it changed. When it ends, it closes only the edit that
+ * started it: `current()` is read after the save, and if another edit is open by then, `close` is false. Rejects as
+ * `history.note` does (the field stays open), without reloading.
+ */
+export async function saveNameEdit(args: {
+  edit: NameEdit;
+  history: VersionNamer;
+  version: { n: number; note?: string };
+  typed: string;
+  reload(): Promise<void>;
+  current(): NameEdit | null;
+}): Promise<NameEditResult> {
+  const outcome = await nameVersion(args.history, args.version, args.typed);
+  if (outcome !== 'unchanged') await args.reload();
+  return { outcome, close: isSameNameEdit(args.current(), args.edit) };
+}

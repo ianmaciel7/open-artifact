@@ -24,11 +24,13 @@ import {
   diffLines,
   diffStats,
   groupVersions,
-  nameVersion,
+  nameFieldKeyAction,
+  saveNameEdit,
   VERSION_NAME_MAX_LENGTH,
   versionHeading,
   versionNameLine,
   type DiffLine,
+  type NameEdit,
   type VersionPair,
 } from './history-diff.ts';
 import { isComposingKey } from './keys.ts';
@@ -229,9 +231,22 @@ export function HistoryDiffView({ diff }: { diff: HistoryPanelDiff }) {
 
 /**
  * The field a version's name is typed in, starting with its name: Enter or Save writes it, Escape or Cancel closes it
- * unchanged, and a blank name (or Remove name) removes it.
+ * unchanged, and a blank name (or Remove name) removes it. `saving`: its own save is running (nothing can be done until
+ * it ends). `held`: another version's save is running (it can be typed in or cancelled, not saved yet).
  */
-function VersionNameField({ version, saving, onSave, onCancel }: { version: HistoryPanelVersion; saving: boolean; onSave(typed: string): void; onCancel(): void }) {
+function VersionNameField({
+  version,
+  saving,
+  held,
+  onSave,
+  onCancel,
+}: {
+  version: HistoryPanelVersion;
+  saving: boolean;
+  held: boolean;
+  onSave(typed: string): void;
+  onCancel(): void;
+}) {
   const input = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     input.current?.focus({ preventScroll: true });
@@ -249,22 +264,23 @@ function VersionNameField({ version, saving, onSave, onCancel }: { version: Hist
         readOnly={saving}
         onKeyDown={(event) => {
           if (isComposingKey(event.nativeEvent)) return;
-          if (event.key !== 'Enter' && event.key !== 'Escape') return;
+          const action = nameFieldKeyAction(event.key, { saving, held });
+          if (action === null) return;
           event.preventDefault();
           event.stopPropagation();
-          if (event.key === 'Enter') onSave(event.currentTarget.value);
-          else onCancel();
+          if (action === 'save') onSave(event.currentTarget.value);
+          else if (action === 'cancel') onCancel();
         }}
       />
       <div className="flex flex-wrap gap-1">
-        <Button size="sm" variant="primary" disabled={saving} onClick={() => onSave(input.current?.value ?? '')}>
+        <Button size="sm" variant="primary" disabled={saving || held} onClick={() => onSave(input.current?.value ?? '')}>
           {saving ? 'Saving…' : 'Save'}
         </Button>
         <Button size="sm" variant="ghost" disabled={saving} onClick={onCancel}>
           Cancel
         </Button>
         {version.note !== undefined ? (
-          <Button size="sm" variant="ghost" disabled={saving} onClick={() => onSave('')}>
+          <Button size="sm" variant="ghost" disabled={saving || held} onClick={() => onSave('')}>
             Remove name
           </Button>
         ) : null}
@@ -284,9 +300,24 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
   const [diff, setDiff] = useState<HistoryPanelDiff | null>(null);
   const [pending, setPending] = useState<PendingRestore | null>(null);
   const [busy, setBusy] = useState(false);
-  /** The version whose name is being typed, and whether it is being saved. */
-  const [naming, setNaming] = useState<number | null>(null);
-  const [savingName, setSavingName] = useState(false);
+  /**
+   * The open name field (its version and which opening it is), and the edit whose save is running. A save closes only
+   * the edit that started it, so opening another version meanwhile is safe. The refs hold the same, for a save's end.
+   */
+  const [naming, setNamingState] = useState<NameEdit | null>(null);
+  const [savingName, setSavingNameState] = useState<NameEdit | null>(null);
+  const namingRef = useRef<NameEdit | null>(null);
+  const savingRef = useRef<NameEdit | null>(null);
+  const nextEdit = useRef(0);
+  const setNaming = (n: number | null): void => {
+    const edit = n === null ? null : { n, id: ++nextEdit.current };
+    namingRef.current = edit;
+    setNamingState(edit);
+  };
+  const setSavingName = (edit: NameEdit | null): void => {
+    savingRef.current = edit;
+    setSavingNameState(edit);
+  };
   /** The name field closed: its version's Name button takes the focus back as it shows again. */
   const refocusName = useRef(false);
 
@@ -343,22 +374,20 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
     setNaming(null);
   };
 
-  const saveName = async (version: HistoryPanelVersion, typed: string): Promise<void> => {
+  const saveName = async (edit: NameEdit, version: HistoryPanelVersion, typed: string): Promise<void> => {
     const note = history.note?.bind(history);
-    if (!note || savingName) return;
-    setSavingName(true);
+    if (!note || savingRef.current) return;
+    setSavingName(edit);
     try {
-      const outcome = await nameVersion({ note }, version, typed);
-      if (outcome !== 'unchanged') {
-        toast.add({ title: outcome === 'named' ? `Named version ${version.n}` : `Removed the name of version ${version.n}` });
-        await reload();
-      }
-      closeName();
+      const { outcome, close } = await saveNameEdit({ edit, history: { note }, version, typed, reload, current: () => namingRef.current });
+      if (outcome !== 'unchanged') toast.add({ title: outcome === 'named' ? `Named version ${version.n}` : `Removed the name of version ${version.n}` });
+      // Another version's field opened while this saved: leave it, and its focus, as they are.
+      if (close) closeName();
     } catch (e) {
       // The field stays open with what was typed, to try again.
       toast.add({ title: 'Could not name the version', description: e instanceof Error ? e.message : String(e) });
     } finally {
-      setSavingName(false);
+      setSavingName(null);
     }
   };
 
@@ -536,11 +565,13 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                                 {version.overwrote.map((o) => `${authorName(o.author, viewerId)}’s change to ${formatPath(o.path)}`).join(', ')}.
                               </div>
                             ) : null}
-                            {naming === version.n ? (
+                            {naming?.n === version.n ? (
                               <VersionNameField
+                                key={naming.id}
                                 version={version}
-                                saving={savingName}
-                                onSave={(typed) => void saveName(version, typed)}
+                                saving={savingName?.id === naming.id}
+                                held={savingName !== null && savingName.id !== naming.id}
+                                onSave={(typed) => void saveName(naming, version, typed)}
                                 onCancel={closeName}
                               />
                             ) : null}
@@ -555,7 +586,7 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                                   Compare
                                 </Button>
                               ) : null}
-                              {canName && naming !== version.n ? (
+                              {canName && naming?.n !== version.n ? (
                                 <Button
                                   ref={(button) => {
                                     if (!button || !refocusName.current) return;

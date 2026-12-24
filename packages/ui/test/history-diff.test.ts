@@ -8,7 +8,11 @@ import {
   diffLines,
   diffStats,
   groupVersions,
+  isSameNameEdit,
+  nameFieldKeyAction,
   nameVersion,
+  saveNameEdit,
+  type NameEdit,
   VERSION_NAME_MAX_LENGTH,
   versionHeading,
   versionNameLine,
@@ -150,11 +154,147 @@ describe('version names', () => {
   });
 });
 
+/** A promise to settle by hand, to hold a save open while the panel moves on. */
+function deferred<T = void>(): { promise: Promise<T>; resolve(value: T): void; reject(error: unknown): void } {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('naming one version while another saves', () => {
+  /** The panel's state, as the component keeps it: the open edit, a new id each time a field opens. */
+  function panel() {
+    let next = 0;
+    let current: NameEdit | null = null;
+    return {
+      open(n: number): NameEdit {
+        current = { n, id: ++next };
+        return current;
+      },
+      close(): void {
+        current = null;
+      },
+      current: () => current,
+    };
+  }
+
+  it('tells one opening from another, even of the same version', () => {
+    assert.equal(isSameNameEdit({ n: 2, id: 1 }, { n: 2, id: 1 }), true);
+    assert.equal(isSameNameEdit({ n: 2, id: 3 }, { n: 2, id: 1 }), false);
+    assert.equal(isSameNameEdit({ n: 1, id: 1 }, { n: 2, id: 1 }), false);
+    assert.equal(isSameNameEdit(null, { n: 2, id: 1 }), false);
+  });
+
+  it('A saves, the person opens B: A’s end leaves B open', async () => {
+    const state = panel();
+    const note = deferred();
+    const reloaded = deferred();
+    const calls: string[] = [];
+    const history = { note: (n: number, text: string) => (calls.push(`note ${n} ${text}`), note.promise) };
+    const reload = () => (calls.push('reload'), reloaded.promise);
+
+    const a = state.open(2);
+    const saving = saveNameEdit({ edit: a, history, version: { n: 2 }, typed: 'Before the review', reload, current: state.current });
+    // While A's note is on its way, a click on the list closes A, and B's Name button opens B.
+    state.close();
+    const b = state.open(1);
+    note.resolve();
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(calls, ['note 2 Before the review', 'reload']);
+    reloaded.resolve();
+    assert.deepEqual(await saving, { outcome: 'named', close: false });
+    assert.equal(state.current(), b, 'B is still the open edit');
+  });
+
+  it('A saves, the person closes A and opens it again: the old save leaves the new field open', async () => {
+    const state = panel();
+    const note = deferred();
+    const first = state.open(2);
+    const saving = saveNameEdit({ edit: first, history: { note: () => note.promise }, version: { n: 2 }, typed: 'X', reload: async () => {}, current: state.current });
+    state.close();
+    const again = state.open(2);
+    note.resolve();
+    assert.deepEqual(await saving, { outcome: 'named', close: false });
+    assert.equal(state.current(), again);
+  });
+
+  it('A saves and stays open: its end closes A (after the reload)', async () => {
+    const state = panel();
+    const note = deferred();
+    const reloaded = deferred();
+    let reloads = 0;
+    const a = state.open(2);
+    let settled = false;
+    const saving = saveNameEdit({
+      edit: a,
+      history: { note: () => note.promise },
+      version: { n: 2, note: 'Old' },
+      typed: '',
+      reload: () => (reloads++, reloaded.promise),
+      current: state.current,
+    }).finally(() => (settled = true));
+    note.resolve();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(settled, false, 'waits for the reload before closing');
+    reloaded.resolve();
+    assert.deepEqual(await saving, { outcome: 'removed', close: true });
+    assert.equal(reloads, 1);
+  });
+
+  it('an unchanged name closes without a call or a reload', async () => {
+    const state = panel();
+    const a = state.open(3);
+    let calls = 0;
+    const result = await saveNameEdit({
+      edit: a,
+      history: { note: async () => void calls++ },
+      version: { n: 3, note: 'Same' },
+      typed: ' Same ',
+      reload: async () => void calls++,
+      current: state.current,
+    });
+    assert.deepEqual(result, { outcome: 'unchanged', close: true });
+    assert.equal(calls, 0);
+  });
+
+  it('a failed save rejects without a reload, whichever edit is open by then', async () => {
+    const state = panel();
+    const note = deferred();
+    let reloads = 0;
+    const a = state.open(2);
+    const saving = saveNameEdit({ edit: a, history: { note: () => note.promise }, version: { n: 2 }, typed: 'X', reload: async () => void reloads++, current: state.current });
+    state.open(1);
+    note.reject(new Error('Only the owner and editors can write a note on a version.'));
+    await assert.rejects(saving, /owner and editors/);
+    assert.equal(reloads, 0);
+  });
+
+  it('keys: Escape does nothing while its own save runs, as Cancel is disabled; Enter waits for any save', () => {
+    const idle = { saving: false, held: false };
+    const own = { saving: true, held: false };
+    const other = { saving: false, held: true };
+    assert.equal(nameFieldKeyAction('Enter', idle), 'save');
+    assert.equal(nameFieldKeyAction('Escape', idle), 'cancel');
+    assert.equal(nameFieldKeyAction('Escape', own), 'ignore');
+    assert.equal(nameFieldKeyAction('Enter', own), 'ignore');
+    assert.equal(nameFieldKeyAction('Enter', other), 'ignore');
+    assert.equal(nameFieldKeyAction('Escape', other), 'cancel');
+    assert.equal(nameFieldKeyAction('a', own), null);
+    assert.equal(nameFieldKeyAction('Tab', idle), null);
+  });
+});
+
 describe('the history panel', () => {
   const panel = readFileSync(join(import.meta.dirname, '..', 'src', 'history.tsx'), 'utf8');
 
   it('names through nameVersion, heads versions with versionHeading, and takes Enter with isComposingKey', () => {
-    assert.match(panel, /nameVersion\(\{ note \}, version, typed\)/);
+    assert.match(panel, /saveNameEdit\(\{ edit, history: \{ note \}, version, typed, reload, current: \(\) => namingRef\.current \}\)/);
+    assert.match(panel, /if \(close\) closeName\(\)/);
+    assert.match(panel, /nameFieldKeyAction\(event\.key, \{ saving, held \}\)/);
     assert.ok((panel.match(/versionHeading\(/g) ?? []).length >= 3, 'the list label, the open version and the file view');
     assert.match(panel, /isComposingKey\(/);
     assert.match(panel, /maxLength=\{VERSION_NAME_MAX_LENGTH\}/);
