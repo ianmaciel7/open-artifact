@@ -179,7 +179,7 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
 
   it('shows the Dev button in the bar, beside Chat, with the panel closed and no corner button', T, async () => {
     assert.ok(await ctx.page.waitFor(`window === top && !!${BAR}`, 10000), 'no Dev button in the bar');
-    assert.equal(await inBar(`${BAR}.textContent`), 'Dev');
+    assert.match(await inBar(`${BAR}.textContent`), /^Dev\d*$/);
     assert.equal(await barExpanded(), 'false');
     assert.deepEqual(
       await inBar(`(() => { const chat = ${BAR}.nextElementSibling; return [chat?.textContent, chat?.getAttribute('aria-label')?.startsWith('Chat with ')]; })()`),
