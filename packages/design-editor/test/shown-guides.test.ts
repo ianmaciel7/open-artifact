@@ -23,4 +23,11 @@ describe('the guides drawn over an artboard', () => {
     assert.deepEqual(shownGuides({ w: 1024, guides: [] }, true), [defaultColumns(1024)]);
     assert.deepEqual(shownGuides({ w: 390, frameless: true }, true), []);
   });
+
+  it('are columns that can be seen at any width an artboard has, from the smallest', () => {
+    for (const w of [40, 64, 80, 81, 200, 319, 320, 390, 599, 600, 1023, 1024]) {
+      const { count, gutter, margin } = defaultColumns(w) as { count: number; gutter: number; margin: number };
+      assert.ok((w - 2 * margin - (count - 1) * gutter) / count >= w / 20, `${w} px wide`);
+    }
+  });
 });

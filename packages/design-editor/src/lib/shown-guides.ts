@@ -4,7 +4,8 @@ import type { BoardEntry, BoardGuide } from '@openartifactsai/design-core';
 
 /** The columns an artboard without guides shows while every grid is shown: those of a page's Inspect mode, by its width. */
 export function defaultColumns(width: number): BoardGuide {
-  const [count, room] = width >= 1024 ? [12, 24] : width >= 600 ? [8, 16] : [4, 16];
+  // Below a phone's width the room between the columns shrinks with it, so that the columns are still there.
+  const [count, room] = width >= 1024 ? [12, 24] : width >= 600 ? [8, 16] : [4, Math.min(16, width / 20)];
   return { kind: 'columns', count, gutter: room, margin: room, align: 'stretch' };
 }
 
