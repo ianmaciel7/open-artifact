@@ -7,9 +7,9 @@
  */
 
 import type { SessionModelsResult } from '@openartifactsai/protocol';
-import { Send, UserCheck } from 'lucide-react';
+import { UserCheck } from 'lucide-react';
 import { useEffect, useState, type MutableRefObject } from 'react';
-import { Button } from '@openartifactsai/ui';
+import { Button, cn } from '@openartifactsai/ui';
 import { api } from '../../lib/api.ts';
 import { ago } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
@@ -103,9 +103,11 @@ export function IdleApps({ choices }: { choices: HandOverChoices | null }) {
  * the button is the form's own Send (`stay.button`, a submit button) and `stay.send` runs. Any other choice moves the
  * artifact to the session picked, with what is in the box.
  *
+ * `inChat`: it stands under the Chat's message box, with the look of that pane's own fields and button (panel.css).
+ *
  * `flight`: whether a handing over is on its way, and what is said of it, where they are kept past the picker's own life.
  */
-export function HandOverPicker({ choices, request, testid, size = 'md', disabled = false, onDone, submitRef, stay, flight }: {
+export function HandOverPicker({ choices, request, testid, size = 'md', disabled = false, onDone, submitRef, stay, flight, inChat = false }: {
   choices: HandOverChoices;
   request?: () => { text: string; shown: string } | null;
   testid: string;
@@ -115,6 +117,7 @@ export function HandOverPicker({ choices, request, testid, size = 'md', disabled
   submitRef?: MutableRefObject<(() => void) | null>;
   stay?: { label: string; button: string; send: () => void; disabled: boolean; status: string };
   flight?: { busy: boolean; status: string; set: (busy: boolean, status: string) => void };
+  inChat?: boolean;
 }) {
   const [chosen, setChosen] = useState('');
   const [own, setOwn] = useState({ busy: false, status: '' });
@@ -156,7 +159,8 @@ export function HandOverPicker({ choices, request, testid, size = 'md', disabled
     }
   };
   if (submitRef) submitRef.current = () => (pick === STAY ? stay?.send() : void submit());
-  const fieldClass = `rounded-lg border border-line bg-surface-2 px-2 text-[13px] text-fg outline-none focus:border-accent ${size === 'lg' ? 'h-9' : 'h-8'}`;
+  const fieldClass = inChat ? 'chat-field' : cn('rounded-lg border border-line bg-surface-2 px-2 text-[13px] text-fg outline-none focus:border-accent', size === 'lg' ? 'h-9' : 'h-8');
+  const buttonClass = inChat ? 'chat-send' : undefined;
   const sessions = choices.sessions.map((s) => (
     <option key={s.key} value={handOverValue({ session: s.key })}>
       {s.label}
@@ -203,11 +207,11 @@ export function HandOverPicker({ choices, request, testid, size = 'md', disabled
           )}
         </select>
         {pick === STAY && stay ? (
-          <Button type="submit" size={size} variant="primary" disabled={busy || stay.disabled} icon={<Send className="size-3.5" />}>
+          <Button type="submit" size={size} variant="primary" className={buttonClass} disabled={busy || stay.disabled}>
             {stay.button}
           </Button>
         ) : (
-          <Button size={size} variant="primary" data-testid={`${testid}-button`} disabled={busy || disabled || !pick || !models} icon={<UserCheck className="size-3.5" />} onClick={() => void submit()}>
+          <Button size={size} variant="primary" className={buttonClass} data-testid={`${testid}-button`} disabled={busy || disabled || !pick || !models} icon={<UserCheck className="size-3.5" />} onClick={() => void submit()}>
             {t('assignButton')}
           </Button>
         )}
