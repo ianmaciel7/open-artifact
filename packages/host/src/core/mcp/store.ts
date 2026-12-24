@@ -239,6 +239,31 @@ const toClient = (r: ClientRow): McpClientRecord => ({
   fetchedAt: r.fetched_at,
 });
 
+/** What a token last saw of an artifact: the stored text (null: no record) and its files (null: none, or unreadable). */
+export interface SeenRecord {
+  raw: string | null;
+  files: Record<string, string> | null;
+}
+
+function parseSeen(raw: string): Record<string, string> | null {
+  try {
+    const value = JSON.parse(raw) as unknown;
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, string>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function sameFiles(previous: Record<string, string> | null, files: Record<string, string>): boolean {
+  if (!previous) return false;
+  const keys = Object.keys(files);
+  return Object.keys(previous).length === keys.length && keys.every((key) => Object.hasOwn(previous, key) && previous[key] === files[key]);
+}
+
+function canonicalFiles(files: Record<string, string>): string {
+  return JSON.stringify(Object.fromEntries(Object.keys(files).sort().map((key) => [key, files[key]])));
+}
+
 export class McpStore {
   readonly #driver: SqlDriver;
   readonly #catalog: Pick<Catalog, 'driver' | 'claimOutbox' | 'claimOutboxForMcp'>;
@@ -356,40 +381,48 @@ export class McpStore {
   // ---- What an agent last saw ---------------------------------------------------------------------------------------
 
   async seen(tokenId: string, artifactId: string): Promise<Record<string, string> | null> {
+    return (await this.seenRecord(tokenId, artifactId)).files;
+  }
+
+  /** `seen`, with the stored text itself (`raw`; null: no record), which `sawForRead` compares before it writes. */
+  async seenRecord(tokenId: string, artifactId: string): Promise<SeenRecord> {
     const row = await this.#driver.get<{ files_json: string }>('SELECT files_json FROM mcp_seen WHERE token_id = ? AND artifact_id = ?', [tokenId, artifactId]);
-    if (!row) return null;
-    try {
-      const value = JSON.parse(row.files_json) as unknown;
-      return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, string>) : null;
-    } catch {
-      return null;
-    }
+    if (!row) return { raw: null, files: null };
+    return { raw: row.files_json, files: parseSeen(row.files_json) };
   }
 
   async saw(tokenId: string, artifactId: string, files: Record<string, string>): Promise<void> {
     // The record also subscribes the token to feedback. Keep the first sighting,
     // but do not spend a D1 row write on an unchanged manifest.
-    const previous = await this.seen(tokenId, artifactId);
-    const keys = Object.keys(files).sort();
-    if (previous && Object.keys(previous).length === keys.length &&
-      keys.every((key) => Object.hasOwn(previous, key) && previous[key] === files[key])) return;
-    const canonical = JSON.stringify(Object.fromEntries(keys.map((key) => [key, files[key]])));
+    if (sameFiles(await this.seen(tokenId, artifactId), files)) return;
     await this.#driver.run(
       'INSERT INTO mcp_seen (token_id, artifact_id, files_json, seen_at) VALUES (?, ?, ?, ?) ON CONFLICT (token_id, artifact_id) DO UPDATE SET files_json = excluded.files_json, seen_at = excluded.seen_at WHERE mcp_seen.files_json <> excluded.files_json',
-      [tokenId, artifactId, canonical, this.#iso()],
+      [tokenId, artifactId, canonicalFiles(files), this.#iso()],
     );
   }
 
-  /** An authorized read can still return files when D1 refuses the seen-record write.
+  /** Records what a read listed, only while the record is still `expected`: the one `seenRecord` answered before the
+   * files were listed. A slow read may end after another call of the same token (a publish) recorded newer files, so
+   * the comparison and the write are one statement, and the newer record stays ('superseded').
+   * An authorized read can still return files when D1 refuses the write ('deferred').
    * The caller must report that change tracking/feedback registration was deferred.
    * Keep all other errors, and the strict saw() contract for mutations.
    */
-  async sawForRead(tokenId: string, artifactId: string, files: Record<string, string>): Promise<boolean> {
+  async sawForRead(tokenId: string, artifactId: string, files: Record<string, string>, expected: SeenRecord): Promise<'tracked' | 'superseded' | 'deferred'> {
+    if (sameFiles(expected.files, files)) return 'tracked';
     try {
-      await this.saw(tokenId, artifactId, files);
-      return true;
+      const { changes } = expected.raw === null
+        ? await this.#driver.run(
+          'INSERT INTO mcp_seen (token_id, artifact_id, files_json, seen_at) VALUES (?, ?, ?, ?) ON CONFLICT (token_id, artifact_id) DO NOTHING',
+          [tokenId, artifactId, canonicalFiles(files), this.#iso()],
+        )
+        : await this.#driver.run(
+          'UPDATE mcp_seen SET files_json = ?, seen_at = ? WHERE token_id = ? AND artifact_id = ? AND files_json = ?',
+          [canonicalFiles(files), this.#iso(), tokenId, artifactId, expected.raw],
+        );
+      return changes ? 'tracked' : 'superseded';
     } catch (error) {
-      if (isD1WriteQuotaError(error)) return false;
+      if (isD1WriteQuotaError(error)) return 'deferred';
       throw error;
     }
   }

@@ -1378,11 +1378,16 @@ export class HostTools {
     };
   }
 
-  /** The manifest as path → etag, and which watched files changed since this token last saw the artifact. */
-  async #changes(id: string, own: ReadonlySet<string> = new Set()): Promise<{ etags: Record<string, string>; changed: string[]; seen: Record<string, string> | null }> {
+  /**
+   * The manifest, also as path → etag, and which watched files changed since this token last saw the artifact
+   * (`record`). The record is read before the files are listed: a publish that ends in between then leaves another
+   * record, and a read does not confirm its older list over it (`sawForRead`).
+   */
+  async #changes(id: string, own: ReadonlySet<string> = new Set()) {
+    const record = await this.#store.seenRecord(this.#agent.id, id);
+    const seen = record.files;
     const manifest = await this.#s.files.manifest(id);
     const etags = Object.fromEntries(Object.entries(manifest).map(([path, file]) => [path, file.etag]));
-    const seen = await this.#store.seen(this.#agent.id, id);
     const changed: string[] = [];
     if (seen) {
       for (const path of new Set([...Object.keys(seen), ...Object.keys(etags)])) {
@@ -1390,7 +1395,7 @@ export class HostTools {
         if (seen[path] !== etags[path]) changed.push(path);
       }
     }
-    return { etags, changed: changed.sort(), seen: seen ?? null };
+    return { manifest, etags, changed: changed.sort(), record };
   }
 
   /**
@@ -1669,15 +1674,13 @@ export class HostTools {
     }
     const { artifact, role } = await this.#reach(args.url, 'viewer', 'artifacts.read', 'read it');
     const id = artifact.id;
-    const manifest = await this.#s.files.manifest(id);
-    const { etags, changed, seen: before } = await this.#changes(id);
+    const { manifest, etags, changed, record } = await this.#changes(id);
     // Seen only once there is an answer to return: a read that fails must leave the change notice for the next one.
     const seen = async (result: ToolCallResult): Promise<ToolCallResult> => {
-      // Another call of this agent may have finished meanwhile (a publish): what it saw is newer than this read's.
-      const latest = JSON.stringify((await this.#store.seen(this.#agent.id, id)) ?? null) === JSON.stringify(before);
-      const tracked = !latest || (await this.#store.sawForRead(this.#agent.id, id, etags));
+      // Another call of this agent may have finished meanwhile (a publish): what it saw is newer, and is kept.
+      const tracking = await this.#store.sawForRead(this.#agent.id, id, etags, record);
       const notes = changed.length ? [changedNote(changed.length)] : [];
-      if (!tracked) notes.push('D1 daily write quota exceeded: read succeeded, but manifest tracking was deferred. Change notices may repeat and feedback registration may be delayed until tracking succeeds.');
+      if (tracking === 'deferred') notes.push('D1 daily write quota exceeded: read succeeded, but manifest tracking was deferred. Change notices may repeat and feedback registration may be delayed until tracking succeeds.');
       return { ...result, ...(changed.length ? { changed_files: changed } : {}), ...(notes.length ? { notes } : {}) };
     };
     const pointer = async () => {
