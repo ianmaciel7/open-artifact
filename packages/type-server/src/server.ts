@@ -1273,6 +1273,15 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     if (artifact.readOnly && !was) for (const client of [...artifact.clients.values()]) if (client.viewer.role !== 'viewer') client.end();
   };
 
+  /**
+   * Whether a page request writes a design system (#73): the design's copy of an installed system
+   * (`_api/design/system-copy`, its status and its sync), or anything a Design System's page sends that is not a GET.
+   * Such a request asks the daemon again ({@link refreshReadOnly}) before it is let through, so an artifact that turned
+   * read-only while its page was open is refused at once, as a viewer's write is; reads keep the role read at open.
+   */
+  const writesDesignSystem = (artifact: OpenArtifacts, route: string, method: string): boolean =>
+    method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && (route === API.systemCopy || artifact.type === 'design-system');
+
   /** Who a local request is: the owner over loopback or a guest by their cookie; a read-only artifact's are viewers. */
   const localViewerOf = (artifact: OpenArtifacts, req: IncomingMessage): Viewer | null => {
     const holder = sharing.viewerOf(artifact, req, viewer);
@@ -2746,7 +2755,16 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       const kept = artifact.history?.treeFile(rel);
       if (kept) return sendProjectFile(kept.path, kept.bytes, kept.sha256, { 'cache-control': 'no-store' });
     }
-    if (rel.startsWith('_api/')) return handleApi(artifact, rel, req, res, url, who);
+    if (rel.startsWith('_api/')) {
+      // A design system write: the role again, from the daemon's answer now (not the one read at open).
+      if (!hosting && !snapshot && writesDesignSystem(artifact, rel, req.method ?? 'GET')) {
+        await refreshReadOnly(artifact);
+        const now = localViewerOf(artifact, req);
+        if (!now) return sharing.denied(req, res, false, frameAncestors);
+        who = now;
+      }
+      return handleApi(artifact, rel, req, res, url, who);
+    }
 
     if (rest[rest.length - 1] === 'support.js') return serveFile(res, resolve(options.assetsDir, 'support.js'));
 

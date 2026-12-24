@@ -4,6 +4,11 @@
  * locally, gets it. A viewer's page, and a guest who joined as an editor, a commenter or a viewer, has no
  * `systemCopy` store and is refused without the source being read or the copy changing; another type is refused; a
  * hosted server turns the route off (hosting.test.ts).
+ *
+ * The role is read at open and kept for reads; a request that writes a design system (this route, or any write a
+ * Design System's page makes) asks the daemon again first. So an artifact that turns read-only while its page is open
+ * (a newer type release wrote it, `release-guard.ts`) has its next sync or save refused at once, with the refusal a
+ * viewer gets, while its reads go on with the role they had and an editor who still may write writes as before.
  */
 
 import assert from 'node:assert/strict';
@@ -22,9 +27,14 @@ describe('the page’s design system copy route', () => {
   let dir: string;
   let server: TypeServer;
   let readOnly = false;
+  /** How many times the server asked the daemon whether an artifact is read-only. */
+  let asked = 0;
   const secret = 'test-secret';
   const daemon = {
-    artifact: async () => ({ read_only: readOnly }),
+    artifact: async () => {
+      asked++;
+      return { read_only: readOnly };
+    },
     wake: async () => ({ status: 'queued', via: 'inbox' }),
     presence: async () => ({ presence: 'none', canSend: false, canSendSession: false, busy: false, agentName: 'Agent' }),
     touch: async () => ({}),
@@ -37,6 +47,10 @@ describe('the page’s design system copy route', () => {
     fetch(new URL('_api/design/system-copy', page), as(cookie, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
   const stores = async (page: string, cookie?: string): Promise<Record<string, unknown>> =>
     ((await (await fetch(new URL('_api/session', page), as(cookie))).json()) as { stores: Record<string, unknown> }).stores;
+  const publish = (page: string, files: Record<string, unknown>, cookie?: string): Promise<Response> =>
+    fetch(new URL('_api/publish', page), as(cookie, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client: 'page', files }) }));
+  const role = async (page: string, cookie?: string): Promise<string> =>
+    ((await (await fetch(new URL('_api/session', page), as(cookie))).json()) as { viewer: { role: string } }).viewer.role;
   const copy = (name: string): Promise<string> => readFile(join(dir, name, 'project', 'ds', 'acme', 'tokens.json'), 'utf8');
 
   /**
@@ -102,7 +116,7 @@ describe('the page’s design system copy route', () => {
   before(async () => {
     dir = await mkdtemp(join(tmpdir(), 'open-artifacts-system-copy-'));
     const assets = join(dir, 'assets');
-    for (const type of ['design', 'sheets']) {
+    for (const type of ['design', 'design-system', 'sheets']) {
       await mkdir(join(assets, 'editors', type), { recursive: true });
       await writeFile(join(assets, 'editors', type, 'index.html'), `<!doctype html><title>${type}</title>`);
     }
@@ -192,6 +206,83 @@ describe('the page’s design system copy route', () => {
       assert.equal(await copy(`Guest-${role}`), OLD, 'the copy is unchanged');
     });
   }
+
+  it('a page that turns read-only while open: its next sync is refused at once, and reads keep the role they had', async () => {
+    const opened = await server.open({ id: 'art_copy_flip', root: await design('Flip'), type: 'design', title: 'Flip' });
+    try {
+      const shown = (await (await post(opened.url, { namespace: 'acme', action: 'status' })).json()) as { state: string; sourceToken?: string };
+      assert.equal(shown.state, 'behind');
+      assert.equal(typeof shown.sourceToken, 'string');
+      // A newer type release writes it while the page is open: nothing reopens it.
+      readOnly = true;
+      const before = asked;
+      const listed = await fetch(new URL('_api/files', opened.url));
+      assert.equal(listed.status, 200, 'a read still works');
+      assert.equal(await role(opened.url), 'owner', 'a read keeps the role the page opened with');
+      assert.equal(asked, before, 'a read does not ask the daemon again');
+      const reads = await sourceReads(async () => {
+        const refused = await post(opened.url, { namespace: 'acme', action: 'sync', sourceToken: shown.sourceToken });
+        assert.equal(refused.status, 403, 'the sync is refused at once');
+        assert.equal(((await refused.json()) as { code: string }).code, 'not_writer');
+      });
+      assert.ok(asked > before, 'the sync asked the daemon again');
+      assert.equal(reads, 0, 'the source is not read');
+      assert.equal(await copy('Flip'), OLD, 'the copy is unchanged');
+      // From then on the page is a viewer's: it still reads.
+      assert.equal((await fetch(new URL('_api/files', opened.url))).status, 200, 'a read after the refusal still works');
+      assert.equal(await role(opened.url), 'viewer');
+    } finally {
+      readOnly = false;
+    }
+  });
+
+  it('a page that stays writable: the owner’s sync asks again and goes through', async () => {
+    const opened = await server.open({ id: 'art_copy_kept', root: await design('Kept'), type: 'design', title: 'Kept' });
+    const shown = (await (await post(opened.url, { namespace: 'acme', action: 'status' })).json()) as { sourceToken?: string };
+    const before = asked;
+    const sync = await post(opened.url, { namespace: 'acme', action: 'sync', sourceToken: shown.sourceToken });
+    assert.equal(sync.status, 200, await sync.text());
+    assert.ok(asked > before, 'the sync asked the daemon again');
+    assert.equal(await copy('Kept'), NEW);
+  });
+
+  it('a Design System that turns read-only while open: an editor’s save is refused at once, a read still works', async () => {
+    const root = join(dir, 'System');
+    await mkdir(join(root, 'project'), { recursive: true });
+    await writeFile(join(root, 'project', 'design-system.json'), JSON.stringify({ title: 'System', namespace: 'System' }));
+    const opened = await server.open({ id: 'art_system_flip', root, type: 'design-system', title: 'System' });
+    const cookie = await joinAs(opened.url, opened.id, 'editor');
+    const note = (text: string) => ({ 'project/notes.md': { content: text } });
+    try {
+      // Still writable: the editor writes, and each save asks the daemon again.
+      let before = asked;
+      const saved = await publish(opened.url, note('one'), cookie);
+      assert.equal(saved.status, 200, await saved.text());
+      assert.ok(asked > before, 'a save asked the daemon again');
+      assert.equal(await readFile(join(root, 'project', 'notes.md'), 'utf8'), 'one');
+      // Read-only while the page is open.
+      readOnly = true;
+      before = asked;
+      const read = await fetch(new URL('_api/file?path=project/notes.md', opened.url), as(cookie));
+      assert.equal(read.status, 200, 'a read still works');
+      assert.equal(await read.text(), 'one');
+      assert.equal(asked, before, 'a read does not ask the daemon again');
+      for (const who of [cookie, undefined]) {
+        const refused = await publish(opened.url, note('two'), who);
+        assert.equal(refused.status, 403, who ? 'the editor’s save is refused' : 'the owner’s save is refused');
+        assert.equal(((await refused.json()) as { code: string }).code, 'not_writer');
+      }
+      assert.equal(await readFile(join(root, 'project', 'notes.md'), 'utf8'), 'one', 'the file is unchanged');
+      assert.equal((await fetch(new URL('_api/file?path=project/notes.md', opened.url), as(cookie))).status, 200, 'a read after the refusal still works');
+      // Updated again (the daemon says writable): the next save goes through without a reopen.
+      readOnly = false;
+      const again = await publish(opened.url, note('three'), cookie);
+      assert.equal(again.status, 200, await again.text());
+      assert.equal(await readFile(join(root, 'project', 'notes.md'), 'utf8'), 'three');
+    } finally {
+      readOnly = false;
+    }
+  });
 
   it('another type’s owner is refused, and a malformed request changes nothing', async () => {
     const root = join(dir, 'Book');
