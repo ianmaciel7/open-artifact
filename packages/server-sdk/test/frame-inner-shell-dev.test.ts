@@ -2276,6 +2276,124 @@ describe('the Dev panel’s plan (Plano): a path of points the owner goes into',
     assert.equal(asks(shell)[0]!.all().find((e) => e.tagName === 'TEXTAREA')!.value, 'Half');
   });
 
+  /** Two open questions, of which the plan carries only the first: the server cuts its list (DEV_PAGE_MAX). */
+  async function cut(): Promise<{ shell: Shell; field(q: string): El; pick(q: string): El; row(q: string): El; voce(): Promise<void>; plano(): Promise<void> }> {
+    const open = [ask(1, { sha256: SHA }), ask(2, { sha256: SHA })];
+    const shell = await opened(() => plan([{ ...asksPoint(open.slice(0, 1)), asked: 2 }, ...WORK()], 2), { duvidas: pagesOf(() => open, 50) });
+    const row = (q: string): El => asks(shell).find((r) => r.textContent.includes(q))!;
+    return {
+      shell,
+      row,
+      field: (q) => row(q).all().find((e) => e.tagName === 'TEXTAREA')!,
+      pick: (q) => row(q).byClass('dev-pick')[0]!,
+      voce: async () => {
+        shell.panel()!.all().find((e) => e.id === 'devTab-voce')!.click();
+        await shell.until(() => asks(shell).length === 2, 'both questions');
+      },
+      plano: async () => {
+        tab(shell).click();
+        await shell.until(() => nodes(shell).length > 0, 'the path');
+        node(shell, 'Perguntas').click();
+        assert.equal(asks(shell).length, 1);
+      },
+    };
+  }
+
+  it('an answer not sent yet to a question the plan has no room for is still there after "Perguntas" was opened', async () => {
+    const { voce, plano, field } = await cut();
+    await voce();
+    field(ask(2).q).type_('Half an answer');
+    await plano();
+    await voce();
+    assert.equal(field(ask(2).q).value, 'Half an answer');
+  });
+
+  it('a ready answer held back, to a question the plan has no room for, stays chosen, and none is said to have changed', async () => {
+    const { shell, voce, plano, pick, row } = await cut();
+    await voce();
+    pick(ask(2).q).click();
+    await plano();
+    assert.equal(state(shell), '2 itens abertos. Mostrando os primeiros 1.');
+    await voce();
+    assert.equal(pick(ask(2).q).getAttribute('aria-pressed'), 'true');
+    assert.match(row(ask(2).q).byClass('dev-said')[0]!.textContent, /não foi enviada/);
+    assert.deepEqual(shell.answers, []);
+  });
+
+  it('what is typed in "Perguntas" stays when the list is drawn again, the tab is left, and the panel goes to its own window and back', async () => {
+    let open = [ask(1, { sha256: SHA }), ask(2, { sha256: SHA })];
+    const shell = await opened(() => plan([asksPoint(open), ...WORK()], open.length), { duvidas: pagesOf(() => open, 50) });
+    const panel = shell.panel()!;
+    const fields = (): El[] => panel.all().filter((e) => e.tagName === 'TEXTAREA');
+    const written = (q: string): string | undefined => fields().find((f) => f.getAttribute('aria-label')?.includes(q))?.value;
+    const button = (id: string): El => panel.all().find((e) => e.id === id)!;
+    node(shell, 'Perguntas').click();
+    fields()[1]!.type_('My own words');
+    open = [...open, ask(3, { sha256: SHA })];
+    shell.event({ t: 'db', paths: ['duvidas/q3'] });
+    await shell.until(() => panel.byClass('dev-ask').length === 3, 'the new question');
+    assert.equal(written(ask(2).q), 'My own words', 'drawn again');
+    button('devAway').click();
+    open = [ask(2, { sha256: SHA }), ask(3, { sha256: SHA })];
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => panel.byClass('dev-ask').length === 2, 'the list in its own window');
+    assert.equal(written(ask(2).q), 'My own words', 'in its own window');
+    button('devClose').click();
+    assert.equal(shell.panel(), panel);
+    assert.equal(trail(shell), 'Plano › Perguntas');
+    assert.equal(written(ask(2).q), 'My own words', 'beside the page again');
+    button('devTab-voce').click();
+    await shell.until(() => fields().length === 2, 'the other tab');
+    assert.equal(written(ask(2).q), 'My own words', 'in the other tab');
+    shell.popups[0]!.close();
+  });
+
+  it('in its own window the same: Voltar and Esc leave a point with the focus on its button, and Esc never closes the window', async () => {
+    const shell = await opened(() => plan(WORK(), 1), { views: fakeViews(), notes: () => json({ open: [], history: [], total: { open: 0, history: 0 }, write: 'yes', photos: false }) });
+    shell.fromPage({ __frame_ready: true });
+    const panel = shell.panel()!;
+    const inside = (): string => panel.byClass('dev-trail')[0]?.textContent ?? '';
+    const named = (name: string): El => panel.byClass('dev-node').find((n) => n.textContent.startsWith(name))!;
+    const button = (what: string): El => panel.all().find((e) => e.id === what || (e.tagName === 'BUTTON' && e.textContent === what))!;
+    named('List').click();
+    assert.equal(panel.byClass('dev-body')[0]!.dataset.go, 'in');
+    button('devAway').click();
+    const popup = shell.popups[0]!;
+    assert.equal(inside(), 'Plano › List', 'the point goes with the panel');
+    assert.equal(panel.byClass('dev-body')[0]!.dataset.go, undefined, 'and does not come in again there');
+    popup.key(ESC);
+    assert.equal(inside(), '');
+    assert.equal(popup.doc.activeElement, named('List'));
+    for (const leave of [() => button('Voltar').click(), () => popup.key(ESC)]) {
+      named('Colour').click();
+      assert.equal(inside(), 'Plano › Colour');
+      assert.equal(popup.doc.activeElement!.textContent, 'Colour Dúvida');
+      shell.key(ESC);
+      popup.key({ ...ESC, isComposing: true });
+      assert.equal(inside(), 'Plano › Colour', 'nor Esc in the page, nor one that ends a word being composed');
+      leave();
+      assert.equal(inside(), '');
+      assert.equal(popup.doc.activeElement, named('Colour'));
+    }
+    popup.key(ESC);
+    assert.equal(popup.win.closed, false, 'from the whole it does nothing');
+    // A comment being put on the page is given up first.
+    named('Colour').click();
+    button('devComment').click();
+    const asked = (): Any => shell.toPage.filter((m) => m.__open_artifacts_notes).at(-1);
+    assert.equal(asked().on, true);
+    popup.key(ESC);
+    assert.deepEqual([asked().on, inside()], [false, 'Plano › Colour']);
+    popup.key(ESC);
+    assert.equal(inside(), '');
+    named('List').click();
+    popup.close();
+    assert.equal(trail(shell), 'Plano › List', 'and it is there beside the page');
+    panel.focus();
+    shell.key(ESC);
+    assert.deepEqual([trail(shell), panel.shown], ['', true]);
+  });
+
   it('what is done shows five and "Ver mais" the rest; the tab, left or closed in a point, opens on the whole', async () => {
     const done = Array.from({ length: 7 }, (_, i) => point(`f${i}`, 'confirmado', `Done ${i}`));
     const shell = await opened(() => plan([...done, asksPoint([], [{ id: 'd', q: 'Q', answer: 'A', answeredAt: null }]), ...WORK().slice(1)], 0, 2));

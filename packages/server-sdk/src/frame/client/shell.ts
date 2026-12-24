@@ -2823,6 +2823,9 @@ type Any = any;
     if (dev.said) dev.said.textContent = text;
   }
 
+  /** Whether an Esc is for the panel: not one already handled, or that ends a word being composed. */
+  const devEscapes = (ev: KeyboardEvent): boolean => !ev.defaultPrevented && !ev.isComposing && ev.keyCode !== 229;
+
   /** What the document the panel is in tells of the person: whether they last used the keyboard, or the pointer. */
   function hearDevHand(doc: Document): void {
     // In the capture phase: known before the card hears the same press.
@@ -2877,8 +2880,12 @@ type Any = any;
     }
     hearDevHand(doc);
     doc.addEventListener('keydown', (ev) => {
-      // Esc gives up a comment being put on the page; it does not close the window.
-      if (ev.key === 'Escape') return escapeNotes();
+      // Esc gives up a comment being put on the page, or else leaves a point of the plan; it does not close the window.
+      if (ev.key === 'Escape') {
+        if (notes.on || notes.views?.open()) escapeNotes();
+        else if (dev.point && devEscapes(ev)) goDevPoint('');
+        return;
+      }
       if (!isCommentShortcut(ev)) return;
       ev.preventDefault();
       if (!ev.repeat) toggleCommentsByKey(false);
@@ -2924,6 +2931,8 @@ type Any = any;
   function moveDev(win: Window | null): void {
     if (!dev.panel) return;
     const top = dev.body?.scrollTop ?? 0;
+    // In another document it would come in again, as when the person went into the point ({@link goDevPoint}).
+    if (dev.body) delete dev.body.dataset.go;
     dev.win = win;
     devView().document.body.append(dev.panel);
     layoutDev();
@@ -3264,7 +3273,7 @@ type Any = any;
     return !messages ? questions : !asked ? said : `${questions} e ${said}`;
   }
 
-  /** Draws the questions; `place` puts the line that says how many, and their list (none: no question), in the panel. */
+  /** Draws the questions (`more`: there are others, not in `items`); `place` puts the line that says how many, and their list (none: no question), in the panel. */
   function drawDev(
     items: DevDuvida[],
     total: number,
@@ -3276,7 +3285,13 @@ type Any = any;
     // answer that waits for one that did not goes on waiting: its new card has its Desfazer.
     const seen = [...dev.waiting.keys()].filter(devCancelSeen);
     for (const [id, { item, failed }] of [...dev.kept, ...[...dev.waiting].map(([id, { item }]) => [id, { item, failed: false }] as const)]) {
-      if (items.some((now) => now.id === id && now.sha256 === item.sha256)) continue;
+      const now = items.find((one) => one.id === id);
+      if (now && now.sha256 === item.sha256) continue;
+      if (!now && more) {
+        // Not in a list that is cut: nothing is known of it, so it stays chosen, for the list that has it.
+        holdDevWait(id, 'o cartão saiu da tela antes');
+        continue;
+      }
       dropDevWait(id);
       dev.kept.delete(id);
       // One that failed may have been written all the same.
@@ -3289,7 +3304,8 @@ type Any = any;
     dev.next = [];
     // Only what the list does not show by itself: that none of these can be answered here.
     if (dev.note) dev.note.textContent = items.length && !items.some((item) => !!item.sha256) ? DEV_NOTE_READ : '';
-    for (const id of [...dev.drafts.keys()]) if (!items.some((item) => item.id === id)) dev.drafts.delete(id);
+    // A list that is cut does not say that a question is gone: what was written for it is kept.
+    if (!more) for (const id of [...dev.drafts.keys()]) if (!items.some((item) => item.id === id)) dev.drafts.delete(id);
     dev.keys.clear();
     dev.rows.clear();
     if (!items.length) {
@@ -3685,7 +3701,10 @@ type Any = any;
     drawDevPlan();
     body.scrollTop = key ? 0 : dev.planTop;
     if (!key) origin = at(from) + body.scrollTop;
-    (dev.keys.get(key ? 'point' : `node:${from}`) ?? dev.panel)?.focus({ preventScroll: true });
+    const to = dev.keys.get(key ? 'point' : `node:${from}`);
+    (to ?? dev.panel)?.focus({ preventScroll: true });
+    // The panel may have another size since: the point one left is in view all the same.
+    if (!key) to?.scrollIntoView({ block: 'nearest' });
     body.style.setProperty('--dev-from', `${Math.round(origin)}px`);
     body.dataset.go = key ? 'in' : 'out';
   }
@@ -4663,7 +4682,7 @@ type Any = any;
     else if (ev.key === 'Escape' && (notes.on || notes.views?.open())) escapeNotes();
     else if (ev.key === 'Escape' && !dev.win && (devHasFocus() || dev.covers)) {
       // In a point of the plan it goes back to the whole first.
-      if (ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
+      if (!devEscapes(ev)) return;
       if (dev.point) goDevPoint('');
       else dismissDev(true);
     }
