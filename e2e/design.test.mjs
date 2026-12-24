@@ -1190,6 +1190,8 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       try {
         const opened = await steady(page);
         // ⇧1 fits the page shown: opening did the same.
+        await page.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: '!', code: 'Digit1', windowsVirtualKeyCode: 49, modifiers: 8 });
+        await page.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: '!', code: 'Digit1', windowsVirtualKeyCode: 49, modifiers: 8 });
         assert.ok(await page.waitFor(resting));
         assert.ok(Math.abs(await page.evaluate(zoom) - opened) < 0.001, `opened at ${opened}, not fitted to the launch page`);
         assert.deepEqual(page.problems, []);
