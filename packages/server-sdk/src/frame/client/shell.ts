@@ -2026,6 +2026,8 @@ type Any = any;
   const DEV_ANSWER_MAX = 4000;
   /** How long what an answer got (written, or why not) is said above the list, however often it is drawn again. */
   const DEV_NOTICE_MS = 8000;
+  /** While the panel is closed, how long changes are gathered before the button's number is read again: the agent may write many. */
+  const DEV_CLOSED_MS = 1000;
   /**
    * How long a ready answer waits once chosen, so the person can take it back: nothing reopens an answered question.
    * It goes by itself only while its Desfazer is in view ({@link holdDevWait}), and the time does not run while the
@@ -2226,8 +2228,11 @@ type Any = any;
     return !!outer && chrome.outerDraws.has('dev');
   }
 
-  /** How much waits for the owner, as far as it is known (0: nothing, or not known). */
-  const devTotal = (): number => (dev.totals.get('voce') ?? 0) + (dev.totals.get('espera') ?? 0);
+  /** How much waits for the owner (0: nothing, or a part of it was never read; a part is not shown as if it were all). */
+  const devTotal = (): number => {
+    const [asked, works] = [dev.totals.get('voce'), dev.totals.get('espera')];
+    return asked === undefined || works === undefined ? 0 : asked + works;
+  };
 
   /** What the outer Shell is told of the panel: nothing, or whether it is open and how much waits in it. */
   function devReported(): string {
@@ -2538,16 +2543,14 @@ type Any = any;
     if (dev.button) devTell();
   }
 
-  /** A whole read of one collection: its number. `null`: it could not be read, so it is not known. */
+  /** A whole read of one collection: its number. `null`: it could not be read, so the last one known stays. */
   function countDev(of: DevCounted, out: Pick<DevDuvidasPage, 'total'> | Pick<DevAndamento, 'counts'> | null): void {
     if (of === 'duvidas') {
       const total = (out as DevDuvidasPage | null)?.total;
       if (typeof total === 'number') dev.totals.set('voce', total);
-      else dev.totals.delete('voce');
     } else {
       const counts = (out as DevAndamento | null)?.counts;
       if (typeof counts?.voce === 'number') dev.totals.set('espera', counts.voce);
-      else dev.totals.delete('espera');
     }
     // What could not be read is asked for again with the next read. What was read is not marked as read here: it may
     // have changed again meanwhile.
@@ -2560,11 +2563,12 @@ type Any = any;
     return dev.tab === 'voce' ? DEV_DUVIDAS : dev.tab === 'andamento' ? DEV_ANDAMENTO : undefined;
   }
 
-  /** A tab's list is no longer wanted: its numbers are, if another tab is shown now. */
+  /** A tab's list is no longer wanted: its numbers are, if another tab is shown now or the panel is closed. */
   function leftDevList(of: DevCounted): void {
-    if (!dev.open || devListed() === of) return;
+    if (!devShown() || (dev.open && devListed() === of)) return;
     dev.stale.add(of);
-    loadDevCounts(devListed());
+    // Closed meanwhile: the number is the button's.
+    loadDevCounts(dev.open ? devListed() : undefined);
   }
 
   /** Reads the numbers that are to be read again and that the shown tab's own list (`but`) does not bring. */
@@ -2667,6 +2671,9 @@ type Any = any;
     dev.open = true;
     dev.tick ??= setInterval(tickDev, 60_000);
     dev.stale.add(DEV_DUVIDAS).add(DEV_ANDAMENTO);
+    // All of it is read now, and what changes from here is not kept waiting as while it was closed.
+    if (dev.timer) clearTimeout(dev.timer);
+    dev.timer = null;
     layoutDev();
     dev.button.setAttribute('aria-expanded', 'true');
     // One way in at a time.
@@ -4244,8 +4251,9 @@ type Any = any;
       const again = dev.again;
       dev.again = false;
       if (dev.open && again) void loadDev();
-      else loadDevCounts();
-    }, 200);
+      // Closed, in a window nobody sees: the number is read when it is seen again.
+      else if (dev.open || hostVisible()) loadDevCounts();
+    }, dev.open ? 200 : DEV_CLOSED_MS);
   }
 
   // ---- problems, toasts ---------------------------------------------------------------------------------------------
@@ -4307,6 +4315,7 @@ type Any = any;
   document.addEventListener('visibilitychange', () => {
     toPage({ __frame_host_visible: { visible: hostVisible() } });
     if (!hostVisible()) holdDevWaits('a janela saiu da tela antes');
+    else if (!dev.open && dev.stale.size) scheduleDev();
   });
   // In the capture phase: known before the card hears the same press.
   document.addEventListener(
