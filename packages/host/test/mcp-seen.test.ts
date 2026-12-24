@@ -27,6 +27,8 @@ function fixture() {
   }, () => now);
   return {
     store, driver,
+    /** A read with nothing between its first look at the record and its confirmation. */
+    read: async (files: Record<string, string>) => store.sawForRead('a', 'page', files, await store.seenRecord('a', 'page')),
     get attempts() { return attempts; },
     get changes() { return changes; },
     setFailure(error?: Error) { failure = error; },
@@ -76,19 +78,19 @@ test('D1 write quota defers read tracking, preserves baseline and permits a late
   const f = fixture();
   t.after(() => f.driver.close());
   f.setFailure(quota);
-  assert.equal(await f.store.sawForRead('a', 'page', { x: '1' }), false);
+  assert.equal(await f.read({ x: '1' }), 'deferred');
   assert.equal(await f.store.seen('a', 'page'), null);
   await assert.rejects(f.store.saw('a', 'page', { x: '1' }), quota);
   f.setFailure();
-  assert.equal(await f.store.sawForRead('a', 'page', { x: '1' }), true);
+  assert.equal(await f.read({ x: '1' }), 'tracked');
   f.setFailure(quota);
   const attempts = f.attempts;
-  assert.equal(await f.store.sawForRead('a', 'page', { x: '1' }), true);
+  assert.equal(await f.read({ x: '1' }), 'tracked');
   assert.equal(f.attempts, attempts);
-  assert.equal(await f.store.sawForRead('a', 'page', { x: '2' }), false);
+  assert.equal(await f.read({ x: '2' }), 'deferred');
   assert.deepEqual(await f.store.seen('a', 'page'), { x: '1' });
   f.setFailure();
-  assert.equal(await f.store.sawForRead('a', 'page', { x: '2' }), true);
+  assert.equal(await f.read({ x: '2' }), 'tracked');
   assert.deepEqual(await f.store.seen('a', 'page'), { x: '2' });
 });
 
@@ -97,5 +99,5 @@ test('unrelated database errors remain errors', async (t) => {
   t.after(() => f.driver.close());
   const failure = new Error('database unavailable');
   f.setFailure(failure);
-  await assert.rejects(f.store.sawForRead('a', 'page', {}), failure);
+  await assert.rejects(f.read({}), failure);
 });
