@@ -92,8 +92,9 @@ export async function directedChat(
     if (typeof args.message_id !== 'string' || args.message_id.length > 96) throw invalid('Choose a valid message ID.');
     const { changes } = await driver.run(
       'UPDATE artifact_chat_deliveries SET ack_at = COALESCE(ack_at, ?) WHERE recipient_id = ? AND message_id = ? ' +
-      'AND EXISTS (SELECT 1 FROM artifact_chat_messages m WHERE m.id = message_id AND m.artifact_id = ?)',
-      [now().toISOString(), actor, args.message_id, artifactId],
+      'AND EXISTS (SELECT 1 FROM artifact_chat_messages m WHERE m.id = message_id AND m.artifact_id = ?) ' +
+      'AND EXISTS (SELECT 1 FROM artifact_chat_members m WHERE m.artifact_id = ? AND m.participant_id = artifact_chat_deliveries.recipient_id AND ' + ACTIVE_CHAT_MEMBER + ')',
+      [now().toISOString(), actor, args.message_id, artifactId, artifactId],
     );
     if (!changes) throw notVisible();
     return { acknowledged: args.message_id };
@@ -122,11 +123,15 @@ export async function directedChat(
     thread = previous.thread_id;
   }
   const fingerprint = JSON.stringify([text, parent, [...selected.ids].sort()]);
+  // Roster resolution precedes this await. Recheck every binding in the same SQL statement as the message insert.
+  const bindings = [...new Set([actor, ...selected.ids])];
   await driver.batch([
     {
       sql: 'INSERT INTO artifact_chat_messages (id, artifact_id, thread_id, reply_to, sender_id, request_id, payload, text, sent_at) ' +
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (artifact_id, sender_id, request_id) DO NOTHING',
-      params: [id, artifactId, thread, parent, actor, args.request_id, fingerprint, text, now().toISOString()],
+        'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM artifact_chat_members m WHERE m.artifact_id = ? ' +
+        'AND m.participant_id IN (' + bindings.map(() => '?').join(', ') + ') AND ' + ACTIVE_CHAT_MEMBER + ') = ? ' +
+        'ON CONFLICT (artifact_id, sender_id, request_id) DO NOTHING',
+      params: [id, artifactId, thread, parent, actor, args.request_id, fingerprint, text, now().toISOString(), artifactId, ...bindings, bindings.length],
     },
     ...selected.ids.map((recipient) => ({
       sql: 'INSERT INTO artifact_chat_deliveries (message_id, recipient_id) SELECT id, ? FROM artifact_chat_messages WHERE id = ?',
@@ -137,6 +142,7 @@ export async function directedChat(
     'SELECT id, thread_id, payload FROM artifact_chat_messages WHERE artifact_id = ? AND sender_id = ? AND request_id = ?',
     [artifactId, actor, args.request_id],
   );
-  if (!row || row.payload !== fingerprint) throw httpError('conflict', 'That request_id was already used for different content.', { status: 409 });
+  if (!row) throw httpError('not_granted', 'The chat roster changed before sending.', { status: 403 });
+  if (row.payload !== fingerprint) throw httpError('conflict', 'That request_id was already used for different content.', { status: 409 });
   return { id: row.id, thread_id: row.thread_id, status: 'stored', replayed: row.id !== id };
 }
