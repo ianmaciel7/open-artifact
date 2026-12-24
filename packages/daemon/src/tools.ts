@@ -1355,11 +1355,18 @@ export class Tools {
       entries = listed.entries;
     } else entries = Object.entries(given as Record<string, PublishFile>);
     // Everything is checked before anything is written.
+    const spelled = new Map<string, string>();
     const plan = entries.map(([rel, value]) => {
       const clean = checkedPath(rel);
       if (/(^|\/)(\.artifact[^/]*|\.sharing\.json|_blobs)(\/|$)/.test(clean)) throw new OpenArtifactsError('bad_path', `${rel} is the artifact's own bookkeeping.`);
       const requested = inside(record.root, clean);
       const file = directory?.resolve(requested, value !== null) ?? requested;
+      // Two spellings of one file (`a.txt`, `./a.txt`) would write it twice, the second time over what if_match checked.
+      const other = spelled.get(file);
+      if (other !== undefined) {
+        throw new OpenArtifactsError('invalid_argument', `${other === rel ? `${rel} is given twice` : `${other} and ${rel} are the same file`} in files.`, { fix: 'Give each file once.' });
+      }
+      spelled.set(file, rel);
       if (value === null) return { clean, file, bytes: null };
       const content = typeof value === 'string' ? value : value?.content;
       if (typeof content !== 'string') throw new OpenArtifactsError('invalid_argument', `${rel}: give text, or {content, encoding: "base64"}.`);
