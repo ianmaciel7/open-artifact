@@ -295,7 +295,7 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     assert.equal(await focus(), 'card:q1');
   });
 
-  it('by keyboard: a number chooses, Tab reaches Cancelar, and it takes the answer back', T, async () => {
+  it('by keyboard: a number chooses, Tab reaches Desfazer, and it takes the answer back', T, async () => {
     for (const type of ['keyDown', 'keyUp']) await ctx.page.cdp('Input.dispatchKeyEvent', { type, key: '1', code: 'Digit1', windowsVirtualKeyCode: 49 });
     assert.equal(await run("document.querySelector('.dev-pick').getAttribute('aria-pressed')"), 'true');
     await run("document.querySelector('.dev-ask:first-child .dev-opts li:last-child .dev-pick').focus()");
@@ -323,10 +323,10 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     ctx.reset();
     await open();
     await press('.dev-ask:nth-child(1) .dev-pick');
+    await new Promise(resolve => setTimeout(resolve, 1500));
     await press('.dev-ask:nth-child(2) .dev-opts li:nth-child(2) .dev-pick');
-    await press('.dev-ask:nth-child(1) .dev-wait button:last-child');
     await until("document.querySelectorAll('.dev-ask').length === 3");
-    assert.equal(await run("document.querySelector('.dev-wait span').textContent"), '“Linhas” será enviada em instantes.');
+    assert.equal(await run("document.querySelector('.dev-wait').innerText.replace(/\\s+/g, ' ')"), 'Enviando “Linhas”… Desfazer');
     assert.equal(await run("document.querySelector('.dev-said').textContent"), '');
     await shots(ctx.page, 'dev-cards-9-second.png');
     await until("document.querySelectorAll('.dev-ask').length === 2");
@@ -368,7 +368,7 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     for (let i = 0; i < 2; i++) await ctx.page.press('Tab');
     assert.equal(await focus(), 'cancel:q1');
     await new Promise(resolve => setTimeout(resolve, 4600));
-    assert.deepEqual(ctx.answers, [], 'four seconds passed with the focus on Cancelar');
+    assert.deepEqual(ctx.answers, [], 'four seconds passed with the focus on Desfazer');
     for (let i = 0; i < 4; i++) await ctx.page.press('Tab');
     assert.equal(await run("document.querySelector('.dev-ask').contains(document.activeElement)"), false);
     const left = Date.now();

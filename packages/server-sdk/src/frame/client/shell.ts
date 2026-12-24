@@ -2027,7 +2027,7 @@ type Any = any;
   const DEV_NOTICE_MS = 8000;
   /**
    * How long a ready answer waits once chosen, so the person can take it back: nothing reopens an answered question.
-   * It goes by itself only while its Cancelar is in view ({@link holdDevWait}), and the time does not run while the
+   * It goes by itself only while its Desfazer is in view ({@link holdDevWait}), and the time does not run while the
    * keyboard's focus is in the card.
    */
   const DEV_WAIT_MS = 4000;
@@ -2158,7 +2158,7 @@ type Any = any;
     /** The questions around the one just answered, nearest first: the next list gives the focus to the card of one. */
     next: [] as string[],
     /** The ready answers chosen and about to go ({@link DEV_WAIT_MS}), by question. No `timer`: the time does not run now. */
-    waiting: new Map<string, { item: DevDuvida; at: number; text: string; how: string; timer: ReturnType<typeof setTimeout> | null }>(),
+    waiting: new Map<string, { item: DevDuvida; at: number; text: string; how: string; byKey: boolean; timer: ReturnType<typeof setTimeout> | null }>(),
     /**
      * The answers that did not go (held back, or `failed`), by question, and why: the card says it until the person
      * sends one. `at`: the ready answer that stays chosen (-1: none, the text is in the field or cannot be sent again).
@@ -2823,7 +2823,7 @@ type Any = any;
     said.setAttribute('role', 'alert');
     const wait = devEl('span', '');
     wait.setAttribute('role', 'status');
-    const cancel = devKeep(devEl('button', '', 'Cancelar') as HTMLButtonElement, `cancel:${item.id}`);
+    const cancel = devKeep(devEl('button', '', 'Desfazer') as HTMLButtonElement, `cancel:${item.id}`);
     cancel.type = 'button';
     cancel.title = 'Não enviar esta resposta';
     cancel.addEventListener('click', () => {
@@ -2986,8 +2986,11 @@ type Any = any;
     made.picks.forEach((pick, i) => pick.setAttribute('aria-pressed', String(i === at)));
     made.wait.textContent = chosen?.how ?? '';
     if (kept) made.said.textContent = kept.why;
-    made.cancel.hidden = made.go.hidden = at < 0;
-    made.go.textContent = chosen ? 'Enviar agora' : kept?.failed ? 'Tentar de novo' : 'Enviar esta';
+    // On its way: one way to take it back. It goes by itself, so only the keyboard, whose focus stops the time, has a
+    // way to send it now. One that did not go: the way to send it.
+    made.cancel.hidden = !chosen;
+    made.go.hidden = chosen ? !chosen.byKey : at < 0;
+    made.go.textContent = chosen ? 'Enviar agora' : kept?.failed ? 'Tentar de novo' : 'Enviar';
   }
 
   /** Whether the person can see, and press, the button that takes a question's chosen answer back. */
@@ -3009,8 +3012,9 @@ type Any = any;
     if (made) made.said.textContent = '';
     const stays = dev.keyboard && !!made?.row.contains(document.activeElement);
     // Said once, in words that stay true: they do not change while the focus comes and goes.
-    const how = `“${text}” será enviada ${stays ? 'quando você sair deste cartão' : 'em instantes'}${dev.drafts.get(item.id)?.trim() ? ', no lugar do que você escreveu' : ''}.`;
-    dev.waiting.set(item.id, { item, at, text, how, timer: null });
+    const instead = dev.drafts.get(item.id)?.trim() ? ' no lugar do que você escreveu' : '';
+    const how = stays ? `“${text}” será enviada${instead} quando você sair deste cartão.` : `Enviando “${text}”${instead}…`;
+    dev.waiting.set(item.id, { item, at, text, how, byKey: stays, timer: null });
     drawDevWait(item.id);
     if (!devCancelSeen(item.id)) made?.cancel.scrollIntoView({ block: 'nearest' });
     if (!stays) runDevWait(item.id);
@@ -3032,7 +3036,7 @@ type Any = any;
   }
 
   /**
-   * A chosen answer can no longer be taken back by the person (its Cancelar is out of view, whatever the reason): it
+   * A chosen answer can no longer be taken back by the person (its Desfazer is out of view, whatever the reason): it
    * does not go. It stays chosen, said not to be sent, until they send it on purpose.
    */
   function holdDevWait(id: string, why: string): void {
@@ -3068,7 +3072,7 @@ type Any = any;
   function drawDev(items: DevDuvida[], total: number, more: boolean): void {
     if (!dev.body) return;
     // A question that changed, or was answered elsewhere, is not answered with what was chosen for the one before. An
-    // answer that waits for one that did not goes on waiting: its new card has its Cancelar.
+    // answer that waits for one that did not goes on waiting: its new card has its Desfazer.
     const seen = [...dev.waiting.keys()].filter(devCancelSeen);
     for (const [id, { item, failed }] of [...dev.kept, ...[...dev.waiting].map(([id, { item }]) => [id, { item, failed: false }] as const)]) {
       if (items.some((now) => now.id === id && now.sha256 === item.sha256)) continue;
