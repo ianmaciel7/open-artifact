@@ -39,15 +39,34 @@ export function pageHistory(root: string): History {
   return new History(root, { idleMs: 0 });
 }
 
-/** The page's tracked files as they are on disk now (path → bytes). Links are not followed. */
-export function pageContents(root: string): Map<string, Buffer> {
+/** The file reads a capture makes: the real disk's, or a test's (a disk that fails). */
+export type PageReadFs = Pick<typeof nodeFs, 'lstatSync' | 'readFileSync' | 'readdirSync'>;
+
+/** Whether `error` says the path is not there (so a file of the page is really gone), not that it could not be read. */
+const absent = (error: unknown): boolean => {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+};
+
+/** A read that failed for another reason than the file being gone: the capture stops, so nothing is taken for removed. */
+const unreadable = (what: string, error: unknown): Error =>
+  new Error(`${what} could not be read (${error instanceof Error ? error.message : String(error)}); no version was recorded, and the files on disk are as they were.`);
+
+/**
+ * The page's tracked files as they are on disk now (path → bytes). Links are not followed. A file or folder that is
+ * gone (`ENOENT`) is simply not there; one that cannot be read for another reason (`EACCES`, `EIO`) throws, so a
+ * capture never mistakes an unreadable file for a removed one.
+ */
+export function pageContents(root: string, io: PageReadFs = nodeFs): Map<string, Buffer> {
   const out = new Map<string, Buffer>();
   const walk = (dir: string, prefix: string): void => {
     let entries;
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
+      entries = io.readdirSync(dir, { withFileTypes: true });
+    } catch (error) {
+      // Gone meanwhile (or the page's folder is): nothing of it is there.
+      if (absent(error)) return;
+      throw unreadable(prefix ? `The folder ${prefix}` : "The page's folder", error);
     }
     for (const entry of entries) {
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
@@ -56,9 +75,10 @@ export function pageContents(root: string): Map<string, Buffer> {
         if (pageTracks(`${rel}/x`)) walk(join(dir, entry.name), rel);
       } else if (entry.isFile() && pageTracks(rel)) {
         try {
-          out.set(rel, readFileSync(join(dir, entry.name)));
-        } catch {
+          out.set(rel, io.readFileSync(join(dir, entry.name)));
+        } catch (error) {
           // Gone meanwhile.
+          if (!absent(error)) throw unreadable(rel, error);
         }
       }
     }
@@ -67,23 +87,30 @@ export function pageContents(root: string): Map<string, Buffer> {
   return out;
 }
 
-/** Records whatever differs between the page's files and the history's head: the first version, or the agent's. */
-export function catchUpPage(history: History, root: string): StoredVersion | null {
-  const now = pageContents(root);
+/**
+ * Records whatever differs between the page's files and the history's head: the first version, or the agent's.
+ * Throws, recording nothing, when a file or folder of the page cannot be read.
+ */
+export function catchUpPage(history: History, root: string, io: PageReadFs = nodeFs): StoredVersion | null {
+  const now = pageContents(root, io);
   const changes = new Map<string, Buffer | null>(now);
   for (const path of history.head().keys()) if (!now.has(path) && pageTracks(path)) changes.set(path, null);
   return history.record(changes, history.empty ? HISTORY_SYSTEM : HISTORY_AGENT);
 }
 
-/** Records `paths` of the page as they are on disk now (gone: deleted), as `who`'s version. */
-export function recordPage(history: History, root: string, paths: Iterable<string>, who: HistoryAuthor = HISTORY_AGENT): StoredVersion | null {
+/**
+ * Records `paths` of the page as they are on disk now (gone: deleted), as `who`'s version. Throws, recording nothing,
+ * when one of them cannot be read for another reason than being gone.
+ */
+export function recordPage(history: History, root: string, paths: Iterable<string>, who: HistoryAuthor = HISTORY_AGENT, io: PageReadFs = nodeFs): StoredVersion | null {
   const changes = new Map<string, Buffer | null>();
   for (const path of paths) {
     if (!pageTracks(path)) continue;
+    const file = join(root, ...path.split('/'));
     try {
-      const file = join(root, ...path.split('/'));
-      changes.set(path, lstatSync(file).isFile() ? readFileSync(file) : null);
-    } catch {
+      changes.set(path, io.lstatSync(file).isFile() ? io.readFileSync(file) : null);
+    } catch (error) {
+      if (!absent(error)) throw unreadable(path, error);
       changes.set(path, null);
     }
   }
@@ -106,7 +133,9 @@ const folded = (path: string): string => path.normalize('NFC').toLowerCase();
  * a hidden staging folder in the page; then the files the restore removes or replaces are moved aside into it, the
  * removals first (so a removed `logo.svg` cannot take a restored `Logo.svg` with it), and folders left empty are
  * removed (so a file can come back in their place); then the new files are moved in and the version is recorded. A
- * failure at any step puts back what was moved, in reverse order.
+ * failure at any step up to the record puts back what was moved, in reverse order. Once the version is recorded the
+ * restore has happened: if the staging folder cannot be removed after that, the files are left restored and the result
+ * carries a `warning` that names the folder, instead of an error.
  */
 export function restorePage(
   history: History,
@@ -115,7 +144,7 @@ export function restorePage(
   paths?: string[],
   who: HistoryAuthor = HISTORY_AGENT,
   fs: RestoreFs = nodeFs,
-): { version: StoredVersion | null; changed: string[] } {
+): { version: StoredVersion | null; changed: string[]; warning?: string } {
   const restored = history.restoreTo(n, paths);
   if (!restored) throw new Error(`Version ${n} is not kept (or a file it holds is missing from the history).`);
   for (const path of restored.keys()) if (!pageTracks(path)) restored.delete(path);
@@ -162,7 +191,17 @@ export function restorePage(
       }
     }
   };
+  /** Removes the staging folder: null when it is gone, else what to tell the person (the folder is kept). */
+  const removeStage = (): string | null => {
+    try {
+      fs.rmSync(stage, { recursive: true, force: true });
+      return null;
+    } catch (error) {
+      return `the staging folder could not be removed (${error instanceof Error ? error.message : String(error)}): it is kept at ${stage}, and can be deleted.`;
+    }
+  };
   let step = 'staging';
+  let version: StoredVersion | null;
   try {
     // 1. The new bytes, staged: nothing of the page has changed if this fails (a full disk).
     const staged = writes.map(({ bytes }, i) => {
@@ -195,9 +234,7 @@ export function restorePage(
     });
     // 4. The version, last: a restore that did not happen is not in the history.
     step = 'the history';
-    const version = history.record(restored, who, { restoredFrom: n });
-    fs.rmSync(stage, { recursive: true, force: true });
-    return { version, changed: plan.map((item) => item.path) };
+    version = history.record(restored, who, { restoredFrom: n });
   } catch (error) {
     const failed: string[] = [];
     for (const back of undo.reverse()) {
@@ -211,7 +248,10 @@ export function restorePage(
     if (failed.length) {
       throw new Error(`Version ${n} could not be brought back (${step}: ${reason}), and putting the files back failed too (${failed.join('; ')}): what was moved aside is in ${stage}.`);
     }
-    fs.rmSync(stage, { recursive: true, force: true });
-    throw new Error(`Version ${n} could not be brought back (${step}: ${reason}); the page's files are as they were.`);
+    const left = removeStage();
+    throw new Error(`Version ${n} could not be brought back (${step}: ${reason}); the page's files are as they were${left ? `, but ${left}` : '.'}`);
   }
+  // Committed: what is left is cleanup, and a cleanup that fails undoes nothing.
+  const left = removeStage();
+  return { version, changed: plan.map((item) => item.path), ...(left ? { warning: `Version ${n} was brought back, but ${left}` } : {}) };
 }

@@ -7,23 +7,26 @@
  *   history <folder> show <n> <path>        a file as version n left it
  *   history <folder> restore <n> [path…]    bring version n back (every file, or these); a version of its own
  *
- * Listing first records whatever changed on disk since the last version, so the latest edits are in the list.
+ * Listing first records whatever changed on disk since the last version, so the latest edits are in the list. A
+ * restore whose staging folder cannot be removed afterwards succeeded: it exits 0 and prints a warning on stderr.
  */
 
+import * as nodeFs from 'node:fs';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { textOf, type StoredVersion } from '@openartifactsai/server-sdk/history';
-import { catchUpPage, pageHistory, restorePage } from './page-history.ts';
+import { catchUpPage, pageHistory, restorePage, type PageReadFs, type RestoreFs } from './page-history.ts';
 
 export const HISTORY_USAGE = 'history <page folder> [--all] [--json] | show <n> <path> | restore <n> [path…]';
 
 /** Versions printed without `--all`. */
 const SHOWN = 30;
 
-/** What the command printed, and its exit code. */
+/** What the command printed, and its exit code; `warning`: what to tell the person besides (it did not fail). */
 export interface HistoryCommandResult {
   code: number;
   out: string;
+  warning?: string;
 }
 
 /** `2026-11-16 14:03` in local time. */
@@ -49,8 +52,8 @@ function typeOf(root: string): string | null {
   }
 }
 
-/** `history …` (the arguments after `history`). */
-export function historyCommand(args: string[]): HistoryCommandResult {
+/** `history …` (the arguments after `history`). `fs`: the disk (a test's, one that fails). */
+export function historyCommand(args: string[], fs: RestoreFs & PageReadFs = nodeFs): HistoryCommandResult {
   const fail = (message: string): HistoryCommandResult => ({ code: 1, out: message });
   const json = args.includes('--json');
   const all = args.includes('--all');
@@ -64,8 +67,17 @@ export function historyCommand(args: string[]): HistoryCommandResult {
     return fail(`${root} is ${type ? `a ${type}` : 'not a page'}: this command lists a page's versions. A type with an editor lists its own with its own command (its reference/cli.md, History).`);
   }
   const history = pageHistory(root);
-  catchUpPage(history, root);
   const action = positional[1];
+  // The latest edits first, so they are listed, and a restore can be undone. A page that cannot be read is listed as
+  // the history last kept it, but is not restored over: what is on disk now would not be kept.
+  let behind: string | undefined;
+  try {
+    catchUpPage(history, root, fs);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (action === 'restore') return fail(`Nothing was restored: the files as they are now could not be kept as a version first. ${reason}`);
+    behind = `The latest changes on disk are not in the history: ${reason}`;
+  }
 
   if (action === 'show' || action === 'restore') {
     const n = Number(positional[2]);
@@ -79,13 +91,14 @@ export function historyCommand(args: string[]): HistoryCommandResult {
       const bytes = history.read(sha);
       const text = bytes ? textOf(bytes) : undefined;
       if (typeof text !== 'string') return fail(`${paths[0]} is not text (or no longer kept).`);
-      return { code: 0, out: text };
+      return { code: 0, out: text, ...(behind ? { warning: behind } : {}) };
     }
     try {
-      const result = restorePage(history, root, n, paths.length ? paths : undefined);
-      if (json) return { code: 0, out: JSON.stringify({ restored: n, version: result.version?.n ?? null, changed: result.changed }, null, 2) };
+      const result = restorePage(history, root, n, paths.length ? paths : undefined, undefined, fs);
+      const warning = result.warning ? { warning: result.warning } : {};
+      if (json) return { code: 0, out: JSON.stringify({ restored: n, version: result.version?.n ?? null, changed: result.changed, ...warning }, null, 2), ...warning };
       if (!result.version) return { code: 0, out: `Nothing to change: ${paths.length ? 'those files already match' : 'the files already match'} version ${n}.` };
-      return { code: 0, out: `Brought back version ${n} as version ${result.version.n}:\n${result.changed.map((p) => `  ${p}`).join('\n')}` };
+      return { code: 0, out: `Brought back version ${n} as version ${result.version.n}:\n${result.changed.map((p) => `  ${p}`).join('\n')}`, ...warning };
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
     }
@@ -104,9 +117,9 @@ export function historyCommand(args: string[]): HistoryCommandResult {
       ...(i === 0 ? { current: true } : {}),
       ...(v.note !== undefined ? { note: v.note } : {}),
     }));
-    return { code: 0, out: JSON.stringify({ type, versions: listed }, null, 2) };
+    return { code: 0, out: JSON.stringify({ type, versions: listed, ...(behind ? { warning: behind } : {}) }, null, 2), ...(behind ? { warning: behind } : {}) };
   }
-  if (!versions.length) return { code: 0, out: 'No versions yet.' };
+  if (!versions.length) return { code: 0, out: 'No versions yet.', ...(behind ? { warning: behind } : {}) };
   const shown = all ? versions : versions.slice(0, SHOWN);
   const lines = [`${versions.length} version(s), newest first:`];
   for (const [i, v] of shown.entries()) {
@@ -117,5 +130,5 @@ export function historyCommand(args: string[]): HistoryCommandResult {
     if (v.note !== undefined) lines.push(v.note.replace(/^/gm, '        '));
   }
   if (shown.length < versions.length) lines.push(`  … ${versions.length - shown.length} older (--all lists them)`);
-  return { code: 0, out: lines.join('\n') };
+  return { code: 0, out: lines.join('\n'), ...(behind ? { warning: behind } : {}) };
 }

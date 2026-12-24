@@ -1492,6 +1492,8 @@ async function main(): Promise<void> {
     case 'history': {
       const result = historyCommand(sub === undefined ? argv : [sub, ...argv]);
       if (result.code) die(result.out);
+      // A warning is not a failure (a restore that happened, whose staging folder is left): stderr, exit 0.
+      if (result.warning) process.stderr.write(`Warning: ${result.warning}\n`);
       return out(result.out);
     }
     case 'publish':

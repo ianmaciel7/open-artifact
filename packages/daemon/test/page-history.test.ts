@@ -15,7 +15,7 @@ import type { DaemonState, ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { historyCommand } from '../src/cli-history.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
-import { catchUpPage, pageContents, pageHistory, pageTracks, restorePage, type RestoreFs } from '../src/page-history.ts';
+import { catchUpPage, pageContents, pageHistory, pageTracks, recordPage, restorePage, type PageReadFs, type RestoreFs } from '../src/page-history.ts';
 
 let daemon: Daemon;
 let state: DaemonState;
@@ -241,4 +241,91 @@ test('a restore that cannot finish reports it and leaves the page, and its histo
   const refused = historyCommand([root, 'restore', '4', 'kit/x.js']);
   assert.equal(refused.code, 1);
   assert.deepEqual(onDisk(root), now);
+});
+
+/** An error as the disk gives it (`EACCES`, `EIO`, `ENOENT`). */
+const ioError = (code: string, call: string, path: string): Error => Object.assign(new Error(`${code}: ${call} '${path}'`), { code });
+
+test('a file that cannot be read is not recorded as removed: the capture stops, and the history stays as it was', () => {
+  const root = tempDir('open-artifacts-page-unreadable-');
+  const history = pageHistory(root);
+  version(root, { 'index.html': 'A', 'assets/x.js': 'B' }, history);
+  const versions = history.versions().length;
+  const failing = (fails: (call: string, path: string) => string | null): PageReadFs => {
+    const check = (call: string, path: unknown): void => {
+      const code = fails(call, String(path));
+      if (code) throw ioError(code, call, String(path));
+    };
+    return {
+      readdirSync: ((path: string, options?: never) => (check('scandir', path), fs.readdirSync(path, options))) as PageReadFs['readdirSync'],
+      readFileSync: ((path: string, options?: never) => (check('open', path), fs.readFileSync(path, options))) as PageReadFs['readFileSync'],
+      lstatSync: ((path: string, options?: never) => (check('lstat', path), fs.lstatSync(path, options))) as PageReadFs['lstatSync'],
+    };
+  };
+  const cases: Array<[string, (call: string, path: string) => string | null]> = [
+    ['the page folder cannot be listed', (call, path) => (call === 'scandir' && path === root ? 'EACCES' : null)],
+    ['a folder of the page cannot be listed', (call, path) => (call === 'scandir' && path === join(root, 'assets') ? 'EIO' : null)],
+    ['a file cannot be read', (call, path) => (call === 'open' && path === join(root, 'index.html') ? 'EACCES' : null)],
+  ];
+  for (const [what, fails] of cases) {
+    assert.throws(() => pageContents(root, failing(fails)), /EACCES|EIO/, what);
+    assert.throws(() => catchUpPage(history, root, failing(fails)), /EACCES|EIO/, what);
+    assert.equal(history.versions().length, versions, `${what}: nothing was recorded`);
+  }
+  // What a publish records after writing: a file it cannot stat or read is not taken for removed either.
+  for (const call of ['lstat', 'open']) {
+    const io = failing((c, path) => (c === call && path === join(root, 'index.html') ? 'EACCES' : null));
+    assert.throws(() => recordPage(history, root, ['index.html', 'assets/x.js'], undefined, io), /EACCES/, call);
+    assert.equal(history.versions().length, versions, `${call}: nothing was recorded`);
+  }
+  assert.deepEqual([...history.head().keys()].sort(), ['assets/x.js', 'index.html'], 'both files are still in the head');
+  // The command lists what was kept, with a warning, and restores nothing over files it could not keep first.
+  writeFileSync(join(root, '.artifact.json'), JSON.stringify({ type: 'page' }));
+  const io = failing((call, path) => (call === 'open' && path === join(root, 'index.html') ? 'EACCES' : null)) as RestoreFs & PageReadFs;
+  const listed = historyCommand([root], { ...fs, ...io });
+  assert.equal(listed.code, 0, listed.out);
+  assert.match(listed.warning ?? '', /EACCES/);
+  const refused = historyCommand([root, 'restore', '1'], { ...fs, ...io });
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /Nothing was restored/);
+  assert.equal(history.versions().length, versions);
+  // A file that is really gone (and one that went between the listing and the read) is a removal.
+  rmSync(join(root, 'assets'), { recursive: true });
+  const gone = failing((call, path) => (call === 'open' && path === join(root, 'index.html') ? 'ENOENT' : null));
+  assert.equal(catchUpPage(history, root, gone)?.n, versions + 1);
+  assert.deepEqual([...history.head().keys()], []);
+});
+
+test('a restore whose staging folder cannot be removed afterwards is still a restore, with a warning that names the folder', () => {
+  const root = tempDir('open-artifacts-page-cleanup-');
+  writeFileSync(join(root, '.artifact.json'), JSON.stringify({ type: 'page' }));
+  const history = pageHistory(root);
+  version(root, { 'index.html': 'old' }, history);
+  version(root, { 'index.html': 'new' }, history);
+  // The disk refuses to remove the staging folder (a virus scanner holds a file in it, a network share).
+  const busy: RestoreFs & PageReadFs = {
+    ...fs,
+    rmSync: (path, options) => {
+      if (/\.history-restore-/.test(String(path))) throw ioError('EBUSY', 'rm', String(path));
+      fs.rmSync(path, options);
+    },
+  };
+  const restored = restorePage(history, root, 1, undefined, undefined, busy);
+  assert.equal(restored.version?.n, 3);
+  assert.deepEqual(onDisk(root), { 'index.html': 'old' }, 'the files are the restored version');
+  assert.equal(catchUpPage(history, root), null, 'the disk matches the head');
+  const stage = readdirSync(root).filter((name) => name.startsWith('.history-restore-'));
+  assert.equal(stage.length, 1, 'the staging folder is kept');
+  assert.match(restored.warning ?? '', new RegExp(stage[0]!.replace(/[.]/g, '\\.')));
+  assert.match(restored.warning ?? '', /EBUSY/);
+  rmSync(join(root, stage[0]!), { recursive: true });
+  // Through the command: the restore succeeded, and the cleanup that did not is a warning, not a failure.
+  const command = historyCommand([root, 'restore', '2'], busy);
+  assert.equal(command.code, 0, command.out);
+  assert.match(command.out, /Brought back version 2 as version 4/);
+  assert.match(command.warning ?? '', /\.history-restore-.*EBUSY|EBUSY.*\.history-restore-/);
+  assert.deepEqual(onDisk(root), { 'index.html': 'new' });
+  const json = JSON.parse(historyCommand([root, 'restore', '1', '--json'], busy).out) as { version: number; warning?: string };
+  assert.equal(json.version, 5);
+  assert.match(json.warning ?? '', /\.history-restore-/);
 });
