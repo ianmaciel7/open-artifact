@@ -301,6 +301,12 @@ export function libraryHost(env: LibraryHostEnv): PageHost {
     visible: () => env.visible(),
     storage: env.storage,
     ...(env.home ? { folderLink: (id: string) => `${env.home}${hashOfFolder(id)}` } : {}),
+    // Not inside an app: it shows artifacts in its own tabs.
+    newTabLink: ({ kind, id }) => {
+      if (env.app()) return null;
+      if (kind === 'artifact') return shellPath(id);
+      return env.home ? `${env.home}${hashOfFolder(id)}` : null;
+    },
   };
 }
 

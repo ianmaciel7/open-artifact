@@ -261,6 +261,14 @@ describe('library page: host', () => {
     assert.deepEqual(went, ['/a/art_8']);
   });
 
+  it("gives a menu's Open in new tab its address, and none inside an app", () => {
+    const { env } = hostEnv(fakeFetch({}).fetcher, null);
+    const host = libraryHost({ ...env, home: 'http://127.0.0.1:4800/' });
+    assert.equal(host.newTabLink!({ kind: 'artifact', id: 'art_1' }), '/a/art_1');
+    assert.equal(host.newTabLink!({ kind: 'folder', id: 'fld_aaaaaaaaaa' }), 'http://127.0.0.1:4800/#folder/fld_aaaaaaaaaa');
+    assert.equal(libraryHost(hostEnv(fakeFetch({}).fetcher, APP).env).newTabLink!({ kind: 'artifact', id: 'art_1' }), null);
+  });
+
   it('says a failed create where the person sees it', async () => {
     const { fetcher } = fakeFetch({});
     const { env, failures, sent } = hostEnv(fetcher, APP);

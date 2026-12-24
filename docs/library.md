@@ -47,6 +47,11 @@ The browser's Back button works too. The current folder's name in the path opens
 A folder has an address, `#folder/<id>` after the page's own (for example `http://127.0.0.1:4900/#folder/fld_…`), so
 you can bookmark it or reload the page and stay in it. A folder's menu has **Copy link** for that address.
 
+In a browser, a folder's card and an artifact's card (or row) are links to their own addresses, so the browser's own
+ways of opening a link work on them: a middle click opens one in a new tab and leaves this page as it is. A click, Enter
+or Space opens it here. Ctrl-click, Cmd-click and Shift-click still select cards, and a right click still opens the
+page's own menu. Inside another app that frames the page, and in Open Artifacts Desktop, cards are not links.
+
 The top level lists the folders at the top and the artifacts that are in none, together, in the order of the filter
 menu; pinned folders come first.
 
