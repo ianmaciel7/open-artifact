@@ -27,13 +27,14 @@ const status = (code: number) => (e: { status?: number }) => e.status === code;
 
 describe('account conversations in the host database', () => {
   const driver = openSqlite(':memory:');
+  let catalog: Catalog;
   let ada: string;
   let bob: string;
   let clock = Date.parse('2026-12-24T12:00:00.000Z');
   // A fixed clock: several messages share one millisecond, so the order must come from how they were written.
   const now = () => new Date(clock);
   before(async () => {
-    const catalog = await Catalog.open(driver, { signingKeys: ['k'.repeat(32)] });
+    catalog = await Catalog.open(driver, { signingKeys: ['k'.repeat(32)] });
     ada = (await catalog.createUser({ name: 'Ada' })).id;
     bob = (await catalog.createUser({ name: 'Bob' })).id;
   });
@@ -84,20 +85,25 @@ describe('account conversations in the host database', () => {
   });
 
   it('keeps a message once per request, its thread, and its receipts in the shape of the artifact chat', async () => {
-    const { id } = await conversation(ada, 'ada-threads');
-    const root = await append(ada, id, 'hello', 'ada-threads-root', { recipientIds: ['agent-a', 'agent-a', 'agent-b'] });
+    // Its own account, so its grants are not offered in the roster tests below.
+    const eve = (await catalog.createUser({ name: 'Eve' })).id;
+    const { id } = await conversation(eve, 'eve-threads');
+    await grant(eve, 'Thread A');
+    await grant(eve, 'Thread B');
+    const [a, b] = [(await add(eve, id, 'Thread A', 'a')).id, (await add(eve, id, 'Thread B', 'b')).id].sort();
+    const root = await append(eve, id, 'hello', 'eve-threads-root', { recipientIds: [a!, a!, b!] });
     assert.deepEqual({ status: root.status, replayed: root.replayed, thread: root.thread_id }, { status: 'stored', replayed: false, thread: root.id });
-    const retry = await append(ada, id, 'hello', 'ada-threads-root', { recipientIds: ['agent-b', 'agent-a'] });
+    const retry = await append(eve, id, 'hello', 'eve-threads-root', { recipientIds: [b!, a!] });
     assert.deepEqual({ id: retry.id, replayed: retry.replayed }, { id: root.id, replayed: true });
-    await assert.rejects(append(ada, id, 'changed', 'ada-threads-root'), status(409));
-    const reply = await append(ada, id, 'more', 'ada-threads-reply', { replyTo: root.id });
+    await assert.rejects(append(eve, id, 'changed', 'eve-threads-root'), status(409));
+    const reply = await append(eve, id, 'more', 'eve-threads-reply', { replyTo: root.id });
     assert.equal(reply.thread_id, root.id);
-    const { items } = await listAccountConversationMessages(driver, { userId: ada, conversationId: id });
+    const { items } = await listAccountConversationMessages(driver, { userId: eve, conversationId: id });
     assert.deepEqual(items.map((m) => [m.text, m.thread_id, m.reply_to]), [['hello', root.id, null], ['more', root.id, root.id]]);
-    assert.deepEqual(items[0]!.receipts, [{ recipient_id: 'agent-a', ack_at: null }, { recipient_id: 'agent-b', ack_at: null }]);
+    assert.deepEqual(items[0]!.receipts, [{ recipient_id: a, ack_at: null }, { recipient_id: b, ack_at: null }]);
     assert.deepEqual(items[1]!.receipts, []);
-    await assert.rejects(append(ada, id, 'x', 'ada-threads-bad', { replyTo: 'acm_nothere' }), status(404));
-    await assert.rejects(append(ada, id, '   ', 'ada-threads-empty'), /Enter a message/);
+    await assert.rejects(append(eve, id, 'x', 'eve-threads-bad', { replyTo: 'acm_nothere' }), status(404));
+    await assert.rejects(append(eve, id, '   ', 'eve-threads-empty'), /Enter a message/);
   });
 
   it('never lets one account read or write another account’s conversation', async () => {
@@ -136,9 +142,9 @@ describe('account conversations in the host database', () => {
 
   it('deletes a conversation with its messages and receipts, for its own account only', async () => {
     const mine = await conversation(ada, 'ada-delete');
-    const root = await append(ada, mine.id, 'bye', 'ada-delete-m', { recipientIds: ['agent-a'] });
+    const root = await append(ada, mine.id, 'bye', 'ada-delete-m', { recipientIds: [ada] });
     const kept = await conversation(ada, 'ada-delete-kept');
-    await append(ada, kept.id, 'stays', 'ada-delete-kept-m', { recipientIds: ['agent-a'] });
+    await append(ada, kept.id, 'stays', 'ada-delete-kept-m', { recipientIds: [ada] });
     await assert.rejects(deleteAccountConversation(driver, { userId: bob, conversationId: mine.id }), status(404), 'another account’s reads as missing');
     assert.equal((await listAccountConversationMessages(driver, { userId: ada, conversationId: mine.id })).items.length, 1, 'Bob’s try removed nothing');
     assert.deepEqual(await deleteAccountConversation(driver, { userId: ada, conversationId: mine.id }), { deleted: mine.id });
@@ -165,7 +171,7 @@ describe('account conversations in the host database', () => {
         return driver.batch(statements);
       },
     };
-    await assert.rejects(appendAccountConversationMessage(racing, { userId: ada, conversationId: doomed.id, senderId: 'owner', requestId: 'ada-race-m', text: 'late', recipientIds: ['agent-a'] }, now), status(404));
+    await assert.rejects(appendAccountConversationMessage(racing, { userId: ada, conversationId: doomed.id, senderId: 'owner', requestId: 'ada-race-m', text: 'late', recipientIds: [ada] }, now), status(404));
     const left = await driver.get<{ n: number }>('SELECT COUNT(*) AS n FROM account_conversation_messages WHERE conversation_id = ?', [doomed.id]);
     assert.equal(Number(left?.n), 0, 'no orphan message');
   });
@@ -262,5 +268,56 @@ describe('account conversations in the host database', () => {
     await deleteAccountConversation(driver, { userId: ada, conversationId: id });
     const left = await driver.get<{ n: number }>('SELECT COUNT(*) AS n FROM account_conversation_members WHERE conversation_id = ?', [id]);
     assert.equal(Number(left?.n), 0);
+  });
+  it('a revoked grant, or a disabled account, leaves the roster row disabled and frees its alias', async () => {
+    const { id } = await conversation(ada, 'ada-roster-revoke');
+    const token = await grant(ada, 'Revoked');
+    const first = await add(ada, id, 'Revoked', 'Agent');
+    assert.equal(await catalog.revokeAgentToken(token), true);
+    const row = await driver.get<{ disabled_at: string | null }>('SELECT disabled_at FROM account_conversation_members WHERE participant_id = ?', [first.id]);
+    assert.ok(row?.disabled_at, 'revoking the grant disables its roster row');
+    await grant(ada, 'Next');
+    assert.ok((await add(ada, id, 'Next', 'agent')).id, 'the revoked agent’s alias is free again');
+
+    const carol = (await catalog.createUser({ name: 'Carol' })).id;
+    const dave = (await catalog.createUser({ name: 'Dave' })).id;
+    const ofCarol = await conversation(carol, 'carol-roster-disable');
+    const ofDave = await conversation(dave, 'dave-roster-end');
+    await grant(carol, 'Carol App');
+    await grant(dave, 'Dave App');
+    const carols = await add(carol, ofCarol.id, 'Carol App', 'helper');
+    const daves = await add(dave, ofDave.id, 'Dave App', 'helper');
+    await catalog.disableUser(carol);
+    await catalog.endUserSessions(dave);
+    const disabled = await driver.all<{ participant_id: string; disabled_at: string | null }>(
+      'SELECT participant_id, disabled_at FROM account_conversation_members WHERE participant_id IN (?, ?)', [carols.id, daves.id]);
+    assert.equal(disabled.length, 2);
+    assert.ok(disabled.every((r) => r.disabled_at), 'disabling a user, or ending their sessions, disables their agents’ rows');
+  });
+
+  it('a recipient removed between the recipients check and the write gets no receipt, and the send is refused', async () => {
+    const { id } = await conversation(ada, 'ada-recipient-race');
+    await grant(ada, 'Stays');
+    await grant(ada, 'Leaves');
+    const stays = await add(ada, id, 'Stays', 'stays');
+    const leaves = await add(ada, id, 'Leaves', 'leaves');
+    const checked = await recipients(ada, id, [stays.id, leaves.id]);
+    // The removal lands after the recipients were checked and before the send writes.
+    const racing: SqlDriver = {
+      all: (sql, params) => driver.all(sql, params),
+      get: (sql, params) => driver.get(sql, params),
+      run: (sql, params) => driver.run(sql, params),
+      batch: async (statements) => {
+        await removeAccountConversationParticipant(driver, { userId: ada, conversationId: id, participantId: leaves.id }, now);
+        return driver.batch(statements);
+      },
+    };
+    await assert.rejects(appendAccountConversationMessage(racing, { userId: ada, conversationId: id, senderId: ada, requestId: 'ada-recipient-race-m', text: 'late', recipientIds: checked }, now), status(400));
+    const left = await driver.get<{ messages: number; receipts: number }>(
+      'SELECT (SELECT COUNT(*) FROM account_conversation_messages WHERE conversation_id = ?) AS messages, ' +
+      '(SELECT COUNT(*) FROM account_conversation_deliveries WHERE recipient_id = ?) AS receipts', [id, leaves.id]);
+    assert.deepEqual({ messages: Number(left?.messages), receipts: Number(left?.receipts) }, { messages: 0, receipts: 0 }, 'never stored for fewer recipients');
+    const sent = await appendAccountConversationMessage(driver, { userId: ada, conversationId: id, senderId: ada, requestId: 'ada-recipient-race-m2', text: 'ok', recipientIds: [stays.id] }, now);
+    assert.equal(sent.status, 'stored', 'a send to the current participants still works');
   });
 });
