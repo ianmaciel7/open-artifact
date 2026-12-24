@@ -234,6 +234,7 @@ interface Shell {
   /** The page is left; its browser tab is hidden; the pointer is pressed somewhere. */
   leave(): void;
   hide(): void;
+  show(): void;
   pointer(): void;
   /** Waits until `done` holds. */
   until(done: () => boolean, what: string): Promise<void>;
@@ -349,7 +350,8 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
       return opts.answer ? opts.answer(body) : json({ error: { code: 'not_found', message: path } }, 404);
     }
     if (path.startsWith('dev/duvidas') && opts.duvidas) return opts.duvidas(url);
-    if (path === 'dev/andamento' && opts.andamento) return opts.andamento();
+    // No work, as the server says it, unless the test has some.
+    if (path === 'dev/andamento') return opts.andamento ? opts.andamento() : json({ items: [], total: 0, counts: { voce: 0, fazendo: 0, fila: 0, feito: 0 }, documents: 0, read: null });
     if (path === 'dev/notes' && init?.method === 'POST' && opts.note) return ((): Response | Promise<Response> => {
       const { key, ...note } = JSON.parse(String(init.body)) as Any;
       assert.match(key, /^[0-9a-z]{32}$/, 'each note is sent under a key');
@@ -464,6 +466,10 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     },
     hide: () => {
       own.visibilityState = 'hidden';
+      docListeners.get('visibilitychange')?.forEach((fn) => fn({}));
+    },
+    show: () => {
+      own.visibilityState = 'visible';
       docListeners.get('visibilitychange')?.forEach((fn) => fn({}));
     },
     pointer: () => docListeners.get('pointerdown')?.forEach((fn) => fn({ target: null })),
@@ -1625,7 +1631,7 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
   /** Open, on two questions, with the reads the closed button made forgotten. */
   async function opened(opts: ShellOptions): Promise<Shell> {
     const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1), ask(2)], 50), ...opts });
-    await shell.until(() => /\d/.test(shell.button()!.textContent), 'the numbers');
+    await shell.until(() => ['dev/duvidas?limit=1', 'dev/andamento'].every((path) => shell.fetched.some((f) => f.path === path)), 'the numbers');
     await new Promise((r) => setTimeout(r, 20));
     shell.fetched.length = 0;
     shell.button()!.click();
@@ -1767,13 +1773,73 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     });
     shell.button()!.click();
     await shell.until(() => asks(shell).length === 2 && shell.panel()!.byClass('dev-waits')[0]!.children.length > 0, 'the questions');
-    assert.equal(number(shell), '2', 'what is known');
+    assert.equal(number(shell), '', 'a part of it is not shown as if it were all');
     assert.equal(shell.panel()!.byClass('dev-waits')[0]!.textContent, 'Não foi possível carregar os trabalhos que esperam você.');
     down = false;
     shell.event({ t: 'db', paths: ['duvidas/q1'] });
     await shell.until(() => number(shell) === '9', 'the number');
     assert.deepEqual(heads(shell), ['Esperando você (7)']);
+    // Known once, it stays when a later read fails.
+    down = true;
+    shell.event({ t: 'db', paths: ['andamento/voce1'] });
+    await shell.until(() => shell.panel()!.byClass('dev-waits')[0]!.textContent.startsWith('Não foi possível'), 'the failure');
+    assert.equal(number(shell), '9');
     assert.equal(shell.panel()!.byClass('dev-counts').length, 0);
+  });
+
+  it('closed before its list came, the button still gets the number as it is now', async () => {
+    let list = [ask(1), ask(2)];
+    let hold = false;
+    const held: (() => void)[] = [];
+    const shell = await innerShell({
+      dev: { duvidas: true },
+      andamento: () => work([]),
+      duvidas: (url) => {
+        const answer = pagesOf(() => list, 50)(url);
+        return hold ? new Promise((resolve) => held.push(() => resolve(answer))) : answer;
+      },
+    });
+    const button = shell.button()!;
+    // Opened at once, before the button's own reads answered, and closed before the list came.
+    hold = true;
+    button.click();
+    shell.key(ESC);
+    hold = false;
+    held.forEach((answer) => answer());
+    await shell.until(() => button.textContent === 'Dev 2', 'the number');
+    // Open, a third arrives, and the panel is closed before that read answers.
+    button.click();
+    await shell.until(() => asks(shell).length === 2, 'the list');
+    hold = true;
+    held.length = 0;
+    list = [...list, ask(3)];
+    shell.event({ t: 'db', paths: ['duvidas/q3'] });
+    await shell.until(() => held.length === 1, 'the read');
+    shell.key(ESC);
+    hold = false;
+    held[0]!();
+    await shell.until(() => button.textContent === 'Dev 3', 'the number as it is now');
+  });
+
+  it('closed, a run of changes is one read, and none in a window nobody sees', async () => {
+    let n = 1;
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [], 50), andamento: () => work(Array.from({ length: n }, (_, i) => card('voce', i + 1))) });
+    await shell.until(() => shell.button()!.textContent === 'Dev 1', 'the number');
+    const before = reads(shell);
+    for (n = 2; n < 6; n++) {
+      shell.event({ t: 'db', paths: ['andamento/voce1'] });
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    n = 5;
+    await shell.until(() => shell.button()!.textContent === 'Dev 5', 'the number after them all');
+    assert.equal(reads(shell), before + 1);
+    shell.hide();
+    n = 6;
+    shell.event({ t: 'db', paths: ['andamento/voce6'] });
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.equal(reads(shell), before + 1, 'not while hidden');
+    shell.show();
+    await shell.until(() => shell.button()!.textContent === 'Dev 6', 'the number once seen');
   });
 
   it('nothing asked and nothing waiting says so in one line; work that waits shows without questions too', async () => {
