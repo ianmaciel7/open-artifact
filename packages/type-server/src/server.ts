@@ -1571,7 +1571,9 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         const state = !diff || diff.skipped ? 'unavailable' : diff.missing ? 'missing' : changed || removed ? 'behind' : 'current';
         const title = diff?.source ? sourceTitle(diff.source) : undefined;
         const source = diff?.source && token ? { source: sourceFolder(diff.source), ...(title ? { sourceTitle: title } : {}), sourceToken: token } : {};
-        return sendJson(res, 200, { state, changed, removed, ...source });
+        // A changed source .json that does not parse holds the sync (it copies nothing): say which, so the page can.
+        const invalid = diff?.invalid.length ? { invalid: diff.invalid } : {};
+        return sendJson(res, 200, { state, changed, removed, ...source, ...invalid });
       }
       case API.session: {
         const agent = agentFor(artifact.id, who, await refreshStatus(artifact));
