@@ -162,7 +162,17 @@ const SHAPE_STYLE: Record<PileSide | 'floating', CSSProperties> = {
 const CARET_TURN: Record<PileSide, string | undefined> = { above: 'rotate(180deg)', below: undefined, left: 'rotate(90deg)', right: 'rotate(-90deg)' };
 const WHERE: Record<PileSide, string> = { above: 'above', below: 'below', left: 'to the left', right: 'to the right' };
 
-function Pile({ side, ids, style, floating, onOpen }: { side: PileSide; ids: readonly string[]; style: CSSProperties; floating: boolean; onOpen: (id: string) => void }) {
+/** What a tab says, and its button's name. */
+export interface PileWords {
+  more: string;
+  jump(count: number, side: PileSide): string;
+}
+const WORDS: PileWords = {
+  more: 'More comments',
+  jump: (count, side) => `More comments: jump to ${count === 1 ? '1 comment' : `${count} comments`} ${WHERE[side]}`,
+};
+
+function Pile({ side, ids, style, floating, onOpen, words }: { words: PileWords; side: PileSide; ids: readonly string[]; style: CSSProperties; floating: boolean; onOpen: (id: string) => void }) {
   const count = ids.length;
   const vertical = side === 'left' || side === 'right';
   const shape = side === 'below' && floating ? 'floating' : side;
@@ -178,7 +188,7 @@ function Pile({ side, ids, style, floating, onOpen }: { side: PileSide; ids: rea
       className="flex min-h-0 min-w-0 items-baseline gap-1 overflow-hidden whitespace-nowrap text-caption leading-none"
       style={vertical ? { writingMode: 'vertical-rl', transform: side === 'left' ? 'rotate(180deg)' : undefined } : undefined}
     >
-      More comments
+      {words.more}
       <span dir="ltr" className="text-muted tabular-nums">
         {count > 99 ? '99+' : count}
       </span>
@@ -190,7 +200,7 @@ function Pile({ side, ids, style, floating, onOpen }: { side: PileSide; ids: rea
         type="button"
         data-comment-edge-pile={side}
         data-comment-edge-pile-threads={ids.join(' ')}
-        aria-label={`More comments: jump to ${count === 1 ? '1 comment' : `${count} comments`} ${WHERE[side]}`}
+        aria-label={words.jump(count, side)}
         className={cn(PILE_CLASS, SHAPE_CLASS[shape])}
         style={SHAPE_STYLE[shape]}
         onClick={() => ids[0] && onOpen(ids[0])}
@@ -201,10 +211,10 @@ function Pile({ side, ids, style, floating, onOpen }: { side: PileSide; ids: rea
   );
 }
 
-export function EdgePiles({ piles, onOpen }: { piles: Piles; onOpen: (id: string) => void }) {
+export function EdgePiles({ piles, onOpen, words = WORDS }: { piles: Piles; onOpen: (id: string) => void; words?: PileWords }) {
   return (['above', 'below', 'left', 'right'] as const).map(side => {
     const { ids, style } = piles.sides[side];
-    return style && ids.length > 0 ? <Pile key={side} side={side} ids={ids} style={style} floating={piles.floating} onOpen={onOpen} /> : null;
+    return style && ids.length > 0 ? <Pile key={side} side={side} ids={ids} style={style} floating={piles.floating} onOpen={onOpen} words={words} /> : null;
   });
 }
 
