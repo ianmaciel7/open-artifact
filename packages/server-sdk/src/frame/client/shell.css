@@ -225,6 +225,20 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 }
 .dev-compose textarea:disabled { opacity: 0.55; }
 .dev-compose-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+/* The pictures of an answer, and the button that adds one, under its field. */
+.dev-answer-more { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.dev-panel .dev-answer-more button { font-size: 0.9231em; }
+.dev-answer-more > button { margin-top: 6px; }
+/* A long pasted text with no space in it (an address, code) breaks inside the field, and does not make the card as wide as itself. */
+.dev-panel textarea { overflow-wrap: anywhere; }
+/* A text over the limit: whole in its field, with what there is to take out under it. */
+.dev-limit { margin: 6px 0 0; font-size: 0.9231em; color: var(--danger); }
+.dev-limit[hidden] { display: none; }
+.dev-panel textarea[aria-invalid="true"] { border-color: var(--danger); }
+/* A long comment scrolls inside its card, so the next ones are still at hand. */
+.dev-words { max-height: 40vh; overflow-y: auto; }
+/* What was written for a question that is no longer in the list. */
+.dev-left { margin: 0 0 10px; border-style: dashed; }
 .dev-locked { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 16px; }
 .dev-status { color: var(--fg); }
 .dev-reply { padding-left: 8px; border-left: 2px solid var(--line); }

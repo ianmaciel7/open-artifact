@@ -9,6 +9,15 @@
 export const DEV_NOTES_COLLECTION = 'dev_notes';
 
 /**
+ * The longest text the owner sends from the Dev panel, an answer or a note, in characters (UTF-16 units): about fifteen
+ * pages. A document of the store is at most 256 KiB of JSON (server-sdk `frame/db.ts`), where one character takes six
+ * bytes at the worst, so a text of this length always fits, whatever it is made of, with room for the rest of its
+ * document. The panel's script imports types only: it repeats the number under this constant's type (`client/shell.ts`),
+ * so the two cannot differ and still compile.
+ */
+export const DEV_TEXT_MAX = 40_000;
+
+/**
  * Whether the first step of a db path names the notes' collection, as a disk may read it: a folder on macOS or Windows
  * ignores case, and Windows drops dots at the end of a name and may give it a short one (`DEV_NO~1`).
  */

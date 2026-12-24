@@ -75,6 +75,8 @@ export interface FrameNoteViews {
   composer(): HTMLElement;
   /** Pictures pasted or dropped on the composer. */
   files(files: File[]): void;
+  /** The composer's text, as it changes. */
+  typed(text: string): void;
   /** How a time is said. */
   time(iso: string): string;
   words: { prompt: string; send: string; close: string; draft: string; pin: string; missing: string; edge: { more: string; jump(count: number, side: 'above' | 'below' | 'left' | 'right'): string } };
@@ -201,14 +203,21 @@ function NoteCardPart({ thread, notes }: { thread: CommentThread; notes: FrameNo
   return <ShellPart node={node} />;
 }
 
+/** The start of a text, enough to know it by. */
+const shortened = (text: string): string => (text.length > 200 ? `${text.slice(0, 200)}…` : text);
+
 /** The parts and words the Dev panel's comments have in the views. */
 function noteSlots(notes: FrameNoteViews): CommentSlots {
   const pictures = (data: DataTransfer | null): File[] => [...(data?.files ?? [])];
   return {
     card: (thread) => <NoteCardPart thread={thread} notes={notes} />,
     composer: <ShellPart node={notes.composer()} />,
+    anyLength: true,
     wrapComposer: (box) => (
       <div
+        onInput={(ev) => {
+          if (ev.target instanceof HTMLTextAreaElement) notes.typed(ev.target.value);
+        }}
         onPasteCapture={(ev) => {
           // Text pastes as ever, also when it comes with a picture of itself (copied from a document or a sheet).
           const files = pictures(ev.clipboardData);
@@ -229,7 +238,7 @@ function noteSlots(notes: FrameNoteViews): CommentSlots {
       </div>
     ),
     time: notes.time,
-    words: { prompt: notes.words.prompt, send: notes.words.send, close: notes.words.close, draft: notes.words.draft, pin: (thread) => `${notes.words.pin}: ${thread.messages[0]?.text ?? ''}`, edge: notes.words.edge },
+    words: { prompt: notes.words.prompt, send: notes.words.send, close: notes.words.close, draft: notes.words.draft, pin: (thread) => `${notes.words.pin}: ${shortened(thread.messages[0]?.text ?? '')}`, edge: notes.words.edge },
   };
 }
 
@@ -306,7 +315,7 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     label: (anchor) => anchor.label || 'Comment',
     detail: (anchor) => anchor.detail,
     canComment: () => !notes,
-    // A note's length is the server's to refuse (4,000 characters, not the threads' bytes): the box says so and keeps the words.
+    // A note's length is the server's to refuse (`DEV_TEXT_MAX`, not the threads' bytes): the box says so and keeps the words.
     ...(notes ? { maxThreads: Infinity, viewerName: () => 'Você', checkText: (text: string) => text.trim() || undefined } : {}),
     canSendToAgent: () => bridge.agent().available,
     agentName: () => bridge.agent().name,

@@ -681,7 +681,7 @@ export class FrameCore {
         try {
           body = JSON.parse(raw.toString('utf8') || '{}');
         } catch {
-          throw new FrameError('invalid_argument', 'An answer is a JSON object: {id, answer, if_match}.');
+          throw new FrameError('invalid_argument', 'An answer is a JSON object: {id, answer, if_match, photos?}.');
         }
         return json(200, this.devAnswer(viewer, body));
       }
@@ -931,12 +931,14 @@ export class FrameCore {
   }
 
   /**
-   * `POST /api/frame/dev/duvidas/answer` `{id, answer, if_match}`: the owner's answer to one open question, written
-   * into its document as `answer` and `answeredAt` (this server's clock, milliseconds) and nothing else.
+   * `POST /api/frame/dev/duvidas/answer` `{id, answer, if_match, photos?}`: the owner's answer to one open question,
+   * written into its document as `answer` and `answeredAt` (this server's clock, milliseconds), its pictures' asset ids
+   * as `answerPhotos`, and nothing else.
    *
    * - `forbidden` (403) for anyone but the viewer whose panel it is ({@link mustDev}, checked by the route before the
    *   body is read, and here again);
-   * - `invalid_argument` (400) for a body that is not exactly `{id, answer, if_match}` (`answerAsk`);
+   * - `invalid_argument` (400) for a body that is not exactly `{id, answer, if_match, photos?}` (`answerAsk`), and
+   *   `photo_refused` (400) or `not_granted` (403) for its photos, as a note's ({@link mustDevPhotos});
    * - `not_granted` (403) where the `db` capability would not let this viewer write the document ({@link mayDevWrite});
    * - `not_found` (404) for a question that is not in `duvidas` (or that the db rules keep from this viewer);
    * - `conflict` (409) when the document is no longer the one that was read (`if_match`), or is answered already.
@@ -953,15 +955,26 @@ export class FrameCore {
     if (!have) throw new FrameError('not_found', 'No such question.', 404);
     // Nothing awaits between this read and the write: no other request of this core comes between them.
     if (docSha256(have) !== ask.ifMatch || !isOpen(have)) throw new FrameError('conflict', 'The question changed since it was read: nothing was written.', 409);
+    this.mustDevPhotos(viewer, ask.photos);
     const answeredAt = Date.now();
-    this.db.update(path, { answer: ask.answer, answeredAt });
+    // Those of an earlier answer (the agent asked again) do not stay with this one.
+    const photos = ask.photos.length || 'answerPhotos' in have ? { answerPhotos: ask.photos } : {};
+    this.db.update(path, { answer: ask.answer, answeredAt, ...photos });
     this.touched([`db/${path}`], viewer);
     return { id: ask.id, answeredAt };
   }
 
-  /** Whether a note of the panel may carry pictures: the `assets` capability is this viewer's here. */
+  /** Whether a note or an answer of the panel may carry pictures: the `assets` capability is this viewer's here. */
   private mayDevPhotos(viewer: FrameViewer): boolean {
     return !this.stubs.assets && this.grantsFor(viewer).includes('assets');
+  }
+
+  /** Refuses photos where none may be sent (`not_granted`, 403), or that are not pictures this artifact holds (`photo_refused`, 400). */
+  private mustDevPhotos(viewer: FrameViewer, photos: readonly string[]): void {
+    if (photos.length && !this.mayDevPhotos(viewer)) throw new FrameError('not_granted', `assets: ${UNDECLARED_MESSAGE}`, 403);
+    if (photos.some((photo) => !DEV_NOTE_PHOTO_TYPES.has(this.blobs.meta(photo)?.contentType ?? ''))) {
+      throw new FrameError('photo_refused', 'Each photo is a picture uploaded to this artifact (PNG, JPEG, GIF or WebP).');
+    }
   }
 
   /**
@@ -997,10 +1010,7 @@ export class FrameCore {
       if (have.text !== ask.text || typeof have.createdAt !== 'number') throw new FrameError('conflict', 'Another note has this key: nothing was written.', 409);
       return { id, createdAt: have.createdAt };
     }
-    if (ask.photos.length && !this.mayDevPhotos(viewer)) throw new FrameError('not_granted', `assets: ${UNDECLARED_MESSAGE}`, 403);
-    if (ask.photos.some((photo) => !DEV_NOTE_PHOTO_TYPES.has(this.blobs.meta(photo)?.contentType ?? ''))) {
-      throw new FrameError('photo_refused', 'Each photo is a picture uploaded to this artifact (PNG, JPEG, GIF or WebP).');
-    }
+    this.mustDevPhotos(viewer, ask.photos);
     const createdAt = Date.now();
     const { path } = this.db.add(DEV_NOTES, newNote(ask, createdAt), id);
     this.touched([`db/${path}`], viewer);

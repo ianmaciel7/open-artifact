@@ -404,6 +404,8 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Docked', capabilities: { db: true, dev: true, assets: true }, open: 'never' });
     await tool('Artifact', { action: 'publish', url: made.url, files: { 'index.html': PAGE.replace('margin: 40px 40px 40px 460px; width: 560px;', 'margin: 40px;') } });
     ctx.write = (path, data) => tool('ArtifactData', { action: 'update', url: made.url, path, data });
+    ctx.read = path => tool('ArtifactData', { action: 'get', url: made.url, path });
+    ctx.root = made.root;
     ctx.republish = html => tool('Artifact', { action: 'publish', url: made.url, files: { 'index.html': html } });
     ctx.notes = async () => (await tool('ArtifactData', { action: 'list', url: made.url, path: 'dev_notes' }));
     ctx.withComments = async () => {
@@ -582,7 +584,7 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await waitShell(deep("return !deep('[data-cds=CommentCard]');"));
   });
 
-  it('a comment that cannot be written keeps its words and says why, whole up to 4000 characters; closed while it goes, its words do not come back', T, async () => {
+  it('a comment that cannot be written keeps its words and says why, whole however long, and refused while it is too long; closed while it goes, its words do not come back', T, async () => {
     const box = '[data-cds=CommentComposer] textarea';
     const start = async () => {
       await press(await middle('#devComment'));
@@ -601,12 +603,23 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
       return real(url, init);
     }; window.noteFails = true; })()`);
     await start();
-    // 3000 letters, 6000 bytes: more than a page's own comment holds, and what the form in the panel takes.
-    await inShell(deep(`const el = deep('${box}'); el.focus(); document.execCommand('insertText', false, 'ç'.repeat(3000));`));
+    // Over the limit it is all there, with what to take out, and it does not go.
+    await inShell(deep(`deep('${box}').focus();`));
+    await ctx.page.cdp('Input.insertText', { text: 'ç'.repeat(41000) });
+    await waitDeep('[data-shell-part]', "/São 41\\.000 caracteres, e cabem 40\\.000: tire 1\\.000\\./.test(el.shadowRoot.textContent)");
+    assert.equal(await inShell(deep(`return deep('${box}').value.length;`)), 41000);
+    await shots(ctx.page, 'dev-panel-12-comment-too-long.png');
     const ctrlEnter = async () => { for (const type of ['keyDown', 'keyUp']) await ctx.page.cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 }); };
     await ctrlEnter();
+    await waitDeep('[data-shell-part]', "/Nada foi enviado\\. Tire 1\\.000 caracteres/.test(el.shadowRoot.textContent)");
+    assert.equal(await inShell(deep(`return deep('${box}').value.length;`)), 41000);
+    assert.equal(await inShell('window.noteFails'), true, 'no request was made');
+    // 5000 letters, 10000 bytes: more than a page's own comment holds, and what the form in the panel takes.
+    await inShell(deep(`const el = deep('${box}'); el.focus(); el.select();`));
+    await ctx.page.cdp('Input.insertText', { text: 'ç'.repeat(5000) });
+    await ctrlEnter();
     await waitDeep('[data-shell-part]', "/Não foi possível enviar o comentário/.test(el.shadowRoot.textContent)");
-    assert.equal(await inShell(deep(`return deep('${box}').value.length;`)), 3000);
+    assert.equal(await inShell(deep(`return deep('${box}').value.length;`)), 5000);
     assert.equal(await inShell("/could not be saved|too long/.test(document.body.innerText)"), false);
     assert.equal(await sent(), had);
     await shots(ctx.page, 'dev-panel-12-comment-failed.png');
@@ -814,6 +827,62 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await sideBySide(320);
   });
 
+  /** Pastes a small picture in the panel's `selector`, as the clipboard gives it. */
+  const pastePicture = selector => `(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 40, height: 30 });
+    canvas.getContext('2d').fillRect(0, 0, 40, 30);
+    const blob = await new Promise(r => canvas.toBlob(r));
+    const data = new DataTransfer();
+    data.items.add(new File([blob], 'shot.png', { type: 'image/png' }));
+    const el = document.querySelector(${JSON.stringify(selector)});
+    el.focus();
+    return el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, composed: true, cancelable: true }));
+  })()`;
+  /** What an agent reads of an answer, its picture being a file of the artifact. */
+  const answered = async id => {
+    const { data } = await ctx.read(`duvidas/${id}`);
+    for (const photo of data.answerPhotos ?? []) assert.ok(fs.statSync(path.join(ctx.root, '_blobs', photo)).size > 0);
+    return data;
+  };
+
+  it('an answer takes a pasted picture and a long text whole, says when it is too long, and loses neither when the list changes', T, async () => {
+    await windowIs(1280, 800);
+    await press(await middle('#devTab-voce'));
+    await ctx.write('duvidas/p1', { order: 1, q: 'What do you see?', why: 'I cannot tell.', options: ['This', 'That'], rec: 0, conf: 'talvez' });
+    const card = "[...document.querySelectorAll('.dev-ask')].find(el => el.querySelector('h3').textContent === 'What do you see?')";
+    await waitShell(`!!${card}?.querySelector('textarea')`);
+    const area = '.dev-ask .dev-answer textarea';
+    assert.equal(await inShell(pastePicture(area)), false, 'the picture is taken, not left to the field');
+    await waitShell("document.querySelector('.dev-ask .dev-photo img')?.naturalWidth === 40");
+    await inShell(`document.querySelector('${area}').focus()`);
+    await ctx.page.cdp('Input.insertText', { text: 'ç'.repeat(41234) });
+    assert.equal(await inShell(`document.querySelector('${area}').value.length`), 41234);
+    await waitShell("/São 41\\.234 caracteres, e cabem 40\\.000: tire 1\\.234\\./.test(document.querySelector('.dev-limit').textContent)");
+    const scrolled = await inShell(`(() => { const el = document.querySelector('${area}'); el.scrollTop = 300; return [el.scrollHeight > el.clientHeight, el.scrollTop, el.clientHeight < innerHeight / 2]; })()`);
+    assert.deepEqual(scrolled, [true, 300, true], 'it scrolls inside the panel');
+    await shots(ctx.page, 'dev-panel-18-answer-too-long.png');
+    await press(await middle('.dev-ask .dev-send'));
+    await waitShell("/Nada foi enviado\\. Tire 1\\.234 caracteres/.test(document.querySelector('.dev-ask .dev-said').textContent)");
+    assert.equal((await answered('p1')).answer, undefined);
+    // The agent asks something else meanwhile.
+    await inShell(`document.querySelector('${area}').scrollTop = 300`);
+    await ctx.write('duvidas/p2', { order: 2, q: 'And then?', options: ['Go on'] });
+    await waitShell("document.querySelectorAll('.dev-ask').length === 2");
+    assert.deepEqual(await inShell(`(() => { const el = document.querySelector('${area}'); return [el.value.length, el.scrollTop, document.activeElement === el, document.querySelector('.dev-ask .dev-photo img').naturalWidth]; })()`), [41234, 300, true, 40]);
+    // Long, and over the 64 KiB a request that outlives its page may have.
+    await inShell(`document.querySelector('${area}').select()`);
+    await ctx.page.cdp('Input.insertText', { text: 'ç'.repeat(39000) });
+    await waitShell("document.querySelector('.dev-limit').hidden");
+    await press(await middle('.dev-ask .dev-send'));
+    await waitShell("document.querySelectorAll('.dev-ask').length === 1");
+    const said = await answered('p1');
+    assert.equal(said.answer, 'ç'.repeat(39000));
+    assert.equal(said.answerPhotos.length, 1);
+    await press(await middle('.dev-ask .dev-pick'));
+    await waitShell("document.querySelectorAll('.dev-ask').length === 0");
+    assert.equal('answerPhotos' in await answered('p2'), false);
+  });
+
   it('in a window of its own: the page whole, the panel live there, and beside the page again when that window goes', T, async () => {
     const until = async (window, expression) => {
       for (let tries = 0; !(await window.evaluate(`!!(${expression})`).catch(() => false)); tries++) {
@@ -851,6 +920,21 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     if (shots.dir) await own.screenshot(path.join(shots.dir, 'dev-panel-16-own-window.png'));
     await pressIn(own, '.dev-ask .dev-pick');
     await until(own, "document.querySelectorAll('.dev-ask').length === 0 && /Resposta gravada/.test(document.body.textContent)");
+    // An answer takes a picture and a long text there too.
+    await ctx.write('duvidas/w2', { order: 1, q: 'What is on your screen?' });
+    await until(own, "!!document.querySelector('.dev-ask textarea')");
+    assert.equal(await own.evaluate(pastePicture('.dev-ask textarea')), false);
+    await until(own, "document.querySelector('.dev-ask .dev-photo img')?.naturalWidth === 40");
+    await own.evaluate("document.querySelector('.dev-ask textarea').focus()");
+    await own.cdp('Input.insertText', { text: 'a'.repeat(40001) });
+    await until(own, "/tire 1\\./.test(document.querySelector('.dev-limit').textContent)");
+    if (shots.dir) await own.screenshot(path.join(shots.dir, 'dev-panel-17-own-window-answer.png'));
+    await own.evaluate("document.querySelector('.dev-ask textarea').select()");
+    await own.cdp('Input.insertText', { text: 'b'.repeat(40000) });
+    await pressIn(own, '.dev-ask .dev-send');
+    await until(own, "document.querySelectorAll('.dev-ask').length === 0");
+    const there = await answered('w2');
+    assert.deepEqual([there.answer.length, there.answerPhotos.length], [40000, 1]);
     // A new version of the page loads in it and leaves the window alone.
     await ctx.republish(PAGE.replace('Prototype', 'Second version'));
     assert.ok(await ctx.page.waitFor(`${IN_PAGE} && document.body.textContent.includes('Second version')`, 10000));

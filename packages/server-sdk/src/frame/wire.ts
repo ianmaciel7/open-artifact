@@ -122,6 +122,8 @@ export interface DevAnswer {
   answer: string;
   /** The question's `sha256` as it was read: the answer is written only while the document still has it (else 409). */
   if_match: string;
+  /** Pictures that go with it: asset ids, written as the document's `answerPhotos`. */
+  photos?: string[];
 }
 
 /** What `POST /api/frame/dev/duvidas/answer` answers once the answer is written. */
@@ -221,7 +223,7 @@ export interface DevNotes {
   total: { open: number; history: number };
   /** Whether this viewer may write one: `no_db`, the artifact does not declare `db`; `no_rule`, its db rules refuse it. */
   write: 'yes' | 'no_db' | 'no_rule';
-  /** Whether a note may carry pictures (the artifact declares `assets`, for this viewer). */
+  /** Whether a note, or an answer, may carry pictures (the artifact declares `assets`, for this viewer). */
   photos: boolean;
 }
 

@@ -309,8 +309,10 @@ one it counts as 0). The other fields of a question:
 
 An `answer` is text that is not blank, `true` or `false`, or a
 number (`0` included); a missing, `null`, blank, object or list `answer` leaves the question open. With `db` declared too, and where its rules
-let the owner write the document, the owner answers in the panel: a ready answer or their own words (up to 4000
-characters) are written as `answer`, with `answeredAt` (the server's clock, milliseconds), and nothing else changes; a
+let the owner write the document, the owner answers in the panel: a ready answer or their own words (up to 40,000
+characters) are written as `answer`, with `answeredAt` (the server's clock, milliseconds), and nothing else changes.
+With `assets` declared, an answer may bring pictures: `answerPhotos` is then the list of their ids, among the
+artifact's assets (the file is `_blobs/<id>`). Look at them before you act on the answer. A
 question that changed since it was read is not written over. For something the owner only has to acknowledge, write the
 same document with `kind: "recado"` (`q` what you have to say, `why` its details, no `options`): the panel shows it as a
 message with three quick answers, and `answer` becomes `Pode seguir`, `Não` or `Depois`. Use it only when there is

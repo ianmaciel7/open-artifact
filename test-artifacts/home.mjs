@@ -38,7 +38,7 @@ function artifacts() {
 }
 
 /** What an example page declares: kept in the library's record, as `Artifact` publish does, since `.artifact.json` is out of git. */
-const CAPABILITIES = { 'page/dev-panel': { db: true, dev: true } };
+const CAPABILITIES = { 'page/dev-panel': { db: true, dev: true, assets: true } };
 
 const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
 let daemon;

@@ -52,6 +52,8 @@ export interface CommentComposerProps {
   submitLabel?: string;
   /** A host's own part, under the field and inside the box. */
   extra?: ReactNode;
+  /** Where the field stops taking text; null: nowhere, the host checks it. */
+  maxLength?: number | null;
   textareaRef?: Ref<HTMLTextAreaElement>;
   /** Who `@` can name; without it `@` is plain text. */
   mentions?: MentionsSpec;
@@ -70,6 +72,7 @@ export function CommentComposer({
   label = 'Comment',
   submitLabel = 'Send',
   extra,
+  maxLength = COMMENT_TEXT_BYTES,
   textareaRef,
   mentions,
 }: CommentComposerProps) {
@@ -197,7 +200,7 @@ export function CommentComposer({
           {...(mentions ? field.aria : {})}
           placeholder={tagged ? undefined : placeholder}
           aria-label={label}
-          maxLength={COMMENT_TEXT_BYTES}
+          maxLength={maxLength ?? undefined}
           readOnly={busy}
           aria-disabled={busy || undefined}
           className={cn(
