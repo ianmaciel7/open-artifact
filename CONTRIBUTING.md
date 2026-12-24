@@ -39,6 +39,22 @@ references in [`docs/references/`](docs/references/) explain the architecture, t
 ### See a pull request running
 
 ```bash
+npm run previews
+```
+
+It opens a page on this computer (`http://127.0.0.1:4780/`) that lists the open pull requests: title, what each changes,
+its author and its checks. **Abrir prévia** builds one and opens it in the browser, ready to use; the page shows each
+step, says why when one fails, and has a button to stop it. There is one preview at a time: opening another closes the
+one that is open. Ctrl+C in the terminal closes the page and the preview. `--port <n>` and `--no-open` go after `--`.
+
+A pull request is built with one click only when its branch is in this repository and GitHub says that its author can
+write to it (`repos/{owner}/{repo}/collaborators/<author>/permission` answers `admin` or `write`; on a public repository
+anybody has `read`). For any other, a fork included, the page warns and asks, and the yes is for that commit only. The
+page answers on the loopback address, to its own origin, with a token made for that run.
+
+For one pull request, from the terminal:
+
+```bash
 node scripts/preview-pr.mjs <number>
 ```
 

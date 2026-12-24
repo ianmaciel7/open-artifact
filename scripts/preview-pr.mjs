@@ -4,7 +4,10 @@
 //   node scripts/preview-pr.mjs 275              build and serve (Ctrl+C stops it)
 //   node scripts/preview-pr.mjs 275 --no-open    do not open the browser
 //   node scripts/preview-pr.mjs 275 --port 4900  on a given port
+//   node scripts/preview-pr.mjs 275 --commit <sha>  only that commit: refused when the pull request has moved on
 //   node scripts/preview-pr.mjs --clean          remove the preview folder
+// scripts/preview-hub.mjs lists the open pull requests on a local page and runs this script for the one clicked. A
+// parent that starts it with an IPC channel, as the hub does, is told each state and can send { type: 'stop' }.
 // One folder, ~/.oa-preview/checkout (OA_PREVIEW_DIR), is reused by every pull request: dependencies are installed
 // again only when package-lock.json changes. So one preview runs at a time: a lock file in the folder refuses a second
 // run. The script cleans and deletes only inside a folder it marked as its own, when that folder was new or empty.
@@ -37,7 +40,7 @@ const GIT_REDIRECTS = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON
 const SECRETS = ['GH_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'CLOUDFLARE_API_TOKEN', 'NPM_TOKEN', 'NODE_AUTH_TOKEN'];
 
 export function parseArgs(argv) {
-  const options = { number: null, open: true, clean: false, allowFork: false, port: null };
+  const options = { number: null, open: true, clean: false, allowFork: false, port: null, commit: null };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--no-open') options.open = false;
@@ -46,17 +49,20 @@ export function parseArgs(argv) {
     else if (arg === '--port') {
       options.port = Number(argv[++i]);
       if (!Number.isInteger(options.port) || options.port < 1 || options.port > 65535) throw new Error('--port needs a number');
+    } else if (arg === '--commit') {
+      options.commit = argv[++i] ?? '';
+      if (!/^[0-9a-f]{40}$/.test(options.commit)) throw new Error('--commit needs a full commit id');
     } else if (/^#?\d+$/.test(arg) && options.number === null) options.number = Number(arg.replace('#', ''));
     else throw new Error(`Unknown argument: ${arg}`);
   }
-  if (options.number === null && !options.clean) throw new Error('Usage: node scripts/preview-pr.mjs <pull request number> [--no-open] [--port <n>] [--allow-fork] | --clean');
+  if (options.number === null && !options.clean) throw new Error('Usage: node scripts/preview-pr.mjs <pull request number> [--no-open] [--port <n>] [--commit <sha>] [--allow-fork] | --clean');
   return options;
 }
 
-/** The text of the description's "How to see it" section, without the template's comments; '' when there is none. */
+/** The text of the description's "How to see it" section ("Como ver" in Portuguese), without the template's comments; '' when there is none. */
 export function howToSee(body) {
   const lines = String(body ?? '').replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/);
-  const start = lines.findIndex((line) => /^##\s+how to see it\s*$/i.test(line));
+  const start = lines.findIndex((line) => /^##\s+(how to see it|como ver)\s*$/i.test(line));
   if (start < 0) return '';
   const end = lines.findIndex((line, i) => i > start && /^##?\s/.test(line));
   return lines.slice(start + 1, end < 0 ? lines.length : end).join('\n').trim();
@@ -94,10 +100,15 @@ export function addExamples(checkout) {
   }
 }
 
+/** The environment for `git` and `gh`, so that they answer for the folder they run in. */
+export function repoEnv(env = process.env) {
+  const copy = { ...env };
+  for (const key of Object.keys(copy)) if (GIT_REDIRECTS.includes(key.toUpperCase())) delete copy[key];
+  return copy;
+}
+
 function capture(command, args, cwd = REPO) {
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) if (GIT_REDIRECTS.includes(key.toUpperCase())) delete env[key];
-  const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  const result = spawnSync(command, args, { cwd, env: repoEnv(), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   if (result.error) throw new Error(`${command}: ${result.error.message}`);
   if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} failed:\n${result.stderr.trim()}`);
   return result.stdout.trim();
@@ -221,6 +232,12 @@ function stopStep(signal) {
   signalStep(pid, signal);
   // One that ignores the signal does not hold the terminal.
   setTimeout(() => signalStep(pid, 'SIGKILL'), 5000).unref();
+}
+
+/** Tells the parent that started this script with an IPC channel, if one did. `then` runs once it is told. */
+function tell(message, then = () => undefined) {
+  if (process.send && process.connected) process.send(message, then);
+  else then();
 }
 
 /** The path with links and junctions resolved, as far as it exists. */
@@ -471,7 +488,7 @@ export async function freePort(from = 4800) {
   throw new Error(`No free port from ${from} to ${from + 99}.`);
 }
 
-function openBrowser(url) {
+export function openBrowser(url) {
   const [command, args] =
     process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
   const child = spawn(command, args, { stdio: 'ignore', detached: true, windowsVerbatimArguments: process.platform === 'win32' });
@@ -492,6 +509,19 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
   const lock = lockFolder(root);
   process.on('exit', () => lock.release());
   let server = null;
+  if (process.send && !options.clean) {
+    // Windows has no signal a parent could send for this script to handle: it asks here. One that is gone asks too.
+    const stop = () => {
+      if (!server) return stopStep('SIGTERM');
+      // On Windows `kill` would end the server alone and leave what it started.
+      if (process.platform === 'win32') signalStep(server.pid);
+      else server.kill('SIGTERM');
+    };
+    process.on('message', (message) => {
+      if (message?.type === 'stop') stop();
+    });
+    process.on('disconnect', stop);
+  }
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     process.on(signal, () => {
       if (!server) return stopStep(signal);
@@ -525,6 +555,7 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
   }
 
   const pr = view(options.number);
+  if (options.commit && options.commit !== pr.headRefOid) throw new Error(`Pull request ${pr.number} is now at commit ${pr.headRefOid.slice(0, 10)}, not ${options.commit.slice(0, 10)}. Look at it again before you run it.`);
   const about = report(pr, options);
   console.log(`${about}\n\nThis runs the pull request's code with your account's access to this computer. If you have not read it, stop now (Ctrl+C).\n`);
   await running();
@@ -551,16 +582,19 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
     const lockHash = createHash('sha256').update(readFileSync(path.join(checkout, 'package-lock.json'))).digest('hex');
     if (read(installedStamp) !== lockHash) {
       rmSync(installedStamp, { force: true });
+      tell({ type: 'state', state: 'installing' });
       console.log('Installing dependencies (several minutes, only when package-lock.json changed)…');
       await run(npm, ['ci', '--include=dev', '--prefer-offline', '--no-audit', '--no-fund'], checkout, lock.step);
       writeFileSync(installedStamp, lockHash);
     }
+    tell({ type: 'state', state: 'building' });
     console.log('Building…');
     await run(npm, ['run', 'build'], checkout, lock.step);
     writeFileSync(builtStamp, pr.headRefOid);
   }
   addExamples(checkout);
 
+  tell({ type: 'state', state: 'starting' });
   const port = options.port ?? (await freePort());
   server = spawn(process.execPath, ['test-artifacts/home.mjs', '--port', String(port)], { cwd: checkout, env: { ...childEnv(), OPEN_ARTIFACTS_RELEASE_NOTES: 'off' }, stdio: ['ignore', 'pipe', 'inherit'] });
   lock.server(server.pid);
@@ -573,14 +607,18 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
     if (!url) return;
     output = null;
     console.log(`\n${about}\n\nReady in ${Math.round((Date.now() - started) / 1000)} s: ${url}  (this computer only; Ctrl+C stops it)`);
+    tell({ type: 'state', state: 'ready', url });
     if (options.open) openBrowser(url);
   });
   server.on('exit', (code) => process.exit(code ?? 0));
 }
 
+/** Says why, here and to the parent that listens, and ends with a failure. */
+export function fail(error) {
+  console.error(error.message);
+  tell({ type: 'state', state: 'failed', reason: error.message }, () => process.exit(1));
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main(process.argv.slice(2)).catch((error) => {
-    console.error(error.message);
-    process.exit(1);
-  });
+  main(process.argv.slice(2)).catch(fail);
 }
