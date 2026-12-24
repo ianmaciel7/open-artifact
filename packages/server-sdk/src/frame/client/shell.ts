@@ -2158,7 +2158,7 @@ type Any = any;
     /** The questions around the one just answered, nearest first: the next list gives the focus to the card of one. */
     next: [] as string[],
     /** The ready answers chosen and about to go ({@link DEV_WAIT_MS}), by question. No `timer`: the time does not run now. */
-    waiting: new Map<string, { item: DevDuvida; at: number; text: string; how: string; byKey: boolean; timer: ReturnType<typeof setTimeout> | null }>(),
+    waiting: new Map<string, { item: DevDuvida; at: number; text: string; instead: string; how: string; byKey: boolean; timer: ReturnType<typeof setTimeout> | null }>(),
     /**
      * The answers that did not go (held back, or `failed`), by question, and why: the card says it until the person
      * sends one. `at`: the ready answer that stays chosen (-1: none, the text is in the field or cannot be sent again).
@@ -2961,6 +2961,11 @@ type Any = any;
       if (!chosen || !dev.keyboard) return;
       if (chosen.timer !== null) clearTimeout(chosen.timer);
       chosen.timer = null;
+      // Chosen with the pointer, and the keyboard is here now: the time stands still, so it is said, with the way to send it.
+      if (chosen.byKey) return;
+      chosen.byKey = true;
+      chosen.how = devHow(chosen.text, chosen.instead, true);
+      drawDevWait(item.id);
     });
     row.addEventListener('focusout', (ev) => {
       // No other element takes it when the whole window loses it: it is still here.
@@ -3005,6 +3010,9 @@ type Any = any;
     return at.height > 0 && middle >= view.top && middle <= view.bottom;
   }
 
+  /** What is said of an answer about to go. */
+  const devHow = (text: string, instead: string, byKey: boolean): string => (byKey ? `“${text}” será enviada${instead} quando você sair deste cartão.` : `Enviando “${text}”${instead}…`);
+
   /** A ready answer was pressed: it goes shortly after, unless it is taken back or another one is chosen meanwhile. */
   function chooseDev(item: DevDuvida, at: number, text: string): void {
     if (dev.sending === item.id || dev.waiting.get(item.id)?.at === at) return;
@@ -3013,10 +3021,9 @@ type Any = any;
     const made = dev.rows.get(item.id);
     if (made) made.said.textContent = '';
     const stays = dev.keyboard && !!made?.row.contains(document.activeElement);
-    // Said once, in words that stay true: they do not change while the focus comes and goes.
+    // Said in words that stay true: they change once at most, when the keyboard comes to the card.
     const instead = dev.drafts.get(item.id)?.trim() ? ' no lugar do que você escreveu' : '';
-    const how = stays ? `“${text}” será enviada${instead} quando você sair deste cartão.` : `Enviando “${text}”${instead}…`;
-    dev.waiting.set(item.id, { item, at, text, how, byKey: stays, timer: null });
+    dev.waiting.set(item.id, { item, at, text, instead, how: devHow(text, instead, stays), byKey: stays, timer: null });
     drawDevWait(item.id);
     if (!devCancelSeen(item.id)) made?.cancel.scrollIntoView({ block: 'nearest' });
     if (!stays) runDevWait(item.id);
