@@ -42,3 +42,29 @@ jobs:
       - run: npm run build
 
       - run: npm run check
+
+  # Tells the production build that this commit passed: a ref the release gate reads with git, because the GitHub API
+  # often refuses a build machine (deploy/cloudflare/release-checks.mjs). A job of its own, so that the token that can
+  # write never reaches the install, the build or the tests. Only after they all passed, and only for a push to main.
+  release-marker:
+    needs: check-windows
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'ianmaciel7/open-artifact'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    # The run's result is about the tests. Without a marker the gate still has the GitHub API, which reads that result.
+    continue-on-error: true
+    name: Release marker (Windows)
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REF: refs/release-checks/windows/${{ github.sha }}
+        run: |
+          for attempt in 1 2 3; do
+            gh api --silent "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$REF" -f sha="$GITHUB_SHA" && exit 0
+            # A run started again finds its marker in place.
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/${REF#refs/}" --jq .object.sha)" = "$GITHUB_SHA" && exit 0
+            sleep 5
+          done
+          exit 1

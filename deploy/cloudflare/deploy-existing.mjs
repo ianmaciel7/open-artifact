@@ -41,7 +41,7 @@ async function assertActiveVersion() {
   if (await activeVersion() !== baseline) throw new Error('Production changed during this release; refusing to overwrite.');
 }
 
-// GitHub Actions gate. The repository is public, so the check runs are read without a token.
+// GitHub Actions gate. The repository is public, so the release markers and the check runs are read without a token.
 function repository() {
   if (/^[\w.-]+\/[\w.-]+$/.test(process.env.OA_GITHUB_REPOSITORY ?? '')) return process.env.OA_GITHUB_REPOSITORY;
   const remote = execFileSync('git', ['config', '--get', 'remote.origin.url'], { cwd: here, encoding: 'utf8' }).trim();
@@ -52,8 +52,8 @@ function repository() {
 async function assertTestsPassed(sha) {
   // Git gives a file the time it was checked out, which is when this build began.
   const checkedOutAt = statSync(fileURLToPath(import.meta.url)).mtimeMs;
-  await waitForReleaseChecks({ repo: repository(), sha, deadline: releaseDeadline(checkedOutAt, Date.now()) });
-  console.log('Required Linux and Windows push checks passed for ' + sha + '.');
+  const source = await waitForReleaseChecks({ repo: repository(), sha, deadline: releaseDeadline(checkedOutAt, Date.now()) });
+  console.log('Required Linux and Windows push checks passed for ' + sha + ' (read from: ' + source + ').');
 }
 const current = await api(script + '/settings');
 const bindings = current.bindings ?? [];
