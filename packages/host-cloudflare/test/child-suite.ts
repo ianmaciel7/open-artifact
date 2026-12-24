@@ -2,10 +2,14 @@
  * How `site.test.ts` runs a test file in a child process (`node --test`), and what it makes of the result (#321).
  *
  * A file that passed every test but did not exit is a failure like any other, and it says so: how many tests passed
- * before the limit, and what was still open in the file's process (`site-app-hooks.ts` reports the kinds of Node's
+ * before the limit, whether one was still running (`child-suite-reporter.ts`), and what was still open in the file's process (`site-app-hooks.ts` reports the kinds of Node's
  * active resources once the file has run for {@link OPEN_REPORT_ENV} ms). A hang is never taken for a pass.
  */
 import { spawnSync } from 'node:child_process';
+import { TEST_MARK } from './child-suite-reporter.ts';
+
+// `--test-reporter` takes a URL: a Windows path is not one.
+const testReporter = new URL('./child-suite-reporter.ts', import.meta.url).href;
 
 /** The variable that sets when the file's process reports what is open, in ms (90 s by default; a test shortens it). */
 export const OPEN_REPORT_ENV = 'OA_TEST_OPEN_REPORT_MS';
@@ -53,7 +57,7 @@ export interface RunOptions {
 /** Runs `file` with `node --test` (TAP), without the parent's test context. */
 export function runSuite(file: string, options: RunOptions = {}): SuiteRun {
   const limitMs = options.limitMs ?? SUITE_LIMIT_MS;
-  const args = [...(options.imports ?? []).flatMap((url) => ['--import', url]), '--test', '--test-reporter=tap', ...(options.skip ?? []).map((name) => `--test-skip-pattern=^${name}$`), file];
+  const args = [...(options.imports ?? []).flatMap((url) => ['--import', url]), '--test', '--test-reporter=tap', '--test-reporter-destination=stdout', `--test-reporter=${testReporter}`, '--test-reporter-destination=stderr', ...(options.skip ?? []).map((name) => `--test-skip-pattern=^${name}$`), file];
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
   const child = spawnSync(process.execPath, args, { ...(options.cwd ? { cwd: options.cwd } : {}), encoding: 'utf8', env: { ...env, ...options.env }, timeout: limitMs, maxBuffer: 64 * 1024 * 1024 });
   const timedOut = (child.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
@@ -70,6 +74,17 @@ export function tapCounts(output: string): { pass: number | null; fail: number |
   return { pass: trailer('pass'), fail: trailer('fail'), ok: (output.match(/^ok \d+ /gm) ?? []).length, notOk: (output.match(/^not ok \d+ /gm) ?? []).length };
 }
 
+/**
+ * How many tests the file started and did not finish: by `child-suite-reporter.ts`'s lines, or by the TAP, where a
+ * test that has subtests is announced (`# Subtest: …`) before its result; whichever shows more.
+ */
+export function unfinishedTests(output: string): number {
+  const marked = (word: string): number => (output.match(new RegExp(`^${TEST_MARK} ${word}$`, 'gm')) ?? []).length;
+  const announced = (output.match(/^ *# Subtest: /gm) ?? []).length;
+  const results = (output.match(/^ *(?:not )?ok \d+ /gm) ?? []).length;
+  return Math.max(marked('started') - marked('finished'), announced - results, 0);
+}
+
 /** The last report of what was open, as the file's process gave it (`Timeout=2 PipeWrap=1`), or null. */
 export function openReport(output: string): string | null {
   const lines = [...output.matchAll(new RegExp(`${OPEN_REPORT_MARK} ([\\w.=\\- ]{1,600})$`, 'gm'))];
@@ -82,14 +97,17 @@ export function openReport(output: string): string | null {
  */
 export function suiteProblem(run: SuiteRun, least: number): string | null {
   const counts = tapCounts(run.output);
-  const tail = `\n--- the end of its output:\n${run.output.slice(-3000)}`;
+  // The reporter's lines say nothing a person needs, and would push the TAP's last lines out of the tail.
+  const shown = run.output.replace(new RegExp(`^${TEST_MARK} \\w+\\n?`, 'gm'), '');
+  const tail = `\n--- the end of its output:\n${shown.slice(-3000)}`;
   if (run.timedOut || run.status === null) {
     const seconds = Math.round(run.limitMs / 1000);
     const stopped = run.timedOut ? `did not exit within ${seconds} s and was stopped` : `was ended by ${run.signal ?? 'a signal'}`;
     const open = openReport(run.output);
     const what = open ? ` Still open in its process when it reported: ${open}.` : ' Its process gave no report of what was open (it reports after its own delay, short of the limit).';
     if (counts.notOk === 0 && counts.ok > 0) {
-      return `The test file passed all ${counts.ok} of its tests that finished, then ${stopped}: something it left open kept it alive.${what}${tail}`;
+      const why = unfinishedTests(run.output) > 0 ? 'it was still running a test, or something it left open kept it alive' : 'something it left open kept it alive';
+      return `The test file passed all ${counts.ok} of its tests that finished, then ${stopped}: ${why}.${what}${tail}`;
     }
     return `The test file ${stopped}, with ${counts.ok} test(s) passed and ${counts.notOk} failed before that.${what}${tail}`;
   }

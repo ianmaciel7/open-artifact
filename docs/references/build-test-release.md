@@ -205,7 +205,9 @@ The unit tests pass on Windows, and a new test has to as well. What usually brea
   outlives the handler: hold the request for as long as the stream lives (the hub's `#stream`, the Worker fixture). It
   happens only after a garbage collection, so it shows as an occasional timeout (seen on Windows' runners, #321).
   `site.test.ts` runs the core suites through `child-suite.ts`: a file stopped at its 120 s limit fails with how many
-  of its tests passed and the kinds of Node's active resources still open in it at 90 s (`site-app-hooks.ts`).
+  of its tests passed, whether one was still running (`child-suite-reporter.ts`; the TAP writes a test only once it
+  has finished, so a file that is only slow would otherwise look like one that left something open), and the kinds of
+  Node's active resources still open in it at 90 s (`site-app-hooks.ts`).
 
 E2E tests copy built `artifact-types/` folders into isolated temporary directories outside the repo and drive them with Node's WebSocket client over Chrome DevTools Protocol (see `e2e/README.md`).
 
