@@ -561,7 +561,22 @@ export const MIGRATIONS: readonly Migration[] = [
     ],
   },
   {
-    // 27 and 28 are taken by changes under review (account conversations); the versions are a set, not a sequence.
+    version: 27,
+    name: 'account-conversations',
+    // A conversation of an account, tied to no artifact (#137): `account-conversations.ts`. Its messages and receipts
+    // have the artifact chat's shape (migration 22) with `conversation_id` in place of `artifact_id`. New tables only:
+    // an earlier release does not know them and leaves them alone.
+    statements: [
+      'CREATE TABLE account_conversations (id TEXT PRIMARY KEY, owner_user TEXT NOT NULL, request_id TEXT NOT NULL, title TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (owner_user, request_id))',
+      'CREATE INDEX account_conversations_owner ON account_conversations (owner_user, created_at)',
+      'CREATE TABLE account_conversation_messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, thread_id TEXT NOT NULL, reply_to TEXT, sender_id TEXT NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL, text TEXT NOT NULL, sent_at TEXT NOT NULL, UNIQUE (conversation_id, sender_id, request_id))',
+      'CREATE INDEX account_conversation_messages_sent ON account_conversation_messages (conversation_id, sent_at)',
+      'CREATE TABLE account_conversation_deliveries (message_id TEXT NOT NULL, recipient_id TEXT NOT NULL, ack_at TEXT, PRIMARY KEY (message_id, recipient_id))',
+      'CREATE INDEX account_conversation_pending ON account_conversation_deliveries (recipient_id, message_id) WHERE ack_at IS NULL',
+    ],
+  },
+  {
+    // 29 was released before 27 and 28: the versions are a set, not a sequence.
     version: 29,
     name: 'chat-wakes',
     // Waking an agent that a directed chat message addresses (`mcp/chat-wake.ts`). `wake` on a roster row is the
