@@ -152,7 +152,7 @@ function DevButton() {
       aria-expanded={open}
       className={cn(open && 'bg-hover')}
       icon={<SquareTerminal className="size-4" />}
-      onClick={() => showDev(!open)}
+      onClick={(event) => showDev(!open, event.detail > 0)}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || !open) return;
         event.stopPropagation();

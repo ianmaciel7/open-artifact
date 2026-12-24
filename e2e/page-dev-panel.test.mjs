@@ -202,7 +202,7 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     await waitShell("document.querySelectorAll('#devPanel .dev-ask').length === 2");
     assert.deepEqual(await questions(), ['Keep the sidebar open by default?', 'Which chart for the weekly view?']);
     assert.equal(await inShell("document.querySelector('#devPanel .dev-state').textContent"), '2 perguntas abertas');
-    assert.match(await inShell("document.querySelector('#devPanel .dev-note').textContent"), /Clique numa resposta pronta/);
+    assert.equal(await inShell("document.querySelector('#devPanel .dev-note').textContent"), '');
     // The first question: its reason, its options in order, and the recommended one marked in words.
     assert.match(await inShell("document.querySelector('#devPanel .dev-ask .dev-why').textContent"), /It hides part of the table on a small screen\./);
     assert.deepEqual(await inShell("[...document.querySelector('#devPanel .dev-ask .dev-opts').children].map(li => [li.className, li.textContent])"), [['', 'Open'], ['', 'Closed'], ['rec', 'Remember the last state recomendo']]);

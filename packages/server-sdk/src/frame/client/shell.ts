@@ -1610,7 +1610,7 @@ type Any = any;
     else if (c.cmd === 'export') runExport(c.label);
     else if (c.cmd === 'export_format') runExportFormat(c);
     else if (c.cmd === 'action') runAction(c.id);
-    else if (c.cmd === 'dev') toggleDev(c.open);
+    else if (c.cmd === 'dev') toggleDev(c.open, c.pointer === true);
   }
 
   async function pollActivity(): Promise<void> {
@@ -2044,8 +2044,6 @@ type Any = any;
     { text: 'Depois', icon: DEV_ICONS.later },
   ];
   const DEV_NOTE_READ = 'Só leitura. Responda no painel da página.';
-  const DEV_NOTE_ANSWER = 'Clique numa resposta pronta ou escreva a sua.';
-  const DEV_NOTE_WORK = 'Só leitura: o trabalho do agente, como ele mesmo registrou.';
   const DEV_ANDAMENTO = 'andamento' as const;
   const DEV_LEITURA = 'meta/leitura';
   const DEV_NOTES = 'dev_notes';
@@ -2057,9 +2055,6 @@ type Any = any;
   const DEV_PHOTO_BYTES = 20 * 1024 * 1024;
   /** The longest of each of a place's texts (the server's limits, dev-notes.ts). */
   const DEV_PLACE_MAX = { path: 1000, label: 200, detail: 1500 };
-  /** What each tab says above its list, before anything of it is read. */
-  /** The line under the tabs; for the questions it is said once they are read, and only when there are some. */
-  const DEV_NOTE_OF: Record<DevTab, string> = { voce: '', notas: 'O que você achou de errado, e o que o agente fez com cada comentário.', andamento: DEV_NOTE_WORK };
   const DEV_FAILED: Record<DevTab, string> = {
     voce: 'Não foi possível carregar as perguntas.',
     notas: 'Não foi possível carregar os comentários.',
@@ -2408,7 +2403,7 @@ type Any = any;
     button.setAttribute('aria-expanded', 'false');
     button.setAttribute('aria-controls', 'devPanel');
     button.setAttribute('aria-label', 'Dev: abrir o painel');
-    button.addEventListener('click', () => openDev());
+    button.addEventListener('click', (ev) => openDev(true, ((ev as MouseEvent | undefined)?.detail ?? 0) > 0));
 
     const panel = devEl('aside', 'dev-panel');
     panel.id = 'devPanel';
@@ -2470,7 +2465,7 @@ type Any = any;
       tabs.append(el);
     });
     const wasOpen = restoreDev();
-    const note = devEl('p', 'dev-note', DEV_NOTE_OF[dev.tab]);
+    const note = devEl('p', 'dev-note');
     const body = devEl('div', 'dev-body');
     body.id = 'devBody';
     body.setAttribute('role', 'tabpanel');
@@ -2623,7 +2618,7 @@ type Any = any;
       dev.next = [];
       dev.goto = null;
       dev.body?.replaceChildren();
-      if (dev.note) dev.note.textContent = DEV_NOTE_OF[tab];
+      if (dev.note) dev.note.textContent = '';
       syncDevTabs();
       if (dev.open) void loadDev();
       saveDev();
@@ -2672,9 +2667,10 @@ type Any = any;
 
   /**
    * Opens the panel and reads what its tab lists. Opening writes nothing in the artifact. `byPerson`: the focus goes to
-   * the panel, and that it is open is kept; else it only comes back as it was.
+   * the panel, and that it is open is kept; else it only comes back as it was. `pointer`: they clicked, so no ring
+   * around the panel says that the focus is there, until a key is pressed.
    */
-  function openDev(byPerson = true): void {
+  function openDev(byPerson = true, pointer = false): void {
     if (dev.open || !dev.panel || !dev.button) return;
     // Over the whole page, it is not hidden by what was being done there.
     if (devNarrow()) setMode(false);
@@ -2684,6 +2680,8 @@ type Any = any;
     dev.button.setAttribute('aria-expanded', 'true');
     // One way in at a time.
     dev.button.hidden = true;
+    if (pointer) dev.panel.dataset.pointer = '';
+    else delete dev.panel.dataset.pointer;
     if (byPerson) {
       dev.panel.focus();
       saveDev();
@@ -2727,7 +2725,7 @@ type Any = any;
     dev.rows.clear();
     dev.keys.clear();
     dev.next = [];
-    if (dev.note) dev.note.textContent = DEV_NOTE_OF[dev.tab];
+    if (dev.note) dev.note.textContent = '';
     dev.button.setAttribute('aria-expanded', 'false');
     dev.button.hidden = !devShown() || devInBar();
     devTell();
@@ -2745,10 +2743,10 @@ type Any = any;
   }
 
   /** `dev {open?}` from the outer Shell's bar: opens or closes the panel (no `open`: the other of what it is). */
-  function toggleDev(open: unknown): void {
+  function toggleDev(open: unknown, pointer: boolean): void {
     if (!devShown()) return;
     if (!dev.button) buildDev();
-    if (typeof open === 'boolean' ? open : !dev.open) openDev();
+    if (typeof open === 'boolean' ? open : !dev.open) openDev(true, pointer);
     else dismissDev(false);
   }
 
@@ -3078,12 +3076,13 @@ type Any = any;
     // An answer was just written: its card is gone, and the next one takes the focus the panel kept meanwhile.
     const next = document.activeElement === dev.panel ? dev.next.find((id) => items.some((item) => item.id === id)) : undefined;
     dev.next = [];
-    if (dev.note) dev.note.textContent = !items.length ? '' : items.some((item) => !!item.sha256) ? DEV_NOTE_ANSWER : DEV_NOTE_READ;
+    // Only what the list does not show by itself: that none of these can be answered here.
+    if (dev.note) dev.note.textContent = items.length && !items.some((item) => !!item.sha256) ? DEV_NOTE_READ : '';
     for (const id of [...dev.drafts.keys()]) if (!items.some((item) => item.id === id)) dev.drafts.delete(id);
     dev.keys.clear();
     dev.rows.clear();
     if (!items.length) {
-      fillDev(devState(`${said}Nenhuma pergunta aberta.`));
+      fillDev(devState(`${said}Nenhuma pergunta agora.`));
       if (was) dev.panel?.focus();
       return arriveDev();
     }
@@ -4193,7 +4192,14 @@ type Any = any;
     if (!hostVisible()) holdDevWaits('a janela saiu da tela antes');
   });
   // In the capture phase: known before the card hears the same press.
-  document.addEventListener('keydown', () => void (dev.keyboard = true), true);
+  document.addEventListener(
+    'keydown',
+    () => {
+      dev.keyboard = true;
+      if (dev.panel) delete dev.panel.dataset.pointer;
+    },
+    true,
+  );
   document.addEventListener('pointerdown', () => void (dev.keyboard = false), true);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => toPage({ __frame_theme: { theme: theme() } }));
   window.addEventListener('resize', () => {

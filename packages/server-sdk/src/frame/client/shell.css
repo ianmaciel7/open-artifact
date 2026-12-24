@@ -123,6 +123,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 [data-dev-dragging] #stage iframe { pointer-events: none; }
 .dev-panel:focus { outline: none; }
 .dev-panel:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.dev-panel[data-pointer]:focus-visible { outline: none; }
 .dev-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-height: 44px; padding: 5px 6px 5px 14px; border-bottom: 1px solid var(--line); }
 .dev-head h2 { flex: 1; margin: 0; font-size: 1em; font-weight: 500; }
 /* What the panel adds to a comment on the page, inside its box or card there (a shadow root with this sheet). */

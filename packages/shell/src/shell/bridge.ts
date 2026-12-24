@@ -252,12 +252,13 @@ export const DEV_BUTTON = 'data-shell-dev';
 /**
  * Opens or closes the page's Dev panel (the bar's Dev button). Opening hands the keyboard focus to the page's frame,
  * where the panel takes it; the panel gives it back with `dev_refocus` when it closes with the focus in it.
- * The Chat pane closes for it: the two together would leave the page little room.
+ * The Chat pane closes for it: the two together would leave the page little room. `pointer`: the button was clicked,
+ * not pressed from the keyboard, so the panel needs no ring around it to show where the focus went.
  */
-export function showDev(open: boolean): void {
+export function showDev(open: boolean, pointer = false): void {
   if (!useShell.getState().report.dev) return;
   if (open) useShell.getState().setAskOpen(false);
-  command({ cmd: 'dev', open });
+  command({ cmd: 'dev', open, ...(pointer ? { pointer } : {}) });
   if (open) frame?.focus();
 }
 

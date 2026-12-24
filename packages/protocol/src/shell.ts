@@ -309,9 +309,10 @@ export type ChromeCommand =
   /**
    * Opens (`open: true`) or closes (`false`) the page's Dev panel; without `open`, the other of what it is. Only sent
    * where the report has `dev`. Opening moves the focus into the panel; a panel that closes with the focus in it asks
-   * for the focus back with `dev_refocus`.
+   * for the focus back with `dev_refocus`. `pointer`: it was opened with a click, so the panel draws no focus ring until
+   * a key is pressed (an older page ignores it).
    */
-  | { cmd: 'dev'; open?: boolean };
+  | { cmd: 'dev'; open?: boolean; pointer?: boolean };
 
 // ---- capability broker: page → Shell → backend ------------------------------------------------------------------
 

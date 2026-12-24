@@ -702,7 +702,7 @@ describe('the Dev panel: none, failed, refused, and changes', () => {
     const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [], 50, () => 3) });
     shell.button()!.click();
     await shell.until(() => state(shell) !== 'Carregando…', 'the answer');
-    assert.equal(state(shell), 'Nenhuma pergunta aberta.');
+    assert.equal(state(shell), 'Nenhuma pergunta agora.');
     assert.equal(shell.panel()!.byClass('dev-note')[0]!.textContent, '', 'nothing to answer: the owner is not sent elsewhere');
     assert.equal(asks(shell).length, 0);
   });
@@ -877,6 +877,17 @@ describe('the Dev button in the outer Shell’s bar', () => {
     for (const report of reports(shell)) assert.deepEqual(Object.keys(report.report.dev ?? { open: 0 }), ['open'], 'the report says only whether it is open');
   });
 
+  it('opened with a click, the panel has no focus ring until a key is pressed', async () => {
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [], 50), outer: { draws: BAR } });
+    await shell.until(() => shell.reportedDev() !== undefined, 'the report with the panel');
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true, pointer: true });
+    const panel = shell.panel()!;
+    assert.equal(shell.doc.activeElement, panel);
+    assert.equal(panel.dataset.pointer, '');
+    shell.key({ key: 'Tab' });
+    assert.equal(panel.dataset.pointer, undefined);
+  });
+
   it('`dev` from the bar opens the panel with the focus in it and closes it again; each change is reported', async () => {
     const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1), ask(2)], 50), outer: { draws: BAR } });
     await shell.until(() => shell.reportedDev() !== undefined, 'the report with the panel');
@@ -887,6 +898,7 @@ describe('the Dev button in the outer Shell’s bar', () => {
     assert.deepEqual(shell.reportedDev(), { open: true });
     assert.equal(shell.button()!.shown, false);
     await shell.until(() => asks(shell).length === 2, 'the list');
+    assert.equal(panel.dataset.pointer, undefined, 'from the keyboard: the ring says where the focus is');
     // Open again while open changes nothing.
     const sent = reports(shell).length;
     shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true });
@@ -1016,7 +1028,7 @@ describe('the Dev panel: answering a question', () => {
     assert.equal(sendButton(mine).textContent, 'Enviar');
     assert.equal(mine.byClass('dev-said')[0]!.getAttribute('role'), 'alert');
     assert.deepEqual(shownOnly.all().filter((e) => (e.tagName === 'BUTTON' && e.className !== 'dev-toggle') || e.tagName === 'TEXTAREA'), [], 'nothing to press on the other');
-    assert.match(shell.panel()!.byClass('dev-note')[0]!.textContent, /Clique numa resposta pronta ou escreva a sua\./);
+    assert.equal(shell.panel()!.byClass('dev-note')[0]!.textContent, '', 'the answers speak for themselves');
     assert.deepEqual(posts(shell), [], 'drawing it wrote nothing');
   });
 
@@ -1452,7 +1464,7 @@ describe('the Dev panel: answering a question', () => {
     field(row).fire('keydown', { key: 'Enter', ctrlKey: true, metaKey: false, isComposing: false, preventDefault: () => undefined });
     await shell.until(() => asks(shell).length === 0, 'the empty list');
     assert.deepEqual(shell.answers[1], { id: 'q2', answer: 'By keyboard', if_match: SHA(2) });
-    assert.equal(state(shell), 'Resposta gravada. Nenhuma pergunta aberta.');
+    assert.equal(state(shell), 'Resposta gravada. Nenhuma pergunta agora.');
   });
 
   it('a question that changed under the answer (409): nothing is said to be written, and the list is read again', async () => {
@@ -1616,7 +1628,7 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     assert.equal(cards(mine)[0]!.byClass('dev-meta').length, 0, 'no line for what the agent did not write');
     assert.match(cards(doing)[0]!.byClass('dev-meta')[0]!.textContent, /^agent-a · atualizado em \d{2}\/\d{2}/);
     assert.equal(queued.byClass('dev-none')[0]!.textContent, 'Nada.');
-    assert.match(shell.panel()!.byClass('dev-note')[0]!.textContent, /^Só leitura/);
+    assert.equal(shell.panel()!.byClass('dev-note')[0]!.textContent, '');
     // Nothing to press but the tabs and Close, and nothing was written.
     assert.deepEqual(shell.panel()!.byClass('dev-body')[0]!.all().filter((e) => e.tagName === 'BUTTON' || e.tagName === 'TEXTAREA'), []);
     assert.deepEqual(shell.fetched.filter((f) => f.method !== 'GET'), []);
