@@ -153,9 +153,9 @@ What each capability does here, and what does not work on this computer, is in
   questions kept in the `duvidas` collection (documents with a question `q` and no `answer`: a `false` or `0` answer
   counts, a blank one does not), on this computer and on a site; with `db` declared too, the owner answers them there (`answer` and `answeredAt` are
   written). A document with `kind: "recado"` is a message that only needs an acknowledgement: the owner answers
-  *Pode seguir*, *Não* or *Depois*. In its Notas tab the owner writes what is wrong with the page, as documents of `dev_notes`: read them, and
+  *Pode seguir*, *Não* or *Depois*. In its Comentários tab, or right on the page, the owner writes what is wrong with it, as documents of `dev_notes`: read them, and
   mark each `status: "seen"` with a one-line `understood`, then `"fixing"`, then `"fixed"` with `done`
-  (`artifact-type/reference/capabilities.md`). Before you write a question there, or your work in its Andamento tab
+  (`artifact-type/reference/capabilities.md`). Before you mark a note `fixed`, write a question there, or your work in its Andamento tab
   (`andamento`, `meta/leitura`), read that file's `dev` section. Nobody else sees it, nor does the owner on a site
   while the artifact is public or shared by a link. Declare it only when the person asks for the Dev panel.
 - **Anything else** is unknown here: `use()` gives `null`.
@@ -179,7 +179,9 @@ What each capability does here, and what does not work on this computer, is in
 - One self-contained document. Inline your CSS and scripts, or put them in files beside it. Scripts and fonts from a
   CDN may not load: the page runs on its own origin, a site that hosts it loads them only from the CDNs its operator
   allows, and the person may be offline. A write's `notes` name what an HTML file loads from other sites and which
-  addresses have no exact version: pin `name@1.2.3`, or ship a licensed copy beside the page. They read the HTML as
+  addresses have no exact version: pin `name@1.2.3`, or ship a licensed copy beside the page. On a site (hosted MCP),
+  they also name the CDNs the site allows and the origins that are not among them (a plain `http://` one never
+  loads on a site). They read the HTML as
   text, so they are a hint, not a check: a version in an address does not vouch for the bytes, and code that loads
   more at run time is not seen.
 - The page can replace itself: `(await window.openArtifacts.use('artifact')).publish(html)` writes a new `index.html`, as long

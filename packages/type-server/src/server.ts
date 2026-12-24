@@ -2603,6 +2603,23 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       const change = await readJson<ShareChange>(req);
       return sendJson(res, 200, await artifact.run(() => sharing.change(artifact.id, change)));
     }
+    /** A page file (`project/…`), now or as a version left it. */
+    const sendProjectFile = (path: string, bytes: Buffer, hash: string, extra: Record<string, string> = {}): void => {
+      const type = mimeOf(path);
+      // Artifact HTML opened directly runs in an opaque origin, away from the page API.
+      const headers: Record<string, string> = { ...extra, [SHA_HEADER]: hash };
+      if (type.startsWith('text/html') || type.startsWith('image/svg')) headers['content-security-policy'] = `sandbox allow-scripts allow-popups${hosting ? `; frame-ancestors ${fileAncestors}` : ''}`;
+      // Raw HTML runs in an opaque origin (above); fonts are the one
+      // resource type browsers fetch with CORS from there. The token in the
+      // URL is the capability, so this exposes nothing a frame could not load.
+      if (/\.(woff2?|ttf|otf)$/i.test(path)) headers['access-control-allow-origin'] = '*';
+      send(res, 200, bytes, type, headers);
+    };
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      // The newest version may still grow, so not even a version's file is cached.
+      const kept = artifact.history?.treeFile(rel);
+      if (kept) return sendProjectFile(kept.path, kept.bytes, kept.sha256, { 'cache-control': 'no-store' });
+    }
     if (rel.startsWith('_api/')) return handleApi(artifact, rel, req, res, url, who);
 
     if (rest[rest.length - 1] === 'support.js') return serveFile(res, resolve(options.assetsDir, 'support.js'));
@@ -2618,15 +2635,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         const bytes = await readFile(blob.file);
         return { bytes, sha256: sha256(bytes) };
       });
-      const type = mimeOf(rel);
-      // Artifact HTML opened directly runs in an opaque origin, away from the page API.
-      const headers: Record<string, string> = { [SHA_HEADER]: hash };
-      if (type.startsWith('text/html') || type.startsWith('image/svg')) headers['content-security-policy'] = `sandbox allow-scripts allow-popups${hosting ? `; frame-ancestors ${fileAncestors}` : ''}`;
-      // Raw HTML runs in an opaque origin (above); fonts are the one
-      // resource type browsers fetch with CORS from there. The token in the
-      // URL is the capability, so this exposes nothing a frame could not load.
-      if (/\.(woff2?|ttf|otf)$/i.test(rel)) headers['access-control-allow-origin'] = '*';
-      return send(res, 200, bytes, type, headers);
+      return sendProjectFile(rel, bytes, hash);
     }
 
     // The public canvas or deck URL and LAN invites land in the same frame Shell as /a/<id>.

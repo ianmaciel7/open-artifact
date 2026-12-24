@@ -1474,12 +1474,12 @@ export class Catalog {
   }
 
   /**
-   * Renames a folder or changes its description or home page: `etag` one more, `updated_at` now. With `etag`, refused
+   * Renames a folder or changes its description, instructions or home page: `etag` one more, `updated_at` now. With `etag`, refused
    * (`folder_stale`) when the folder changed since; nothing to change answers the folder as it is, unwritten. Whether
    * `home` may be its home (an artifact directly in it, outside the trash, that the person may open) is the caller's
    * to check.
    */
-  async updateFolder(id: string, change: { name?: unknown; description?: string | null; home?: string | null }, options: { etag?: unknown } = {}): Promise<FolderRow> {
+  async updateFolder(id: string, change: { name?: unknown; description?: string | null; instructions?: string | null; home?: string | null }, options: { etag?: unknown } = {}): Promise<FolderRow> {
     const folder = await this.getFolder(id);
     if (!folder) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
     let name = folder.name;
@@ -1490,12 +1490,14 @@ export class Catalog {
     }
     if (staleEtag(folder, options.etag)) throw folderStale(folder);
     const description = change.description === undefined ? folder.description : change.description;
+    const instructions = change.instructions === undefined ? folder.instructions : change.instructions;
     const home = change.home === undefined ? folder.homeArtifact : change.home;
-    if (name === folder.name && description === folder.description && home === folder.homeArtifact) return folder;
+    if (name === folder.name && description === folder.description && instructions === folder.instructions && home === folder.homeArtifact) return folder;
     // `AND etag = ?`: a write that came in since the read above makes this one stale rather than lost.
-    const { changes } = await this.driver.run('UPDATE folders SET name = ?, description = ?, home_artifact = ?, etag = etag + 1, updated_at = ? WHERE id = ? AND etag = ?', [
+    const { changes } = await this.driver.run('UPDATE folders SET name = ?, description = ?, instructions = ?, home_artifact = ?, etag = etag + 1, updated_at = ? WHERE id = ? AND etag = ?', [
       name,
       description,
+      instructions,
       home,
       this.#iso(),
       id,

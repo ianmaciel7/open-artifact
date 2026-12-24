@@ -8,7 +8,7 @@
  * With `mentions`, `@` opens a list of whom the comment can name (see ../mentions/mention-list.tsx). A comment that mentions the
  * agent goes to it: the checkbox shows ticked and cannot be cleared while the mention is in the text.
  */
-import { useContext, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type Ref } from 'react';
+import { useContext, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { Badge, Button, cn, mergeRefs, panelClass, panelVars, PlainEditor, useCdsRoot } from './cds.tsx';
 import { COMMENT_TEXT_BYTES } from '../comments.ts';
 import { AGENT_KEY } from '../mentions.ts';
@@ -48,6 +48,10 @@ export interface CommentComposerProps {
   form?: 'reply';
   context?: string;
   label?: string;
+  /** The send button's name (default: "Send"). */
+  submitLabel?: string;
+  /** A host's own part, under the field and inside the box. */
+  extra?: ReactNode;
   textareaRef?: Ref<HTMLTextAreaElement>;
   /** Who `@` can name; without it `@` is plain text. */
   mentions?: MentionsSpec;
@@ -64,6 +68,8 @@ export function CommentComposer({
   form,
   context,
   label = 'Comment',
+  submitLabel = 'Send',
+  extra,
   textareaRef,
   mentions,
 }: CommentComposerProps) {
@@ -155,7 +161,7 @@ export function CommentComposer({
       variant="ghost"
       iconOnly
       icon="ArrowUp"
-      aria-label="Send"
+      aria-label={submitLabel}
       shortcut="enter"
       disabled={empty && !busy}
       busy={busy}
@@ -268,6 +274,7 @@ export function CommentComposer({
       style={panelVars(dark)}
     >
       <div className="peer contents">{body}</div>
+      {extra}
       <div aria-hidden data-draft-ring="" className="pointer-events-none absolute inset-px rounded-[inherit] peer-focus-within:shadow-focus" />
     </div>
   ) : (

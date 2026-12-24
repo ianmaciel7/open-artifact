@@ -355,6 +355,8 @@ describe('hosted mode', () => {
     await unsupported(at('art_a', 'POST', '/whiteboard/v1.owner-a/_api/downloads?name=x.txt', {}, 'x'), 'downloads');
     await unsupported(at('art_a', 'GET', '/whiteboard/v1.owner-a/_api/mcp/tools'), 'mcp tools');
     await unsupported(at('art_a', 'POST', '/whiteboard/v1.owner-a/_api/mcp/call', {}, { server: 's', tool: 't' }), 'mcp call');
+    // A design system's source folder is on the host's disk: the page cannot compare or sync a copy from it (#73).
+    await unsupported(at('art_a', 'POST', '/whiteboard/v1.owner-a/_api/design/system-copy', {}, { namespace: 'acme', action: 'status' }), 'system copy');
     await unsupported(at('art_a', 'GET', '/s/abcdefghijklmnop'), '/s/');
     const action = (name: string, args: Record<string, unknown>): Promise<Answer> =>
       call(internalPort, 'POST', `/__open-artifacts/actions/${name}`, { authorization: `Bearer ${secret}`, 'content-type': 'application/json' }, JSON.stringify({ id: 'art_a', root: roots.art_a, args }));

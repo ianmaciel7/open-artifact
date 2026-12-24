@@ -16,6 +16,7 @@ npm ci                         # Install workspace dependencies
 npm run build                  # Full build: cli, support, editors, types, shell, frame, dsh
 node scripts/build-skill.mjs   # The skill (skills/open-artifacts/) and its OMP rendering (plugins/omp/skills/)
 node scripts/build-plugins.mjs # Build unified skill + dist/plugins/<name>/ + marketplace manifests
+node scripts/preview-pr.mjs 12  # See pull request 12 running on localhost (CONTRIBUTING.md, See a pull request running)
 node scripts/build-action-matrix.mjs   # docs/references/mcp-action-matrix.md (--check: fail when stale, write nothing)
 node scripts/editor-typography.mjs --write   # the chrome typography table in docs/references/editor-typography-audit.md
 ```

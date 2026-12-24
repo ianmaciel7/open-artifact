@@ -530,6 +530,9 @@ export const PAGE_CSS = `
 .oa-fs-strip-list{display:flex;flex-direction:column;gap:2px;margin:8px 0 0;padding:0;list-style:none}
 .oa-fs-strip-list li{display:flex;align-items:center;gap:8px;min-width:0;min-height:32px}
 .oa-fs-strip-list .oa-fs-strip-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oa-fs-instructions{margin:-8px 0 20px;max-width:720px;color:var(--oa-page-text-secondary);font-size:14px;line-height:1.55}
+.oa-fs-instructions summary{cursor:pointer;width:fit-content}
+.oa-fs-instructions p{margin:6px 0 0;max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .oa-fs-description{margin:-14px 0 20px;max-width:720px;color:var(--oa-page-text-secondary);font-size:14px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
 .oa-fs-mark{display:inline-flex;align-items:center;gap:3px;padding:0 6px;border-radius:9px;background:var(--oa-page-hover-bg);color:var(--oa-page-text-secondary);font-size:11px;line-height:18px;white-space:nowrap}
 .oa-fs-mark[data-mark=home]{background:color-mix(in srgb,var(--oa-page-accent) 12%,var(--oa-page-bg));color:var(--oa-page-accent)}

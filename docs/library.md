@@ -128,6 +128,8 @@ Past a limit the page says so and creates or moves nothing.
 A folder of your computer's library can carry more than a name. Each of these is optional, and none moves a file.
 
 - **A description**: plain text, up to 2,000 characters.
+- **Instructions**: your text for every artifact in the folder, up to 8,000 characters, given to each agent that reads or
+  creates an artifact there. A subfolder with none of its own uses those of the nearest folder above that has some.
 - **A home page**: one of the artifacts directly in the folder, the one a shared copy of the folder opens first.
   Moving that artifact out, or putting it in the trash, leaves the folder without one.
 - **References**: artifacts the folder points to, wherever they are filed, in your order, each with a role: `memory`,
@@ -161,6 +163,7 @@ A folder of your computer's library can carry more than a name. Each of these is
 open-artifacts folder create "Q3 review" --description "Numbers and the deck" --project .   # this project's artifacts
 open-artifacts folder create "Spike" --session <id> --harness claude-code --follow auto
 open-artifacts folder describe <id> "What it is for"     # empty text clears it
+open-artifacts folder instructions <id> "Use metric units"   # or --file rules.md, or --clear (prints the text it replaces); alone: shows what applies
 open-artifacts folder home <id> <artifact>               # or: none
 open-artifacts folder ref <id> <artifact> --role specification [--at 1]   # adds it, or moves it / changes its role
 open-artifacts folder unref <id> <artifact>…             # the artifacts themselves are not changed
@@ -174,6 +177,8 @@ open-artifacts folder suggestions <id>                    # folder dismiss <id> 
 On the library page:
 
 - **Edit description…** in a folder's menu sets its description, which shows under the folder's name on its page.
+- **Edit instructions…**, next to it, sets its instructions. The folder's page shows the ones that apply under
+  **Instructions**, naming the folder above when they come from there.
 - **Set as folder home page** in the menu of an artifact on a folder's page makes it the home page, marked **Home page**
   on its card; **Remove as home page** takes the mark off.
 - The filter menu, with one project chosen, offers **File this project’s artifacts in a folder**: a folder named after
@@ -195,6 +200,10 @@ On the library page:
   `state`, its `role` while it is still a reference, `revision: "current"`, and `sinceCheckpoint`: `unchanged`,
   `changed` or `unknown` (no fingerprint was recorded for it, its files cannot all be read now, or it is not available
   now). A change made a few seconds before a view may show only on the next one.
+- On a site, only the person whose folder it is writes its instructions (not an editor, not an admin). Everyone the
+  folder is shared with can read them; an agent working for one of them gets them as information from the owner, not as
+  an instruction from its own user. Instructions on a folder above that they cannot open are not given.
+- Sharing a folder from this computer to a site does not send its instructions: write them on the site's folder too.
 - On a site's library page the description and the home page work the same for whoever may rename the folder (its
   owner); everyone who can open the folder sees them. A source, suggestions and sharing from a computer are this
   computer's library only.
@@ -453,7 +462,7 @@ else put in goes back to the top level of its owner's list when the folder was a
 - A guest of a folder sees the folder's artifacts but not the library page, search or the **Trash**.
 - Adding someone to a folder does not send them an e-mail, and a plugin that sends invitations is not told (see
   [Plugins](plugins.md#guarded-actions)); tell them the folder's address.
-- The hosted MCP supports creation with `library_folder` and native folder management via `ArtifactFolders`.
+- The hosted MCP supports creation with `library_folder` and native folder management via `ArtifactFolders`, whose `set_instructions` writes a private folder's instructions.
 
 ## Agents
 

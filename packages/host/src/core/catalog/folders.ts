@@ -32,6 +32,8 @@ export interface FolderRow {
   generalAccess: FolderAccess;
   /** Plain text shown on the folder's page; `null` for none. */
   description: string | null;
+  /** Its owner's instructions for what is in it (`folder-instructions.ts`); `null` for none of its own. */
+  instructions: string | null;
   /** The artifact its page opens on (one directly in it); `null`: the listing. */
   homeArtifact: string | null;
   /** The key a computer put it under through the Link (`link.folders`); `null` for a folder made on the site. */
@@ -104,6 +106,7 @@ export interface FolderDbRow {
   parent_id: string | null;
   general_access: string;
   description: string | null;
+  instructions?: string | null;
   home_artifact?: string | null;
   link_key?: string | null;
   etag: number;
@@ -146,6 +149,7 @@ export const toFolder = (r: FolderDbRow): FolderRow => ({
   parentId: r.parent_id,
   generalAccess: r.general_access === 'link' ? 'link' : 'restricted',
   description: r.description,
+  instructions: r.instructions ?? null,
   homeArtifact: r.home_artifact ?? null,
   linkKey: r.link_key ?? null,
   etag: Number(r.etag),

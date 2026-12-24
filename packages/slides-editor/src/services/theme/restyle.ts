@@ -82,6 +82,35 @@ export function currentLook(memory: ThemeMemory | null): string {
   return memory?.recent[0]?.look ?? ORIGINAL_LOOK;
 }
 
+/**
+ * Whether the deck wears a design system's look that the Looks list (`shown`,
+ * the ids of its tiles) no longer offers: its system was removed, or its copy
+ * cannot be read. The deck's own look is never gone, and no look is gone
+ * before the installed systems were first read (`loaded`): until then the
+ * list is empty only because nothing was read yet.
+ */
+export function lookGone(shown: readonly string[], current: string, loaded: boolean): boolean {
+  return loaded && current !== ORIGINAL_LOOK && !shown.includes(current);
+}
+
+/**
+ * The tile that takes the Looks list's tab stop: the current look when the
+ * list shows it, otherwise the first tile (null for an empty list), so the
+ * list can always be reached with Tab.
+ */
+export function lookTabStop(shown: readonly string[], current: string): string | null {
+  return shown.includes(current) ? current : (shown[0] ?? null);
+}
+
+/**
+ * The Recent looks row: the remembered looks after the first (the current look), the current one left out. A look
+ * whose design system is no longer installed is `available: false` once the installed systems were read: switching
+ * back to it would find nothing to apply. Original look is always available (it needs no system).
+ */
+export function recentLooks(recent: readonly LookEntry[] | undefined, current: string, shown: readonly string[], loaded: boolean): { entry: LookEntry; available: boolean }[] {
+  return (recent ?? []).slice(1).filter((r) => r.look !== current).map((entry) => ({ entry, available: !lookGone(shown, entry.look, loaded) }));
+}
+
 /** Memory after `applied` became the current look: it goes first, the previous current second. */
 export function nextMemory(memory: ThemeMemory | null, original: LookEntry, applied: LookEntry): ThemeMemory {
   const previous = memory?.recent ?? [];

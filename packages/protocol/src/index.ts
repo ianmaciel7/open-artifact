@@ -47,6 +47,7 @@ export * from './manifest.ts';
 export * from './library.ts';
 export * from './folders.ts';
 export * from './folder-shares.ts';
+export * from './folder-instructions.ts';
 export * from './harness.ts';
 export * from './type-server.ts';
 export * from './wake.ts';

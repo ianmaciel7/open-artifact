@@ -147,4 +147,14 @@ describe('design system copy (Theme tab Sync)', () => {
     assert.equal(await copied(), '{"color":"acme-new"}');
     assert.equal(await copied('tokens.css'), ':root{--color:old}');
   });
+
+  it('takes the token over the bytes a sync compared and would write, when it is given them', async () => {
+    const [diff] = syncSystems(root, 'design', { namespace: 'acme', check: true });
+    const confirmed = syncToken(diff!);
+    const compared = new Map([['tokens.json', Buffer.from('{"color":"acme-new"}')]]);
+    await writeFile(join(acme, 'project', 'tokens.json'), '{"color":"acme-newer"}');
+    assert.notEqual(syncToken(diff!), confirmed, 'read again, the source changed');
+    assert.equal(syncToken(diff!, compared), confirmed, 'the bytes compared are the ones confirmed');
+    assert.notEqual(syncToken(diff!, new Map([['tokens.json', Buffer.from('{"color":"acme-newer"}')]])), confirmed);
+  });
 });

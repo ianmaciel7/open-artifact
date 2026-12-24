@@ -103,6 +103,7 @@ export type OpenArtifactsErrorCode =
    */
   | 'folder_home_invalid'
   | 'folder_description_invalid'
+  | 'folder_instructions_invalid'
   | 'folder_shared'
   | 'folders_unsupported'
   | 'quota_exceeded'

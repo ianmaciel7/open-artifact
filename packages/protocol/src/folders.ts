@@ -47,6 +47,8 @@ export interface FolderRecord {
   etag: number;
   /** Plain text shown on the folder's home page ({@link folderDescription}); absent or empty: none. */
   description?: string;
+  /** The owner's text for every artifact in it, given to agents (`folder-instructions.ts`); absent or empty: none. */
+  instructions?: string;
   /**
    * An artifact directly in the folder, shown first when the folder's link opens. Absent, or naming an artifact that is
    * no longer directly in it ({@link folderHomeOf}): the generated listing is shown instead.
@@ -111,6 +113,11 @@ export interface FolderView {
   owner?: { id: string; name: string };
   /** Plain text shown on the folder's home page, here or on a site ({@link folderDescription}); absent: none. */
   description?: string;
+  /**
+   * Its own instructions (`folder-instructions.ts`), as its owner wrote them; absent: none of its own, and those of the
+   * nearest folder above apply (`folderInstructionsOf`). An agent is given them labelled, never this field.
+   */
+  instructions?: string;
   /**
    * The home page artifact ({@link folderHomeOf} here; on a site the one `folders.update` set, cleared when it leaves
    * the folder), or `null` for the generated listing.
@@ -578,6 +585,8 @@ export interface UpdateFolderRequest {
   etag?: string;
   /** Checked as {@link folderDescription}; empty clears it. */
   description?: string;
+  /** Checked as `folderInstructions` (`folder-instructions.ts`); empty or `null` clears them. On a site: its owner only. */
+  instructions?: string | null;
   /** An artifact directly in the folder ({@link isFolderHome}; else `folder_home_invalid`), or `null` to clear it. */
   home?: string | null;
   /**
@@ -762,6 +771,7 @@ export const FOLDER_ERRORS = {
   homeInvalid: 'folder_home_invalid',
   /** 400: a `description` that holds a character it cannot, or is too long ({@link folderDescription}). */
   descriptionInvalid: 'folder_description_invalid',
+  instructionsInvalid: 'folder_instructions_invalid',
   /**
    * 400: `refs` that are not a list of `{ artifact, role }`, a role not in {@link FOLDER_REF_ROLES}, an artifact named
    * twice, more than {@link FOLDER_REFS_MAX}, or a new reference to an artifact the library does not have.

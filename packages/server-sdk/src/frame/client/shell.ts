@@ -362,6 +362,7 @@ type Any = any;
     comments.movable = false;
     comments.pageButton = false;
     setPlaced({});
+    setNotesPlaced({});
     views?.setPageButton(false);
     views?.setMovable(false);
     chrome.snapshot = null;
@@ -419,7 +420,7 @@ type Any = any;
         hostOverlays: [],
         hostSides: {},
         // Alt+C for comment mode, also while the page has focus.
-        hostKeys: s.comments?.available ? [COMMENT_SHORTCUT, INSPECT_SHORTCUT] : [INSPECT_SHORTCUT],
+        hostKeys: s.comments?.available || devShown() ? [COMMENT_SHORTCUT, INSPECT_SHORTCUT] : [INSPECT_SHORTCUT],
         hot: { gen: 0, phase: 'final', from: null },
         capBudgets: DEFAULT_CAP_BUDGETS,
         capWants: true,
@@ -462,8 +463,9 @@ type Any = any;
       if (comments.on) toPage({ __open_artifacts_comments: true, op: 'mode', on: true });
       // …and one reloaded while inspecting, into inspect mode.
       if (inspect.on) sendInspect();
-      // The page that was asked for a place is gone.
-      stopPointing(true);
+      // The Dev panel's comments too: a comment being written stays as it is.
+      notes.told = '';
+      tellNotes();
       void refreshThreads();
       return;
     }
@@ -531,7 +533,7 @@ type Any = any;
       return;
     }
     if (m.__frame_escape === true) return onEscape();
-    if (m.__frame_bare_keys_want === true) return toPage({ __frame_bare_keys: !views?.open() && !comments.listOpen });
+    if (m.__frame_bare_keys_want === true) return toPage({ __frame_bare_keys: !views?.open() && !comments.listOpen && !notes.on && !notes.views?.open() });
     if (m.__frame_anchor === true || m.type === 'current_anchor') return onAnchor(m.fragment);
     if (m.__open_artifacts_console === true) {
       (m.level === 'warn' ? console.warn : console.error)('[page]', String(m.text || ''));
@@ -549,7 +551,8 @@ type Any = any;
     if (m.__frame_nav === true && typeof m.url === 'string') return openFromPage(m);
     if (m.__frame_blocked === true) return tellBlocked(m.kind);
     if (m.__frame_host_key === true) return hostKey(m.id);
-    if (m.__open_artifacts_pointed === true) return onPointed(m);
+    if (m.__open_artifacts_note_at === true) return onNoteAt(m);
+    if (m.__open_artifacts_notes_placed === true) return onNotesPlaced(m.map);
     if (m.__frame_inspect === true) {
       // The page left inspect mode (Esc) or showed or hid the grid (G).
       inspect.on = m.on === true;
@@ -599,9 +602,12 @@ type Any = any;
     sendInspect();
   }
   function toggleCommentsByKey(fromPage: boolean): void {
-    if (!session?.comments?.available) return;
-    const on = !comments.on;
-    setMode(on);
+    if (!session?.comments?.available && !devShown()) return;
+    // A page without comments of its own has the Dev panel's.
+    const own = !!session?.comments?.available;
+    const on = own ? !comments.on : !notes.on;
+    if (own) setMode(on);
+    else setNoting(on);
     // Keys go to comment mode now, not into the field the person was in.
     if (on && fromPage) toPage({ __frame_leave_field: true });
   }
@@ -625,7 +631,7 @@ type Any = any;
    */
   function openFromPage(m: Any): void {
     const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
-    if (comments.on || dev.pointing || activation?.isActive === false) return;
+    if (comments.on || notes.on || activation?.isActive === false) return;
     let url: URL;
     try {
       url = new URL(m.url);
@@ -1646,6 +1652,7 @@ type Any = any;
   function onEscape(): void {
     // The Dev panel over the whole page is in front of all of these.
     if (dev.covers) dismissDev(true);
+    else if (notes.on || notes.views?.open()) escapeNotes();
     else if (views?.open()) closeCard();
     else if (comments.listOpen) setList(false);
     else if (comments.on) setMode(false);
@@ -1697,16 +1704,26 @@ type Any = any;
         sendToAgent: (a) => sendToAgent(a, true),
         refresh: refreshThreads,
         agent: () => ({ available: !!session?.agent?.available, name: agentName(), ...(session?.agent?.wakesIdle === false ? { wakesIdle: false } : {}) }),
-        activeChanged: () => pushThreads(),
+        activeChanged: (id) => {
+          pushThreads();
+          if (!id) return;
+          // One card on the page at a time: the Dev panel's gives way (the words of a box are in the next one).
+          notes.views?.close();
+        },
         listChanged: (open) => setList(open),
         modeChanged: (on) => setMode(on),
-        composingChanged: (open) => toPage({ __open_artifacts_comments: true, op: 'composing', state: open }),
+        composingChanged: (open) => {
+          if (open) notes.views?.close();
+          toPage({ __open_artifacts_comments: true, op: 'composing', state: open });
+        },
         reveal: (id) => {
           // The page only reveals threads it has.
           pushThreads();
           toPage({ __open_artifacts_comments: true, op: 'reveal', id });
         },
         move: (id, at) => movePin(id, at),
+        // Not over a note being written since: it is a press on its pin away.
+        opensCreated: () => !writingNote(),
         toast,
       },
       
@@ -1743,7 +1760,10 @@ type Any = any;
     on = !!on;
     if (on === comments.on) return;
     // One of the two takes the page's clicks at a time.
-    if (on) stopPointing(false);
+    if (on) {
+      setNoting(false);
+      notes.views?.close();
+    }
     comments.on = on;
     if (!on) {
       closeCard();
@@ -1751,6 +1771,7 @@ type Any = any;
     }
     ui()?.setMode(on);
     toPage({ __open_artifacts_comments: true, op: 'mode', on });
+    layoutDev();
     sendCommentsState();
     sendReport();
   }
@@ -1810,6 +1831,8 @@ type Any = any;
     if (comments.threads.length) ui()?.setThreads(comments.threads);
     else views?.setThreads(comments.threads);
     pushThreads();
+    // The Dev panel lists them with its own.
+    if (dev.open && dev.tab === 'notas' && dev.drawn && notes.last) drawDevNotes(notes.last);
   }
 
   function pushThreads(): void {
@@ -1868,6 +1891,7 @@ type Any = any;
   window.addEventListener('blur', () => {
     setTimeout(() => {
       if (!comments.on && frame && document.activeElement === frame) views?.outsidePress();
+      if (!notes.on && frame && document.activeElement === frame) notes.views?.outsidePress();
     });
   });
 
@@ -1970,8 +1994,8 @@ type Any = any;
    * says the panel is there and whether it is open, `chrome_cmd {cmd: 'dev'}` opens and closes it): this shell's own
    * button, at the bottom left, is then hidden. Without such a Shell (none, or an older one) it is as before.
    *
-   * The panel has tabs, and opens on the one it was closed on (the first, to begin with): "Para você" (those questions); "Notas" (what the owner found
-   * wrong, written here as one new document of `dev_notes` each, `POST api/frame/dev/notes`, and what the agent made
+   * The panel has tabs, and opens on the one it was closed on (the first, to begin with): "Para você" (those questions); "Comentários" (what the owner found
+   * wrong, written on the page itself or here as one new document of `dev_notes` each, `POST api/frame/dev/notes`, and what the agent made
    * of it: `GET api/frame/dev/notes`); and "Andamento" (the agent's work as its `andamento` documents say it, by
    * status, and when an agent last read the owner's words: `GET api/frame/dev/andamento`, read only).
    *
@@ -1981,8 +2005,7 @@ type Any = any;
    */
   /** The panel's icons, as paths of a 24 px square. */
   const DEV_ICONS = {
-    side: 'M4 5h16v14H4zM14 5v14',
-    wide: 'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6',
+    comment: 'M4 20V12a8 8 0 1 1 8 8Z',
     close: 'M6 6l12 12M18 6L6 18',
     ask: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M10 10a2 2 0 1 1 2.5 2v1M12.3 16v.1',
     message: 'M4 5h16v14H4zM4 7l8 6 8-6',
@@ -2035,10 +2058,11 @@ type Any = any;
   /** The longest of each of a place's texts (the server's limits, dev-notes.ts). */
   const DEV_PLACE_MAX = { path: 1000, label: 200, detail: 1500 };
   /** What each tab says above its list, before anything of it is read. */
-  const DEV_NOTE_OF: Record<DevTab, string> = { voce: DEV_NOTE_READ, notas: 'O que você achou de errado, e o que o agente fez com cada nota.', andamento: DEV_NOTE_WORK };
+  /** The line under the tabs; for the questions it is said once they are read, and only when there are some. */
+  const DEV_NOTE_OF: Record<DevTab, string> = { voce: '', notas: 'O que você achou de errado, e o que o agente fez com cada comentário.', andamento: DEV_NOTE_WORK };
   const DEV_FAILED: Record<DevTab, string> = {
     voce: 'Não foi possível carregar as perguntas.',
-    notas: 'Não foi possível carregar as notas.',
+    notas: 'Não foi possível carregar os comentários.',
     andamento: 'Não foi possível carregar o andamento.',
   };
   /** A note's status, as the panel says it. */
@@ -2047,7 +2071,7 @@ type Any = any;
   type DevTab = 'voce' | 'notas' | 'andamento';
   const DEV_TABS: readonly (readonly [DevTab, string])[] = [
     ['voce', 'Para você'],
-    ['notas', 'Notas'],
+    ['notas', 'Comentários'],
     ['andamento', 'Andamento'],
   ];
   /** The agent's work by status, in the order shown, and how many cards of each show before "Ver mais". */
@@ -2074,36 +2098,26 @@ type Any = any;
   const DEV_WIDTH = { start: 420, min: 320, max: 720, share: 0.6, step: 24 };
   /** On a window narrower than this there is no room beside the page: the panel takes the whole width, over it. */
   const DEV_NARROW = 760;
-  /** The panel's text sizes, in px, and the one it starts with: the Shell's own, so it reads as its Chat pane does. */
-  const DEV_FONTS: readonly number[] = [12, 13, 15, 17, 19];
-  const DEV_FONT_START = 1;
   type DevCounted = 'duvidas' | 'andamento';
   const dev = {
     button: null as HTMLButtonElement | null,
     panel: null as HTMLElement | null,
     note: null as HTMLElement | null,
     body: null as HTMLElement | null,
-    /** The panel's edge, which sets its width; its buttons for the side, the most width and the text size. */
+    /** The panel's edge, which sets its width. */
     edge: null as HTMLElement | null,
-    sideButton: null as HTMLButtonElement | null,
-    wideButton: null as HTMLButtonElement | null,
-    smaller: null as HTMLButtonElement | null,
-    larger: null as HTMLButtonElement | null,
     close: null as HTMLButtonElement | null,
     /**
      * How the person has the panel, kept for this artifact on this device ({@link saveDev}). `width` is what they
-     * chose, whatever the window has room for now ({@link devWidth}); `wide`: as wide as it may be, and back to `width`.
+     * chose, whatever the window has room for now ({@link devWidth}).
      */
-    side: 'right' as 'left' | 'right',
     width: DEV_WIDTH.start,
-    wide: false,
-    font: DEV_FONT_START,
     /** The edge being dragged: from where, and the width meanwhile (kept only when it is let go). */
     drag: null as { pointer: number; x: number; from: number; width: number; moved: boolean } | null,
     /** The panel is over the whole page: open on a narrow window. */
     covers: false,
     /** The room last taken from the page, so it hears only of a change. */
-    docked: '0px 0px',
+    docked: '0px',
     /** How far each tab was scrolled when it was left. */
     scroll: new Map<DevTab, number>(),
     tabs: new Map<DevTab, HTMLButtonElement>(),
@@ -2125,10 +2139,8 @@ type Any = any;
     compose: null as DevCompose | null,
     /** The notes already handled are shown. */
     history: false,
-    /** The name of the asking for a place on the page, while the person is choosing one: the page gives it back. */
-    pointing: null as string | null,
-    /** What is shown instead of the panel meanwhile. */
-    pointBar: null as HTMLElement | null,
+    /** The button that puts a comment on the page, whatever tab is shown. */
+    comment: null as HTMLButtonElement | null,
     open: false,
     /** Numbers the reads: only the latest one draws. */
     read: 0,
@@ -2165,6 +2177,30 @@ type Any = any;
     noticeUntil: 0,
   };
 
+  /** The owner's comments on the page ({@link noteViews}): their pins, cards and box. */
+  const notes = {
+    /** The person is putting one on the page: the page gives its next click ({@link setNoting}). */
+    on: false,
+    /** The name of that asking, which the page gives back with its answer. */
+    nonce: '',
+    /** Where the one being written is; null: no box is open. */
+    at: null as DevNotePlace | null,
+    views: null as FrameCommentsUi | null,
+    /** As last read ({@link takeNotes}): how many reads were begun, and which of them it is from. */
+    last: null as DevNotes | null,
+    read: 0,
+    took: 0,
+    /** Since the last one was sent, the panel was closed or another place asked for: its card does not open by itself. */
+    left: false,
+    /** The note whose card was opened from the panel's list: the focus goes back there. */
+    from: '',
+    placed: {} as Record<string, Point>,
+    /** What the page was last told of them. */
+    told: '',
+    spot: null as DevCompose | null,
+    bar: null as HTMLElement | null,
+  };
+
   /** An element with a class and, when given, its text (always as text, never as markup). */
   function devEl(tag: string, className: string, text?: string): HTMLElement {
     const el = document.createElement(tag);
@@ -2193,14 +2229,14 @@ type Any = any;
     if (devReported() !== dev.reported) sendReport();
   }
 
-  // How the panel is laid out: beside the page, on the side and as wide as the person has it.
+  // How the panel is laid out: at the right of the page, as wide as the person has it.
 
   const devKey = (): string => `open-artifacts.dev-panel.${session?.id ?? ''}`;
 
   /** Keeps how the person has the panel, for this artifact on this device. Without storage it lasts this page. */
   function saveDev(): void {
     try {
-      localStorage.setItem(devKey(), JSON.stringify({ open: dev.open, side: dev.side, width: dev.width, wide: dev.wide, font: dev.font, tab: dev.tab }));
+      localStorage.setItem(devKey(), JSON.stringify({ open: dev.open, width: dev.width, tab: dev.tab }));
     } catch {
       // blocked or full
     }
@@ -2215,11 +2251,8 @@ type Any = any;
       // blocked, or not what was written
     }
     if (!isObj(kept)) return false;
-    if (kept.side === 'left' || kept.side === 'right') dev.side = kept.side;
     if (typeof kept.width === 'number' && kept.width >= DEV_WIDTH.min && kept.width <= DEV_WIDTH.max) dev.width = Math.round(kept.width);
-    if (typeof kept.font === 'number' && DEV_FONTS[kept.font] !== undefined) dev.font = kept.font;
     if (DEV_TABS.some(([tab]) => tab === kept.tab)) dev.tab = kept.tab as DevTab;
-    dev.wide = kept.wide === true;
     return kept.open === true;
   }
 
@@ -2228,31 +2261,29 @@ type Any = any;
   const devMaxWidth = (): number => Math.max(DEV_WIDTH.min, Math.min(DEV_WIDTH.max, Math.floor(window.innerWidth * DEV_WIDTH.share)));
   const devFit = (width: number): number => Math.round(Math.min(Math.max(width, DEV_WIDTH.min), devMaxWidth()));
   /** The panel's width now: what the person chose, as far as this window has room for it. */
-  const devWidth = (): number => (dev.drag ? devFit(dev.drag.width) : dev.wide ? devMaxWidth() : devFit(dev.width));
+  const devWidth = (): number => devFit(dev.drag ? dev.drag.width : dev.width);
 
   /**
    * Lays the panel and the page out side by side, as things are now: the only place that shows or hides the panel.
-   * The room it takes is two custom properties of the document (shell.css): the page's frame, the comment views and
+   * The room it takes is a custom property of the document (shell.css): the page's frame, the comment views and
    * all this shell draws over the page keep to what is left, so a point of the page stays where its frame says. The
    * page hears of a change of its area, but not of each step of a drag (its own `resize` says those).
    */
   function layoutDev(): void {
-    if (!dev.panel || !dev.edge || !dev.sideButton || !dev.wideButton || !dev.smaller || !dev.larger || !dev.close) return;
+    if (!dev.panel || !dev.edge || !dev.close) return;
     const narrow = devNarrow();
     const width = devWidth();
     const max = devMaxWidth();
-    // While a place is pointed at, a panel that covers the page is out of the way; one beside it stays, so nothing moves.
-    dev.panel.hidden = !dev.open || (narrow && dev.pointing !== null);
-    dev.panel.dataset.side = dev.side;
+    // While a comment is put on the page or shown there, a panel that covers the page is out of the way; one beside it stays.
+    dev.panel.hidden = !dev.open || (narrow && (notes.on || comments.on || !!notes.views?.open()));
     if (narrow) dev.panel.dataset.narrow = '';
     else delete dev.panel.dataset.narrow;
     dev.panel.style.width = narrow ? '' : `${width}px`;
-    dev.panel.style.fontSize = `${DEV_FONTS[dev.font]}px`;
 
     const at = document.activeElement;
-    // What only makes sense beside the page is not there when the panel covers it, and leaves no focus behind.
-    if (narrow && (at === dev.edge || at === dev.sideButton || at === dev.wideButton)) dev.panel.focus();
-    dev.edge.hidden = dev.sideButton.hidden = dev.wideButton.hidden = narrow;
+    // The edge only makes sense beside the page: it is not there when the panel covers it, and leaves no focus behind.
+    if (narrow && at === dev.edge) dev.panel.focus();
+    dev.edge.hidden = narrow;
     // The page came to be behind the panel, with the focus in it: the keyboard goes to what is seen.
     const covers = !dev.panel.hidden && narrow;
     if (covers && !dev.covers && document.hasFocus() && at !== dev.panel && !dev.panel.contains(at)) dev.panel.focus();
@@ -2268,20 +2299,11 @@ type Any = any;
     dev.edge.setAttribute('aria-valuemax', String(max));
     dev.edge.setAttribute('aria-valuenow', String(width));
     dev.edge.setAttribute('aria-valuetext', `${width} pixels`);
-    devName(dev.sideButton, dev.side === 'right' ? 'Passar o painel para a esquerda' : 'Passar o painel para a direita');
-    devName(dev.wideButton, dev.wide ? 'Voltar à largura anterior' : 'Expandir o painel ao máximo');
-    // Not `disabled`, which would take the focus from the one just pressed.
-    dev.wideButton.setAttribute('aria-disabled', String(!dev.wide && width >= max));
-    dev.smaller.setAttribute('aria-disabled', String(dev.font === 0));
-    dev.larger.setAttribute('aria-disabled', String(dev.font === DEV_FONTS.length - 1));
 
     const room = dev.open && !narrow ? `${width}px` : '0px';
-    const left = dev.side === 'left' ? room : '0px';
-    const right = dev.side === 'right' ? room : '0px';
-    document.documentElement.style.setProperty('--dock-left', left);
-    document.documentElement.style.setProperty('--dock-right', right);
-    if (dev.drag || dev.docked === `${left} ${right}`) return;
-    dev.docked = `${left} ${right}`;
+    document.documentElement.style.setProperty('--dock-right', room);
+    if (dev.drag || dev.docked === room) return;
+    dev.docked = room;
     toPage(viewportMessage());
   }
 
@@ -2291,18 +2313,10 @@ type Any = any;
     el.setAttribute('aria-label', name);
   }
 
-  /** The person set the width: at the most there is, it follows the window; the last smaller one is what it goes back to. */
+  /** The person set the width. Still the most this window has room for: a larger one chosen before stays chosen. */
   function setDevWidth(width: number): void {
-    dev.wide = devFit(width) >= devMaxWidth();
-    if (!dev.wide) dev.width = devFit(width);
-    layoutDev();
-    saveDev();
-  }
-
-  /** As wide as it may be, or back to the width chosen before, which a window with less room for it does not change. */
-  function toggleDevWide(): void {
-    if (!dev.wide && devWidth() >= devMaxWidth()) return;
-    dev.wide = !dev.wide;
+    const now = devFit(width);
+    if (now < devMaxWidth() || dev.width < now) dev.width = now;
     layoutDev();
     saveDev();
   }
@@ -2346,7 +2360,7 @@ type Any = any;
     edge.addEventListener('pointermove', (ev) => {
       const e = ev as PointerEvent;
       if (!dev.drag || e.pointerId !== dev.drag.pointer) return;
-      const by = dev.side === 'right' ? dev.drag.x - e.clientX : e.clientX - dev.drag.x;
+      const by = dev.drag.x - e.clientX;
       if (!by && !dev.drag.moved) return;
       dev.drag.moved = true;
       dev.drag.width = dev.drag.from + by;
@@ -2359,17 +2373,14 @@ type Any = any;
     }
     edge.addEventListener('dblclick', () => {
       dev.width = DEV_WIDTH.start;
-      dev.wide = false;
       layoutDev();
       saveDev();
     });
     edge.addEventListener('keydown', (ev) => {
       const e = ev as KeyboardEvent;
       if (e.altKey || e.ctrlKey || e.metaKey || dev.drag) return;
-      // The arrows move the edge itself, so which one widens the panel depends on its side.
-      const wider = dev.side === 'right' ? 'ArrowLeft' : 'ArrowRight';
-      const smaller = dev.side === 'right' ? 'ArrowRight' : 'ArrowLeft';
-      const to = e.key === wider ? devWidth() + DEV_WIDTH.step : e.key === smaller ? devWidth() - DEV_WIDTH.step : e.key === 'Home' ? DEV_WIDTH.min : e.key === 'End' ? devMaxWidth() : null;
+      // The arrows move the edge itself: to the left the panel is wider.
+      const to = e.key === 'ArrowLeft' ? devWidth() + DEV_WIDTH.step : e.key === 'ArrowRight' ? devWidth() - DEV_WIDTH.step : e.key === 'Home' ? DEV_WIDTH.min : e.key === 'End' ? devMaxWidth() : null;
       if (to === null) return;
       e.preventDefault();
       setDevWidth(to);
@@ -2386,23 +2397,6 @@ type Any = any;
     path.setAttribute('d', d);
     svg.append(path);
     return svg;
-  }
-
-  /** One of the panel's own buttons: an icon, or a letter with its sign. */
-  function devTool(id: string, face: string | { icon: string }, press: () => void): HTMLButtonElement {
-    const button = devEl('button', 'dev-tool', typeof face === 'string' ? face : undefined) as HTMLButtonElement;
-    button.id = id;
-    button.type = 'button';
-    if (typeof face !== 'string') button.append(devIcon(face.icon));
-    button.addEventListener('click', press);
-    return button;
-  }
-
-  function stepDevFont(by: number): void {
-    if (DEV_FONTS[dev.font + by] === undefined) return;
-    dev.font += by;
-    layoutDev();
-    saveDev();
   }
 
   /** Makes the button and the panel (closed, as the person last had it), once; says whether they had it open. */
@@ -2426,22 +2420,20 @@ type Any = any;
     const head = devEl('div', 'dev-head');
     const title = devEl('h2', '', 'Dev');
     title.id = 'devTitle';
-    dev.smaller = devTool('devSmaller', 'A−', () => stepDevFont(-1));
-    devName(dev.smaller, 'Diminuir a letra');
-    dev.larger = devTool('devLarger', 'A+', () => stepDevFont(1));
-    devName(dev.larger, 'Aumentar a letra');
-    dev.sideButton = devTool('devSide', { icon: DEV_ICONS.side }, () => {
-      dev.side = dev.side === 'right' ? 'left' : 'right';
-      layoutDev();
-      saveDev();
-    });
-    dev.wideButton = devTool('devWide', { icon: DEV_ICONS.wide }, toggleDevWide);
     const close = devEl('button', '') as HTMLButtonElement;
     close.id = 'devClose';
     close.type = 'button';
     dev.close = close;
     close.addEventListener('click', () => dismissDev(true));
-    head.append(title, dev.smaller, dev.larger, dev.sideButton, dev.wideButton, close);
+    const comment = devEl('button', 'dev-comment') as HTMLButtonElement;
+    comment.append(devIcon(DEV_ICONS.comment), 'Comentar na página');
+    comment.id = 'devComment';
+    comment.type = 'button';
+    comment.setAttribute('aria-pressed', 'false');
+    comment.title = 'Clique no lugar da página e escreva ali';
+    comment.addEventListener('click', () => (notes.on ? escapeNotes() : setNoting(true)));
+    dev.comment = comment;
+    head.append(title, comment, close);
     const counts = devEl('div', 'dev-counts');
     counts.setAttribute('role', 'group');
     counts.setAttribute('aria-label', 'Resumo');
@@ -2620,8 +2612,6 @@ type Any = any;
   /** Shows one of the panel's tabs and reads what it lists; `focus`: the keyboard moved there, so the focus follows. */
   function pickDevTab(tab: DevTab, focus: boolean): void {
     if (tab !== dev.tab) {
-      // The place asked for is the note's, whose form goes.
-      stopPointing(false);
       holdDevWaits('você mudou de aba antes');
       keepDevScroll();
       dev.tab = tab;
@@ -2652,6 +2642,7 @@ type Any = any;
   function devChanged(paths: readonly string[]): void {
     const any = (test: (path: string) => boolean): boolean => !paths.length || paths.some(test);
     if (dev.open) for (const name of [DEV_DUVIDAS, DEV_ANDAMENTO]) if (any((p) => p.startsWith(`${name}/`))) dev.stale.add(name);
+    if (dev.open && dev.tab !== 'notas' && any((p) => p.startsWith(`${DEV_NOTES}/`))) void refreshNotes();
     const list = any(devReads);
     if (list) dev.again = true;
     if (list || (dev.open && dev.stale.size)) scheduleDev();
@@ -2685,6 +2676,8 @@ type Any = any;
    */
   function openDev(byPerson = true): void {
     if (dev.open || !dev.panel || !dev.button) return;
+    // Over the whole page, it is not hidden by what was being done there.
+    if (devNarrow()) setMode(false);
     dev.open = true;
     dev.stale.add(DEV_DUVIDAS).add(DEV_ANDAMENTO);
     layoutDev();
@@ -2697,6 +2690,8 @@ type Any = any;
     }
     devTell();
     void loadDev();
+    // Their pins, and whether one can be written, are the panel's whatever its tab.
+    if (dev.tab !== 'notas') void refreshNotes();
   }
 
   /**
@@ -2707,7 +2702,10 @@ type Any = any;
    */
   function closeDev(refocus: boolean): void {
     if (!dev.open || !dev.panel || !dev.button) return;
-    stopPointing(false);
+    notes.left = true;
+    notes.from = '';
+    setNoting(false);
+    notes.views?.close();
     endDevDrag(false);
     keepDevScroll();
     const hadFocus = devHasFocus();
@@ -2717,6 +2715,7 @@ type Any = any;
     dev.drawn = false;
     dev.notice = '';
     layoutDev();
+    tellNotes();
     dev.body?.replaceChildren();
     // It opens again on the same tab, but keeps nothing of what it showed.
     dev.cards = null;
@@ -2784,6 +2783,8 @@ type Any = any;
     const again = dev.keys.get(was.key) as HTMLTextAreaElement | undefined;
     if (!again || again.disabled) return dev.panel?.focus();
     again.focus({ preventScroll: true });
+    // It is in a part of the list that is folded now.
+    if (document.activeElement !== again) return dev.panel?.focus();
     if (was.caret) again.setSelectionRange?.(...was.caret);
   }
 
@@ -3062,10 +3063,12 @@ type Any = any;
 
   function drawDev(items: DevDuvida[], total: number, more: boolean): void {
     if (!dev.body) return;
-    // A question that changed, or was answered elsewhere, is not answered with what was chosen for the one before.
-    holdDevWaits('a lista foi atualizada antes');
-    for (const [id, { item, failed }] of [...dev.kept]) {
+    // A question that changed, or was answered elsewhere, is not answered with what was chosen for the one before. An
+    // answer that waits for one that did not goes on waiting: its new card has its Cancelar.
+    const seen = [...dev.waiting.keys()].filter(devCancelSeen);
+    for (const [id, { item, failed }] of [...dev.kept, ...[...dev.waiting].map(([id, { item }]) => [id, { item, failed: false }] as const)]) {
       if (items.some((now) => now.id === id && now.sha256 === item.sha256)) continue;
+      dropDevWait(id);
       dev.kept.delete(id);
       // One that failed may have been written all the same.
       devSay(failed ? 'Uma pergunta mudou ou já foi respondida. Confira a lista.' : 'Uma pergunta mudou antes de a resposta sair, e nada foi enviado. Confira a lista.');
@@ -3075,7 +3078,7 @@ type Any = any;
     // An answer was just written: its card is gone, and the next one takes the focus the panel kept meanwhile.
     const next = document.activeElement === dev.panel ? dev.next.find((id) => items.some((item) => item.id === id)) : undefined;
     dev.next = [];
-    if (dev.note) dev.note.textContent = items.some((item) => !!item.sha256) ? DEV_NOTE_ANSWER : DEV_NOTE_READ;
+    if (dev.note) dev.note.textContent = !items.length ? '' : items.some((item) => !!item.sha256) ? DEV_NOTE_ANSWER : DEV_NOTE_READ;
     for (const id of [...dev.drafts.keys()]) if (!items.some((item) => item.id === id)) dev.drafts.delete(id);
     dev.keys.clear();
     dev.rows.clear();
@@ -3094,6 +3097,12 @@ type Any = any;
     // The list stays where it is: the next card came up to the place of the one answered.
     if (next) dev.rows.get(next)?.row.focus({ preventScroll: true });
     else devRefocus(was);
+    for (const [id, { timer }] of dev.waiting) {
+      // The list moved under the person, not they over it: the way to take the answer back stays in view.
+      if (seen.includes(id) && !devCancelSeen(id)) dev.rows.get(id)?.cancel.scrollIntoView({ block: 'nearest' });
+      // The card that had the keyboard's focus is gone, and the new one did not get it.
+      if (timer === null && !dev.rows.get(id)?.row.contains(document.activeElement)) runDevWait(id);
+    }
     arriveDev();
   }
 
@@ -3218,7 +3227,9 @@ type Any = any;
 
   // ---- the owner's notes ----
 
-  /** The new note's form: its field, its button and the line that says what became of it. */
+  /**
+   * The new comment's form, in the panel (on no place in particular); and, for one put on the page, what its box there
+   * has under its field (`spot`: the field is then the box's own, and this one only carries its words). Its field, its button and the line that says what became of it. */
   interface DevCompose {
     form: HTMLElement;
     field: HTMLTextAreaElement;
@@ -3229,10 +3240,8 @@ type Any = any;
     strip: HTMLElement;
     add: HTMLButtonElement;
     file: HTMLInputElement;
-    /** The place on the page the note is about, the button that asks for it, and the line that says it. */
+    /** The place on the page the comment is about; none for one written in the panel. */
     place: DevNotePlace | null;
-    point: HTMLButtonElement;
-    placeLine: HTMLElement;
     /** Says pictures cannot be added here, where they cannot. */
     noPhotos: HTMLElement;
     /** The server's word on whether a note may hold pictures here. */
@@ -3256,39 +3265,33 @@ type Any = any;
     state: string;
   }
 
-  function makeDevCompose(): DevCompose {
-    const form = devEl('div', 'dev-compose');
+  function makeDevCompose(spot = false): DevCompose {
+    const form = devEl('div', spot ? 'dev-slot' : 'dev-compose');
     const field = devEl('textarea', '') as HTMLTextAreaElement;
     field.id = 'devNoteText';
     field.rows = 3;
     field.maxLength = DEV_NOTE_MAX;
     field.placeholder = 'O que está errado?';
     field.setAttribute('aria-label', 'O que está errado?');
-    const submit = devEl('button', 'dev-send', 'Enviar nota') as HTMLButtonElement;
+    const submit = devEl('button', 'dev-send', 'Enviar comentário') as HTMLButtonElement;
     submit.type = 'button';
     const said = devEl('p', 'dev-said');
     said.setAttribute('role', 'alert');
     const strip = devEl('ul', 'dev-photos');
-    strip.setAttribute('aria-label', 'Fotos da nota');
+    strip.setAttribute('aria-label', 'Fotos do comentário');
     strip.hidden = true;
     const add = devEl('button', '', 'Adicionar foto') as HTMLButtonElement;
     add.type = 'button';
-    add.id = 'devPhotoAdd';
-    const point = devEl('button', '', 'Apontar na página') as HTMLButtonElement;
-    point.type = 'button';
-    point.id = 'devPoint';
-    const placeLine = devEl('p', 'dev-place');
-    placeLine.hidden = true;
+    if (!spot) add.id = 'devPhotoAdd';
     const file = devEl('input', '') as HTMLInputElement;
     file.type = 'file';
     file.accept = DEV_PHOTO_TYPES.join(',');
     file.multiple = true;
     // Opened by the button, which is what the keyboard and a screen reader reach.
     file.hidden = true;
-    const noPhotos = devEl('p', 'dev-meta', 'Aqui não dá para pôr fotos: este artefato não guarda arquivos (assets). A nota vai só com o texto.');
-    const out: DevCompose = { form, field, submit, said, photos: [], strip, add, file, place: null, point, placeLine, noPhotos, photosOn: false, sending: false, tried: null };
+    const noPhotos = devEl('p', 'dev-meta', 'Aqui não dá para pôr fotos: este artefato não guarda arquivos (assets). O comentário vai só com o texto.');
+    const out: DevCompose = { form, field, submit, said, photos: [], strip, add, file, place: null, noPhotos, photosOn: false, sending: false, tried: null };
     add.addEventListener('click', () => file.click());
-    point.addEventListener('click', () => startPointing(out));
     file.addEventListener('change', () => {
       addDevPhotos(out, [...(file.files ?? [])]);
       // The same file can be chosen again after it is removed.
@@ -3315,101 +3318,341 @@ type Any = any;
     });
     submit.addEventListener('click', () => void sendDevNote(out));
     const row = devEl('div', 'dev-compose-row');
-    row.append(point, add, submit);
-    form.append(field, placeLine, strip, row, noPhotos, file, said);
+    if (spot) {
+      row.append(add);
+      form.lang = 'pt-BR';
+      form.append(strip, row, file, said);
+    } else {
+      row.append(add, submit);
+      form.append(field, strip, row, noPhotos, file, said);
+    }
+    out.photosOn = notes.last?.photos === true;
     syncDevCompose(out);
     return out;
   }
 
   /** The form's controls as they are now: off while a note is on its way, and the picture button only where pictures are taken. */
   function syncDevCompose(made: DevCompose): void {
-    made.field.disabled = made.submit.disabled = made.add.disabled = made.point.disabled = made.sending;
+    made.field.disabled = made.submit.disabled = made.add.disabled = made.sending;
     made.add.hidden = !made.photosOn;
     made.noPhotos.hidden = made.photosOn;
-    made.placeLine.hidden = !made.place;
-    made.placeLine.replaceChildren();
-    if (!made.place) return;
-    const drop = devEl('button', '', 'Tirar o lugar') as HTMLButtonElement;
-    drop.type = 'button';
-    drop.disabled = made.sending;
-    drop.addEventListener('click', () => {
-      made.place = null;
-      syncDevCompose(made);
-      made.point.focus();
-    });
-    made.placeLine.append(devEl('b', '', 'Onde: '), made.place.label, ' ', drop);
   }
 
-  /**
-   * Asks the person for a place on the page: the panel stays beside it (on a narrow window, where it covers the page, it
-   * steps aside), a bar says what to do, and the page answers with the element clicked, or the focused one on Enter. Esc or Cancelar gives up.
-   */
-  function startPointing(made: DevCompose): void {
-    // Pressed again meanwhile (the panel stays beside the page): it gives up.
-    if (dev.pointing) return stopPointing(true);
-    if (made.sending || !dev.open || !dev.panel || !frame) return;
-    if (!ready) {
-      made.said.textContent = 'A página ainda não abriu. Espere e tente de novo.';
-      return;
+  // ---- the owner's comments on the page itself ----
+
+  /** The views of the notes on the page: the comments' own (comments.js), mounted a second time over their own element. */
+  function noteViews(): FrameCommentsUi | null {
+    if (notes.views) return notes.views;
+    const bundle = window.__openArtifactsFrameComments;
+    if (!bundle) return null;
+    const host = devEl('div', '');
+    host.id = 'notes-ui';
+    host.lang = 'pt-BR';
+    document.body.append(host);
+    const refused = (): Promise<never> => Promise.reject(new Error('Not here.'));
+    const made = bundle.mount(
+      host,
+      {
+        cap: (method, arg) => (method === 'create' ? writeSpot(arg) : refused()),
+        sendToAgent: refused,
+        refresh: refreshNotes,
+        agent: () => ({ available: false, name: agentName() }),
+        activeChanged: (id) => {
+          if (id) {
+            // A pin pressed instead of a place: its card is what the person wanted.
+            setNoting(false);
+            // The page's own card gives way, but not a comment with words in it.
+            if (!views?.draftText()?.trim()) closeCard();
+          }
+          layoutDev();
+          tellNotes();
+          if (!id) backToRow();
+        },
+        listChanged: () => undefined,
+        modeChanged: () => undefined,
+        composingChanged: (open) => {
+          if (open) return;
+          // Sent (its card is open now) or given up: either way the page has its clicks back.
+          const given = !notes.views?.active();
+          notes.at = null;
+          setNoting(false);
+          tellNotes();
+          layoutDev();
+          // Not where the page's own comments took over.
+          if (given && !views?.open()) refocusNotes();
+        },
+        reveal: (id) => tellNotes(id),
+        opensCreated: () => !notes.left && !views?.draftText()?.trim(),
+        // Why it was not written is said in the box itself ({@link sendDevNote}).
+        toast: () => {
+          const said = noteSpot().said;
+          said.textContent ||= 'O comentário não pôde ser gravado. Ele pode estar longo demais.';
+          // Closed meanwhile: there is no box to say it in, and the next one opens with the words.
+          if ((notes.views?.draftText() ?? null) === null) toast(said.textContent);
+        },
+      },
+      {
+        notes: {
+          card: devNoteCard,
+          composer: () => noteSpot().form,
+          files: (files) => addDevPhotos(noteSpot(), files),
+          time: (iso) => (Number.isFinite(Date.parse(iso)) ? devWhen(Date.parse(iso)) : ''),
+          words: { prompt: 'O que está errado?', send: 'Enviar comentário', close: 'Fechar', draft: 'Novo comentário', pin: 'Comentário', missing: 'O lugar deste comentário não aparece na página agora.', edge: { more: 'Mais comentários', jump: (count, side) => `Mais comentários: ir para ${count === 1 ? '1 comentário' : `${count} comentários`} ${{ above: 'acima', below: 'abaixo', left: 'à esquerda', right: 'à direita' }[side]}` } },
+        },
+      },
+    );
+    notes.views = made;
+    made.setPlaced(notes.placed);
+    return made;
+  }
+
+  /** What the box on the page has under its field, and what sends it: one, kept while the box is closed. */
+  function noteSpot(): DevCompose {
+    return (notes.spot ??= makeDevCompose(true));
+  }
+
+  /** Writes the comment of the box on the page. Refused, the box stays, with its words and why. */
+  async function writeSpot(arg: Any): Promise<{ threadId: string }> {
+    const made = noteSpot();
+    notes.left = false;
+    made.field.value = String(arg.text ?? '');
+    made.place = notes.at;
+    const id = await sendDevNote(made);
+    if (!id) throw new Error('Not written.');
+    return { threadId: id };
+  }
+
+  /** Something is in the box on the page that closing it would take from under the person's hands. */
+  function writingNote(): boolean {
+    const text = notes.views?.draftText() ?? null;
+    return text !== null && (!!text.trim() || noteSpot().photos.length > 0);
+  }
+
+  /** The card opened from the panel's list closed: the focus is back on what opened it, unless it went elsewhere. */
+  function backToRow(): void {
+    const id = notes.from;
+    notes.from = '';
+    if (!id || !dev.open || dev.tab !== 'notas' || views?.open()) return;
+    // Once the card, which has the focus, is gone.
+    setTimeout(() => {
+      const at = document.activeElement;
+      if (notes.views?.open() || (at && at !== document.body && at !== dev.panel)) return;
+      devRefocus({ key: `where:${id}`, caret: null });
+    });
+  }
+
+  /** The person puts a comment on the page: the next click there (or Enter on the focused element) says where. */
+  function setNoting(on: boolean): void {
+    if (on === notes.on) return;
+    if (on) {
+      if (!devShown() || !frame) return;
+      if (notes.last && notes.last.write !== 'yes') return toast('Aqui não dá para escrever comentários.');
+      if (!ready) return toast('A página ainda não abriu. Espere e tente de novo.');
+      setMode(false);
+      notes.from = '';
+      notes.left = true;
+      notes.views?.close();
+      // Not randomUUID, which a browser has only on https and localhost: a site may be on plain http in a local network.
+      notes.nonce = randomId(20);
     }
-    setMode(false);
-    made.said.textContent = '';
-    // Not randomUUID, which a browser has only on https and localhost: a site may be on plain http in a local network.
-    dev.pointing = randomId(20);
-    if (!dev.pointBar) {
-      const bar = (dev.pointBar = devEl('div', 'dev-point'));
+    notes.on = on;
+    if (!on && notes.views && notes.views.draftText() !== null) notes.views.close();
+    dev.comment?.setAttribute('aria-pressed', String(on));
+    layoutDev();
+    tellNotes();
+    drawNoteBar();
+    if (on) frame?.focus();
+  }
+
+  /** The line at the foot of the page that says what to do, while a place is awaited. */
+  function drawNoteBar(): void {
+    const asks = notes.on && !notes.at;
+    if (!notes.bar) {
+      if (!asks) return;
+      const bar = (notes.bar = devEl('div', 'dev-point'));
       bar.id = 'devPointBar';
       bar.lang = 'pt-BR';
       const text = devEl('p', '');
       text.setAttribute('role', 'status');
       const cancel = devEl('button', '', 'Cancelar') as HTMLButtonElement;
       cancel.type = 'button';
-      cancel.addEventListener('click', () => stopPointing(true));
+      cancel.addEventListener('click', () => escapeNotes());
       bar.append(text, cancel);
       document.body.append(bar);
     }
-    dev.pointBar.hidden = false;
+    notes.bar.hidden = !asks;
     // Said once the bar is shown, so it is read out.
-    (dev.pointBar.children[0] as HTMLElement).textContent = 'Clique no lugar da página que está com problema. Pelo teclado: Tab até ele e Enter. Esc cancela.';
-    layoutDev();
-    toPage({ __open_artifacts_point: true, on: true, nonce: dev.pointing });
-    frame.focus();
+    if (asks) (notes.bar.children[0] as HTMLElement).textContent = dev.keyboard ? 'Vá com Tab até onde está o problema e aperte Enter. Esc cancela.' : 'Clique onde está o problema.';
   }
 
-  /** Ends the asking, if one is under way, and shows the panel again; `refocus`: the focus goes back to its button. */
-  function stopPointing(refocus: boolean): void {
-    if (!dev.pointing) return;
-    dev.pointing = null;
-    toPage({ __open_artifacts_point: true, on: false });
-    if (dev.pointBar) dev.pointBar.hidden = true;
-    if (!dev.panel || !dev.open) return;
-    layoutDev();
-    if (!refocus) return;
-    if (dev.tab === 'notas' && dev.compose && dev.body?.contains(dev.compose.form)) dev.compose.point.focus();
-    else dev.panel.focus();
+  /** Esc, or Cancelar: the box, the card or the asking for a place ends, whichever is there. */
+  function escapeNotes(): void {
+    // The box says it closed ({@link noteViews}), which ends the asking too.
+    if (notes.views?.open()) return notes.views.close();
+    if (!notes.on) return;
+    setNoting(false);
+    refocusNotes();
+  }
+
+  function refocusNotes(): void {
+    if (dev.open && dev.panel && !dev.panel.hidden) (dev.comment && !dev.comment.hidden ? dev.comment : dev.panel).focus();
   }
 
   /**
    * The page's answer: the place, or that the person gave up. The page's own script could send one too, so it counts
-   * only for the asking under way, is cut to the server's limits, and does no more than fill the draft, as text.
+   * only for the asking under way, is cut to the server's limits, and does no more than open an empty box there.
    */
-  function onPointed(m: Any): void {
-    if (!dev.pointing || m.nonce !== dev.pointing) return;
+  function onNoteAt(m: Any): void {
+    if (!notes.on || m.nonce !== notes.nonce) return;
+    if (m.place === null) return escapeNotes();
     const raw = isObj(m.place) ? m.place : null;
     const label = typeof raw?.label === 'string' ? raw.label.trim().slice(0, DEV_PLACE_MAX.label) : '';
-    if (dev.compose && raw && label) {
-      const share = (v: unknown): number => (typeof v === 'number' && v >= 0 && v <= 1 ? v : 0.5);
-      dev.compose.place = {
-        // A selector cut short would name another element.
-        path: typeof raw.path === 'string' && raw.path.length <= DEV_PLACE_MAX.path ? raw.path : '',
-        x: share(raw.x),
-        y: share(raw.y),
-        label,
-        detail: typeof raw.detail === 'string' ? raw.detail.slice(0, DEV_PLACE_MAX.detail) : '',
-      };
-      syncDevCompose(dev.compose);
+    if (!raw || !label) return;
+    const views = noteViews();
+    if (!views) {
+      toast('Não foi possível abrir os comentários. Recarregue a página.');
+      return setNoting(false);
     }
-    stopPointing(true);
+    // A box with something in it stays where it is.
+    if (writingNote()) return;
+    const share = (v: unknown): number => (typeof v === 'number' && v >= 0 && v <= 1 ? v : 0.5);
+    notes.at = {
+      // A selector cut short would name another element.
+      path: typeof raw.path === 'string' && raw.path.length <= DEV_PLACE_MAX.path ? raw.path : '',
+      x: share(raw.x),
+      y: share(raw.y),
+      label: label === 'the page' ? 'a página' : label,
+      detail: typeof raw.detail === 'string' ? raw.detail.slice(0, DEV_PLACE_MAX.detail) : '',
+    };
+    noteSpot().said.textContent = '';
+    const at = isObj(m.at) && Number.isFinite(m.at.x) && Number.isFinite(m.at.y) ? { x: m.at.x as number, y: m.at.y as number } : null;
+    const { path, x, y } = notes.at;
+    setNotesPlaced({ ...notes.placed, composer: at });
+    views.compose({ path, x, y }, at, notes.at.label, notes.at.detail);
+    drawNoteBar();
+    layoutDev();
+    tellNotes();
+  }
+
+  function setNotesPlaced(map: Record<string, Point>): void {
+    notes.placed = map;
+    notes.views?.setPlaced(map);
+  }
+
+  /** Where the page has each of the notes it was told of (viewport points; null: not there now). */
+  function onNotesPlaced(raw: unknown): void {
+    const out: Record<string, Point> = {};
+    const map = isObj(raw) ? raw : {};
+    for (const { id } of notePins()) {
+      const v = Object.hasOwn(map, id) ? map[id] : null;
+      out[id] = v && typeof v === 'object' && Number.isFinite(v.x) && Number.isFinite(v.y) ? { x: v.x, y: v.y } : null;
+    }
+    setNotesPlaced(out);
+  }
+
+  /** The notes with a place, and the one being written, while the panel is there to go with them. */
+  function notePins(): { id: string; anchor: { path: string; x: number; y: number } }[] {
+    if (!devShown() || !(dev.open || notes.on || notes.views?.open())) return [];
+    const at = ({ path, x, y }: DevNotePlace): { path: string; x: number; y: number } => ({ path, x, y });
+    const all = notes.last ? [...notes.last.open, ...notes.last.history] : [];
+    return [...all.flatMap((note) => (note.place ? [{ id: note.id, anchor: at(note.place) }] : [])), ...(notes.at ? [{ id: 'composer', anchor: at(notes.at) }] : [])];
+  }
+
+  /** Tells the page the notes it places, and whether one is being placed; `reveal`: one to bring into view. */
+  function tellNotes(reveal = ''): void {
+    const pins = notePins();
+    // Nothing to say to a page that was told nothing.
+    if (!notes.told && !notes.on && !pins.length) return;
+    const message = { __open_artifacts_notes: true, on: notes.on, ...(notes.on ? { nonce: notes.nonce } : {}), pins };
+    const told = JSON.stringify(message);
+    if (told === notes.told && !reveal) return;
+    notes.told = told;
+    toPage(reveal ? { ...message, reveal } : message);
+  }
+
+  /** The notes were read: their pins, the button, and the forms' pictures follow. */
+  function tookNotes(out: DevNotes): void {
+    notes.last = out;
+    if (dev.comment) dev.comment.hidden = out.write !== 'yes';
+    // Only on a change: a form's own redraw would take the focus from a button in it.
+    for (const made of [dev.compose, notes.spot]) {
+      if (!made || made.photosOn === (out.photos === true)) continue;
+      made.photosOn = !made.photosOn;
+      syncDevCompose(made);
+    }
+    const all = [...out.open, ...out.history].filter((note) => note.place);
+    if (all.length || notes.views) {
+      noteViews()?.setThreads(
+        all.map((note) => ({
+          id: note.id,
+          anchor: { path: note.place!.path, x: note.place!.x, y: note.place!.y },
+          label: note.place!.label,
+          resolved: note.status === 'fixed',
+          agent: null,
+          messages: [{ id: note.id, author: { kind: 'person', name: 'Você' }, text: note.text, at: note.createdAt ? new Date(note.createdAt).toISOString() : '' }],
+        })),
+      );
+    }
+    tellNotes();
+  }
+
+  /** The notes, or the status of the answer that refused them (0: no answer, or not the notes). */
+  async function readNotes(): Promise<DevNotes | number> {
+    try {
+      const r = await fetch(api('dev/notes'), { credentials: 'same-origin' });
+      if (!r.ok) return r.status;
+      const out = (await r.json()) as DevNotes;
+      return out && Array.isArray(out.open) && Array.isArray(out.history) ? out : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * Reads the notes. Two reads can be on their way at once and answer in any order: one that began before the read last
+   * taken changes nothing, and what is known since is given in its place. Null: this viewer may not (any more).
+   */
+  async function takeNotes(): Promise<DevNotes | number | null> {
+    const n = ++notes.read;
+    const out = await readNotes();
+    if (!devShown()) return null;
+    if (n < notes.took) return notes.last;
+    if (out === 403) {
+      devRefused();
+      return null;
+    }
+    if (typeof out === 'number') return out;
+    notes.took = n;
+    tookNotes(out);
+    return out;
+  }
+
+  /** Reads the notes again for their pins, and for the list where it is shown. */
+  async function refreshNotes(): Promise<void> {
+    const out = await takeNotes();
+    if (out === null || typeof out === 'number') return;
+    if (dev.open && dev.tab === 'notas' && dev.drawn) drawDevNotes(out);
+  }
+
+  /** What a note's card on the page says under its words: where it stands, its pictures and the agent's words. */
+  function devNoteCard(id: string): HTMLElement {
+    const box = devEl('div', 'dev-slot');
+    const note = notes.last && [...notes.last.open, ...notes.last.history].find((one) => one.id === id);
+    if (!note) return box;
+    const status = devEl('p', 'dev-meta');
+    status.append(devEl('b', 'dev-status', DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new));
+    box.append(status, ...devNoteMade(note));
+    return box;
+  }
+
+  /** Shows a note where it is on the page, with its card. */
+  function showNote(id: string): void {
+    setNoting(false);
+    setMode(false);
+    notes.from = '';
+    if (notes.views?.active() !== id) notes.views?.close();
+    notes.from = id;
+    if (!noteViews()?.reveal(id)) toast('Não foi possível mostrar o comentário na página.');
   }
 
   /** Adds pictures to the note being written. One that cannot be taken is left out, and it is said why. */
@@ -3423,7 +3666,7 @@ type Any = any;
     for (const file of files) {
       if (!DEV_PHOTO_TYPES.includes(file.type)) why = 'Só entram fotos PNG, JPEG, GIF ou WebP.';
       else if (file.size > DEV_PHOTO_BYTES) why = 'Uma foto pode ter no máximo 20 MB.';
-      else if (made.photos.length >= DEV_PHOTOS_MAX) why = `Uma nota leva no máximo ${DEV_PHOTOS_MAX} fotos.`;
+      else if (made.photos.length >= DEV_PHOTOS_MAX) why = `Um comentário leva no máximo ${DEV_PHOTOS_MAX} fotos.`;
       else made.photos.push({ file, url: URL.createObjectURL(file), id: '', state: '' });
     }
     made.said.textContent = why;
@@ -3481,25 +3724,23 @@ type Any = any;
       }
       photo.state = photo.id ? 'Enviada' : '';
       if (photo.id) continue;
-      made.said.textContent = `Não foi possível enviar a foto ${i + 1}. A nota ainda não foi gravada: tente de novo ou remova a foto.`;
+      made.said.textContent = `Não foi possível enviar a foto ${i + 1}. O comentário ainda não foi gravado: tente de novo ou remova a foto.`;
       return false;
     }
     return true;
   }
 
-  /** Writes the note. What the server refuses is said below the field, and nothing typed is lost. */
-  async function sendDevNote(made: DevCompose): Promise<void> {
-    if (made.sending) return;
+  /** Writes the comment; its id, or null. What the server refuses is said below the field, and nothing typed is lost. */
+  async function sendDevNote(made: DevCompose): Promise<string | null> {
+    if (made.sending) return null;
     const text = made.field.value.trim();
     if (!text) {
       made.said.textContent = 'Escreva o que está errado antes de enviar.';
       made.field.focus();
-      return;
+      return null;
     }
     const hadFocus = devHasFocus();
-    // Still asking for its place (the panel stays in view meanwhile): the note goes without one, and a place chosen
-    // later must not land in the next note.
-    stopPointing(false);
+    let id = '';
     made.sending = true;
     syncDevCompose(made);
     drawDevPhotos(made);
@@ -3517,7 +3758,8 @@ type Any = any;
       try {
         const r = await fetch(api('dev/notes'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ key: made.tried.key, ...words }) });
         status = r.status;
-        if (!r.ok) code = String(((await r.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code ?? '');
+        if (r.ok) id = String(((await r.json().catch(() => null)) as { id?: unknown } | null)?.id ?? '');
+        else code = String(((await r.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code ?? '');
       } catch {
         status = 0;
       }
@@ -3532,9 +3774,10 @@ type Any = any;
     if (status === 200 || status === 409) made.tried = null;
     syncDevCompose(made);
     if (status === 403 && code !== 'not_granted') {
-      made.said.textContent = 'A nota não foi enviada.';
+      made.said.textContent = 'O comentário não foi enviado.';
       drawDevPhotos(made);
-      return devRefused();
+      devRefused();
+      return null;
     }
     if (status === 200) {
       made.field.value = '';
@@ -3542,22 +3785,24 @@ type Any = any;
     } else drawDevPhotos(made);
     if (!uploaded) {
       if (hadFocus && document.activeElement === dev.panel) made.field.focus();
-      return;
+      return null;
     }
     made.said.textContent =
       status === 200
-        ? 'Nota enviada.'
+        ? 'Comentário enviado.'
         : status === 403
-          ? 'Este artefato não deixa gravar notas por aqui.'
+          ? 'Este artefato não deixa gravar comentários por aqui.'
           : code === 'photo_refused'
-            ? 'Uma foto não foi aceita, e a nota ainda não foi gravada. Tente de novo (as fotos sobem outra vez) ou remova a foto.'
+            ? 'Uma foto não foi aceita, e o comentário ainda não foi gravado. Tente de novo (as fotos sobem outra vez) ou remova a foto.'
           : status === 400 || status === 413
-            ? 'Essa nota não pôde ser gravada: está vazia ou é longa demais.'
-            : 'Não foi possível enviar a nota. Tente de novo.';
-    if (!dev.open || dev.tab !== 'notas') return;
+            ? 'Esse comentário não pôde ser gravado: está vazio ou é longo demais.'
+            : 'Não foi possível enviar o comentário. Tente de novo.';
+    // The box on the page reads them again itself.
+    if (made === notes.spot || !dev.open || dev.tab !== 'notas') return status === 200 ? id : null;
     // Back to the field, unless the person moved on inside the panel meanwhile.
     if (hadFocus && document.activeElement === dev.panel) made.field.focus();
     if (status === 200 || status === 403) void loadDev();
+    return status === 200 ? id : null;
   }
 
   /** One note: what the owner wrote, where it stands, how the agent read it and what it did. All of it as text. */
@@ -3565,16 +3810,38 @@ type Any = any;
     const row = devEl('li', 'dev-card');
     const when = note.createdAt ? devWhen(note.createdAt) : '';
     const head = devEl('p', 'dev-meta');
-    head.append(devEl('b', `dev-status dev-status-${note.status}`, DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new), when ? ` · escrita em ${when}` : '');
+    head.append(devEl('b', `dev-status dev-status-${note.status}`, DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new), when ? ` · escrito em ${when}` : '');
     row.append(head, devEl('p', 'dev-detail', note.text));
     if (note.place) {
-      const where = devEl('p', 'dev-place');
-      where.append(devEl('b', '', 'Onde: '), note.place.label);
-      row.append(where);
+      row.append(devWhere(note.id, note.place.label, () => showNote(note.id), row));
     }
+    row.append(...devNoteMade(note));
+    return row;
+  }
+
+  /** Where on the page a comment is: a button that shows it there, as a click anywhere on its card does. */
+  function devWhere(id: string, label: string, show: () => void, row: HTMLElement): HTMLElement {
+    const where = devEl('p', 'dev-place');
+    const go = devKeep(devEl('button', 'dev-where', label) as HTMLButtonElement, `where:${id}`);
+    go.type = 'button';
+    go.title = 'Mostrar na página';
+    go.setAttribute('aria-label', `Mostrar na página: ${label}`);
+    where.append(devEl('b', '', 'Onde: '), go);
+    row.className += ' dev-goes';
+    row.addEventListener('click', (ev) => {
+      // A picture opens itself, and words being selected are not a click.
+      if ((ev.target as Element | null)?.closest?.('a') || window.getSelection?.()?.toString()) return;
+      show();
+    });
+    return where;
+  }
+
+  /** What came with a comment and what became of it: its pictures, how the agent read it, what it did and when. */
+  function devNoteMade(note: DevNote): HTMLElement[] {
+    const parts: HTMLElement[] = [];
     if (note.photos.length) {
       const strip = devEl('ul', 'dev-photos');
-      strip.setAttribute('aria-label', 'Fotos da nota');
+      strip.setAttribute('aria-label', 'Fotos do comentário');
       note.photos.forEach((id, i) => {
         const link = devEl('a', '') as HTMLAnchorElement;
         link.href = new URL(`_blob/${encodeURIComponent(id)}`, location.href).href;
@@ -3582,13 +3849,13 @@ type Any = any;
         link.rel = 'noopener';
         const img = devEl('img', '') as HTMLImageElement;
         img.src = link.href;
-        img.alt = `Foto ${i + 1} da nota (abre em outra aba)`;
+        img.alt = `Foto ${i + 1} do comentário (abre em outra aba)`;
         link.append(img);
         const item = devEl('li', 'dev-photo');
         item.append(link);
         strip.append(item);
       });
-      row.append(strip);
+      parts.push(strip);
     }
     for (const [label, text] of [
       ['Entendi assim: ', note.understood],
@@ -3597,10 +3864,22 @@ type Any = any;
       if (!text) continue;
       const line = devEl('p', 'dev-detail dev-reply');
       line.append(devEl('b', '', label), text);
-      row.append(line);
+      parts.push(line);
     }
     const at = note.statusAt ? devWhen(note.statusAt) : '';
-    if (at) row.append(devEl('p', 'dev-meta', `O agente atualizou em ${at}`));
+    if (at) parts.push(devEl('p', 'dev-meta', `O agente atualizou em ${at}`));
+    return parts;
+  }
+
+  /** One of the page's own comments, among the owner's: whose, its words, and where; its thread opens on the page. */
+  function devThreadRow(thread: PageThread): HTMLElement {
+    const row = devEl('li', 'dev-card');
+    const [first, ...more] = thread.messages;
+    const at = Date.parse(first?.at ?? '');
+    const head = devEl('p', 'dev-meta');
+    head.append(devEl('b', 'dev-status', thread.resolved ? 'Resolvido' : 'Aberto'), [first?.author?.name ? ` · de ${first.author.name}` : '', Number.isFinite(at) ? ` · escrito em ${devWhen(at)}` : '', more.length ? ` · ${more.length} ${more.length === 1 ? 'resposta' : 'respostas'}` : ''].join(''));
+    row.append(head, devEl('p', 'dev-detail', first?.text ?? ''));
+    row.append(devWhere(thread.id, thread.label || 'a página', () => void needUi()?.show(thread.id), row));
     return row;
   }
 
@@ -3609,22 +3888,32 @@ type Any = any;
     if (!dev.body) return;
     const at = document.activeElement;
     const inHistory = devHasFocus() && (at as HTMLElement | null)?.id === 'devHistory';
+    // The form is drawn once: only what is in the lists loses the focus to a new drawing.
+    const was = !dev.compose?.form.contains(at) && !inHistory ? devFocused() : null;
+    for (const key of [...dev.keys.keys()]) if (key.startsWith('where:')) dev.keys.delete(key);
     const first = !dev.drawn;
-    const total = out.total ?? { open: out.open.length, history: out.history.length };
-    const count = total.open === 0 ? 'Nenhuma nota aberta.' : total.open === 1 ? '1 nota aberta.' : `${total.open} notas abertas.`;
-    const lists: HTMLElement[] = [devState(`${count}${out.open.length < total.open ? ` Mostrando as ${out.open.length} mais novas.` : ''}`)];
-    if (out.open.length) {
+    // One list: the page's own comments, where it has them, are among the owner's, by time.
+    const threads = session?.comments?.available ? comments.threads.filter((t) => t.messages.length) : [];
+    const total = { ...(out.total ?? { open: out.open.length, history: out.history.length }) };
+    total.open += threads.filter((t) => !t.resolved).length;
+    total.history += threads.filter((t) => t.resolved).length;
+    const rows = (list: readonly DevNote[], resolved: boolean): HTMLElement[] =>
+      [...list.map((note) => ({ at: note.createdAt ?? 0, row: devNoteRow(note) })), ...threads.filter((t) => t.resolved === resolved).map((t) => ({ at: Date.parse(t.messages[0]!.at) || 0, row: devThreadRow(t) }))].sort((a, b) => b.at - a.at).map((one) => one.row);
+    const [open, history] = [rows(out.open, false), rows(out.history, true)];
+    const count = total.open === 0 ? 'Nenhum comentário aberto.' : total.open === 1 ? '1 comentário aberto.' : `${total.open} comentários abertos.`;
+    const lists: HTMLElement[] = [devState(`${count}${open.length < total.open ? ` Mostrando os ${open.length} mais novos.` : ''}`)];
+    if (open.length) {
       const list = devEl('ul', 'dev-cards');
-      list.append(...out.open.map(devNoteRow));
+      list.append(...open);
       lists.push(list);
     }
     let toggle: HTMLButtonElement | null = null;
-    if (out.history.length) {
+    if (history.length) {
       const list = devEl('ul', 'dev-cards');
       list.id = 'devHistoryList';
       list.hidden = !dev.history;
-      list.append(...out.history.map(devNoteRow));
-      const button = (toggle = devEl('button', 'dev-more', `Histórico: notas consertadas (${total.history})`) as HTMLButtonElement);
+      list.append(...history);
+      const button = (toggle = devEl('button', 'dev-more', `Histórico: comentários resolvidos (${total.history})`) as HTMLButtonElement);
       button.id = 'devHistory';
       button.type = 'button';
       button.setAttribute('aria-expanded', String(dev.history));
@@ -3651,16 +3940,12 @@ type Any = any;
       const head =
         out.write === 'yes'
           ? (dev.compose ??= makeDevCompose()).form
-          : devEl('p', 'dev-locked', out.write === 'no_db' ? 'Aqui não dá para escrever notas: este artefato não tem banco de dados ligado (db). Peça ao agente para ligar.' : 'Você pode ler as notas, mas as regras deste artefato não deixam você escrever.');
+          : devEl('p', 'dev-locked', out.write === 'no_db' ? 'Aqui não dá para escrever comentários: este artefato não tem banco de dados ligado (db). Peça ao agente para ligar.' : 'Você pode ler os comentários, mas as regras deste artefato não deixam você escrever.');
       fillDev(head, box);
       if (inBody) dev.panel?.focus();
     }
-    // Only on a change: the form's own redraw would take the focus from a button in it.
-    if (dev.compose && dev.compose.photosOn !== (out.photos === true)) {
-      dev.compose.photosOn = !dev.compose.photosOn;
-      syncDevCompose(dev.compose);
-    }
     if (inHistory) (toggle ?? dev.panel)?.focus({ preventScroll: true });
+    else if (!first) devRefocus(was);
   }
 
   /** Reads the notes and draws them; a read started after this one draws instead. */
@@ -3668,16 +3953,9 @@ type Any = any;
     const n = ++dev.read;
     if (!dev.open || !dev.body) return;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
-    let out: DevNotes | number = 0;
-    try {
-      const r = await fetch(api('dev/notes'), { credentials: 'same-origin' });
-      out = r.ok ? ((await r.json()) as DevNotes) : r.status;
-    } catch {
-      out = 0;
-    }
-    if (n !== dev.read) return;
-    if (out === 403) return devRefused();
-    if (typeof out === 'number' || !out || !Array.isArray(out.open) || !Array.isArray(out.history)) return drawDevError();
+    const out = await takeNotes();
+    if (n !== dev.read || out === null) return;
+    if (typeof out === 'number') return drawDevError();
     drawDevNotes(out);
   }
 
@@ -3785,7 +4063,14 @@ type Any = any;
   function devRefused(): void {
     if (session) delete session.dev;
     // What the person typed is kept, out of the page: it is there again if the panel comes back.
-    stopPointing(false);
+    setNoting(false);
+    notes.views?.close();
+    // Nothing read before counts, and what the page shows of it goes now, without waiting for the page to answer.
+    notes.took = ++notes.read;
+    notes.last = null;
+    notes.views?.setThreads([]);
+    setNotesPlaced({});
+    tellNotes();
     syncDev();
   }
 
@@ -3874,7 +4159,9 @@ type Any = any;
 
   $('problemReload').onclick = () => {
     hideProblem();
-    reloadPage(ver);
+    // No session yet: it failed, and there is no page to load again. Start over, which ends in the page or this card.
+    if (session) reloadPage(ver);
+    else void start();
   };
   $('problemAgent').onclick = async () => {
     const b = $<HTMLButtonElement>('problemAgent');
@@ -3888,12 +4175,12 @@ type Any = any;
     // in the Dev panel, or with the panel over the whole page, it then closes it and gives the focus back to its button;
     // anywhere else, as before.
     if (ev.key === 'Escape' && dev.drag) endDevDrag(false);
-    else if (ev.key === 'Escape' && dev.pointing) stopPointing(true);
+    else if (ev.key === 'Escape' && (notes.on || notes.views?.open())) escapeNotes();
     else if (ev.key === 'Escape' && (devHasFocus() || dev.covers)) {
       if (!ev.defaultPrevented && !ev.isComposing && ev.keyCode !== 229) dismissDev(true);
     }
     else if (ev.key === 'Escape') onEscape();
-    else if (session?.comments?.available && !document.fullscreenElement && isCommentShortcut(ev)) {
+    else if ((session?.comments?.available || devShown()) && !document.fullscreenElement && isCommentShortcut(ev)) {
       ev.preventDefault();
       if (!ev.repeat) toggleCommentsByKey(false);
     } else if (session && !document.fullscreenElement && isCommentShortcut(ev, 'I')) {
@@ -3924,7 +4211,7 @@ type Any = any;
 
   // ---- start --------------------------------------------------------------------------------------------------------
 
-  void (async () => {
+  async function start(): Promise<void> {
     try {
       const r = await fetch(api('session'), { credentials: 'same-origin' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -3954,5 +4241,6 @@ type Any = any;
     for (const m of early) fromOuter(m as ShellToPage);
     // After the outer Shell's early hello: where its bar has the Dev button, this shell's own is never shown.
     syncDev();
-  })();
+  }
+  void start();
 })();

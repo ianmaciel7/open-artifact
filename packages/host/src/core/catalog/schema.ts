@@ -544,6 +544,13 @@ export const MIGRATIONS: readonly Migration[] = [
       'ALTER TABLE archive_import_requests ADD COLUMN committed_at TEXT',
     ],
   },
+  {
+    version: 25,
+    name: 'folder-instructions',
+    // The folder owner's text for every artifact in a folder. A new column, null for every folder there is: an earlier
+    // release reads and writes folders as before and leaves it alone, so going back needs no change here.
+    statements: ['ALTER TABLE folders ADD COLUMN instructions TEXT'],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

@@ -1226,7 +1226,8 @@ at a file that exists in this repository.
   inner shell at `/snapshot/<one-time credential>/` (`FrameSite.beginSnapshot`, claimed only while the visit lasts):
   a viewer of its own with the owner's level whose calls pass a read list (`SNAPSHOT_READS`) and are refused
   otherwise, with a quiet event stream (`hello` only, never the core's `connect()`: no peer, no reload). The shell
-  marks `<html data-open-artifacts-shell="revealed|problem">`, which is what the camera waits for. Pictures go to
+  marks `<html data-open-artifacts-shell="revealed|problem">`, which is what the camera waits for; until then
+  `shell.html` says "Loading the page…" (the Shell's cover is gone at the first report, before the page). Pictures go to
   `<root>/_agent/snapshots/`, which is never served, archived, duplicated, synced or counted as content.
   A hosted site takes no pictures; its MCP answers `snapshot` with an address (`core/mcp/tools.ts`, `#snapshotLink`: a
   page token with `s: 1`). For a `page` artifact both frame engines place that token as `snapshotViewer()` (`core.ts`):
@@ -1616,7 +1617,10 @@ How the person has it is kept in that origin's `localStorage` (`open-artifacts.d
 `bridge.ts` closes the Chat pane or the panel when the other opens; on a page with the panel the Chat draft
 outlives its pane (`ask-draft.ts`). The button only places the panel; who may read and answer is the frame server's rule
 (`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`; the owner's notes, `frame/dev-notes.ts`:
-`GET` and `POST api/frame/dev/notes`). The panel's counters come from the same reads: the `total` of the open questions
+`GET` and `POST api/frame/dev/notes`). The notes' pins, box and card on the page are the
+comment views (`client/comments-ui/main.tsx`) mounted a second time, in `#notes-ui`: the shell tells the page which places
+to follow and whether the next click is one (`__open_artifacts_notes`), and the page answers with `__open_artifacts_note_at`
+and `__open_artifacts_notes_placed`; no comment thread is made. The panel's counters come from the same reads: the `total` of the open questions
 and the `counts` by status of `GET api/frame/dev/andamento` (whole, where `items` is cut). Its colours, sizes and controls
 are the Shell's (`packages/ui` `styles.css` and `button.tsx`) copied into `client/shell.css`, whose document does not load
 that package; a test compares the colours. The Shell covers the frame while its document loads and lifts the cover on the page's
@@ -1637,7 +1641,7 @@ storage is keyed by that id (the whiteboard keeps its camera, saved copy, load m
 
 ### Hosted MCP folder operations
 
-Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
+Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders, set_instructions) only when requested. A folder's instructions (its owner's text for every artifact in it) come with folder and artifact reads and creates as `folder_instructions`, labelled with who wrote them (`packages/protocol/src/folder-instructions.ts`); `set_instructions` writes those of a private folder. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
 
 The Linux Check workflow offers a manual `visual_audit` input for Chromium checks on synthetic Design fixtures. The runner uses a local type server, not a deployment or a signed-in browser.
 

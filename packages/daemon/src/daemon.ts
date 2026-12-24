@@ -1009,6 +1009,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       workspaceFoldersOnly: options.workspaceFoldersOnly === true,
       viewUrl: (id) => this.viewUrl(id),
       libraryFolder: (id) => this.folders.get(id) !== null,
+      folderInstructionsOf: (id) => this.folders.instructionsFor(this.store.get(id)?.folderId),
       folderPathOf: (id) => this.folders.pathOf(this.store.get(id)?.folderId),
       created: (record) => this.folderShares.created(record),
       snapshotLink: (record) => this.shares.snapshotLink(record),
@@ -4174,7 +4175,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         if (body.follow !== undefined) this.folderShares.checkFollow(body.follow, caller);
         const record = this.folders.update(
           String(body.id ?? ''),
-          { name: body.name, pinned: body.pinned, description: body.description, home: body.home, refs: body.refs, checkpoint: body.checkpoint, follow: body.follow },
+          { name: body.name, pinned: body.pinned, description: body.description, instructions: body.instructions, home: body.home, refs: body.refs, checkpoint: body.checkpoint, follow: body.follow },
           body.etag,
         );
         this.folderShares.personChanged([record.id], caller);

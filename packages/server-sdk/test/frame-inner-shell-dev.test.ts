@@ -15,12 +15,12 @@
  * for another: either POSTs `{id, answer, if_match}` once, and the list is read again. What the server refuses is said
  * (or takes the panel away), and nothing typed is lost while the list is drawn again.
  *
- * "Notas" is where the owner writes what is wrong: a form that POSTs `{text}` once, kept as it is while the notes are
+ * "Comentários" is where the owner writes what is wrong, there or on the page (the comment views, faked here): a form that POSTs `{text}` once, kept as it is while the notes are
  * read again, and no form (with the reason) where the server says no note can be written. Each note shows where it
  * stands and what the agent said; a fixed one is in the folded history.
  *
- * The panel is docked beside the page: what it takes is asked of the document as `--dock-left` / `--dock-right`, its edge
- * is a separator (pointer, arrows, Home, End, double click), and its width, side, text size, tab and whether it is open
+ * The panel is docked beside the page: what it takes is asked of the document as `--dock-right`, its edge
+ * is a separator (pointer, arrows, Home, End, double click), and its width, tab and whether it is open
  * are kept for the artifact on this device. That the page then really gets narrower is e2e/page-dev-panel.test.mjs's.
  *
  * The panel has three tabs and opens on the first, "Para você", or on the one it was closed on. "Andamento" reads the agent's work (one GET of
@@ -246,6 +246,8 @@ const WAIT = 4000;
 const OUTER = 'http://127.0.0.1:5000';
 
 interface ShellOptions {
+  /** The comment views' bundle (comments.js); none: it did not load. */
+  views?: Views;
   dev?: { duvidas: boolean };
   snapshot?: boolean;
   duvidas?: Route;
@@ -411,6 +413,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
       return { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
     },
   });
+  if (opts.views) win.__openArtifactsFrameComments = { mount: opts.views.mount };
   win.window = win;
   win.self = win;
   win.top = win;
@@ -468,6 +471,70 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     event: (m) => sockets.at(-1)?.onmessage?.({ data: JSON.stringify(m) }),
     until,
   };
+}
+
+/** Stands in for the comment views (comments-ui/main.tsx): what the shell gave them, and the person's part. */
+interface Views {
+  mount: (host: El, bridge: Any, options: Any) => Any;
+  host: El | null;
+  bridge: Any;
+  options: Any;
+  threads: Any[];
+  placed: Any;
+  draft: Any;
+  text: string;
+  active: string | null;
+  /** The person sends the box's words; whether they were written. */
+  send(text: string): Promise<boolean>;
+}
+function fakeViews(): Views {
+  const views: Views = {
+    host: null, bridge: null, options: null, threads: [], placed: {}, draft: null, text: '', active: null,
+    mount(host, bridge, options) {
+      assert.equal(views.host, null, 'mounted once');
+      Object.assign(views, { host, bridge, options });
+      const set = (draft: Any, active: string | null): void => {
+        const was = { draft: views.draft, active: views.active };
+        Object.assign(views, { draft, active }, draft ? {} : { text: '' });
+        if (was.active !== active) bridge.activeChanged(active);
+        if ((was.draft === null) !== (draft === null)) bridge.composingChanged(draft !== null);
+      };
+      return {
+        setThreads: (threads: Any[]) => void (views.threads = JSON.parse(JSON.stringify(threads))),
+        setPlaced: (placed: Any) => void (views.placed = JSON.parse(JSON.stringify(placed))),
+        compose: (anchor: Any, at: Any, label: string, detail: string) => set(JSON.parse(JSON.stringify({ anchor, at, label, detail })), null),
+        reveal: (id: string) => {
+          if (!views.threads.some((t) => t.id === id)) return false;
+          bridge.reveal(id);
+          set(null, id);
+          return true;
+        },
+        close: () => set(null, null),
+        outsidePress: () => undefined,
+        active: () => views.active,
+        open: () => views.draft !== null || views.active !== null,
+        draftText: () => (views.draft === null ? null : views.text),
+        sent: (id: string) => set(null, id),
+      };
+    },
+    async send(text) {
+      views.text = text;
+      const { anchor, label, detail } = views.draft;
+      try {
+        const out = await views.bridge.cap('create', { anchor, text, label, detail });
+        await views.bridge.refresh();
+        views.draft = null;
+        views.text = '';
+        views.active = out.threadId;
+        views.bridge.activeChanged(out.threadId);
+        views.bridge.composingChanged(false);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+  return views;
 }
 
 /** Answers `dev/duvidas` from a list, `size` questions a page, as the server does (the cursor is the next start). */
@@ -536,10 +603,11 @@ describe('the Dev panel: opening, the list, keyboard and focus', () => {
     assert.equal(panel.getAttribute('aria-labelledby'), 'devTitle');
     assert.equal(shell.button()!.getAttribute('aria-expanded'), 'true');
     assert.equal(state(shell), 'Carregando…', 'loading is said first');
-    assert.match(panel.textContent, /Responda no painel da página\./);
+    assert.equal(panel.byClass('dev-note')[0]!.textContent, '', 'where to answer is said with the questions');
 
     await shell.until(() => asks(shell).length === 5, 'the five questions');
     assert.equal(state(shell), '5 perguntas abertas');
+    assert.match(panel.byClass('dev-note')[0]!.textContent, /Responda no painel da página\./, 'none of these can be answered here');
     assert.deepEqual(asks(shell).map((a) => a.all().find((e) => e.tagName === 'H3')!.textContent), ['Question 1?', 'Question 2?', 'Question 3?', 'Question 4?', '<b>not markup</b>']);
     // The first: its reason, its options in order, and which one is recommended.
     const first = asks(shell)[0]!;
@@ -558,8 +626,8 @@ describe('the Dev panel: opening, the list, keyboard and focus', () => {
     assert.deepEqual(panel.byClass('dev-list')[0]!.all().filter((e) => (e.tagName === 'BUTTON' && e.className !== 'dev-toggle') || e.tagName === 'TEXTAREA' || e.tagName === 'INPUT'), []);
 
     const made = shell.fetched.slice(before);
-    assert.deepEqual(made.map((f) => f.method), ['GET', 'GET', 'GET', 'GET'], 'opening only reads');
-    assert.deepEqual(made.map((f) => f.path), ['dev/andamento', 'dev/duvidas?limit=50', 'dev/duvidas?limit=50&cursor=2', 'dev/duvidas?limit=50&cursor=4']);
+    assert.deepEqual(made.map((f) => f.method), ['GET', 'GET', 'GET', 'GET', 'GET'], 'opening only reads');
+    assert.deepEqual(made.map((f) => f.path), ['dev/andamento', 'dev/duvidas?limit=50', 'dev/notes', 'dev/duvidas?limit=50&cursor=2', 'dev/duvidas?limit=50&cursor=4']);
   });
 
   it('a confidence word it does not know says nothing, a property name of every object included', async () => {
@@ -635,6 +703,7 @@ describe('the Dev panel: none, failed, refused, and changes', () => {
     shell.button()!.click();
     await shell.until(() => state(shell) !== 'Carregando…', 'the answer');
     assert.equal(state(shell), 'Nenhuma pergunta aberta.');
+    assert.equal(shell.panel()!.byClass('dev-note')[0]!.textContent, '', 'nothing to answer: the owner is not sent elsewhere');
     assert.equal(asks(shell).length, 0);
   });
 
@@ -1111,21 +1180,43 @@ describe('the Dev panel: answering a question', () => {
     assert.deepEqual(shell.answers.map((a) => a.answer), ['Mine']);
   });
 
-  it('two answers chosen one after the other: the second waits for the first in view, and the list read again keeps it as not sent', async () => {
-    const list = { now: [1, 2].map((n) => ask(n, { sha256: SHA(n) })) };
+  it('answers chosen one after the other are all sent: the list read again after the first leaves the others waiting', async () => {
+    const list = { now: [1, 2, 3].map((n) => ask(n, { sha256: SHA(n) })) };
     const shell = await opened(list);
     picks(asks(shell)[0]!)[0]!.click();
+    again(asks(shell)[0]!).click();
     picks(asks(shell)[1]!)[1]!.click();
+    picks(asks(shell)[2]!)[0]!.click();
+    await shell.until(() => asks(shell).length === 2, 'the first one written');
+    assert.deepEqual(asks(shell).map(pressed), [['false', 'true'], ['true', 'false']], 'the choices are still marked');
+    assert.deepEqual(asks(shell).map(said), ['', '']);
+    assert.match(wait(asks(shell)[0]!), /^“Yes 2” será enviada.*Cancelar/);
+    assert.equal(shell.waits(), 2, 'both still wait, and can be taken back');
     shell.elapse();
-    await shell.until(() => asks(shell).length === 1, 'the first one written');
-    await new Promise((r) => setTimeout(r, 300));
-    assert.deepEqual(shell.answers.map((a) => a.id), ['q1']);
-    const row = asks(shell)[0]!;
-    assert.match(said(row), /^“Yes 2” não foi enviada/);
-    assert.deepEqual([pressed(row), shell.waits()], [['false', 'true'], 0]);
-    again(row).click();
-    await shell.until(() => asks(shell).length === 0, 'the second one written');
-    assert.deepEqual(shell.answers.map((a) => [a.id, a.answer]), [['q1', 'No 1'], ['q2', 'Yes 2']]);
+    await shell.until(() => asks(shell).length === 0, 'all written');
+    assert.deepEqual(shell.answers.map((a) => [a.id, a.answer]), [['q1', 'No 1'], ['q2', 'Yes 2'], ['q3', 'No 3']]);
+  });
+
+  it('chosen by keyboard and paused, it runs after the list is drawn again without the focus in its card', async () => {
+    const list = { now: [1, 2].map((n) => ask(n, { sha256: SHA(n) })) };
+    const shell = await opened(list);
+    const row = asks(shell)[1]!;
+    shell.key({ key: '1' });
+    picks(row)[0]!.focus();
+    picks(row)[0]!.click();
+    assert.equal(shell.waits(), 0);
+    // Drawn again with the focus still there: it still waits for the person to leave.
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => asks(shell)[1] !== row, 'the new list');
+    assert.equal(shell.doc.activeElement, picks(asks(shell)[1]!)[0]);
+    assert.equal(shell.waits(), 0);
+    // The focus went elsewhere without the card hearing it.
+    const close = shell.panel()!.all().find((e) => e.id === 'devClose')!;
+    close.focus();
+    const now = asks(shell)[1]!;
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => asks(shell)[1] !== now, 'the list once more');
+    assert.equal(shell.waits(), 1);
   });
 
   it('text typed while another answer is being written, then a ready answer pressed and Enviar: the text stays, and no other goes', async () => {
@@ -1172,15 +1263,6 @@ describe('the Dev panel: answering a question', () => {
         await shell.until(() => /^Não foi possível carregar/.test(state(shell)), 'the failure');
       },
       (shell) => shell.panel()!.byClass('dev-body')[0]!.all().find((e) => e.tagName === 'BUTTON')!.click(),
-    ],
-    [
-      'the list drawn again',
-      async (shell) => {
-        const before = asks(shell)[0];
-        shell.event({ t: 'db', paths: ['duvidas/q1'] });
-        await shell.until(() => asks(shell)[0] !== before, 'the new list');
-      },
-      () => undefined,
     ],
     [
       'the card scrolled away',
@@ -1495,7 +1577,7 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     const [voce, , andamento] = tabs(shell) as [El, El, El];
     assert.deepEqual(tabs(shell).map((t) => [t.tagName, t.type, t.textContent, t.getAttribute('aria-selected'), t.tabIndex]), [
       ['BUTTON', 'button', 'Para você 2', 'true', 0],
-      ['BUTTON', 'button', 'Notas', 'false', -1],
+      ['BUTTON', 'button', 'Comentários', 'false', -1],
       ['BUTTON', 'button', 'Andamento 1', 'false', -1],
     ]);
     assert.deepEqual(tabs(shell).map((t) => t.getAttribute('aria-label')), ['Para você: 2 esperando', null, 'Andamento: 1 fazendo agora']);
@@ -1808,7 +1890,7 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
         return json({ id: 'n1', createdAt: 1 });
       },
     });
-    assert.equal(state(shell), 'Nenhuma nota aberta.');
+    assert.equal(state(shell), 'Nenhum comentário aberto.');
     const at = field(shell)!;
     submit(shell).click();
     assert.match(said(shell), /Escreva o que está errado/);
@@ -1819,7 +1901,7 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     submit(shell).click();
     await shell.until(() => rows(shell).length === 1, 'the note in the list');
     assert.deepEqual(sent, [{ text: 'The button <b>jumps</b>' }], 'sent once, whatever is pressed meanwhile');
-    assert.equal(said(shell), 'Nota enviada.');
+    assert.equal(said(shell), 'Comentário enviado.');
     assert.equal(field(shell), at, 'the form is the same element');
     assert.equal(at.value, '');
     assert.equal(at.disabled, false);
@@ -1854,14 +1936,14 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     assert.match(rows(shell)[0]!.textContent, /Entendi assim: The save button moves on hover\./);
     answer = () => notes([], [note(1, { status: 'fixed', understood: 'It moves.', done: 'Removed the margin.', statusAt: Date.UTC(2026, 0, 3) })]);
     shell.event({ t: 'db', paths: ['dev_notes/n1'] });
-    await shell.until(() => state(shell) === 'Nenhuma nota aberta.', 'the note to leave the open ones');
+    await shell.until(() => state(shell) === 'Nenhum comentário aberto.', 'the note to leave the open ones');
     assert.equal(field(shell), at);
     assert.equal(at.value, 'Another one, half');
     assert.equal(shell.doc.activeElement, at, 'the focus never left the field');
 
     // It is in the history, folded until asked for, and stays unfolded when the notes are read again.
     const toggle = (): El => body(shell).all().find((e) => e.id === 'devHistory')!;
-    assert.equal(toggle().textContent, 'Histórico: notas consertadas (1)');
+    assert.equal(toggle().textContent, 'Histórico: comentários resolvidos (1)');
     assert.equal(toggle().getAttribute('aria-expanded'), 'false');
     assert.equal(rows(shell)[0]!.shown, false);
     toggle().focus();
@@ -1898,8 +1980,8 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     field(shell)!.type_('Keep me');
     for (const [s, c, why] of [
       [500, 'upstream_error', /Tente de novo/],
-      [413, 'too_large', /longa demais/],
-      [400, 'invalid_argument', /longa demais/],
+      [413, 'too_large', /longo demais/],
+      [400, 'invalid_argument', /longo demais/],
       [403, 'not_granted', /não deixa gravar/],
     ] as const) {
       [status, code] = [s, c];
@@ -1930,7 +2012,7 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     await shell.until(() => !!field(shell), 'the form again');
     assert.equal(field(shell)!.value, 'Keep me');
     assert.equal(field(shell)!.disabled, false);
-    assert.equal(said(shell), 'A nota não foi enviada.');
+    assert.equal(said(shell), 'O comentário não foi enviado.');
   });
 
   it('the same note sent again keeps its key, so it is written once; another note, or other words, has its own', async () => {
@@ -1979,7 +2061,7 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     assert.equal(chosen(shell).length, 1);
     refuse = false;
     submit(shell).click();
-    await shell.until(() => said(shell) === 'Nota enviada.', 'the note');
+    await shell.until(() => said(shell) === 'Comentário enviado.', 'the note');
     assert.deepEqual(sent.map((b) => b.photos), [[ID(1)], [ID(2)]]);
   });
 
@@ -2100,20 +2182,25 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
   // ---- a place on the page ----
 
   const PLACE = { path: '#save', x: 0.25, y: 0.5, label: 'button "Save"', detail: 'selector #save' };
+  const AT = { x: 40, y: 60 };
   const pointBar = (shell: Shell): El | undefined => shell.body.all().find((e) => e.id === 'devPointBar');
-  const asked = (shell: Shell): Any => shell.toPage.filter((m) => m.__open_artifacts_point).at(-1);
-  /** Presses "Apontar na página", the page being ready; the name of the asking. */
-  const point = (shell: Shell): string => {
+  const told = (shell: Shell): Any => shell.toPage.filter((m) => m.__open_artifacts_notes).at(-1);
+  const comment = (shell: Shell): El => shell.panel()!.all().find((e) => e.id === 'devComment')!;
+  /** Presses "Comentar na página", the page being ready; the name of the asking. */
+  const ask = (shell: Shell): string => {
     shell.fromPage({ __frame_ready: true });
-    form(shell).all().find((e) => e.id === 'devPoint')!.click();
-    assert.equal(asked(shell).on, true);
-    return asked(shell).nonce;
+    comment(shell).click();
+    assert.equal(told(shell).on, true);
+    return told(shell).nonce;
   };
+  const pick = (shell: Shell, more: Record<string, unknown> = {}): void => shell.fromPage({ __open_artifacts_note_at: true, nonce: told(shell).nonce, place: PLACE, at: AT, ...more });
 
-  it('pointing: the panel stays beside the page, the page is asked, and the place goes with the note and shows on it', async () => {
+  it('a comment on the page: the button is there on every tab, the box opens at the place, and what is sent has it', async () => {
     const sent: Any[] = [];
     let list: unknown[] = [];
+    const views = fakeViews();
     const shell = await opened({
+      views,
       notes: () => notes(list),
       note: (b) => {
         sent.push(b);
@@ -2121,107 +2208,175 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
         return json({ id: 'n1', createdAt: 1 });
       },
     });
-    field(shell)!.type_('It jumps');
-    const nonce = point(shell);
+    for (const tab of ['andamento', 'voce']) {
+      shell.panel()!.all().find((e) => e.id === `devTab-${tab}`)!.click();
+      assert.equal(comment(shell).shown, true, tab);
+    }
+    const nonce = ask(shell);
+    assert.equal(comment(shell).getAttribute('aria-pressed'), 'true');
     assert.equal(shell.panel()!.shown, true, 'it covers nothing of the page, which keeps its size');
-    assert.equal(shell.root.style['--dock-right'], '420px');
     assert.equal(pointBar(shell)!.shown, true);
     assert.equal(shell.doc.activeElement, shell.frame, 'keys go to the page');
     // Another asking's answer, or one with no name, is nothing.
-    shell.fromPage({ __open_artifacts_pointed: true, nonce: 'other', place: PLACE });
-    shell.fromPage({ __open_artifacts_pointed: true, place: PLACE });
-    assert.equal(pointBar(shell)!.shown, true);
-    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: PLACE });
-    assert.equal(shell.panel()!.shown, true);
-    assert.equal(pointBar(shell)!.shown, false);
-    assert.equal(asked(shell).on, false);
-    assert.equal((shell.doc.activeElement as El).id, 'devPoint', 'the focus is back in the form');
-    assert.equal(field(shell)!.value, 'It jumps');
-    assert.match(form(shell).textContent, /Onde: button "Save"/);
-    assert.deepEqual(posts(shell), [], 'pointing writes nothing');
-    // Late, once the asking is over: nothing.
-    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: { ...PLACE, label: 'late' } });
-    assert.doesNotMatch(form(shell).textContent, /late/);
-
-    submit(shell).click();
-    await shell.until(() => rows(shell).length === 1, 'the note');
-    assert.deepEqual(sent, [{ text: 'It jumps', place: PLACE }]);
-    assert.match(rows(shell)[0]!.textContent, /Onde: button "Save"/);
-    assert.doesNotMatch(form(shell).textContent, /Onde:/, 'the next note starts with no place');
-  });
-
-  it('pointing on a narrow window: the panel, which covers the page, steps aside and comes back', async () => {
-    const shell = await opened({ width: 500, notes: () => notes([]) });
-    const nonce = point(shell);
-    assert.equal(shell.panel()!.shown, false, 'nothing of the page is covered');
-    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: PLACE });
-    assert.equal(shell.panel()!.shown, true);
-    assert.match(form(shell).textContent, /Onde: button "Save"/);
-  });
-
-  it('pointing with the panel in view: the button pressed again, or another tab, gives it up', async () => {
-    const shell = await opened({ notes: () => notes([]) });
-    point(shell);
-    form(shell).all().find((e) => e.id === 'devPoint')!.click();
-    assert.equal(asked(shell).on, false);
-    assert.equal(pointBar(shell)!.shown, false);
-    point(shell);
+    pick(shell, { nonce: 'other' });
+    pick(shell, { nonce: undefined });
+    pick(shell, { place: { ...PLACE, label: ' ' } });
+    assert.equal(views.draft, null);
     shell.panel()!.all().find((e) => e.id === 'devTab-andamento')!.click();
-    assert.equal(asked(shell).on, false);
-    assert.equal(pointBar(shell)!.shown, false);
+    assert.equal(told(shell).on, true, 'another tab does not give it up');
+    pick(shell);
+    assert.deepEqual(views.draft, { anchor: { path: '#save', x: 0.25, y: 0.5 }, at: AT, label: 'button "Save"', detail: 'selector #save' });
+    assert.equal(pointBar(shell)!.shown, false, 'the place is chosen');
+    assert.deepEqual(told(shell).pins, [{ id: 'composer', anchor: { path: '#save', x: 0.25, y: 0.5 } }], 'the page says where the box goes as it scrolls');
+    assert.deepEqual(posts(shell), [], 'nothing is written yet');
+    assert.equal(await views.send('It jumps'), true);
+    assert.deepEqual(sent, [{ text: 'It jumps', place: PLACE }]);
+    assert.equal(told(shell).on, false, 'the page has its clicks back');
+    assert.deepEqual(told(shell).pins, [{ id: 'n1', anchor: { path: '#save', x: 0.25, y: 0.5 } }], 'and the pin stays');
+    assert.equal(views.active, 'n1');
+    // Late, once the asking is over: nothing.
+    pick(shell, { nonce });
+    assert.equal(views.draft, null);
   });
 
-  it('a note sent while its place is being asked for goes without one, and the asking is over', async () => {
-    const sent: Any[] = [];
-    const shell = await opened({ notes: () => notes([]), note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })) });
-    field(shell)!.type_('It jumps');
-    const nonce = point(shell);
-    submit(shell).click();
-    assert.equal(asked(shell).on, false);
-    assert.equal(pointBar(shell)!.shown, false);
-    await shell.until(() => field(shell)!.value === '', 'the note sent');
-    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: PLACE });
-    assert.deepEqual(sent, [{ text: 'It jumps' }]);
-    assert.doesNotMatch(form(shell).textContent, /Onde:/, 'the next note starts with no place');
+  it('the pins go where the page says while the panel is open, and a comment of the list is shown at its place', async () => {
+    const views = fakeViews();
+    const shell = await opened({ views, notes: () => notes([note(1, { place: PLACE }), note(2)], [note(3, { place: { ...PLACE, path: '#gone' }, status: 'fixed' })]) });
+    assert.deepEqual(views.threads.map((t) => [t.id, t.resolved, t.messages[0].text]), [['n1', false, 'Defect 1'], ['n3', true, 'Defect 3']]);
+    shell.fromPage({ __open_artifacts_notes_placed: true, map: { n1: { x: 5, y: 6, more: 1 }, n3: null, other: { x: 1, y: 1 } } });
+    assert.deepEqual(views.placed, { n1: { x: 5, y: 6 }, n3: null }, 'only its own notes');
+    const row = (words: string): El => rows(shell).find((r) => r.textContent.includes(words))!;
+    row('Defect 1').byClass('dev-where')[0]!.fire('click', { target: null });
+    row('Defect 1').fire('click', { target: null });
+    assert.equal(told(shell).reveal, 'n1');
+    assert.equal(told(shell).on, false, 'the next click is still the page’s');
+    assert.equal(views.active, 'n1');
+    assert.equal(row('Defect 2').byClass('dev-where').length, 0, 'one about no place goes nowhere');
+    const card = views.options.notes.card('n3') as El;
+    assert.match(card.textContent, /^Consertada/);
+    shell.key(ESC);
+    assert.equal(views.active, null, 'Esc closes the card first');
+    assert.equal(shell.panel()!.shown, true);
+    shell.panel()!.all().find((e) => e.id === 'devClose')!.click();
+    assert.deepEqual(told(shell).pins, [], 'closed, it leaves nothing on the page');
   });
 
-  it('pointing ends with Esc, Cancelar, the page’s own Esc, a reload, or the panel’s close; no place is taken and links stay shut meanwhile', async () => {
-    const shell = await opened({ notes: () => notes([]) });
+  it('a refusal (403) takes the comments off the page at once, without waiting for the page to say so', async () => {
+    const views = fakeViews();
+    let refuse = false;
+    const shell = await opened({ views, notes: () => (refuse ? json({ error: { code: 'forbidden', message: 'no' } }, 403) : notes([note(1, { place: PLACE })])) });
+    shell.fromPage({ __open_artifacts_notes_placed: true, map: { n1: { x: 5, y: 6 } } });
+    rows(shell)[0]!.fire('click', { target: null });
+    assert.equal(views.active, 'n1');
+    refuse = true;
+    shell.event({ t: 'db', paths: ['dev_notes/n1'] });
+    await shell.until(() => !shell.panel()!.shown, 'the panel to close');
+    assert.deepEqual([views.threads, views.placed, views.active], [[], {}, null]);
+    assert.deepEqual(told(shell).pins, []);
+  });
+
+  it('on a narrow window the panel, which covers the page, steps aside until the box or the card is closed', async () => {
+    const views = fakeViews();
+    const shell = await opened({ views, width: 500, notes: () => notes([note(1, { place: PLACE })]) });
+    ask(shell);
+    assert.equal(shell.panel()!.shown, false);
+    pick(shell);
+    assert.equal(shell.panel()!.shown, false, 'the box is on the page');
+    shell.key(ESC);
+    assert.equal(views.draft, null);
+    assert.equal(shell.panel()!.shown, true);
+    rows(shell)[0]!.fire('click', { target: null });
+    assert.equal(shell.panel()!.shown, false, 'the comment is seen');
+    shell.key(ESC);
+    assert.equal(shell.panel()!.shown, true);
+  });
+
+  it('it is given up with Esc, Cancelar, the page’s own Esc, the button again or the panel’s close; links stay shut meanwhile', async () => {
+    const shell = await opened({ views: fakeViews(), notes: () => notes([]) });
     const ended = (why: string): void => {
       assert.equal(pointBar(shell)!.shown, false, why);
-      assert.equal(asked(shell).on, false, why);
-      assert.doesNotMatch(form(shell).textContent, /Onde:/, why);
+      assert.equal(told(shell).on, false, why);
     };
-    point(shell);
-    shell.key(ESC);
-    ended('Esc');
-    assert.equal(shell.panel()!.shown, true, 'Esc ends the pointing, not the panel');
-    point(shell);
-    pointBar(shell)!.all().find((e) => e.tagName === 'BUTTON')!.click();
-    ended('Cancelar');
-    const nonce = point(shell);
-    shell.fromPage({ __open_artifacts_pointed: true, nonce, place: null });
-    ended('Esc in the page');
-    point(shell);
-    shell.fromPage({ __frame_connect: true });
-    ended('the page loaded again');
-    assert.equal(shell.panel()!.shown, true);
-    point(shell);
+    const ways: [string, () => void][] = [
+      ['Esc', () => shell.key(ESC)],
+      ['Cancelar', () => pointBar(shell)!.all().find((e) => e.tagName === 'BUTTON')!.click()],
+      ['Esc in the page', () => pick(shell, { place: null })],
+      ['the button again', () => comment(shell).click()],
+    ];
+    for (const [why, end] of ways) {
+      ask(shell);
+      end();
+      ended(why);
+      assert.equal(shell.panel()!.shown, true, why);
+      assert.equal(shell.doc.activeElement, comment(shell), why);
+    }
+    ask(shell);
     shell.panel()!.all().find((e) => e.id === 'devClose')!.click();
-    assert.equal(pointBar(shell)!.shown, false);
+    ended('the panel closed');
     assert.equal(shell.panel()!.shown, false);
   });
 
-  it('what the page answers is cut to the limits, and a place without a name is none', async () => {
+  it('a page loaded again keeps the box being written, and is told of it', async () => {
+    const views = fakeViews();
+    const shell = await opened({ views, notes: () => notes([]) });
+    ask(shell);
+    pick(shell);
+    views.text = 'Half a thought';
+    pick(shell, { place: { ...PLACE, path: '#other' } });
+    assert.equal(views.draft.anchor.path, '#save', 'a box with words in it stays where it is');
+    const before = shell.toPage.length;
+    shell.fromPage({ __frame_connect: true });
+    const again = shell.toPage.slice(before).find((m) => m.__open_artifacts_notes);
+    assert.equal(again.on, true);
+    assert.equal(again.pins[0].id, 'composer');
+    assert.equal(views.text, 'Half a thought');
+  });
+
+  it('what the page answers is cut to the limits; a comment refused keeps its box, says why, and goes under the same key', async () => {
     const sent: Any[] = [];
-    const shell = await opened({ notes: () => notes([]), note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })) });
-    shell.fromPage({ __open_artifacts_pointed: true, nonce: point(shell), place: { ...PLACE, label: ' ' } });
-    assert.doesNotMatch(form(shell).textContent, /Onde:/);
-    shell.fromPage({ __open_artifacts_pointed: true, nonce: point(shell), place: { path: 'p'.repeat(1001), x: 7, y: 'no', label: 'l'.repeat(900), detail: 'd'.repeat(9000), more: 1 } });
-    field(shell)!.type_('Long');
-    submit(shell).click();
-    await shell.until(() => sent.length === 1, 'the note');
+    const keys: string[] = [];
+    let ok = false;
+    const views = fakeViews();
+    const shell = await opened({ views, notes: () => notes([]), note: (b, key) => (keys.push(key), ok ? (sent.push(b), json({ id: 'n1', createdAt: 1 })) : json({ error: { code: 'x' } }, 500)) });
+    ask(shell);
+    pick(shell, { place: { path: 'p'.repeat(1001), x: 7, y: 'no', label: 'l'.repeat(900), detail: 'd'.repeat(9000), more: 1 }, at: { x: 'no' } });
+    const box = views.options.notes.composer() as El;
+    assert.equal(views.draft.at, null);
+    assert.equal(await views.send('Long'), false);
+    assert.match(box.byClass('dev-said')[0]!.textContent, /Não foi possível enviar o comentário/);
+    assert.ok(views.draft);
+    ok = true;
+    assert.equal(await views.send('Long'), true);
+    assert.equal(new Set(keys).size, 1);
     assert.deepEqual(sent[0].place, { path: '', x: 0.5, y: 0.5, label: 'l'.repeat(200), detail: 'd'.repeat(1500) });
+  });
+
+  it('pictures join the box on the page and go with its comment, not with the panel’s form', async () => {
+    const sent: Any[] = [];
+    const views = fakeViews();
+    const shell = await opened({ views, notes: () => notes([], [], { photos: true }), upload: () => json({ result: { id: ID(1) } }), note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })) });
+    ask(shell);
+    pick(shell);
+    const { files, composer } = views.options.notes;
+    files([png('a')]);
+    assert.equal((composer() as El).byClass('dev-photo').length, 1);
+    assert.equal(chosen(shell).length, 0);
+    assert.equal(await views.send('See'), true);
+    assert.deepEqual(sent, [{ text: 'See', photos: [ID(1)], place: PLACE }]);
+    assert.equal((composer() as El).byClass('dev-photo').length, 0);
+  });
+
+  it('Alt+C puts a comment on a page that declares no comments; where none can be written there is no button', async () => {
+    const shell = await opened({ views: fakeViews(), notes: () => notes([]) });
+    shell.fromPage({ __frame_connect: true });
+    assert.ok(shell.toPage.find((m) => m.__frame_init)!.__frame_init.hostKeys.length >= 2, 'the page passes the key up');
+    shell.fromPage({ __frame_ready: true });
+    shell.key({ key: 'c', code: 'KeyC', keyCode: 67, altKey: true });
+    assert.equal(told(shell).on, true);
+    shell.key({ key: 'c', code: 'KeyC', keyCode: 67, altKey: true });
+    assert.equal(told(shell).on, false);
+    const locked = await opened({ views: fakeViews(), notes: () => notes([], [], { write: 'no_db' }) });
+    assert.equal(comment(locked).shown, false);
   });
 
   it('the notes read again, well or not, leave the form and the focus in it alone', async () => {
@@ -2229,19 +2384,18 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     const shell = await opened({ notes: () => (fail ? json({ error: { code: 'upstream_error', message: 'down' } }, 500) : notes([note(1)])) });
     const at = field(shell)!;
     at.type_('Half a note');
-    shell.fromPage({ __open_artifacts_pointed: true, nonce: point(shell), place: PLACE });
-    const drop1 = form(shell).byClass('dev-place')[0]!.all().find((e) => e.tagName === 'BUTTON')!;
+    const drop1 = submit(shell);
     drop1.focus();
     let reads = shell.fetched.length;
     shell.event({ t: 'db', paths: ['dev_notes/n1'] });
     await shell.until(() => shell.fetched.length > reads, 'the read');
     await new Promise((r) => setTimeout(r, 20));
-    assert.equal(form(shell).byClass('dev-place')[0]!.all().includes(drop1), true, 'the button in focus is still there');
+    assert.equal(form(shell).all().includes(drop1), true, 'the button in focus is still there');
 
     at.focus();
     fail = true;
     shell.event({ t: 'db', paths: ['dev_notes/n1'] });
-    await shell.until(() => state(shell) === 'Não foi possível carregar as notas.', 'the failure');
+    await shell.until(() => state(shell) === 'Não foi possível carregar os comentários.', 'the failure');
     assert.equal(field(shell), at);
     assert.equal(at.value, 'Half a note');
     assert.equal(shell.doc.activeElement, at);
@@ -2259,7 +2413,7 @@ describe('the Dev panel looks as the Shell’s Chat pane does', () => {
     /** The variables of a rule's body; a colour as its numbers, however it is written. */
     const vars = (body: string): Map<string, string> => new Map([...body.matchAll(/--([\w-]+): ([^;]+);/g)].map((m) => [m[1]!.replace('open-artifacts-', ''), m[2]!.startsWith('#') ? m[2]! : m[2]!.match(/[\d.]+/g)!.join()]));
     const [light, dark] = [...css('ui', 'src', 'styles.css').matchAll(/:root[^{]*\{\s*color-scheme[^}]*\}/g)].map((m) => vars(m[0]));
-    const mine = [...css('server-sdk', 'src', 'frame', 'client', 'shell.css').matchAll(/\.dev-open, \.dev-panel, \.dev-point \{[^}]*\}/g)].map((m) => vars(m[0]));
+    const mine = [...css('server-sdk', 'src', 'frame', 'client', 'shell.css').matchAll(/\.dev-open, \.dev-panel, \.dev-point, \.dev-slot \{[^}]*\}/g)].map((m) => vars(m[0]));
     const names = { card: 'surface', soft: 'surface-2', hover: 'hover', line: 'line', fg: 'fg', muted: 'fg-muted', accent: 'accent', 'accent-fg': 'accent-fg', 'accent-soft': 'accent-soft', danger: 'danger', warning: 'warning', success: 'success' };
     assert.ok(mine.length >= 2);
     for (const [i, theirs] of [light!, dark!].entries()) for (const [name, as] of Object.entries(names)) {
@@ -2279,8 +2433,8 @@ describe('the Dev panel docked beside the page', () => {
   };
   const by = (shell: Shell, id: string): El => shell.panel()!.all().find((e) => e.id === id)!;
   const edge = (shell: Shell): El => by(shell, 'devEdge');
-  /** The room taken from the page: left, right. */
-  const dock = (shell: Shell): unknown[] => [shell.root.style['--dock-left'], shell.root.style['--dock-right']];
+  /** The room taken from the page, at its right. */
+  const dock = (shell: Shell): unknown => shell.root.style['--dock-right'];
   const press = (shell: Shell, key: string): boolean => {
     let kept = false;
     edge(shell).fire('keydown', { key, preventDefault: () => (kept = true) });
@@ -2292,18 +2446,18 @@ describe('the Dev panel docked beside the page', () => {
 
   it('opens on the right with the usual width taken from the page, says so to the page, and gives it all back closed', async () => {
     const shell = await start();
-    assert.deepEqual(dock(shell), ['0px', '0px']);
+    assert.equal(dock(shell), '0px');
     const before = pokes(shell);
     shell.button()!.click();
-    assert.deepEqual(dock(shell), ['0px', '420px']);
+    assert.equal(dock(shell), '420px');
     assert.equal(shell.panel()!.style.width, '420px');
     assert.equal(pokes(shell), before + 1, 'the page hears that its area changed');
     by(shell, 'devClose').click();
-    assert.deepEqual(dock(shell), ['0px', '0px']);
+    assert.equal(dock(shell), '0px');
     assert.equal(pokes(shell), before + 2);
   });
 
-  it('the edge is a separator with its limits: arrows, Home and End; the arrows follow the edge on either side', async () => {
+  it('the edge is a separator with its limits: arrows, Home and End; the arrows move the edge itself', async () => {
     const shell = await open();
     const at = (): string[] => ['aria-valuemin', 'aria-valuenow', 'aria-valuemax'].map((n) => edge(shell).getAttribute(n)!);
     assert.equal(edge(shell).getAttribute('role'), 'separator');
@@ -2312,7 +2466,7 @@ describe('the Dev panel docked beside the page', () => {
     assert.equal(edge(shell).tabIndex, 0);
     assert.deepEqual(at(), ['320', '420', '720']);
     assert.equal(press(shell, 'ArrowLeft'), true);
-    assert.deepEqual(dock(shell), ['0px', '444px']);
+    assert.equal(dock(shell), '444px');
     press(shell, 'ArrowRight');
     press(shell, 'Home');
     assert.deepEqual(at(), ['320', '320', '720']);
@@ -2324,10 +2478,6 @@ describe('the Dev panel docked beside the page', () => {
     assert.equal(press(shell, 'a'), false, 'any other key is not the edge’s');
     edge(shell).fire('dblclick');
     assert.deepEqual(at(), ['320', '420', '720']);
-    by(shell, 'devSide').click();
-    assert.deepEqual(dock(shell), ['420px', '0px']);
-    press(shell, 'ArrowRight');
-    assert.deepEqual(dock(shell), ['444px', '0px']);
   });
 
   it('dragging: the edge keeps the pointer, the frame takes none, the width follows and is kept when let go', async () => {
@@ -2338,19 +2488,19 @@ describe('the Dev panel docked beside the page', () => {
     assert.equal(edge(shell).captured, 7);
     assert.ok('devDragging' in shell.root.dataset);
     pointer(shell, 'pointermove', 800);
-    assert.deepEqual(dock(shell), ['0px', '480px']);
+    assert.equal(dock(shell), '480px');
     pointer(shell, 'pointermove', 700, { pointerId: 8 });
-    assert.deepEqual(dock(shell), ['0px', '480px'], 'another pointer is not the drag’s');
+    assert.equal(dock(shell), '480px', 'another pointer is not the drag’s');
     assert.equal(saved(kept).width, 420, 'nothing kept meanwhile');
     pointer(shell, 'pointermove', 760);
     pointer(shell, 'pointerup', 760);
     pointer(shell, 'lostpointercapture', 760);
     assert.ok(!('devDragging' in shell.root.dataset));
-    assert.deepEqual(dock(shell), ['0px', '520px']);
+    assert.equal(dock(shell), '520px');
     assert.equal(saved(kept).width, 520);
     assert.equal(pokes(shell), before + 1, 'the page hears of the drag once, at its end');
     pointer(shell, 'pointermove', 600);
-    assert.deepEqual(dock(shell), ['0px', '520px'], 'the drag is over');
+    assert.equal(dock(shell), '520px', 'the drag is over');
   });
 
   it('a drag that is cancelled, or given up with Esc, leaves the width and the panel as they were; a press alone changes nothing', async () => {
@@ -2359,9 +2509,9 @@ describe('the Dev panel docked beside the page', () => {
     for (const end of [() => pointer(shell, 'pointercancel', 700), () => shell.key(ESC)]) {
       pointer(shell, 'pointerdown', 860);
       pointer(shell, 'pointermove', 700);
-      assert.deepEqual(dock(shell), ['0px', '580px']);
+      assert.equal(dock(shell), '580px');
       end();
-      assert.deepEqual(dock(shell), ['0px', '420px']);
+      assert.equal(dock(shell), '420px');
       assert.equal(shell.panel()!.shown, true);
     }
     pointer(shell, 'pointerdown', 860, { button: 2 });
@@ -2371,64 +2521,43 @@ describe('the Dev panel docked beside the page', () => {
     assert.equal(saved(kept).width, 420);
   });
 
-  it('expands to the most there is and back, by name', async () => {
-    const shell = await open();
-    press(shell, 'ArrowLeft');
-    const wide = by(shell, 'devWide');
-    assert.equal(wide.title, 'Expandir o painel ao máximo');
-    wide.click();
-    assert.deepEqual(dock(shell), ['0px', '720px']);
-    assert.equal(wide.title, 'Voltar à largura anterior');
-    wide.click();
-    assert.deepEqual(dock(shell), ['0px', '444px']);
-  });
-
-  it('expand and back in a smaller window do not touch the width chosen', async () => {
+  it('at the most a smaller window has room for, a larger width chosen before stays chosen', async () => {
     const kept = new Map<string, string>();
     const shell = await open({ kept });
-    for (let i = 0; i < 10; i++) press(shell, 'ArrowLeft');
-    press(shell, 'ArrowLeft');
-    press(shell, 'ArrowRight');
+    for (let i = 0; i < 9; i++) press(shell, 'ArrowLeft');
     const chosen = saved(kept).width;
-    assert.ok(chosen > 480 && chosen < 720);
+    assert.equal(chosen, 636);
     shell.resize(800);
-    const wide = by(shell, 'devWide');
-    assert.deepEqual(dock(shell), ['0px', '480px']);
-    assert.equal(wide.title, 'Expandir o painel ao máximo', 'nobody expanded it');
-    assert.equal(wide.getAttribute('aria-disabled'), 'true', 'it is as wide as this window lets it be');
-    wide.click();
-    wide.click();
-    shell.resize(1280);
-    assert.deepEqual(dock(shell), ['0px', `${chosen}px`]);
+    assert.equal(dock(shell), '480px');
+    press(shell, 'ArrowLeft');
+    press(shell, 'End');
     assert.equal(saved(kept).width, chosen);
-    // Expanded with room for it, then given back in the smaller window.
-    wide.click();
-    shell.resize(800);
-    assert.equal(wide.title, 'Voltar à largura anterior');
-    wide.click();
     shell.resize(1280);
-    assert.deepEqual(dock(shell), ['0px', `${chosen}px`]);
+    assert.equal(dock(shell), '636px');
+    shell.resize(800);
+    press(shell, 'ArrowRight');
+    assert.equal(saved(kept).width, 456, 'one chosen here is the one chosen');
   });
 
   it('a smaller window has room for less, and the width chosen is back with the room', async () => {
     const shell = await open();
     for (let i = 0; i < 8; i++) press(shell, 'ArrowLeft');
-    assert.deepEqual(dock(shell), ['0px', '612px']);
+    assert.equal(dock(shell), '612px');
     shell.resize(800);
-    assert.deepEqual(dock(shell), ['0px', '480px']);
+    assert.equal(dock(shell), '480px');
     assert.equal(edge(shell).getAttribute('aria-valuemax'), '480');
     shell.resize(1280);
-    assert.deepEqual(dock(shell), ['0px', '612px']);
+    assert.equal(dock(shell), '612px');
   });
 
   it('a narrow window: over the page, whole, with its close button and without what needs room beside it', async () => {
     const shell = await open();
     edge(shell).focus();
     shell.resize(759);
-    assert.deepEqual(dock(shell), ['0px', '0px']);
+    assert.equal(dock(shell), '0px');
     assert.ok('narrow' in shell.panel()!.dataset);
     assert.equal(shell.panel()!.style.width, '');
-    for (const id of ['devEdge', 'devSide', 'devWide']) assert.equal(by(shell, id).shown, false, id);
+    assert.equal(edge(shell).shown, false);
     assert.equal(by(shell, 'devClose').shown, true);
     assert.equal(by(shell, 'devClose').textContent, 'Ver o app', 'the way back to the page');
     assert.match(by(shell, 'devClose').getAttribute('aria-label')!, /^Ver o app/);
@@ -2436,58 +2565,49 @@ describe('the Dev panel docked beside the page', () => {
     shell.resize(760);
     assert.equal(by(shell, 'devClose').textContent, '', 'the cross alone');
     assert.equal(by(shell, 'devClose').getAttribute('aria-label'), 'Fechar o painel Dev');
-    assert.deepEqual(dock(shell), ['0px', '420px']);
+    assert.equal(dock(shell), '420px');
     assert.equal(edge(shell).shown, true);
-  });
-
-  it('five text sizes, and no further at either end; the button pressed keeps the focus', async () => {
-    const shell = await open();
-    const size = (): string => shell.panel()!.style.fontSize;
-    assert.equal(size(), '13px');
-    const seen = [];
-    by(shell, 'devLarger').focus();
-    for (let i = 0; i < 5; i++) {
-      by(shell, 'devLarger').click();
-      seen.push(size());
-    }
-    assert.deepEqual(seen, ['15px', '17px', '19px', '19px', '19px']);
-    assert.equal(by(shell, 'devLarger').getAttribute('aria-disabled'), 'true');
-    assert.equal(shell.doc.activeElement, by(shell, 'devLarger'));
-    for (let i = 0; i < 6; i++) by(shell, 'devSmaller').click();
-    assert.equal(size(), '12px');
-    assert.equal(by(shell, 'devSmaller').getAttribute('aria-disabled'), 'true');
   });
 
   it('every button has a name, and those without words a tooltip', async () => {
     const shell = await open();
-    for (const id of ['devSmaller', 'devLarger', 'devSide', 'devWide', 'devClose']) {
+    for (const id of ['devClose']) {
       assert.ok(by(shell, id).title, id);
       assert.equal(by(shell, id).getAttribute('aria-label'), by(shell, id).title, id);
     }
     assert.ok(edge(shell).title);
   });
 
-  it('loaded again: open as it was left, with its side, width, text size and tab, and the focus not taken', async () => {
+  it('loaded again: open as it was left, with its width and tab, and the focus not taken', async () => {
     const kept = new Map<string, string>();
     const shell = await open({ kept });
     press(shell, 'ArrowLeft');
-    by(shell, 'devSide').click();
-    by(shell, 'devLarger').click();
     by(shell, 'devTab-notas').click();
 
     const again = await start({ kept });
     await again.until(() => again.panel()?.shown === true, 'the panel');
-    assert.deepEqual(dock(again), ['444px', '0px']);
-    assert.equal(again.panel()!.style.fontSize, '15px');
+    assert.equal(dock(again), '444px');
     assert.equal(by(again, 'devTab-notas').getAttribute('aria-selected'), 'true');
     assert.equal(again.doc.activeElement, null, 'the page being loaded keeps the focus');
     by(again, 'devClose').click();
 
     const closed = await start({ kept });
     assert.equal(closed.panel()!.shown, false, 'closed by the person, it stays closed');
-    assert.deepEqual(dock(closed), ['0px', '0px']);
+    assert.equal(dock(closed), '0px');
     closed.button()!.click();
-    assert.deepEqual(dock(closed), ['444px', '0px']);
+    assert.equal(dock(closed), '444px');
+  });
+
+  it('no button for the side, the text size or the most width, and what an earlier version kept of them changes nothing', async () => {
+    const kept = new Map([[KEY, JSON.stringify({ open: true, side: 'left', width: 500, wide: true, font: 4, tab: 'voce' })]]);
+    const shell = await start({ kept });
+    await shell.until(() => shell.panel()?.shown === true, 'the panel');
+    for (const id of ['devSide', 'devSmaller', 'devLarger', 'devWide']) assert.equal(shell.panel()!.all().some((e) => e.id === id), false, id);
+    assert.equal(shell.panel()!.style.fontSize, undefined, 'the text size is the stylesheet’s, from the width');
+    assert.equal(dock(shell), '500px');
+    assert.equal(shell.root.style['--dock-left'], undefined);
+    press(shell, 'ArrowLeft');
+    assert.deepEqual(Object.keys(saved(kept)).sort(), ['open', 'tab', 'width']);
   });
 
   it('loaded again on a narrow window it stays closed, not over the whole page; with room it comes back', async () => {
@@ -2528,20 +2648,19 @@ describe('the Dev panel docked beside the page', () => {
     by(shell, 'devTab-notas').click();
     by(shell, 'devTab-voce').click();
     await shell.until(() => !shell.panel()!.shown, 'the refusal');
-    assert.deepEqual(dock(shell), ['0px', '0px']);
+    assert.equal(dock(shell), '0px');
     assert.equal(saved(kept).open, true);
   });
 
   it('storage that is blocked, or holds something else, changes nothing of how it works', async () => {
     const blocked = await open({ kept: null });
     press(blocked, 'ArrowLeft');
-    assert.deepEqual(dock(blocked), ['0px', '444px']);
+    assert.equal(dock(blocked), '444px');
     for (const bad of ['{', 'null', '7', '{"open":"yes","side":"top","width":9000,"font":2.5,"tab":"x","wide":1}', '{"width":null,"font":-1}']) {
       const shell = await start({ kept: new Map([[KEY, bad]]) });
       assert.equal(shell.panel()!.shown, false, bad);
       shell.button()!.click();
-      assert.deepEqual(dock(shell), ['0px', '420px'], bad);
-      assert.equal(shell.panel()!.style.fontSize, '13px', bad);
+      assert.equal(dock(shell), '420px', bad);
       assert.equal(by(shell, 'devTab-voce').getAttribute('aria-selected'), 'true', bad);
     }
   });
