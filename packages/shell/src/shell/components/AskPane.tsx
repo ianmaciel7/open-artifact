@@ -1,7 +1,8 @@
 /**
  * The "Ask agent" pane beside the page: the owner session's state, what was
  * sent from here, and a box whose messages go to that session
- * (`artifacts.ask`).
+ * (`artifacts.ask`). It has the shape of the page's Dev panel, which stands in the same place: both take it from
+ * packages/ui panel.css (`.chat-*` here).
  *
  * On a cloud host no session owns the artifact: the pane says what the host says of the owner's agent (a linked
  * computer connected or away, an MCP client used lately, or none), and, once sent, whether it has the request now.
@@ -19,12 +20,12 @@
  * artifact there with what is in the box (`move`). So a request is never stuck with a session that is gone.
  */
 
-import { Copy, Send, X } from 'lucide-react';
+import { Copy, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
 import { Button, IconButton, isComposingKey } from '@openartifactsai/ui';
-import { OwnerBadge } from '../../components/OwnerBadge.tsx';
+import { StatusDot } from '../../components/OwnerBadge.tsx';
 import { ago, copyText } from '../../lib/format.ts';
 import { cloudAskLine } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
@@ -35,6 +36,7 @@ import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
 import { takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
 import { useBoot, useShell } from '../store.ts';
+import { ChatEdge, useChatWidth } from './ChatEdge.tsx';
 import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices } from './HandOver.tsx';
 
 type RosterOptions = {
@@ -75,7 +77,7 @@ function ChatParticipants({ artifactId, onChanged }: { artifactId: string; onCha
         <Button size="sm" disabled={busy} onClick={() => void change('disable_member', { member_id: p.id })}>Remover @{p.alias}</Button>
       </div>)}
       {options.enabled ? <label className="block">Conexão autorizada
-        <select className="block max-w-full border border-line bg-surface p-1" value={connection} onChange={(e) => {
+        <select className="chat-field mt-1 block w-full" value={connection} onChange={(e) => {
           setConnection(e.target.value);
           const picked = options.candidates.find((c) => c.ref === e.target.value);
           if (picked && !aliasEdited) setAlias(defaultAlias(picked.label));
@@ -85,7 +87,7 @@ function ChatParticipants({ artifactId, onChanged }: { artifactId: string; onCha
         </select>
       </label> : null}
       {(!options.enabled || options.candidates.length > 0) ? <label className="block">Nome da menção (sugerido pelo nome da conexão; você pode editar)
-        <input className="block max-w-full border border-line bg-surface p-1" value={alias} maxLength={32} onChange={(e) => { setAliasEdited(true); setAlias(e.target.value); }} />
+        <input className="chat-field mt-1 block w-full" value={alias} maxLength={32} onChange={(e) => { setAliasEdited(true); setAlias(e.target.value); }} />
       </label> : null}
       {options.enabled && !options.candidates.length ? <p>Nenhuma outra conexão elegível para adicionar.</p> : null}
       {(!options.enabled || options.candidates.length > 0) ? <Button size="sm" disabled={busy || !/^[a-z][a-z0-9_-]{0,31}$/i.test(alias) || (options.enabled && !connection)}
@@ -117,7 +119,7 @@ function renderInline(line: string, artifactId: string): ReactNode[] {
     if (at > last) nodes.push(line.slice(last, at));
     if (match[1] !== undefined) {
       nodes.push(
-        <code key={key++} className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[12px]">
+        <code key={key++} className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[0.9231em]">
           {match[1]}
         </code>,
       );
@@ -224,7 +226,7 @@ function TakeOverPrompt({ choices }: { choices: HandOverChoices }) {
   return (
     <div data-testid="assign-none" className="mb-3.5">
       <p className="mb-1.5 mt-0 text-xs text-fg-muted">{t('noSessionsOnline')}</p>
-      <textarea readOnly value={prompt} aria-label={t('copyTakeOver')} className="block min-h-20 w-full resize-y rounded-lg border border-line bg-surface-2 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-fg outline-none focus:border-accent" />
+      <textarea readOnly value={prompt} aria-label={t('copyTakeOver')} className="chat-field block min-h-20 w-full resize-y font-mono text-[11px] leading-relaxed" />
       <div className="mt-1.5 flex items-center gap-2">
         <Button
           size="md"
@@ -242,6 +244,16 @@ function TakeOverPrompt({ choices }: { choices: HandOverChoices }) {
       </div>
       <IdleApps choices={choices} />
     </div>
+  );
+}
+
+/** One message: whose it is, when, and where it stands, in small; then its words. */
+function MessageCard({ said, children, ...rest }: { said: ReactNode; children: ReactNode; 'data-testid'?: string }) {
+  return (
+    <li className="chat-card" {...rest}>
+      <p className="chat-kind">{said}</p>
+      {children}
+    </li>
   );
 }
 
@@ -265,8 +277,8 @@ export function AskPane() {
   const picks = local && offersHandOver(choices);
   const handsOver = picks && !owner;
   const { state, note } = useStateLines(agent, handsOver);
-  // A cloud host's agent: its own words for the dot, and "waiting for the agent" (there is no session to wait for).
-  const badgeLabel = cloudAgent && ownerStatus !== 'working' ? t(cloudAgent.state === 'online' ? 'statusConnected' : cloudAgent.state === 'none' ? 'statusNoAgent' : 'statusOffline') : undefined;
+  const size = useChatWidth(boot.id);
+  const paneId = useId();
   // The draft is not the pane's own: with a Dev panel there it outlives the pane (ask-draft.ts).
   const [draft] = useState(() => takeDraft(boot.id));
   const { text, busy, replyTo, offeredFor, note: chatStatus, handing } = useStore(draft);
@@ -412,37 +424,39 @@ export function AskPane() {
   const sendLabel = t(owner?.wakeMode === 'draft' ? 'sendToConversation' : 'sendToAgent', { agent });
   const placeholder = t(boot.empty && !owner ? 'emptyBrief' : 'askPlaceholder');
 
+  const takesOver = assignable && !!choices && !handsOver && !boot.empty;
   return (
     <aside
+      id={paneId}
       aria-label={t('messageAgent', { agent })}
-      className="flex w-[360px] max-w-full shrink-0 flex-col border-l border-line bg-surface max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-10 max-md:shadow-popup"
+      className="chat-panel"
+      data-narrow={size.width === null ? '' : undefined}
+      style={size.width === null ? undefined : { width: size.width }}
     >
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line pl-3.5 pr-1.5">
-        <span className="min-w-0 flex-1 truncate font-medium">{agent}</span>
-        <OwnerBadge state={ownerStatus} {...(badgeLabel ? { label: badgeLabel } : {})} />
+      {size.width === null ? null : <ChatEdge controls={paneId} size={size} width={size.width} />}
+      <div className="chat-head">
+        <h2>{t('ask')}</h2>
         <IconButton label={t('hideAsk')} icon={<X className="size-4" />} size="lg" onClick={() => showAsk(false)} />
       </div>
-      <div className="min-h-0 flex-1 overflow-auto p-3.5">
-        <p className="mb-1 mt-0 font-medium">{state}</p>
-        {note ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">{note}</p> : <div className="mb-3.5" />}
-        {assignable && choices && !handsOver && !boot.empty ? <TakeOverPrompt choices={choices} /> : null}
-        <ol ref={log} className="m-0 flex list-none flex-col gap-2.5 p-0">
+      <p className="chat-note">
+        <StatusDot state={ownerStatus} className="mr-1.5" />
+        <span className="text-fg">{state}</span>
+        {note ? <> · {note}</> : null}
+      </p>
+      <div className="chat-body">
+        {takesOver ? <TakeOverPrompt choices={choices} /> : null}
+        {/* Outside the list: it is no message. */}
+        {!sent.length && !chat.length && !takesOver ? <p className="chat-state">{t('chatEmpty')}</p> : null}
+        <ol ref={log} className="chat-list">
           {sent.map((message, index) => (
             <Fragment key={message.id ?? `${message.at}-${index}`}>
-              <li className="max-w-[92%] self-end whitespace-pre-wrap break-words rounded-2xl bg-surface-2 px-3 py-2 text-[13px]">
-                {message.text}
-                <span className="mt-0.5 block text-[11px] text-fg-muted">
-                  {ago(message.at)} · {t(deliveryKey(message, !!cloudAgent))}
-                </span>
-              </li>
+              <MessageCard said={`${t('youAlone')} · ${ago(message.at)} · ${t(deliveryKey(message, !!cloudAgent))}`}>
+                <div className="whitespace-pre-wrap break-words">{message.text}</div>
+              </MessageCard>
               {message.reply ? (
-                <li data-testid="ask-reply" className="max-w-[94%] self-start rounded-2xl border border-line bg-surface px-3 py-2.5 text-[13px] leading-relaxed text-fg">
+                <MessageCard data-testid="ask-reply" said={`${agent}${message.repliedAt ? ` · ${ago(message.repliedAt)}` : ''}`}>
                   <AskReplyBody text={message.reply} artifactId={boot.id} />
-                  <span className="mt-1.5 block text-[11px] text-fg-muted">
-                    {agent}
-                    {message.repliedAt ? ` · ${ago(message.repliedAt)}` : ''}
-                  </span>
-                </li>
+                </MessageCard>
               ) : null}
             </Fragment>
           ))}
@@ -455,24 +469,23 @@ export function AskPane() {
               {pendingCount > 0 ? (pendingCount === 1 ? '1 mensagem aguardando confirmação' : pendingCount + ' mensagens aguardando confirmação') : ''}
             </span>
           </div>
-          <ol aria-label="Mensagens dirigidas neste artefato" className="m-0 list-none space-y-2 p-0 pt-2">
+          <ol aria-label="Mensagens dirigidas neste artefato" className="chat-list pt-2.5">
             {chat.map((message) => {
               const self = message.sender_id === roster.self;
               const from = roster.participants.find((p) => p.id === message.sender_id);
-              return <li key={message.id} className="rounded-lg bg-surface-2 p-2 text-[13px]">
-                <span className="text-xs text-fg-muted">{message.sender_label ?? from?.label ?? 'Participante'} · {ago(message.sent_at)}{message.reply_to ? ' · Resposta' : ''}</span>
+              return <MessageCard key={message.id} said={<>{message.sender_label ?? from?.label ?? 'Participante'} · {ago(message.sent_at)}{message.reply_to ? ' · Resposta' : ''}</>}>
                 <div className="whitespace-pre-wrap break-words">{message.text}</div>
                 {self ? <span className="text-xs text-fg-muted">{message.receipts.filter((r) => r.ack_at).length}/{message.receipts.length} confirmaram</span> : null}
                 {!self && from ? <Button size="sm" disabled={busy} onClick={() => startReply(message)}>Responder</Button> : null}
                 {!self && message.receipts.some((r) => r.recipient_id === roster.self && !r.ack_at) ?
                   <Button size="sm" onClick={() => void chatRequest(boot.id, 'ack', { message_id: message.id })
                     .then(() => setReload((n) => n + 1)).catch(() => setChatStatus('Não foi possível confirmar o recebimento.'))}>Confirmar recebimento</Button> : null}
-              </li>;
+              </MessageCard>;
             })}
           </ol>
         </div> : null}
       </div>
-      <div className="p-3">
+      <div className="chat-foot">
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -480,54 +493,56 @@ export function AskPane() {
           }}
         >
           {replyTo ? <div className="mb-1 text-xs">Respondendo a uma mensagem <Button size="sm" type="button" onClick={() => { setReplyTo(null); input.current?.focus(); }}>Sair da resposta encadeada</Button></div> : null}
-          <textarea
-            ref={input}
-            rows={3}
-            value={text}
-            placeholder={placeholder}
-            aria-label={placeholder}
-            aria-invalid={tooLong || undefined}
-            aria-describedby={tooLong ? statusId : undefined}
-            // A draft that outlives the pane is not added to on its way: it goes whole once it is sent.
-            readOnly={busy && (directed || keeps)}
-            onChange={(event) => { setText(event.target.value); setCursor(event.target.selectionStart); setMenu(true); setChatStatus(''); }}
-            onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && suggestions.length && !isComposingKey(event.nativeEvent)) { event.preventDefault(); setMenu(false); return; }
-              if (event.key === 'ArrowDown' && suggestions.length && !isComposingKey(event.nativeEvent)) {
-                event.preventDefault(); document.getElementById(statusId + '-mention-0')?.focus(); return;
-              }
-              if (event.key === 'Enter' && !event.shiftKey && !isComposingKey(event.nativeEvent)) {
-                event.preventDefault();
-                // With a mention suggestion open, Enter accepts the first one and never sends the draft.
-                if (suggestions[0]) { choosePerson(suggestions[0]); return; }
-                send();
-              }
-            }}
-            className="block max-h-[40vh] min-h-[72px] w-full resize-y rounded-xl border border-line bg-surface-2 px-3 py-2.5 text-[13px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent"
-          />
-          {suggestions.length ? <ul aria-label="Sugestões de menção" className="m-0 max-h-32 list-none overflow-y-auto p-1">
-            {suggestions.map((p, i) => <li key={p.id}><Button size="sm" type="button" id={statusId + '-mention-' + i}
-              onClick={() => choosePerson(p)} onKeyDown={(event) => {
-                if (event.key === 'Escape') { event.preventDefault(); setMenu(false); input.current?.focus(); return; }
-                const next = nextMentionFocus(event.key, i, suggestions.length);
-                if (next === null) return;
-                event.preventDefault();
-                if (next < 0) input.current?.focus();
-                else document.getElementById(statusId + '-mention-' + next)?.focus();
-              }}>
-              @{p.alias} · {p.label}
-            </Button></li>)}
-          </ul> : null}
-          {picks && !directed ? null : (
-            <div className="mt-2 flex items-center gap-2">
-              <span role="status" className={`min-w-0 flex-1 text-xs ${tooLong ? 'text-danger' : 'text-fg-muted'}`}>
-                {tooLong ? <span id={statusId}>{t('askTooLong')}</span> : chatStatus || (directed && !destinations?.length ? (directedAvailable ? 'Escolha uma @menção autorizada.' : 'Mensagens dirigidas indisponíveis. O rascunho foi mantido; tire a @menção para perguntar ao agente.') : status)}
-              </span>
-              <Button type="submit" size="lg" variant="primary" disabled={!canSend} icon={<Send className="size-3.5" />}>
+          <div className="chat-answer">
+            <textarea
+              ref={input}
+              rows={1}
+              value={text}
+              placeholder={placeholder}
+              aria-label={placeholder}
+              aria-invalid={tooLong || undefined}
+              aria-describedby={tooLong ? statusId : undefined}
+              // A draft that outlives the pane is not added to on its way: it goes whole once it is sent.
+              readOnly={busy && (directed || keeps)}
+              onChange={(event) => { setText(event.target.value); setCursor(event.target.selectionStart); setMenu(true); setChatStatus(''); }}
+              onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && suggestions.length && !isComposingKey(event.nativeEvent)) { event.preventDefault(); setMenu(false); return; }
+                if (event.key === 'ArrowDown' && suggestions.length && !isComposingKey(event.nativeEvent)) {
+                  event.preventDefault(); document.getElementById(statusId + '-mention-0')?.focus(); return;
+                }
+                if (event.key === 'Enter' && !event.shiftKey && !isComposingKey(event.nativeEvent)) {
+                  event.preventDefault();
+                  // With a mention suggestion open, Enter accepts the first one and never sends the draft.
+                  if (suggestions[0]) { choosePerson(suggestions[0]); return; }
+                  send();
+                }
+              }}
+              className="chat-field"
+            />
+            {suggestions.length ? <ul aria-label="Sugestões de menção" className="m-0 max-h-32 list-none overflow-y-auto p-1">
+              {suggestions.map((p, i) => <li key={p.id}><Button size="sm" type="button" id={statusId + '-mention-' + i}
+                onClick={() => choosePerson(p)} onKeyDown={(event) => {
+                  if (event.key === 'Escape') { event.preventDefault(); setMenu(false); input.current?.focus(); return; }
+                  const next = nextMentionFocus(event.key, i, suggestions.length);
+                  if (next === null) return;
+                  event.preventDefault();
+                  if (next < 0) input.current?.focus();
+                  else document.getElementById(statusId + '-mention-' + next)?.focus();
+                }}>
+                @{p.alias} · {p.label}
+              </Button></li>)}
+            </ul> : null}
+            {picks && !directed ? null : (
+              <Button type="submit" size="lg" variant="primary" className="chat-send" disabled={!canSend}>
                 {directed ? 'Enviar para mencionados' : sendLabel}
               </Button>
-            </div>
+            )}
+          </div>
+          {picks && !directed ? null : (
+            <p role="status" className={`m-0 text-xs not-empty:mt-1.5 ${tooLong ? 'text-danger' : 'text-fg-muted'}`}>
+              {tooLong ? <span id={statusId}>{t('askTooLong')}</span> : chatStatus || (directed && !destinations?.length ? (directedAvailable ? 'Escolha uma @menção autorizada.' : 'Mensagens dirigidas indisponíveis. O rascunho foi mantido; tire a @menção para perguntar ao agente.') : status)}
+            </p>
           )}
           {/* Someone to pick: who gets it is chosen beside the button. Nobody owns it: sending is handing it over. */}
           {picks && !directed ? (
@@ -539,6 +554,7 @@ export function AskPane() {
               ) : null}
               {owner ? null : <p className="mb-1.5 mt-0 text-xs font-medium">{t('assignTo')}</p>}
               <HandOverPicker
+                inChat
                 choices={choices}
                 testid="assign"
                 request={handOverRequest}

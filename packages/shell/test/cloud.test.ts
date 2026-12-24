@@ -238,7 +238,7 @@ describe("the Ask pane on a cloud host", () => {
   });
 
   it('has every word in English and Chinese', () => {
-    const keys = ['askCloudOnline', 'askCloudOffline', 'askCloudMcp', 'askCloudNone', 'askCloudNoneOther', 'sentCloudDelivered', 'sentCloudOffline', 'sentCloudMcp', 'sentCloudNone', 'viaWaitingAgent', 'statusConnected', 'statusNoAgent'] as const;
+    const keys = ['askCloudOnline', 'askCloudOffline', 'askCloudMcp', 'askCloudNone', 'askCloudNoneOther', 'sentCloudDelivered', 'sentCloudOffline', 'sentCloudMcp', 'sentCloudNone', 'viaWaitingAgent'] as const;
     for (const key of keys) assert.notEqual(translate('zh-CN', key, { agent: 'A' }), translate('en', key, { agent: 'A' }), key);
   });
 });
