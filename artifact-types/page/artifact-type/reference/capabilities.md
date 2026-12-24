@@ -356,6 +356,8 @@ document of `andamento`:
 | `order` | a number; without one, 0 |
 
 The groups show in that order of `status`, each by `order` then id, five cards before "Ver mais", 200 at most in all, so `feito` cards are the first left out.
+The Plano tab draws these same cards and the questions as one path, and shows a card's `detail` as your draft of what
+you understood. There is nothing more to write for it.
 `meta/leitura` says when an agent last read what the owner wrote: `{"at": <milliseconds>, "by": "<agent>"}`, `at` a
 number. To write it, whether or not it is there yet:
 

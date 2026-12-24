@@ -13,6 +13,7 @@
 import { cleanNoteCss, type NoteCss } from './note-css.ts';
 import { readDesignSections } from './sections.ts';
 import { cleanNoteMedia, type NoteCrop } from './note-media.ts';
+import type { BoardReview } from './review.ts';
 
 /** Current index version. */
 export const CANVAS_VERSION = 3;
@@ -86,6 +87,8 @@ export interface BoardEntry {
   locked?: boolean;
   /** Explicit membership in a native Design section on the same page. */
   section?: string;
+  /** Review status: ready for review, or approved by a person in the editor (see review.ts). None = no key. */
+  review?: BoardReview;
   [key: string]: unknown;
 }
 

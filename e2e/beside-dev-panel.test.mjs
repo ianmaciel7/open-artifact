@@ -275,7 +275,7 @@ describe('the cards of the Dev panel', { skip }, () => {
   it('what waits for the person is under the questions and counted with them, and the work has its own tab', T, async () => {
     await open();
     assert.equal(await run("document.querySelectorAll('.dev-count').length"), 0);
-    assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 5', 'Comentários', 'Andamento']);
+    assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 5', 'Comentários', 'Andamento', 'Plano']);
     assert.deepEqual(await run("[...document.querySelectorAll('.dev-group h3')].map(h => h.textContent)"), ['Esperando você (1)']);
     assert.ok(await run("document.querySelector('.dev-waits').getBoundingClientRect().top >= document.querySelector('.dev-list').getBoundingClientRect().bottom"), 'under the questions');
     await press('.dev-waits .dev-card');

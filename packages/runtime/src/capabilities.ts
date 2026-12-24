@@ -175,6 +175,12 @@ export interface SystemCopyStatus {
    * back and copies only while all of them are still the same.
    */
   sourceToken?: string;
+  /**
+   * The source's changed `.json` files that do not parse, when there are any
+   * (absent otherwise). The copy is still `behind`, but a sync of it is held:
+   * it copies nothing, not even the files that parse, until they do.
+   */
+  invalid?: string[];
 }
 
 export interface ArtifactCapability {

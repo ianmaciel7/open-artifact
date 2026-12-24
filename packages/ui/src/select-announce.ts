@@ -107,3 +107,12 @@ export function createSelectAnnouncer<R extends AnnounceRegion>(): SelectAnnounc
     },
   };
 }
+
+/**
+ * The words for a select's option (`''` for none): its label when that is text, else its `title` (an icon-only
+ * option's name), else its value. What is said when it is picked, and the trigger's title when the trigger cuts it.
+ */
+export function selectOptionText(option: { value: string; label: unknown; title?: string } | undefined): string {
+  if (!option) return '';
+  return typeof option.label === 'string' ? option.label : (option.title ?? option.value);
+}

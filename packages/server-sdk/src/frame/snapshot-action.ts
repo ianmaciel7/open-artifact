@@ -61,6 +61,8 @@ export const snapshotAction: ServerAction = {
     const height = size(args.height, 240, 2160, 900);
     const scheme = args.scheme ?? 'light';
     if (scheme !== 'light' && scheme !== 'dark') throw new FrameError('invalid_argument', 'snapshot: scheme is "light" or "dark".');
+    // The built-in Design's `board` (one artboard alone) has no meaning for a page: refused, not ignored.
+    if (args.board !== undefined) throw new FrameError('invalid_argument', 'snapshot: board names an artboard of a design, and this is a page. Leave board out.');
     const chrome = findChrome();
     if (!chrome) {
       throw new FrameError('unsupported', 'snapshot needs Chrome, Chromium or Edge on this computer, and none was found.', 400, {

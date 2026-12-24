@@ -40,11 +40,11 @@ restore, were not audited. Each cites a file and a piece of text in it that show
 | `data` | true | present | [SidePanel.tsx](../../packages/data-editor/src/app/SidePanel.tsx) `<HistoryPanel />` | present | [store.ts](../../packages/data-editor/src/history/store.ts) `history.restore(n)` | |
 | `docs` | true | present | [shell.ts](../../packages/docs-editor/src/app/shell.ts) `history: true` | present | [data.ts](../../packages/docs-editor/src/history/data.ts) `doc.restore(` | Keeps its own versions, per tab. |
 | `motion` | true | partial | [history-cli.ts](../../packages/type-server/src/history-cli.ts) `history.versions()` | partial | [install.ts](../../packages/motion-editor/src/agent-undo/install.ts) `pushUndo(`, [history-cli.ts](../../packages/type-server/src/history-cli.ts) `restoreOnDisk` | The server records versions, and the type server's command line (`open-artifacts-type-server history`) lists and restores them. The page only takes back changes (the agent's turn, undo). The page's "versions" strip holds variants of the film, not history. |
-| `page` | not declared | missing | — | missing | — | No editor. A page can declare the `comments` capability itself ([page guide](../types/page.md)). The local server's version history covers the types with an editor, not pages. |
+| `page` | not declared | partial | [cli-history.ts](../../packages/daemon/src/cli-history.ts) `history.versions()` | partial | [page-history.ts](../../packages/daemon/src/page-history.ts) `export function restorePage(` | No editor. A page can declare the `comments` capability itself ([page guide](../types/page.md)). On this computer each `Artifact publish` keeps a version of the page's files, and `open-artifacts history <root>` lists, shows and restores them; `db/` and comments are never rewound. The page has no history view, and what it writes itself in the browser is not recorded. |
 
-[docs/artifact-types.md](../artifact-types.md) says in its introduction that each type has version history and names
-`page` as an exception only for its editor and exports. The code audited here has no history for `page` and no history
-view in the editor's page for `motion`.
+[docs/artifact-types.md](../artifact-types.md) says in its introduction that each type has version history, and that
+`page` keeps its versions only on this computer, outside the page (the command line, above). `motion` has no history
+view in the editor's page.
 
 ## Claude comparison
 
