@@ -165,8 +165,12 @@ function checkZipBounds(bytes: Uint8Array): void {
   }
 }
 
+/** Type and subtype are case-insensitive (RFC 9110 §8.3.1): a declared type is compared lower-cased and trimmed, nothing more. */
 function mimeMatches(value: unknown, allowed: string[]): boolean {
-  return value === undefined || value === 'application/octet-stream' || (typeof value === 'string' && allowed.includes(value));
+  if (value === undefined) return true;
+  if (typeof value !== 'string') return false;
+  const mime = value.trim().toLowerCase();
+  return mime === 'application/octet-stream' || allowed.includes(mime);
 }
 
 async function fetchAttachmentBytes(file: unknown, allowedMimes: string[], deps: AttachmentDeps, label: string): Promise<{ bytes: Uint8Array; declaredMime: unknown; contentType?: string }> {
