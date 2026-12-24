@@ -1558,10 +1558,14 @@ export class Tools {
           return { path, error: errorBody(error) };
         }
       });
-      return { url: artifactUrl(record.id), files, ...(files.some((file) => !('error' in file)) ? seen() : {}), ...pointer, ...this.pageContentFields(record) };
+      const page = this.pageContentFields(record);
+      return { url: artifactUrl(record.id), files, ...(files.some((file) => !('error' in file)) ? seen() : {}), ...pointer, ...page };
     }
     const page = this.readPage(args);
-    if (args.path) return { ...this.readOne(record, args.path, MAX_READ, directory, page), ...seen(), ...pointer, ...this.pageContentFields(record) };
+    if (args.path) {
+      const one = { ...this.readOne(record, args.path, MAX_READ, directory, page), ...pointer, ...this.pageContentFields(record) };
+      return { ...one, ...seen() };
+    }
     const { owner, userEdits: _edits, remote, workspaceDirectory: _workspace, ...shown } = record;
     const type = this.o.types.get(record.type, owner?.workspace ?? undefined);
     const actions = type ? await this.knownActions(type, false) : null;
