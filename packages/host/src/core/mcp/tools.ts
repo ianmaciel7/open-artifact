@@ -1553,6 +1553,15 @@ export class HostTools {
         implicit.add(clean);
       }
     }
+    // A guard on a file this publish does not write is a precondition too (the daemon checks it the same way). It is
+    // compared here, just before the queued write, not inside that queue: the files written keep their own etag check.
+    const writing = new Set(plan.map(({ clean }) => clean));
+    const guards = [...expectations].filter(([path]) => !writing.has(path));
+    if (guards.length) {
+      const manifest = await this.#s.files.manifest(id);
+      const stale = guards.filter(([path, expected]) => (manifest[path]?.etag ?? null) !== expected).map(([path]) => path);
+      if (stale.length) return this.#conflict(id, stale);
+    }
     const writes: LinkWrite[] = plan.map(({ clean, bytes }) => ({
       path: clean,
       content: bytes === null ? null : toBase64(bytes),

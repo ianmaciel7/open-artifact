@@ -854,6 +854,28 @@ describe('MCP tools', () => {
     assert.equal((exists.error as { code: string }).code, 'conflict');
   });
 
+  // #136, the owner's decision (2026-12-24): agents writing at once rely on the per-file if_match alone, no leases. A
+  // guard on a file the publish does not write was skipped here, while the daemon checks it.
+  it('refuses an old base named in if_match for a file the publish does not write, writing nothing', async () => {
+    const row = await host.artifact(ada, { 'index.html': 'base', 'notes.txt': 'n1' });
+    const url = `open-artifacts://artifact/${row.id}`;
+    const file = (rel: string) => readFile(join(host.dataDir, 'artifacts', row.id, rel), 'utf8').catch(() => null);
+    const other = (await host.connect(adaCookie)).access_token;
+    await host.tool(adaToken, 'Artifact', { action: 'read', url });
+    const moved = await host.tool(other, 'Artifact', { action: 'publish', url, files: { 'index.html': 'moved on' }, if_match: { 'index.html': sha('base') } });
+    assert.ok(!moved.error, JSON.stringify(moved.error));
+
+    const late = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'notes.txt': 'n2' }, if_match: { 'index.html': sha('base') } });
+    assert.equal((late.error as { code: string } | undefined)?.code, 'conflict', JSON.stringify(late));
+    assert.equal(((late.current as Record<string, { content: string }>)['index.html']).content, 'moved on');
+    assert.equal(late.written, undefined);
+    assert.equal(await file('notes.txt'), 'n1', 'nothing of a refused publish is written');
+
+    const current = await host.tool(adaToken, 'Artifact', { action: 'publish', url, files: { 'notes.txt': 'n2' }, if_match: { 'index.html': sha('moved on') } });
+    assert.ok(!current.error, JSON.stringify(current.error));
+    assert.equal(await file('notes.txt'), 'n2');
+  });
+
   // 2026-12-16: several agents on one artifact wrote over each other's files (a publish without if_match was blind).
   it('writes a file only over the version this connection last saw, all or nothing, unless if_match says "*"', async () => {
     const row = await host.artifact(ada, { 'index.html': 'one', 'notes.txt': 'n1' });
