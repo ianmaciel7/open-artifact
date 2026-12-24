@@ -90,7 +90,9 @@ first, with who made each and what it changed; `open-artifacts history <root> sh
 `n` left it; `open-artifacts history <root> restore <n> [path…]` brings version `n` back, whole or only those paths
 (`modules/scene-pour.js`, `modules/scenes.json`: documents under `db/`, written back as db writes). A restore is a new
 version, so it can be undone too, and open pages update. Asked to undo or go back: list first, pick the version by its
-time and files, and restore only what was meant. Leave `history/` itself alone. (These history versions are not the
+time and files, and restore only what was meant. Leave `history/` itself alone. Under a host, `Artifact {action: "call", url, name: "versions"}` lists the same versions, each with its
+name (`note`), and `name-version` (`args: {note, n?}`: the current version unless `n` says which, `""` removes
+the name) names one: name the current version before a change you may want to undo. (These history versions are not the
 film's versions of `reference/versions.md`, which the person picks in the strip above the player.) The page can also
 undo your last turn's changes in one step, from the note it shows once you finish: that is theirs to press.
 

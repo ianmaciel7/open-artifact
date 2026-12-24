@@ -354,6 +354,7 @@ WebSocket 和 stdio 桥用同一套数字回答（`@openartifactsai/protocol` �
 | `POST /api/open-artifacts.folders.move` | `{ kind: "artifact" \| "folder", id, to, from?, confirm?, publish? }`（`to`：文件夹 id，或 `null` 表示最上层） | `{ kind, id, folderId, folder? }`：它现在在哪，移动的文件夹则带上它现在的样子 |
 | `GET /api/open-artifacts.folders.suggestions?id=` | | `{ id, suggestions }`：文件夹来源里不在任何文件夹的作品，新的在前，每项 `{ id, title, type, updatedAt, source }` |
 | `POST /api/open-artifacts.folders.suggestions.dismiss` | `{ id, artifacts }` | `{ id, suggestions }`：跳过的不再推荐 |
+| `POST /api/open-artifacts.folders.note` | `{ id, site?, all? }`；写入时 `{ id, site?, text, follows }`（`text` 为空或 `null` 清除；`follows`：便笺的 id，或 `"none"`） | 只有这台电脑的守护进程有：用户在站点上的文件夹的交接便笺：`{ folder, folder_note?, folder_notes?, site, host }`。`id` 是文件夹在站点上的 id，或以 live 方式共享到那里的本机文件夹的 id。它不是文件夹的 `checkpoint` |
 
 `FolderView` 是 `{ id, name, parentId, path, createdAt, updatedAt, pinned, etag, shared, can, description?, home, source?, follow, suggested?, shares?, sharedBy?, ended? }`。`parentId` 在最上层时是 `null`。`path` 是它所在的各级文件夹，从上到下，每项 `{ id, name }`。`etag` 是字符串，文件夹每次写入都会变；在 `folders.update` 和 `folders.delete` 里原样作为 `etag` 传回，就能拒绝覆盖你没看到的改动。`can` 列出能对它做什么：`add_artifact`、`add_child`、`delete`、`delete_keeps`、`move`、`rename`，分享打开且有站点接收文件夹时还有 `share`。在这台电脑上：
 
@@ -406,6 +407,9 @@ WebSocket 和 stdio 桥用同一套数字回答（`@openartifactsai/protocol` �
 | `moved_elsewhere` | 409 | 传的 `from` 不是这一项现在所在的位置 |
 | `folder_description_invalid` | 400 | 简介超过 2,000 个字符或不是文本 |
 | `folder_instructions_invalid` | 400 | 指令超过 8,000 个字符或不是文本 |
+| `folder_note_invalid` | 400 | 交接便笺超过 4,000 个字符或不是文本 |
+| `folder_note_secret` | 400 | 交接便笺明显含有凭据 |
+| `folder_note_stale` | 409 | `follows` 指的便笺不是现在的那条（带 `current`，没有便笺时为 `null`） |
 | `folder_home_invalid` | 400 | 主页不是直接放在文件夹里的作品 |
 | `folder_shared` | 409 | `folders.delete` 删除已共享、或里面有已共享文件夹的文件夹 |
 | `move_preview_required`、`move_preview_stale` | 409 | 移进或移出共享文件夹而未确认（带 `preview`） |

@@ -21,6 +21,8 @@ import {
   TYPE_PUBLISHER_HEADER,
   type LinkArtifact,
   type LinkArtifactsResult,
+  type FolderNoteAnswer,
+  type FolderNoteWrite,
   type TrashEmptyPreview,
   type TrashEmptyResult,
   LINK_FOLDER_ROUTES,
@@ -291,7 +293,7 @@ async function hostError(response: Response, what: string): Promise<OpenArtifact
   const body = (await response.json().catch(() => null)) as Body | null;
   const code = typeof body?.code === 'string' ? body.code : typeof body?.error === 'string' ? body.error : response.status === 404 ? 'not_found' : response.status === 409 ? 'conflict' : response.status === 413 ? 'too_large' : response.status === 401 ? 'unauthorized' : response.status === 403 ? 'not_granted' : 'server_failed';
   const message = typeof body?.message === 'string' ? body.message : typeof body?.error_description === 'string' ? body.error_description : `${what} answered ${response.status}.`;
-  const error = new OpenArtifactsError(code, message, { status: response.status, ...(typeof body?.fix === 'string' ? { fix: body.fix } : {}) });
+  const error = new OpenArtifactsError(code, message, { status: response.status, ...(typeof body?.fix === 'string' ? { fix: body.fix } : {}), ...(body?.current !== undefined ? { current: body.current } : {}) });
   const wait = retryAfterMs(response, body);
   if (wait !== null) (error as QuotaError).retryAfterMs = wait;
   return error;
@@ -808,6 +810,16 @@ export class LinkClient {
    */
   trashEmpty(body: { plan?: string; confirm?: boolean }): Promise<TrashEmptyPreview | TrashEmptyResult> {
     return this.json<TrashEmptyPreview | TrashEmptyResult>(LINK_ROUTES.trashEmpty, { method: 'POST', json: body, timeoutMs: 300_000 });
+  }
+
+  /** `GET link.folder.note` (`features.folderNotes`): the hand-off note of a folder of the person's on the site; with `all`, the kept ones too. */
+  folderNote(id: string, all = false): Promise<FolderNoteAnswer> {
+    return this.json<FolderNoteAnswer>(LINK_ROUTES.folderNote, { query: { id, ...(all ? { all: '1' } : {}) } });
+  }
+
+  /** `POST link.folder.note`: writes or clears it over the one it follows; the site's `folder_note_stale` carries the one there now. */
+  writeFolderNote(write: FolderNoteWrite): Promise<FolderNoteAnswer> {
+    return this.json<FolderNoteAnswer>(LINK_ROUTES.folderNote, { method: 'POST', json: write });
   }
 
   /** `GET link.share`: the artifact's sharing on the site, as its own Share panel reads it (`features.share`, the `share` scope). */

@@ -96,6 +96,42 @@ export function Menu({ anchor, point, label, onClose, onKey, children }: { ancho
   );
 }
 
+/**
+ * The first item of a menu: a real link to what the menu is about, opened in a new browser tab. The page stays as it
+ * is. The menu closes after the click, not during it: a link taken off the page first is not followed.
+ */
+export function NewTabItem({ href, label, anchor, onClose, onEnter }: { href: string; label: string; anchor: HTMLElement; onClose(): void; onEnter?(): void }) {
+  return (
+    <>
+      <a
+        className="oa-menu-item"
+        role="menuitem"
+        data-testid="open-new-tab"
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        onMouseEnter={onEnter}
+        // A link takes Enter by itself; a menu item takes Space too.
+        onKeyDown={(event) => {
+          if (event.key !== ' ') return;
+          event.preventDefault();
+          event.currentTarget.click();
+        }}
+        onClick={() =>
+          setTimeout(() => {
+            onClose();
+            anchor.focus({ preventScroll: true });
+          })
+        }
+      >
+        <Icon d={ICON.external} />
+        <span className="oa-menu-label">{label}</span>
+      </a>
+      <div className="oa-menu-rule" role="separator" />
+    </>
+  );
+}
+
 /** A row of the filter menu with its choices beside it: open while hovered or clicked. */
 export function SubMenu({ id, label, value, open, setOpen, children, icon, testId, panelClass }: {
   id: string;

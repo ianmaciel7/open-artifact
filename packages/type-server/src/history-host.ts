@@ -184,6 +184,14 @@ function versionView(version: StoredVersion, files: HistoryVersion['files'], cur
   };
 }
 
+/** The kept versions as pages see them, newest first (the newest marked current). */
+export function versionsOf(history: History): HistoryVersion[] {
+  const versions = history.versions();
+  const changes = history.fileChanges();
+  const newest = versions.at(-1);
+  return [...versions].reverse().map((v) => versionView(v, changes.get(v.n) ?? [], v === newest));
+}
+
 /** Options of {@link HistoryHost}. */
 export interface HistoryHostOptions extends HistoryOptions {
   root: string;
@@ -290,6 +298,13 @@ export class HistoryHost {
       this.options.log?.(`history: ${who.name || who.kind} brought back version ${n}${paths ? ` (${paths.join(', ')})` : ''}${version ? ` as version ${version.n}` : ' (nothing to change)'}`);
       return { version: version?.n ?? null, changed: [...changes.keys()] };
     });
+  }
+
+  /** Sets the note on version `n` ("" removes it) and tells the open pages; false when the version is not kept. */
+  setNote(n: number, text: string): boolean {
+    if (!this.history.setNote(n, text)) return false;
+    this.options.notify({ n: this.history.versions().at(-1)?.n ?? null });
+    return true;
   }
 
   /** The listing a page shows: versions newest first and the viewer's notices. */

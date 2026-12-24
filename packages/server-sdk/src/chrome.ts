@@ -11,7 +11,7 @@
  * ended over DevTools (`Browser.close`), the one way that reaches it whichever process it is.
  */
 import type { ChildProcess } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The file a Chrome started with `--remote-debugging-port` writes in its profile: the port, then the browser's path. */
@@ -155,13 +155,25 @@ export function closeBrowserAt(endpoint: string, waitMs = 3000, exitMs = 5000): 
   });
 }
 
-/** Whether process `pid` is there (one this process may not signal is). */
-function running(pid: number): boolean {
+/**
+ * Whether process `pid` is running (one this process may not signal is). One that has ended is not, although Linux still
+ * lists it until its parent collects it: a browser that started itself again has a parent this process does not choose.
+ */
+export function running(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+  if (process.platform !== 'linux') return true;
+  try {
+    // "pid (name) state …": the name may hold anything, so the state is what follows the last parenthesis.
+    const stat = readFileSync(`/proc/${pid}/stat`, 'latin1');
+    return !/^[ZX]/.test(stat.slice(stat.lastIndexOf(')') + 2));
+  } catch (error) {
+    // Gone meanwhile. Anything else (this system shows no processes there, or no file can be opened now) proves nothing.
+    const { code } = error as NodeJS.ErrnoException;
+    return !((code === 'ENOENT' || code === 'ESRCH') && existsSync('/proc/self/stat'));
   }
 }
 

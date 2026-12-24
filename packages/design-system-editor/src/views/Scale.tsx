@@ -33,16 +33,15 @@ function Picture({ visual, value }: { visual: Visual; value: string }): ReactNod
   }
 }
 
-/** The system's colors (first theme), offered by the shadow editor's color pickers. */
-function useColorSwatches(): ColorSwatch[] {
+/** The system's colors in `theme`, offered by the shadow editor's color pickers. */
+function useColorSwatches(theme: string): ColorSwatch[] {
   const { tokens } = useModel();
-  const first = tokens.themes[0]?.id ?? '';
-  return useMemo(() => tokens.colors.filter((color) => color.resolved[first]).map((color) => ({ name: color.name, value: color.resolved[first]! })), [tokens.colors, first]);
+  return useMemo(() => tokens.colors.filter((color) => color.resolved[theme]).map((color) => ({ name: color.name, value: color.resolved[theme]! })), [tokens.colors, theme]);
 }
 
 /** A shadow's picture that opens the structured editor. */
 function ShadowPicture({ name, value, theme }: { name: string; value: string; theme: string }): ReactNode {
-  const swatches = useColorSwatches();
+  const swatches = useColorSwatches(theme);
   const write = (css: string): void => {
     if (css.trim()) editThemedValue('shadow', name, css.trim(), theme, `shadow:${name}:${theme}`);
   };

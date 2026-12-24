@@ -931,6 +931,42 @@ editorSuite({
       }
     });
 
+    it('an asset changed in place shows its new picture, backdrop and pixel size, and Files the new picture', T, async () => {
+      const svg = (size, fill) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 40 40"><rect x="10" y="10" width="20" height="20" fill="${fill}"/></svg>`;
+      const { root, url } = await ctx.openNew('asset-changed', (c, dir) => {
+        copyFixture('design-system', dir);
+        const logos = path.join(dir, 'project/assets/Logos');
+        fs.mkdirSync(logos, { recursive: true });
+        fs.writeFileSync(path.join(logos, 'mark.svg'), svg(40, '#fdfdfd'));
+        fs.writeFileSync(path.join(logos, 'photo.png'), png([9, 8, 7], { width: 80, height: 80 }));
+      });
+      const mark = path.join(root, 'project/assets/Logos/mark.svg');
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      const tile = `[...document.querySelectorAll('figure')].find(tile => tile.innerText.startsWith('mark.svg'))`;
+      const details = `document.querySelector('aside[aria-label="Details of mark.svg"]')`;
+      // What each preview shows: its picture's own width, and the backdrop picked for it.
+      const shown = `[${tile}, ${details}].map(box => [box?.querySelector('img')?.naturalWidth, box?.querySelector('[data-tone]')?.dataset.tone].join()).join(' | ')`;
+      try {
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Assets'))`, 'Assets');
+        assert.ok(await page.waitFor(tile, 8000), 'no tile');
+        await page.evaluate(`${tile}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+        assert.ok(await page.waitFor(`${shown} === '40,dark | 40,dark'`, 8000), await page.evaluate(shown));
+        fs.writeFileSync(mark, svg(80, '#111111'));
+        assert.ok(await page.waitFor(`${shown} === '80,light | 80,light'`, 8000), `after the change: ${await page.evaluate(shown)}`);
+        assert.ok(await page.evaluate(`${details}.innerText.includes('80 × 80')`), 'the details give the old size in pixels');
+
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Files'))`, 'Files');
+        for (const name of ['assets', 'Logos', 'photo.png']) await clickOn(page, `[...document.querySelectorAll('nav[aria-label="Project files"] button')].find(b => b.textContent === '${name}')`, name);
+        const width = `document.querySelector('img[alt="assets/Logos/photo.png"]')?.naturalWidth`;
+        assert.ok(await page.waitFor(`${width} === 80`, 8000), 'Files shows no picture');
+        fs.writeFileSync(path.join(root, 'project/assets/Logos/photo.png'), png([9, 8, 7], { width: 60, height: 60 }));
+        assert.ok(await page.waitFor(`${width} === 60`, 8000), 'Files kept the old picture');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
     it('Command/Ctrl-S in a field saves what was typed without leaving the field, on any keyboard layout', T, async () => {
       const { root, url } = await ctx.openNew('save-typed');
       const tokens = path.join(root, 'project', 'tokens.json');
@@ -1091,6 +1127,44 @@ editorSuite({
         assert.ok(await page.waitFor(`(${said}).includes('Nothing changed. Shadow 1 blur takes a number in px.')`, 3000), `said: ${await page.evaluate(said)}`);
         assert.equal(await page.evaluate(`${blur}.value`), '10');
         assert.match(saved(), /^0(?:px)? 1px 10px /);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('a shadow of one theme is offered that theme’s colors', T, async () => {
+      const { root, url } = await ctx.openNew('shadow-theme-colors', (c, dir) => {
+        copyFixture('design-system', dir);
+        const file = path.join(dir, 'project', 'tokens.json');
+        const tokens = JSON.parse(fs.readFileSync(file, 'utf8'));
+        tokens.color = {
+          themes: [{ id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }],
+          tokens: [{ name: 'glow', value: { light: '#cc2222', dark: '#22aa55' } }, { name: 'edge', value: '#123456' }, { name: 'halo', value: '{glow}' }],
+        };
+        tokens.shadow = { tokens: [{ name: 'shadow-sm', value: { light: '0 1px 2px #00000033', dark: '0 1px 2px #ffffff33' } }] };
+        fs.writeFileSync(file, JSON.stringify(tokens));
+      });
+      const file = path.join(root, 'project', 'tokens.json');
+      const saved = () => JSON.parse(fs.readFileSync(file, 'utf8')).shadow.tokens[0].value;
+      const page = await (await ctx.browser()).load(url, { ready: `document.querySelectorAll('button[aria-label="Edit shadow-sm"]').length === 2` });
+      const swatch = name => `[...document.querySelectorAll('button[data-swatch]')].find(el => el.title === ${JSON.stringify(name)})`;
+      const wanted = { light: { glow: 'rgb(204, 34, 34)', edge: 'rgb(18, 52, 86)', halo: 'rgb(204, 34, 34)' }, dark: { glow: 'rgb(34, 170, 85)', edge: 'rgb(18, 52, 86)', halo: 'rgb(34, 170, 85)' } };
+      try {
+        for (const [at, theme] of ['light', 'dark'].entries()) {
+          const edit = `document.querySelectorAll('button[aria-label="Edit shadow-sm"]')[${at}]`;
+          await page.evaluate(`${edit}.scrollIntoView({ block: 'center' })`);
+          await clickOn(page, edit, `the ${theme} shadow`);
+          await clickOn(page, `document.querySelector('button[aria-label^="Shadow 1 color"]')`, 'its color');
+          assert.ok(await page.waitFor(swatch('glow'), 5000), 'no swatches');
+          const offered = await page.evaluate(`Object.fromEntries(['glow', 'edge', 'halo'].map(name => [name, [...document.querySelectorAll('button[data-swatch]')].find(el => el.title === name)?.style.backgroundImage.match(/rgb\\([^)]*\\)/)?.[0]]))`);
+          assert.deepEqual(offered, wanted[theme], `the colors offered in ${theme}`);
+          await clickOn(page, swatch('glow'), 'glow');
+          const hex = { light: '#cc2222', dark: '#22aa55' }[theme];
+          assert.ok(await until(() => saved()[theme].includes(hex), 10000), `saved ${JSON.stringify(saved())}`);
+          for (let open = 2; open > 0; open--) await page.press('Escape');
+          assert.ok(await page.waitFor(`!document.querySelector('button[data-swatch], [aria-label="Layers of shadow-sm"]')`, 5000), 'the editor closed');
+        }
         assert.deepEqual(page.problems, []);
       } finally {
         await page.close();

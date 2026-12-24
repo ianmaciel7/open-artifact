@@ -106,6 +106,24 @@ test('inline re-exports, an external <base href> and entity-encoded attributes a
   ]);
 });
 
+test("the version in a file name counts as exact only as Plotly's own CDN has it", () => {
+  const version = (url: string): string => pageDependencies(`<script src="${url}"></script>`)[0]!.version;
+  for (const file of ['plotly-4.1.1.min.js', 'plotly-4.1.1.js', 'plotly-basic-4.1.1.min.js', 'plotly-gl3d-4.1.1.js']) {
+    assert.equal(version(`https://cdn.plot.ly/${file}`), 'exact', file);
+  }
+  for (const url of [
+    'https://cdn.plot.ly/plotly-latest.min.js',
+    'https://cdn.plot.ly/plotly-4.1.min.js',
+    'https://cdn.plot.ly/plotly-4.min.js',
+    'https://cdn.plot.ly/plotly.min.js',
+    'https://cdn.plot.ly/other/plotly-4.1.1.min.js',
+    'https://cdn.plot.ly.example.com/plotly-4.1.1.min.js',
+    'https://cdn.example.com/plotly-4.1.1.min.js',
+  ]) assert.notEqual(version(url), 'exact', url);
+  const notes = pageDependencyNotes('index.html', pageDependencies('<script src="https://cdn.plot.ly/plotly-4.1.1.min.js"></script>'));
+  assert.equal(notes.length, 1, 'no advice to pin what is pinned');
+});
+
 test('a file named latest floats even under an exact version directory', () => {
   assert.deepEqual(
     pageDependencies('<script src="https://cdn.example.com/lib/1.2.3/latest.js"></script><script src="https://cdn.example.com/lib/1.2.3/latest/x.js"></script><script src="https://cdn.example.com/lib/1.2.3/latest-notes.js"></script>').map((d) => d.version),

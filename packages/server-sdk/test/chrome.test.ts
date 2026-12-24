@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { stopChild } from '../src/child.ts';
-import { activePortEndpoint, closeBrowserAt, DEVTOOLS_ACTIVE_PORT, removeProfile, waitForDevTools } from '../src/chrome.ts';
+import { activePortEndpoint, closeBrowserAt, DEVTOOLS_ACTIVE_PORT, removeProfile, running, waitForDevTools } from '../src/chrome.ts';
 import { findChrome, snapshotPage } from '../src/snapshot.ts';
 import { acceptWebSocket } from '../src/ws.ts';
 import { readPng } from './png.ts';
@@ -249,6 +249,26 @@ function browsersOn(profile: string): string[] {
     .filter((line) => line.includes(`--user-data-dir=${profile}`) && !line.includes('--type='));
 }
 
+describe('running', () => {
+  it('a process that has ended is not running, collected by its parent or not', { skip: process.platform === 'win32' && 'the parent is a shell script' }, async () => {
+    assert.equal(running(process.pid), true);
+    // `sleep` takes the shell's place and never collects the child the shell started.
+    const parent = spawn('sh', ['-c', 'sh -c "exit 0" & echo $!; exec sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    try {
+      const [said] = (await once(parent.stdout!, 'data')) as [Buffer];
+      const child = Number(String(said).trim());
+      assert.ok(child > 0);
+      for (let i = 0; i < 100 && running(child); i++) await sleep(20);
+      // macOS does not say so there: the child stays listed, and is waited for as before.
+      if (process.platform === 'linux') assert.equal(running(child), false);
+    } finally {
+      parent.kill('SIGKILL');
+      await once(parent, 'exit');
+    }
+    assert.equal(running(parent.pid!), false);
+  });
+});
+
 describe('a Chrome that starts itself again', () => {
   // 2026-12-04: on Linux CI the doc PDF's profile was still there 10 s after its browser had ended. The browser hangs up
   // on Browser.close a moment before its process ends, and the profile was removed in between: the browser, still
@@ -264,8 +284,8 @@ describe('a Chrome that starts itself again', () => {
       const [browser] = browsersOn(profile).map((line) => Number(line.trim().split(/\s+/)[0]));
       assert.ok(browser);
       await closeBrowserAt(endpoint);
-      // Signal 0 only asks whether the process is there: right after, not after `ps` has had time to run.
-      assert.throws(() => process.kill(browser!, 0), { code: 'ESRCH' }, `browser ${browser} still running`);
+      // Right after, not after `ps` has had time to run. Whoever the browser belongs to now may not have collected it yet.
+      assert.equal(running(browser!), false, `browser ${browser} still running`);
     } finally {
       for (const line of browsersOn(profile)) process.kill(Number(line.trim().split(/\s+/)[0]), 'SIGKILL');
       rmSync(profile, { recursive: true, force: true });

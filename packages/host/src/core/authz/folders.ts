@@ -279,6 +279,15 @@ export function checkFolderInstructionsOwner(folder: FolderRow, personId: string
 }
 
 /**
+ * Writing a folder's hand-off note and reading its earlier ones: the person whose folder it is, by the same rule and for
+ * the same reason. Reading the current one needs a role on the folder, no more.
+ */
+export function checkFolderNoteOwner(folder: FolderRow, role: ArtifactRole | null, personId: string): void {
+  if (!role) throw noFolder();
+  if (folder.ownerUser !== personId) throw notGranted("Only the folder's own owner, and agents working for them, write its hand-off note and read the earlier ones.");
+}
+
+/**
  * Moving an artifact to `to` (`null`: its owner's top level): only the artifact's owner moves it (`role` is the
  * person's on the artifact), and the target must take artifacts from them (`add_artifact`).
  */

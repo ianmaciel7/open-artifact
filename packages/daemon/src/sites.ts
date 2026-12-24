@@ -485,6 +485,14 @@ export class SiteRegistry {
     return entries.find((e) => e.url === origin && !e.builtin) ?? null;
   }
 
+  /** The site whose page is at `address`, at either of its addresses: its own, or the one its live folders are at. */
+  siteAt(address: string): SiteEntry | null {
+    const found = this.siteOfEndpoint(address);
+    if (found || !URL.canParse(address)) return found;
+    const { origin } = new URL(address);
+    return this.entries().find((e) => e.liveUrl === origin) ?? null;
+  }
+
   /** The id of a site an artifact's share at `endpoint` is on: its site's, else the endpoint's origin. */
   siteIdOfEndpoint(endpoint: string): string {
     const id = this.siteIdOfEndpointIn(this.recentEntries(), endpoint);

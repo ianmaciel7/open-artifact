@@ -1,6 +1,8 @@
 import type { CSSProperties } from 'react';
 import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { MAX_GUIDES, type BoardEntry, type BoardGuide } from '@openartifactsai/design-core';
+import { shownGuides } from '../lib/shown-guides.ts';
+import { useView } from '../state/view.ts';
 import { PButton, PIconButton, PInput, PRow, PSection, PSelect } from './fields.tsx';
 
 type Axis = 'stretch' | 'start' | 'center' | 'end';
@@ -43,10 +45,11 @@ function guideStyle(g: BoardGuide, board: BoardEntry): CSSProperties {
 
 /** Lives outside the board document so guides never enter Play, screenshots or exports. */
 export function LayoutGuides({ entry }: { entry: BoardEntry }) {
-  if (!entry.guides?.some(g => !g.hidden)) return null;
+  const guides = shownGuides(entry, useView((s) => s.grids));
+  if (!guides.length) return null;
   return (
     <div aria-hidden="true" className="pointer-events-none absolute left-0 top-0 origin-top-left overflow-hidden" style={{ width: entry.w, height: entry.h, borderRadius: entry.radius, transform: 'scale(var(--board-zoom))' }}>
-      {entry.guides.map((g, i) => g.hidden ? null : <div key={i} data-layout-guide={g.kind} className="absolute" style={guideStyle(g, entry)} />)}
+      {guides.map((g, i) => <div key={i} data-layout-guide={g.kind} className="absolute" style={guideStyle(g, entry)} />)}
     </div>
   );
 }
