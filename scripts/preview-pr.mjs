@@ -107,9 +107,40 @@ function capture(command, args, cwd = REPO) {
 let current = null;
 let interrupted = false;
 
+/**
+ * Whether Linux lists processes of this group and all of them have ended, waiting only for their parent to collect them.
+ * Signals still find such a group, for as long as nobody collects them: in a container whose first process does not,
+ * for ever. When /proc shows no process of the group, or cannot be read, this says no: the signal's answer stands.
+ */
+function onlyEnded(group) {
+  let found = false;
+  try {
+    for (const entry of readdirSync('/proc')) {
+      if (!/^\d+$/.test(entry)) continue;
+      let stat;
+      try {
+        stat = readFileSync(`/proc/${entry}/stat`, 'utf8');
+      } catch (error) {
+        if (error.code === 'ENOENT' || error.code === 'ESRCH') continue; // collected since the listing
+        throw error;
+      }
+      // `pid (name) state parent group …`: the name can hold spaces and parentheses.
+      const [state, , pgrp] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      if (Number(pgrp) !== group) continue;
+      if (state !== 'Z' && state !== 'X') return false;
+      found = true;
+    }
+  } catch {
+    return false;
+  }
+  return found;
+}
+
 /** Whether a step still has a process: on POSIX any of its group, so also what npm started and left behind. */
-function stepAlive(pid) {
-  return Number.isInteger(pid) && pid > 0 && isAlive(process.platform === 'win32' ? pid : -pid);
+export function stepAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0 || !isAlive(process.platform === 'win32' ? pid : -pid)) return false;
+  // Asked twice: a process that started another and ended during the first look can hide the new one from it.
+  return !(process.platform === 'linux' && onlyEnded(pid) && onlyEnded(pid));
 }
 
 function signalStep(pid, signal) {
