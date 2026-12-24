@@ -785,6 +785,47 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await sideBySide(320);
   });
 
+  it('Plano: a point is gone into from the keyboard and left with Esc, a question is answered there, and it all stays inside the panel', T, async () => {
+    await windowIs(1280, 800);
+    for (const [name, data] of Object.entries({
+      'andamento/p1': { order: 1, status: 'feito', title: 'Draw the first version', updatedAt: 1 },
+      'andamento/p2': { order: 1, status: 'fazendo', title: 'Build the weekly view, with a long name that needs more than one line of the panel', detail: 'One chart for each week.' },
+      'andamento/p3': { order: 1, status: 'fila', title: 'Write the tests' },
+      'duvidas/p4': { order: 1, q: 'Which chart for the weekly view?', options: ['Bars', 'Lines'], rec: 1 },
+    })) await ctx.write(name, data);
+    await inShell("document.getElementById('devTab-plano').click()");
+    const nodes = "[...document.querySelectorAll('#devPanel .dev-node')]";
+    await waitShell(`${nodes}.length === 4`);
+    assert.deepEqual(await inShell(`${nodes}.map(n => n.querySelector('small').textContent)`), ['Confirmado', 'Dúvida', 'Em execução', 'Planejado']);
+    assert.equal(await inShell("document.querySelector('#devPanel .dev-state').textContent"), 'Atenção · 1 ponto em aberto');
+    const inside = "(() => { const b = document.getElementById('devBody'); return b.scrollWidth <= b.clientWidth; })()";
+    for (const key of ['End', 'Home']) {
+      await inShell("document.getElementById('devEdge').focus()");
+      await ctx.page.press(key);
+      assert.equal(await inShell(inside), true, key);
+    }
+    await inShell(`${nodes}[2].focus()`);
+    await ctx.page.press('Enter');
+    await waitShell("document.querySelector('#devPanel .dev-trail')?.textContent.startsWith('Plano › Build')");
+    assert.match(await inShell('document.activeElement.textContent'), /^Build the weekly view.* Em execução$/);
+    assert.equal(await inShell("document.querySelector('#devPanel .dev-group:last-child .dev-detail').textContent"), 'One chart for each week.');
+    await sleep(400);
+    assert.equal(await inShell(inside), true, 'a long name stays inside');
+    await shots(ctx.page, 'dev-panel-9-plan-point.png');
+    await ctx.page.press('Escape');
+    await waitShell(`document.activeElement === ${nodes}[2]`);
+    assert.equal(await inShell("document.getElementById('devPanel').hidden"), false);
+    await sleep(400);
+    await shots(ctx.page, 'dev-panel-9-plan.png');
+    await inShell(`${nodes}[1].click()`);
+    await waitShell("document.querySelectorAll('#devPanel .dev-pick').length === 2");
+    await sleep(400);
+    const lines = await middle('#devPanel .dev-opts li:nth-child(2) button');
+    await ctx.page.click(lines.x, lines.y);
+    await waitShell("[...document.querySelectorAll('#devPanel .dev-card')].some(c => c.textContent.includes('Lines'))");
+    assert.equal(await inShell("document.querySelectorAll('#devPanel .dev-ask').length"), 0);
+  });
+
   it('on a page with comments of its own the two are apart: one mode at a time, each pin opens its own card, and the tab lists both', T, async () => {
     const page = await ctx.withComments();
     const other = await ctx.browser.load(page, { ready: READY, ignore: [/favicon\.ico/] });
