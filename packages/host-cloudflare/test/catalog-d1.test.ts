@@ -82,7 +82,7 @@ test('hand-off notes of folders: the conditional write, its concurrent writers, 
   }
 });
 
-test('account conversations: account scoping, idempotent writes and cursor paging hold on D1', async (t) => {
+test('account conversations: account scoping, idempotent writes, cursor paging and delete hold on D1', async (t) => {
   const real = existsSync(join(repo, 'deploy/cloudflare/node_modules/wrangler'));
   for (const d1 of ['fake', 'miniflare'] as const) {
     await t.test(d1, { skip: d1 === 'miniflare' && !real && 'deploy/cloudflare has no node_modules' }, () => {
@@ -92,7 +92,7 @@ test('account conversations: account scoping, idempotent writes and cursor pagin
       assert.equal(child.status, 0, output.slice(-4000));
       const passed = Number(/^# pass (\d+)/m.exec(output)?.[1] ?? 0);
       const total = Number(/^# tests (\d+)/m.exec(output)?.[1] ?? 0);
-      assert.ok(total >= 7, output.slice(-4000));
+      assert.ok(total >= 8, output.slice(-4000));
       assert.equal(passed, total, output.slice(-4000));
     });
   }
