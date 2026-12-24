@@ -1,6 +1,6 @@
-# Checks every pull request and every push to main: `npm ci`, `npm run build`, then `npm run check` (typecheck plus the
-# unit tests). Some tests read what the build wrote (`dist/server/`, the editors, the Shell, the frame-host), so the
-# build comes first.
+# Four exhaustive shards for each pull request and push to main, each with its own workspace build.
+# Shard 1 typechecks and validates the hosted bundle from that same build.
+# The aggregate Node 24 check requires all four shards to pass.
 #
 # Node 24, the version the release workflows use, on Ubuntu; ci-windows.yml runs the same steps on Windows. End-to-end
 # tests (`npm run e2e`) need Chrome; only visual-audit is offered as an explicit manual option.
@@ -26,10 +26,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  check-shard:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    name: Node 24
+    name: Node 24 (shard ${{ matrix.shard }}/4)
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
 
@@ -47,22 +52,31 @@ jobs:
         working-directory: deploy/cloudflare
         run: npm ci --no-audit
 
-      - run: npm run check
+      - run: npm run typecheck
+        if: matrix.shard == 1
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+
+      - name: Run test shard
+        run: node scripts/test-shard.mjs ${{ matrix.shard }}/4
         env:
           NODE_OPTIONS: --max-old-space-size=4096
 
       # Reuse the workspace output already built and tested above.
       # Shadow gate only: no deploy credentials, persistent artifact upload or publication.
       - name: Audit release dependencies
+        if: matrix.shard == 1
         run: |
           npm audit --audit-level=low
           npm --prefix deploy/cloudflare audit --audit-level=low
 
       - name: Bundle hosted release
+        if: matrix.shard == 1
         working-directory: deploy/cloudflare
         run: npm run build
 
       - name: Fingerprint and dry-run the same hosted bundle
+        if: matrix.shard == 1
         shell: bash
         run: |
           manifest="$RUNNER_TEMP/oa-release-manifest.json"
@@ -71,10 +85,24 @@ jobs:
           node deploy/cloudflare/release-manifest.mjs verify "$manifest"
 
       - name: Run visual audit (manual opt-in)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.visual_audit }}
+        if: ${{ matrix.shard == 1 && github.event_name == 'workflow_dispatch' && inputs.visual_audit }}
         shell: bash
         run: |
           chrome="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
           test -x "$chrome"
           "$chrome" --version
           E2E_CHROME="$chrome" E2E_BROWSER=1 npm run e2e -- --only visual-audit
+
+
+  # Preserve the protected release check identity and require all four shards.
+  check:
+    name: Node 24
+    needs: check-shard
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all Linux shards
+        env:
+          SHARD_RESULT: ${{ needs.check-shard.result }}
+        run: test "$SHARD_RESULT" = success

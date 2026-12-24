@@ -155,14 +155,11 @@ test that needs one gives the daemon a stand-in (`DaemonOptions.hostStarters`, o
 
 The Linux job also reuses its built workspace output for a shadow hosted-release gate: install the locked Cloudflare tooling, audit both dependency trees, bundle the Worker, fingerprint the deployment inputs and exact checkout SHA, run Wrangler dry-run, and verify the same files. This step does not upload an artifact, create resources, or deploy. The production Workers Builds trigger and release-check gate remain unchanged.
 
-The Check workflow (`.github/workflows/ci.yml`) runs `npm ci`, `npm run build` and `npm run check` on Node 24 (the
-release workflows' version), on Ubuntu, for every pull request and every push to
-`main`. Check (Windows) (`.github/workflows/ci-windows.yml`) runs the same steps on Windows. It is a workflow of its
-own, with its own concurrency group, so a slow or stuck run there never keeps the next Check run waiting; a new push
-replaces its run in progress, and a run is stopped after 20 minutes. Its job checks out with LF line endings. Neither
-workflow runs the E2E suites on pull requests or pushes; they need Chrome. Linux Check offers the `visual_audit` manual input for just the visual audit suite. Run other suites yourself for the types a change touches. The Cloudflare
+The Check workflows run four parallel exhaustive shards per OS on Node 24, with independent builds, the original `npm test` globs and native `--test-shard` before the globs; no tests removed. The first shard typechecks and Linux also performs the same hosted shadow validation and optional visual audit exactly once. All Linux shards install the Cloudflare dependencies before tests, matching production validation. The original `Node 24` / `Node 24 (Windows)` named aggregate gates fail unless their four jobs succeed. Local `npm run check` remains unchanged. Windows uses LF checkout, has its own concurrency group so a slow Windows run does not block Linux, cancels obsolete runs, and has a 20-minute timeout per shard. Neither workflow runs the full E2E suites automatically, which require Chrome. Run other suites yourself for the types a change touches. The Cloudflare
 suites also need `cd deploy/cloudflare && npm ci`; without it they skip, and `npm run e2e` lists them after its totals
 with the reason.
+
+Every CI shard emits `OA_TEST_TIMING` rows using the Node 24 native reporter; only relative test-file paths and durations are logged. To build a reviewed timing profile, first verify all four successful jobs for the same OS and exact SHA, download their complete logs, check out that SHA, then run `node scripts/test-shard-history.mjs linux <sha> <log1> <log2> <log3> <log4>` (or `win32`). It rejects missing and duplicate files. Commit the reviewed profile separately; no paid service, remote cache, or artifact upload. The planner uses longest predicted duration first; a new file gets a conservative 95th-percentile weight. Missing/malformed history, under 80% coverage, empty shards, or excessive argument length falls back to native sharding for every shard of that OS. Local `npm test` and required gates stay unchanged. Historical estimates are not proof of real speedup; compare all successful jobs on the same revision and measure the critical path including setup and queue.
 
 Cloudflare's Workers Builds also sets `CI=true`, and has no browser. A test that fails without Chrome when `CI` is set, so that it
 cannot go quiet in GitHub Actions, skips when `WORKERS_CI` is set too; otherwise it stops every production release
