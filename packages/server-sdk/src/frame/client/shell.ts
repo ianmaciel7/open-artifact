@@ -2053,6 +2053,8 @@ type Any = any;
   const DEV_PHOTOS_MAX = 10;
   const DEV_PHOTO_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
   const DEV_PHOTO_BYTES = 20 * 1024 * 1024;
+  /** Said when a picture is put where none can be kept. */
+  const DEV_NO_PHOTOS = 'Aqui ainda não dá para juntar fotos. O comentário vai só com o texto.';
   /** The longest of each of a place's texts (the server's limits, dev-notes.ts). */
   const DEV_PLACE_MAX = { path: 1000, label: 200, detail: 1500 };
   const DEV_FAILED: Record<DevTab, string> = {
@@ -2137,6 +2139,8 @@ type Any = any;
     /** The button that puts a comment on the page, whatever tab is shown. */
     comment: null as HTMLButtonElement | null,
     open: false,
+    /** Says the times shown again ({@link tickDev}). */
+    tick: null as ReturnType<typeof setInterval> | null,
     /** Numbers the reads: only the latest one draws. */
     read: 0,
     /** A list was drawn: a later read keeps it on screen until its own is there. */
@@ -2335,7 +2339,7 @@ type Any = any;
     edge.setAttribute('aria-orientation', 'vertical');
     edge.setAttribute('aria-controls', 'devPanel');
     edge.setAttribute('aria-label', 'Largura do painel Dev');
-    edge.title = 'Arraste para mudar a largura. As setas também funcionam. Clique duplo volta ao normal.';
+    edge.title = 'Arraste para mudar a largura';
     edge.addEventListener('pointerdown', (ev) => {
       const e = ev as PointerEvent;
       if (e.button !== 0 || dev.drag) return;
@@ -2675,6 +2679,7 @@ type Any = any;
     // Over the whole page, it is not hidden by what was being done there.
     if (devNarrow()) setMode(false);
     dev.open = true;
+    dev.tick ??= setInterval(tickDev, 60_000);
     dev.stale.add(DEV_DUVIDAS).add(DEV_ANDAMENTO);
     layoutDev();
     dev.button.setAttribute('aria-expanded', 'true');
@@ -2700,6 +2705,8 @@ type Any = any;
    */
   function closeDev(refocus: boolean): void {
     if (!dev.open || !dev.panel || !dev.button) return;
+    if (dev.tick !== null) clearInterval(dev.tick);
+    dev.tick = null;
     notes.left = true;
     notes.from = '';
     setNoting(false);
@@ -2884,7 +2891,6 @@ type Any = any;
           const pick = face as HTMLButtonElement;
           pick.type = 'button';
           pick.disabled = busy;
-          if (i < 9) pick.title = `Tecla ${i + 1}, com o foco neste cartão`;
           pick.addEventListener('click', (ev) => {
             // Pressed by a key, or by a screen reader: no pointer did it.
             if ((ev as MouseEvent | undefined)?.detail === 0) dev.keyboard = true;
@@ -3130,13 +3136,51 @@ type Any = any;
     }
   }
 
-  /** A time as the panel says it: day, month, hour and minute, in Portuguese. */
-  function devWhen(ms: number): string {
+  /** A time as the panel says it, in Portuguese and short: how long ago, or the day once that is a week. */
+  function devWhen(ms: number, now = Date.now()): string {
+    const at = new Date(ms);
+    const minutes = Math.floor((now - ms) / 60_000);
+    // Another computer's clock may be a little ahead of this one.
+    if (minutes < 1 && minutes >= -5) return 'agora';
+    if (minutes >= 0 && minutes < 60) return `há ${minutes} min`;
+    if (minutes >= 0 && minutes < 24 * 60) return `há ${Math.floor(minutes / 60)} h`;
+    const midnight = (time: number): number => new Date(time).setHours(0, 0, 0, 0);
+    const days = Math.round((midnight(now) - midnight(ms)) / 86_400_000);
+    if (days === 1) return 'ontem';
+    if (days > 1 && days < 7) return `há ${days} dias`;
     try {
-      return new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      return at.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', ...(at.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }) });
     } catch {
       return '';
     }
+  }
+
+  /** A time in the panel, which goes on being true while it is shown ({@link tickDev}): the whole date is its tooltip. */
+  function devTime(ms: number): HTMLElement {
+    const el = devEl('time', '', devWhen(ms));
+    el.dataset.at = String(ms);
+    try {
+      el.setAttribute('datetime', new Date(ms).toISOString());
+      el.title = new Date(ms).toLocaleString('pt-BR', { dateStyle: 'full', timeStyle: 'short' });
+    } catch {
+      // not a date
+    }
+    return el;
+  }
+
+  /** The times shown are said again, once a minute while the panel is open. */
+  function tickDev(): void {
+    dev.body?.querySelectorAll<HTMLElement>('time[data-at]').forEach((el) => {
+      const said = devWhen(Number(el.dataset.at));
+      if (el.textContent !== said) el.textContent = said;
+    });
+  }
+
+  /** A line of small facts, a dot between them; those there are none of are left out. */
+  function devFacts(...facts: (Node | string | null | undefined)[]): HTMLElement {
+    const line = devEl('p', 'dev-meta');
+    facts.filter((fact) => !!fact).forEach((fact, i) => line.append(...(i ? [' · '] : []), fact!));
+    return line;
   }
 
   /** One piece of the agent's work: its title, what the agent wrote of it, who does it and when it last changed. */
@@ -3144,9 +3188,7 @@ type Any = any;
     const row = devEl('li', 'dev-card');
     row.append(devEl('h4', '', card.title));
     if (card.detail) row.append(devEl('p', 'dev-detail', card.detail));
-    const when = card.updatedAt ? devWhen(card.updatedAt) : '';
-    const meta = [card.who, when ? `atualizado em ${when}` : ''].filter(Boolean).join(' · ');
-    if (meta) row.append(devEl('p', 'dev-meta', meta));
+    if (card.who || card.updatedAt) row.append(devFacts(card.who, card.updatedAt ? devTime(card.updatedAt) : null));
     return row;
   }
 
@@ -3160,9 +3202,11 @@ type Any = any;
     const total = typeof out.total === 'number' ? out.total : items.length;
     const count = total === 0 ? 'Nada em andamento.' : total === 1 ? '1 trabalho.' : `${total} trabalhos.`;
     const cut = items.length < total ? ` Mostrando os primeiros ${items.length}.` : '';
-    const at = out.read && typeof out.read.at === 'number' ? devWhen(out.read.at) : '';
-    const read = at ? ` Última leitura do agente: ${at}${out.read!.by ? `, por ${out.read!.by}` : ''}.` : ' O agente ainda não registrou uma leitura.';
-    const parts: HTMLElement[] = [devState(`${count}${cut}${read}`)];
+    // Apart from the line that is read out when it changes: the time in it changes by itself.
+    const read = devEl('p', 'dev-meta dev-read');
+    if (out.read && typeof out.read.at === 'number') read.append(`${out.read.by || 'O agente'} leu `, devTime(out.read.at));
+    else read.textContent = 'O agente ainda não leu.';
+    const parts: HTMLElement[] = [devState(`${count}${cut}`), read];
     for (const [status, label] of DEV_GROUPS) {
       const cards = items.filter((card) => card.status === status);
       const group = devEl('section', 'dev-group');
@@ -3241,8 +3285,6 @@ type Any = any;
     file: HTMLInputElement;
     /** The place on the page the comment is about; none for one written in the panel. */
     place: DevNotePlace | null;
-    /** Says pictures cannot be added here, where they cannot. */
-    noPhotos: HTMLElement;
     /** The server's word on whether a note may hold pictures here. */
     photosOn: boolean;
     /** A note is on its way: no other is sent meanwhile. */
@@ -3288,8 +3330,7 @@ type Any = any;
     file.multiple = true;
     // Opened by the button, which is what the keyboard and a screen reader reach.
     file.hidden = true;
-    const noPhotos = devEl('p', 'dev-meta', 'Aqui não dá para pôr fotos: este artefato não guarda arquivos (assets). O comentário vai só com o texto.');
-    const out: DevCompose = { form, field, submit, said, photos: [], strip, add, file, place: null, noPhotos, photosOn: false, sending: false, tried: null };
+    const out: DevCompose = { form, field, submit, said, photos: [], strip, add, file, place: null, photosOn: false, sending: false, tried: null };
     add.addEventListener('click', () => file.click());
     file.addEventListener('change', () => {
       addDevPhotos(out, [...(file.files ?? [])]);
@@ -3323,7 +3364,7 @@ type Any = any;
       form.append(strip, row, file, said);
     } else {
       row.append(add, submit);
-      form.append(field, strip, row, noPhotos, file, said);
+      form.append(field, strip, row, file, said);
     }
     out.photosOn = notes.last?.photos === true;
     syncDevCompose(out);
@@ -3334,7 +3375,6 @@ type Any = any;
   function syncDevCompose(made: DevCompose): void {
     made.field.disabled = made.submit.disabled = made.add.disabled = made.sending;
     made.add.hidden = !made.photosOn;
-    made.noPhotos.hidden = made.photosOn;
   }
 
   // ---- the owner's comments on the page itself ----
@@ -3639,7 +3679,7 @@ type Any = any;
     const note = notes.last && [...notes.last.open, ...notes.last.history].find((one) => one.id === id);
     if (!note) return box;
     const status = devEl('p', 'dev-meta');
-    status.append(devEl('b', 'dev-status', DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new));
+    status.append(devEl('b', 'dev-status', DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new), ...(note.statusAt ? [' · ', devTime(note.statusAt)] : []));
     box.append(status, ...devNoteMade(note));
     return box;
   }
@@ -3658,7 +3698,7 @@ type Any = any;
   function addDevPhotos(made: DevCompose, files: readonly File[]): void {
     if (made.sending || !files.length) return;
     if (!made.photosOn) {
-      made.said.textContent = 'Este artefato não guarda fotos.';
+      made.said.textContent = DEV_NO_PHOTOS;
       return;
     }
     let why = '';
@@ -3790,7 +3830,7 @@ type Any = any;
       status === 200
         ? 'Comentário enviado.'
         : status === 403
-          ? 'Este artefato não deixa gravar comentários por aqui.'
+          ? 'Você não pode escrever comentários aqui.'
           : code === 'photo_refused'
             ? 'Uma foto não foi aceita, e o comentário ainda não foi gravado. Tente de novo (as fotos sobem outra vez) ou remova a foto.'
           : status === 400 || status === 413
@@ -3807,9 +3847,9 @@ type Any = any;
   /** One note: what the owner wrote, where it stands, how the agent read it and what it did. All of it as text. */
   function devNoteRow(note: DevNote): HTMLElement {
     const row = devEl('li', 'dev-card');
-    const when = note.createdAt ? devWhen(note.createdAt) : '';
-    const head = devEl('p', 'dev-meta');
-    head.append(devEl('b', `dev-status dev-status-${note.status}`, DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new), when ? ` · escrito em ${when}` : '');
+    // One time: the last that something happened to it.
+    const at = note.statusAt || note.createdAt;
+    const head = devFacts(devEl('b', `dev-status dev-status-${note.status}`, DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new), at ? devTime(at) : null);
     row.append(head, devEl('p', 'dev-detail', note.text));
     if (note.place) {
       row.append(devWhere(note.id, note.place.label, () => showNote(note.id), row));
@@ -3835,7 +3875,7 @@ type Any = any;
     return where;
   }
 
-  /** What came with a comment and what became of it: its pictures, how the agent read it, what it did and when. */
+  /** What came with a comment and what became of it: its pictures, how the agent read it and what it did. */
   function devNoteMade(note: DevNote): HTMLElement[] {
     const parts: HTMLElement[] = [];
     if (note.photos.length) {
@@ -3865,8 +3905,6 @@ type Any = any;
       line.append(devEl('b', '', label), text);
       parts.push(line);
     }
-    const at = note.statusAt ? devWhen(note.statusAt) : '';
-    if (at) parts.push(devEl('p', 'dev-meta', `O agente atualizou em ${at}`));
     return parts;
   }
 
@@ -3875,8 +3913,7 @@ type Any = any;
     const row = devEl('li', 'dev-card');
     const [first, ...more] = thread.messages;
     const at = Date.parse(first?.at ?? '');
-    const head = devEl('p', 'dev-meta');
-    head.append(devEl('b', 'dev-status', thread.resolved ? 'Resolvido' : 'Aberto'), [first?.author?.name ? ` · de ${first.author.name}` : '', Number.isFinite(at) ? ` · escrito em ${devWhen(at)}` : '', more.length ? ` · ${more.length} ${more.length === 1 ? 'resposta' : 'respostas'}` : ''].join(''));
+    const head = devFacts(devEl('b', 'dev-status', thread.resolved ? 'Resolvido' : 'Aberto'), first?.author?.name ? `de ${first.author.name}` : null, Number.isFinite(at) ? devTime(at) : null, more.length ? `${more.length} ${more.length === 1 ? 'resposta' : 'respostas'}` : null);
     row.append(head, devEl('p', 'dev-detail', first?.text ?? ''));
     row.append(devWhere(thread.id, thread.label || 'a página', () => void needUi()?.show(thread.id), row));
     return row;
@@ -3939,7 +3976,7 @@ type Any = any;
       const head =
         out.write === 'yes'
           ? (dev.compose ??= makeDevCompose()).form
-          : devEl('p', 'dev-locked', out.write === 'no_db' ? 'Aqui não dá para escrever comentários: este artefato não tem banco de dados ligado (db). Peça ao agente para ligar.' : 'Você pode ler os comentários, mas as regras deste artefato não deixam você escrever.');
+          : devEl('p', 'dev-locked', out.write === 'no_db' ? 'Aqui ainda não dá para comentar. Peça ao agente para ligar os comentários.' : 'Você pode ler os comentários, mas não escrever.');
       fillDev(head, box);
       if (inBody) dev.panel?.focus();
     }
@@ -4017,7 +4054,7 @@ type Any = any;
     if (status === 200) dev.drafts.delete(item.id);
     const why =
       status === 403
-        ? 'Este artefato não deixa gravar respostas por aqui. Responda no painel da página.'
+        ? 'Você não pode responder por aqui. Responda no painel da página.'
         : status === 400
           ? 'Essa resposta não pôde ser gravada: está vazia ou é longa demais.'
           : 'Não foi possível gravar a resposta. Tente de novo.';

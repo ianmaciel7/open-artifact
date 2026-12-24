@@ -1117,7 +1117,6 @@ describe('the Dev panel: answering a question', () => {
     // A held Enter presses a button once.
     press(picks(row)[0]!, 'Enter', { repeat: true });
     assert.equal(stopped, 1);
-    assert.match(picks(row)[1]!.title, /^Tecla 2/);
     press(row, '2');
     shell.elapse();
     await shell.until(() => asks(shell).length === 0, 'the empty list');
@@ -1498,7 +1497,7 @@ describe('the Dev panel: answering a question', () => {
     const row = asks(kept)[0]!;
     picks(row)[0]!.click();
     kept.elapse();
-    await kept.until(() => /não deixa gravar/.test(said(row)), 'the refusal in the row');
+    await kept.until(() => /Você não pode responder por aqui/.test(said(row)), 'the refusal in the row');
     assert.equal(kept.panel()!.shown, true);
     assert.equal(asks(kept).length, 1, 'the question is still there');
   });
@@ -1620,13 +1619,16 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     assert.deepEqual([tabs(shell)[0]!.tabIndex, andamento.tabIndex], [-1, 0]);
     assert.equal(shell.panel()!.byClass('dev-body')[0]!.getAttribute('aria-labelledby'), andamento.id);
     assert.deepEqual(heads(shell), ['Esperando você (1)', 'Fazendo agora (2)', 'Na fila (0)', 'Feito (1)']);
-    assert.match(state(shell), /^4 trabalhos\. Última leitura do agente: \d{2}\/\d{2}.*, por agent-a\.$/);
+    assert.match(state(shell), /^4 trabalhos\.$/);
+    const read = shell.panel()!.byClass('dev-read')[0]!;
+    assert.match(read.textContent, /^agent-a leu \S/);
+    assert.match(read.all().find((e) => e.tagName === 'TIME')!.title, /\d{4}/, 'the whole date is there to be asked for');
     assert.equal(state(shell).includes('Mostrando'), false);
     const [mine, doing, queued] = groups(shell) as [El, El, El];
     assert.equal(cards(mine)[0]!.all().find((e) => e.tagName === 'H4')!.textContent, 'Pick a colour');
     assert.equal(cards(mine)[0]!.byClass('dev-detail')[0]!.textContent, 'Two choices wait.');
     assert.equal(cards(mine)[0]!.byClass('dev-meta').length, 0, 'no line for what the agent did not write');
-    assert.match(cards(doing)[0]!.byClass('dev-meta')[0]!.textContent, /^agent-a · atualizado em \d{2}\/\d{2}/);
+    assert.match(cards(doing)[0]!.byClass('dev-meta')[0]!.textContent, /^agent-a · \S/);
     assert.equal(queued.byClass('dev-none')[0]!.textContent, 'Nada.');
     assert.equal(shell.panel()!.byClass('dev-note')[0]!.textContent, '');
     // Nothing to press but the tabs and Close, and nothing was written.
@@ -1828,11 +1830,25 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     assert.equal(asks(shell).length, 0);
   });
 
+  it('a time is said short, in words, and as a date once it is a week old', async () => {
+    const minute = 60_000;
+    const now = Date.now();
+    const at = (ago: number, id: number) => ({ ...card('feito', id), title: `t${id}`, updatedAt: now - ago });
+    const noon = new Date(now).setHours(12, 0, 0, 0);
+    const items = [at(0, 1), at(-2 * minute, 2), at(5.5 * minute, 3), at(3.2 * 60 * minute, 4), at(now - (noon - 3 * 24 * 60 * minute), 5), at(400 * 24 * 60 * minute, 6)];
+    const shell = await opened({ andamento: () => work(items) });
+    tabs(shell)[2]!.click();
+    await shell.until(() => groups(shell).length === 4, 'the groups');
+    shell.panel()!.all().find((e) => e.className === 'dev-more')?.click();
+    const said = Object.fromEntries(cards(groups(shell)[3]!).map((c) => [c.all().find((e) => e.tagName === 'H4')!.textContent, c.all().find((e) => e.tagName === 'TIME')!.textContent]));
+    assert.deepEqual({ ...said, t6: /^\d{2}\/\d{2}\/\d{4}$/.test(said.t6!) }, { t1: 'agora', t2: 'agora', t3: 'há 5 min', t4: 'há 3 h', t5: 'há 3 dias', t6: true });
+  });
+
   it('no work, more than is shown, a failure with a retry, and a refusal that takes the panel away', async () => {
     const empty = await opened({ andamento: () => work([]) });
     tabs(empty)[2]!.click();
     await empty.until(() => groups(empty).length === 4, 'the groups');
-    assert.equal(state(empty), 'Nada em andamento. O agente ainda não registrou uma leitura.');
+    assert.equal(state(empty), 'Nada em andamento.');
     assert.deepEqual(heads(empty), ['Esperando você (0)', 'Fazendo agora (0)', 'Na fila (0)', 'Feito (0)']);
 
     const cut = await opened({ andamento: () => work([card('voce', 1), card('fila', 1)], null, 240) });
@@ -1974,8 +1990,8 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
 
   it('no field where nothing can be saved: without `db`, and where its rules refuse the write; the notes are shown', async () => {
     for (const [write, why] of [
-      ['no_db', /banco de dados/],
-      ['no_rule', /não deixam você escrever/],
+      ['no_db', /Peça ao agente para ligar/],
+      ['no_rule', /mas não escrever/],
     ] as const) {
       const shell = await opened({ notes: () => notes([note(1)], [], { write }) });
       assert.equal(field(shell), undefined, write);
@@ -1994,7 +2010,7 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
       [500, 'upstream_error', /Tente de novo/],
       [413, 'too_large', /longo demais/],
       [400, 'invalid_argument', /longo demais/],
-      [403, 'not_granted', /não deixa gravar/],
+      [403, 'not_granted', /não pode escrever/],
     ] as const) {
       [status, code] = [s, c];
       submit(shell).click();
@@ -2182,7 +2198,7 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     const sent: Any[] = [];
     const plain = await opened({ notes: () => notes([]), note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })) });
     assert.equal(form(plain).all().find((e) => e.id === 'devPhotoAdd')!.shown, false);
-    assert.ok(form(plain).all().some((e) => e.shown && /não dá para pôr fotos/.test(e.textContent)));
+    assert.equal(form(plain).textContent.includes('fotos'), false, 'nothing is said of pictures until one is tried');
     paste(plain, [png('a')]);
     assert.equal(chosen(plain).length, 0);
     field(plain)!.type_('Only words');

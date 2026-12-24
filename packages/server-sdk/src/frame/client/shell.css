@@ -173,6 +173,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-card h4 { margin: 0; font-size: 1em; font-weight: 500; overflow-wrap: anywhere; }
 .dev-detail { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dev-meta { margin: 4px 0 0; font-size: 0.8462em; color: var(--muted); overflow-wrap: anywhere; }
+.dev-read { margin: -6px 0 14px; }
 /* Where on the page a note is about; and, while the person points at it, what says so at the foot of the page. */
 .dev-place { margin: 6px 0 0; overflow-wrap: anywhere; }
 .dev-point {
