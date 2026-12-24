@@ -18,7 +18,7 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { styleSelection } from '../services/commands.ts';
-import { conflictingTokens, readmePath, swatchValue, syncConfirmation, systemStylePatch, useDesignSystems, type InstalledSystem } from '../services/design-systems.ts';
+import { conflictingTokens, copyStatusLine, readmePath, swatchValue, syncConfirmation, systemStylePatch, useDesignSystems, type InstalledSystem } from '../services/design-systems.ts';
 import { session } from '../services/session.ts';
 import { announce } from '../services/announce.ts';
 import { PButton, PNote, PRow, PSection, PSegments } from './fields.tsx';
@@ -89,7 +89,8 @@ function CopyStatus({ system }: { system: InstalledSystem }) {
       const value = await copy(system.namespace, 'status');
       setStatus(value);
       setError('');
-      if (value.changed && syncConfirmation(system.namespace, value)) setConfirm(value);
+      // A held copy (a source .json that does not parse) asks nothing: its sync would copy nothing.
+      if (copyStatusLine(value).canSync && syncConfirmation(system.namespace, value)) setConfirm(value);
     } catch { setError('Could not check the source.'); }
     finally { setBusy(false); }
   };
@@ -107,10 +108,10 @@ function CopyStatus({ system }: { system: InstalledSystem }) {
     finally { setBusy(false); }
   };
   const text = confirm ? syncConfirmation(system.namespace, confirm) : null;
+  const line = copyStatusLine(status);
   return <div className="flex items-center justify-between gap-2 px-3 py-1 text-[12px] text-chrome-secondary">
-    <span role="status">{error || (status?.state === 'behind' ? [status.changed ? 'Behind source' : '', status.removed ? `${status.removed} removed from source` : ''].filter(Boolean).join(' · ')
-      : status?.state === 'current' ? 'Up to date' : status?.state === 'missing' ? 'Installed copy missing' : status ? 'Source not found' : 'Checking source…')}</span>
-    {status?.changed && !readOnly ? <PButton disabled={busy} onClick={() => void ask()}>{busy ? 'Syncing…' : 'Sync'}</PButton> : null}
+    <span role="status">{error || line.text}</span>
+    {line.canSync && !readOnly ? <PButton disabled={busy} onClick={() => void ask()}>{busy ? 'Syncing…' : 'Sync'}</PButton> : null}
     <Dialog
       open={confirm !== null}
       onOpenChange={(open) => !open && setConfirm(null)}

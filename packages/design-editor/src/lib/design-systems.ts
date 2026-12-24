@@ -249,3 +249,25 @@ export function syncConfirmation(namespace: string, status: { changed: number; r
     ...(removed > 0 ? { note: `${removed} file${removed === 1 ? '' : 's'} gone from the source ${removed === 1 ? 'stays' : 'stay'} in the copy.` } : {}),
   };
 }
+
+/**
+ * The Theme tab's line for an installed copy (`status` as the page's
+ * `systemCopy` gives it, or null while it is checked), and whether it
+ * offers Sync. A copy whose changed source `.json` files do not parse
+ * (`invalid`) is held: the line names them, and Sync is not offered, as a
+ * sync would copy nothing until they parse.
+ */
+export function copyStatusLine(status: { state: string; changed: number; removed?: number; invalid?: readonly string[] } | null): { text: string; canSync: boolean } {
+  if (!status) return { text: 'Checking source…', canSync: false };
+  if (status.state === 'current') return { text: 'Up to date', canSync: false };
+  if (status.state === 'missing') return { text: 'Installed copy missing', canSync: false };
+  if (status.state !== 'behind') return { text: 'Source not found', canSync: false };
+  const invalid = status.invalid ?? [];
+  const removed = status.removed ?? 0;
+  const held = invalid.length > 0;
+  const first = held
+    ? `${invalid.join(', ')} ${invalid.length === 1 ? 'does' : 'do'} not parse in the source, so Sync waits for ${invalid.length === 1 ? 'it' : 'them'}`
+    : status.changed ? 'Behind source' : '';
+  const text = [first, removed ? `${removed} removed from source` : ''].filter(Boolean).join(' · ');
+  return { text, canSync: status.changed > 0 && !held };
+}
