@@ -7,24 +7,33 @@
  * - `GET  /api/open-artifacts.conversation?id=&before=&limit=`: the conversation and a page of its messages.
  * - `POST /api/open-artifacts.conversations.send` `{id, request_id, text, reply_to?}`: 201, or 200 with `replayed`.
  * - `POST /api/open-artifacts.conversations.delete` `{id}`: deletes it for good, with its messages and receipts.
+ * - `GET  /api/open-artifacts.conversation.participants?id=`: `self`, the participants, and the grants that may be added.
+ * - `POST /api/open-artifacts.conversations.participants.add` `{id, connection, alias}`: 201 with the new participant.
+ * - `POST /api/open-artifacts.conversations.participants.remove` `{id, participant_id}`: `{removed}`; the owner is refused.
  *
  * Like the artifact chat's route (`chat.ts`), these take a signed-in browser session only: anything else is a 401 (an
  * agent's Bearer token is refused before this, by `routes.ts`), and a write from another origin a 403. The account
- * comes from the session, never from the body. The owner's participant id in their conversations is their user id;
- * recipients come with the roster of a later slice, so a send that names any is refused rather than stored without
- * them (docs/references/account-conversations.md).
+ * comes from the session, never from the body. The owner's participant id in their conversations is their user id, and
+ * a send's `recipients` are participant ids of the conversation's current roster: an unknown, removed or revoked one,
+ * or the owner themselves, refuses the whole send (docs/references/account-conversations.md).
  */
 
 import { authenticate } from '../auth/session.ts';
 import {
+  accountConversationCandidates,
+  addAccountConversationParticipant,
   appendAccountConversationMessage,
   createAccountConversation,
   deleteAccountConversation,
   getAccountConversation,
   listAccountConversationMessages,
+  listAccountConversationParticipants,
   listAccountConversations,
+  removeAccountConversationParticipant,
+  resolveAccountConversationRecipients,
 } from '../catalog/account-conversations.ts';
 import { assertSameOrigin, httpError, json, readJson, type BaseCtx, type Router } from '../http.ts';
+import { MCP_PATH } from '../mcp/config.ts';
 
 export const ACCOUNT_CONVERSATION_ROUTES = {
   list: '/api/open-artifacts.conversations',
@@ -32,7 +41,13 @@ export const ACCOUNT_CONVERSATION_ROUTES = {
   read: '/api/open-artifacts.conversation',
   send: '/api/open-artifacts.conversations.send',
   delete: '/api/open-artifacts.conversations.delete',
+  participants: '/api/open-artifacts.conversation.participants',
+  addParticipant: '/api/open-artifacts.conversations.participants.add',
+  removeParticipant: '/api/open-artifacts.conversations.participants.remove',
 } as const;
+
+/** The MCP resource an agent's OAuth grant names, as the artifact chat's roster (`chat.ts`). */
+const resourceOf = (ctx: BaseCtx): string => ctx.config.appOrigin + MCP_PATH;
 
 /** A message is at most 8000 bytes (`MAX_ASK_BYTES`); the rest of a body is a few ids. */
 const BODY_MAX_BYTES = 16 * 1024;
@@ -92,11 +107,13 @@ export function accountConversationRoutes<C extends BaseCtx>(router: Router<C>):
   router.post(ACCOUNT_CONVERSATION_ROUTES.send, async (request, ctx) => {
     const { userId, body } = await writeOf(request, ctx);
     const id = conversationId(body.id);
-    if (body.recipients !== undefined) throw invalid('Recipients come with a conversation\'s participants, which are not there yet: send without them.');
     if (body.reply_to !== undefined && typeof body.reply_to !== 'string') throw invalid('reply_to is a message id.');
+    const recipientIds = body.recipients === undefined ? undefined
+      : await resolveAccountConversationRecipients(ctx.catalog.driver, { userId, conversationId: id, senderId: userId, recipients: body.recipients });
     const sent = await appendAccountConversationMessage(ctx.catalog.driver, {
       userId, conversationId: id, senderId: userId, requestId: body.request_id as string, text: body.text as string,
       ...(body.reply_to === undefined ? {} : { replyTo: body.reply_to }),
+      ...(recipientIds === undefined ? {} : { recipientIds }),
     }, ctx.now);
     return json(sent, { status: sent.replayed ? 200 : 201 });
   });
@@ -104,5 +121,27 @@ export function accountConversationRoutes<C extends BaseCtx>(router: Router<C>):
   router.post(ACCOUNT_CONVERSATION_ROUTES.delete, async (request, ctx) => {
     const { userId, body } = await writeOf(request, ctx);
     return json(await deleteAccountConversation(ctx.catalog.driver, { userId, conversationId: conversationId(body.id) }));
+  });
+
+  router.get(ACCOUNT_CONVERSATION_ROUTES.participants, async (request, ctx) => {
+    const userId = await accountOf(request, ctx);
+    const id = conversationId(new URL(request.url).searchParams.get('id'));
+    const participants = await listAccountConversationParticipants(ctx.catalog.driver, { userId, conversationId: id });
+    const candidates = await accountConversationCandidates(ctx.catalog.driver, { userId, conversationId: id, resource: resourceOf(ctx) }, ctx.now);
+    return json({ self: userId, participants, candidates });
+  });
+
+  router.post(ACCOUNT_CONVERSATION_ROUTES.addParticipant, async (request, ctx) => {
+    const { userId, body } = await writeOf(request, ctx);
+    const participant = await addAccountConversationParticipant(ctx.catalog.driver, {
+      userId, conversationId: conversationId(body.id), resource: resourceOf(ctx), connection: body.connection as string, alias: body.alias as string,
+    }, ctx.now);
+    return json({ participant }, { status: 201 });
+  });
+
+  router.post(ACCOUNT_CONVERSATION_ROUTES.removeParticipant, async (request, ctx) => {
+    const { userId, body } = await writeOf(request, ctx);
+    return json(await removeAccountConversationParticipant(ctx.catalog.driver,
+      { userId, conversationId: conversationId(body.id), participantId: body.participant_id as string }, ctx.now));
   });
 }

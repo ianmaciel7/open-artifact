@@ -43,25 +43,60 @@ Owner's decision, 24 Dec 2026, on issue #137.
   comes from the session, never from the body.
 - The owner's participant id in an account conversation is the account's user id. It is the `sender_id` of what the
   owner sends.
-- A send that names `recipients` is refused (400): recipients come with the roster (the next slice), and a message is not
-  stored as if it had none.
+- A send's `recipients` are checked against the roster (slice 3, below).
 - Bad input is a 400 (`invalid_argument`): a missing `id`, a missing or malformed `request_id`, a title that is not a
   string or is too long, an empty message, a malformed `limit`, a cursor that is not a message of this conversation.
   Another account's conversation is a 404 on every route, the delete included.
 - Tests: `packages/host/test/app-account-conversations.test.ts`.
 
+## What is there (slice 3: the roster)
+
+- Migration 28 (`account-conversation-members`), a new table: `account_conversation_members`, the columns of
+  `artifact_chat_members` with `conversation_id` in place of `artifact_id`, and `created_at`. An alias is unique among a
+  conversation's current agents, whatever its case.
+- The owner is always a participant, by their user id (`role: 'owner'`, `alias` null), and is not a row: removing them
+  is refused (400). An agent joins from one of the account's own OAuth grants for this host's MCP resource that has the
+  `comments` scope, as in the artifact chat's roster (`chat-roster.ts`), under an @alias (`role: 'agent'`, its id
+  `acp_…`). A grant is offered by a `ref` that names it for this conversation only, never by its id.
+- Every read checks that an agent's grant is still unrevoked (`ACTIVE_CHAT_MEMBER`), so a revoked connection is out at
+  once, whatever path revoked it. A removed agent keeps its row (`disabled_at`), so history still names its id; its
+  alias is free again, but the same grant is not offered again (a new connection is), as in the artifact chat.
+- Routes, a signed-in browser session as above:
+  - `GET /api/open-artifacts.conversation.participants?id=`: `self` (the owner's id), `participants` (the owner first,
+    then the agents by alias) and `candidates` (`{ref, label, created_at}`, the grants that may still be added).
+  - `POST /api/open-artifacts.conversations.participants.add` `{id, connection, alias}`: 201 with the `participant`. A
+    malformed alias, or a `connection` that is not one of this account's candidates, is a 400; a grant already
+    enrolled, or an alias taken, a 409.
+  - `POST /api/open-artifacts.conversations.participants.remove` `{id, participant_id}`: `{removed}`, false when there
+    was no such current agent; the owner's id is a 400.
+- A send's `recipients` are participant ids (not aliases): 1 to 16 of the conversation's current participants, none of
+  them the sender, duplicates counted once. An unknown, removed or revoked one, an empty list, or the sender refuses the
+  whole send (400); it is never stored for fewer recipients than it named. A send without `recipients` stores a
+  message with no receipt, as before. The check (`resolveAccountConversationRecipients`) is the store's, for the MCP
+  slice to reuse; it also refuses a sender who is not a participant (403).
+- Another account's conversation is a 404 on every roster route, and its grants are never offered.
+- Tests: `packages/host/test/account-conversations.test.ts` (store, also on D1) and
+  `packages/host/test/app-account-conversation-roster.test.ts` (routes, with real OAuth connections).
+
 Nothing else reads these tables yet. No MCP tool and no page uses them.
+
+### Left open
+
+- A create retried with the `request_id` of a conversation that was deleted since makes a new conversation: the delete
+  frees the key with the row. Keeping the key (a tombstone) would answer such a retry instead; that is the owner's call.
+- A recipient removed between the check and the write of a send still gets its receipt. The delivery slice should read
+  receipts through the roster check, so such a receipt is never delivered.
 
 ## Next slices
 
 1. **Routes.** Done (slice 2, above).
-2. **Participants and MCP.** A roster per conversation, like `artifact_chat_members`, enrolled from the account's OAuth
-   grants (`chat-roster.ts`), and the same check on every use that a revoked grant is out at once (`ACTIVE_CHAT_MEMBER`).
-   Then an MCP tool, or a scope on `ArtifactChat`, with `participants`, `send`, `pending`, `ack` and `history`, where
-   an agent sees only the messages it sent or that name it. The protocol's `resolveChatRecipients` checks recipients.
-   Both the tool and its actions go into `docs/references/mcp-action-matrix.md` and the agent docs (EN and zh-CN).
-3. **UI.** A general chat in the library's navigation, opened without an artifact, built from the existing Ask pane
+2. **Participants.** Done (slice 3, above).
+3. **MCP.** An MCP tool, or a scope on `ArtifactChat`, with `participants`, `send`, `pending`, `ack` and `history`, where
+   an agent sees only the messages it sent or that name it, over the roster above. Whether agents address by alias
+   (the protocol's `resolveChatRecipients`) or by id, and the owner's alias for that, are decided there. Both the tool
+   and its actions go into `docs/references/mcp-action-matrix.md` and the agent docs (EN and zh-CN).
+4. **UI.** A general chat in the library's navigation, opened without an artifact, built from the existing Ask pane
    and chat components. Its look follows #138: no redesign.
-4. **Delivery.** `pending` and `ack` through `pendingChatDeliveries` and `decideChatReceipt`, replay after
+5. **Delivery.** `pending` and `ack` through `pendingChatDeliveries` and `decideChatReceipt`, replay after
    reconnection without duplicates, and mentions by participant id. Delegating a task from a message (#136) is a slice
    after these, not part of delivery.
