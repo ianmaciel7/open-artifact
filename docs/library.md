@@ -147,8 +147,8 @@ A folder of your computer's library can carry more than a name. Each of these is
   what the files hold), so the handoff says of each source whether it **changed since this checkpoint was recorded** (a
   file added, removed, renamed, resized or modified), is **unchanged** (the same files with the same sizes and times; an
   edit that keeps both is not seen), or that this is **not known**: its files could not all be read, then or now (a
-  folder that cannot be listed, or one of more than 4,000 entries or more than five folder levels deep), or it is not
-  available. It does not say what changed; record the checkpoint again to take the sources as they are now. A source put
+  folder that cannot be listed, one of more than 4,000 entries or more than five folder levels deep, or one that holds a
+  symbolic link to another folder), or it is not available. It does not say what changed; record the checkpoint again to take the sources as they are now. A source put
   in the trash or no longer in the library is listed by its id only. Like references, it is this computer's library
   only.
 - **A source**: a project (a folder on disk where agent sessions work) or one agent session. The source's artifacts that

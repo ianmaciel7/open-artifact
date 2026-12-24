@@ -6,7 +6,8 @@
 
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { CONTENT_PRINT_LIMITS, contentPrint, type ContentPrintFs } from '../src/content-print.ts';
@@ -119,4 +120,59 @@ test('content print: unknown past the walk bounds, never a print of part of the 
   assert.ok(contentPrint(deep), `${CONTENT_PRINT_LIMITS.depth} levels below the root are read`);
   mkdirSync(join(dir, 'deeper'));
   assert.equal(contentPrint(deep), null, 'a folder below that is not read, so the print is unknown');
+});
+
+test('content print: unknown when an entry is a link to a folder, whose files the walk does not read', () => {
+  const root = twoFiles();
+  const elsewhere = tempDir('open-artifacts-content-print-linked-');
+  writeFileSync(join(elsewhere, 'p.html'), 'P');
+  // A junction needs no privilege on Windows; elsewhere the type is ignored.
+  symlinkSync(elsewhere, join(root, 'pages'), 'junction');
+  const before = contentPrint(root);
+  writeFileSync(join(elsewhere, 'p.html'), 'P, edited');
+  assert.ok(before === null || contentPrint(root) !== before, 'an edit below the link never leaves the same print');
+  assert.equal(contentPrint(root), null);
+
+  rmSync(join(root, 'pages'), { recursive: true });
+  symlinkSync(elsewhere, join(root, 'exports'), 'junction');
+  assert.ok(contentPrint(root), 'a link where nothing is content does not count');
+});
+
+test('content print: the root may itself be reached through a link', () => {
+  const root = twoFiles();
+  const link = join(tempDir('open-artifacts-content-print-root-'), 'root');
+  symlinkSync(root, link, 'junction');
+  assert.equal(contentPrint(link), contentPrint(root));
+});
+
+test('content print: a link to a file counts as the file it leads to, and pointing it elsewhere changes it', (t) => {
+  const root = twoFiles();
+  const elsewhere = tempDir('open-artifacts-content-print-targets-');
+  const old = at('2026-01-01T00:00:00Z');
+  for (const name of ['one.html', 'two.html']) {
+    writeFileSync(join(elsewhere, name), name);
+    utimesSync(join(elsewhere, name), old, old);
+  }
+  const link = join(root, 'linked.html');
+  try {
+    symlinkSync(join(elsewhere, 'one.html'), link, 'file');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+    t.skip('this account may not make file links');
+    return;
+  }
+  const before = contentPrint(root);
+  assert.ok(before);
+  rmSync(link);
+  symlinkSync(join(elsewhere, 'two.html'), link, 'file');
+  const pointed = contentPrint(root);
+  assert.notEqual(pointed, before, 'a target of the same size and time is still another file');
+  writeFileSync(join(elsewhere, 'two.html'), 'two, edited');
+  assert.notEqual(contentPrint(root), pointed);
+});
+
+test('content print: unknown when an entry is neither a file nor a folder', { skip: process.platform === 'win32' }, () => {
+  const root = twoFiles();
+  execFileSync('mkfifo', [join(root, 'pipe')]);
+  assert.equal(contentPrint(root), null);
 });
