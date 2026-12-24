@@ -1,6 +1,6 @@
 # Export formats by artifact type
 
-**Matrix version:** 1
+**Matrix version:** 2
 **Sources reviewed:** 2026-12-23
 **Revision audited:** `8944abf7715468182edd0cab99f2cb92e5062745` (main, after #177)
 
@@ -64,7 +64,7 @@ that lists exports for several types; each type's own page is cited where it say
 | Type | Export tab | Declared to agents | Code | Notes |
 |---|---|---|---|---|
 | `slides` | `pdf`, `pptx`, `html`, `png` | `pdf`, `pptx`, `html`, `png` | [services/shell.ts](../../packages/slides-editor/src/services/shell.ts) | `png` is the current slide. |
-| `design` | `png`, `jpeg`, `pdf`, `html` | `png`, `jpeg`, `pdf`, `html` | [lib/export-formats.ts](../../packages/design-editor/src/lib/export-formats.ts) | Each format has variants: `png` includes all artboards as a .zip; `html` includes a .zip with images and code, one offline file, pages for Figma's capture extension and the entire project (.zip). |
+| `design` | `png`, `jpeg`, `pdf`, `svg`, `html` | `png`, `jpeg`, `pdf`, `svg`, `html` | [lib/export-formats.ts](../../packages/design-editor/src/lib/export-formats.ts) | Each format has variants: `png` includes all artboards as a .zip; `svg` is the selected artboard or element, the drawing of **Copy as SVG**; `html` includes a .zip with images and code, one offline file, pages for Figma's capture extension and the entire project (.zip). |
 | `design-system` | — | — | [artifact-type.json](../../artifact-types/design-system/artifact-type.json) | Other types install it; nothing is exported from its page. |
 | `whiteboard` | `png`, `gif`, `mp4`, `json` | `png`, `gif`, `mp4`, `json` | [services/export-formats.ts](../../packages/whiteboard-editor/src/services/export-formats.ts) | `gif` and `mp4` only while the board has a flowing arrow. `json` is the board file: elements, outline, a preview and embedded pictures ([export/board-file.ts](../../packages/whiteboard-editor/src/export/board-file.ts)). Before matrix version 1 the manifest left `json` out. |
 | `sheets` | `csv`, `xlsx` | `xlsx`, `csv` | [export/file-export.ts](../../packages/sheets-editor/src/export/file-export.ts), [export/xlsx-download.ts](../../packages/sheets-editor/src/export/xlsx-download.ts) | |
@@ -110,4 +110,5 @@ not an Export tab row.
 
 | Version | Date | Change |
 |---|---|---|
+| 2 | 2026-12-23 | Design gains `svg` (the selected artboard or element, #274). |
 | 1 | 2026-12-23 | First version. Whiteboard's manifest gains `json` (the board file), and the summary tables gain Whiteboard's JSON and Motion's MOV. |

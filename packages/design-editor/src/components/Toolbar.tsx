@@ -519,6 +519,7 @@ function ZoomMenu() {
   const canUndo = useDocument((s) => s.undo.length > 0);
   const canRedo = useDocument((s) => s.redo.length > 0);
   const toolbarTop = useView((s) => s.toolbarTop);
+  const grids = useView((s) => s.grids);
   const wheelZooms = useWheelZooms();
   const percent = Math.max(1, Math.round(zoom * 100));
   const preset = ZOOM_PRESETS.some((value) => Math.abs(value - zoom) < 1e-4);
@@ -579,6 +580,9 @@ function ZoomMenu() {
       <ChromeMenuSeparator />
       <ChromeMenuItem shortcut={`${MOD}F`} onSelect={() => useView.getState().setFindOpen(true)}>
         Find…
+      </ChromeMenuItem>
+      <ChromeMenuItem checked={grids} shortcut="⇧G" onSelect={() => useView.getState().toggleGrids()}>
+        Show grids
       </ChromeMenuItem>
       <ChromeMenuItem checked={toolbarTop} onSelect={() => useView.getState().setToolbarTop(!toolbarTop)}>
         Toolbar at top

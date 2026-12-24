@@ -7,11 +7,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { it } from 'node:test';
 import { buttonNamed, clickOn, editorSuite, serverRecord, startWait, textIn } from './lib/editor.mjs';
+import { screenshots } from './lib/browser.mjs';
 import { png, until } from './lib/http.mjs';
 import { copyFixture, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 90000 };
 const README = 'project/README.md';
+const shots = screenshots();
 const indexOf = root => JSON.parse(fs.readFileSync(path.join(root, 'project', 'design-system.json'), 'utf8'));
 
 editorSuite({
@@ -236,6 +238,69 @@ editorSuite({
         // The badge takes the comment up again, with its words, beside the token.
         await page.evaluateAll(`${parked}?.click()`);
         assert.ok(await page.waitFor(`${itemLayer}?.querySelector('[data-comment-card] textarea')?.value === 'Darker ink' && !${parked}`, 5000), 'the comment set aside did not come back with its words');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page?.close();
+        daemon.close();
+      }
+    });
+
+    it('a comment whose place cannot be read opens its card in full view, beside or over the open All comments panel', T, async (t) => {
+      const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
+      const workspace = tmpDir('ds-unplaced');
+      const root = path.join(workspace, 'system');
+      copyFixture('design-system', root);
+      const at = '2026-12-23T12:00:00.000Z';
+      const thread = (id, anchor, text) => ({ id, anchor, label: 'Comment', location: {}, status: 'open', createdAt: at, updatedAt: at, messages: [{ id: `m_${id}`, author: { kind: 'person', name: 'Sam' }, text, at }] });
+      fs.writeFileSync(path.join(root, 'comments.json'), JSON.stringify({ version: 1, threads: [thread('c_0000000001', '{"kind":"hologram","name":"ink"}', 'Where was this?'), ...[2, 3, 4, 5].map((n) => thread(`c_000000000${n}`, '{}', `About the system ${n}`))] }));
+      const previous = process.env.OPEN_ARTIFACTS_HOME;
+      process.env.OPEN_ARTIFACTS_HOME = path.join(workspace, 'daemon');
+      t.after(() => {
+        if (previous === undefined) delete process.env.OPEN_ARTIFACTS_HOME;
+        else process.env.OPEN_ARTIFACTS_HOME = previous;
+      });
+      const daemon = await startDaemon({ port: 0, quiet: true, builtinTypesDir: ctx.work });
+      const browser = await ctx.browser();
+      let page;
+      try {
+        const artifact = await daemon.tools.call('Artifact', { action: 'adopt', folder: root, type_url: 'open-artifacts://type/design-system' }, { harness: 'cli', session: null, workspace });
+        page = await browser.load(artifact.view_url, { ready: "document.querySelector('[data-comments-button]')" });
+        const panel = "document.querySelector('[data-comments-panel-layer]')?.shadowRoot?.querySelector('[data-comments-panel]')";
+        const card = "document.querySelector('[data-comments-layer]')?.shadowRoot?.querySelector('[data-comment-card]')";
+        // The page draws the card on top at every corner of the card and of its note.
+        const seen = `(() => {
+          const card = ${card};
+          const note = card?.querySelector('[data-cds-part=footnote]');
+          if (!note?.textContent.includes('cannot be read')) return false;
+          const layer = document.querySelector('[data-comments-layer]');
+          return [card, note].every((el) => {
+            const r = el.getBoundingClientRect();
+            const inset = el === card ? 14 : 1;
+            return [r.left + inset, r.right - inset].every((x) => [r.top + inset, r.bottom - inset].every((y) => document.elementFromPoint(x, y) === layer));
+          });
+        })()`;
+        assert.ok(await page.waitFor("document.querySelector('.ds-pages')"));
+        await clickOn(page, buttonNamed('Comment options'));
+        await clickOn(page, "[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.includes('Show all comments'))");
+        assert.ok(await page.waitFor(`${panel}?.textContent.includes('Where was this?')`, 5000), 'the panel does not list the comment');
+        const row = `[...(${panel}?.querySelectorAll('[data-cds=CommentCard]') ?? [])].find((el) => el.textContent.includes('Where was this?'))`;
+        await page.evaluateAll(`${row}?.click()`);
+        assert.ok(await page.waitFor(card, 5000), 'the card did not open');
+        await shots(page, 'unplaced-wide.png');
+        assert.ok(await page.waitFor(seen, 5000), 'the open panel covers the card');
+        assert.ok(await page.waitFor(`${card} && ${panel} && ${card}.getBoundingClientRect().right <= ${panel}.getBoundingClientRect().left`, 5000), 'the card is not beside the panel');
+        // A comment on the whole system opened next: its own card shows, not the one before it.
+        const shown = `[...document.querySelectorAll('*')].flatMap((el) => [...(el.shadowRoot?.querySelectorAll('[data-comment-card]') ?? [])]).filter((el) => el.getClientRects().length).map((el) => el.textContent).join('|')`;
+        await page.evaluateAll(`[...(${panel}?.querySelectorAll('[data-cds=CommentCard]') ?? [])].find((el) => el.textContent.includes('About the system 2'))?.click()`);
+        assert.ok(await page.waitFor(`(${shown}).includes('About the system 2') && !(${shown}).includes('Where was this?')`, 5000), 'the card of the comment that was opened');
+        await page.evaluateAll(`${row}?.click()`);
+        assert.ok(await page.waitFor(seen, 5000));
+        // Too narrow for both side by side: the card is over the panel.
+        await page.cdp('Emulation.setDeviceMetricsOverride', { width: 480, height: 800, deviceScaleFactor: 1, mobile: false });
+        assert.ok(await page.waitFor(`window.innerWidth <= 480 && ${card}`, 5000));
+        await page.waitFor(seen, 5000);
+        await shots(page, 'unplaced-narrow.png');
+        assert.ok((await page.evaluateAll(seen)).includes(true), 'the open panel covers the card in a narrow window');
         assert.deepEqual(page.problems, []);
       } finally {
         await page?.close();
@@ -866,6 +931,42 @@ editorSuite({
       }
     });
 
+    it('an asset changed in place shows its new picture, backdrop and pixel size, and Files the new picture', T, async () => {
+      const svg = (size, fill) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 40 40"><rect x="10" y="10" width="20" height="20" fill="${fill}"/></svg>`;
+      const { root, url } = await ctx.openNew('asset-changed', (c, dir) => {
+        copyFixture('design-system', dir);
+        const logos = path.join(dir, 'project/assets/Logos');
+        fs.mkdirSync(logos, { recursive: true });
+        fs.writeFileSync(path.join(logos, 'mark.svg'), svg(40, '#fdfdfd'));
+        fs.writeFileSync(path.join(logos, 'photo.png'), png([9, 8, 7], { width: 80, height: 80 }));
+      });
+      const mark = path.join(root, 'project/assets/Logos/mark.svg');
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      const tile = `[...document.querySelectorAll('figure')].find(tile => tile.innerText.startsWith('mark.svg'))`;
+      const details = `document.querySelector('aside[aria-label="Details of mark.svg"]')`;
+      // What each preview shows: its picture's own width, and the backdrop picked for it.
+      const shown = `[${tile}, ${details}].map(box => [box?.querySelector('img')?.naturalWidth, box?.querySelector('[data-tone]')?.dataset.tone].join()).join(' | ')`;
+      try {
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Assets'))`, 'Assets');
+        assert.ok(await page.waitFor(tile, 8000), 'no tile');
+        await page.evaluate(`${tile}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+        assert.ok(await page.waitFor(`${shown} === '40,dark | 40,dark'`, 8000), await page.evaluate(shown));
+        fs.writeFileSync(mark, svg(80, '#111111'));
+        assert.ok(await page.waitFor(`${shown} === '80,light | 80,light'`, 8000), `after the change: ${await page.evaluate(shown)}`);
+        assert.ok(await page.evaluate(`${details}.innerText.includes('80 × 80')`), 'the details give the old size in pixels');
+
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Files'))`, 'Files');
+        for (const name of ['assets', 'Logos', 'photo.png']) await clickOn(page, `[...document.querySelectorAll('nav[aria-label="Project files"] button')].find(b => b.textContent === '${name}')`, name);
+        const width = `document.querySelector('img[alt="assets/Logos/photo.png"]')?.naturalWidth`;
+        assert.ok(await page.waitFor(`${width} === 80`, 8000), 'Files shows no picture');
+        fs.writeFileSync(path.join(root, 'project/assets/Logos/photo.png'), png([9, 8, 7], { width: 60, height: 60 }));
+        assert.ok(await page.waitFor(`${width} === 60`, 8000), 'Files kept the old picture');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
     it('Command/Ctrl-S in a field saves what was typed without leaving the field, on any keyboard layout', T, async () => {
       const { root, url } = await ctx.openNew('save-typed');
       const tokens = path.join(root, 'project', 'tokens.json');
@@ -1026,6 +1127,44 @@ editorSuite({
         assert.ok(await page.waitFor(`(${said}).includes('Nothing changed. Shadow 1 blur takes a number in px.')`, 3000), `said: ${await page.evaluate(said)}`);
         assert.equal(await page.evaluate(`${blur}.value`), '10');
         assert.match(saved(), /^0(?:px)? 1px 10px /);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('a shadow of one theme is offered that theme’s colors', T, async () => {
+      const { root, url } = await ctx.openNew('shadow-theme-colors', (c, dir) => {
+        copyFixture('design-system', dir);
+        const file = path.join(dir, 'project', 'tokens.json');
+        const tokens = JSON.parse(fs.readFileSync(file, 'utf8'));
+        tokens.color = {
+          themes: [{ id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }],
+          tokens: [{ name: 'glow', value: { light: '#cc2222', dark: '#22aa55' } }, { name: 'edge', value: '#123456' }, { name: 'halo', value: '{glow}' }],
+        };
+        tokens.shadow = { tokens: [{ name: 'shadow-sm', value: { light: '0 1px 2px #00000033', dark: '0 1px 2px #ffffff33' } }] };
+        fs.writeFileSync(file, JSON.stringify(tokens));
+      });
+      const file = path.join(root, 'project', 'tokens.json');
+      const saved = () => JSON.parse(fs.readFileSync(file, 'utf8')).shadow.tokens[0].value;
+      const page = await (await ctx.browser()).load(url, { ready: `document.querySelectorAll('button[aria-label="Edit shadow-sm"]').length === 2` });
+      const swatch = name => `[...document.querySelectorAll('button[data-swatch]')].find(el => el.title === ${JSON.stringify(name)})`;
+      const wanted = { light: { glow: 'rgb(204, 34, 34)', edge: 'rgb(18, 52, 86)', halo: 'rgb(204, 34, 34)' }, dark: { glow: 'rgb(34, 170, 85)', edge: 'rgb(18, 52, 86)', halo: 'rgb(34, 170, 85)' } };
+      try {
+        for (const [at, theme] of ['light', 'dark'].entries()) {
+          const edit = `document.querySelectorAll('button[aria-label="Edit shadow-sm"]')[${at}]`;
+          await page.evaluate(`${edit}.scrollIntoView({ block: 'center' })`);
+          await clickOn(page, edit, `the ${theme} shadow`);
+          await clickOn(page, `document.querySelector('button[aria-label^="Shadow 1 color"]')`, 'its color');
+          assert.ok(await page.waitFor(swatch('glow'), 5000), 'no swatches');
+          const offered = await page.evaluate(`Object.fromEntries(['glow', 'edge', 'halo'].map(name => [name, [...document.querySelectorAll('button[data-swatch]')].find(el => el.title === name)?.style.backgroundImage.match(/rgb\\([^)]*\\)/)?.[0]]))`);
+          assert.deepEqual(offered, wanted[theme], `the colors offered in ${theme}`);
+          await clickOn(page, swatch('glow'), 'glow');
+          const hex = { light: '#cc2222', dark: '#22aa55' }[theme];
+          assert.ok(await until(() => saved()[theme].includes(hex), 10000), `saved ${JSON.stringify(saved())}`);
+          for (let open = 2; open > 0; open--) await page.press('Escape');
+          assert.ok(await page.waitFor(`!document.querySelector('button[data-swatch], [aria-label="Layers of shadow-sm"]')`, 5000), 'the editor closed');
+        }
         assert.deepEqual(page.problems, []);
       } finally {
         await page.close();

@@ -217,12 +217,13 @@ describe('site library: routes', () => {
 });
 
 describe('site library: the home page', () => {
-  function env(app: HomeHost | null, shareFolder?: SiteHostEnv['shareFolder']) {
+  function env(app: HomeHost | null, shareFolder?: SiteHostEnv['shareFolder'], framed = app !== null) {
     const sent: HomeToHost[] = [];
     const went: string[] = [];
     const host = siteHost({
       appOrigin: 'https://site.test',
       app: () => app,
+      framed,
       toApp: (message) => sent.push(message),
       navigate: (url) => went.push(url),
       copy: async () => {},
@@ -237,7 +238,7 @@ describe('site library: the home page', () => {
 
   it('passes the chosen type and current folder to the web creation handler', () => {
     const made: unknown[] = [];
-    const host = siteHost({ appOrigin: 'https://site.test', app: () => null, toApp: () => {}, navigate: () => {}, copy: async () => {}, visible: () => true, storage: null, typeOf: () => '', create: (type, into) => made.push({ type, into }) });
+    const host = siteHost({ appOrigin: 'https://site.test', app: () => null, framed: false, toApp: () => {}, navigate: () => {}, copy: async () => {}, visible: () => true, storage: null, typeOf: () => '', create: (type, into) => made.push({ type, into }) });
     assert.equal(host.canCreate(), true);
     host.create({ id: 'docs', title: 'Docs' }, 'fld_aaaaaaaaaa');
     assert.deepEqual(made, [{ type: { id: 'docs', title: 'Docs' }, into: 'fld_aaaaaaaaaa' }]);
@@ -250,6 +251,14 @@ describe('site library: the home page', () => {
     assert.equal(host.shareFolder, undefined, 'no Share dialog for someone who is not signed in');
     const shared: string[] = [];
     assert.ok(env(null, (folder) => shared.push(folder.id)).host.shareFolder);
+  });
+
+  it("gives a menu's Open in new tab its address on the site, and none inside an app", () => {
+    const { host } = env(null);
+    assert.equal(host.newTabLink!({ kind: 'artifact', id: 'art_1' }), 'https://site.test/a/art_1');
+    assert.equal(host.newTabLink!({ kind: 'folder', id: 'fld_aaaaaaaaaa' }), 'https://site.test/f/fld_aaaaaaaaaa');
+    // Framed is enough: the app may not have said hello yet, or never will.
+    assert.equal(env(null, undefined, true).host.newTabLink!({ kind: 'artifact', id: 'art_1' }), null);
   });
 
   it("opens an artifact at its Shell's address, or in the app that frames the page when it shows artifacts", async () => {

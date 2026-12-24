@@ -8,7 +8,7 @@
 import { MessageCircle } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { CommentThread } from '@openartifactsai/runtime';
-import { AllComments, CommentComposer, CommentPopover, CommentsLayer, ThreadCard, type AgentBadge } from '@openartifactsai/editor-kit/react';
+import { ALL_COMMENTS_RIGHT, AllComments, CommentComposer, CommentPopover, CommentsLayer, ThreadCard, type AgentBadge } from '@openartifactsai/editor-kit/react';
 import { cn } from '@openartifactsai/ui';
 import type { Focus } from '../state/view.ts';
 import { useAgent } from '../services/agent.ts';
@@ -79,6 +79,8 @@ function useAgentBadge(): AgentBadge {
 
 /** Under the top bar (48px) with the panel's 12px gap. */
 const TOP = 60;
+/** The width of an item's card (the comments card's own). */
+const CARD_WIDTH = 330;
 
 /** Re-renders on scroll and resize (once a frame), so a card follows its badge. */
 function useViewport(): { width: number; height: number } {
@@ -103,13 +105,16 @@ function useViewport(): { width: number; height: number } {
   return size;
 }
 
-/** Where an item's card goes: beside its badge, or (the whole system, a badge out of sight) under the bar at the right. */
-function cornerOf(scope: SystemAnchor, viewport: { width: number; height: number }): { x: number; y: number } {
+/**
+ * Where an item's card goes: beside its badge, or (the whole system, a place that cannot be read, a badge out of
+ * sight) under the bar at the right, left of the "All comments" panel while it is open.
+ */
+function cornerOf(scope: SystemAnchor, viewport: { width: number; height: number }, listOpen: boolean): { x: number; y: number } {
   const key = serializeAnchor(scope);
   const badge = scope ? document.querySelector(`[data-comment-badge="${CSS.escape(key)}"]`) : null;
   const rect = badge?.getBoundingClientRect();
   if (rect && rect.bottom > TOP && rect.top < viewport.height) return { x: rect.right + 6, y: Math.max(TOP, rect.top - 2) };
-  return { x: viewport.width - 342, y: TOP };
+  return { x: viewport.width - (listOpen ? ALL_COMMENTS_RIGHT : 12) - CARD_WIDTH, y: TOP };
 }
 
 /** The open item's threads and a composer for a new one, beside its badge. */
@@ -118,13 +123,14 @@ function ItemCards({ scope, agent }: { scope: SystemAnchor; agent: AgentBadge })
   const draft = useComments((s) => s.draft);
   const showResolved = useComments((s) => s.showResolved);
   const active = useComments((s) => s.active);
+  const listOpen = useComments((s) => s.listOpen);
   const viewport = useViewport();
   const key = serializeAnchor(scope);
   const shown = threads.filter((t) => serializeAnchor(parseAnchor(t.anchor)) === key && (showResolved || t.status === 'open' || t.id === active));
   const composing = draft !== null && serializeAnchor(draft.anchor) === key;
   if (!composing && shown.length === 0) return null;
   return (
-    <CommentPopover corner={cornerOf(scope, viewport)} viewport={viewport} onEscape={closeComments}>
+    <CommentPopover corner={cornerOf(scope, viewport, listOpen)} width={CARD_WIDTH} viewport={viewport} onEscape={closeComments}>
       {(maxHeight) => (
         <div className="flex flex-col gap-2 overflow-y-auto" style={{ maxHeight }}>
           {shown.map((thread: CommentThread) => (
@@ -145,12 +151,13 @@ export function CommentsOverlay(): ReactNode {
   if (!available) return null;
   return (
     <>
+      <AllComments comments={systemComments} agent={agent} top={TOP} hint="Turn on Comments, then select a token, text style, component, asset or section." />
+      {/* After the panel, so a card is over it where they meet (a narrow window, a badge near the panel). */}
       {scope !== undefined ? (
         <CommentsLayer className="pointer-events-none fixed inset-0 z-40" onEscape={() => (closeComments(), true)}>
           <ItemCards scope={scope} agent={agent} />
         </CommentsLayer>
       ) : null}
-      <AllComments comments={systemComments} agent={agent} top={TOP} hint="Turn on Comments, then select a token, text style, component, asset or section." />
     </>
   );
 }

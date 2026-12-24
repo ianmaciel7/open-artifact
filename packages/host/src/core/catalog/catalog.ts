@@ -17,6 +17,8 @@ import {
   ARTIFACT_ID,
   FOLDER_ERRORS,
   FOLDER_LIMITS,
+  FOLDER_NOTES_KEPT,
+  NO_FOLDER_NOTE,
   MOVE_REFUSAL_ERRORS,
   folderLevel,
   folderName,
@@ -66,11 +68,13 @@ import {
   folderGrantMatch,
   guestsAndLinks,
   newFolderId,
+  newFolderNoteId,
   reachCte,
   toFolder,
   toFolderGrant,
   toFolderGuest,
   toFolderLink,
+  toFolderNote,
   type FolderAccess,
   type FolderAccessChange,
   type FolderDbRow,
@@ -81,6 +85,8 @@ import {
   type FolderGuestRecord,
   type FolderLinkRecord,
   type FolderLinkRow,
+  type FolderNoteRecord,
+  type FolderNoteRow,
   type FolderRow,
   type ListedFolder,
 } from './folders.ts';
@@ -1474,12 +1480,12 @@ export class Catalog {
   }
 
   /**
-   * Renames a folder or changes its description or home page: `etag` one more, `updated_at` now. With `etag`, refused
+   * Renames a folder or changes its description, instructions or home page: `etag` one more, `updated_at` now. With `etag`, refused
    * (`folder_stale`) when the folder changed since; nothing to change answers the folder as it is, unwritten. Whether
    * `home` may be its home (an artifact directly in it, outside the trash, that the person may open) is the caller's
    * to check.
    */
-  async updateFolder(id: string, change: { name?: unknown; description?: string | null; home?: string | null }, options: { etag?: unknown } = {}): Promise<FolderRow> {
+  async updateFolder(id: string, change: { name?: unknown; description?: string | null; instructions?: string | null; home?: string | null }, options: { etag?: unknown } = {}): Promise<FolderRow> {
     const folder = await this.getFolder(id);
     if (!folder) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
     let name = folder.name;
@@ -1490,12 +1496,14 @@ export class Catalog {
     }
     if (staleEtag(folder, options.etag)) throw folderStale(folder);
     const description = change.description === undefined ? folder.description : change.description;
+    const instructions = change.instructions === undefined ? folder.instructions : change.instructions;
     const home = change.home === undefined ? folder.homeArtifact : change.home;
-    if (name === folder.name && description === folder.description && home === folder.homeArtifact) return folder;
+    if (name === folder.name && description === folder.description && instructions === folder.instructions && home === folder.homeArtifact) return folder;
     // `AND etag = ?`: a write that came in since the read above makes this one stale rather than lost.
-    const { changes } = await this.driver.run('UPDATE folders SET name = ?, description = ?, home_artifact = ?, etag = etag + 1, updated_at = ? WHERE id = ? AND etag = ?', [
+    const { changes } = await this.driver.run('UPDATE folders SET name = ?, description = ?, instructions = ?, home_artifact = ?, etag = etag + 1, updated_at = ? WHERE id = ? AND etag = ?', [
       name,
       description,
+      instructions,
       home,
       this.#iso(),
       id,
@@ -1505,6 +1513,48 @@ export class Catalog {
     if (!now) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
     if (changes === 0) throw folderStale(now);
     return now;
+  }
+
+  /** A folder's hand-off note now; undefined when it has none (never one, or it was cleared). Who may read it is the caller's to check. */
+  async getFolderNote(folderId: string): Promise<(FolderNoteRecord & { text: string }) | undefined> {
+    const [latest] = await this.listFolderNotes(folderId, 1);
+    return latest && latest.text !== null ? { ...latest, text: latest.text } : undefined;
+  }
+
+  /** The hand-off notes of a folder that are kept, newest first, clearings included. */
+  async listFolderNotes(folderId: string, limit: number = FOLDER_NOTES_KEPT): Promise<FolderNoteRecord[]> {
+    return (await this.driver.all<FolderNoteRow>('SELECT * FROM folder_notes WHERE folder_id = ? ORDER BY seq DESC LIMIT ?', [folderId, limit])).map(toFolderNote);
+  }
+
+  /**
+   * Writes a folder's hand-off note (`text` null clears it) when `follows` is the note there now (`NO_FOLDER_NOTE`:
+   * none is), and only as the folder's owner. Both are conditions of the one INSERT, so of two writes that follow the
+   * same note, on whatever server, one is made and the other answers `null`. Clearing where there is none is
+   * the caller's to pass over. The oldest notes beyond `FOLDER_NOTES_KEPT` go.
+   */
+  async writeFolderNote(input: { folderId: string; follows: string; text: string | null; authorUser: string; agent?: string | null; via: 'mcp' | 'link' }): Promise<FolderNoteRecord | null> {
+    const note: FolderNoteRecord = {
+      id: newFolderNoteId(this.#now()),
+      folderId: input.folderId,
+      text: input.text,
+      authorUser: input.authorUser,
+      agent: input.agent ?? null,
+      via: input.via,
+      writtenAt: this.#iso(),
+    };
+    const { changes } = await this.driver.run(
+      `INSERT INTO folder_notes (id, folder_id, seq, text, author_user, agent, via, written_at)
+       SELECT ?, f.id, COALESCE((SELECT MAX(n.seq) FROM folder_notes n WHERE n.folder_id = f.id), 0) + 1, ?, ?, ?, ?, ?
+       FROM folders f WHERE f.id = ? AND f.owner_user = ?
+       AND COALESCE((SELECT CASE WHEN n.text IS NULL THEN ? ELSE n.id END FROM folder_notes n WHERE n.folder_id = f.id ORDER BY n.seq DESC LIMIT 1), ?) = ?`,
+      [note.id, note.text, note.authorUser, note.agent, note.via, note.writtenAt, note.folderId, note.authorUser, NO_FOLDER_NOTE, NO_FOLDER_NOTE, input.follows],
+    );
+    if (changes !== 1) return null;
+    // The note is written: one more kept than wanted, should this fail, goes with the next write.
+    await this.driver
+      .run('DELETE FROM folder_notes WHERE folder_id = ? AND seq <= (SELECT MAX(seq) FROM folder_notes WHERE folder_id = ?) - ?', [note.folderId, note.folderId, FOLDER_NOTES_KEPT])
+      .catch(() => undefined);
+    return note;
   }
 
   /** The folder of a person's tree a computer put there under `key` (`link.folders`). */
@@ -1537,7 +1587,7 @@ export class Catalog {
   }
 
   /**
-   * Deletes a folder with its shares, links, link members and pins. Without `contents`, only one that holds no folder
+   * Deletes a folder with its shares, links, link members, pins and hand-off notes. Without `contents`, only one that holds no folder
    * and no artifact outside the trash (`folder_not_empty`); with `'up'`, its folders and artifacts go to its parent
    * first (at the top level, artifacts go back to their owners' own top level). Trashed artifacts in it go up too, so
    * none names a folder that is gone. No artifact is deleted either way.
@@ -1573,6 +1623,7 @@ export class Catalog {
       { sql: 'DELETE FROM folder_links WHERE folder_id = ?', params: [id] },
       { sql: 'DELETE FROM folder_grants WHERE folder_id = ?', params: [id] },
       { sql: 'DELETE FROM folder_pins WHERE folder_id = ?', params: [id] },
+      { sql: 'DELETE FROM folder_notes WHERE folder_id = ?', params: [id] },
       { sql: 'DELETE FROM folders WHERE id = ?', params: [id] },
     ]);
     return { moved: { artifacts: filed, folders: children.length }, affected };
@@ -1588,7 +1639,7 @@ export class Catalog {
       AND NOT EXISTS (SELECT 1 FROM folder_guests WHERE folder_id = ?)
       AND NOT EXISTS (SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted' OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id))`, [id, id, owner, etag, id, id, id, id, owner]);
     if (deleted.changes !== 1) throw httpError('conflict', 'The folder is not empty, is linked/shared, or changed. Nothing was deleted.', { status: 409 });
-    await this.driver.run('DELETE FROM folder_pins WHERE folder_id = ?', [id]);
+    await this.driver.batch(['folder_pins', 'folder_notes'].map((table) => ({ sql: `DELETE FROM ${table} WHERE folder_id = ?`, params: [id] })));
   }
 
   /**

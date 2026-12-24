@@ -32,6 +32,8 @@ import { addCanvasSection, removeCanvasSectionMembership } from '../services/sec
 import { toggleSelectionLock, useDeleteLockedWhy, useSelectionLock } from '../services/locks.ts';
 import { LOCKED_REASON, UNLOCKABLE_REASON } from '../lib/locks.ts';
 import { canCaptureSelection, canCopyAs, copyAs } from '../services/capture.ts';
+import { exportSvg } from '../services/export.ts';
+import { mayExportHere } from '@openartifactsai/editor-kit';
 import { armScale } from '../services/scale.ts';
 import { swapSelectionPaint } from '../services/paint.ts';
 import { copyProperties, copyPropertiesRefusal, pasteProperties, pastePropertiesRefusal } from '../services/properties.ts';
@@ -228,6 +230,25 @@ function MenuItems({ openSections, addToSection }: SectionActions) {
     </>
   ) : null;
 
+  // The same drawing as "Copy as SVG", as a file. Downloading has its own permission: it needs no clipboard.
+  const mayDownload = mayExportHere(session().viewer.role, session().downloads);
+  const downloadSvgItem = (
+    <ChromeMenuItem
+      disabled={!mayDownload || !canCaptureSelection()}
+      title={mayDownload ? undefined : 'Downloads aren’t available to you'}
+      onSelect={() => {
+        const board = selection.kind === 'elements' ? selection.board : selection.kind === 'objects' ? selection.boards[0] : undefined;
+        if (!board) return;
+        void exportSvg(board, selection.kind === 'elements').then((outcome) => {
+          if (outcome.state === 'busy') toast.add({ title: 'Still exporting…' });
+          else if (outcome.state === 'failed') toast.add({ title: 'Couldn’t export', description: outcome.reason });
+        });
+      }}
+    >
+      Download as SVG
+    </ChromeMenuItem>
+  );
+
   const positioned = elements && selectionIsPositioned();
   const detachable = elements && detachSelectionRefusal() === null;
   // Canvas notes group among themselves; the menu offers only what applies.
@@ -355,8 +376,9 @@ function MenuItems({ openSections, addToSection }: SectionActions) {
         </>
       ) : null}
       {loneBoard && !loosePiece && !readOnly ? <ReviewItems path={loneBoard} /> : null}
-      {copyAsItems || elements ? <ChromeMenuSeparator /> : null}
+      <ChromeMenuSeparator />
       {copyAsItems}
+      {downloadSvgItem}
       {objects ? (
         <>
           <ChromeMenuSeparator />

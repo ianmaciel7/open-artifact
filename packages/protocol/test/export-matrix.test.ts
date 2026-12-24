@@ -33,7 +33,7 @@ const NO_FILE = new Set(['print']);
 /** How the summary tables write each manifest format. */
 const SHOWN_AS: Record<string, string> = {
   png: 'PNG', gif: 'GIF', mp4: 'MP4', mov: 'MOV', json: 'JSON', html: 'HTML', zip: 'ZIP', pdf: 'PDF', pptx: 'PPTX',
-  jpeg: 'JPEG', xlsx: 'XLSX', csv: 'CSV', md: 'Markdown', docx: 'Word',
+  jpeg: 'JPEG', xlsx: 'XLSX', csv: 'CSV', md: 'Markdown', docx: 'Word', svg: 'SVG',
 };
 
 const read = (path: string): string => readFileSync(join(repo, path), 'utf8').replace(/\r\n/g, '\n');

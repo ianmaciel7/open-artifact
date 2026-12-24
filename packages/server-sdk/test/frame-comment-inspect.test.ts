@@ -327,9 +327,10 @@ describe('inspect mode names, sizes and measures what it points at, and shows a 
   });
 });
 
-describe('pointing: the Dev panel asks for one place on the page', () => {
-  const ask = (p: ReturnType<typeof page>, nonce = 'n1') => p.receive({ __open_artifacts_point: true, on: true, nonce });
-  const answers = (p: ReturnType<typeof page>) => p.posts.filter((m) => m.__open_artifacts_pointed).map((m) => ({ nonce: m.nonce, place: m.place && { ...m.place } }));
+describe('the Dev panel’s comments: the page says which element, and where their pins go', () => {
+  const ask = (p: ReturnType<typeof page>, nonce = 'n1') => p.receive({ __open_artifacts_notes: true, on: true, nonce, pins: [] });
+  const end = (p: ReturnType<typeof page>) => p.receive({ __open_artifacts_notes: true, on: false, pins: [] });
+  const answers = (p: ReturnType<typeof page>) => p.posts.filter((m) => m.__open_artifacts_note_at).map((m) => ({ nonce: m.nonce, place: m.place && { ...m.place } }));
   /** A click with what it did to the page's own handling. */
   const press = (p: ReturnType<typeof page>, target: FakeElement, x: number, y: number) => {
     const kept: string[] = [];
@@ -337,7 +338,7 @@ describe('pointing: the Dev panel asks for one place on the page', () => {
     return kept;
   };
 
-  it('the next click names the element, is kept from the page, and ends it; no comment is composed', () => {
+  it('the next click names the element, is kept from the page, and so on until the shell ends it; none of the page’s own comments is composed', () => {
     const p = page();
     assert.ok(!p.docListeners.has('click'), 'nothing before it is asked');
     ask(p);
@@ -349,6 +350,9 @@ describe('pointing: the Dev panel asks for one place on the page', () => {
       { nonce: 'n1', place: { path: '#save', x: 0.25, y: 0.5, label: 'button #save', detail: 'selector #save · size 200×50 px · point 25% × 50% of it · viewport 1280×800' } },
     ]);
     assert.deepEqual(p.composes(), []);
+    assert.deepEqual({ ...p.posts.find((m) => m.__open_artifacts_note_at)!.at }, { x: 50, y: 25 }, 'where the box opens');
+    assert.deepEqual(press(p, save, 50, 25), ['prevented', 'stopped'], 'while the box is open too');
+    end(p);
     assert.ok(!p.docListeners.has('click') && !p.docListeners.has('mousemove'), 'the page has its clicks back');
     assert.equal(p.tag()!.style.display, 'none');
   });
@@ -367,6 +371,7 @@ describe('pointing: the Dev panel asks for one place on the page', () => {
     assert.deepEqual(answers(p), [], 'the click is what answers');
     press(p, save, 5, 5);
     assert.equal(answers(p).length, 1);
+    end(p);
     assert.ok(!NAMES.some((name) => p.docListeners.has(name)), 'the page has its presses back');
   });
 
@@ -391,8 +396,19 @@ describe('pointing: the Dev panel asks for one place on the page', () => {
   it('the shell takes it back: the page has its clicks and nothing is answered', () => {
     const p = page();
     ask(p);
-    p.receive({ __open_artifacts_point: true, on: false });
+    end(p);
     assert.ok(!p.docListeners.has('click'));
     assert.deepEqual(answers(p), []);
+  });
+
+  it('their pins are placed with no comment mode and no grant, and the same places are not told twice', () => {
+    const p = page();
+    const save = element('button', { id: 'save', rect: [10, 20, 200, 50], parent: p.body });
+    p.document.querySelector = (path: string) => (path === '#save' ? save : null);
+    const pins = [{ id: 'n1', anchor: { path: '#save', x: 0.5, y: 0 } }, { id: 'n2', anchor: { path: '#gone', x: 0, y: 0 } }];
+    p.receive({ __open_artifacts_notes: true, on: false, pins });
+    const maps = p.posts.filter((m) => m.__open_artifacts_notes_placed).map((m) => JSON.parse(JSON.stringify(m.map)));
+    assert.deepEqual(maps, [{ n1: { x: 110, y: 20 }, n2: null }]);
+    assert.ok(!p.docListeners.has('click'), 'the page keeps its clicks');
   });
 });

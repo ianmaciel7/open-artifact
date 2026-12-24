@@ -171,3 +171,22 @@ export function groupVersions<V extends GroupableVersion>(versions: readonly V[]
   }
   return days;
 }
+
+/** Two versions to look at side by side: the older one and the newer one. */
+export interface VersionPair {
+  before: number;
+  after: number;
+}
+
+/**
+ * What to compare version `n` with first: the one kept before it, or for the oldest the one after it.
+ * `versions` is newest first (numbers may have gaps); `null` when there is no other version.
+ */
+export function comparePair(versions: readonly { n: number }[], n: number): VersionPair | null {
+  const at = versions.findIndex((version) => version.n === n);
+  if (at < 0) return null;
+  const older = versions[at + 1];
+  if (older) return { before: older.n, after: n };
+  const newer = versions[at - 1];
+  return newer ? { before: n, after: newer.n } : null;
+}

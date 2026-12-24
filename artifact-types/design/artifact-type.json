@@ -19,5 +19,5 @@
     "actions": true
   },
   "engines": { "openArtifacts": ">=1" },
-  "openArtifacts": { "style": "project", "projectDir": "project", "store": null, "comments": true, "exports": ["png", "jpeg", "pdf", "html"], "uses": ["design-system"] }
+  "openArtifacts": { "style": "project", "projectDir": "project", "store": null, "comments": true, "exports": ["png", "jpeg", "pdf", "svg", "html"], "uses": ["design-system"] }
 }

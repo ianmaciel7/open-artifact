@@ -167,14 +167,14 @@ function BoardChrome({ boards, renamingBoard, onRenameDone }: Omit<OverlayProps,
         element.style.transform = `translate3d(${box.left}px, ${box.top}px, 0)`;
         element.style.width = `${box.width}px`;
         element.style.height = `${box.height}px`;
-        if (entry.guides?.length) element.style.setProperty('--board-zoom', String(camera.zoom));
+        if (entry.guides?.length || useView.getState().grids) element.style.setProperty('--board-zoom', String(camera.zoom));
       }
     };
     place(cameraFrame());
     const stopCamera = onCameraFrame(place);
     const stopLayout = useView.subscribe((state, previous) => {
       // The canvas ticks the view store after it resizes.
-      if (state.layoutTick !== previous.layoutTick) place(cameraFrame());
+      if (state.layoutTick !== previous.layoutTick || state.grids !== previous.grids) place(cameraFrame());
     });
     return () => {
       stopCamera();

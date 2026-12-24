@@ -544,6 +544,22 @@ export const MIGRATIONS: readonly Migration[] = [
       'ALTER TABLE archive_import_requests ADD COLUMN committed_at TEXT',
     ],
   },
+  {
+    version: 25,
+    name: 'folder-instructions',
+    // The folder owner's text for every artifact in a folder. A new column, null for every folder there is: an earlier
+    // release reads and writes folders as before and leaves it alone, so going back needs no change here.
+    statements: ['ALTER TABLE folders ADD COLUMN instructions TEXT'],
+  },
+  {
+    version: 26,
+    name: 'folder-notes',
+    // The hand-off notes of a folder, the newest (highest `seq`) being the current one; `text` null: cleared then. A new
+    // table: an earlier release does not know it, and only leaves a deleted folder's rows behind (no id is used twice).
+    statements: [
+      'CREATE TABLE folder_notes (id TEXT PRIMARY KEY, folder_id TEXT NOT NULL, seq INTEGER NOT NULL, text TEXT, author_user TEXT NOT NULL, agent TEXT, via TEXT NOT NULL, written_at TEXT NOT NULL, UNIQUE (folder_id, seq))',
+    ],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

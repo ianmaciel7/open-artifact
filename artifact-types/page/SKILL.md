@@ -153,7 +153,7 @@ What each capability does here, and what does not work on this computer, is in
   questions kept in the `duvidas` collection (documents with a question `q` and no `answer`: a `false` or `0` answer
   counts, a blank one does not), on this computer and on a site; with `db` declared too, the owner answers them there (`answer` and `answeredAt` are
   written). A document with `kind: "recado"` is a message that only needs an acknowledgement: the owner answers
-  *Pode seguir*, *Não* or *Depois*. In its Notas tab the owner writes what is wrong with the page, as documents of `dev_notes`: read them, and
+  *Pode seguir*, *Não* or *Depois*. In its Comentários tab, or right on the page, the owner writes what is wrong with it, as documents of `dev_notes`: read them, and
   mark each `status: "seen"` with a one-line `understood`, then `"fixing"`, then `"fixed"` with `done`
   (`artifact-type/reference/capabilities.md`). Before you mark a note `fixed`, write a question there, or your work in its Andamento tab
   (`andamento`, `meta/leitura`), read that file's `dev` section. Nobody else sees it, nor does the owner on a site

@@ -11,7 +11,7 @@
 import type { PageApi, PageHost, SettingsApi } from '@openartifactsai/library-page';
 import { deleteAnswer, folderList, pageView, typeTiles, RouteError, type PageArtifact, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
 import { en, zh, fill, type Key } from '@openartifactsai/library-page/words';
-import { isHostedFileCopyType, isHostedPortableCopyType, LIBRARY_ROUTES, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent, type TypeView } from '@openartifactsai/protocol';
+import { isHostedFileCopyType, isHostedPortableCopyType, LIBRARY_ROUTES, shellPath, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent, type TypeView } from '@openartifactsai/protocol';
 import type { MessageKey } from '../lib/i18n.ts';
 import type { ModelsApi } from '../lib/models-backend.ts';
 import type { HomeHost } from './host.ts';
@@ -137,6 +137,8 @@ export interface SiteHostEnv {
   create?(type?: { id: string; title: string }, into?: string | null): void;
   /** The app that frames the home page now (null: none). */
   app(): HomeHost | null;
+  /** Something frames the page, whether or not it said hello (yet). */
+  framed: boolean;
   /** Sends the app a message (the home page's `toHost`). */
   toApp(message: HomeToHost): void;
   /** Goes to an address in the page's own place. */
@@ -160,6 +162,8 @@ export function siteHost(env: SiteHostEnv): PageHost {
     canCreate: () => !!env.create,
     create: (type, into) => env.create?.(type, into),
     folderLink: (id) => `${env.appOrigin}${pathOfFolder(id)}`,
+    // Not inside another app: it may show artifacts in its own tabs, or allow no new ones.
+    newTabLink: ({ kind, id }) => (env.framed ? null : `${env.appOrigin}${kind === 'folder' ? pathOfFolder(id) : shellPath(id)}`),
     ...(env.shareFolder ? { shareFolder: (folder: PageFolder) => env.shareFolder!(folder) } : {}),
     away: () => false,
     pendingWindow: () => null,

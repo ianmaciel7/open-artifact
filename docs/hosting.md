@@ -372,7 +372,8 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   with `OA_GUESTS=false` they sign in first. A folder cannot be public. A folder can have a description and a home
   page: `/f/<id>` then opens the home page in a reading view (`/f/<id>/<artifact id>`, the artifact as at `/a/` with the
   folder's tree beside it, written by the server, no scripts needed), and `/f/<id>?list` the list. A linked computer can
-  put one of its library's folders on the site through the Link API (`link.folders`, the `share` scope).
+  put one of its library's folders on the site through the Link API (`link.folders`, the `share` scope). The owner of a
+  folder, and agents working for them, can leave a [hand-off note](library.md#a-hand-off-note) on it.
   `OA_SHARE_PEOPLE` holds for folders as for artifacts: a kind that is off is
   refused ("This site does not let folders be shared with …"), and a folder's share of that kind made before stays
   listed but gives nothing, on the folder or on anything in it. See [Folders on a site](library.md#folders-on-a-site).
@@ -435,6 +436,14 @@ When an artifact opens slowly, its page (`/a/<id>`) says where the time went in 
 out, and only on a page that opens, for anyone it opens for (someone signed out too, on a public artifact, and a
 guest who joined through a link): a refusal, a redirect to sign in, an artifact that does not exist or one in the trash
 has no such header, so the header says nothing about whether an artifact exists.
+
+On a Cloudflare site, a **page** artifact's own requests say the same in their `Server-Timing` header: the inner
+shell's document and files and its `api/frame/session` (on the content host), and the page's files (`/_f/<ver>/…`, on
+its page host). The phases are `enter` and `boot` (the artifact's object waking and starting), `place` (the page
+address and who it is), `open` (the page's engine, made on the object's first request), `answer` (the engine's own
+answer) and `total`, in milliseconds, all inside the artifact's object. What a browser waits on beyond `total` is the
+Worker and the network. A refusal, a redirect, an event stream or a socket has none. On Workers the clock moves only
+while the object waits on something (storage, the catalog, another object), so time spent computing reads as 0.
 
 ## What the site does not do
 

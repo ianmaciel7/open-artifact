@@ -65,6 +65,9 @@ import {
   isReservedActionName,
   pageDependencies,
   pageDependencyNotes,
+  folderInstructionsField,
+  folderInstructionsPointer,
+  type AppliedFolderInstructions,
 } from '@openartifactsai/protocol';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import type { HarnessHub } from './harness.ts';
@@ -409,6 +412,8 @@ export interface ToolsOptions {
   libraryFolder?: (id: string) => boolean;
   /** The library folder an artifact is filed in, as its id and path of names (`Artifact list` says it), or `null`. */
   folderPathOf?: (id: string) => { id: string; path: string } | null;
+  /** The folder instructions that apply to an artifact (`folder-instructions.ts`), or `null`: read, create and adopt give them. */
+  folderInstructionsOf?: (id: string) => AppliedFolderInstructions | null;
   /** A new artifact was made (folders that follow its source file it or suggest it, `folder-shares.ts`). */
   created?: (record: ArtifactRecord) => void;
   /**
@@ -1251,6 +1256,8 @@ export class Tools {
       ...(actions?.length ? { actions } : {}),
       ...this.rulesOf(caller),
       instructions: this.instructionsFor(type, record, actions, opening, caller),
+      // Read after `created`: a folder that follows the artifact's source may have just taken it.
+      ...folderInstructionsField(this.o.folderInstructionsOf?.(record.id) ?? null),
       ...this.noticeFields(type),
       source: typeSourceOf(type).source,
       next:
@@ -1348,11 +1355,18 @@ export class Tools {
       entries = listed.entries;
     } else entries = Object.entries(given as Record<string, PublishFile>);
     // Everything is checked before anything is written.
+    const spelled = new Map<string, string>();
     const plan = entries.map(([rel, value]) => {
       const clean = checkedPath(rel);
       if (/(^|\/)(\.artifact[^/]*|\.sharing\.json|_blobs)(\/|$)/.test(clean)) throw new OpenArtifactsError('bad_path', `${rel} is the artifact's own bookkeeping.`);
       const requested = inside(record.root, clean);
       const file = directory?.resolve(requested, value !== null) ?? requested;
+      // Two spellings of one file (`a.txt`, `./a.txt`) would write it twice, the second time over what if_match checked.
+      const other = spelled.get(file);
+      if (other !== undefined) {
+        throw new OpenArtifactsError('invalid_argument', `${other === rel ? `${rel} is given twice` : `${other} and ${rel} are the same file`} in files.`, { fix: 'Give each file once.' });
+      }
+      spelled.set(file, rel);
       if (value === null) return { clean, file, bytes: null };
       const content = typeof value === 'string' ? value : value?.content;
       if (typeof content !== 'string') throw new OpenArtifactsError('invalid_argument', `${rel}: give text, or {content, encoding: "base64"}.`);
@@ -1525,9 +1539,17 @@ export class Tools {
     }
     const record = this.o.store.require(args.url);
     const directory = this.artifactFiles(record, caller);
+    const lookedAt = now();
     const changed = changedFiles(record);
-    this.o.store.update(record.id, { agentSeenAt: now(), updatedAt: record.updatedAt });
-    const seen = changed.length ? { changed_files: changed, notes: [changedNote(changed.length)] } : {};
+    // Seen only once there is an answer to return: a read that fails must leave the change notice for the next one.
+    const seen = (): Record<string, unknown> => {
+      // Another call of the agent may have finished meanwhile: what it saw is newer than this read's.
+      const latest = this.o.store.get(record.id) ?? record;
+      if (!latest.agentSeenAt || latest.agentSeenAt < lookedAt) this.o.store.update(record.id, { agentSeenAt: lookedAt, updatedAt: latest.updatedAt });
+      return changed.length ? { changed_files: changed, notes: [changedNote(changed.length)] } : {};
+    };
+    const applied = this.o.folderInstructionsOf?.(record.id) ?? null;
+    const pointer = folderInstructionsPointer(applied, artifactUrl(record.id));
     if (args.paths !== undefined) {
       if (!Array.isArray(args.paths) || !args.paths.length || args.paths.some((p) => typeof p !== 'string' || !p)) {
         throw new OpenArtifactsError('invalid_argument', 'paths: a list of files under the root.');
@@ -1543,10 +1565,14 @@ export class Tools {
           return { path, error: errorBody(error) };
         }
       });
-      return { url: artifactUrl(record.id), files, ...seen, ...this.pageContentFields(record) };
+      const page = this.pageContentFields(record);
+      return { url: artifactUrl(record.id), files, ...(files.some((file) => !('error' in file)) ? seen() : {}), ...pointer, ...page };
     }
     const page = this.readPage(args);
-    if (args.path) return { ...this.readOne(record, args.path, MAX_READ, directory, page), ...seen, ...this.pageContentFields(record) };
+    if (args.path) {
+      const one = { ...this.readOne(record, args.path, MAX_READ, directory, page), ...pointer, ...this.pageContentFields(record) };
+      return { ...one, ...seen() };
+    }
     const { owner, userEdits: _edits, remote, workspaceDirectory: _workspace, ...shown } = record;
     const type = this.o.types.get(record.type, owner?.workspace ?? undefined);
     const actions = type ? await this.knownActions(type, false) : null;
@@ -1555,6 +1581,7 @@ export class Tools {
       url: artifactUrl(record.id),
       owner: owner ? sessionKeyOf(owner) : null,
       view_url: this.o.viewUrl(record.id),
+      ...folderInstructionsField(applied),
       ...(remote ? { cloud: { remote: remote.name, host: remote.host, view_url: remote.url, syncedAt: remote.syncedAt, ...offlineOf(this.o.link, record) } } : {}),
       type_url: typeUrl(record.type),
       // Where the type comes from; a restricted one's title is its publisher's, and so may be what its page wrote (the
@@ -1563,7 +1590,7 @@ export class Tools {
       ...(type && !type.trusted ? { third_party_notice: `${restrictedTypeNotice(type)} ${PAGE_CONTENT_NOTICE}` } : {}),
       ...this.listFiles(record.root, true, directory, page),
       ...(actions ? { actions } : {}),
-      ...seen,
+      ...seen(),
     };
   }
 
@@ -1894,6 +1921,7 @@ export class Tools {
       files: made.files,
       bytes: made.bytes,
       copied_from: made.copiedFrom,
+      ...folderInstructionsField(this.o.folderInstructionsOf?.(record.id) ?? null),
       ...(opened ? { open: 'now' } : {}),
       note: opened || wanted === 'never' ? copied : `${copied} ${this.o.harnesses().canShow(caller) ? `Nothing opened by itself here: ${SHOW_IT}.` : OPEN_NOT_AVAILABLE}`,
       next: opened
@@ -1927,6 +1955,7 @@ export class Tools {
         owner: sessionKeyOf(caller),
         view_url: this.o.viewUrl(next.id),
         ...(actions?.length ? { actions } : {}),
+        ...folderInstructionsField(this.o.folderInstructionsOf?.(record.id) ?? null),
         ...(type ? { instructions: this.instructionsFor(type, next, actions, undefined, caller), ...this.noticeFields(type) } : {}),
       };
     }

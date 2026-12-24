@@ -13,6 +13,8 @@ import {
   FOLDER_DESCRIPTION_MAX,
   FOLDER_LIMITS,
   folderDescription,
+  folderInstructions,
+  FOLDER_INSTRUCTIONS_MAX,
   folderName,
   type FolderFollow,
   type FolderLimits,
@@ -79,7 +81,9 @@ export type FolderDialogState =
   /** This computer's library: the folder's sharing, one card per site. */
   | { kind: 'share'; id: string }
   /** This computer's library: the folder's description. */
-  | { kind: 'describe'; id: string };
+  | { kind: 'describe'; id: string }
+  /** The folder's instructions, for agents. */
+  | { kind: 'instruct'; id: string };
 
 /** A folder's share progress event (`folders/progress`), read with care: null for any other event. */
 export function folderProgressOf(event: unknown): { id: string; site: string; progress: FolderShareProgress } | null {
@@ -172,6 +176,8 @@ export interface PageState {
   said: string;
   /** The host has a link to a folder ({@link PageHost.folderLink}): its menu offers Copy link. */
   folderLinks: boolean;
+  /** The address a new browser tab opens for this ({@link PageHost.newTabLink}); none: its menu does not offer it. */
+  newTabLink(what: MoveSubject): string | null;
   /** The host shares folders ({@link PageHost.shareFolder}): a folder that can be shared offers Share. */
   folderShare: boolean;
   /** The move waiting for the person to agree to what it changes, while its dialog is open. */
@@ -295,6 +301,11 @@ export interface PageActions {
   takeShareStatus(status: FolderShareStatus): void;
   /** Sets a folder's description ('' clears it); answers what went wrong, or null when it is saved. */
   describeFolder(folder: PageFolder, text: string): Promise<string | null>;
+  /**
+   * Sets a folder's instructions ('' clears them); answers what went wrong, or null when they are saved. `folder` is the
+   * folder as the person read it: refused when it changed since, so a newer text is never replaced unseen.
+   */
+  instructFolder(folder: PageFolder, text: string): Promise<string | null>;
   /** Makes an artifact directly in the folder its home page, or (null) leaves it without one. */
   setFolderHome(folder: PageFolder, artifact: PageArtifact | null): Promise<void>;
   /** What the folder does with its source's new artifacts. */
@@ -341,6 +352,8 @@ export interface PageHost {
   create(type?: { id: string; title: string }, into?: string | null): void;
   /** A folder's link, for its Copy link; none (or null) where the host has none. */
   folderLink?(id: string): string | null;
+  /** The address of an artifact or folder for a new browser tab; absent or null where there are no browser tabs. */
+  newTabLink?(what: MoveSubject): string | null;
   /**
    * Shows the host's own dialog that shares a folder (a site's library). With it, a folder the person may share (its
    * `can` has `share`) or one already shared offers Share in its menu and on its page; without it, neither shows.
@@ -609,26 +622,36 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
             if (signal.aborted || !host.visible()) return;
             const next = get().artifacts.find((a) => !a.picked && a.thumbnail !== a.updatedAt && a.openable && !tried.has(`${a.id}\u0000${a.updatedAt}`));
             if (next === undefined) return;
-            tried.add(`${next.id}\u0000${next.updatedAt}`);
+            const key = `${next.id}\u0000${next.updatedAt}`;
+            tried.add(key);
+            let saved = false;
             try {
               const url = await api.preview(next.id);
               if (typeof url !== 'string') throw new Error('no address');
               const jpeg = await capture(url, next.type, signal);
-              // Still the page that was pictured: watched, listed, the same revision, its picture not chosen since.
-              // Otherwise the picture is not saved (a changed revision is taken again on the next turn).
-              const current = () => {
+              // Still the page that was pictured: listed, the same revision, its picture not chosen since.
+              const listed = () => {
                 const now = get().artifacts.find((a) => a.id === next.id);
-                return !signal.aborted && now !== undefined && !now.picked && now.updatedAt === next.updatedAt;
+                return now !== undefined && !now.picked && now.updatedAt === next.updatedAt;
               };
-              if (!current()) continue;
-              const saved = await api.saveThumbnail(next.id, next.updatedAt, jpeg);
-              if (current()) patch(next.id, { thumbnail: saved ?? next.updatedAt });
+              // Otherwise, or once the page stopped watching, the picture is not saved (a changed revision is taken
+              // again on the next turn).
+              if (signal.aborted || !listed()) continue;
+              const thumbnail = await api.saveThumbnail(next.id, next.updatedAt, jpeg);
+              saved = true;
+              // Saved: the list shows it, even if the page stopped watching meanwhile, unless it changed since.
+              if (listed()) patch(next.id, { thumbnail: thumbnail ?? next.updatedAt });
             } catch (error) {
               if (!signal.aborted) console.warn(`Open Artifacts page: no thumbnail for ${next.root}:`, error);
+            } finally {
+              // Cancelled before it was saved: not an attempt, so the next watch takes this revision again.
+              if (signal.aborted && !saved) tried.delete(key);
             }
           }
         } finally {
           taking = false;
+          // The page stopped and watched again while this turn was still running: the new watch's turn runs now.
+          if (watching !== null && watching.signal !== signal) pump();
         }
       })();
     };
@@ -658,6 +681,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       folderDialog: null,
       said: '',
       folderLinks: typeof host.folderLink === 'function',
+      newTabLink: (what) => host.newTabLink?.(what) ?? null,
       folderShare: typeof host.shareFolder === 'function' || typeof api.folders?.call === 'function',
       moveConfirm: null,
       localFolders: typeof api.folders?.call === 'function',
@@ -1192,6 +1216,34 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         }
         set({ folderDialog: null });
         get().showToast(t('fs.described'));
+        return null;
+      },
+
+      async instructFolder(folder, text) {
+        if (!api.folders) return null;
+        const checked = folderInstructions(text);
+        if ('problem' in checked) return checked.problem === 'too_long' ? t('fs.instructLong', { max: String(FOLDER_INSTRUCTIONS_MAX) }) : t('fs.instructChars');
+        if (checked.instructions !== (folder.instructions ?? '')) {
+          try {
+            const write = (etag: string) => api.folders!.update(folder.id, { instructions: checked.instructions }, etag);
+            const saved = await write(folder.etag).catch(async (error: unknown) => {
+              if (errorCode(error) !== 'folder_stale') throw error;
+              // The list is read again either way: opened again, the dialog has the current text. When something else of
+              // the folder changed, and not the text the person read, theirs is saved over that one.
+              await get().reload();
+              const now = get().folders.find((f) => f.id === folder.id);
+              if (!now || now.etag === folder.etag || (now.instructions ?? '') !== (folder.instructions ?? '')) throw error;
+              return write(now.etag);
+            });
+            // A cleared text is absent from the answer: set it either way.
+            patchFolder(folder.id, { ...(saved && saved.id ? saved : {}), instructions: checked.instructions || undefined });
+          } catch (error) {
+            if (errorCode(error) === 'folder_stale') return t('fs.instructStale');
+            return t('action.failed', { message: (error as Error).message });
+          }
+          get().showToast(t('fs.instructed'));
+        }
+        set({ folderDialog: null });
         return null;
       },
 

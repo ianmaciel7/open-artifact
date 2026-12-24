@@ -723,6 +723,9 @@ describe('what the home page may ask', () => {
   });
 
   it("a folder's description, home page and follow; a new folder's source; a move's digest and publish; only the folder routes", () => {
+    assert.deepEqual(folderPatchArg({ instructions: '' }), { instructions: '' }, 'empty clears them');
+    assert.deepEqual(folderPatchArg({ instructions: 'x'.repeat(8000) }), { instructions: 'x'.repeat(8000) });
+    for (const bad of [42, null, 'x'.repeat(16_001)]) assert.throws(() => folderPatchArg({ instructions: bad }), LibraryError);
     assert.deepEqual(folderPatchArg({ description: 'About', home: 'art_abc', follow: 'auto' }), { description: 'About', home: 'art_abc', follow: 'auto' });
     assert.deepEqual(folderPatchArg({ home: null }), { home: null });
     for (const bad of [{ home: '../x' }, { follow: 'always' }, { description: 3 }, { description: 'x'.repeat(8001) }]) assert.throws(() => folderPatchArg(bad), LibraryError, JSON.stringify(bad).slice(0, 40));

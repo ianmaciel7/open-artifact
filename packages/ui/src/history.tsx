@@ -12,11 +12,11 @@
  * {history ? <HistoryPanel history={history} viewerId={me.id} onPreview={setPreview} previewing={preview} /> : null}
  * ```
  */
-import { ArrowLeft, Eye, FileMinus, FilePen, FilePlus, History as HistoryIcon, RotateCcw, TriangleAlert, X } from 'lucide-react';
+import { ArrowLeft, Columns2, Eye, FileMinus, FilePen, FilePlus, History as HistoryIcon, RotateCcw, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Button, IconButton } from './button.tsx';
 import { cn } from './cn.ts';
-import { diffHunks, diffLines, diffStats, groupVersions, type DiffLine } from './history-diff.ts';
+import { comparePair, diffHunks, diffLines, diffStats, groupVersions, type DiffLine, type VersionPair } from './history-diff.ts';
 import { EmptyState, toast } from './layout.tsx';
 import { ConfirmDialog } from './overlays.tsx';
 import { ScrollBody } from './scroll.tsx';
@@ -87,6 +87,13 @@ export interface HistoryPanelProps {
   onPreview?: (n: number | null) => void;
   /** The version being previewed, highlighted in the list. */
   previewing?: number | null;
+  /**
+   * Show two versions side by side. Without it there is no Compare button. The page draws them itself; the pair is
+   * the version asked for and the one before it.
+   */
+  onCompare?: (pair: VersionPair) => void;
+  /** The two versions side by side now, marked in the list. */
+  comparing?: VersionPair | null;
   /** After a restore wrote something. */
   onRestored?: (result: { version: number | null; changed: string[] }, from: number) => void;
   /** Shows a close button. */
@@ -126,6 +133,12 @@ function timeRange(version: HistoryPanelVersion): string {
   const first = timeFormat.format(new Date(version.first));
   const last = timeFormat.format(new Date(version.at));
   return first === last ? last : `${first} – ${last}`;
+}
+
+/** A version in a list to pick from: `Version 3 · Today 14:02 · You`. */
+export function versionLabel(version: HistoryPanelVersion, viewerId?: string): string {
+  const at = new Date(version.at);
+  return `Version ${version.n} · ${dayLabel(at)} ${timeFormat.format(at)} · ${authorName(version.author, viewerId)}${version.current ? ' (current)' : ''}`;
 }
 
 const OP_ICON = { added: FilePlus, edited: FilePen, deleted: FileMinus } as const;
@@ -196,7 +209,7 @@ export function HistoryDiffView({ diff }: { diff: HistoryPanelDiff }) {
 /* ----------------------------------- Panel ----------------------------------- */
 
 /** The version history of the open artifact. */
-export function HistoryPanel({ history, viewerId, onPreview, previewing = null, onRestored, onClose, formatPath = defaultFormatPath, className }: HistoryPanelProps) {
+export function HistoryPanel({ history, viewerId, onPreview, previewing = null, onCompare, comparing = null, onRestored, onClose, formatPath = defaultFormatPath, className }: HistoryPanelProps) {
   const [listing, setListing] = useState<Awaited<ReturnType<HistoryPanelSource['list']>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<number | null>(null);
@@ -355,10 +368,12 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                   {run.versions.map((version) => {
                     const expanded = open === version.n;
                     const isPreview = previewing === version.n;
+                    const side = comparing?.before === version.n ? 'Before' : comparing?.after === version.n ? 'After' : null;
+                    const pair = expanded && onCompare ? comparePair(listing.versions, version.n) : null;
                     return (
                       <div
                         key={version.n}
-                        className={cn('rounded-control', expanded && 'bg-surface-2', isPreview && 'ring-1 ring-accent')}
+                        className={cn('rounded-control', expanded && 'bg-surface-2', (isPreview || side) && 'ring-1 ring-accent')}
                       >
                         <button
                           type="button"
@@ -370,7 +385,7 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                           <span className="min-w-0 flex-1 truncate text-fg">{summary(version, formatPath)}</span>
                           {version.overwrote?.length ? <TriangleAlert className="size-3 shrink-0 text-warning" aria-label="Undid a recent change" /> : null}
                           {version.current ? <span className="shrink-0 rounded bg-accent-soft px-1.5 text-[10px] font-medium text-accent">Current</span> : null}
-                          {isPreview ? <span className="shrink-0 text-[10px] font-medium text-accent">Previewing</span> : null}
+                          {isPreview || side ? <span className="shrink-0 text-[10px] font-medium text-accent">{side ?? 'Previewing'}</span> : null}
                         </button>
                         {expanded ? (
                           <div className="flex flex-col gap-1 px-2 pb-2">
@@ -416,6 +431,11 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                               {onPreview && !version.current ? (
                                 <Button size="sm" icon={<Eye className="size-3.5" />} onClick={() => onPreview(isPreview ? null : version.n)}>
                                   {isPreview ? 'Stop preview' : 'Preview'}
+                                </Button>
+                              ) : null}
+                              {pair ? (
+                                <Button size="sm" icon={<Columns2 className="size-3.5" />} onClick={() => onCompare?.(pair)}>
+                                  Compare
                                 </Button>
                               ) : null}
                               {listing.canRestore && !version.current ? (

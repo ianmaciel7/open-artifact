@@ -1,5 +1,5 @@
 /**
- * The Dev panel's notes: what the owner of an artifact found wrong with it, written in the panel (the "Notas" tab),
+ * The Dev panel's notes: what the owner of an artifact found wrong with it, written on the page or in the panel (the "Comentários" tab),
  * and what an agent made of each. Kept in the artifact's document store as `dev_notes/<id>`:
  *
  * - written by the panel, once ({@link newNote}): `text`, `photos` (asset ids, `_blobs/<id>`), `place` (where on the
