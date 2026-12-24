@@ -140,7 +140,9 @@ export function stripUsageBlock(readme: string): string {
   }
   let out = readme.slice(0, blocks[0]![0]).trimEnd();
   blocks.forEach(([, to], i) => {
-    const rest = readme.slice(to, blocks[i + 1]?.[0] ?? readme.length).trim();
+    // Only the blank lines before the notes go: the first line's indentation is kept, so an indented code block that
+    // follows a generated block stays code.
+    const rest = readme.slice(to, blocks[i + 1]?.[0] ?? readme.length).replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
     if (rest) out += `${eol}${eol}${rest}`;
   });
   return `${out}${eol}`;
