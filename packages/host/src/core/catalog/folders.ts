@@ -86,6 +86,20 @@ export interface FolderFacts {
   guests: readonly FolderGuestRecord[];
 }
 
+/** One hand-off note of a folder as the catalog keeps it (`folder-notes.ts` in the protocol). */
+export interface FolderNoteRecord {
+  id: string;
+  folderId: string;
+  /** Null: the note was cleared here. */
+  text: string | null;
+  /** The person whose account wrote it: the folder's owner. */
+  authorUser: string;
+  /** The connected app that wrote it for them; null for a note sent from a linked computer (`via: 'link'`). */
+  agent: string | null;
+  via: 'mcp' | 'link';
+  writtenAt: string;
+}
+
 /** A folder in a person's list, with whether it is shared by itself (a share, or an open link while `link`). */
 export type ListedFolder = FolderRow & { sharedHere: boolean };
 
@@ -156,6 +170,16 @@ export const toFolder = (r: FolderDbRow): FolderRow => ({
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
+export interface FolderNoteRow {
+  id: string;
+  folder_id: string;
+  text: string | null;
+  author_user: string;
+  agent: string | null;
+  via: string;
+  written_at: string;
+}
+export const toFolderNote = (r: FolderNoteRow): FolderNoteRecord => ({ id: r.id, folderId: r.folder_id, text: r.text, authorUser: r.author_user, agent: r.agent, via: r.via === 'link' ? 'link' : 'mcp', writtenAt: r.written_at });
 export const toFolderGrant = (r: FolderGrantRow): FolderGrantRecord => ({
   folderId: r.folder_id,
   subjectKind: r.subject_kind as GrantSubjectKind,
@@ -242,9 +266,14 @@ export const SHARED_HERE =
   "(EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = folders.id) OR (folders.general_access = 'link' AND EXISTS (SELECT 1 FROM folder_links l WHERE l.folder_id = folders.id AND l.enabled = 1))) AS oa_shared";
 
 /** A new folder id: `fld_` + base36 time + 16 hex digits (an artifact id's suffix). */
-export function newFolderId(now: Date = new Date()): string {
+export const newFolderId = (now: Date = new Date()): string => newId('fld_', now);
+
+/** A new hand-off note's id, `fnt_` and the same. */
+export const newFolderNoteId = (now: Date = new Date()): string => newId('fnt_', now);
+
+function newId(prefix: string, now: Date): string {
   const time = now.getTime().toString(36).padStart(9, '0');
   let hex = '';
   for (const byte of randomBytes(8)) hex += byte.toString(16).padStart(2, '0');
-  return `fld_${time}${hex}`;
+  return `${prefix}${time}${hex}`;
 }

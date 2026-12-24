@@ -372,7 +372,8 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   with `OA_GUESTS=false` they sign in first. A folder cannot be public. A folder can have a description and a home
   page: `/f/<id>` then opens the home page in a reading view (`/f/<id>/<artifact id>`, the artifact as at `/a/` with the
   folder's tree beside it, written by the server, no scripts needed), and `/f/<id>?list` the list. A linked computer can
-  put one of its library's folders on the site through the Link API (`link.folders`, the `share` scope).
+  put one of its library's folders on the site through the Link API (`link.folders`, the `share` scope). The owner of a
+  folder, and agents working for them, can leave a [hand-off note](library.md#a-hand-off-note) on it.
   `OA_SHARE_PEOPLE` holds for folders as for artifacts: a kind that is off is
   refused ("This site does not let folders be shared with …"), and a folder's share of that kind made before stays
   listed but gives nothing, on the folder or on anything in it. See [Folders on a site](library.md#folders-on-a-site).

@@ -804,6 +804,12 @@ export const LIBRARY_ROUTES = {
   foldersDelete: 'folders.delete',
   foldersMove: 'folders.move',
   /**
+   * This computer's daemon only: the hand-off note of a folder on a site (`folder-notes.ts`), relayed to that site for
+   * the person who connected this computer (`open-artifacts folder note`). `POST` {@link FolderNoteRequest} →
+   * `FolderNoteAnswer`. An agent session may call it. It is not the checkpoint of a folder here (`folders.update`).
+   */
+  foldersNote: 'folders.note',
+  /**
    * The artifacts of a folder's source suggested for it (`folder-shares.ts`): `GET folders.suggestions?id=` →
    * `FolderSuggestionsResponse`; `POST folders.suggestions.dismiss` (`FolderSuggestionsDismissRequest`) passes over
    * some and answers the rest. Moving one in is `folders.move`.

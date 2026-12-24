@@ -28,7 +28,7 @@
  *   open-artifacts publish <id|folder> [--remote <name>]  publish an artifact (a folder not added yet is added first); unpublish <id> takes it off
  *   open-artifacts site list | status | add <url> | remove | default | login | logout | enable | disable   the sites (cli-share.ts)
  *   open-artifacts share <id> --site <site> [...] | --update | --status | --stop [--site <site>]   shares on any site (cli-share.ts)
- *   open-artifacts folder list | show | create | rename | describe | home | follow | move | delete | share   library folders (cli-folders.ts)
+ *   open-artifacts folder list | show | create | rename | describe | home | follow | note | move | delete | share   library folders (cli-folders.ts)
  *   open-artifacts trash empty [--site <site>] [--dry-run | --confirm] [--json]   Empty trash on a site (cli-trash.ts)
  *   open-artifacts --version | -v                         print this runtime's version (as the single-file executable does)
  */
@@ -204,6 +204,10 @@ open-artifacts folder rename <id> <name> | describe <id> <text> | home <id> <art
 open-artifacts folder ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>…   artifacts it points to
 open-artifacts folder checkpoint <id> --next <text> [--decision <text>]… [--question <text>]… [--source <artifact>]… | --clear
 open-artifacts folder handoff <id>   the checkpoint as a summary for whoever picks the work up next
+open-artifacts folder note <folder> [--all] [--site <site>]   the hand-off note of a folder on a site (its id or address
+                                                     there), with who wrote it; the checkpoint above stays on this computer
+open-artifacts folder note <folder> <text>|--file <path>|--clear --follows <note id>|none [--site <site>]   write it over
+                                                     the one you read; refused, showing it, when another is there by now
 open-artifacts folder move <folder|artifact> <folder>|top [--yes] [--publish] | delete <id> [--up]
 open-artifacts folder suggestions <id> | dismiss <id> <artifact>…   its source's artifacts suggested for it
 open-artifacts folder share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes]
@@ -969,6 +973,8 @@ function shareIo(): ShareCommandIo {
           ...(typeof answer.fix === 'string' ? { fix: answer.fix } : {}),
           // A move into or out of a shared folder: what it changes, for the person to confirm.
           ...((answer as { preview?: unknown }).preview !== undefined ? { preview: (answer as { preview?: unknown }).preview } : {}),
+          // A hand-off note written over another one: the one there now.
+          ...((answer as { current?: unknown }).current !== undefined ? { current: (answer as { current?: unknown }).current } : {}),
         });
       }
       return answer;
