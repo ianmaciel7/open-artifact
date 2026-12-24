@@ -1997,8 +1997,8 @@ type Any = any;
    * The panel has tabs, and opens on the one it was closed on (the first, to begin with): "Para você" (those questions,
    * then the agent's work that waits for the owner; how many both are is beside its name and on the Dev button); "Comentários" (what the owner found
    * wrong, written on the page itself or here as one new document of `dev_notes` each, `POST api/frame/dev/notes`, and what the agent made
-   * of it: `GET api/frame/dev/notes`); and "Andamento" (the agent's work as its `andamento` documents say it, by
-   * status, and when an agent last read the owner's words: `GET api/frame/dev/andamento`, read only).
+   * of it: `GET api/frame/dev/notes`); and "Andamento" (the agent's work as its `andamento` documents say it: a
+   * board, one column for each status where the panel has room for four and one under the other where it has not, and when an agent last read the owner's words: `GET api/frame/dev/andamento`, read only).
    *
    * Nothing of the panel is in the document until the session says it is this viewer's (`session.dev`; questions or
    * not, a note can be written), and the server refuses the reads and the writes to anyone else whatever this script
@@ -2072,21 +2072,24 @@ type Any = any;
     ['notas', 'Comentários'],
     ['andamento', 'Andamento'],
   ];
-  /** The agent's work by status, in the order shown, and how many cards of each show before "Ver mais". */
+  /** The agent's work by status: in the order it is stacked, and that of the board's columns; and how many cards of each show before "Ver mais". */
   const DEV_GROUPS: readonly (readonly [DevCardStatus, string])[] = [
     ['voce', 'Esperando você'],
-    ['fazendo', 'Fazendo agora'],
+    ['fazendo', 'Fazendo'],
     ['fila', 'Na fila'],
     ['feito', 'Feito'],
   ];
+  const DEV_COLUMNS: readonly DevCardStatus[] = ['fila', 'fazendo', 'voce', 'feito'];
   const DEV_GROUP_FIRST = 5;
+  /** The panel is this wide, in px: the work is in columns. */
+  const DEV_BOARD = 800;
   /** What waits for the owner: the open questions, and the agent's work that waits for them. */
   type DevCount = 'voce' | 'espera';
   /**
    * The panel's width, in px: what it starts with, its limits, the most of the window it takes (the page keeps the
    * rest), and what one arrow key adds or takes.
    */
-  const DEV_WIDTH = { start: 420, min: 320, max: 720, share: 0.6, step: 24 };
+  const DEV_WIDTH = { start: 420, min: 320, max: 1200, share: 0.6, step: 24 };
   /** On a window narrower than this there is no room beside the page: the panel takes the whole width, over it. */
   const DEV_NARROW = 760;
   type DevCounted = 'duvidas' | 'andamento';
@@ -2116,6 +2119,10 @@ type Any = any;
     /** The work last read, drawn again when a group is opened whole; and the groups that are. */
     cards: null as DevAndamento | null,
     more: new Set<DevCardStatus>(),
+    /** The works whose text is open, whether what is done is (stacked, it starts folded), and whether the last drawing was in columns. */
+    texts: new Set<string>(),
+    done: false,
+    board: false,
     /**
      * How much waits for the owner; one that is not known has no number, never 0. Kept while the panel is closed too: the
      * Dev button says it.
@@ -2228,6 +2235,9 @@ type Any = any;
     if (devReported() !== dev.reported) sendReport();
   }
 
+  /** Whether the panel has room for the work's four columns. */
+  const devInColumns = (): boolean => (devNarrow() ? window.innerWidth : devWidth()) >= DEV_BOARD;
+
   // How the panel is laid out: at the right of the page, as wide as the person has it.
 
   const devKey = (): string => `open-artifacts.dev-panel.${session?.id ?? ''}`;
@@ -2278,6 +2288,8 @@ type Any = any;
     if (narrow) dev.panel.dataset.narrow = '';
     else delete dev.panel.dataset.narrow;
     dev.panel.style.width = narrow ? '' : `${width}px`;
+    // The board stacks, or stands in columns, as the panel's width changes.
+    if (dev.open && dev.tab === 'andamento' && dev.drawn && dev.cards && dev.board !== devInColumns()) drawDevCards(dev.cards);
 
     const at = document.activeElement;
     // The edge only makes sense beside the page: it is not there when the panel covers it, and leaves no focus behind.
@@ -2688,6 +2700,8 @@ type Any = any;
     // It opens again on the same tab, but keeps nothing of what it showed.
     dev.cards = null;
     dev.whys.clear();
+    dev.texts.clear();
+    dev.done = false;
     dev.work = null;
     dev.waits = null;
     if (!devShown()) dev.totals.clear();
@@ -3149,29 +3163,75 @@ type Any = any;
     return line;
   }
 
-  /** One piece of the agent's work: its title, what the agent wrote of it, who does it and when it last changed. */
-  function devCard(card: DevCard): HTMLElement {
+  /**
+   * One piece of the agent's work: its title, what the agent wrote of it, who does it and when it last changed. `folded`
+   * (on the board): what the agent wrote shows once the card is pressed.
+   */
+  function devCard(card: DevCard, folded: boolean): HTMLElement {
     const row = devEl('li', 'dev-card');
-    row.append(devEl('h4', '', card.title));
-    if (card.detail) row.append(devEl('p', 'dev-detail', card.detail));
-    if (card.who || card.updatedAt) row.append(devFacts(card.who, card.updatedAt ? devTime(card.updatedAt) : null));
+    const title = devEl('h4', '');
+    const facts = card.who || card.updatedAt ? [devFacts(card.who, card.updatedAt ? devTime(card.updatedAt) : null)] : [];
+    const detail = card.detail ? devEl('p', 'dev-detail', card.detail) : null;
+    if (!folded || !detail) {
+      title.textContent = card.title;
+      row.append(title, ...(detail ? [detail] : []), ...facts);
+      return row;
+    }
+    const toggle = devKeep(devEl('button', 'dev-fold', card.title) as HTMLButtonElement, `text:${card.id}`);
+    toggle.type = 'button';
+    const show = (): void => {
+      const open = dev.texts.has(card.id);
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      detail.hidden = !open;
+    };
+    toggle.addEventListener('click', () => {
+      if (!dev.texts.delete(card.id)) dev.texts.add(card.id);
+      show();
+    });
+    // Anywhere on the card but its text, which can be selected.
+    row.className += ' dev-goes';
+    row.addEventListener('click', (ev) => {
+      const at = ev.target as Element | null;
+      if (at && !toggle.contains(at) && !detail.contains(at)) toggle.click();
+    });
+    show();
+    title.append(toggle);
+    row.append(title, ...facts, detail);
     return row;
   }
 
-  /** The work of one status: its first cards, and "Ver mais" for the rest, which `redraw` then shows. */
-  function devGroup(out: DevAndamento, status: DevCardStatus, label: string, redraw: () => void): HTMLElement {
+  /**
+   * The work of one status: its first cards, and "Ver mais" for the rest, which `redraw` then shows. `folded`: a card's
+   * text shows once it is pressed.
+   */
+  function devGroup(out: DevAndamento, status: DevCardStatus, label: string, folded: boolean, redraw: () => void): HTMLElement {
     const cards = out.items.filter((card) => card.status === status);
+    // What is done last comes first.
+    if (status === 'feito') cards.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
     const group = devEl('section', 'dev-group');
     // The list may be cut: how many there are is the server's count.
     const count = out.counts?.[status] ?? cards.length;
-    group.append(devEl('h3', '', `${label} (${count})`));
+    const head = devEl('h3', '');
+    group.append(head);
+    const name = `${label} (${count})`;
+    if (status === 'feito' && !dev.board) {
+      const toggle = devKeep(devEl('button', 'dev-fold', name) as HTMLButtonElement, 'done');
+      toggle.type = 'button';
+      toggle.setAttribute('aria-expanded', dev.done ? 'true' : 'false');
+      toggle.addEventListener('click', () => {
+        dev.done = !dev.done;
+        redraw();
+      });
+      head.append(toggle);
+      if (!dev.done) return group;
+    } else head.textContent = name;
     if (!cards.length) {
       group.append(devEl('p', 'dev-none', count ? 'Não couberam nesta lista.' : 'Nada.'));
       return group;
     }
     const whole = dev.more.has(status) || cards.length <= DEV_GROUP_FIRST;
     const list = devEl('ul', 'dev-cards');
-    for (const card of whole ? cards : cards.slice(0, DEV_GROUP_FIRST)) list.append(devCard(card));
+    for (const card of whole ? cards : cards.slice(0, DEV_GROUP_FIRST)) list.append(devCard(card, folded));
     group.append(list);
     if (!whole) {
       const more = devKeep(devEl('button', 'dev-more', `Ver mais (${cards.length - DEV_GROUP_FIRST})`) as HTMLButtonElement, `more:${status}`);
@@ -3200,7 +3260,7 @@ type Any = any;
     dev.keys.delete('more:voce');
     dev.waits.hidden = work !== 'failed' && !waiting;
     if (work === 'failed') dev.waits.replaceChildren(devEl('p', 'dev-none', 'Não foi possível carregar os trabalhos que esperam você.'));
-    else if (waiting) dev.waits.replaceChildren(devGroup(work, 'voce', 'Esperando você', redrawDevWaits));
+    else if (waiting) dev.waits.replaceChildren(devGroup(work, 'voce', 'Esperando você', false, redrawDevWaits));
     else dev.waits.replaceChildren();
   }
 
@@ -3218,7 +3278,7 @@ type Any = any;
     if (dev.tab === 'voce' && dev.drawn) redrawDevWaits();
   }
 
-  /** The agent's work, by status: each group's first cards, and "Ver mais" for the rest. Read only: nothing here writes. */
+  /** The agent's work as a board: four columns, or the parts that have something one under the other. Read only: nothing here writes. */
   function drawDevCards(out: DevAndamento): void {
     if (!dev.body) return;
     dev.cards = out;
@@ -3233,7 +3293,14 @@ type Any = any;
     if (out.read && typeof out.read.at === 'number') read.append(`${out.read.by || 'O agente'} leu `, devTime(out.read.at));
     else read.textContent = 'O agente ainda não leu.';
     const parts: HTMLElement[] = [devState(`${count}${cut}`), read];
-    for (const [status, label] of DEV_GROUPS) parts.push(devGroup(out, status, label, () => dev.cards && drawDevCards(dev.cards)));
+    dev.board = devInColumns();
+    const board = devEl('div', dev.board ? 'dev-board' : '');
+    const order = dev.board ? DEV_COLUMNS.map((status) => DEV_GROUPS.find(([name]) => name === status)!) : DEV_GROUPS;
+    for (const [status, label] of order) {
+      if (!dev.board && !(out.counts?.[status] ?? items.filter((card) => card.status === status).length)) continue;
+      board.append(devGroup(out, status, label, true, () => dev.cards && drawDevCards(dev.cards)));
+    }
+    parts.push(board);
     fillDev(...parts);
     devRefocus(was);
   }

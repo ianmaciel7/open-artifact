@@ -425,7 +425,7 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await ctx.page.press('Home');
     await sideBySide(320);
     await ctx.page.press('End');
-    await sideBySide(720);
+    await sideBySide(768);
     // Dragged narrower, then wider over the page's frame, and let go there: the page never hears the pointer.
     const from = await middle('#devEdge');
     await inPage("(window.heard = 0, addEventListener('pointermove', () => window.heard++, true), true)");
@@ -435,14 +435,14 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     for (const by of [40, 120, 260]) await mouse('mouseMoved', from.x + by);
     for (const by of [200, 160]) await mouse('mouseMoved', from.x + by);
     await mouse('mouseReleased', from.x + 160, { buttons: 0 });
-    await sideBySide(560);
+    await sideBySide(608);
     const now = await middle('#devEdge');
     await mouse('mouseMoved', now.x, { button: 'none', buttons: 0 });
     await mouse('mousePressed', now.x);
     for (const by of [30, 90]) await mouse('mouseMoved', now.x - by);
     assert.equal(await inPage('window.heard'), 0, 'the page heard none of the drag');
     await mouse('mouseReleased', now.x - 90, { buttons: 0 });
-    await sideBySide(650);
+    await sideBySide(698);
     // A double click goes back to the usual width.
     const edge = await middle('#devEdge');
     await ctx.page.clickTimes(edge.x, 300, 2);
@@ -748,12 +748,12 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
   it('loaded again, it is open as it was: width and tab, its text as large as that width has it', T, async () => {
     await inShell("document.getElementById('devEdge').focus()");
     await ctx.page.press('End');
-    await sideBySide(720);
+    await sideBySide(768);
     await ctx.page.cdp('Page.reload');
     await sleep(500);
     await waitShell("!!document.getElementById('devPanel') && !document.getElementById('devPanel').hidden");
     assert.ok(await ctx.page.waitFor(READY, 10000));
-    await sideBySide(720);
+    await sideBySide(768);
     assert.equal(await inShell("getComputedStyle(document.getElementById('devBody')).fontSize"), '15px');
     assert.equal(await inShell("document.getElementById('devTab-notas').getAttribute('aria-selected')"), 'true');
     assert.notEqual(await inShell('document.activeElement.id'), 'devPanel', 'it took no focus');
@@ -764,7 +764,7 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
       await inShell("document.getElementById('devEdge').focus()");
       await ctx.page.press(key);
     };
-    for (const width of [720, 320]) {
+    for (const width of [768, 320]) {
       await edge(width === 320 ? 'Home' : 'End');
       await sideBySide(width);
       const out = await inShell("(() => { const p = document.getElementById('devPanel').getBoundingClientRect(); return [...document.querySelectorAll('#devPanel button')].filter(b => { const r = b.getBoundingClientRect(); return r.width && (r.left < p.left || r.right > p.right); }).map(b => b.id || b.textContent); })()");
