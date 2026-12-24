@@ -117,6 +117,7 @@ export const LOCAL_REFUSALS = {
     'Deleting for good is the person\'s to decide.',
     'For a site\'s trash, open-artifacts trash empty [--site <site>] --dry-run previews it (you may run it); --confirm is the person\'s to run.',
   ),
+  waiting: hostedOnly('waiting', 'Here what people send you comes with your next call, as messages.', 'Artifact {action: "read", url} gives an artifact, and ArtifactComments {action: "read", url} its open comments.'),
   copy: hostedOnly('copy', 'Here the person makes a copy with Duplicate on the library page.'),
   listTrashed: {
     tool: 'Artifact',
