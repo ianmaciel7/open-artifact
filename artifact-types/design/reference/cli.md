@@ -130,6 +130,10 @@ The server keeps the canvas's versions in `<root>/history/` (leave it): who chan
 - When you overwrite part of something a person changed a moment before, the version records whose change it
   replaced, and that person gets a notice on the page that offers to bring theirs back. So read before you write, and
   check the file (or the history) when it matters.
+- Under a host, `Artifact {action: "call", url, name: "versions"}` lists the same versions, each with the name
+  someone gave it (`note`), and `name-version` (`args: {note, n?}`: the current version unless `n` says which, `""`
+  removes the name) names one as the page's History does. Name the current version before a change you may want
+  to undo: a named version is kept longest.
 - Asked who changed something, `open-artifacts history <root> --json` (or `<root>/history/index.json`: `versions`,
   oldest first, each with when, who (`by`: `"human"`, `"agent"` for you, `"system"` for the first) and `changes`,
   path → sha256, null for a delete; a content is `<root>/history/objects/<sha256>`, the file's bytes). To put
