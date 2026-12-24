@@ -282,6 +282,29 @@ test('call checks the name and args against the list, and passes on fix', async 
   assert.equal(listed, seen, 'the action list is kept');
 });
 
+test('publish refuses one file given under two spellings, before anything is written', async () => {
+  const url = await createGreeter('Twice card');
+  const root = String((await tool('Artifact', { action: 'read', url })).root);
+  await tool('Artifact', { action: 'publish', url, files: { 'a.txt': 'one' } });
+  const twice: unknown[] = [
+    { 'c.txt': 'new', 'a.txt': 'two', './a.txt': 'three' },
+    { 'a.txt': 'two', '/a.txt': null },
+    { 'a.txt': 'two', 'sub\\..\\a.txt': 'three' },
+    [{ path: 'a.txt', content: 'two' }, { path: 'a.txt', content: 'three' }],
+  ];
+  for (const files of twice) {
+    const res = await tool('Artifact', { action: 'publish', url, files, if_match: { 'a.txt': sha('one') } });
+    assert.equal(res.error?.code, 'invalid_argument', JSON.stringify(files));
+    assert.match(String(res.error?.message), /a\.txt/);
+    assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'one', 'nothing was written');
+    assert.throws(() => readFileSync(join(root, 'c.txt')));
+  }
+  const once = await tool('Artifact', { action: 'publish', url, files: { './a.txt': 'two', 'sub/a.txt': 'three' }, if_match: { 'a.txt': sha('one') } });
+  assert.equal(once.error, undefined, JSON.stringify(once.error));
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'two');
+  assert.equal(readFileSync(join(root, 'sub', 'a.txt'), 'utf8'), 'three');
+});
+
 test('publish with if_match writes only what is unchanged; read gives sha256', async () => {
   const url = await createGreeter('Hash card');
   const root = String((await tool('Artifact', { action: 'read', url })).root);
