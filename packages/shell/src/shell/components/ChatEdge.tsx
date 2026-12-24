@@ -73,7 +73,6 @@ export function ChatEdge({ controls, size, width }: { controls: string; size: Ch
       aria-valuemin={CHAT_WIDTH.min}
       aria-valuemax={size.max}
       aria-valuenow={width}
-      aria-valuetext={`${width} pixels`}
       title={t('chatWidthHow')}
       data-dragging={dragging ? '' : undefined}
       className="chat-edge"
