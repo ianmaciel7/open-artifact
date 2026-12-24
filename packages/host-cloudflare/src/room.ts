@@ -46,7 +46,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { dirname, join } from 'node:path';
-import { copyArtifactFiles, type PrincipalRef } from '@openartifactsai/host';
+import { copyArtifactFiles, serverTiming, type PrincipalRef } from '@openartifactsai/host';
 import type { LinkFile, LinkWrite, LinkWriteResult, OpenArtifactsErrorCode } from '@openartifactsai/protocol';
 import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import {
@@ -286,16 +286,18 @@ export class ArtifactRoom {
   async fetch(request: Request): Promise<Response> {
     try {
       this.claim(request.headers.get(ARTIFACT_HEADER));
-      await this.enter();
-      const server = await this.boot();
+      // A page artifact's answers say how long each phase took (#285); the type server's say nothing.
+      const timing = serverTiming();
+      await timing.time('enter', () => this.enter());
+      const server = await timing.time('boot', () => this.boot());
       const url = new URL(request.url);
       // An event connection (a socket or a stream): the hub counts this room among the live ones.
       if (/\/(_api\/events|api\/frame\/events)$/.test(url.pathname)) this.host.live?.(this.artifactId!);
       const pages = this.host.pages;
       if (pages) {
         // A page host is a page artifact's only: never the type server's.
-        if (pages.pageHostOf(url.host)) return await this.framesOf(pages).fetch(request);
-        if (url.pathname === `/${PAGE_TYPE}` || url.pathname.startsWith(`/${PAGE_TYPE}/`)) return await this.framesOf(pages).fetch(request);
+        if (pages.pageHostOf(url.host)) return await this.framesOf(pages).fetch(request, timing);
+        if (url.pathname === `/${PAGE_TYPE}` || url.pathname.startsWith(`/${PAGE_TYPE}/`)) return await this.framesOf(pages).fetch(request, timing);
       }
       const { req, res, response } = bridgeRequest(request, { heartbeatMs: this.sseHeartbeatMs });
       this.requests.set(req, request);

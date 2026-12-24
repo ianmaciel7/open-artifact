@@ -230,6 +230,15 @@ export function runShortcut({ key, code, meta, shift, alt, repeat, ctrl }: KeyPr
     return true;
   }
 
+  // ⇧G: the grid of every artboard at once, for those who only view too.
+  if (shift && !alt && !ctrl && letter === 'g') {
+    if (!repeat && !screenFills(view)) {
+      view.toggleGrids();
+      announce(view.grids ? 'Grids hidden' : 'Grids shown');
+    }
+    return true;
+  }
+
   switch (key) {
     case 'Delete':
     case 'Backspace':

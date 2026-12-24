@@ -23,7 +23,7 @@ Detailed feature breakdowns and usage guides (for both users and agents) for eac
 | Type | Guide | Best for | Exports |
 | --- | --- | --- | --- |
 | `slides` | [Slides](types/slides.md) | 16:9 / 4:3 decks, speaker notes, builds, full-screen presenter | PDF, PPTX, HTML, PNG |
-| `design` | [Design](types/design.md) | Infinite canvas of live `.dc.html` artboards, prototypes, print pieces | PNG, JPEG, PDF, HTML (+ Figma, ZIP) |
+| `design` | [Design](types/design.md) | Infinite canvas of live `.dc.html` artboards, prototypes, print pieces | PNG, JPEG, PDF, SVG, HTML (+ Figma, ZIP) |
 | `design-system` | [Design System](types/design-system.md) | Brand book, multi-theme tokens, live component previews, asset groups | Installed by Design, Slides, Data, Motion |
 | `whiteboard` | [Whiteboard](types/whiteboard.md) | Shared infinite board: stickies, shapes, arrows, ink, tables, live embeds | PNG |
 | `sheets` | [Sheets](types/sheets.md) | Multi-sheet spreadsheets with Rust/WASM formula engine, tables, charts, interactive panels | XLSX, CSV |

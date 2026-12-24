@@ -73,6 +73,8 @@ frame host: see "Page actions". Reserved actions (`open-artifacts.*`) are never 
 | `context` | all | yes |  |
 | `asking` | all | yes |  |
 | `snapshot` | all | yes, differs | Local: A PNG of the page as it draws now, to look at your own work; returns its path as image. Hosted: A short-lived, read-only address of the page, to open with your own browser tool and look at your work (the server takes no pictures); returns `page_url`, `expires_at` and `read_only`, no image. |
+| `versions` | `design`, `design-system`, `slides`, `whiteboard`, `data`, `motion` | yes |  |
+| `name-version` | `design`, `design-system`, `slides`, `whiteboard`, `data`, `motion` | yes |  |
 | `show` | `design` | yes |  |
 | `read` | `sheets`, `docs` | yes |  |
 | `update` | `sheets`, `docs` | yes |  |

@@ -19,7 +19,7 @@
  * here reads the database. No Node APIs.
  */
 
-import { FOLDER_ERRORS, type FolderCan, type FolderMovePreview, type FolderView } from '@openartifactsai/protocol';
+import { FOLDER_ERRORS, folderInstructionsOf, type AppliedFolderInstructions, type FolderCan, type FolderMovePreview, type FolderView } from '@openartifactsai/protocol';
 import type { FolderFacts, FolderGrantRecord, FolderGuestRecord, FolderRow, ListedFolder } from '../catalog/folders.ts';
 import { sha256Hex } from '../crypto.ts';
 import { httpError } from '../http.ts';
@@ -173,6 +173,18 @@ export function folderRole(principal: Principal, folderId: string, facts: Folder
 }
 
 /**
+ * The instructions that apply in a folder for this principal, with the id of the owner who wrote them: its own, else the
+ * nearest folder's above. The walk stops at the first folder they have no role on, so the text of a folder they cannot
+ * see is never given; `null` when none apply or the folder itself is not theirs to see. `facts` holds its chain.
+ */
+export function folderInstructionsFor(principal: Principal, folderId: string, facts: FolderFacts, config: FolderRoleConfig, now: Date = new Date()): (AppliedFolderInstructions & { ownerUser: string }) | null {
+  const resolve = folderRoles(principal, facts, config, now);
+  const applied = folderInstructionsOf(facts.folders.filter((folder) => resolve(folder.id).role !== null), folderId);
+  const from = applied && facts.folders.find((folder) => folder.id === applied.folder.id);
+  return applied && from ? { ...applied, ownerUser: from.ownerUser } : null;
+}
+
+/**
  * The folders a person sees, as a site's `GET folders` lists them (`Catalog.listFoldersWithAccess` read for them, the
  * owners' names from `Catalog.getUsers`): those they have a role on, each with that role, what it allows, its owner
  * when it is someone else's tree, whether it or a folder it is in is shared, and their own pin. A folder whose parent
@@ -230,6 +242,7 @@ export function folderViews(
       can: folderCan(role),
       role,
       ...(folder.description ? { description: folder.description } : {}),
+      ...(folder.instructions ? { instructions: folder.instructions } : {}),
       home: folder.homeArtifact,
       ...(folder.ownerUser !== person.id ? { owner: { id: folder.ownerUser, name: owners.get(folder.ownerUser)?.name ?? '' } } : {}),
     });
@@ -255,6 +268,23 @@ export function checkFolderCreate(parentId: string | null, parentRole: ArtifactR
 export function checkFolderOwner(role: ArtifactRole | null): void {
   if (!role) throw noFolder();
   if (role !== 'owner') throw notGranted('Only its owner changes a folder.');
+}
+
+/**
+ * Writing a folder's instructions: only the person whose folder it is. Not a site admin, whose role on it is `owner` too:
+ * agents are told that the folder's owner wrote them, and the owner's own agent takes them as its user's.
+ */
+export function checkFolderInstructionsOwner(folder: FolderRow, personId: string): void {
+  if (folder.ownerUser !== personId) throw notGranted("Only the folder's own owner writes its instructions.");
+}
+
+/**
+ * Writing a folder's hand-off note and reading its earlier ones: the person whose folder it is, by the same rule and for
+ * the same reason. Reading the current one needs a role on the folder, no more.
+ */
+export function checkFolderNoteOwner(folder: FolderRow, role: ArtifactRole | null, personId: string): void {
+  if (!role) throw noFolder();
+  if (folder.ownerUser !== personId) throw notGranted("Only the folder's own owner, and agents working for them, write its hand-off note and read the earlier ones.");
 }
 
 /**

@@ -417,7 +417,7 @@ test("a folder write raises grants_version of what is in its subtree, nothing el
 });
 
 test('the checks of a folder write: who may make, change and move what, and where', async () => {
-  const folder = { id: 'fld_aaaaaaaaaaaa', ownerUser: 'usr_ada', createdBy: 'usr_ada', name: 'F', parentId: null, generalAccess: 'restricted' as const, description: null, homeArtifact: null, linkKey: null, etag: 1, createdAt: '', updatedAt: '' };
+  const folder = { id: 'fld_aaaaaaaaaaaa', ownerUser: 'usr_ada', createdBy: 'usr_ada', name: 'F', parentId: null, generalAccess: 'restricted' as const, description: null, instructions: null, homeArtifact: null, linkKey: null, etag: 1, createdAt: '', updatedAt: '' };
   const theirs = { ...folder, id: 'fld_bbbbbbbbbbbb', ownerUser: 'usr_bob', createdBy: 'usr_bob' };
 
   checkFolderCreate(null, null);

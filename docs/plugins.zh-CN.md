@@ -1062,7 +1062,7 @@ capabilities({ principal }, ctx) {
 | `audit` | `action`、`actor`、`artifact`、`detail`：每条审计记录，插件自己写的除外 |
 
 文件夹不会发出 `share.changed` 或 `share.invited` 事件，也不会发邀请邮件：这两个事件带的是作品，而文件夹的共享是关于文件夹的。插件想知道，从 `audit` 事件里看：
-`folder.create`、`folder.rename`、`folder.update`（简介或主页）、`folder.delete`、`folder.join`（有人打开了文件夹的链接；填名字加入时 actor 是访客）、
+`folder.create`、`folder.rename`、`folder.update`（简介或主页）、`folder.note`（写入或清除了交接便笺：只有它的 id，没有文字）、`folder.delete`、`folder.join`（有人打开了文件夹的链接；填名字加入时 actor 是访客）、
 `folder.share`（`detail` 里有文件夹、它的所有者、请求的内容：`access`、`members`、`links`、`reset`、`guests`，以及 `via`）和 `folder.move`
 （只在改变了谁能打开的移动上，移动完成后写：`kind`、`id`、`from`、`to`、`gains`、`loses`）。已连接电脑的文件夹写 `link.folders` 和
 `link.folders.stop`，以及带 `via: 'link'` 的 `folder.delete` 和 `folder.move`。

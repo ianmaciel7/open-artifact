@@ -78,7 +78,7 @@ export interface CollabComments {
 
 /** The version history the glue drives: a {@link HistoryController}, or an editor's own of the same shape. */
 export interface CollabHistory {
-  store: CollabStore<{ available: boolean; open: boolean; previewing: number | null }>;
+  store: CollabStore<{ available: boolean; open: boolean; previewing: number | null; comparing?: object | null }>;
   /** Opens or closes the panel (closing it ends a preview). */
   toggle(open?: boolean): void;
 }
@@ -170,8 +170,9 @@ export function createCollab({ comments, history, adapter }: { comments: CollabC
       return collabAside({ available: commentsAvailable, listOpen }, { available: historyAvailable, open: historyOpen });
     },
     runShortcut(press) {
-      // A past version is on screen: the editor under it takes no keys (Esc is the preview's).
-      if (history.store.getState().previewing !== null) return true;
+      // A past version (or two, side by side) is on screen: the editor under it takes no keys (Esc is the preview's).
+      const shown = history.store.getState();
+      if (shown.previewing !== null || shown.comparing) return true;
       const state = comments.store.getState();
       if (!state.available) return false;
       if (press.key === 'Escape') {

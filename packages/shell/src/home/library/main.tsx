@@ -44,6 +44,7 @@ const t = translator((key, params) => {
 });
 document.documentElement.lang = chinese ? 'zh-CN' : 'en';
 
+const framed = window.parent !== window;
 /** The app that frames the page, and the listeners of its changes (the theme it says). */
 let app: LibraryHostApp | null = null;
 const appListeners = new Set<() => void>();
@@ -85,6 +86,7 @@ const store = createPageStore({
   t,
   host: libraryHost({
     app: () => app,
+    framed,
     // Both envelope keys: an app on an older harness-kit reads `openArtifact`.
     toApp: (message: HomeToHost, origin: string) => window.parent.postMessage(withLegacyEnvelope(message), origin),
     navigate: (url) => location.assign(url),
@@ -114,7 +116,6 @@ const updates = runtimeUpdates({
 
 // The host protocol (harness-kit's `embedLibrary`): hello to whoever frames the page; the answer counts from an origin
 // a connected adapter declared, or from any while none declared one.
-const framed = window.parent !== window;
 const helloHosts = hostsForHellos();
 window.addEventListener('message', (event) => {
   if (!framed || event.source !== window.parent) return;

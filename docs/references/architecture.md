@@ -627,7 +627,7 @@ at a file that exists in this repository.
   (`FolderCheckpoint`: `next`, `decisions`, `questions`, `sources` chosen among `refs`, `at`; `FOLDER_CHECKPOINT_LIMITS`;
   refused with 400 `folder_checkpoint_invalid`; `contentPrint`, each source's fingerprint when recorded (`contentPrint`
   in `content-print.ts`: a hash of each content file's path, size and modification time, `null` when a listing or a stat
-  fails or the walk's bounds are passed), read fresh through the `contentOf` the daemon gives `FolderStore`;
+  fails, an entry is neither a file nor a folder (a link to a folder) or the walk's bounds are passed), read fresh through the `contentOf` the daemon gives `FolderStore`;
   `FolderStore.checkpointView` resolves each source as `refs` are, with `revision: 'current'` and `sinceCheckpoint`
   (`unchanged` / `changed` / `unknown`), never the recorded fingerprints; never sent to a site; `folder checkpoint` / `handoff` and `folderHandoffText`). `FolderStore.view` adds the
   rule-derived fields (`shared`, `sharedBy`, `home` through `folderHomeOf`, `refs` through `FolderStore.refViews`), and `FolderShares.extendView` (wired as
@@ -703,7 +703,14 @@ at a file that exists in this repository.
   computer took out, each moved to the top level by the same path while it is the caller's own and in the subtree
   (trashed or not; any other id skipped silently); 201 when made);
   `link.folders.stop` makes it restricted, removes its shares, turns its links off and forgets the keys of its subtree;
-  `link.folder.share` is the Share route for the caller's own folders. Both routers register all of it
+  `link.folder.share` is the Share route for the caller's own folders. **Hand-off notes** (migration 26's `folder_notes`,
+  `core/app/folder-notes.ts`, protocol `folder-notes.ts`): the newest row of a folder (`seq`) is its note, `text` null when
+  cleared, and the last `FOLDER_NOTES_KEPT` stay. `Catalog.writeFolderNote` is one `INSERT … SELECT` whose conditions are
+  the folder's owner and the note `follows` names, so of two writes at once, on D1 too, one is made and the other gets
+  `folder_note_stale` with the note there now. The author, app and time come from the token and the clock. MCP
+  `ArtifactFolders` (`set_note`, `list_notes`, `read`) and the Link's `folder.note` (`hello.features.folderNotes`, the
+  `link` scope: it changes nobody's access) share it; the daemon's `folders.note` relays `open-artifacts folder note`.
+  `plainCredential` (protocol `credentials.ts`) refuses a text that plainly holds a token or private key. Both routers register all of it
   (`app/routes.ts`, `packages/host-cloudflare/src/site.ts`, `AGENT_ROUTES` in `host-cloudflare/src/agents.ts`). The site's home page is
   the library page: `SiteHome` (`packages/shell/src/home/components/SiteHome.tsx`) mounts the whole `ArtifactsPage` on
   `siteApi` (the page's routes over the Library API, `site-library.ts`) and `siteHost` (opening, `folderLink`, `shareFolder`),
@@ -1617,7 +1624,10 @@ How the person has it is kept in that origin's `localStorage` (`open-artifacts.d
 `bridge.ts` closes the Chat pane or the panel when the other opens; on a page with the panel the Chat draft
 outlives its pane (`ask-draft.ts`). The button only places the panel; who may read and answer is the frame server's rule
 (`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`; the owner's notes, `frame/dev-notes.ts`:
-`GET` and `POST api/frame/dev/notes`). The panel's counters come from the same reads: the `total` of the open questions
+`GET` and `POST api/frame/dev/notes`). The notes' pins, box and card on the page are the
+comment views (`client/comments-ui/main.tsx`) mounted a second time, in `#notes-ui`: the shell tells the page which places
+to follow and whether the next click is one (`__open_artifacts_notes`), and the page answers with `__open_artifacts_note_at`
+and `__open_artifacts_notes_placed`; no comment thread is made. The panel's counters come from the same reads: the `total` of the open questions
 and the `counts` by status of `GET api/frame/dev/andamento` (whole, where `items` is cut). Its colours, sizes and controls
 are the Shell's (`packages/ui` `styles.css` and `button.tsx`) copied into `client/shell.css`, whose document does not load
 that package; a test compares the colours. The Shell covers the frame while its document loads and lifts the cover on the page's
@@ -1638,7 +1648,7 @@ storage is keyed by that id (the whiteboard keeps its camera, saved copy, load m
 
 ### Hosted MCP folder operations
 
-Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
+Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders, set_instructions, set_note, list_notes) only when requested. A folder's instructions (its owner's text for every artifact in it) come with folder and artifact reads and creates as `folder_instructions`, labelled with who wrote them (`packages/protocol/src/folder-instructions.ts`); `set_instructions` writes those of a private folder. The hand-off note of a site's folder comes with a folder read as `folder_note` and with an artifact's answers as `folder_note_pointer` (`packages/protocol/src/folder-notes.ts`); `set_note` writes it over the note it names (`follows`). Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
 
 The Linux Check workflow offers a manual `visual_audit` input for Chromium checks on synthetic Design fixtures. The runner uses a local type server, not a deployment or a signed-in browser.
 

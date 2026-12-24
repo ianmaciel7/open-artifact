@@ -137,6 +137,8 @@ export interface SiteHostEnv {
   create?(type?: { id: string; title: string }, into?: string | null): void;
   /** The app that frames the home page now (null: none). */
   app(): HomeHost | null;
+  /** Something frames the page, whether or not it said hello (yet). */
+  framed: boolean;
   /** Sends the app a message (the home page's `toHost`). */
   toApp(message: HomeToHost): void;
   /** Goes to an address in the page's own place. */
@@ -160,8 +162,8 @@ export function siteHost(env: SiteHostEnv): PageHost {
     canCreate: () => !!env.create,
     create: (type, into) => env.create?.(type, into),
     folderLink: (id) => `${env.appOrigin}${pathOfFolder(id)}`,
-    // Not inside an app: it shows artifacts in its own tabs.
-    newTabLink: ({ kind, id }) => (env.app() ? null : `${env.appOrigin}${kind === 'folder' ? pathOfFolder(id) : shellPath(id)}`),
+    // Not inside another app: it may show artifacts in its own tabs, or allow no new ones.
+    newTabLink: ({ kind, id }) => (env.framed ? null : `${env.appOrigin}${kind === 'folder' ? pathOfFolder(id) : shellPath(id)}`),
     ...(env.shareFolder ? { shareFolder: (folder: PageFolder) => env.shareFolder!(folder) } : {}),
     away: () => false,
     pendingWindow: () => null,

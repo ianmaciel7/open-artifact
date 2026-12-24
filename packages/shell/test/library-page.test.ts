@@ -58,6 +58,7 @@ function hostEnv(fetcher: typeof fetch, app: LibraryHostApp | null) {
   const env: LibraryHostEnv = {
     fetcher,
     app: () => app,
+    framed: app !== null,
     toApp: (message, origin) => sent.push({ message, origin }),
     navigate: (url) => went.push(url),
     failed: (message) => failures.push(message),
@@ -266,7 +267,8 @@ describe('library page: host', () => {
     const host = libraryHost({ ...env, home: 'http://127.0.0.1:4800/' });
     assert.equal(host.newTabLink!({ kind: 'artifact', id: 'art_1' }), '/a/art_1');
     assert.equal(host.newTabLink!({ kind: 'folder', id: 'fld_aaaaaaaaaa' }), 'http://127.0.0.1:4800/#folder/fld_aaaaaaaaaa');
-    assert.equal(libraryHost(hostEnv(fakeFetch({}).fetcher, APP).env).newTabLink!({ kind: 'artifact', id: 'art_1' }), null);
+    // Framed is enough: the app may not have said hello yet, or never will.
+    assert.equal(libraryHost({ ...env, framed: true }).newTabLink!({ kind: 'artifact', id: 'art_1' }), null);
   });
 
   it('says a failed create where the person sees it', async () => {

@@ -12,7 +12,7 @@ import { copyText, downloadUrl } from '../services/downloads.ts';
 import { useFiles } from '../state/files.ts';
 import { useModel } from '../state/model.ts';
 import { useView } from '../state/view.ts';
-import { projectUrl } from '../lib/color.ts';
+import { previewUrl, projectUrl } from '../lib/color.ts';
 import { editText } from '../services/edit.ts';
 import { deleteFiles, ensureLoaded, isGenerated, isTextPath } from '../services/sync.ts';
 import { ContextMenu, PageHeader } from './common.tsx';
@@ -163,9 +163,9 @@ function FileView({ path }: { path: string }) {
           <p className="text-[13px] text-fg-subtle">{reading ? 'Reading…' : 'Not loaded.'}</p>
         )
       ) : /\.(mp4|webm|ogv|mov)$/i.test(path) ? (
-        <video src={projectUrl(path)} controls preload="metadata" className="max-h-[60vh] max-w-full" />
+        <video src={previewUrl(path, stored?.hash)} controls preload="metadata" className="max-h-[60vh] max-w-full" />
       ) : /\.(png|jpe?g|gif|webp|avif|ico|bmp|svg)$/i.test(path) ? (
-        <img src={projectUrl(path)} alt={path} className="max-h-[60vh] max-w-full rounded-lg border border-line" />
+        <img src={previewUrl(path, stored?.hash)} alt={path} className="max-h-[60vh] max-w-full rounded-lg border border-line" />
       ) : (
         <p className="text-[13px] text-fg-subtle">A binary file. Use Open raw to download it.</p>
       )}

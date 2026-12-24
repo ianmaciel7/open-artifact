@@ -78,6 +78,12 @@ describe('inspectFontFile', () => {
     const { maxp: _maxp, cmap: _cmap, ...missing } = tables();
     assert.match(problem(sfnt(missing)), /no 'cmap', 'maxp' tables/);
     assert.match(problem(sfnt(tables({ head: head(0) }))), /'head' table is damaged/);
+    // The magic number is in the file, but the table is declared shorter than the 54 bytes the format gives it.
+    for (const length of [8, 16, 53]) {
+      const short = sfnt(tables());
+      new DataView(short.buffer).setUint32(12 + Object.keys(tables()).indexOf('head') * 16 + 12, length);
+      assert.match(problem(short), /'head' table is damaged/, `${length} bytes`);
+    }
     assert.match(problem(Uint8Array.from([...u32(0x00010000), ...u16(0, 0, 0, 0)])), /no tables/);
   });
 });

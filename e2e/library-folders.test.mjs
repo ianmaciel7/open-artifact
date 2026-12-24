@@ -21,6 +21,8 @@
 //  (k) A folder whose card shows an artifact's thumbnail: its card is as tall as an artifact's (the cards themselves,
 //      not their grid cells, which the grid stretches to the row), and in the list view its row is as tall as an
 //      artifact's. In both, the folder's mark (its drawing, not only its box) is as big as an artifact's glyph.
+//  (t) Open in new tab, first in an artifact's and a folder's menu: a link to its own address, by Enter or by a click;
+//      a new tab opens there and the page stays where it was.
 //  A folder's card is as tall as an artifact's beside it, in the light theme and the dark.
 //
 // Each page gets a thumbnail (a 1200×630 JPEG, as the Shell's capture makes) before the cases run.
@@ -956,6 +958,42 @@ describe('library folders on the home page', { skip: skip() }, () => {
       await page.close();
     }
   });
+
+  it('(t) Open in new tab in a menu opens the artifact or folder in a new tab, and the page stays', T, async () => {
+    const folder = await api('folders.create', { name: 'Tabs', parentId: null }).then(made => made.folder.id);
+    const link = '.oa-menu [data-testid=open-new-tab]';
+    // A page for each: the tab that opens takes the front, and a tab behind takes no more mouse input.
+    const open = async (item, addressOf, how) => {
+      const page = await loadHome();
+      try {
+        assert.ok(await page.waitFor(`!!${q(item)}`, 10000), `${item} is on the home page`);
+        const { itemSelector, address } = await addressOf(page);
+        await moreOf(page, itemSelector);
+        assert.equal(await page.evaluate(`${q('.oa-menu [role=menuitem]')}.dataset.testid`), 'open-new-tab', 'first in the menu');
+        assert.equal(await page.evaluate(`${q(link)}.href`), address);
+        assert.ok(await page.waitFor(`document.activeElement === ${q(link)}`, 5000), 'the keyboard is on it');
+        const before = await page.evaluate('location.href');
+        const count = async () => (await ctx.browser.tabs()).filter(url => url === address).length;
+        const had = await count();
+        if (how === 'Enter') await page.press('Enter');
+        else await clickOn(page, link);
+        assert.ok(await until(async () => (await count()) === had + 1, 10000), `a tab opens at ${address}`);
+        // Asked from here: the page is now behind the new tab, where waitFor's in-page polling stalls.
+        assert.ok(await until(() => page.evaluate(`!${q('.oa-menu')}`), 5000), 'the menu closes');
+        assert.equal(await page.evaluate(`document.activeElement === ${q(`${itemSelector} .oa-act[aria-haspopup=menu]`)}`), true, 'focus is back on More');
+        assert.equal(await page.evaluate('location.href'), before, 'the page stays');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    };
+    // Whichever artifact is on the home page: the cases before this one file some away.
+    await open('[data-artifact]', async page => {
+      const id = await page.evaluate(`${q('[data-artifact]')}.dataset.artifact`);
+      return { itemSelector: card(id), address: `${ctx.state.url}/a/${id}` };
+    }, 'Enter');
+    await open(folderCard(folder), async () => ({ itemSelector: folderCard(folder), address: `${ctx.state.url}/#folder/${folder}` }), 'click');
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1172,7 +1210,7 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
       assert.deepEqual(await menuItems(page), ['pin', 'share', 'copy'], 'an editor’s folder: no rename, move or delete either');
       await closeMenu(page);
       await moreOf(page, folderCard(MINE));
-      assert.deepEqual(await menuItems(page), ['pin', 'rename', 'describe', 'move', 'share', 'copy', 'delete'], 'the owner’s folder: everything');
+      assert.deepEqual(await menuItems(page), ['pin', 'rename', 'describe', 'instruct', 'move', 'share', 'copy', 'delete'], 'the owner’s folder: everything');
       await closeMenu(page);
       const draggable = await page.evaluate(`({
         viewer: ${q(card(VIEWED))}.getAttribute('draggable'),

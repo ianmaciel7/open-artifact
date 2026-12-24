@@ -238,7 +238,7 @@ export function registerRoutes(routes: RouteRegistry, options: RouteOptions = {}
   );
 
   route(PATHS.foldersUpdate, ['POST'], async (request) =>
-    json(folderOf(await api<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersUpdate, { body: pick(await body(request), ['id', 'name', 'pinned', 'description', 'home', 'follow', 'etag']) }))),
+    json(folderOf(await api<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersUpdate, { body: pick(await body(request), ['id', 'name', 'pinned', 'description', 'instructions', 'home', 'follow', 'etag']) }))),
   );
 
   route(PATHS.foldersDelete, ['POST'], async (request) => json(await api<object>(LIBRARY_ROUTES.foldersDelete, { body: pick(await body(request), ['id', 'etag', 'contents']) })));

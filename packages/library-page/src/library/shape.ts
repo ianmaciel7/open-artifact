@@ -127,6 +127,7 @@ export function folderList(answer: { folders?: Partial<FolderView>[]; limits?: P
         ? { owner: { id: f.owner.id, name: typeof f.owner.name === 'string' ? f.owner.name : '' } }
         : {}),
       ...(typeof f.description === 'string' && f.description ? { description: f.description } : {}),
+      ...(typeof f.instructions === 'string' && f.instructions ? { instructions: f.instructions } : {}),
       ...(typeof f.home === 'string' || f.home === null ? { home: f.home } : {}),
       // This computer's library: its source and what it does with the source's new artifacts, the suggestions, and
       // where it is shared.

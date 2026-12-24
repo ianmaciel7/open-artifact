@@ -56,6 +56,11 @@ export function projectUrl(path = ''): string {
   return new URL(`project/${encodeProjectPath(path)}`, location.href).toString();
 }
 
+/** {@link projectUrl} for showing the file: its content's hash is in it, so a file changed in place is read again. */
+export function previewUrl(path: string, hash: string | undefined): string {
+  return hash ? `${projectUrl(path)}?v=${hash.slice(0, 12)}` : projectUrl(path);
+}
+
 /** URL of an image or link target written in a Markdown file at `from`; `null` for anything off the system. */
 export function resolveProjectLink(target: string, from: string): string | null {
   if (target.startsWith('/_blob/')) return new URL(target, location.href).toString();

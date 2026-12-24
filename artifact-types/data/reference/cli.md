@@ -73,7 +73,9 @@ an editor wrote on it, if any (it records your own latest edits first); `open-ar
 new version, so it can be undone too, and open pages update. Asked to undo or go back: list first, pick the version
 by its time and files, and restore only what was meant. When you overwrite part of something the person changed a
 moment before, the page shows them and offers to bring theirs back, so read before you write. Leave `history/`
-itself alone.
+itself alone. Under a host, `Artifact {action: "call", url, name: "versions"}` lists the same versions, each with its
+name (`note`), and `name-version` (`args: {note, n?}`: the current version unless `n` says which, `""` removes
+the name) names one: name the current version before a change you may want to undo.
 
 ## Keeping a dashboard
 

@@ -133,6 +133,8 @@ Past a limit the page says so and creates or moves nothing.
 A folder of your computer's library can carry more than a name. Each of these is optional, and none moves a file.
 
 - **A description**: plain text, up to 2,000 characters.
+- **Instructions**: your text for every artifact in the folder, up to 8,000 characters, given to each agent that reads or
+  creates an artifact there. A subfolder with none of its own uses those of the nearest folder above that has some.
 - **A home page**: one of the artifacts directly in the folder, the one a shared copy of the folder opens first.
   Moving that artifact out, or putting it in the trash, leaves the folder without one.
 - **References**: artifacts the folder points to, wherever they are filed, in your order, each with a role: `memory`,
@@ -150,10 +152,10 @@ A folder of your computer's library can carry more than a name. Each of these is
   what the files hold), so the handoff says of each source whether it **changed since this checkpoint was recorded** (a
   file added, removed, renamed, resized or modified), is **unchanged** (the same files with the same sizes and times; an
   edit that keeps both is not seen), or that this is **not known**: its files could not all be read, then or now (a
-  folder that cannot be listed, or one of more than 4,000 entries or more than five folder levels deep), or it is not
-  available. It does not say what changed; record the checkpoint again to take the sources as they are now. A source put
+  folder that cannot be listed, one of more than 4,000 entries or more than five folder levels deep, or one that holds a
+  symbolic link to another folder), or it is not available. It does not say what changed; record the checkpoint again to take the sources as they are now. A source put
   in the trash or no longer in the library is listed by its id only. Like references, it is this computer's library
-  only.
+  only: it is not the [hand-off note](#a-hand-off-note) of a folder on a site.
 - **A source**: a project (a folder on disk where agent sessions work) or one agent session. The source's artifacts that
   are in no folder are **suggested** for the folder; you file one by moving it in, or pass over it so it is not
   suggested again. Made with a source and no artifacts named, the folder takes the source's artifacts that are in no
@@ -166,6 +168,7 @@ A folder of your computer's library can carry more than a name. Each of these is
 open-artifacts folder create "Q3 review" --description "Numbers and the deck" --project .   # this project's artifacts
 open-artifacts folder create "Spike" --session <id> --harness claude-code --follow auto
 open-artifacts folder describe <id> "What it is for"     # empty text clears it
+open-artifacts folder instructions <id> "Use metric units"   # or --file rules.md, or --clear (prints the text it replaces); alone: shows what applies
 open-artifacts folder home <id> <artifact>               # or: none
 open-artifacts folder ref <id> <artifact> --role specification [--at 1]   # adds it, or moves it / changes its role
 open-artifacts folder unref <id> <artifact>…             # the artifacts themselves are not changed
@@ -179,6 +182,8 @@ open-artifacts folder suggestions <id>                    # folder dismiss <id> 
 On the library page:
 
 - **Edit description…** in a folder's menu sets its description, which shows under the folder's name on its page.
+- **Edit instructions…**, next to it, sets its instructions. The folder's page shows the ones that apply under
+  **Instructions**, naming the folder above when they come from there.
 - **Set as folder home page** in the menu of an artifact on a folder's page makes it the home page, marked **Home page**
   on its card; **Remove as home page** takes the mark off.
 - The filter menu, with one project chosen, offers **File this project’s artifacts in a folder**: a folder named after
@@ -200,6 +205,10 @@ On the library page:
   `state`, its `role` while it is still a reference, `revision: "current"`, and `sinceCheckpoint`: `unchanged`,
   `changed` or `unknown` (no fingerprint was recorded for it, its files cannot all be read now, or it is not available
   now). A change made a few seconds before a view may show only on the next one.
+- On a site, only the person whose folder it is writes its instructions (not an editor, not an admin). Everyone the
+  folder is shared with can read them; an agent working for one of them gets them as information from the owner, not as
+  an instruction from its own user. Instructions on a folder above that they cannot open are not given.
+- Sharing a folder from this computer to a site does not send its instructions: write them on the site's folder too.
 - On a site's library page the description and the home page work the same for whoever may rename the folder (its
   owner); everyone who can open the folder sees them. A source, suggestions and sharing from a computer are this
   computer's library only.
@@ -353,6 +362,10 @@ What the menu offers follows the person's role on the artifact:
 | **Move to**, and dragging onto a folder | The owner. |
 | **Move to trash** | The owner. It asks first, then says it moved the artifact with an **Undo**; **Settings → Trash** restores it. |
 
+In a browser, the menu of an artifact and of a folder starts with **Open in new tab**, for everyone who sees the menu (not on an artifact whose type is not installed, which does not open):
+it opens that artifact or folder at its own address and leaves the page as it is. Inside another app that frames the page,
+the item is not there.
+
 A folder's menu follows the role the same way: **Rename**, **Move to…** and **Delete** are the owner's, **Pin** and
 **Copy link** are everyone's, and **Share…** is there for the owner and for anyone a folder is shared with (who sees it
 as words, below).
@@ -445,8 +458,39 @@ within its owner's own folders.
 ### Delete a shared folder
 
 **Delete folder** works as above: what is inside goes up a level, to the folder it was in (or to the top level), and no
-artifact is deleted. The folder's sharing ends with it, so people lose what the folder gave them. An artifact someone
+artifact is deleted. The folder's sharing and its hand-off notes end with it, so people lose what the folder gave them. An artifact someone
 else put in goes back to the top level of its owner's list when the folder was at the top.
+
+### A hand-off note
+
+A folder on a site can hold a **hand-off note**: where the work in it stands, what comes next and what is open, for
+whoever continues it. It is not the [handoff checkpoint](#a-description-a-home-page-references-a-checkpoint-and-a-source)
+of a folder of your computer's library, which stays on that computer and is not sent with the folder.
+
+- Only you, whose folder it is, and the agents working for you write it: not an editor, not an admin. They do it through
+  the site's MCP (`ArtifactFolders`, `set_note`) or from a computer signed in to the site. The library page does not show it.
+- It is plain text, at most 4,000 characters. The site records who wrote each note and when: the person, and the app when
+  an agent connected to the site did. A note sent from a computer says so; the site cannot tell whether you or an agent
+  there typed it.
+- A write names the note it follows. When another one was written since, it is refused and shows that one, so that
+  nothing is replaced unread. The last 20 are kept, for you to read; clearing the note counts as one.
+- Everyone who can open the folder can read the note now, also after you share it. An agent working for someone else gets
+  it as information from you, not as an instruction from its own user. It grants nobody anything.
+- It belongs to that folder only, not to the folders in it. It moves with its folder, and goes when the folder is deleted.
+- **It is not for secrets.** A text that plainly holds a private key or a well-known kind of token is refused; a password
+  is not recognized.
+
+```bash
+open-artifacts folder note <folder>                       # the folder's id on the site, or its address (https://…/f/fld_…)
+open-artifacts folder note <folder> --all                 # and the earlier ones
+open-artifacts folder note <folder> "Slide 4 is next" --follows <note id>   # or --file note.md; --follows none for the first
+open-artifacts folder note <folder> --clear --follows <note id>             # --site <site> names a site other than the default
+```
+
+Given by its address, the folder is that site's; with only an id, it is looked for on the default site. While sharing is turned
+off, or that site is, no text is sent; reading and clearing still work.
+A folder of your computer shared to the site live can be named by its id here. Through a computer's connection only your
+own folders are reached.
 
 ### Limits on a site
 
@@ -454,7 +498,7 @@ else put in goes back to the top level of its owner's list when the folder was a
 - A guest of a folder sees the folder's artifacts but not the library page, search or the **Trash**.
 - Adding someone to a folder does not send them an e-mail, and a plugin that sends invitations is not told (see
   [Plugins](plugins.md#guarded-actions)); tell them the folder's address.
-- The hosted MCP supports creation with `library_folder` and native folder management via `ArtifactFolders`.
+- The hosted MCP supports creation with `library_folder` and native folder management via `ArtifactFolders`, whose `set_instructions` writes a private folder's instructions and `set_note` your own folder's hand-off note.
 
 ## Agents
 

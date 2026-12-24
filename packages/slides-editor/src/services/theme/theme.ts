@@ -16,6 +16,7 @@ import { analyzeDeck, MAX_RESTYLE_COLORS, type DeckAnalysis } from './analysis.t
 import {
   carryFaces,
   currentLook,
+  lookFamilies,
   memoryMatch,
   memorySlots,
   nextMemory,
@@ -218,11 +219,15 @@ function planFonts(analysis: DeckAnalysis, want: { heading?: string; body?: stri
 /* Commands                                                                    */
 /* -------------------------------------------------------------------------- */
 
-/** Restyles slides (colours, then typefaces); returns the changed ones and the faces the deck then carries. */
+/**
+ * Restyles slides (colours, then typefaces); returns the changed ones and the faces the deck then carries. The faces of
+ * the `original` look stay while there is room: a file of the deck's own is known only to them, and Original look needs it.
+ */
 function restyle(
   entries: readonly { id: string; slide: Slide }[],
   colors: ColorRestyle | null,
   fonts: FontPlan,
+  original?: LookEntry,
 ): { slides: Record<string, Slide>; faces: Record<string, DeckFace> | null; fontsDropped: boolean } {
   const state = useDeck.getState();
   const run = (withFonts: boolean): { slides: Record<string, Slide>; all: Slide[] } => {
@@ -242,13 +247,14 @@ function restyle(
     for (const entry of Object.values(state.slides)) if (entry.held) all.push(entry.slide);
     return { slides: changed, all };
   };
+  const kept = lookFamilies(original);
   let result = run(true);
-  let faces = carryFaces(state.index.faces, fonts.wanted, usedFamilies(result.all), LIMITS.faces);
+  let faces = carryFaces(state.index.faces, fonts.wanted, usedFamilies(result.all), LIMITS.faces, kept);
   let fontsDropped = false;
   if (!faces) {
     fontsDropped = true;
     result = run(false);
-    faces = carryFaces(state.index.faces, [], usedFamilies(result.all), LIMITS.faces) ?? state.index.faces;
+    faces = carryFaces(state.index.faces, [], usedFamilies(result.all), LIMITS.faces, kept) ?? state.index.faces;
   }
   return { slides: result.slides, faces, fontsDropped };
 }
@@ -307,7 +313,7 @@ export function applyLook(id: string): boolean {
 
   const fontPlan = planFonts(analysis, fonts, state.index.faces, systems);
   const colors: ColorRestyle = { from: looks, to, ...(original.on ? { on: original.on } : {}), ...(memory ? {} : { assign: analysis.assign }) };
-  const result = restyle(entries, colors, fontPlan);
+  const result = restyle(entries, colors, fontPlan, original);
   const applied: LookEntry = {
     look: id,
     title,
@@ -349,7 +355,7 @@ export function setDeckFamily(which: 'heading' | 'body', family: string): void {
     reportFonts(plan, false);
     return;
   }
-  const result = restyle(entries, null, plan);
+  const result = restyle(entries, null, plan, readThemeMemory(state.index)?.original);
   const index = result.faces && result.faces !== state.index.faces ? { ...state.index, faces: result.faces } : undefined;
   state.apply(which === 'heading' ? 'Heading font' : 'Body font', { slides: result.slides, ...(index ? { index } : {}) });
   reportFonts(plan, result.fontsDropped);

@@ -92,7 +92,9 @@ first, with who made each and what it changed (it records your own latest edits 
 restore <n> [path…]` brings version `n` back, whole or only those paths (`elements/<id>`, `board/meta`: documents under `db/`, written back as db writes). A restore is a new version, so it
 can be undone too, and open pages update. Asked to undo or go back: list first, pick the version by its time and
 files, and restore only what was meant. When you overwrite part of something the person changed a moment before,
-the page shows them and offers to bring theirs back, so read before you write. Leave `history/` itself alone.
+the page shows them and offers to bring theirs back, so read before you write. Leave `history/` itself alone. Under a host, `Artifact {action: "call", url, name: "versions"}` lists the same versions, each with its
+name (`note`), and `name-version` (`args: {note, n?}`: the current version unless `n` says which, `""` removes
+the name) names one: name the current version before a change you may want to undo.
 
 ## Keeping a board
 

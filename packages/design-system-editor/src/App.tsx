@@ -164,7 +164,7 @@ export function App() {
             const item = event.target instanceof Element && event.target.closest<HTMLElement>('[data-comment-item], [data-comment-badge]');
             if (!item || !event.currentTarget.contains(item)) return;
             const anchor = parseAnchor(item.dataset.commentBadge ?? item.dataset.commentItem ?? '');
-            if (!anchor) return;
+            if (!anchor || anchor.kind === 'unavailable') return;
             event.preventDefault();
             event.stopPropagation();
             useView.getState().setFocus(anchor);
