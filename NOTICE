@@ -3,3 +3,9 @@ Copyright 2026 Jim Liu 宝玉
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 It was formerly published as baoyu-design.
+
+The source repository (not the npm packages) also keeps these third-party files, under their own licences:
+
+- test-artifacts/page/no-build-libs/vendor/d3@7.9.2/: D3 (d3 7.9.2), Copyright 2010-2026 Mike Bostock, ISC License
+  (see the LICENSE file beside it). Listed with its source and sha256 in
+  test-artifacts/page/no-build-libs/vendor/manifest.json.
