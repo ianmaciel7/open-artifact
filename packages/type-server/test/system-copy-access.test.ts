@@ -13,7 +13,9 @@
  * Answers that overlap (#381): an answer older than the newest one applied is dropped, so a late "writable" never
  * undoes a newer "read-only"; and a write let through is checked again just before it writes, after any wait. When
  * the daemon cannot be asked, a write to a daemon's artifact is refused (`503 unavailable`, retryable) and nothing is
- * written; reads go on, and a server with no daemon (the standalone CLI) writes as before.
+ * written; reads go on, and a server with no daemon (the standalone CLI) writes as before. Every answer, a failure
+ * too, takes its place in order, so an older "writable" never undoes a newer failure; and "not found" means an
+ * artifact opened by the CLI only while the daemon never answered for it: after it did, a write fails closed.
  */
 
 import assert from 'node:assert/strict';
@@ -329,6 +331,11 @@ describe('a design system write while the daemon’s answers overlap or fail (#3
   const publish = (page: string, files: Record<string, unknown>): Promise<Response> =>
     fetch(new URL('_api/publish', page), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client: 'page', files }) });
   const role = async (page: string): Promise<string> => ((await (await fetch(new URL('_api/session', page))).json()) as { viewer: { role: string } }).viewer.role;
+  /** The error a refusal carries, whether at its top level or under `error`. */
+  const errorOf = (json: unknown): { code?: string; retryable?: boolean } => {
+    const value = json as { code?: string; retryable?: boolean; error?: { code?: string; retryable?: boolean } };
+    return value.code ? value : (value.error ?? {});
+  };
   const notes = (root: string): Promise<string | null> => readFile(join(root, 'project', 'notes.md'), 'utf8').catch(() => null);
   /** Waits until the server has `n` questions held. */
   async function waitHeld(n: number): Promise<void> {
@@ -464,15 +471,100 @@ describe('a design system write while the daemon’s answers overlap or fail (#3
     assert.equal(await notes(root), 'three');
   });
 
-  it('an artifact the daemon does not know (opened by the CLI) writes as before', async () => {
+  it('an artifact the daemon never knew (opened by the CLI) writes as before', async () => {
     const root = await system('Cli');
-    const opened = await server.open({ id: 'art_cli', root, type: 'design-system', title: 'Cli' });
     answer = Object.assign(new Error('not found'), { code: 'not_found' });
     try {
+      const opened = await server.open({ id: 'art_cli', root, type: 'design-system', title: 'Cli' });
       const saved = await publish(opened.url, note('cli'));
       assert.equal(saved.status, 200, await saved.text());
       assert.equal(await notes(root), 'cli');
     } finally {
+      answer = { read_only: false };
+    }
+  });
+
+  it('an artifact the daemon already knew, then answers "not found": a write fails closed (503) and nothing is written', async () => {
+    const root = await system('Gone');
+    const opened = await server.open({ id: 'art_gone', root, type: 'design-system', title: 'Gone' });
+    const saved = await publish(opened.url, note('one'));
+    assert.equal(saved.status, 200, await saved.text());
+    answer = Object.assign(new Error('not found'), { code: 'not_found' });
+    try {
+      const refused = await publish(opened.url, note('two'));
+      assert.equal(refused.status, 503, 'not read as an artifact opened by the CLI');
+      assert.equal(errorOf(await refused.json()).code, 'unavailable');
+      assert.equal(await notes(root), 'one', 'nothing was written');
+    } finally {
+      answer = { read_only: false };
+    }
+  });
+
+  it('a newer question the daemon cannot answer: an older "writable" answer arriving after it does not let its write through', async () => {
+    const root = await system('Late');
+    const opened = await server.open({ id: 'art_late', root, type: 'design-system', title: 'Late' });
+    holding = true;
+    try {
+      const older = publish(opened.url, note('older'));
+      await waitHeld(1);
+      const newer = publish(opened.url, note('newer'));
+      await waitHeld(2);
+      // The newer question fails first, the older one is answered after (writable).
+      held[1]!(new Error('connect ECONNREFUSED'));
+      const failed = await newer;
+      assert.equal(failed.status, 503);
+      assert.equal(errorOf(await failed.json()).code, 'unavailable');
+      held[0]!({ read_only: false });
+      const late = await older;
+      assert.equal(late.status, 503, 'the newest answer failed, so the older one does not let its write through');
+      assert.equal(errorOf(await late.json()).code, 'unavailable');
+      assert.equal(await notes(root), null, 'nothing was written');
+    } finally {
+      holding = false;
+      held.length = 0;
+      answer = { read_only: false };
+    }
+  });
+
+  it('a write let through is checked again just before it writes: the daemon unavailable meanwhile, it is refused (503)', async () => {
+    const root = await system('Outage');
+    const opened = await server.open({ id: 'art_outage', root, type: 'design-system', title: 'Outage' });
+    const body = JSON.stringify({ client: 'page', files: note('slow') });
+    const target = new URL('_api/publish', opened.url);
+    const slow = new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = httpRequest(target, { method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => (text += chunk));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text }));
+      });
+      req.on('error', reject);
+      req.write(body.slice(0, 5));
+      holding = true;
+      void waitHeld(1)
+        .then(() => {
+          held.shift()!({ read_only: false });
+          return new Promise((resolve) => setTimeout(resolve, 50));
+        })
+        .then(async () => {
+          // Meanwhile another save cannot ask the daemon.
+          const other = publish(opened.url, note('other'));
+          await waitHeld(1);
+          held.shift()!(new Error('connect ECONNREFUSED'));
+          assert.equal((await other).status, 503);
+          holding = false;
+          req.end(body.slice(5));
+        })
+        .catch(reject);
+    });
+    try {
+      const done = await slow;
+      assert.equal(done.status, 503, done.body);
+      assert.equal(errorOf(JSON.parse(done.body)).code, 'unavailable');
+      assert.equal(await notes(root), null, 'nothing was written');
+    } finally {
+      holding = false;
+      held.length = 0;
       answer = { read_only: false };
     }
   });

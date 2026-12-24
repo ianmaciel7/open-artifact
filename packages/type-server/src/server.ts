@@ -598,9 +598,17 @@ class OpenArtifacts {
    * `releaseView` in the daemon's `release-guard.ts`): every page is served as a share-link viewer's, so it cannot write.
    */
   readOnly = false;
-  /** The daemon's `read_only` answers (#381): how many were asked, and the newest asked whose answer was applied. */
+  /**
+   * The daemon's `read_only` answers (#381): how many were asked, and the newest asked whose answer (a failure too)
+   * was applied. `readOnlyKnown`: the daemon has answered for this artifact at least once, so a later "not found" is
+   * no longer read as an artifact opened by the CLI. `readOnlyState`: what the newest applied answer left: `none`
+   * (never the daemon's: opened by the CLI, or nothing asked yet), `answered`, or `failed` (could not be asked: a
+   * write is refused until an answer comes).
+   */
   readOnlyAsked = 0;
   readOnlyApplied = 0;
+  readOnlyKnown = false;
+  readOnlyState: 'none' | 'answered' | 'failed' = 'none';
   /** Hosted idle close: when it closes, unless a page or a request comes first. */
   idleTimer: NodeJS.Timeout | null = null;
 
@@ -1266,29 +1274,41 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
 
   /**
    * Asks the daemon whether the artifact is read-only here; a page already open with a writer's role reconnects.
-   * `none`: nothing to ask (no daemon, or not the daemon's artifact: opened by the CLI). `failed`: the daemon could not
-   * answer, and the state is kept as it was. Answers can overlap: one older than the newest applied is dropped (#381),
-   * so a late "writable" never undoes a newer "read-only" (that newer state stands, and is `answered`).
+   * Returns the state the newest applied answer left ({@link OpenArtifacts.readOnlyState}): `none`: nothing to ask (no
+   * daemon, or an artifact the daemon never knew: opened by the CLI). `failed`: the daemon could not answer, or no
+   * longer knows an artifact it answered for before; the read-only flag is kept as it was and a write is refused.
+   * Answers can overlap (#381): every answer, a failure too, claims its place in order, and one older than the newest
+   * applied is dropped, so a late "writable" undoes neither a newer "read-only" nor a newer failure.
    */
   const refreshReadOnly = async (artifact: OpenArtifacts): Promise<'answered' | 'none' | 'failed'> => {
     const api = daemon as { artifact?: (id: string) => Promise<{ read_only?: boolean }> } | null;
     if (!api?.artifact) return 'none';
     const asked = ++artifact.readOnlyAsked;
-    let readOnly: boolean;
+    let readOnly: boolean | undefined;
+    let outcome: 'answered' | 'none' | 'failed';
     try {
       readOnly = (await api.artifact(artifact.id)).read_only === true;
+      outcome = 'answered';
+      artifact.readOnlyKnown = true;
     } catch (error) {
-      // Not the daemon's (opened by the CLI): nothing to say. Anything else: kept as it was.
-      if ((error as { code?: unknown })?.code === 'not_found') return 'none';
-      log(`release ${artifact.id}: ${error instanceof Error ? error.message : String(error)}`);
-      return 'failed';
+      // Never the daemon's (opened by the CLI): nothing to say. Not found after it answered for it, or anything else:
+      // it cannot be asked now.
+      const notFound = (error as { code?: unknown })?.code === 'not_found';
+      outcome = notFound && !artifact.readOnlyKnown ? 'none' : 'failed';
+      if (outcome === 'failed') log(`release ${artifact.id}: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (asked < artifact.readOnlyApplied) return 'answered';
+    if (asked < artifact.readOnlyApplied) {
+      // Dropped. An older answer that shows the daemon knows it still means a newer "not found" was no CLI's.
+      if (artifact.readOnlyKnown && artifact.readOnlyState === 'none') artifact.readOnlyState = 'failed';
+      return artifact.readOnlyState;
+    }
     artifact.readOnlyApplied = asked;
+    artifact.readOnlyState = outcome;
+    if (readOnly === undefined) return outcome;
     const was = artifact.readOnly;
     artifact.readOnly = readOnly;
     if (artifact.readOnly && !was) for (const client of [...artifact.clients.values()]) if (client.viewer.role !== 'viewer') client.end();
-    return 'answered';
+    return outcome;
   };
 
   /**
@@ -1305,9 +1325,15 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
    * artifact's queue or for its body, since a newer answer may have made the artifact read-only meanwhile.
    */
   const assertWritesNow = (artifact: OpenArtifacts, route: string, method: string, who: Viewer): void => {
-    if (artifact.readOnly && who.role !== 'viewer' && !hosting && writesDesignSystem(artifact, route, method))
+    if (who.role === 'viewer' || hosting || !writesDesignSystem(artifact, route, method)) return;
+    if (artifact.readOnly)
       throw new HttpError(403, 'not_writer', 'This artifact turned read-only (a newer Open Artifacts wrote it), so it cannot be written here.');
+    if (artifact.readOnlyState === 'failed') throw unavailableToWrite();
   };
+
+  /** A daemon's artifact whose state cannot be asked now: a write is refused, not let through on a state read earlier. */
+  const unavailableToWrite = (): HttpError =>
+    new HttpError(503, 'unavailable', 'Open Artifacts could not check whether this artifact may still be written, so nothing was saved. Try again in a moment.', { retryable: true });
 
   /** Who a local request is: the owner over loopback or a guest by their cookie; a read-only artifact's are viewers. */
   const localViewerOf = (artifact: OpenArtifacts, req: IncomingMessage): Viewer | null => {
@@ -2789,8 +2815,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       // A design system write: the role again, from the daemon's answer now (not the one read at open).
       if (!hosting && !snapshot && writesDesignSystem(artifact, rel, req.method ?? 'GET')) {
         // A daemon's artifact whose state cannot be asked now: refused, not let through on the state read earlier.
-        if ((await refreshReadOnly(artifact)) === 'failed')
-          throw new HttpError(503, 'unavailable', 'Open Artifacts could not check whether this artifact may still be written, so nothing was saved. Try again in a moment.', { retryable: true });
+        if ((await refreshReadOnly(artifact)) === 'failed') throw unavailableToWrite();
         const now = localViewerOf(artifact, req);
         if (!now) return sharing.denied(req, res, false, frameAncestors);
         who = now;
