@@ -98,7 +98,7 @@ test('a design version is drawn from its own files, and two versions show side b
     // One earlier version alone: its own token and picture, not the current ones.
     await clickOn(page, row('5 changes'), 'the first version');
     await clickOn(page, buttonNamed('Preview'));
-    await shows('iframe[title^="Main.dc.html (version"]', RED, 64);
+    await shows('iframe[title^="Main.dc.html ("]', RED, 64);
     await clickOn(page, buttonNamed('Back to latest'));
 
     // The current version offers Compare: beside the one before it.
