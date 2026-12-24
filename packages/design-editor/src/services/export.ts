@@ -28,7 +28,7 @@ import { contentBottom, groupLines, maxCaptureScale } from '@openartifactsai/exp
 import { buildPdf, optimizePng, packZip, PT_PER_PX, type PdfPage, type ZipEntry } from '@openartifactsai/wasm-export';
 import { figmaHtmlEmbedPlaceholder, htmlEmbedBounds } from '../lib/html-embed-export.ts';
 import { ExportFonts } from '../lib/export-fonts.ts';
-import { blankTail, blankTailNotice, type BlankTail } from '../lib/export-notices.ts';
+import { blankTail, blankTailNotice, lostPicturesNotice, type BlankTail } from '../lib/export-notices.ts';
 import { FAILED, INCOMPLETE, keptInProjectZip, leftOutNotice, OVER_LIMIT, planZipParts, PREPARING, preparingPart, PROJECT_ZIP_LIMITS, projectReadme, readmeName, savedAll, savedSome, UNREADABLE, WAITING, zipPartName, type LeftOut } from '../lib/project-zip.ts';
 import type { ExportJob } from '../lib/export-formats.ts';
 import { assetName, blobRefs, canvasIndexHtml, dataUrl, exportReadme, relativePath, rewriteRefs, standaloneCanvas, standaloneDocument, TEXT_FILE, type ExportedBoard } from '../lib/export-html.ts';
@@ -333,7 +333,7 @@ export function exportSvg(path: string, element: boolean): Promise<ExportOutcome
     const draw = async (target: Element): Promise<string> => {
       const { svg, width, height, lost } = await captureSvg(target, element ? {} : { artboard: { width: entry.w, height: entry.h } });
       if (width < 1 || height < 1) throw new Error('The element has no size.');
-      if (lost) note(lost === 1 ? 'A picture could not be read and is left out.' : `${lost} pictures could not be read and are left out.`);
+      if (lost) note(lostPicturesNotice(lost));
       return svg;
     };
     let name = boardName(path);
