@@ -1681,3 +1681,8 @@ The hosted shadow gate in Linux Check reuses the compiled workspace and creates 
 CI partitions the full test-file suite across four independent builds per OS; aggregate gates retain their names and require all four groups. Linux shard 1 owns the hosted shadow gate and optional visual audit. The Linux Check workflow offers a manual `visual_audit` input for Chromium checks on synthetic Design fixtures. The runner uses a local type server, not a deployment or a signed-in browser.
 
 The local type-server `design-sections` command reads the Design canvas index and derives membership through Design core without writing files. The `design-section-<create|rename|resize|move|add|detach|remove>` commands post to the open artifact's `actions/design-section-<name>` route, which applies one `editDesignSections` edit under the given canvas SHA-256 and copies only the changed section and artboard fields into the file's JSON.
+
+
+### CI test timing (development only)
+
+The Node 24 shard runner discovers current test globs from the root package script. Its optional reviewed, per-platform timing profile influences scheduling only; absent or invalid history uses native sharding. No production runtime or deployment authorization is changed. See [build-test-release](build-test-release.md).
