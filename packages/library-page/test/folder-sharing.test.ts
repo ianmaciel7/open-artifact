@@ -256,7 +256,7 @@ describe('the words and the routes', () => {
 });
 
 /** A store over a library of `folders` and `artifacts`; `call` answers the folder routes (this computer's library only). */
-function store(options: { folders: PageFolder[]; artifacts?: PageArtifact[]; call?: (route: string, init?: { query?: Record<string, string>; body?: unknown }) => Promise<unknown>; move?: FolderApi['move']; remove?: FolderApi['remove'] }) {
+function store(options: { folders: PageFolder[]; artifacts?: PageArtifact[]; call?: (route: string, init?: { query?: Record<string, string>; body?: unknown }) => Promise<unknown>; move?: FolderApi['move']; remove?: FolderApi['remove']; update?: FolderApi['update'] }) {
   let folders = options.folders;
   const artifacts = options.artifacts ?? [];
   const updates: unknown[][] = [];
@@ -272,12 +272,12 @@ function store(options: { folders: PageFolder[]; artifacts?: PageArtifact[]; cal
       folders = [...folders, made];
       return made;
     },
-    update: async (id, patch) => {
+    update: options.update ?? (async (id, patch) => {
       updates.push([id, patch]);
       const saved = { ...folders.find((f) => f.id === id)!, ...patch } as PageFolder;
       folders = folders.map((f) => (f.id === id ? saved : f));
       return saved;
-    },
+    }),
     remove: options.remove ?? (async () => {}),
     move:
       options.move ??
@@ -322,6 +322,29 @@ function store(options: { folders: PageFolder[]; artifacts?: PageArtifact[]; cal
 }
 
 describe('the store on this computer’s library', () => {
+  it('saves a folder’s instructions over the revision the person read, and says when it changed since', async () => {
+    const team = fold('fld_tea0000000', 'Team', null, { can: ALL, instructions: 'old', etag: '3' });
+    const sent: unknown[] = [];
+    let stale = true;
+    const update: FolderApi['update'] = async (_id, patch, etag) => {
+      sent.push([patch, etag]);
+      if (stale) throw new RouteError('The folder changed.', 'folder_stale');
+      return { ...team, ...patch, etag: '9' } as PageFolder;
+    };
+    const { store: s } = store({ folders: [team], update });
+    await s.getState().reload();
+    s.getState().openFolderDialog({ kind: 'instruct', id: team.id });
+    assert.equal(await s.getState().instructFolder(team, 'mine'), en['fs.instructStale']);
+    assert.deepEqual(sent, [[{ instructions: 'mine' }, '3']]);
+    assert.ok(s.getState().folderDialog, 'the dialog stays, with what was typed');
+    // Nothing typed: nothing written, whatever the folder says by now.
+    assert.equal(await s.getState().instructFolder(team, 'old'), null);
+    assert.equal(sent.length, 1);
+    stale = false;
+    assert.equal(await s.getState().instructFolder(team, 'mine'), null);
+    assert.equal(s.getState().folders.find((f) => f.id === team.id)?.instructions, 'mine');
+  });
+
   const talks = fold('fld_tal0000000', 'Talks', null, { can: [...ALL, 'share'], shares: { a: share({ unsent: 1 }) } });
   const status = (folder: PageFolder, p: Record<string, FolderShareProgress> = {}): FolderShareStatus => ({ folder, progress: p });
 

@@ -299,7 +299,10 @@ export interface PageActions {
   takeShareStatus(status: FolderShareStatus): void;
   /** Sets a folder's description ('' clears it); answers what went wrong, or null when it is saved. */
   describeFolder(folder: PageFolder, text: string): Promise<string | null>;
-  /** Sets a folder's instructions ('' clears them); answers what went wrong, or null when they are saved. */
+  /**
+   * Sets a folder's instructions ('' clears them); answers what went wrong, or null when they are saved. `folder` is the
+   * folder as the person read it: refused when it changed since, so a newer text is never replaced unseen.
+   */
   instructFolder(folder: PageFolder, text: string): Promise<string | null>;
   /** Makes an artifact directly in the folder its home page, or (null) leaves it without one. */
   setFolderHome(folder: PageFolder, artifact: PageArtifact | null): Promise<void>;
@@ -1207,10 +1210,11 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         if ('problem' in checked) return checked.problem === 'too_long' ? t('fs.instructLong', { max: String(FOLDER_INSTRUCTIONS_MAX) }) : t('fs.instructChars');
         if (checked.instructions !== (folder.instructions ?? '')) {
           try {
-            const saved = await api.folders.update(folder.id, { instructions: checked.instructions });
+            const saved = await api.folders.update(folder.id, { instructions: checked.instructions }, folder.etag);
             // A cleared text is absent from the answer: set it either way.
             patchFolder(folder.id, { ...(saved && saved.id ? saved : {}), instructions: checked.instructions || undefined });
           } catch (error) {
+            if (errorCode(error) === 'folder_stale') return t('fs.instructStale');
             return t('action.failed', { message: (error as Error).message });
           }
           get().showToast(t('fs.instructed'));

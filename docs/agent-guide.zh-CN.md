@@ -42,7 +42,7 @@ Windows 上的 CLI 模型调用需要已安装的 .NET Framework 4 编译器。�
 
 本地 daemon 的 MCP、Harness API 的 `tools.call` 以及 `open-artifacts artifact` 命令，对这些仅托管端提供的动作（`move`、`rename`、`pin`、`unpin`、`restore`、`empty_trash`、`copy`）以及仅托管端接受的参数 `list {trashed}`（`false` 除外）和 `publish {package}`，会在执行任何操作之前回答 `unsupported`，并附上说明在这台电脑上该怎么做的 `fix`；命令行以退出码 1 结束。它们不会被当作未知动作，也不会被悄悄忽略、让调用少做了要求的事。完整列表见 [docs/references/mcp-action-matrix.md](references/mcp-action-matrix.md)（Refused locally）。
 
-托管 MCP 提供 `ArtifactFolders`：`list`、`read`、`create`、`rename`、`move`、`delete`、`pin`、`unpin`、`set_instructions`（`folder_id`、`instructions`，空文字清除）。重命名、移动和删除必须传入当前 `etag`，移动还须指定 `from_folder` 与 `parent_id`（顶层使用 `top`）。文件夹结构变更仅限自己拥有的私有文件夹；非空文件夹（含回收站作品）和已链接文件夹不可删除。共享变更仍通过库界面处理。
+托管 MCP 提供 `ArtifactFolders`：`list`、`read`、`create`、`rename`、`move`、`delete`、`pin`、`unpin`、`set_instructions`（`folder_id`、`instructions`、`etag`，空文字清除）。重命名、移动、删除和 `set_instructions` 必须传入当前 `etag`，移动还须指定 `from_folder` 与 `parent_id`（顶层使用 `top`）。文件夹结构变更仅限自己拥有的私有文件夹；非空文件夹（含回收站作品）和已链接文件夹不可删除。共享变更仍通过库界面处理。
 
 托管 MCP 还提供 `ArtifactUploadFile`，用于将 ChatGPT 附件上传到登录用户自己拥有的受限 Design 作品。请通过工具的文件输入传入实际附件，不要传入本地路径；客户端未传递文件时，调用会在下载前返回 `unsupported`，其 `fix` 建议私密上传。此工具只向 Design 作品添加文件，不会发布或更改作品类型。
 

@@ -330,6 +330,8 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
           throw new OpenArtifactsError('not_found', `Cannot read ${file}.`);
         }
       }
+      // A mistyped option must not replace the text every agent gets.
+      if (rest[0]?.startsWith('--')) throw usage(`${line}: ${rest[0]} is not an option of it; put a text that starts that way in a file.`);
       if (!text.trim()) throw usage(`${line}: the text is empty; --clear removes the instructions.`);
       return update({ id, instructions: text }, 'Instructions saved: agents get them with every artifact in the folder.');
     }

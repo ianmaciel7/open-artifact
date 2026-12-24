@@ -2482,7 +2482,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
         />
       )}
       {folderDialog?.kind === 'instruct' && dialogFolder && (
-        <FolderDescribeDialog folder={dialogFolder} what="instructions" t={t} returnFocus={dialogAnchor.current} onClose={closeFolderDialog} onSave={(text) => instructFolder(dialogFolder, text)} />
+        <FolderDescribeDialog folder={dialogFolder} what="instructions" t={t} returnFocus={dialogAnchor.current} onClose={closeFolderDialog} onSave={(text, opened) => instructFolder(opened, text)} />
       )}
       {folderDialog?.kind === 'describe' && dialogFolder && (
         <FolderDescribeDialog folder={dialogFolder} t={t} returnFocus={dialogAnchor.current} onClose={closeFolderDialog} onSave={(text) => describeFolder(dialogFolder, text)} />

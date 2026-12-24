@@ -120,5 +120,6 @@ test('open-artifacts folder instructions: writes, from a file too, shows what ap
   await assert.rejects(cli(top.id, 'text', '--clear'), { code: 'invalid_argument' });
   await assert.rejects(cli(top.id, '  '), { code: 'invalid_argument' });
   assert.match(await cli(top.id, '--clear'), /cleared/);
+  await assert.rejects(cli(top.id, '--flie', 'rules.md'), /not an option/);
   assert.match(await cli(top.id), /No instructions here/);
 });

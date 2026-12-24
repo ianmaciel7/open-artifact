@@ -1039,9 +1039,11 @@ export function FolderDescribeDialog({ folder, what = 'description', t, returnFo
   t: Translate;
   returnFocus: HTMLElement | null;
   onClose(): void;
-  /** Answers what went wrong, or null when it is saved (the store closes the dialog). */
-  onSave(text: string): Promise<string | null>;
+  /** Answers what went wrong, or null when it is saved (the store closes the dialog). `opened`: what the text began from. */
+  onSave(text: string, opened: PageFolder): Promise<string | null>;
 }) {
+  // The list can change under an open dialog: what was typed here answers the folder as it was then.
+  const [opened] = useState(folder);
   const [text, setText] = useState(folder[what] ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1061,7 +1063,7 @@ export function FolderDescribeDialog({ folder, what = 'description', t, returnFo
           event.preventDefault();
           if (busy) return;
           setBusy(true);
-          void onSave(text).then((problem) => {
+          void onSave(text, opened).then((problem) => {
             setBusy(false);
             if (problem !== null) {
               setError(problem);

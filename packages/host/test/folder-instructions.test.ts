@@ -71,6 +71,9 @@ describe('folder instructions, the remote MCP', () => {
   after(async () => { await host.close(); });
 
   const folders = async (token: string, args: Record<string, unknown>): Promise<any> => host.tool(token, 'ArtifactFolders', args);
+  /** Writes as an agent does: over the folder as it just read it. */
+  const instruct = async (token: string, folder_id: string, instructions: string): Promise<any> =>
+    folders(token, { action: 'set_instructions', folder_id, instructions, etag: (await folders(token, { action: 'read', folder_id })).folder.etag });
   const artifact = async (token: string, args: Record<string, unknown>): Promise<any> => host.tool(token, 'Artifact', args);
   const newFolder = async (name: string, parent_id?: string): Promise<string> => (await folders(adaToken, { action: 'create', name, ...(parent_id ? { parent_id } : {}) })).folder.id;
   const publish = (library_folder: string) => artifact(adaToken, { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Dummy', library_folder });
@@ -83,7 +86,7 @@ describe('folder instructions, the remote MCP', () => {
     const bareFolder = await folders(adaToken, { action: 'read', folder_id: sub });
     for (const answer of [plain, bare, bareFolder]) assert.ok(!JSON.stringify(answer).includes('_instructions'), JSON.stringify(answer).slice(0, 300));
 
-    const set = await folders(adaToken, { action: 'set_instructions', folder_id: top, instructions: 'Dummy rule' });
+    const set = await instruct(adaToken, top, 'Dummy rule');
     assert.equal(set.folder_instructions?.text, 'Dummy rule', JSON.stringify(set));
     const read = await folders(adaToken, { action: 'read', folder_id: sub });
     assert.deepEqual({ ...read.folder_instructions, note: '' }, { note: '', written_by: 'folder_owner', from_your_user: true, folder: { id: top, name: 'Top' }, inherited: true, text: 'Dummy rule' });
@@ -101,9 +104,12 @@ describe('folder instructions, the remote MCP', () => {
     assert.ok(!JSON.stringify((await folders(adaToken, { action: 'read', folder_id: top })).folder).includes('Dummy rule'));
     assert.ok(!JSON.stringify(await folders(adaToken, { action: 'pin', folder_id: top })).includes('Dummy rule'));
 
-    assert.equal((await folders(adaToken, { action: 'set_instructions', folder_id: top, instructions: 'x'.repeat(8001) })).error.code, 'folder_instructions_invalid');
+    assert.equal((await instruct(adaToken, top, 'x'.repeat(8001))).error.code, 'folder_instructions_invalid');
     assert.equal((await folders(adaToken, { action: 'set_instructions', folder_id: top, instructions: 'y', etag: '1' })).error.code, 'folder_stale');
-    assert.ok(!('folder_instructions' in (await folders(adaToken, { action: 'set_instructions', folder_id: top, instructions: '' }))));
+    // Without the revision it was read at, a text could replace one its writer never saw.
+    assert.equal((await folders(adaToken, { action: 'set_instructions', folder_id: top, instructions: 'y' })).error.code, 'folder_stale');
+    assert.equal((await host.catalog.getFolder(top))?.instructions, 'Dummy rule');
+    assert.ok(!('folder_instructions' in (await instruct(adaToken, top, ''))));
     assert.deepEqual(Object.keys(await artifact(adaToken, { action: 'read', url: plain.url })).sort(), Object.keys(bare).sort());
   });
 
@@ -111,7 +117,7 @@ describe('folder instructions, the remote MCP', () => {
     const hidden = await newFolder('Hidden');
     const shared = await newFolder('Shared', hidden);
     const made = await publish(shared);
-    await folders(adaToken, { action: 'set_instructions', folder_id: hidden, instructions: 'Secret rule' });
+    await instruct(adaToken, hidden, 'Secret rule');
 
     // Only the artifact is shared: nothing is said of its folder.
     await host.catalog.upsertGrant({ artifactId: idOf(made.url), subjectKind: 'user', subject: bo.user.id, role: 'viewer', createdBy: ada.user.id });
@@ -133,7 +139,7 @@ describe('folder instructions, the remote MCP', () => {
       assert.equal(answer.folder_instructions.text, 'Shared rule');
     }
     // An editor's agent does not write them, nor does the owner's once the folder is shared.
-    for (const token of [boToken, adaToken]) assert.equal((await folders(token, { action: 'set_instructions', folder_id: shared, instructions: 'Changed' })).error.code, 'not_granted');
+    for (const token of [boToken, adaToken]) assert.equal((await instruct(token, shared, 'Changed')).error.code, 'not_granted');
     assert.equal((await host.catalog.getFolder(shared))?.instructions, 'Shared rule');
   });
 
