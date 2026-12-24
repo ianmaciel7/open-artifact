@@ -33,7 +33,7 @@ import { Files } from './views/Files.tsx';
 import { droppedBrandFiles } from './lib/drop-files.ts';
 import { importBrandFiles } from './services/edit.ts';
 import { useAnchor } from './views/common.tsx';
-import { pruneFocus } from './lib/stale-focus.ts';
+import { watchStaleFocus } from './lib/stale-focus.ts';
 import { Welcome } from './views/Welcome.tsx';
 
 /** Connects and loads. Runs once. */
@@ -78,7 +78,7 @@ export function App() {
   const status = useFiles((s) => s.status);
   const error = useFiles((s) => s.error);
   const section = useView((s) => s.section);
-  const { index, tokens, empty, components } = useModel();
+  const { index, tokens, empty } = useModel();
   const [intake, setIntake] = useState(false);
   const intakeDrop = useRef<((files: File[]) => Promise<void>) | null>(null);
   const readOnly = useFiles((s) => s.readOnly);
@@ -105,14 +105,9 @@ export function App() {
     if (status === 'ready') document.title = index.title || 'Design system';
   }, [status, index.title]);
 
-  // A selected component that was renamed or deleted is no longer selected (it is known by its name only).
-  useEffect(() => {
-    if (status !== 'ready') return;
-    pruneFocus(components);
-    return useView.subscribe((view, before) => {
-      if (view.focus !== before.focus) pruneFocus(components);
-    });
-  }, [status, components]);
+  // A selected component that was renamed or deleted is no longer selected (it is known by its name only). Checked in
+  // the store update that changes the files or the selection, against the catalog the store holds then.
+  useEffect(() => watchStaleFocus(), []);
 
   // Hosted (Google) families the tokens name load in this page and the previews.
   useEffect(() => {
