@@ -17,6 +17,8 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/** Where the preview's daemon says its process and address. */
+const DAEMON_FILE = path.join('test-artifacts', '.home', 'daemon', 'daemon.json');
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** Paths whose change is seen on the hosted site, which this preview does not run. */
 const HOSTED = /^(packages\/host-cloudflare|packages\/host|deploy)\//;
@@ -27,6 +29,8 @@ const EXTRA_EXAMPLES = [
 ];
 const MARKER = 'preview-folder';
 const LOCK = 'lock';
+/** Written just before the checkout is made and removed once it is deleted: without it, a `checkout` is someone else's. */
+const MADE = 'checkout-made';
 /** Variables that would point git somewhere other than the folder it runs in (set inside a git hook, for example). */
 const GIT_REDIRECTS = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY'];
 const SECRETS = ['GH_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'CLOUDFLARE_API_TOKEN', 'NPM_TOKEN', 'NODE_AUTH_TOKEN'];
@@ -66,8 +70,10 @@ export function report(pr, { allowFork = false } = {}) {
   if (pr.isCrossRepository && !allowFork) {
     throw new Error(`Pull request ${pr.number} comes from a fork, and a preview runs its code on this machine. Read it first, then pass --allow-fork.`);
   }
-  const lines = [`Pull request ${pr.number}: ${pr.title}`, `Commit ${pr.headRefOid.slice(0, 10)}`, '', 'How to see it:'];
-  lines.push(howToSee(pr.body) || '  The description has no "How to see it" section. Ask its author for the page, the clicks and what should happen.');
+  // Its author wrote these: an escape sequence in them could hide or disguise what the terminal shows.
+  const plain = (text) => String(text ?? '').replace(/[^\P{C}\n\t]/gu, '');
+  const lines = [`Pull request ${pr.number}: ${plain(pr.title)}`, `Commit ${pr.headRefOid.slice(0, 10)}`, '', 'How to see it:'];
+  lines.push(plain(howToSee(pr.body)) || '  The description has no "How to see it" section. Ask its author for the page, the clicks and what should happen.');
   const hosted = hostedFiles((pr.files ?? []).map((file) => file.path));
   if (hosted.length) lines.push('', `This preview runs the local app only. ${hosted.length} changed file(s) belong to the hosted site and may not show here, e.g. ${hosted[0]}.`);
   return lines.join('\n');
@@ -100,27 +106,54 @@ function capture(command, args, cwd = REPO) {
 let current = null;
 let interrupted = false;
 
-/** Runs without blocking the event loop, so that a signal is handled while npm is still working. */
-async function step(command, args, cwd) {
+/** Whether a step still has a process: on POSIX any of its group, so also what npm started and left behind. */
+function stepAlive(pid) {
+  return Number.isInteger(pid) && pid > 0 && isAlive(process.platform === 'win32' ? pid : -pid);
+}
+
+function signalStep(pid, signal) {
+  // On Windows the step is a shell: killing it alone would leave npm writing in the folder.
+  if (process.platform === 'win32') return void spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore' });
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    // it has ended
+  }
+}
+
+/**
+ * Runs without blocking the event loop, so that a signal is handled while npm is still working. The step has a process
+ * group of its own, so stopping it stops everything it started; `started` is told its id, then null once it is over.
+ */
+export async function step(command, args, cwd, started = () => undefined) {
   // `npm.cmd` on Windows starts only through a shell; the arguments here are plain words.
-  const shell = process.platform === 'win32' && command.endsWith('.cmd');
+  const windows = process.platform === 'win32';
+  const child = spawn(command, args, { cwd, env: childEnv(), stdio: ['ignore', 'inherit', 'inherit'], shell: windows && command.endsWith('.cmd'), detached: !windows });
+  current = child;
+  if (child.pid) started(child.pid);
   const failure = await new Promise((done) => {
-    current = spawn(command, args, { cwd, env: childEnv(), stdio: 'inherit', shell });
-    current.once('error', (error) => done(error.message));
-    current.once('exit', (code, signal) => done(code === 0 ? null : (signal ?? `exit ${code}`)));
+    child.once('error', (error) => done(error.message));
+    child.once('exit', (code, signal) => done(code === 0 ? null : (signal ?? `exit ${code}`)));
   });
+  if (interrupted) {
+    // Nothing may still write in the folder once the lock is released.
+    for (let tries = 0; stepAlive(child.pid); tries++) {
+      if (tries === 50) signalStep(child.pid, 'SIGKILL');
+      if (tries === 100) break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    process.exit(130);
+  }
   current = null;
-  if (interrupted) process.exit(130);
+  started(null);
   if (failure) throw new Error(`${command} ${args.join(' ')} failed (${failure}).`);
 }
 
 /** Stops the running step and everything it started, then ends this process (which releases the lock). */
 function stopStep(signal) {
-  if (!current) process.exit(130);
+  if (!current?.pid) process.exit(130);
   interrupted = true;
-  // On Windows the step is a shell: killing it alone would leave npm writing in the folder.
-  if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(current.pid)], { stdio: 'ignore' });
-  else current.kill(signal);
+  signalStep(current.pid, signal);
 }
 
 /** The path with links and junctions resolved, as far as it exists. */
@@ -152,6 +185,7 @@ export function checkFolder(folder, repo = REPO) {
   const root = realPath(folder);
   const checkout = path.join(root, 'checkout');
   const marker = path.join(root, MARKER);
+  const made = path.join(root, MADE);
   const refuse = (why) => {
     throw new Error(`Refusing to use ${root} as the preview folder: ${why} Nothing was changed. Set OA_PREVIEW_DIR to a new or empty folder, or unset it.`);
   };
@@ -179,8 +213,14 @@ export function checkFolder(folder, repo = REPO) {
     if (git?.isDirectory()) refuse('its "checkout" is a repository of its own, not one this script made.');
     // The preview is always on a detached commit: a branch there means someone is working in it.
     if (git && spawnSync('git', ['symbolic-ref', '-q', 'HEAD'], { cwd: checkout, env: childEnv() }).status === 0) refuse('its "checkout" has a branch checked out, so someone may be working in it.');
+    if (!linkStats(made)) refuse('its "checkout" was not made by this script.');
+    // The file git writes in a working tree names the repository it belongs to.
+    if (git) {
+      const gitdir = /^gitdir: (.+)$/m.exec(readFileSync(path.join(checkout, '.git'), 'utf8'))?.[1];
+      if (!gitdir || !contains(path.join(commonDir(repo), 'worktrees'), realPath(path.resolve(checkout, gitdir)))) refuse('its "checkout" belongs to another repository.');
+    }
   }
-  return { root, checkout, marker, content };
+  return { root, checkout, marker, made, content };
 }
 
 /** Creates the folder and its marker when they are missing. Call with the lock held. */
@@ -189,6 +229,11 @@ export function claimFolder(folder, repo = REPO) {
   mkdirSync(found.root, { recursive: true });
   if (!existsSync(found.marker)) writeFileSync(found.marker, found.content, { flag: 'wx' });
   return found;
+}
+
+/** Says the checkout about to be made is this script's. */
+export function claimCheckout(folder) {
+  writeFileSync(path.join(folder, MADE), '');
 }
 
 /** Fails unless the existing checkout is a working tree of this repository: git answers for the folder around it. */
@@ -207,7 +252,7 @@ export function verifyCheckout(checkout, repo = REPO) {
 }
 
 function isAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (!Number.isInteger(pid) || pid === 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -223,7 +268,7 @@ function isAlive(pid) {
 export function lockFolder(folder) {
   const file = path.join(folder, LOCK);
   const token = randomUUID();
-  const record = { token, pid: process.pid, server: null, startedAt: new Date().toISOString() };
+  const record = { token, pid: process.pid, step: null, server: null, startedAt: new Date().toISOString() };
   const read = () => {
     try {
       return JSON.parse(readFileSync(file, 'utf8'));
@@ -254,10 +299,10 @@ export function lockFolder(folder) {
   const busy = (held) =>
     new Error(
       held?.pid
-        ? `A preview is already being prepared or shown from this folder, by process ${isAlive(held.pid) ? held.pid : held.server} (started ${held.startedAt}). Wait for it, or stop it (Ctrl+C in its window). If that process is not a preview, delete ${file}.`
+        ? `A preview is already being prepared or shown from this folder, by process ${isAlive(held.pid) ? held.pid : stepAlive(held.step) ? held.step : held.server} (started ${held.startedAt}). Wait for it, or stop it (Ctrl+C in its window). If that process is not a preview, delete ${file}.`
         : `Another run holds ${file}. If no preview is being prepared, delete it and run again.`,
     );
-  const stale = (held) => Boolean(held?.pid) && !isAlive(held.pid) && !isAlive(held.server);
+  const stale = (held) => Boolean(held?.pid) && !isAlive(held.pid) && !stepAlive(held.step) && !isAlive(held.server);
 
   if (!create()) {
     const held = read();
@@ -280,10 +325,18 @@ export function lockFolder(folder) {
     }
   }
   const mine = () => read()?.token === token;
+  const save = () => {
+    if (mine()) writeFileSync(file, JSON.stringify(record));
+  };
   return {
+    /** The install or build now running (its own process group), which can outlive a killed script too. */
+    step(pid) {
+      record.step = pid;
+      save();
+    },
     server(pid) {
       record.server = pid;
-      if (mine()) writeFileSync(file, JSON.stringify(record));
+      save();
     },
     release() {
       if (mine()) rmSync(file, { force: true });
@@ -297,7 +350,8 @@ export function lockFolder(folder) {
  */
 export async function runningServer(checkout) {
   try {
-    const { pid, url } = JSON.parse(readFileSync(path.join(checkout, 'test-artifacts/.home/daemon/daemon.json'), 'utf8'));
+    const { pid, url } = JSON.parse(readFileSync(path.join(checkout, DAEMON_FILE), 'utf8'));
+    if (!Number.isInteger(pid) || pid <= 0 || new URL(url).hostname !== '127.0.0.1') return null;
     process.kill(pid, 0);
     await fetch(url, { signal: AbortSignal.timeout(3000) });
     return pid;
@@ -308,12 +362,13 @@ export async function runningServer(checkout) {
 
 /** Deletes the preview checkout under `folder`, only when this script made it. Junctions are removed, never followed. */
 export function removeCheckout(folder, repo = REPO) {
-  const { root, checkout, marker } = checkFolder(folder, repo);
+  const { root, checkout, marker, made } = checkFolder(folder, repo);
   if (!existsSync(checkout)) return false;
   if (!existsSync(marker)) throw new Error(`${checkout} was not made by this script: remove it yourself.`);
   // Not `git worktree remove` first: on Windows it gives up half-way through node_modules ("Directory not empty").
   rmSync(checkout, { recursive: true, force: true, maxRetries: 5 });
   for (const name of ['built', 'installed']) rmSync(path.join(root, name), { force: true });
+  rmSync(made, { force: true });
   return true;
 }
 
@@ -356,7 +411,8 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
       if (!server) return stopStep(signal);
       // On Windows the console hands Ctrl+C to the server too, and `kill` ends it at once: let it close first.
       if (process.platform === 'win32' && signal === 'SIGINT') setTimeout(() => server.kill(), 5000).unref();
-      else server.kill(signal);
+      // The server closes what it started on these two only.
+      else server.kill(signal === 'SIGHUP' ? 'SIGTERM' : signal);
     });
   }
   claimFolder(root, repo);
@@ -365,7 +421,7 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
   const read = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
   const running = async () => {
     const pid = await runningServer(checkout);
-    if (pid !== null) throw new Error(`A preview is still running (process ${pid}). Stop it first (Ctrl+C in its window).`);
+    if (pid !== null) throw new Error(`A preview is still running (process ${pid}). Stop it first (Ctrl+C in its window). If that process is not a preview, delete ${path.join(checkout, DAEMON_FILE)}.`);
   };
 
   if (options.clean) {
@@ -377,13 +433,14 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
     } catch {
       // git did not know it
     }
+    for (const kept of capture('git', ['for-each-ref', '--format=%(refname)', 'refs/pr-preview/'], repo).split('\n').filter(Boolean)) capture('git', ['update-ref', '-d', kept], repo);
     lock.release();
     return console.log(`Removed ${checkout}`);
   }
 
   const pr = view(options.number);
   const about = report(pr, options);
-  console.log(`${about}\n`);
+  console.log(`${about}\n\nThis runs the pull request's code with your account's access to this computer. If you have not read it, stop now (Ctrl+C).\n`);
   await running();
 
   const ref = `refs/pr-preview/${options.number}`;
@@ -391,6 +448,7 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
   if (!existsSync(checkout)) {
     rmSync(builtStamp, { force: true });
     rmSync(installedStamp, { force: true });
+    claimCheckout(root);
     // --force: git may still remember this folder from an earlier preview that was deleted by hand.
     capture('git', ['worktree', 'add', '--force', '--detach', checkout, pr.headRefOid], repo);
   }
@@ -398,8 +456,9 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
   if (read(builtStamp) !== pr.headRefOid) {
     rmSync(builtStamp, { force: true });
     capture('git', ['checkout', '--quiet', '--force', '--detach', pr.headRefOid], checkout);
-    // Example artifacts start again from the pull request's own files, without what an earlier preview left.
-    capture('git', ['clean', '-fdq', '--', 'test-artifacts'], checkout);
+    // Example artifacts start again from the pull request's own files, without what an earlier preview left
+    // (-x: its daemon's state, histories and sharing are ignored files).
+    capture('git', ['clean', '-ffdxq', '--', 'test-artifacts'], checkout);
     rmSync(path.join(checkout, 'dist'), { recursive: true, force: true });
     if (!existsSync(path.join(checkout, 'test-artifacts', 'home.mjs'))) throw new Error('This pull request has no test-artifacts/home.mjs: update its branch from main.');
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -407,11 +466,11 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
     if (read(installedStamp) !== lockHash) {
       rmSync(installedStamp, { force: true });
       console.log('Installing dependencies (several minutes, only when package-lock.json changed)…');
-      await run(npm, ['ci', '--include=dev', '--prefer-offline', '--no-audit', '--no-fund'], checkout);
+      await run(npm, ['ci', '--include=dev', '--prefer-offline', '--no-audit', '--no-fund'], checkout, lock.step);
       writeFileSync(installedStamp, lockHash);
     }
     console.log('Building…');
-    await run(npm, ['run', 'build'], checkout);
+    await run(npm, ['run', 'build'], checkout, lock.step);
     writeFileSync(builtStamp, pr.headRefOid);
   }
   addExamples(checkout);

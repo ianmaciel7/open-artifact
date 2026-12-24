@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { addExamples, checkFolder, childEnv, claimFolder, freePort, howToSee, lockFolder, parseArgs, removeCheckout, report, runningServer, verifyCheckout } from './preview-pr.mjs';
+import { addExamples, checkFolder, childEnv, claimCheckout, claimFolder, freePort, howToSee, lockFolder, parseArgs, removeCheckout, report, runningServer, verifyCheckout } from './preview-pr.mjs';
 
 const PR = { number: 7, title: 'A change', body: '', headRefOid: 'abcdef0123456789', isCrossRepository: false, files: [] };
 
@@ -108,9 +108,11 @@ function world() {
   const harness = path.join(base, 'harness.mjs');
   writeFileSync(
     harness,
-    `import { main } from ${JSON.stringify(pathToFileURL(SCRIPT).href)};
+    `import { main, step } from ${JSON.stringify(pathToFileURL(SCRIPT).href)};
 const pr = { number: 7, title: 't', body: '', headRefOid: ${JSON.stringify(head)}, isCrossRepository: false, files: [] };
-const run = async () => {
+const run = async (command, args, cwd, started) => {
+  // A build as npm runs one: a process whose own child does the writing.
+  if (process.env.T_STEP === 'real') return step(process.execPath, ['-e', ${JSON.stringify("require('node:child_process').spawn(process.execPath, ['-e', \"setInterval(() => require('node:fs').appendFileSync('ticks', 'x'), 20)\"], { stdio: 'inherit' }); setInterval(() => {}, 1000)")}], cwd, started);
   if (process.env.T_STEP === 'fail') throw new Error('the build broke');
   if (process.env.T_STEP === 'interrupt') { process.emit('SIGINT'); await new Promise((done) => setTimeout(done, 30000)); }
   if (process.env.T_STEP === 'wait') { console.log('BUILDING'); await new Promise((done) => setTimeout(done, 60000)); }
@@ -267,6 +269,7 @@ test('removeCheckout deletes the checkout of a folder the script made, and keeps
   try {
     assert.equal(removeCheckout(w.folder, w.repo), false);
     const { checkout, marker } = claimFolder(w.folder, w.repo);
+    claimCheckout(w.folder);
     mkdirSync(path.join(checkout, 'node_modules'), { recursive: true });
     assert.equal(removeCheckout(w.folder, w.repo), true);
     assert.ok(!existsSync(checkout));
@@ -347,6 +350,111 @@ test('lockFolder keeps a lock with a live server or unreadable content, and rele
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('--clean and a preview leave alone a checkout this script did not make, or one of another repository', async () => {
+  const w = world();
+  try {
+    const other = path.join(w.base, 'other');
+    git(w.base, 'clone', '--quiet', w.repo, 'other');
+    const { checkout } = claimFolder(w.folder, w.repo);
+    const refused = (why) => {
+      for (const args of [['7', '--no-open'], ['--clean']]) {
+        const result = w.run(w.folder, args);
+        assert.equal(result.status, 1, result.stdout);
+        assert.match(result.stderr, why);
+      }
+      assert.equal(readFileSync(path.join(checkout, 'package-lock.json'), 'utf8'), 'not committed');
+    };
+    mkdirSync(checkout);
+    writeFileSync(path.join(checkout, 'package-lock.json'), 'not committed');
+    refused(/was not made by this script/);
+    rmSync(checkout, { recursive: true });
+    git(other, 'worktree', 'add', '--quiet', '--detach', checkout);
+    writeFileSync(path.join(checkout, 'package-lock.json'), 'not committed');
+    refused(/was not made by this script/);
+    // Even where this script was about to make one.
+    claimCheckout(w.folder);
+    refused(/belongs to another repository/);
+  } finally {
+    await w.remove();
+  }
+});
+
+test('another commit starts without what the preview before it left, and --clean forgets the fetched commits', async () => {
+  const w = world();
+  try {
+    writeFileSync(path.join(w.repo, 'test-artifacts/.gitignore'), '/.home/\nhistory/\n');
+    git(w.repo, 'add', '.');
+    git(w.repo, 'commit', '--quiet', '-m', 'ignore');
+    const checkout = path.join(w.folder, 'checkout');
+    const failed = () => assert.match(w.run(w.folder, undefined, { T_STEP: 'fail' }).stderr, /the build broke/);
+    failed();
+    git(checkout, 'checkout', '--quiet', '--detach', git(w.repo, 'rev-parse', 'HEAD'));
+    mkdirSync(path.join(checkout, 'test-artifacts/.home/daemon'), { recursive: true });
+    writeFileSync(path.join(checkout, 'test-artifacts/.home/daemon/library.json'), '{}');
+    failed();
+    assert.ok(!existsSync(path.join(checkout, 'test-artifacts/.home')));
+    assert.equal(git(w.repo, 'for-each-ref', 'refs/pr-preview/').split('\n').length, 1);
+    assert.match(w.run(w.folder, ['--clean']).stdout, /Removed/);
+    assert.equal(git(w.repo, 'for-each-ref', 'refs/pr-preview/'), '');
+  } finally {
+    await w.remove();
+  }
+});
+
+/** Whether the stand-in build still writes in the checkout. */
+async function ticking(folder) {
+  const size = () => readFileSync(path.join(folder, 'checkout/ticks')).length;
+  const before = size();
+  await new Promise((done) => setTimeout(done, 400));
+  return size() > before;
+}
+async function untilTicking(folder) {
+  for (let tries = 0; !existsSync(path.join(folder, 'checkout/ticks')); tries++) {
+    assert.ok(tries < 200, 'the build did not start');
+    await new Promise((done) => setTimeout(done, 50));
+  }
+}
+
+// Windows ends a killed process at once, without its handler: there a stop is Ctrl+C, which a test cannot send.
+test('stopping a build stops all it started before the lock is released', { skip: process.platform === 'win32' }, async () => {
+  const w = world();
+  try {
+    const child = await w.start(w.folder, 'Installing', { T_STEP: 'real' });
+    await untilTicking(w.folder);
+    const ended = new Promise((done) => child.once('exit', done));
+    child.kill('SIGTERM');
+    assert.equal(await ended, 130);
+    assert.equal(await ticking(w.folder), false);
+    assert.ok(!existsSync(path.join(w.folder, 'lock')));
+  } finally {
+    await w.remove();
+  }
+});
+
+test('a build that outlives a killed script still holds the folder', { skip: process.platform === 'win32' }, async () => {
+  const w = world();
+  let group = 0;
+  try {
+    const child = await w.start(w.folder, 'Installing', { T_STEP: 'real' });
+    await untilTicking(w.folder);
+    group = JSON.parse(readFileSync(path.join(w.folder, 'lock'), 'utf8')).step;
+    const ended = new Promise((done) => child.once('exit', done));
+    child.kill('SIGKILL');
+    await ended;
+    assert.equal(await ticking(w.folder), true);
+    assert.match(w.run(w.folder, ['--clean']).stderr, new RegExp(`already being prepared or shown.*process ${group} `));
+  } finally {
+    if (group) process.kill(-group, 'SIGKILL');
+    await w.remove();
+  }
+});
+
+test('report prints no escape sequence of the pull request', () => {
+  const text = report({ ...PR, title: 'a\u001b[2Jb', body: '## How to see it\n1. \u001b]0;x\u0007Olá, 你好\n2. ok' });
+  assert.doesNotMatch(text, /[\u001b\u0007]/);
+  assert.match(text, /Olá, 你好\n2\. ok/);
 });
 
 test('freePort skips a port that is taken', async () => {
