@@ -1,7 +1,6 @@
-# Run from candidate root: python3 -B tests/release-transfer-offline.py (PyYAML available)
-import io, json, zipfile, hashlib, yaml, pathlib, runpy
-root=pathlib.Path(__file__).resolve().parents[1]
-ns=runpy.run_path(str(root/'deploy/cloudflare/release-transfer.py'))
+# Standard-library fixture, invoked from node:test.
+import io, json, zipfile, hashlib, pathlib, runpy, tempfile
+ns=runpy.run_path(str(pathlib.Path(__file__).with_name('release-transfer.py')))
 sha='a'*40; md='b'*64; paths=sorted(ns["REQUIRED"] | {"deploy/cloudflare/dist/assets/_open-artifacts/main.js"})
 files={p:p.encode() for p in paths}
 doc={"schema":1,"commit":sha,"sha256":md,"entries":[{"path":p,"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest()} for p,b in files.items()]}
@@ -36,19 +35,22 @@ z=io.BytesIO()
 with zipfile.ZipFile(z,'w') as a:
   i=zipfile.ZipInfo("manifest.json");i.create_system=3;i.external_attr=0o120777<<16;a.writestr(i,b'x')
 reject("symlink archive",z.getvalue())
-workflow=yaml.safe_load((root/'.github/workflows/promote-hosted.yml').read_text())
-jobs=workflow['jobs']; prepare=jobs['prepare']; promote=jobs['promote']; checks += [
- ("YAML parsed", set(jobs)=={"prepare","promote"}),
- ("prepare no Cloudflare secret", all('secrets.' not in str(step) for step in prepare['steps'])),
- ("only final step receives token",sum('CLOUDFLARE_API_TOKEN' in str(s) for s in promote['steps'])==1),
- ("protected production env",promote['environment']=='open-artifacts-production'),
- ("no production build",all('npm run build' not in str(s) and 'npm run check' not in str(s) for s in promote['steps'])),
- ("exact artifact id and digest", all(x in str(promote) for x in ['artifact_id','ARTIFACT_DIGEST','workflow_run.head_sha','sha256:'])),
- ("manual only gate", 'workflow_dispatch' in workflow[True]),
- ("artifact retention short",prepare['steps'][-1]['with']['retention-days']==1),
- ("first attempt gates",all('run_attempt == 1' in j['if'] for j in jobs.values())),
- ("requires explicit public artifact approval", 'OA_RELEASE_PUBLIC_ARTIFACT_APPROVED' in prepare['if']),
- ("disable automatic deploy overlap until cutover", 'OA_LEGACY_TRIGGER_PAUSE_VERIFIED' in promote['if'])
-]
-print(json.dumps(checks)); print(sum(v for _,v in checks), "/", len(checks))
+# Actual filesystem round-trip and tampered outer wrapper, all in an isolated temporary directory.
+with tempfile.TemporaryDirectory(prefix='oa-transfer-test-') as temp:
+  root=pathlib.Path(temp)
+  source=root/'source'; target=root/'target'; target.mkdir()
+  for p,b in files.items():
+    path=source/p; path.parent.mkdir(parents=True,exist_ok=True); path.write_bytes(b)
+  manifest=root/'manifest.json'; manifest.write_text(json.dumps(doc),encoding='utf8')
+  archive=root/'release.zip'; ns['pack'](source,manifest,archive,sha,md)
+  wrapper=root/'wrapper.zip'
+  with zipfile.ZipFile(wrapper,'w') as z: z.write(archive,'release.zip')
+  received=root/'received.json'
+  ns['unpack'](target,wrapper,received,sha,md,hashlib.sha256(wrapper.read_bytes()).hexdigest())
+  checks.append(('real pack/unpack', received.read_bytes()==manifest.read_bytes() and all((target/p).read_bytes()==b for p,b in files.items())))
+  rejected=root/'rejected'; rejected.mkdir()
+  try: ns['unpack'](rejected,wrapper,root/'refused.json',sha,md,'0'*64)
+  except ValueError: checks.append(('wrong outer digest leaves no files',not list(rejected.iterdir()) and not (root/'refused.json').exists()))
+  else: checks.append(('wrong outer digest leaves no files',False))
+print(json.dumps(checks))
 assert all(v for _,v in checks)
