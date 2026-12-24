@@ -208,7 +208,7 @@ A library folder can hold instructions: its owner's text for every artifact in i
 | `question` | a Dev panel question with no answer: it waits for your user, not for you | both |
 
 - Each item has `kind`, `waits_for` (`you` or `your_user`), `url`, `title`, `id`, `text` and, when known, `from` and `since`. `how` says what to do with each kind in the answer; `folder_instructions` holds the instructions of the folders the items are in.
-- At most 20 items (`limit`, up to 50). `more: true` with `next_cursor` means there is more, even when `waiting` is empty: `checked` says how many artifacts were looked into, of how many.
+- At most 20 items (`limit`, up to 50). `more: true` with `next_cursor` means there is more, even when `waiting` is empty: `checked` says how many artifacts were looked into, of how many. A site looks into 40 artifacts at a time, the newest made first, so the order holds within those: a later page can hold something older.
 - It only looks. Nothing is acknowledged, answered or taken, so an item stays until you handle it.
 - You get only what is yours to see. On a site: messages to your own connection, and the comments, requests, notes and questions of artifacts your user owns. On this computer: the artifacts of your session, and those of the project whose session is gone. `not_included` and `could_not_check` say what was left out.
 - `Artifact` `read {url}` and `open`, and `ArtifactFolders` `read` on a site, add `waiting_for_you` when something waits there: at most five short items, how many questions wait for your user, and the call that gives the rest (`see`).

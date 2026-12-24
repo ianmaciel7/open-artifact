@@ -205,7 +205,7 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
 | `question` | 还没有答案的 Dev 面板问题：等的是你的用户，不是你 | 两者 |
 
 - 每一项包含 `kind`、`waits_for`（`you` 或 `your_user`）、`url`、`title`、`id`、`text`，以及已知时的 `from` 和 `since`。`how` 说明答案中每一类该如何处理；`folder_instructions` 是这些作品所在文件夹的指令。
-- 最多 20 项（`limit`，上限 50）。`more: true` 和 `next_cursor` 表示还有更多，即使 `waiting` 为空；`checked` 说明一共多少个作品、已看过多少个。
+- 最多 20 项（`limit`，上限 50）。`more: true` 和 `next_cursor` 表示还有更多，即使 `waiting` 为空；`checked` 说明一共多少个作品、已看过多少个。站点每次查看 40 个作品，最新创建的在前，因此顺序只在这一批之内成立：后面的页可能有更早的内容。
 - 它只读取。不会确认、回复或取走任何内容，所以每一项在你处理之前一直保留。
 - 你只会得到你有权看到的内容。在站点上：发给你自己这个连接的消息，以及你的用户所拥有作品的评论、请求、便笺和问题。在本机上：你的会话的作品，以及本项目中会话已经离开的作品。`not_included` 和 `could_not_check` 说明漏掉了什么。
 - 有事项等待时，`Artifact` 的 `read {url}` 和 `open`，以及站点上 `ArtifactFolders` 的 `read`，会附带 `waiting_for_you`：最多五个简短的项、等待你用户回答的问题数，以及给出其余内容的调用（`see`）。

@@ -801,7 +801,7 @@ export class Tools {
     // A published artifact's comments and documents are its site's: the copy here may be behind.
     const own = mine.filter((record) => !record.remote).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : -1));
     const start = Math.min(cursor.start, own.length);
-    const looked = own.slice(start, start + (cursor.count ?? WAITING_ARTIFACTS));
+    const looked = own.slice(start, start + Math.min(cursor.count || WAITING_ARTIFACTS, WAITING_ARTIFACTS));
     const { entries, failed } = this.waitingInside(looked);
     const page = waitingPage(entries, { cursor: { ...cursor, start }, scanned: looked.length, artifacts: own.length, limit });
     const byUrl = new Map<string, ArtifactRecord>(looked.map((record) => [artifactUrl(record.id), record]));

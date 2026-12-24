@@ -435,11 +435,11 @@ export class McpStore {
 
   // ---- Wakes --------------------------------------------------------------------------------------------------------
 
-  /** A user's wakes no one has taken yet (not sent to a Link, not taken by an MCP call), oldest first. */
-  async openWakes(userId: string, artifactId?: string, limit = 20): Promise<OutboxRecord[]> {
+  /** A user's wakes no one has taken yet (not sent to a Link, not taken by an MCP call), oldest first: all, or those of one or several artifacts. */
+  async openWakes(userId: string, artifactId?: string | readonly string[], limit = 20): Promise<OutboxRecord[]> {
     const rows = await this.#driver.all<OutboxDbRow>(
-      `SELECT * FROM outbox WHERE to_user = ? AND kind = 'wake' AND delivered_at IS NULL AND acked_at IS NULL${artifactId ? ' AND artifact_id = ?' : ''} ORDER BY id LIMIT ?`,
-      artifactId ? [userId, artifactId, limit] : [userId, limit],
+      `SELECT * FROM outbox WHERE to_user = ? AND kind = 'wake' AND delivered_at IS NULL AND acked_at IS NULL${artifactId ? ' AND artifact_id IN (SELECT value FROM json_each(?))' : ''} ORDER BY id LIMIT ?`,
+      artifactId ? [userId, JSON.stringify([artifactId].flat()), limit] : [userId, limit],
     );
     return rows.map(toOutbox);
   }

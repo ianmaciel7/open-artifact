@@ -970,7 +970,7 @@ export class HostTools {
     const [chat, requests, inside] = await Promise.all([
       start === 0 ? waitingChat(deps, artifacts, { limit: limit + 1, ...(cursor.after ? { after: cursor.after } : {}) }) : [],
       start === 0 ? waitingRequests(deps, artifacts) : [],
-      waitingInside(deps, own.slice(start), cursor.count === undefined ? {} : { count: cursor.count, budgetMs: Infinity }),
+      waitingInside(deps, own.slice(start), cursor.count === undefined ? {} : { count: cursor.count }),
     ]);
     const page = waitingPage([...chat, ...requests, ...inside.entries], { cursor: { ...cursor, start }, scanned: inside.scanned, artifacts: own.length, limit });
     const folderOf = new Map<string, (typeof artifacts)[number]>(artifacts.map((entry) => [artifactUrl(entry.row.id), entry]));

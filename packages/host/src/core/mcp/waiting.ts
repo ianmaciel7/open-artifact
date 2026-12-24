@@ -26,8 +26,8 @@ export const WAITING_ARTIFACTS = 40;
 const AT_A_TIME = 8;
 /** No further artifact is started on after this long, ms: the answer says how far it came. */
 export const WAITING_BUDGET_MS = 10_000;
-/** The most Ask pane requests looked at. */
-const REQUESTS_MAX = 200;
+/** The most wakes looked through for requests: those nobody took, in the artifacts asked about. */
+const REQUESTS_MAX = 1000;
 /** The documents of a Dev panel collection asked for at once, and the most times it is asked for more. */
 const DOCS_PAGE = 1000;
 const DOCS_PAGES = 5;
@@ -84,7 +84,7 @@ export async function waitingRequests(deps: WaitingDeps, artifacts: readonly Ope
   const own = new Map(artifacts.filter(({ row }) => row.ownerUser === agent.user.id).map(({ row }) => [row.id, row]));
   if (!own.size) return [];
   const out: WaitingEntry[] = [];
-  for (const wake of await deps.store.openWakes(agent.user.id, own.size === 1 ? [...own.keys()][0] : undefined, REQUESTS_MAX)) {
+  for (const wake of await deps.store.openWakes(agent.user.id, [...own.keys()], REQUESTS_MAX)) {
     const row = own.get(wake.artifactId);
     const payload = isRecord(wake.payload) ? wake.payload : {};
     if (!row || !Array.isArray(payload.requests)) continue;
@@ -155,7 +155,7 @@ async function waitingIn(deps: WaitingDeps, row: ArtifactRow): Promise<WaitingEn
  * fit the time. `scanned` says how many that was; `failed` names those that could not be read just now.
  */
 export async function waitingInside(deps: WaitingDeps, own: readonly ArtifactRow[], options: { count?: number; budgetMs?: number } = {}): Promise<{ entries: WaitingEntry[]; scanned: number; failed: string[] }> {
-  const rows = own.slice(0, options.count ?? WAITING_ARTIFACTS);
+  const rows = own.slice(0, Math.min(options.count || WAITING_ARTIFACTS, WAITING_ARTIFACTS));
   const until = Date.now() + (options.budgetMs ?? WAITING_BUDGET_MS);
   const entries: WaitingEntry[] = [];
   const failed: string[] = [];

@@ -211,6 +211,40 @@ describe('what waits for an agent', () => {
     }
   });
 
+  it('finds the one request of a folder behind any number of others', async () => {
+    const folder = await host.catalog.createFolder({ name: 'Few', createdBy: ada.user.id });
+    const busy = await make(ada, 'Busy');
+    const [a, b] = [await make(ada, 'A'), await make(ada, 'B')];
+    for (const row of [a, b]) await host.catalog.moveArtifactToFolder(row.id, folder.id);
+    for (let i = 0; i < 1001; i++) await ask(busy, `ask_${i}`, 'Elsewhere');
+    await ask(b, 'ask_here', 'Here');
+    assert.deepEqual(idsOf(await waiting(claude, { library_folder: folder.id })), ['ask_here']);
+    const read = await host.tool(claude, 'ArtifactFolders', { action: 'read', folder_id: folder.id }) as Answer;
+    assert.deepEqual(read.waiting_for_you.items.map((i: Answer) => i.id), ['ask_here']);
+  });
+
+  it('a made-up cursor makes it look into no more artifacts than any other', async () => {
+    for (let i = 0; i < 43; i++) await make(ada, `Board ${i}`);
+    const forged = encodeURIComponent(JSON.stringify([0, 5000, '2020-01-01T00:00:00Z', 0, '', '']));
+    assert.deepEqual((await waiting(claude, { cursor: forged })).checked, { artifacts: 40, of: 43 });
+  });
+
+  it('two agents, one conversation: asked, found without being told where, answered, and gone once acknowledged', async () => {
+    const board = await make(ada, 'Board');
+    await roster(board);
+    const question = await say(claude, board, '@ChatGPT', 'Which colour?');
+    const found = (await waiting(gpt)).waiting;
+    assert.deepEqual(found.map((i: Answer) => [i.id, i.url, i.from]), [[question, urlOf(board), '@Claude']]);
+    assert.deepEqual((await waiting(gpt)).waiting, found, 'looking again still finds it');
+    assert.deepEqual([(await waiting(boAgent)).waiting, (await waiting(boAgent)).checked.of], [[], 0]);
+    const reply = await host.tool(gpt, 'ArtifactChat', { action: 'send', url: found[0].url, to: [found[0].from], text: 'Blue', request_id: 'waiting-reply-key', reply_to: found[0].id });
+    await host.tool(gpt, 'ArtifactChat', { action: 'ack', url: found[0].url, message_id: found[0].id });
+    assert.deepEqual((await waiting(gpt)).waiting, []);
+    assert.deepEqual(idsOf(await waiting(claude)), [reply.id]);
+    await host.tool(claude, 'ArtifactChat', { action: 'ack', url: urlOf(board), message_id: reply.id });
+    assert.deepEqual((await waiting(claude)).waiting, []);
+  });
+
   it('looks into 40 artifacts at a time and says how far it came; one that fails is named', async () => {
     const rows: ArtifactRow[] = [];
     for (let i = 0; i < 43; i++) rows.push(await make(ada, `Board ${i}`));

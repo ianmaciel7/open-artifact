@@ -6,7 +6,8 @@
  * - It only looks: nothing is acknowledged, answered, marked read or taken by asking.
  * - It holds only what the caller may already read. A server leaves the rest out before it orders, cuts or counts
  *   anything, so neither an item nor a number says that something hidden exists.
- * - Oldest first. A page says when there is more ({@link WaitingAnswer.more}) and how to go on.
+ * - Oldest first, among the artifacts looked into together (a site asks each on its own, some at a time, the newest
+ *   made first): with more artifacts than that, a later page can hold something older. A page says when there is more ({@link WaitingAnswer.more}) and how to go on.
  *
  * Platform neutral: no Node or DOM APIs.
  */
