@@ -12,7 +12,8 @@
 // A second suite opens the page's frame at its own address, with no Shell around it, so it needs Chrome and nothing
 // built (the frame's shell runs from source): the panel docked beside the page. The page's frame really gets narrower
 // and nothing overlaps; the edge is moved with the keyboard and dragged over the page; a place pointed
-// at beside the panel is the element clicked; a reload brings it back as it was; a narrow window has it over the page.
+// at beside the panel is the element clicked; a reload brings it back as it was; a narrow window has it over the page;
+// and the panel in a browser window of its own is live there, and beside the page again when that window goes.
 //
 // OA_E2E_SHOTS=<folder> saves what the tab shows at each step (dev-panel-*.png).
 import assert from 'node:assert/strict';
@@ -225,12 +226,12 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     await waitShell("document.getElementById('devPanel').hidden");
     assert.ok(await ctx.page.waitFor(`window === top && document.activeElement === ${BAR}`, 5000), 'the focus is not on the bar’s button');
     assert.equal(await barExpanded(), 'false');
-    // Enter opens it again, Tab goes through its edge and "Comentar na página" to its Close button, Enter there closes it: the focus is
+    // Enter opens it again, Tab goes through its edge, "Comentar na página" and "Abrir em outra janela" to its Close button, Enter there closes it: the focus is
     // back on the Dev button.
     await ctx.page.press('Enter');
     await waitShell("!document.getElementById('devPanel').hidden");
     assert.equal(await focusId(), 'devPanel');
-    for (const id of ['devEdge', 'devComment', 'devClose']) {
+    for (const id of ['devEdge', 'devComment', 'devAway', 'devClose']) {
       await ctx.page.press('Tab');
       assert.equal(await focusId(), id);
     }
@@ -310,6 +311,34 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     assert.equal(await panelOpen(), false);
     assert.equal(await barExpanded(), 'false');
     await ctx.page.cdp('Emulation.clearDeviceMetricsOverride');
+  });
+
+  it('in a window of its own the bar’s button brings that window forward, the same one, and its own button docks it again', T, async () => {
+    const at = await barPoint();
+    if (!(await panelOpen())) await ctx.page.click(at.x, at.y);
+    await waitShell("!!document.getElementById('devAway') && !document.getElementById('devPanel').hidden");
+    const away = await shellPoint('#devAway');
+    await ctx.page.click(away.x, away.y);
+    const own = await ctx.browser.popup();
+    assert.ok(await ctx.page.waitFor(`window === top && /another window/.test(${BAR}.title)`, 5000), 'the bar’s button does not say where the panel is');
+    assert.equal(await barExpanded(), 'false');
+    const windows = (await ctx.browser.tabs()).length;
+    // That it is then in front of the others is not asked: without a screen every window is.
+    await ctx.page.click(at.x, at.y);
+    await sleep(500);
+    assert.equal((await ctx.browser.tabs()).length, windows, 'no other window');
+    assert.deepEqual(await own.evaluate("[!!document.getElementById('devPanel'), document.URL]"), [true, 'about:blank']);
+    // The Chat pane may be open beside the page meanwhile; the panel that comes back takes its place, and stays.
+    await inBar(`(${BAR}.nextElementSibling.click(), true)`);
+    await sleep(300);
+    assert.equal(await inBar(`${BAR}.nextElementSibling.getAttribute('aria-expanded')`), 'true');
+    await own.evaluate("document.getElementById('devClose').click()").catch(() => {});
+    await waitShell("!!document.getElementById('devPanel') && !document.getElementById('devPanel').hidden");
+    await sleep(500);
+    assert.equal(await panelOpen(), true);
+    assert.equal(await barExpanded(), 'true');
+    assert.equal(await inBar(`${BAR}.nextElementSibling.getAttribute('aria-expanded')`), 'false');
+    assert.equal((await ctx.browser.tabs()).length, windows - 1);
   });
 
   it('a page with no `duvidas` has the Dev button all the same (a note can be written), and its panel closed', T, async () => {
@@ -824,6 +853,79 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await ctx.page.click(lines.x, lines.y);
     await waitShell("[...document.querySelectorAll('#devPanel .dev-card')].some(c => c.textContent.includes('Lines'))");
     assert.equal(await inShell("document.querySelectorAll('#devPanel .dev-ask').length"), 0);
+  });
+
+  it('in a window of its own: the page whole, the panel live there, and beside the page again when that window goes', T, async () => {
+    const until = async (window, expression) => {
+      for (let tries = 0; !(await window.evaluate(`!!(${expression})`).catch(() => false)); tries++) {
+        assert.ok(tries < 80, `not so in the panel's window: ${expression}`);
+        await sleep(100);
+      }
+    };
+    const pressIn = async (window, selector) => {
+      const at = await window.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      await window.click(at.x, at.y);
+    };
+    await windowIs(1280, 800);
+    await inShell("document.getElementById('devEdge').focus()");
+    await ctx.page.press('Home');
+    await sideBySide(320);
+    await press(await middle('#devAway'));
+    const own = await ctx.browser.popup();
+    await until(own, "getComputedStyle(document.getElementById('devPanel')).position === 'fixed'");
+    // Neither the page's address nor what is in it.
+    assert.deepEqual([own.url, await own.evaluate('location.href'), await own.evaluate('document.URL')], ['about:blank', 'about:blank', 'about:blank']);
+    await pageIs(1280);
+    assert.equal(await inShell("!!document.getElementById('devPanel')"), false);
+    await shots(ctx.page, 'dev-panel-15-page-whole.png');
+    // It fills its window, whatever its size, and nothing of it is cut at the side.
+    for (const [width, height] of [[1280, 720], [1920, 1080], [420, 700]]) {
+      await own.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await until(own, `innerWidth === ${width}`);
+      assert.deepEqual(await own.evaluate("(() => { const p = document.getElementById('devPanel'), r = p.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, document.documentElement.scrollWidth, [...p.querySelectorAll('button')].filter(b => { const at = b.getBoundingClientRect(); return at.width && (at.left < 0 || at.right > innerWidth); }).map(b => b.id || b.textContent)]; })()"), [0, 0, width, height, width, []]);
+    }
+    await own.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+    // What the agent writes shows there, and what is answered there is written.
+    await pressIn(own, '#devTab-voce');
+    await ctx.write('duvidas/w1', { order: 1, q: 'Which side for the list?', why: 'Both work.', options: ['Left', 'Right'], rec: 0, conf: 'certo' });
+    await until(own, "document.querySelector('.dev-ask h3')?.textContent === 'Which side for the list?'");
+    if (shots.dir) await own.screenshot(path.join(shots.dir, 'dev-panel-16-own-window.png'));
+    await pressIn(own, '.dev-ask .dev-pick');
+    await until(own, "document.querySelectorAll('.dev-ask').length === 0 && /Resposta gravada/.test(document.body.textContent)");
+    // A new version of the page loads in it and leaves the window alone.
+    await ctx.republish(PAGE.replace('Prototype', 'Second version'));
+    assert.ok(await ctx.page.waitFor(`${IN_PAGE} && document.body.textContent.includes('Second version')`, 10000));
+    assert.equal(await own.evaluate("!!document.getElementById('devPanel')"), true);
+    // A comment is asked for there and placed on the page.
+    await pressIn(own, '#devComment');
+    await until(own, "/janela da página/.test(document.querySelector('.dev-told').textContent)");
+    await waitShell("!document.getElementById('devPointBar').hidden");
+    await press(await save());
+    await waitDeep('[data-cds=CommentComposer] textarea', 'el.getRootNode().activeElement === el');
+    await ctx.page.type('Placed from afar');
+    await ctx.page.press('Enter');
+    await pressIn(own, '#devTab-notas');
+    await until(own, "document.getElementById('devBody').textContent.includes('Placed from afar')");
+    // Its own button puts it back; so does closing the window, words being written kept.
+    await pressIn(own, '#devClose');
+    await waitShell("!!document.getElementById('devPanel') && document.activeElement.id === 'devPanel'");
+    await sideBySide(320);
+    assert.equal(await inShell("document.getElementById('devTab-notas').getAttribute('aria-selected')"), 'true');
+    await press(await middle('#devAway'));
+    const again = await ctx.browser.popup();
+    await until(again, "!!document.querySelector('#devPanel textarea')");
+    await again.evaluate("(() => { const t = document.querySelector('#devPanel textarea'); t.focus(); document.execCommand('insertText', false, 'Half said'); })()");
+    await again.close();
+    await waitShell("document.querySelector('#devPanel textarea')?.value === 'Half said'");
+    await sideBySide(320);
+    // The page loaded again takes the window with it.
+    await press(await middle('#devAway'));
+    await ctx.browser.popup();
+    await ctx.page.cdp('Page.reload');
+    await waitShell("!!document.getElementById('devPanel') && !document.getElementById('devPanel').hidden");
+    assert.equal((await ctx.browser.tabs()).filter(url => url === 'about:blank').length <= 1, true, 'only the tab Chrome started with');
+    assert.ok(await ctx.page.waitFor(READY, 10000));
+    await sideBySide(320);
   });
 
   it('on a page with comments of its own the two are apart: one mode at a time, each pin opens its own card, and the tab lists both', T, async () => {

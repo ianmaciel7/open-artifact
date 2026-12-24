@@ -7,7 +7,7 @@
  * the left, and the embedding page's main action on the right.
  */
 
-import { PanelLeft, CloudAlert, History, LoaderCircle, Lock, MessageSquare, RotateCw, SquareTerminal, X } from 'lucide-react';
+import { AppWindow, PanelLeft, CloudAlert, History, LoaderCircle, Lock, MessageSquare, RotateCw, SquareTerminal, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button, IconButton, cn } from '@openartifactsai/ui';
 import { StatusDot } from '../../components/OwnerBadge.tsx';
@@ -138,7 +138,8 @@ function AskButton() {
  * Dev: opens and closes the page's Dev panel (the owner's open questions, and how much waits for them). Drawn only while the page reports the panel
  * for this viewer (`report.dev`, which its server decides): the button places the panel, it gives no access to it.
  * Enter and Space press it; Esc on it closes an open panel. The panel takes the focus when it opens and gives it back
- * here when it closes (bridge.ts, `dev_refocus`).
+ * here when it closes (bridge.ts, `dev_refocus`). While the panel is in a browser window of its own the button says so, with
+ * another icon and its tooltip, and brings that window to the front.
  */
 function DevButton() {
   const dev = useShell(s => (s.pageReady ? s.report.dev : undefined));
@@ -148,10 +149,10 @@ function DevButton() {
     <Button
       size="lg"
       variant="ghost"
-      title={open ? t('hideDev') : dev.waiting ? t('showDevWaiting', { count: dev.waiting }) : t('showDev')}
+      title={dev.window ? t('showDevWindow') : open ? t('hideDev') : dev.waiting ? t('showDevWaiting', { count: dev.waiting }) : t('showDev')}
       aria-expanded={open}
-      className={cn(open && 'bg-hover')}
-      icon={<SquareTerminal className="size-4" />}
+      className={cn((open || dev.window) && 'bg-hover!')}
+      icon={dev.window ? <AppWindow className="size-4" /> : <SquareTerminal className="size-4" />}
       onClick={(event) => showDev(!open, event.detail > 0)}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || !open) return;

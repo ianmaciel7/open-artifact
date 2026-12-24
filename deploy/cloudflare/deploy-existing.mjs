@@ -2,11 +2,11 @@
 // Runs from Workers Builds on each push to the production branch. It activates the commit only after the
 // repository's required GitHub Actions push checks for the exact commit have passed.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseCheckState } from './release-checks.mjs';
+import { releaseDeadline, waitForReleaseChecks } from './release-checks.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 // The fifth argument is optional and no longer a gate: older build settings still pass a version ID there.
@@ -42,12 +42,6 @@ async function assertActiveVersion() {
 }
 
 // GitHub Actions gate. The repository is public, so the check runs are read without a token.
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function github(path) {
-  const response = await fetch('https://api.github.com' + path, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'open-artifacts-release' }, signal: AbortSignal.timeout(30000) });
-  if (!response.ok) throw new Error('GitHub check lookup failed: ' + response.status + ' ' + path + '; nothing will be activated.');
-  return response.json();
-}
 function repository() {
   if (/^[\w.-]+\/[\w.-]+$/.test(process.env.OA_GITHUB_REPOSITORY ?? '')) return process.env.OA_GITHUB_REPOSITORY;
   const remote = execFileSync('git', ['config', '--get', 'remote.origin.url'], { cwd: here, encoding: 'utf8' }).trim();
@@ -56,16 +50,10 @@ function repository() {
   return match[1];
 }
 async function assertTestsPassed(sha) {
-  const repo = repository();
-  const deadline = Date.now() + 12 * 60 * 1000;
-  for (;;) {
-    if (await releaseCheckState(github, repo, sha)) {
-      console.log('Required Linux and Windows push checks passed for ' + sha + '.');
-      return;
-    }
-    if (Date.now() > deadline) throw new Error('Required checks for ' + sha + ' did not finish in time; nothing will be activated.');
-    await sleep(30000);
-  }
+  // Git gives a file the time it was checked out, which is when this build began.
+  const checkedOutAt = statSync(fileURLToPath(import.meta.url)).mtimeMs;
+  await waitForReleaseChecks({ repo: repository(), sha, deadline: releaseDeadline(checkedOutAt, Date.now()) });
+  console.log('Required Linux and Windows push checks passed for ' + sha + '.');
 }
 const current = await api(script + '/settings');
 const bindings = current.bindings ?? [];

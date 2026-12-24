@@ -2,7 +2,8 @@
  * What the page area says while a page is on its way (#262), in Chrome: "Loading the page…" from the inner shell's
  * first report, which lifts the Shell's cover before the page is there, until the page is ready or the problem card is
  * up, and again while a Reload runs, also one that starts over after the session itself failed. Needs a Chrome: skipped
- * without on a person's computer, failed without in CI, so it cannot go quiet there.
+ * without on a person's computer, failed without in CI, so it cannot go quiet there. Cloudflare's Workers Builds also sets
+ * `CI` but has no browser, so it is skipped there: a release needs GitHub's runs of the same commit, which do run it.
  *
  * The inner shell (shell.html, shell.css, shell.ts) is served from source inside a page that listens as the Shell does;
  * the artifact's own page is on another origin, whose answer the test holds back.
@@ -18,7 +19,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import { findChrome, snapshotPageAndRead } from '../src/snapshot.ts';
 
 const CHROME = findChrome();
-const SKIP = CHROME || process.env.CI ? false : 'no Chrome, Chromium or Edge on this computer';
+const SKIP = CHROME || (process.env.CI && !process.env.WORKERS_CI) ? false : 'no Chrome, Chromium or Edge on this computer';
 const client = (name: string): string => readFileSync(join(import.meta.dirname, '..', 'src', 'frame', 'client', name), 'utf8');
 
 type Answer = [type: string, body: string] | number;
