@@ -66,7 +66,7 @@ export interface FolderApi {
   create(name: string, parentId: string | null, options?: FolderCreateOptions): Promise<PageFolder>;
   /**
    * Renames, pins or unpins one; with `etag`, refused (`folder_stale`) when it changed since. On this computer's
-   * library also its description, its home page (`null` clears it) and `follow`.
+   * library also its description, its instructions, its home page (`null` clears it) and `follow`.
    */
   update(id: string, patch: FolderPatch, etag?: string): Promise<PageFolder>;
   /** Deletes one: without `contents` only an empty one; with `'up'`, what it holds moves to its parent first. */
@@ -101,6 +101,8 @@ export interface FolderPatch {
   name?: string;
   pinned?: boolean;
   description?: string;
+  /** The owner's text for agents (`folder-instructions.ts`); empty clears it. */
+  instructions?: string;
   home?: string | null;
   follow?: FolderFollow;
 }

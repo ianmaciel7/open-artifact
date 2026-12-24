@@ -1641,7 +1641,7 @@ storage is keyed by that id (the whiteboard keeps its camera, saved copy, load m
 
 ### Hosted MCP folder operations
 
-Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders) only when requested. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
+Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders, set_instructions) only when requested. A folder's instructions (its owner's text for every artifact in it) come with folder and artifact reads and creates as `folder_instructions`, labelled with who wrote them (`packages/protocol/src/folder-instructions.ts`); `set_instructions` writes those of a private folder. Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
 
 The Linux Check workflow offers a manual `visual_audit` input for Chromium checks on synthetic Design fixtures. The runner uses a local type server, not a deployment or a signed-in browser.
 
