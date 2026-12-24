@@ -677,6 +677,16 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await comment();
     assert.equal(await inShell(deep(`return deep('${BOX}').value;`)), '');
     await ctx.page.press('Escape');
+    // Another place asked for while it is on its way: neither that box nor the next has the words sent.
+    await sendHeld('Sent, then another place');
+    await ctx.page.press('Escape');
+    await comment();
+    await release('Sent, then another place');
+    if (await inShell(deep(`return !!deep('${BOX}');`))) await ctx.page.press('Escape');
+    await nothingOpen();
+    await comment();
+    assert.equal(await inShell(deep(`return deep('${BOX}').value;`)), '');
+    await ctx.page.press('Escape');
     await sendHeld('Sent, then closed');
     await press(await middle('#devClose'));
     await release('');

@@ -328,7 +328,12 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     ...base,
     // "Send to agent" on a new comment is one call, which a page may take itself.
     async create(anchor, text, options) {
-      if (!options?.send || !base.canSendToAgent()) return base.create(anchor, text, options);
+      if (!options?.send || !base.canSendToAgent()) {
+        const sent = await base.create(anchor, text, options);
+        // It went, and whatever box closed with it (one opened meanwhile holds the same words) had nothing more to keep.
+        if (sent) dropped = '';
+        return sent;
+      }
       const body = text.trim();
       if (!body) return false;
       // The controller's own check, which this path goes around: refused past the limit, the draft kept.
