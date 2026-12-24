@@ -24,6 +24,12 @@ const ISSUE = /\(https:\/\/github\.com\/ianmaciel7\/open-artifact\/issues\/(\d+)
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** A page's published `dateModified`, or "not stated" when it publishes none. */
 const PAGE_UPDATED = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z|not stated)$/;
+/** A UTC timestamp the calendar and the clock have (`YYYY-MM-DDTHH:MM:SSZ`): the pattern alone takes hour 24 or minute 60. */
+const isTimestamp = (value: string): boolean =>
+  PAGE_UPDATED.test(value) && value !== 'not stated' && /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(value.slice(11, 19)) &&
+  Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === `${value.slice(0, 19)}.000Z`;
+/** A day the calendar has (`YYYY-MM-DD`): the pattern alone takes 2026-02-30 or month 13. */
+const isDate = (value: string): boolean => ISO_DATE.test(value) && isTimestamp(`${value}T00:00:00Z`);
 const RESULTS = new Set(['passed', 'failed', 'blocked', 'not run']);
 const SCENARIOS = ['T55-1', 'T55-2', 'T55-3', 'T55-4', 'T55-5', 'T55-6'];
 
@@ -105,12 +111,21 @@ const sourceKey = (url: string): string => {
 const slug = (heading: string): string => heading.trim().toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-');
 
 describe('design system evidence matrix', () => {
+  it('takes only dates and times the calendar has', () => {
+    for (const good of ['2026-12-24', '2024-02-29', '2026-01-31']) assert.ok(isDate(good), good);
+    for (const bad of ['2026-02-30', '2025-02-29', '2026-06-31', '2026-13-01', '2026-00-10', '2026-12-00', '2026-1-01']) assert.ok(!isDate(bad), bad);
+    for (const good of ['2026-12-24T00:00:00Z', '2024-02-29T23:59:59Z']) assert.ok(isTimestamp(good), good);
+    for (const bad of ['2026-12-24T24:00:00Z', '2026-12-24T12:60:00Z', '2026-12-24T12:00:60Z', '2026-02-30T12:00:00Z', 'not stated']) {
+      assert.ok(!isTimestamp(bad), bad);
+    }
+  });
+
   it('names its version, the date its sources were reviewed, the revision audited and the audit it serves', () => {
     const doc = text();
     const version = doc.match(/^\*\*Matrix version:\*\* (\d+)$/m);
     assert.ok(version, 'a "**Matrix version:** N" line');
     const reviewed = doc.match(/^\*\*Sources reviewed:\*\* (\S+)$/m);
-    assert.ok(reviewed && ISO_DATE.test(reviewed[1]!), 'a "**Sources reviewed:** YYYY-MM-DD" line');
+    assert.ok(reviewed && isDate(reviewed[1]!), 'a "**Sources reviewed:** YYYY-MM-DD" line');
     assert.match(doc, /^\*\*Revision audited:\*\* `[0-9a-f]{40}`/m, 'the full commit audited');
     assert.match(doc, /\(https:\/\/github\.com\/ianmaciel7\/open-artifact\/issues\/55\)/, 'links the parity audit #55');
     const history = table(section(doc, 'Version history'));
@@ -131,8 +146,9 @@ describe('design system evidence matrix', () => {
       const scopes = row['Scope']!.split(', ');
       for (const scope of scopes) assert.ok(SCOPES.has(scope), `${row['ID']} scope "${scope}"`);
       assert.ok(scopes.includes('native'), `${row['ID']} documents the native product; the standalone one is not a source`);
-      assert.match(row['Page updated']!, PAGE_UPDATED, `${row['ID']} page updated is the page's dateModified or "not stated"`);
-      assert.match(row['Reviewed']!, ISO_DATE, `${row['ID']} reviewed date`);
+      const updated = row['Page updated']!;
+      assert.ok(updated === 'not stated' || isTimestamp(updated), `${row['ID']} page updated is the page's dateModified or "not stated": ${updated}`);
+      assert.ok(isDate(row['Reviewed']!), `${row['ID']} reviewed date: ${row['Reviewed']}`);
       if (row['Page updated'] !== 'not stated') {
         assert.ok(row['Page updated']!.slice(0, 10) <= row['Reviewed']!, `${row['ID']} was reviewed after its revision`);
       }
@@ -144,7 +160,6 @@ describe('design system evidence matrix', () => {
   it('cites only listed first-party sources, each of them, and never the standalone product', () => {
     const doc = text();
     const listed = new Set(table(section(doc, 'Sources')).map((row) => sourceKey(links(row['Source']!)[0]!)));
-    const used = new Set<string>();
     for (const link of links(doc)) {
       if (!/^https?:/.test(link)) continue;
       const url = new URL(link);
@@ -152,8 +167,13 @@ describe('design system evidence matrix', () => {
       if (!FIRST_PARTY.test(link)) continue;
       const key = sourceKey(link);
       assert.ok(listed.has(key), `${link} is listed under Sources`);
-      used.add(key);
     }
+    // A source counts as cited only where a row bases a Claude behavior on it: its own line under Sources is not a use.
+    const used = new Set(
+      table(section(doc, 'Matrix')).flatMap((row) =>
+        links(row['Claude behavior and source']!).filter((link) => FIRST_PARTY.test(link)).map(sourceKey),
+      ),
+    );
     for (const key of listed) assert.ok(used.has(key), `${key} is cited by a row`);
   });
 
@@ -225,7 +245,7 @@ describe('design system evidence matrix', () => {
       for (const column of ['Version or revision', 'Environment', 'Fixture', 'Expected', 'Observed']) {
         assert.ok(row[column] && row[column] !== '-', `${id} records its ${column.toLowerCase()}`);
       }
-      assert.match(row['Date']!, ISO_DATE, `${id} date`);
+      assert.ok(isDate(row['Date']!), `${id} date: ${row['Date']}`);
       assert.ok(row['Date']! <= reviewed, `${id} was observed by the review date`);
     }
   });
