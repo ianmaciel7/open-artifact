@@ -3025,6 +3025,8 @@ type Any = any;
     const busy = dev.sending === item.id;
     const said = devEl('p', 'dev-said');
     said.setAttribute('role', 'alert');
+    // Drawn again while its pictures go up: it goes on saying so.
+    if (busy) said.textContent = 'Gravando…';
     const wait = devEl('span', '');
     wait.setAttribute('role', 'status');
     const cancel = devKeep(devEl('button', '', 'Desfazer') as HTMLButtonElement, `cancel:${item.id}`);
@@ -3882,12 +3884,12 @@ type Any = any;
   }
   function makeDevLimit(field: HTMLElement | null, id = ''): DevLimit {
     const line = devEl('p', 'dev-limit');
-    line.hidden = true;
-    // Read out once, when the limit is passed; the numbers, which change with each key, are the field's description.
+    // Always there, empty while the text fits: a line that came with its words in it would not be read out. It is read
+    // once, when the limit is passed; the numbers, which change with each key, are the field's description.
     const what = devEl('span', '');
     what.setAttribute('role', 'status');
     const count = devEl('span', '');
-    line.append(what, ' ', count);
+    line.append(what, count);
     if (field) {
       count.id = id;
       field.setAttribute('aria-describedby', id);
@@ -3897,10 +3899,9 @@ type Any = any;
       over: (text) => {
         const length = text.trim().length;
         const over = Math.max(0, length - DEV_TEXT_MOST);
-        line.hidden = !over;
         const says = over ? 'O texto está longo demais para enviar. Ele está inteiro aqui: nada foi cortado.' : '';
         if (what.textContent !== says) what.textContent = says;
-        count.textContent = over ? `São ${devNumber(length)} caracteres, e cabem ${devNumber(DEV_TEXT_MOST)}: tire ${devNumber(over)}.` : '';
+        count.textContent = over ? ` São ${devNumber(length)} caracteres, e cabem ${devNumber(DEV_TEXT_MOST)}: tire ${devNumber(over)}.` : '';
         if (over) field?.setAttribute('aria-invalid', 'true');
         else field?.removeAttribute('aria-invalid');
         return over;

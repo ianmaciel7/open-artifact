@@ -3538,6 +3538,23 @@ describe('the Dev panel: pictures in an answer, and texts over the limit', () =>
     assert.deepEqual(shell.answers.map((a) => a.photos), [[ID(2)], [ID(3)]], 'refused, it goes up again');
   });
 
+  it('the list drawn again while a picture goes up: the card still says so and takes nothing, and the answer goes once', async () => {
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const shell = await opened({ upload: async () => (await held, json({ result: { id: ID(1) } })) });
+    paste(shell, [png('a')]);
+    field(shell).type_('Look');
+    send(shell).click();
+    await redrawn(shell);
+    assert.equal(said(shell), 'Gravando…');
+    assert.deepEqual([field(shell).value, field(shell).disabled, send(shell).disabled, keyed(shell, 'photo:q1')!.disabled, photos(shell).length], ['Look', true, true, true, 1]);
+    paste(shell, [png('b')]);
+    assert.equal(photos(shell).length, 1);
+    release();
+    await shell.until(() => !cardOf(shell, 'q1'), 'the question gone');
+    assert.deepEqual(shell.answers.map((a) => a.photos), [[ID(1)]]);
+  });
+
   it('beginning to add a picture stops a ready answer about to go; chosen again, it takes the picture along', async () => {
     const shell = await opened({ upload: () => json({ result: { id: ID(1) } }) });
     const pick = (): void => keyed(shell, 'pick:0:q1')!.click();
@@ -3570,7 +3587,8 @@ describe('the Dev panel: pictures in an answer, and texts over the limit', () =>
   it('an answer over the limit stays whole, says how much to take out, and is not sent until it fits', async () => {
     const shell = await opened({ upload: () => json({ result: { id: ID(1) } }) });
     assert.equal((field(shell) as Any).maxLength, undefined, 'the field itself cuts nothing');
-    assert.equal(limit(shell).shown, false);
+    // There from the start and empty, so a screen reader reads what comes.
+    assert.deepEqual([limit(shell).shown, limit(shell).textContent, limit(shell).all().some((e) => e.getAttribute('role') === 'status')], [true, '', true]);
     const long = 'a'.repeat(LIMIT + 1234);
     paste(shell, [png('a')]);
     field(shell).type_(`${long}  `);
@@ -3590,7 +3608,7 @@ describe('the Dev panel: pictures in an answer, and texts over the limit', () =>
     check();
     assert.deepEqual(posts(shell), [], 'neither the text nor its picture went');
     field(shell).type_('a'.repeat(LIMIT));
-    assert.deepEqual([limit(shell).shown, field(shell).getAttribute('aria-invalid')], [false, null]);
+    assert.deepEqual([limit(shell).textContent, field(shell).getAttribute('aria-invalid')], ['', null]);
     send(shell).click();
     await shell.until(() => shell.answers.length === 1, 'the answer');
     assert.equal(shell.answers[0].answer.length, LIMIT);
@@ -3611,7 +3629,7 @@ describe('the Dev panel: pictures in an answer, and texts over the limit', () =>
     assert.match(form.byClass('dev-said')[0]!.textContent, /Tire 1 caractere /);
     assert.deepEqual([posts(shell).length, area.value.length], [0, LIMIT + 1]);
     area.type_('b'.repeat(LIMIT));
-    assert.equal(form.byClass('dev-limit')[0]!.shown, false);
+    assert.equal(form.byClass('dev-limit')[0]!.textContent, '');
     button.click();
     await shell.until(() => sent.length === 1, 'the comment');
     assert.equal(sent[0].text.length, LIMIT);

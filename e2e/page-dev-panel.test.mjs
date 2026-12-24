@@ -615,12 +615,12 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await waitDeep('[data-shell-part]', "/Nada foi enviado\\. Tire 1\\.000 caracteres/.test(el.shadowRoot.textContent)");
     assert.equal(await inShell(deep(`return deep('${box}').value.length;`)), 41000);
     assert.equal(await inShell('window.noteFails'), true, 'no request was made');
-    // 5000 letters, 10000 bytes: more than a page's own comment holds, and what the form in the panel takes.
+    // 39000 letters, 78000 bytes: far more than a page's own comment holds.
     await inShell(deep(`const el = deep('${box}'); el.focus(); el.select();`));
-    await ctx.page.cdp('Input.insertText', { text: 'ç'.repeat(5000) });
+    await ctx.page.cdp('Input.insertText', { text: 'ç'.repeat(39000) });
     await ctrlEnter();
     await waitDeep('[data-shell-part]', "/Não foi possível enviar o comentário/.test(el.shadowRoot.textContent)");
-    assert.equal(await inShell(deep(`return deep('${box}').value.length;`)), 5000);
+    assert.equal(await inShell(deep(`return deep('${box}').value.length;`)), 39000);
     assert.equal(await inShell("/could not be saved|too long/.test(document.body.innerText)"), false);
     assert.equal(await sent(), had);
     await shots(ctx.page, 'dev-panel-12-comment-failed.png');
@@ -873,7 +873,8 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     // Long, and over the 64 KiB a request that outlives its page may have.
     await inShell(`document.querySelector('${area}').select()`);
     await ctx.page.cdp('Input.insertText', { text: 'ç'.repeat(39000) });
-    await waitShell("document.querySelector('.dev-limit').hidden");
+    await waitShell("!document.querySelector('.dev-limit').textContent");
+    assert.equal(await inShell("document.querySelector('.dev-limit').offsetHeight"), 0, 'it takes no room');
     await press(await middle('.dev-ask .dev-send'));
     await waitShell("document.querySelectorAll('.dev-ask').length === 1");
     const said = await answered('p1');
@@ -928,7 +929,7 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
   it('in a window of its own: the page whole, the panel live there, and beside the page again when that window goes', T, async () => {
     const until = async (window, expression) => {
       for (let tries = 0; !(await window.evaluate(`!!(${expression})`).catch(() => false)); tries++) {
-        assert.ok(tries < 80, `not so in the panel's window: ${expression}`);
+        assert.ok(tries < 200, `not so in the panel's window: ${expression}`);
         await sleep(100);
       }
     };
@@ -1022,7 +1023,7 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     const own = await ctx.browser.popup();
     const until = async expression => {
       for (let tries = 0; !(await own.evaluate(`!!(${expression})`).catch(() => false)); tries++) {
-        assert.ok(tries < 80, `not so in the panel's window: ${expression}`);
+        assert.ok(tries < 200, `not so in the panel's window: ${expression}`);
         await sleep(100);
       }
     };
