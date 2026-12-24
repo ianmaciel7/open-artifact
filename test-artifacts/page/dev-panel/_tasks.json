@@ -1,0 +1,181 @@
+{
+  "version": 1,
+  "next": 4,
+  "tasks": [
+    {
+      "id": "T-1",
+      "title": "Escolher as colunas da tabela",
+      "state": "feita",
+      "createdBy": {
+        "kind": "agent",
+        "id": "example:a",
+        "name": "claude",
+        "via": "computer"
+      },
+      "declared": "Agente A",
+      "createdAt": "2026-12-21T22:26:40.000Z",
+      "updatedAt": "2026-12-21T23:17:40.000Z",
+      "history": [
+        {
+          "at": "2026-12-21T22:26:40.000Z",
+          "by": {
+            "kind": "agent",
+            "id": "example:a",
+            "name": "claude",
+            "via": "computer"
+          },
+          "declared": "Agente A",
+          "type": "created",
+          "before": null,
+          "after": {
+            "title": "Escolher as colunas da tabela",
+            "state": "aberta"
+          }
+        },
+        {
+          "at": "2026-12-21T22:43:40.000Z",
+          "by": {
+            "kind": "agent",
+            "id": "example:a",
+            "name": "claude",
+            "via": "computer"
+          },
+          "declared": "Agente A",
+          "type": "comment",
+          "text": "Comparei três tabelas e deixei cinco colunas: as outras repetiam a mesma informação.",
+          "before": null,
+          "after": null
+        },
+        {
+          "at": "2026-12-21T23:00:40.000Z",
+          "by": {
+            "kind": "agent",
+            "id": "example:a",
+            "name": "claude",
+            "via": "computer"
+          },
+          "declared": "Agente A",
+          "type": "state",
+          "before": {
+            "state": "aberta"
+          },
+          "after": {
+            "state": "fazendo"
+          }
+        },
+        {
+          "at": "2026-12-21T23:17:40.000Z",
+          "by": {
+            "kind": "agent",
+            "id": "example:a",
+            "name": "claude",
+            "via": "computer"
+          },
+          "declared": "Agente A",
+          "type": "state",
+          "text": "A tabela abre com cinco colunas. Para conferir, abra a tela e role até a tabela.",
+          "before": {
+            "state": "fazendo"
+          },
+          "after": {
+            "state": "feita"
+          }
+        }
+      ]
+    },
+    {
+      "id": "T-2",
+      "title": "Montar a visão da semana",
+      "state": "fazendo",
+      "createdBy": {
+        "kind": "owner",
+        "id": "local",
+        "name": "Dono do exemplo",
+        "via": "computer"
+      },
+      "createdAt": "2026-12-21T23:34:40.000Z",
+      "updatedAt": "2026-12-22T00:08:40.000Z",
+      "history": [
+        {
+          "at": "2026-12-21T23:34:40.000Z",
+          "by": {
+            "kind": "owner",
+            "id": "local",
+            "name": "Dono do exemplo",
+            "via": "computer"
+          },
+          "type": "created",
+          "text": "Um gráfico por semana, com o total em cima.",
+          "before": null,
+          "after": {
+            "title": "Montar a visão da semana",
+            "state": "aberta"
+          }
+        },
+        {
+          "at": "2026-12-21T23:51:40.000Z",
+          "by": {
+            "kind": "agent",
+            "id": "example:b",
+            "name": "codex",
+            "via": "computer"
+          },
+          "declared": "Agente B",
+          "type": "comment",
+          "text": "O gráfico já aparece. Falta ligar o filtro de datas.",
+          "before": null,
+          "after": null
+        },
+        {
+          "at": "2026-12-22T00:08:40.000Z",
+          "by": {
+            "kind": "agent",
+            "id": "example:b",
+            "name": "codex",
+            "via": "computer"
+          },
+          "declared": "Agente B",
+          "type": "state",
+          "before": {
+            "state": "aberta"
+          },
+          "after": {
+            "state": "fazendo"
+          }
+        }
+      ]
+    },
+    {
+      "id": "T-3",
+      "title": "Revisar os textos dos botões",
+      "state": "aberta",
+      "createdBy": {
+        "kind": "agent",
+        "id": "example:b",
+        "name": "codex",
+        "via": "computer"
+      },
+      "declared": "Agente B",
+      "createdAt": "2026-12-22T00:25:40.000Z",
+      "updatedAt": "2026-12-22T00:25:40.000Z",
+      "history": [
+        {
+          "at": "2026-12-22T00:25:40.000Z",
+          "by": {
+            "kind": "agent",
+            "id": "example:b",
+            "name": "codex",
+            "via": "computer"
+          },
+          "declared": "Agente B",
+          "type": "created",
+          "before": null,
+          "after": {
+            "title": "Revisar os textos dos botões",
+            "state": "aberta"
+          }
+        }
+      ]
+    }
+  ]
+}
