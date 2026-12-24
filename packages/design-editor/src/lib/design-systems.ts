@@ -193,14 +193,18 @@ export function tokenOfValue(value: string | undefined): string | null {
 /** Declarations compared when telling which style a text element has. */
 const MATCHED = ['font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-transform'] as const;
 
-/** The installed style whose declarations an element's inline style carries, if any. */
+/** A font stack as compared: quotes, spaces and case aside. */
+const stackKey = (value: string | undefined): string => (value ?? '').split(',').map((name) => name.trim().replace(/^["']|["']$/g, '').toLowerCase()).join(',');
+
+/**
+ * The installed style whose declarations an element's inline style carries, if any. Where styles share their measures
+ * (two systems with a 40 px heading), the one in the element's typeface and slant is meant, not the first installed.
+ */
 export function matchSystemStyle(systems: readonly InstalledSystem[], inline: Readonly<Record<string, string>>): SystemTextStyle | undefined {
-  for (const system of systems) {
-    for (const candidate of system.styles) {
-      if (MATCHED.every((key) => (inline[key] ?? undefined) === candidate.declarations[key])) return candidate;
-    }
-  }
-  return undefined;
+  const matches = systems.flatMap((system) => system.styles).filter((candidate) => MATCHED.every((key) => (inline[key] ?? undefined) === candidate.declarations[key]));
+  const alike = (candidate: SystemTextStyle): boolean =>
+    stackKey(inline['font-family']) === stackKey(candidate.declarations['font-family']) && (inline['font-style'] ?? 'normal') === (candidate.declarations['font-style'] ?? 'normal');
+  return matches.find(alike) ?? matches[0];
 }
 
 /** The style patch that applies a system text style (clearing what it does not set). */
