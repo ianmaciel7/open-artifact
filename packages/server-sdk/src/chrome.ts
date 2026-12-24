@@ -170,9 +170,10 @@ export function running(pid: number): boolean {
     // "pid (name) state …": the name may hold anything, so the state is what follows the last parenthesis.
     const stat = readFileSync(`/proc/${pid}/stat`, 'latin1');
     return !/^[ZX]/.test(stat.slice(stat.lastIndexOf(')') + 2));
-  } catch {
-    // Gone meanwhile; or this system shows no processes there.
-    return !existsSync('/proc/self/stat');
+  } catch (error) {
+    // Gone meanwhile. Anything else (this system shows no processes there, or no file can be opened now) proves nothing.
+    const { code } = error as NodeJS.ErrnoException;
+    return !((code === 'ENOENT' || code === 'ESRCH') && existsSync('/proc/self/stat'));
   }
 }
 
