@@ -51,6 +51,15 @@ describe('a comment whose place cannot be read', () => {
     assert.deepEqual(view.useView.getState().focus, { kind: 'style', name: 'body' });
   });
 
+  it('gives way to the card of a comment on the whole system opened after it', () => {
+    const whole = { ...thread('{}'), id: 't2' } as CommentThread;
+    service.useComments.setState({ threads: [thread(DAMAGED), whole] });
+    service.revealThread(thread(DAMAGED));
+    service.systemComments.reveal(whole);
+    assert.equal(service.useComments.getState().active, 't2');
+    assert.equal(service.useCommentScope.getState().scope, undefined);
+  });
+
   it('still goes to an item it can read', () => {
     service.revealThread(thread('{"kind":"component","name":"Button"}'));
     assert.equal(view.useView.getState().section, 'components');

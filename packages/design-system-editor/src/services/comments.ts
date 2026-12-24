@@ -93,6 +93,9 @@ export const useCommentScope = create<{ scope: SystemAnchor | undefined }>()(() 
 // The panel's composer closes the item's cards; a comment begun there waits on its badge.
 useComments.subscribe((state, previous) => {
   if (state.draft !== previous.draft && state.draft !== null && systemComments.isWholeAnchor(state.draft)) useCommentScope.setState({ scope: undefined });
+  // So does a comment on the whole system opened from the panel: its card goes where a card with no badge is.
+  const opened = state.active !== null && state.active !== previous.active ? state.threads.find((thread) => thread.id === state.active) : undefined;
+  if (opened && systemComments.isWhole(opened)) useCommentScope.setState({ scope: undefined });
 });
 
 /** Loads the threads and keeps them current; `?comment=<id>` (the protocol's `SHELL_PARAMS.comment`) opens one. */

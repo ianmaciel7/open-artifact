@@ -289,6 +289,12 @@ editorSuite({
         await shots(page, 'unplaced-wide.png');
         assert.ok(await page.waitFor(seen, 5000), 'the open panel covers the card');
         assert.ok(await page.waitFor(`${card} && ${panel} && ${card}.getBoundingClientRect().right <= ${panel}.getBoundingClientRect().left`, 5000), 'the card is not beside the panel');
+        // A comment on the whole system opened next: its own card shows, not the one before it.
+        const shown = `[...document.querySelectorAll('*')].flatMap((el) => [...(el.shadowRoot?.querySelectorAll('[data-comment-card]') ?? [])]).filter((el) => el.getClientRects().length).map((el) => el.textContent).join('|')`;
+        await page.evaluateAll(`[...(${panel}?.querySelectorAll('[data-cds=CommentCard]') ?? [])].find((el) => el.textContent.includes('About the system 2'))?.click()`);
+        assert.ok(await page.waitFor(`(${shown}).includes('About the system 2') && !(${shown}).includes('Where was this?')`, 5000), 'the card of the comment that was opened');
+        await page.evaluateAll(`${row}?.click()`);
+        assert.ok(await page.waitFor(seen, 5000));
         // Too narrow for both side by side: the card is over the panel.
         await page.cdp('Emulation.setDeviceMetricsOverride', { width: 480, height: 800, deviceScaleFactor: 1, mobile: false });
         assert.ok(await page.waitFor(`window.innerWidth <= 480 && ${card}`, 5000));
