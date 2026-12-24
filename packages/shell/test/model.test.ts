@@ -289,10 +289,12 @@ describe('the page report (chrome protocol)', async () => {
     assert.equal(normalizeReport({ saved: 'lost' }).saved, undefined);
   });
 
-  it('keeps the Dev panel’s report only as `{open}`: the bar’s Dev button is drawn from it and from nothing else', () => {
+  it('keeps the Dev panel’s report only as `{open, window, waiting}`: the bar’s Dev button is drawn from it and from nothing else', () => {
     assert.deepEqual(normalizeReport({ dev: { open: false } }), { dev: { open: false } });
     assert.deepEqual(normalizeReport({ dev: { open: false, waiting: 3 } }), { dev: { open: false, waiting: 3 } });
     for (const waiting of [0, -1, 1.5, '3', NaN]) assert.deepEqual(normalizeReport({ dev: { open: false, waiting } }), { dev: { open: false } });
+    assert.deepEqual(normalizeReport({ dev: { open: false, window: true } }), { dev: { open: false, window: true } });
+    for (const window of [false, 1, 'yes', null]) assert.deepEqual(normalizeReport({ dev: { open: true, window } }), { dev: { open: true } });
     assert.deepEqual(normalizeReport({ dev: { open: true, questions: ['never kept'], owner: true } }), { dev: { open: true } });
     for (const dev of [true, 'open', 1, null, {}, { open: 'yes' }, []]) assert.equal('dev' in normalizeReport({ dev }), false, JSON.stringify(dev));
   });

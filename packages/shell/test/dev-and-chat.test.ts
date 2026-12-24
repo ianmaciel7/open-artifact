@@ -66,6 +66,18 @@ describe('the Dev panel and the Chat pane: one at a time', () => {
     assert.deepEqual(devCommands(), [true], 'the panel’s own report closes nothing');
   });
 
+  it('a panel in its own window leaves the Chat pane open, whichever is pressed first, and keeps the focus there', () => {
+    let focused = 0;
+    bridge.attachFrame({ contentWindow: page, focus: () => void focused++ } as unknown as HTMLIFrameElement, ORIGIN);
+    useShell.getState().setReport({ dev: { open: false, window: true } });
+    useShell.getState().setAskOpen(true, { byPerson: true });
+    assert.deepEqual(devCommands(), []);
+    bridge.showDev(true);
+    assert.equal(useShell.getState().askOpen, true);
+    assert.deepEqual(devCommands(), [true], 'the page brings the window to the front');
+    assert.equal(focused, 0);
+  });
+
   it('the Chat pane opening closes an open panel, once, and leaves a closed one alone', () => {
     report(false);
     useShell.getState().setAskOpen(true, { byPerson: true });

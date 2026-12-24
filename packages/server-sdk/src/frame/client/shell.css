@@ -109,6 +109,16 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 }
 .dev-panel > * { font-size: var(--dev-text); }
 .dev-panel[data-narrow] { left: 0; right: 0; width: auto; padding: 0; }
+/* In a browser window of its own (shell.ts, openDevWindow) it fills the window. On a wide screen what it shows keeps to a
+   column in the middle, and what stands in one line beside the page stands in columns: no line of text runs from one
+   side of the screen to the other. */
+.dev-panel[data-window] { left: 0; right: 0; width: auto; padding: 0; --dev-side: max(14px, (100cqi - 1600px) / 2); }
+.dev-panel[data-window] .dev-head { padding-inline: var(--dev-side); }
+.dev-panel[data-window] .dev-tabs { padding-inline: calc(var(--dev-side) - 4px); }
+.dev-panel[data-window] :is(.dev-note, .dev-told, .dev-body) { padding-inline: var(--dev-side); }
+.dev-panel[data-window] .dev-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 34em), 1fr)); align-items: start; }
+.dev-panel[data-window] .dev-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 24em), 1fr)); }
+.dev-panel[data-window] :is(.dev-compose, .dev-locked) { max-width: 52em; }
 /* The edge between the page and the panel: dragged, or moved with the keyboard. */
 .dev-edge {
   position: absolute; top: 0; bottom: 0; left: 0; width: 9px; display: grid; place-items: center; cursor: col-resize; touch-action: none;
@@ -219,8 +229,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-status { color: var(--fg); }
 .dev-reply { padding-left: 8px; border-left: 2px solid var(--line); }
 .dev-panel .dev-more { margin-top: 6px; font-size: 0.9231em; }
-.dev-note { margin: 0; padding: 8px 14px; font-size: calc(0.9231 * var(--dev-text)); color: var(--muted); border-bottom: 1px solid var(--line); }
-.dev-note:empty { display: none; }
+.dev-note, .dev-told { margin: 0; padding: 8px 14px; font-size: calc(0.9231 * var(--dev-text)); color: var(--muted); border-bottom: 1px solid var(--line); }
+.dev-told { color: var(--fg); background: var(--accent-soft); }
+.dev-note:empty, .dev-told:empty { display: none; }
 .dev-body { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
 .dev-state { margin: 0 0 10px; font-size: 0.9231em; color: var(--muted); }
 .dev-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }

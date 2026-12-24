@@ -254,12 +254,16 @@ export const DEV_BUTTON = 'data-shell-dev';
  * where the panel takes it; the panel gives it back with `dev_refocus` when it closes with the focus in it.
  * The Chat pane closes for it: the two together would leave the page little room. `pointer`: the button was clicked,
  * not pressed from the keyboard, so the panel needs no ring around it to show where the focus went.
+ * A panel in a browser window of its own takes no room here: the Chat pane stays, and the page brings that window to the
+ * front.
  */
 export function showDev(open: boolean, pointer = false): void {
-  if (!useShell.getState().report.dev) return;
-  if (open) useShell.getState().setAskOpen(false);
+  const { dev } = useShell.getState().report;
+  if (!dev) return;
+  const takesRoom = open && !dev.window;
+  if (takesRoom) useShell.getState().setAskOpen(false);
   command({ cmd: 'dev', open, ...(pointer ? { pointer } : {}) });
-  if (open) frame?.focus();
+  if (takesRoom) frame?.focus();
 }
 
 /**
