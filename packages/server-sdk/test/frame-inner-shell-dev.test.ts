@@ -23,6 +23,9 @@
  * is a separator (pointer, arrows, Home, End, double click), and its width, tab and whether it is open
  * are kept for the artifact on this device. That the page then really gets narrower is e2e/page-dev-panel.test.mjs's.
  *
+ * It can be in a browser window of its own (`window.open`, faked here with a document of its own): the same element
+ * moved there, the page with its room back, and beside the page again when that window closes.
+ *
  * The panel has three tabs and opens on the first, "Para você", or on the one it was closed on. "Andamento" reads the agent's work (one GET of
  * `dev/andamento`, never a write) and shows it by status, five of a group first; a 403 there takes the panel away too.
  */
@@ -105,9 +108,21 @@ class El {
   }
   append(...nodes: (El | string)[]): void {
     for (const n of nodes) {
-      if (typeof n !== 'string') n.parent = this;
+      if (typeof n !== 'string') {
+        // As a browser: it leaves where it was, and moved to another document it loses the focus there.
+        const from = n.home;
+        if (n.parent) n.parent.children = n.parent.children.filter((c) => c !== n);
+        n.parent = this;
+        if (from !== n.home && n.contains(from.activeElement)) from.activeElement = null;
+      }
       this.children.push(n);
     }
+  }
+  /** The document it is in: that of the topmost element above it. */
+  get home(): { activeElement: El | null } {
+    let at: El = this;
+    while (at.parent) at = at.parent;
+    return at.doc;
   }
   replaceChildren(...nodes: (El | string)[]): void {
     this.children = [];
@@ -155,7 +170,7 @@ class El {
   }
   /** As a browser: a hidden element takes no focus. */
   focus(): void {
-    if (this.shown) this.doc.activeElement = this;
+    if (this.shown) this.home.activeElement = this;
   }
   contains(other: unknown): boolean {
     for (let at = other as El | null; at; at = at.parent) if (at === this) return true;
@@ -217,7 +232,7 @@ interface Shell {
   /** A message from the outer Shell. */
   fromOuter(m: Record<string, unknown>): void;
   /** The `dev` of the last report sent to the outer Shell (`undefined`: the report names no panel). */
-  reportedDev(): { open: boolean; waiting?: number } | undefined;
+  reportedDev(): { open: boolean; window?: string; waiting?: number } | undefined;
   button(): El | undefined;
   panel(): El | undefined;
   /** The document element: what the shell sets on it (the room the panel takes). */
@@ -236,6 +251,8 @@ interface Shell {
   hide(): void;
   show(): void;
   pointer(): void;
+  /** The browser windows it opened. */
+  popups: Popup[];
   /** Waits until `done` holds. */
   until(done: () => boolean, what: string): Promise<void>;
 }
@@ -254,6 +271,8 @@ interface ShellOptions {
   duvidas?: Route;
   /** Answers `GET dev/andamento`. */
   andamento?: () => Response | Promise<Response>;
+  /** Answers `GET dev/plano`. */
+  plano?: () => Response | Promise<Response>;
   /** Answers `GET dev/notes`. */
   notes?: () => Response | Promise<Response>;
   /** Answers `POST dev/notes`, given the body sent. */
@@ -268,6 +287,67 @@ interface ShellOptions {
   width?: number;
   /** What this device kept (`localStorage`), read and written; `null`: storage is blocked. */
   kept?: Map<string, string> | null;
+  /** The browser opens no window: it answers null, or throws. */
+  noWindows?: 'null' | 'throws';
+}
+
+/** A browser window the shell opened: its document, what was asked of it, and the person's part. */
+interface Popup {
+  /** What `window.open` was given. */
+  asked: unknown[];
+  doc: { activeElement: El | null; title: string };
+  head: El;
+  root: El;
+  body: El;
+  win: Any;
+  /** How often it was brought to the front. */
+  focused: number;
+  panel(): El | undefined;
+  key(ev: Record<string, unknown>): void;
+  resize(width: number): void;
+  hide(): void;
+  /** The person closes it. */
+  close(): void;
+}
+function popupOf(asked: unknown[]): Popup {
+  const doc: Any = { activeElement: null, title: '', visibilityState: 'visible' };
+  const on = { win: new Map<string, ((ev: unknown) => void)[]>(), doc: new Map<string, ((ev: unknown) => void)[]>() };
+  const listen = (map: Map<string, ((ev: unknown) => void)[]>) => (type: string, fn: (ev: unknown) => void) => void (map.get(type) ?? map.set(type, []).get(type)!).push(fn);
+  const [head, body, root] = ['head', 'body', 'html'].map((tag) => new El(tag, doc)) as [El, El, El];
+  Object.assign(doc, { head, body, documentElement: root, createElement: (tag: string) => new El(tag, doc), addEventListener: listen(on.doc) });
+  const popup: Popup = {
+    asked,
+    doc,
+    head,
+    root,
+    body,
+    focused: 0,
+    win: {
+      document: doc,
+      name: asked[1],
+      closed: false,
+      innerWidth: 1280,
+      addEventListener: listen(on.win),
+      focus: () => void popup.focused++,
+      close: () => popup.close(),
+    },
+    panel: () => body.all().find((e) => e.id === 'devPanel'),
+    key: (ev) => on.doc.get('keydown')?.forEach((fn) => fn({ altKey: false, metaKey: false, ctrlKey: false, shiftKey: false, isComposing: false, keyCode: 0, code: '', repeat: false, target: doc.activeElement, preventDefault: () => undefined, ...ev })),
+    resize: (width) => {
+      popup.win.innerWidth = width;
+      on.win.get('resize')?.forEach((fn) => fn({}));
+    },
+    hide: () => {
+      doc.visibilityState = 'hidden';
+      on.doc.get('visibilitychange')?.forEach((fn) => fn({}));
+    },
+    close: () => {
+      if (popup.win.closed) return;
+      popup.win.closed = true;
+      on.win.get('pagehide')?.forEach((fn) => fn({}));
+    },
+  };
+  return popup;
 }
 
 /** The inner shell in a vm, its session carrying `dev` as given; `duvidas` answers `dev/duvidas`. */
@@ -288,6 +368,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
   const kept = opts.kept === undefined ? new Map<string, string>() : opts.kept;
   const sockets: Any[] = [];
   const waits = new Map<unknown, () => void>();
+  const popups: Popup[] = [];
   const location = new URL(`${HERE}/f/art_x/${opts.outer ? `?open_artifacts_shell=${encodeURIComponent(OUTER)}` : ''}`);
   const own: Record<string | symbol, unknown> = {
 
@@ -309,7 +390,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     },
     createElementNS: (_: string, tag: string) => new El(tag, doc),
     querySelector: () => null,
-    querySelectorAll: () => [],
+    querySelectorAll: (what: string) => (what === 'link[rel="stylesheet"]' ? [{ href: `${HERE}/f/art_x/shell.css` }] : []),
   };
   // The document: what is above, the focus as it is now, and a stand-in for anything else.
   const rest = stub('document');
@@ -352,6 +433,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     if (path.startsWith('dev/duvidas') && opts.duvidas) return opts.duvidas(url);
     // No work, as the server says it, unless the test has some.
     if (path === 'dev/andamento') return opts.andamento ? opts.andamento() : json({ items: [], total: 0, counts: { voce: 0, fazendo: 0, fila: 0, feito: 0 }, documents: 0, read: null });
+    if (path === 'dev/plano' && opts.plano) return opts.plano();
     if (path === 'dev/notes' && init?.method === 'POST' && opts.note) return ((): Response | Promise<Response> => {
       const { key, ...note } = JSON.parse(String(init.body)) as Any;
       assert.match(key, /^[0-9a-z]{32}$/, 'each note is sent under a key');
@@ -395,6 +477,14 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     clearInterval: () => undefined,
     requestAnimationFrame: () => 0,
     performance: { now: () => Date.now() },
+    screen: { availWidth: 1920, availHeight: 700 },
+    open: (...asked: unknown[]) => {
+      if (opts.noWindows === 'throws') throw new Error('refused');
+      if (opts.noWindows) return null;
+      const popup = popupOf(asked);
+      popups.push(popup);
+      return popup.win;
+    },
     sessionStorage: { getItem: () => null, setItem: () => undefined },
     URL,
     URLSearchParams,
@@ -474,6 +564,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     },
     pointer: () => docListeners.get('pointerdown')?.forEach((fn) => fn({ target: null })),
     leave: () => winListeners.get('pagehide')?.forEach((fn) => fn({})),
+    popups,
     event: (m) => sockets.at(-1)?.onmessage?.({ data: JSON.stringify(m) }),
     until,
   };
@@ -1624,7 +1715,12 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
   const tabs = (shell: Shell): El[] => shell.panel()!.all().filter((e) => e.getAttribute('role') === 'tab');
   const groups = (shell: Shell): El[] => shell.panel()!.byClass('dev-group');
   const heads = (shell: Shell): string[] => groups(shell).map((g) => g.all().find((e) => e.tagName === 'H3')!.textContent);
+  /** The work is drawn, whatever of it there is. */
+  const worked = (shell: Shell): boolean => shell.panel()!.byClass('dev-read').length === 1;
+  /** One part of the work, by its name. */
+  const part = (shell: Shell, name: string): El => groups(shell).find((g) => g.all().find((e) => e.tagName === 'H3')!.textContent.startsWith(name))!;
   const cards = (group: El): El[] => group.byClass('dev-card');
+  const button = (el: El): El => el.all().find((e) => e.tagName === 'BUTTON')!;
   const key = (el: El, name: string): void => el.fire('keydown', { key: name, preventDefault: () => undefined });
   const reads = (shell: Shell): number => shell.fetched.filter((f) => f.path === 'dev/andamento').length;
 
@@ -1640,15 +1736,16 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     return shell;
   }
 
-  it('three tabs, the first shown: one in the Tab order, the body named after it, and what waits for the owner counted beside the first', async () => {
+  it('four tabs, the first shown: one in the Tab order, the body named after it, and what waits for the owner counted beside the first', async () => {
     const shell = await opened({ andamento: () => work([card('voce', 1), card('fazendo', 1)]) });
     const [voce, , andamento] = tabs(shell) as [El, El, El];
     assert.deepEqual(tabs(shell).map((t) => [t.tagName, t.type, t.textContent, t.getAttribute('aria-selected'), t.tabIndex]), [
       ['BUTTON', 'button', 'Para você 3', 'true', 0],
       ['BUTTON', 'button', 'Comentários', 'false', -1],
       ['BUTTON', 'button', 'Andamento', 'false', -1],
+      ['BUTTON', 'button', 'Plano', 'false', -1],
     ]);
-    assert.deepEqual(tabs(shell).map((t) => t.getAttribute('aria-label')), ['Para você: 3 esperando', null, null]);
+    assert.deepEqual(tabs(shell).map((t) => t.getAttribute('aria-label')), ['Para você: 3 esperando', null, null, null]);
     assert.equal(voce.parent?.getAttribute('role'), 'tablist');
     const body = shell.panel()!.byClass('dev-body')[0]!;
     assert.equal(body.getAttribute('role'), 'tabpanel');
@@ -1671,38 +1768,69 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     andamento.click();
     assert.equal(state(shell), 'Carregando…');
     assert.equal(asks(shell).length, 0, 'the questions are not left under the other tab');
-    await shell.until(() => groups(shell).length === 4, 'the four groups');
+    await shell.until(() => worked(shell), 'the four groups');
     assert.equal(andamento.getAttribute('aria-selected'), 'true');
     assert.equal(tabs(shell)[0]!.getAttribute('aria-selected'), 'false');
     assert.deepEqual([tabs(shell)[0]!.tabIndex, andamento.tabIndex], [-1, 0]);
     assert.equal(shell.panel()!.byClass('dev-body')[0]!.getAttribute('aria-labelledby'), andamento.id);
-    assert.deepEqual(heads(shell), ['Esperando você (1)', 'Fazendo agora (2)', 'Na fila (0)', 'Feito (1)']);
+    assert.deepEqual(heads(shell), ['Esperando você (1)', 'Fazendo (2)', 'Feito (1)']);
     assert.match(state(shell), /^4 trabalhos\.$/);
     const read = shell.panel()!.byClass('dev-read')[0]!;
     assert.match(read.textContent, /^agent-a leu \S/);
     assert.match(read.all().find((e) => e.tagName === 'TIME')!.title, /\d{4}/, 'the whole date is there to be asked for');
     assert.equal(state(shell).includes('Mostrando'), false);
-    const [mine, doing, queued] = groups(shell) as [El, El, El];
+    const [mine, doing, done] = groups(shell) as [El, El, El];
     assert.equal(cards(mine)[0]!.all().find((e) => e.tagName === 'H4')!.textContent, 'Pick a colour');
-    assert.equal(cards(mine)[0]!.byClass('dev-detail')[0]!.textContent, 'Two choices wait.');
+    // Its text is there once it is pressed, and goes when it is pressed again.
+    const detail = cards(mine)[0]!.byClass('dev-detail')[0]!;
+    assert.equal(detail.textContent, 'Two choices wait.');
+    for (const open of [false, true, false]) {
+      assert.equal(detail.shown, open);
+      assert.equal(button(cards(mine)[0]!).getAttribute('aria-expanded'), String(open));
+      button(cards(mine)[0]!).click();
+    }
+    assert.equal(detail.shown, true);
     assert.equal(cards(mine)[0]!.byClass('dev-meta').length, 0, 'no line for what the agent did not write');
     assert.match(cards(doing)[0]!.byClass('dev-meta')[0]!.textContent, /^agent-a · \S/);
-    assert.equal(queued.byClass('dev-none')[0]!.textContent, 'Nada.');
+    assert.equal(button(cards(doing)[0]!), undefined, 'nothing to open where the agent wrote no more');
+    assert.equal(button(done).getAttribute('aria-expanded'), 'false', 'what is done starts folded');
+    assert.equal(cards(done).length, 0);
     assert.equal(shell.panel()!.byClass('dev-note')[0]!.textContent, '');
-    // Nothing to press but the tabs and Close, and nothing was written.
-    assert.deepEqual(shell.panel()!.byClass('dev-body')[0]!.all().filter((e) => e.tagName === 'BUTTON' || e.tagName === 'TEXTAREA'), []);
+    // Nothing to press but what opens and closes, and nothing was written.
+    assert.deepEqual(shell.panel()!.byClass('dev-body')[0]!.all().filter((e) => (e.tagName === 'BUTTON' && e.className !== 'dev-fold') || e.tagName === 'TEXTAREA'), []);
     assert.deepEqual(shell.fetched.filter((f) => f.method !== 'GET'), []);
     assert.equal(reads(shell), 2, 'for the numbers when it opened, and for the tab');
   });
 
+  it('with room for four columns the work is a board in the order it goes, the empty ones too; without, it stacks again', async () => {
+    const shell = await opened({ width: 2000, andamento: () => work([card('voce', 1, { detail: 'Two choices.' }), card('feito', 1)]) });
+    tabs(shell)[2]!.click();
+    await shell.until(() => worked(shell), 'the work');
+    assert.deepEqual(heads(shell), ['Esperando você (1)', 'Feito (1)'], 'stacked, with what has nothing left out');
+    button(cards(part(shell, 'Esperando'))[0]!).click();
+    const edge = shell.panel()!.all().find((e) => e.id === 'devEdge')!;
+    key(edge, 'End');
+    assert.deepEqual(heads(shell), ['Na fila (0)', 'Fazendo (0)', 'Esperando você (1)', 'Feito (1)']);
+    assert.equal(shell.panel()!.byClass('dev-board').length, 1);
+    assert.equal(part(shell, 'Na fila').byClass('dev-none')[0]!.textContent, 'Nada.');
+    assert.equal(cards(part(shell, 'Feito')).length, 1, 'what is done is not folded there');
+    assert.equal(cards(part(shell, 'Esperando'))[0]!.byClass('dev-detail')[0]!.shown, true, 'a text that was open stays open');
+    const before = reads(shell);
+    key(edge, 'Home');
+    assert.deepEqual(heads(shell), ['Esperando você (1)', 'Feito (1)']);
+    assert.equal(shell.panel()!.byClass('dev-board').length, 0);
+    assert.equal(reads(shell), before, 'nothing is read again for it');
+  });
+
   it('a group shows five cards and "Ver mais" shows the rest, kept while the work is read again', async () => {
-    let done = Array.from({ length: 8 }, (_, i) => card('feito', i + 1));
+    let done = Array.from({ length: 8 }, (_, i) => card('feito', i + 1, { updatedAt: i + 1 }));
     const shell = await opened({ andamento: () => work([card('voce', 1), ...done]) });
     tabs(shell)[2]!.click();
-    await shell.until(() => groups(shell).length === 4, 'the groups');
-    const feito = (): El => groups(shell)[3]!;
-    assert.equal(cards(feito()).length, 5);
-    assert.equal(heads(shell)[3], 'Feito (8)', 'the count is of all of them');
+    await shell.until(() => worked(shell), 'the groups');
+    const feito = (): El => part(shell, 'Feito');
+    button(feito()).click();
+    assert.deepEqual(cards(feito()).map((c) => c.all().find((e) => e.tagName === 'H4')!.textContent), [8, 7, 6, 5, 4].map((n) => `feito work ${n}`), 'the last ones done');
+    assert.equal(heads(shell)[1], 'Feito (8)', 'the count is of all of them');
     const more = feito().byClass('dev-more')[0]!;
     assert.equal(more.textContent, 'Ver mais (3)');
     assert.equal(groups(shell)[0]!.byClass('dev-more').length, 0, 'none where all are shown');
@@ -1713,11 +1841,11 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     assert.equal(shell.doc.activeElement, shell.panel(), 'the focus is not left on the button that went');
     assert.equal(reads(shell), 2, 'opening a group reads nothing again');
     // The agent adds one: the list is read again and the group stays whole.
-    done = [...done, card('feito', 9)];
+    done = [...done, card('feito', 9, { updatedAt: 9 })];
     shell.event({ t: 'db', paths: ['andamento/feito9'] });
     await shell.until(() => cards(feito()).length === 9, 'the ninth card');
     assert.equal(reads(shell), 3);
-    assert.equal(heads(shell)[3], 'Feito (9)');
+    assert.equal(heads(shell)[1], 'Feito (9)');
   });
 
   it('a change to the work is shown under the questions without touching them, and while closed only the button counts it', async () => {
@@ -1740,10 +1868,10 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     assert.equal(waits().hidden, false);
     assert.deepEqual(heads(shell), ['Esperando você (1)']);
     tabs(shell)[2]!.click();
-    await shell.until(() => groups(shell).length === 4, 'the groups');
+    await shell.until(() => worked(shell), 'the groups');
     items = [card('fazendo', 1)];
     shell.event({ t: 'db', paths: ['meta/leitura'] });
-    await shell.until(() => heads(shell)[1] === 'Fazendo agora (1)', 'the work read again');
+    await shell.until(() => heads(shell)[0] === 'Fazendo (1)', 'the work read again');
     assert.equal(reads(shell), 4);
     assert.equal(number(shell), '2');
     // From here a question changes its number alone.
@@ -1900,35 +2028,36 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
 
   it('arrows, Home and End move between the tabs with the focus; closing forgets the work, and it opens on the same tab again', async () => {
     const shell = await opened({ andamento: () => work([card('voce', 1)]) });
-    const [voce, notas, andamento] = tabs(shell) as [El, El, El];
+    const [voce, notas, andamento, plano] = tabs(shell) as [El, El, El, El];
     voce.focus();
     key(voce, 'ArrowRight');
     assert.equal(shell.doc.activeElement, notas);
     key(notas, 'ArrowRight');
     assert.equal(shell.doc.activeElement, andamento);
     assert.equal(andamento.getAttribute('aria-selected'), 'true');
-    await shell.until(() => groups(shell).length === 4, 'the groups');
-    key(andamento, 'ArrowRight');
+    await shell.until(() => worked(shell), 'the groups');
+    key(plano, 'ArrowRight');
     assert.equal(shell.doc.activeElement, voce, 'past the last is the first');
     await shell.until(() => asks(shell).length === 2, 'the questions again');
     assert.deepEqual(heads(shell), ['Esperando você (1)']);
     key(voce, 'End');
-    assert.equal(shell.doc.activeElement, andamento);
-    key(andamento, 'Home');
+    assert.equal(shell.doc.activeElement, plano);
+    key(plano, 'Home');
     assert.equal(shell.doc.activeElement, voce);
     key(voce, 'ArrowLeft');
-    assert.equal(shell.doc.activeElement, andamento, 'before the first is the last');
+    assert.equal(shell.doc.activeElement, plano, 'before the first is the last');
+    key(plano, 'ArrowLeft');
     // Any other key is the page's, not the tabs'.
     key(andamento, 'a');
     assert.equal(andamento.getAttribute('aria-selected'), 'true');
-    await shell.until(() => groups(shell).length === 4, 'the groups');
+    await shell.until(() => worked(shell), 'the groups');
 
     shell.key(ESC);
     assert.equal(shell.panel()!.shown, false);
     assert.equal(shell.panel()!.byClass('dev-body')[0]!.children.length, 0, 'nothing of the work is left in the document');
     shell.button()!.click();
     assert.equal(andamento.getAttribute('aria-selected'), 'true', 'it opens on the tab it was closed on');
-    await shell.until(() => groups(shell).length === 4, 'the work, read again');
+    await shell.until(() => worked(shell), 'the work, read again');
     assert.equal(asks(shell).length, 0);
   });
 
@@ -1940,22 +2069,23 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     const items = [at(0, 1), at(-2 * minute, 2), at(5.5 * minute, 3), at(3.2 * 60 * minute, 4), at(now - (noon - 3 * 24 * 60 * minute), 5), at(400 * 24 * 60 * minute, 6)];
     const shell = await opened({ andamento: () => work(items) });
     tabs(shell)[2]!.click();
-    await shell.until(() => groups(shell).length === 4, 'the groups');
-    shell.panel()!.all().find((e) => e.className === 'dev-more')?.click();
-    const said = Object.fromEntries(cards(groups(shell)[3]!).map((c) => [c.all().find((e) => e.tagName === 'H4')!.textContent, c.all().find((e) => e.tagName === 'TIME')!.textContent]));
+    await shell.until(() => worked(shell), 'the groups');
+    button(part(shell, 'Feito')).click();
+    shell.panel()!.byClass('dev-more')[0]!.click();
+    const said = Object.fromEntries(cards(part(shell, 'Feito')).map((c) => [c.all().find((e) => e.tagName === 'H4')!.textContent, c.all().find((e) => e.tagName === 'TIME')!.textContent]));
     assert.deepEqual({ ...said, t6: /^\d{2}\/\d{2}\/\d{4}$/.test(said.t6!) }, { t1: 'agora', t2: 'agora', t3: 'há 5 min', t4: 'há 3 h', t5: 'há 3 dias', t6: true });
   });
 
   it('no work, more than is shown, a failure with a retry, and a refusal that takes the panel away', async () => {
     const empty = await opened({ andamento: () => work([]) });
     tabs(empty)[2]!.click();
-    await empty.until(() => groups(empty).length === 4, 'the groups');
+    await empty.until(() => worked(empty), 'the groups');
     assert.equal(state(empty), 'Nada em andamento.');
-    assert.deepEqual(heads(empty), ['Esperando você (0)', 'Fazendo agora (0)', 'Na fila (0)', 'Feito (0)']);
+    assert.deepEqual(heads(empty), []);
 
     const cut = await opened({ andamento: () => work([card('voce', 1), card('fila', 1)], null, 240) });
     tabs(cut)[2]!.click();
-    await cut.until(() => groups(cut).length === 4, 'the groups');
+    await cut.until(() => worked(cut), 'the groups');
     assert.match(state(cut), /^240 trabalhos\. Mostrando os primeiros 2\./);
 
     let fail = true;
@@ -1964,7 +2094,7 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     await failing.until(() => state(failing) === 'Não foi possível carregar o andamento.', 'the failure');
     fail = false;
     failing.panel()!.byClass('dev-body')[0]!.all().find((e) => e.tagName === 'BUTTON')!.click();
-    await failing.until(() => groups(failing).length === 4, 'the groups after a retry');
+    await failing.until(() => worked(failing), 'the groups after a retry');
 
     let refuse = false;
     const refused = await opened({ andamento: () => (refuse ? json({ error: { code: 'forbidden', message: 'no' } }, 403) : work([])) });
@@ -1983,11 +2113,300 @@ describe('the Dev panel: its tabs, and the agent’s work (Andamento)', () => {
     const field = (): El => asks(shell)[0]!.all().find((e) => e.tagName === 'TEXTAREA')!;
     field().type_('Half an answer');
     tabs(shell)[2]!.click();
-    await shell.until(() => groups(shell).length === 4, 'the groups');
+    await shell.until(() => worked(shell), 'the groups');
     tabs(shell)[0]!.click();
     await shell.until(() => asks(shell).length === 1, 'the question again');
     assert.equal(field().value, 'Half an answer');
     assert.deepEqual(shell.answers, [], 'and nothing was sent');
+  });
+});
+
+describe('the Dev panel’s plan (Plano): a path of points the owner goes into', () => {
+  const SHA = '7'.repeat(64);
+  const none = { questions: [], asked: 0, decided: [], answered: 0 };
+  const point = (key: string, state: string, title: string, more: Any = {}): Any => ({ key: `trabalho:${key}`, state, title, draft: '', who: '', updatedAt: null, ...none, ...more });
+  const asksPoint = (questions: Ask[], decided: Any[] = []): Any => ({ ...point('', questions.length ? 'duvida' : 'confirmado', 'Perguntas', { questions, asked: questions.length, decided, answered: decided.length }), key: 'perguntas' });
+  const plan = (nodes: Any[], openCount = 0, left = 0): Response => json({ nodes, openCount, left });
+  const tab = (shell: Shell): El => shell.panel()!.all().find((e) => e.id === 'devTab-plano')!;
+  const body = (shell: Shell): El => shell.panel()!.byClass('dev-body')[0]!;
+  const nodes = (shell: Shell): El[] => shell.panel()!.byClass('dev-node');
+  const node = (shell: Shell, name: string): El => nodes(shell).find((n) => n.textContent.startsWith(name))!;
+  /** A point's parts, by name. */
+  const parts = (shell: Shell): Record<string, string> => Object.fromEntries(shell.panel()!.byClass('dev-group').map((g) => [(g.children[0] as El).textContent, (g.children.slice(1) as El[]).map((c) => c.textContent).join('|')]));
+  const back = (shell: Shell): El => body(shell).all().find((e) => e.tagName === 'BUTTON' && e.textContent === 'Voltar')!;
+  const trail = (shell: Shell): string => shell.panel()!.byClass('dev-trail')[0]?.textContent ?? '';
+
+  /** Open on the Plano tab, with `now()` its nodes; answers are taken unless `opts` says otherwise. */
+  async function opened(now: () => Response, opts: ShellOptions = {}): Promise<Shell> {
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [], 50), plano: now, ...opts });
+    shell.button()!.click();
+    tab(shell).click();
+    await shell.until(() => shell.panel()!.byClass('dev-plan').length === 1, 'the plan');
+    return shell;
+  }
+  const WORK = (): Any[] => [point('f1', 'confirmado', 'Draft'), point('v1', 'duvida', 'Colour', { draft: 'Two choices.', who: 'agent-a' }), point('g1', 'execucao', 'List'), point('q1', 'planejado', 'Tests')];
+
+  it('every point is a button with a mark and its state in words, in the order given; the notice counts what is open, and is not there for none', async () => {
+    let open = 2;
+    const shell = await opened(() => plan(WORK(), open));
+    assert.deepEqual(nodes(shell).map((n) => [n.tagName, n.type, n.textContent]), [
+      ['BUTTON', 'button', 'Draft Confirmado'],
+      ['BUTTON', 'button', 'Colour Dúvida'],
+      ['BUTTON', 'button', 'List Em execução'],
+      ['BUTTON', 'button', 'Tests Planejado'],
+    ]);
+    assert.ok(nodes(shell).every((n) => n.byClass('dev-mark').length === 1));
+    assert.equal(state(shell), 'Atenção · 2 pontos em aberto');
+    for (const [count, says] of [[1, 'Atenção · 1 ponto em aberto'], [0, '']] as const) {
+      open = count;
+      shell.event({ t: 'db', paths: ['andamento/v1'] });
+      await shell.until(() => state(shell) === says, `the notice for ${count}`);
+    }
+    assert.deepEqual(shell.fetched.filter((f) => f.method !== 'GET'), []);
+  });
+
+  it('nothing stored says so; a failure offers another try; a refusal takes the panel away', async () => {
+    const empty = await opened(() => plan([]));
+    assert.equal(body(empty).textContent, 'Ainda não há plano aqui.');
+    let answers = (): Response => json({ error: { code: 'upstream_error', message: 'down' } }, 500);
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [], 50), plano: () => answers() });
+    shell.button()!.click();
+    tab(shell).click();
+    await shell.until(() => state(shell) === 'Não foi possível carregar o plano.', 'the failure');
+    answers = () => plan(WORK());
+    body(shell).all().find((e) => e.tagName === 'BUTTON')!.click();
+    await shell.until(() => nodes(shell).length === 4, 'the plan after a retry');
+    answers = () => json({ error: { code: 'forbidden', message: 'no' } }, 403);
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => !shell.panel()!.shown, 'the panel to close');
+  });
+
+  it('going into a point: the trail, its three parts and the focus on it; Voltar and Esc come back with the focus on its button', async () => {
+    const shell = await opened(() => plan(WORK(), 1));
+    body(shell).scrollTop = 120;
+    for (const leave of [() => back(shell).click(), () => shell.key(ESC)]) {
+      node(shell, 'Colour').focus();
+      node(shell, 'Colour').click();
+      assert.equal(nodes(shell).length, 0, 'in the same place');
+      assert.equal(trail(shell), 'Plano › Colour');
+      assert.equal(shell.doc.activeElement!.textContent, 'Colour Dúvida');
+      assert.equal(body(shell).scrollTop, 0);
+      assert.equal(body(shell).dataset.go, 'in');
+      assert.deepEqual(parts(shell), {
+        'Dúvida do agente': 'Este trabalho espera você, mas não tem pergunta ligada a ele.',
+        'Já decidido': 'Nenhuma decisão ligada a este ponto.',
+        'Rascunho do que o agente entendeu': 'Two choices.',
+      });
+      assert.equal(shell.panel()!.byClass('dev-meta')[0]!.textContent, 'agent-a');
+      leave();
+      assert.equal(shell.panel()!.shown, true, 'Esc in a point leaves the point, not the panel');
+      assert.equal(shell.doc.activeElement, node(shell, 'Colour'));
+      assert.equal(body(shell).scrollTop, 120);
+    }
+    node(shell, 'List').click();
+    assert.equal(parts(shell)['Dúvida do agente'], 'Nenhuma pergunta ligada a este ponto.');
+    assert.equal(parts(shell)['Rascunho do que o agente entendeu'], 'Ainda sem rascunho.');
+    shell.key(ESC);
+    shell.key(ESC);
+    assert.equal(shell.panel()!.shown, false, 'from the whole, Esc closes the panel as ever');
+  });
+
+  it('a change while in a point draws it again without moving the person; a point that is gone gives the whole back', async () => {
+    let now = WORK();
+    const shell = await opened(() => plan(now));
+    node(shell, 'List').click();
+    now = now.map((n) => (n.title === 'List' ? { ...n, state: 'confirmado', draft: 'Done now.' } : n));
+    shell.event({ t: 'db', paths: ['andamento/g1'] });
+    await shell.until(() => parts(shell)['Rascunho do que o agente entendeu'] === 'Done now.', 'the point as it is now');
+    assert.equal(shell.doc.activeElement!.textContent, 'List Confirmado');
+    assert.equal(body(shell).dataset.go, undefined, 'it does not come in again');
+    now = now.filter((n) => n.title !== 'List');
+    shell.event({ t: 'db', paths: ['andamento/g1'] });
+    await shell.until(() => nodes(shell).length === 3, 'the whole');
+    assert.equal(shell.doc.activeElement, shell.panel());
+  });
+
+  it('the questions are answered in their point by the same card; the last one answered leaves the point, with what was decided', async () => {
+    let open = [ask(1, { sha256: SHA }), ask(2, { sha256: SHA })];
+    let decided: Any[] = [];
+    const shell = await opened(() => plan([asksPoint(open, decided), ...WORK()], open.length), {
+      answer: (sent) => {
+        open = open.filter((q) => q.id !== sent.id);
+        decided = [{ id: sent.id, q: `Question ${sent.id}?`, answer: sent.answer, answeredAt: null }, ...decided];
+        return json({ id: sent.id, answeredAt: 1 });
+      },
+    });
+    node(shell, 'Perguntas').click();
+    assert.equal(asks(shell).length, 2);
+    assert.equal(state(shell), '2 perguntas abertas');
+    asks(shell)[0]!.byClass('dev-pick')[1]!.click();
+    shell.elapse();
+    await shell.until(() => asks(shell).length === 1, 'one question less');
+    assert.equal(state(shell), 'Resposta gravada. 1 pergunta aberta');
+    assert.equal(parts(shell)['Já decidido'], 'Question q1?Yes 1');
+    const field = asks(shell)[0]!.all().find((e) => e.tagName === 'TEXTAREA')!;
+    field.type_('My own words');
+    asks(shell)[0]!.byClass('dev-send')[0]!.click();
+    await shell.until(() => asks(shell).length === 0, 'none');
+    assert.deepEqual(shell.answers, [{ id: 'q1', answer: 'Yes 1', if_match: SHA }, { id: 'q2', answer: 'My own words', if_match: SHA }]);
+    assert.equal(trail(shell), 'Plano › Perguntas');
+    assert.equal(state(shell), 'Resposta gravada. Nenhuma pergunta agora.');
+    back(shell).click();
+    assert.equal(nodes(shell)[0]!.textContent, 'Perguntas Confirmado');
+  });
+
+  it('a failed answer says so and can be tried again; leaving the point holds the one that waits, and keeps what was typed', async () => {
+    let fail = true;
+    const shell = await opened(() => plan([asksPoint([ask(1, { sha256: SHA }), ask(2, { sha256: SHA })])], 2), { answer: () => (fail ? json({}, 500) : json({ id: 'q1', answeredAt: 1 })) });
+    const said = (row: number): string => asks(shell)[row]!.byClass('dev-said')[0]!.textContent;
+    node(shell, 'Perguntas').click();
+    asks(shell)[0]!.byClass('dev-pick')[0]!.click();
+    shell.elapse();
+    await shell.until(() => said(0).startsWith('Não foi possível gravar'), 'the failure');
+    assert.equal(asks(shell)[0]!.byClass('dev-pick')[0]!.disabled, false);
+    fail = false;
+    asks(shell)[1]!.byClass('dev-pick')[0]!.click();
+    asks(shell)[0]!.all().find((e) => e.tagName === 'TEXTAREA')!.type_('Half');
+    shell.key(ESC);
+    assert.equal(shell.waits(), 0);
+    shell.elapse();
+    assert.equal(shell.answers.length, 1, 'the one that waited did not go');
+    node(shell, 'Perguntas').click();
+    assert.match(said(1), /não foi enviada: você saiu deste ponto antes/);
+    assert.equal(asks(shell)[0]!.all().find((e) => e.tagName === 'TEXTAREA')!.value, 'Half');
+  });
+
+  /** Two open questions, of which the plan carries only the first: the server cuts its list (DEV_PAGE_MAX). */
+  async function cut(): Promise<{ shell: Shell; field(q: string): El; pick(q: string): El; row(q: string): El; voce(): Promise<void>; plano(): Promise<void> }> {
+    const open = [ask(1, { sha256: SHA }), ask(2, { sha256: SHA })];
+    const shell = await opened(() => plan([{ ...asksPoint(open.slice(0, 1)), asked: 2 }, ...WORK()], 2), { duvidas: pagesOf(() => open, 50) });
+    const row = (q: string): El => asks(shell).find((r) => r.textContent.includes(q))!;
+    return {
+      shell,
+      row,
+      field: (q) => row(q).all().find((e) => e.tagName === 'TEXTAREA')!,
+      pick: (q) => row(q).byClass('dev-pick')[0]!,
+      voce: async () => {
+        shell.panel()!.all().find((e) => e.id === 'devTab-voce')!.click();
+        await shell.until(() => asks(shell).length === 2, 'both questions');
+      },
+      plano: async () => {
+        tab(shell).click();
+        await shell.until(() => nodes(shell).length > 0, 'the path');
+        node(shell, 'Perguntas').click();
+        assert.equal(asks(shell).length, 1);
+      },
+    };
+  }
+
+  it('an answer not sent yet to a question the plan has no room for is still there after "Perguntas" was opened', async () => {
+    const { voce, plano, field } = await cut();
+    await voce();
+    field(ask(2).q).type_('Half an answer');
+    await plano();
+    await voce();
+    assert.equal(field(ask(2).q).value, 'Half an answer');
+  });
+
+  it('a ready answer held back, to a question the plan has no room for, stays chosen, and none is said to have changed', async () => {
+    const { shell, voce, plano, pick, row } = await cut();
+    await voce();
+    pick(ask(2).q).click();
+    await plano();
+    assert.equal(state(shell), '2 itens abertos. Mostrando os primeiros 1.');
+    await voce();
+    assert.equal(pick(ask(2).q).getAttribute('aria-pressed'), 'true');
+    assert.match(row(ask(2).q).byClass('dev-said')[0]!.textContent, /não foi enviada/);
+    assert.deepEqual(shell.answers, []);
+  });
+
+  it('what is typed in "Perguntas" stays when the list is drawn again, the tab is left, and the panel goes to its own window and back', async () => {
+    let open = [ask(1, { sha256: SHA }), ask(2, { sha256: SHA })];
+    const shell = await opened(() => plan([asksPoint(open), ...WORK()], open.length), { duvidas: pagesOf(() => open, 50) });
+    const panel = shell.panel()!;
+    const fields = (): El[] => panel.all().filter((e) => e.tagName === 'TEXTAREA');
+    const written = (q: string): string | undefined => fields().find((f) => f.getAttribute('aria-label')?.includes(q))?.value;
+    const button = (id: string): El => panel.all().find((e) => e.id === id)!;
+    node(shell, 'Perguntas').click();
+    fields()[1]!.type_('My own words');
+    open = [...open, ask(3, { sha256: SHA })];
+    shell.event({ t: 'db', paths: ['duvidas/q3'] });
+    await shell.until(() => panel.byClass('dev-ask').length === 3, 'the new question');
+    assert.equal(written(ask(2).q), 'My own words', 'drawn again');
+    button('devAway').click();
+    open = [ask(2, { sha256: SHA }), ask(3, { sha256: SHA })];
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => panel.byClass('dev-ask').length === 2, 'the list in its own window');
+    assert.equal(written(ask(2).q), 'My own words', 'in its own window');
+    button('devClose').click();
+    assert.equal(shell.panel(), panel);
+    assert.equal(trail(shell), 'Plano › Perguntas');
+    assert.equal(written(ask(2).q), 'My own words', 'beside the page again');
+    button('devTab-voce').click();
+    await shell.until(() => fields().length === 2, 'the other tab');
+    assert.equal(written(ask(2).q), 'My own words', 'in the other tab');
+    shell.popups[0]!.close();
+  });
+
+  it('in its own window the same: Voltar and Esc leave a point with the focus on its button, and Esc never closes the window', async () => {
+    const shell = await opened(() => plan(WORK(), 1), { views: fakeViews(), notes: () => json({ open: [], history: [], total: { open: 0, history: 0 }, write: 'yes', photos: false }) });
+    shell.fromPage({ __frame_ready: true });
+    const panel = shell.panel()!;
+    const inside = (): string => panel.byClass('dev-trail')[0]?.textContent ?? '';
+    const named = (name: string): El => panel.byClass('dev-node').find((n) => n.textContent.startsWith(name))!;
+    const button = (what: string): El => panel.all().find((e) => e.id === what || (e.tagName === 'BUTTON' && e.textContent === what))!;
+    named('List').click();
+    assert.equal(panel.byClass('dev-body')[0]!.dataset.go, 'in');
+    button('devAway').click();
+    const popup = shell.popups[0]!;
+    assert.equal(inside(), 'Plano › List', 'the point goes with the panel');
+    assert.equal(panel.byClass('dev-body')[0]!.dataset.go, undefined, 'and does not come in again there');
+    popup.key(ESC);
+    assert.equal(inside(), '');
+    assert.equal(popup.doc.activeElement, named('List'));
+    for (const leave of [() => button('Voltar').click(), () => popup.key(ESC)]) {
+      named('Colour').click();
+      assert.equal(inside(), 'Plano › Colour');
+      assert.equal(popup.doc.activeElement!.textContent, 'Colour Dúvida');
+      shell.key(ESC);
+      popup.key({ ...ESC, isComposing: true });
+      assert.equal(inside(), 'Plano › Colour', 'nor Esc in the page, nor one that ends a word being composed');
+      leave();
+      assert.equal(inside(), '');
+      assert.equal(popup.doc.activeElement, named('Colour'));
+    }
+    popup.key(ESC);
+    assert.equal(popup.win.closed, false, 'from the whole it does nothing');
+    // A comment being put on the page is given up first.
+    named('Colour').click();
+    button('devComment').click();
+    const asked = (): Any => shell.toPage.filter((m) => m.__open_artifacts_notes).at(-1);
+    assert.equal(asked().on, true);
+    popup.key(ESC);
+    assert.deepEqual([asked().on, inside()], [false, 'Plano › Colour']);
+    popup.key(ESC);
+    assert.equal(inside(), '');
+    named('List').click();
+    popup.close();
+    assert.equal(trail(shell), 'Plano › List', 'and it is there beside the page');
+    panel.focus();
+    shell.key(ESC);
+    assert.deepEqual([trail(shell), panel.shown], ['', true]);
+  });
+
+  it('what is done shows five and "Ver mais" the rest; the tab, left or closed in a point, opens on the whole', async () => {
+    const done = Array.from({ length: 7 }, (_, i) => point(`f${i}`, 'confirmado', `Done ${i}`));
+    const shell = await opened(() => plan([...done, asksPoint([], [{ id: 'd', q: 'Q', answer: 'A', answeredAt: null }]), ...WORK().slice(1)], 0, 2));
+    assert.equal(nodes(shell).length, 9);
+    assert.ok(node(shell, 'Perguntas'), 'the questions are not folded with it');
+    assert.equal(shell.panel()!.byClass('dev-none')[0]!.textContent, '2 trabalhos não couberam aqui.');
+    shell.panel()!.byClass('dev-more')[0]!.click();
+    assert.equal(nodes(shell).length, 11);
+    assert.equal(shell.doc.activeElement, node(shell, 'Done 5'));
+    node(shell, 'Done 6').click();
+    shell.panel()!.all().find((e) => e.id === 'devTab-voce')!.click();
+    tab(shell).click();
+    await shell.until(() => nodes(shell).length === 11, 'the whole');
   });
 });
 
@@ -2594,20 +3013,20 @@ describe('the Dev panel docked beside the page', () => {
     assert.equal(edge(shell).getAttribute('aria-orientation'), 'vertical');
     assert.equal(edge(shell).getAttribute('aria-controls'), 'devPanel');
     assert.equal(edge(shell).tabIndex, 0);
-    assert.deepEqual(at(), ['320', '420', '720']);
+    assert.deepEqual(at(), ['320', '420', '768']);
     assert.equal(press(shell, 'ArrowLeft'), true);
     assert.equal(dock(shell), '444px');
     press(shell, 'ArrowRight');
     press(shell, 'Home');
-    assert.deepEqual(at(), ['320', '320', '720']);
+    assert.deepEqual(at(), ['320', '320', '768']);
     press(shell, 'ArrowRight');
-    assert.deepEqual(at(), ['320', '320', '720'], 'not below the least');
+    assert.deepEqual(at(), ['320', '320', '768'], 'not below the least');
     press(shell, 'End');
     press(shell, 'ArrowLeft');
-    assert.deepEqual(at(), ['320', '720', '720'], 'not past the most');
+    assert.deepEqual(at(), ['320', '768', '768'], 'not past the most');
     assert.equal(press(shell, 'a'), false, 'any other key is not the edge’s');
     edge(shell).fire('dblclick');
-    assert.deepEqual(at(), ['320', '420', '720']);
+    assert.deepEqual(at(), ['320', '420', '768']);
   });
 
   it('dragging: the edge keeps the pointer, the frame takes none, the width follows and is kept when let go', async () => {
@@ -2814,5 +3233,216 @@ describe('the Dev panel docked beside the page', () => {
     by(shell, 'devTab-voce').click();
     await shell.until(() => asks(shell).length === 1, 'the list again');
     assert.equal(body.scrollTop, 130);
+  });
+});
+
+describe('the Dev panel in a browser window of its own', () => {
+  const BAR = ['saved', 'actions', 'formats', 'shareNotice', 'peers', 'dev'];
+  const by = (panel: El, id: string): El => panel.all().find((e) => e.id === id)!;
+  const dock = (shell: Shell): unknown => shell.root.style['--dock-right'];
+  const told = (panel: El): string => panel.byClass('dev-told')[0]!.textContent;
+  /** The panel open beside the page, with its questions read. */
+  const docked = async (more: ShellOptions = {}): Promise<Shell> => {
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1), ask(2)], 50), ...more });
+    shell.button()!.click();
+    await shell.until(() => asks(shell).length === 2, 'the questions');
+    return shell;
+  };
+  /** The same, then in its own window. */
+  const apart = async (more: ShellOptions = {}): Promise<{ shell: Shell; popup: Popup; panel: El }> => {
+    const shell = await docked(more);
+    const panel = shell.panel()!;
+    by(panel, 'devAway').click();
+    assert.equal(shell.popups.length, 1);
+    return { shell, popup: shell.popups[0]!, panel };
+  };
+
+  it('opens an empty window with the very same panel in it; the page has its whole width back', async () => {
+    const shell = await docked();
+    const panel = shell.panel()!;
+    const away = by(panel, 'devAway');
+    assert.equal(away.shown, true);
+    assert.deepEqual([away.tagName, away.type, away.getAttribute('aria-label'), away.title], ['BUTTON', 'button', 'Abrir em outra janela', 'Abrir em outra janela']);
+    const row = asks(shell)[0]!;
+    panel.byClass('dev-body')[0]!.scrollTop = 120;
+    const read = shell.fetched.length;
+    assert.equal(dock(shell), '420px');
+    away.click();
+    const popup = shell.popups[0]!;
+    assert.deepEqual([popup.asked[0], popup.asked[2]], ['', 'popup,width=1280,height=700'], 'no address, so nothing of the page’s own is in it; no taller than the screen');
+    assert.match(String(popup.asked[1]), /^dev-\w{20}$/, 'a name no page can guess');
+    assert.equal(shell.panel(), undefined, 'no longer in the page’s window');
+    assert.equal(popup.panel(), panel, 'the same element, not another');
+    assert.equal(panel.byClass('dev-ask')[0], row, 'with what was drawn in it');
+    assert.equal(panel.byClass('dev-body')[0]!.scrollTop, 120, 'scrolled as it was');
+    assert.equal(shell.fetched.length, read, 'and nothing read again');
+    assert.equal(dock(shell), '0px');
+    assert.equal(panel.style.width, '', 'as wide as its window');
+    assert.equal(panel.dataset.window, '');
+    assert.equal(by(panel, 'devEdge').shown, false);
+    assert.equal(away.shown, false);
+    assert.equal(popup.doc.activeElement, panel, 'the focus went with it');
+    assert.equal(popup.doc.title, 'Dev: Notes');
+    assert.equal(popup.root.lang, 'pt-BR');
+    assert.deepEqual(popup.head.all().map((e) => [e.tagName, (e as Any).rel, (e as Any).href]), [['LINK', 'stylesheet', `${HERE}/f/art_x/shell.css`]]);
+  });
+
+  it('“Voltar para o lado da página” closes the window and puts the panel back as it was, the focus in it', async () => {
+    const { shell, popup, panel } = await apart();
+    const back = by(panel, 'devClose');
+    assert.equal(back.textContent, 'Voltar para o lado da página');
+    assert.equal(back.getAttribute('aria-label'), 'Voltar para o lado da página');
+    by(panel, 'devTab-andamento').click();
+    back.click();
+    assert.equal(popup.win.closed, true);
+    assert.equal(shell.panel(), panel);
+    assert.equal(panel.shown, true);
+    assert.equal(dock(shell), '420px');
+    assert.equal(panel.style.width, '420px');
+    assert.equal(panel.dataset.window, undefined);
+    assert.equal(shell.doc.activeElement, panel);
+    assert.equal(back.textContent, '', 'the cross again');
+    assert.equal(back.getAttribute('aria-label'), 'Fechar o painel Dev');
+    assert.equal(by(panel, 'devAway').shown, true);
+    assert.equal(by(panel, 'devTab-andamento').getAttribute('aria-selected'), 'true', 'the tab it was on');
+    // And away once more, in another window.
+    by(panel, 'devAway').click();
+    assert.equal(shell.popups[1]!.panel(), panel);
+  });
+
+  it('closed by the person, or left with the page: beside the page again, what was typed still there', async () => {
+    const { shell, popup, panel } = await apart({ duvidas: pagesOf(() => [ask(1, { sha256: 'a'.repeat(64) }), ask(2)], 50) });
+    const field = (): El => panel.all().find((e) => e.tagName === 'TEXTAREA')!;
+    field().type_('Half an answer');
+    popup.close();
+    assert.equal(shell.panel(), panel);
+    assert.equal(dock(shell), '420px');
+    assert.equal(field().value, 'Half an answer');
+    assert.equal(shell.doc.activeElement === panel, false, 'the page keeps the focus it had');
+    by(panel, 'devAway').click();
+    shell.leave();
+    assert.equal(shell.popups[1]!.win.closed, true, 'the window does not outlive the page that runs it');
+  });
+
+  for (const how of ['null', 'throws'] as const) it(`a window that is not opened (${how}) is said in the panel, which stays where it is`, async () => {
+    const shell = await docked({ noWindows: how });
+    const panel = shell.panel()!;
+    assert.equal(told(panel), '');
+    by(panel, 'devAway').click();
+    assert.match(told(panel), /^A janela não abriu: .+ O painel continua aqui\.$/);
+    assert.equal(panel.byClass('dev-told')[0]!.getAttribute('role'), 'alert');
+    assert.equal(shell.panel(), panel);
+    assert.equal(dock(shell), '420px');
+    assert.equal(asks(shell).length, 2);
+  });
+
+  it('what changes is shown there as it happens, and an answer given there is written', async () => {
+    let list = [ask(1, { sha256: 'a'.repeat(64) })];
+    const { shell, popup, panel } = await apart({
+      duvidas: pagesOf(() => (list.length === 1 ? [...list, ask(2)] : list), 50),
+      answer: () => {
+        list = [ask(2), ask(3), ask(4)];
+        return json({ ok: true });
+      },
+    });
+    const option = panel.byClass('dev-ask')[0]!.all().find((e) => e.tagName === 'BUTTON' && e.textContent.includes('Yes 1'))!;
+    option.click();
+    assert.equal(shell.waits(), 1);
+    // The page's window hidden behind another is nothing to the panel's own.
+    shell.hide();
+    assert.equal(shell.waits(), 1);
+    shell.elapse();
+    await shell.until(() => shell.answers.length === 1, 'the answer');
+    assert.equal(shell.answers[0].answer, 'Yes 1');
+    await shell.until(() => popup.panel()!.byClass('dev-ask').length === 3, 'the list as it is now');
+  });
+
+  it('a ready answer does not go by itself while its own window is out of sight', async () => {
+    const { shell, popup, panel } = await apart({ duvidas: pagesOf(() => [ask(1, { sha256: 'a'.repeat(64) }), ask(2)], 50) });
+    panel.byClass('dev-ask')[0]!.all().find((e) => e.tagName === 'BUTTON' && e.textContent.includes('Yes 1'))!.click();
+    popup.hide();
+    assert.equal(shell.waits(), 0);
+    assert.deepEqual(shell.answers, []);
+  });
+
+  it('the bar is told the window’s name, to bring it to the front; pressed, no second one is opened', async () => {
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1)], 50), outer: { draws: BAR } });
+    await shell.until(() => shell.reportedDev()?.waiting === 1, 'the report');
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true });
+    const panel = shell.panel()!;
+    by(panel, 'devAway').click();
+    const popup = shell.popups[0]!;
+    assert.deepEqual(shell.reportedDev(), { open: false, window: popup.win.name, waiting: 1 });
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true });
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev' });
+    assert.equal(popup.focused, 2);
+    assert.equal(shell.popups.length, 1);
+    popup.close();
+    assert.deepEqual(shell.reportedDev(), { open: true, waiting: 1 });
+    by(panel, 'devAway').click();
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: false });
+    assert.equal(shell.popups[1]!.win.closed, true);
+    assert.deepEqual(shell.reportedDev(), { open: false, waiting: 1 });
+    assert.equal(panel.shown, false);
+  });
+
+  it('with no bar, the corner button says where the panel is and brings it to the front', async () => {
+    const { shell, popup } = await apart();
+    const button = shell.button()!;
+    assert.equal(button.shown, true);
+    assert.match(button.textContent, /^Dev em outra janela/);
+    assert.match(button.getAttribute('aria-label')!, /^Dev: mostrar a janela do painel/);
+    button.click();
+    assert.equal(popup.focused, 1);
+    popup.close();
+    assert.equal(button.shown, false);
+    assert.equal(button.textContent.startsWith('Dev em outra'), false);
+    // A window that went without saying so: the button brings the panel back.
+    by(shell.panel()!, 'devAway').click();
+    shell.popups[1]!.win.closed = true;
+    assert.equal(shell.panel(), undefined);
+    button.click();
+    assert.equal(shell.panel()!.shown, true);
+    assert.equal(dock(shell), '420px');
+  });
+
+  it('taken away by the server, the window closes and keeps nothing of what it showed', async () => {
+    const { shell, popup, panel } = await apart();
+    delete shell.session.dev;
+    shell.event({ t: 'rewired', brokerGen: 4, caps: [], reason: 'files' });
+    await shell.until(() => popup.win.closed, 'the window to close');
+    assert.equal(popup.panel(), undefined);
+    assert.equal(panel.shown, false);
+    assert.equal(panel.byClass('dev-ask').length, 0);
+    assert.equal(dock(shell), '0px');
+  });
+
+  it('Esc does not close it; “Comentar na página” there says to go to the page, and Esc gives it up', async () => {
+    const { shell, popup, panel } = await apart({ views: fakeViews(), notes: () => json({ open: [], history: [], total: { open: 0, history: 0 }, write: 'yes', photos: false }) });
+    popup.key(ESC);
+    assert.equal(popup.win.closed, false);
+    shell.key(ESC);
+    assert.equal(popup.win.closed, false, 'nor does Esc in the page');
+    shell.fromPage({ __frame_ready: true });
+    by(panel, 'devComment').click();
+    const asked = (): Any => shell.toPage.filter((m) => m.__open_artifacts_notes).at(-1);
+    assert.equal(asked().on, true);
+    assert.match(told(panel), /janela da página/);
+    popup.key(ESC);
+    assert.equal(asked().on, false);
+    assert.equal(told(panel), '');
+    popup.key({ key: 'c', altKey: true, keyCode: 67, code: 'KeyC' });
+    assert.equal(asked().on, true);
+  });
+
+  it('narrow or wide, it fills its window; the page’s own width is nothing to it', async () => {
+    const { shell, popup, panel } = await apart();
+    shell.resize(500);
+    assert.equal(panel.shown, true);
+    assert.equal(by(panel, 'devClose').textContent, 'Voltar para o lado da página');
+    popup.resize(400);
+    assert.equal(panel.shown, true);
+    assert.equal(panel.style.width, '');
+    assert.equal(dock(shell), '0px');
   });
 });

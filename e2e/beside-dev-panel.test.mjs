@@ -90,7 +90,7 @@ describe('the comment views beside the Dev panel', { skip }, () => {
   }, { timeout: 120000 });
   after(async () => { try { await ctx.browser?.close(); } finally { await ctx.server?.close(); } });
 
-  for (const [name, right] of [['closed', 0], ['open', 420], ['open, at its widest', 720]]) {
+  for (const [name, right] of [['closed', 0], ['open', 420], ['open, at its widest here', 768]]) {
     const end = 1280 - right;
     it(`the panel ${name}: the names an @ opens are at the @, inside the page's area`, T, async () => {
       await dock(right);
@@ -245,7 +245,7 @@ describe('the cards of the Dev panel', { skip }, () => {
     await press('.dev-ask:nth-child(2) .dev-pick');
     const sizes = [];
     const tops = [];
-    for (const width of [320, 416, 560, 720]) {
+    for (const width of [320, 416, 560, 768]) {
       // The arrows take 24 px each: from the least width, up to this one.
       await run("document.getElementById('devEdge').focus()");
       while (await run("document.getElementById('devPanel').getBoundingClientRect().width") < width) await ctx.page.press('ArrowLeft');
@@ -275,7 +275,7 @@ describe('the cards of the Dev panel', { skip }, () => {
   it('what waits for the person is under the questions and counted with them, and the work has its own tab', T, async () => {
     await open();
     assert.equal(await run("document.querySelectorAll('.dev-count').length"), 0);
-    assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 5', 'Comentários', 'Andamento']);
+    assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 5', 'Comentários', 'Andamento', 'Plano']);
     assert.deepEqual(await run("[...document.querySelectorAll('.dev-group h3')].map(h => h.textContent)"), ['Esperando você (1)']);
     assert.ok(await run("document.querySelector('.dev-waits').getBoundingClientRect().top >= document.querySelector('.dev-list').getBoundingClientRect().bottom"), 'under the questions');
     await press('.dev-waits .dev-card');
@@ -284,14 +284,32 @@ describe('the cards of the Dev panel', { skip }, () => {
     await press('#devTab-andamento');
     await until("document.querySelectorAll('.dev-group').length === 4");
     assert.equal(await run('document.scrollingElement.scrollTop'), 0, 'only the list scrolled');
+    const heads = () => run("[...document.querySelectorAll('.dev-group h3')].map(h => h.textContent)");
+    assert.deepEqual(await heads(), ['Esperando você (1)', 'Fazendo (1)', 'Na fila (2)', 'Feito (6)']);
+    assert.equal(await run("[...document.querySelectorAll('.dev-group')].at(-1).querySelectorAll('.dev-card').length"), 0, 'what is done is folded');
+    assert.equal(await run("[...document.querySelectorAll('.dev-detail')].filter(d => d.getClientRects().length).length"), 0, 'and so is every text');
+    // Pressed beside its title, a card opens; on its text it stays open.
+    await press('.dev-group:nth-child(2) .dev-meta');
+    assert.equal(await run("document.querySelector('.dev-group:nth-child(2) .dev-detail').getClientRects().length"), 1);
+    await press('.dev-group:nth-child(2) .dev-detail');
+    assert.equal(await run("document.querySelector('.dev-group:nth-child(2) .dev-detail').getClientRects().length"), 1);
+    await press('.dev-group:nth-child(2) .dev-fold');
+    assert.equal(await run("document.querySelector('.dev-group:nth-child(2) .dev-detail').getClientRects().length"), 0);
     await shots(ctx.page, 'dev-cards-5-work.png');
-    const columns = "getComputedStyle([...document.querySelectorAll('.dev-group .dev-cards')].at(-1)).gridTemplateColumns.split(' ').length";
-    assert.equal(await run(columns), 1);
+    // A wide window has room for the four columns, once the panel is made wide.
+    await windowIs(1600);
     await run("document.getElementById('devEdge').focus()");
     await ctx.page.press('End');
-    assert.equal(await run(columns), 2, 'with room for two, one work beside the other');
+    await until("!!document.querySelector('.dev-board')");
+    assert.deepEqual(await heads(), ['Na fila (2)', 'Fazendo (1)', 'Esperando você (1)', 'Feito (6)']);
+    const lefts = await run("[...document.querySelectorAll('.dev-group')].map(g => { const r = g.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; })");
+    assert.equal(new Set(lefts.map(([, top]) => top)).size, 1, 'side by side');
+    assert.ok(lefts.every(([left], i) => !i || left > lefts[i - 1][0]), 'in that order');
+    assert.equal(await run("[...document.querySelectorAll('.dev-group')].at(-1).querySelectorAll('.dev-card').length"), 5, 'the last five done');
     assert.deepEqual(await run(OUT), []);
     await shots(ctx.page, 'dev-cards-5-work-wide.png');
+    await windowIs(1280);
+    await until("!document.querySelector('.dev-board')");
     await run("document.getElementById('devEdge').dispatchEvent(new MouseEvent('dblclick'))");
     await press('#devClose');
     assert.equal(await run("document.getElementById('devOpen').textContent"), 'Dev 5', 'the button says it too');

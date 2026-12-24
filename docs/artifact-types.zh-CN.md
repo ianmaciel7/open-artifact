@@ -2,7 +2,7 @@
 
 [English](artifact-types.md)
 
-Open Artifacts 内置了 **9 种 Artifact 类型**。每种类型都包含一套清晰的本地文件格式、一个专属交互式网页编辑器、锚定评论、版本历史、导出能力，以及一份独立的 skill（`artifact-types/<type>/SKILL.md`），让任何 AI Agent 都能按规范创建和修改它。唯一的例外是 `page`：Agent 整张写好的自由 HTML 页面，没有自己的编辑器和导出。
+Open Artifacts 内置了 **9 种 Artifact 类型**。每种类型都包含一套清晰的本地文件格式、一个专属交互式网页编辑器、锚定评论、版本历史、导出能力，以及一份独立的 skill（`artifact-types/<type>/SKILL.md`），让任何 AI Agent 都能按规范创建和修改它。唯一的例外是 `page`：Agent 整张写好的自由 HTML 页面，没有自己的编辑器和导出；在本机上每次发布都会保存一份页面文件的版本，由 `open-artifacts history <root>` 列出和恢复（页面上没有历史视图，托管站点也不保存）。
 
 ## 9 种内置类型一览
 
@@ -20,6 +20,8 @@ Open Artifacts 内置了 **9 种 Artifact 类型**。每种类型都包含一套
 
 Design 支持拖框评论。评论框随对应布局移动或缩放，Agent 可以读到留言时框内元素的摘要。
 它的版本历史还可以并排显示两个版本，每个版本都用自己的样式和设计令牌来画。
+
+Design 的画板可以在它的菜单里标为待评审或已通过，状态显示在标题旁边；通过后再改动，就显示为通过后已改动。Agent 能读到这个状态，也能把画板标为待评审，但从不标为通过。
 
 ### 不经 Agent 新建
 

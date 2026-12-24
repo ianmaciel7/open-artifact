@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { addExamples, checkFolder, childEnv, claimCheckout, claimFolder, freePort, howToSee, lockFolder, parseArgs, removeCheckout, report, runningServer, verifyCheckout } from './preview-pr.mjs';
+import { addExamples, checkFolder, childEnv, claimCheckout, claimFolder, freePort, howToSee, lockFolder, parseArgs, refPrefix, removeCheckout, report, runningServer, stepAlive, verifyCheckout } from './preview-pr.mjs';
 
 const PR = { number: 7, title: 'A change', body: '', headRefOid: 'abcdef0123456789', isCrossRepository: false, files: [] };
 
@@ -87,7 +87,7 @@ function git(cwd, ...args) {
 }
 
 /**
- * A real repository that is its own `origin`, with one "pull request" (7), and a harness that runs the script's
+ * A real repository that is its own `origin`, with two "pull requests" (7 and 8), and a harness that runs the script's
  * `main` against it in a process of its own: only `gh` and `npm` are stood in for.
  */
 function world() {
@@ -103,7 +103,7 @@ function world() {
   git(repo, 'add', '.');
   git(repo, 'commit', '--quiet', '-m', 'one');
   const head = git(repo, 'rev-parse', 'HEAD');
-  git(repo, 'update-ref', 'refs/pull/7/head', head);
+  for (const number of [7, 8]) git(repo, 'update-ref', `refs/pull/${number}/head`, head);
   git(repo, 'remote', 'add', 'origin', repo);
   const harness = path.join(base, 'harness.mjs');
   writeFileSync(
@@ -113,7 +113,16 @@ const pr = { number: 7, title: 't', body: '', headRefOid: ${JSON.stringify(head)
 const run = async (command, args, cwd, started) => {
   // A build as npm runs one: a process whose own child does the writing.
   if (process.env.T_STEP === 'real') return step(process.execPath, ['-e', ${JSON.stringify("require('node:child_process').spawn(process.execPath, ['-e', \"setInterval(() => require('node:fs').appendFileSync('ticks', 'x'), 20)\"], { stdio: 'inherit' }); setInterval(() => {}, 1000)")}], cwd, started);
-  if (process.env.T_STEP === 'leaves') return step(process.execPath, ['-e', ${JSON.stringify("require('node:child_process').spawn(process.execPath, ['-e', \"setInterval(() => require('node:fs').appendFileSync('ticks', 'x'), 20)\"], { stdio: 'ignore' }); setTimeout(() => process.exit(1), 500)")}], cwd, started);
+  // One that ends, well or badly, once the child it leaves behind writes.
+  // On Windows Node ends its own children with it, unless they are detached.
+  if (process.env.T_STEP === 'leaves' || process.env.T_STEP === 'succeeds') return step(process.execPath, ['-e', ${JSON.stringify("require('node:child_process').spawn(process.execPath, ['-e', \"setInterval(() => require('node:fs').appendFileSync('ticks', 'x'), 20); setTimeout(() => process.exit(), 20000)\"], { stdio: 'ignore', detached: process.platform === 'win32' }); setInterval(() => { if (require('node:fs').existsSync('ticks')) process.exit(Number(process.argv[1])); }, 20)")}, process.env.T_STEP === 'leaves' ? '1' : '0'], cwd, started);
+  // A build that succeeded, with something left that no signal ends (as one waiting on a dead disk).
+  if (process.env.T_STEP === 'stuck') {
+    const kill = process.kill;
+    let group;
+    process.kill = (pid, signal) => (pid === -group ? true : kill.call(process, pid, signal));
+    return step(process.execPath, ['-e', ''], cwd, (pid) => { group = pid ?? group; started(pid); });
+  }
   if (process.env.T_STEP === 'fail') throw new Error('the build broke');
   if (process.env.T_STEP === 'interrupt') { process.emit('SIGINT'); await new Promise((done) => setTimeout(done, 30000)); }
   if (process.env.T_STEP === 'wait') { console.log('BUILDING'); await new Promise((done) => setTimeout(done, 60000)); }
@@ -271,10 +280,72 @@ test('removeCheckout deletes the checkout of a folder the script made, and keeps
     assert.equal(removeCheckout(w.folder, w.repo), false);
     const { checkout, marker } = claimFolder(w.folder, w.repo);
     claimCheckout(w.folder);
-    mkdirSync(path.join(checkout, 'node_modules'), { recursive: true });
+    git(w.repo, 'worktree', 'add', '--quiet', '--detach', checkout);
+    mkdirSync(path.join(checkout, 'node_modules'));
     assert.equal(removeCheckout(w.folder, w.repo), true);
     assert.ok(!existsSync(checkout));
     assert.ok(existsSync(marker));
+  } finally {
+    await w.remove();
+  }
+});
+
+test('a checkout with files and no .git file is left alone, whatever the record of an earlier one says', async () => {
+  const w = world();
+  try {
+    const { checkout } = claimFolder(w.folder, w.repo);
+    claimCheckout(w.folder);
+    mkdirSync(checkout);
+    writeFileSync(path.join(checkout, 'notes.txt'), 'not committed');
+    for (const args of [['7', '--no-open'], ['--clean']]) {
+      const result = w.run(w.folder, args);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /no \.git file.*remove it by hand/);
+      assert.deepEqual(readdirSync(checkout), ['notes.txt']);
+    }
+    // An empty one holds nothing to lose.
+    rmSync(path.join(checkout, 'notes.txt'));
+    assert.equal(removeCheckout(w.folder, w.repo), true);
+  } finally {
+    await w.remove();
+  }
+});
+
+test('a checkout git cannot read is left alone', async () => {
+  const w = world();
+  try {
+    const { checkout } = claimFolder(w.folder, w.repo);
+    claimCheckout(w.folder);
+    mkdirSync(checkout);
+    writeFileSync(path.join(checkout, '.git'), `gitdir: ${path.join(w.repo, '.git/worktrees/gone')}\n`);
+    writeFileSync(path.join(checkout, 'notes.txt'), 'not committed');
+    assert.throws(() => removeCheckout(w.folder, w.repo), /git cannot read.*remove it by hand/);
+    assert.ok(existsSync(path.join(checkout, 'notes.txt')));
+  } finally {
+    await w.remove();
+  }
+});
+
+test('--clean forgets the commits fetched for its own folder only', async () => {
+  const w = world();
+  try {
+    const other = path.join(w.base, 'other-preview');
+    const failed = (folder, number) => assert.match(w.run(folder, [number, '--no-open'], { T_STEP: 'fail' }).stderr, /the build broke/);
+    const refs = () => git(w.repo, 'for-each-ref', '--format=%(refname)', 'refs/pr-preview/').split('\n').filter(Boolean);
+    failed(w.folder, '7');
+    const first = refs();
+    failed(w.folder, '8');
+    const own = refs();
+    // Another pull request, and one that both folders show.
+    failed(other, '8');
+    failed(other, '7');
+    const others = refs().filter((ref) => !own.includes(ref));
+    assert.equal(first.length, 1);
+    assert.equal(own.length, 2);
+    assert.equal(others.length, 2);
+    assert.match(w.run(w.folder, ['--clean']).stdout, /Removed/);
+    assert.deepEqual(refs(), others);
+    assert.ok(others.every((ref) => ref.startsWith(refPrefix(checkFolder(other, w.repo).root))));
   } finally {
     await w.remove();
   }
@@ -331,6 +402,24 @@ test('the lock is released when a step fails and when the run is interrupted', a
     assert.ok(!existsSync(path.join(w.folder, 'lock')));
   } finally {
     await w.remove();
+  }
+});
+
+test('the lock stays while a step still runs', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'oa-preview-'));
+  const windows = process.platform === 'win32';
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: !windows });
+  try {
+    const lock = lockFolder(root);
+    lock.step(child.pid);
+    lock.release();
+    assert.equal(JSON.parse(readFileSync(path.join(root, 'lock'), 'utf8')).step, child.pid);
+    lock.step(null);
+    lock.release();
+    assert.deepEqual(readdirSync(root), []);
+  } finally {
+    child.kill('SIGKILL');
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -441,7 +530,7 @@ test('stopping a build stops all it started before the lock is released', { skip
   }
 });
 
-test('a step that fails leaves nothing of it writing in the folder', { skip: process.platform === 'win32' }, async () => {
+test('a step that fails leaves nothing of it writing in the folder', async () => {
   const w = world();
   try {
     const result = w.run(w.folder, undefined, { T_STEP: 'leaves' });
@@ -451,6 +540,79 @@ test('a step that fails leaves nothing of it writing in the folder', { skip: pro
   } finally {
     await w.remove();
   }
+});
+
+test('a step that succeeds leaves nothing of it writing in the folder', async () => {
+  const w = world();
+  try {
+    await w.start(w.folder, 'Ready in', { T_STEP: 'succeeds' });
+    assert.equal(await ticking(w.folder), false);
+  } finally {
+    await w.remove();
+  }
+});
+
+// Cloudflare's build machine: nobody collects a process whose parent is gone, and signals still find its group.
+const noGroups = process.platform !== 'linux' ? 'only Linux lists processes in /proc' : spawnSync('setsid', ['true']).status !== 0 ? 'setsid is missing' : false;
+test('a step whose processes have all ended is over, also when nobody collects them', { skip: noGroups }, async (t) => {
+  // The outer shell becomes a `sleep` that never collects its child: the leader of a group of two.
+  const parent = spawn('sh', ['-c', 'setsid sh -c "$0" & exec sleep 60', 'sleep 60 & echo $$; exec sleep 60'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let group = 0;
+  try {
+    group = Number(await new Promise((done) => parent.stdout.once('data', done)));
+    assert.ok(group > 1);
+    const until = async (what, reached) => {
+      for (let tries = 0; !reached(); tries++) {
+        assert.ok(tries < 100, what);
+        await new Promise((done) => setTimeout(done, 50));
+      }
+    };
+    process.kill(group, 'SIGKILL');
+    await until('the leader did not end', () => / Z /.test(readFileSync(`/proc/${group}/stat`, 'utf8')));
+    assert.equal(stepAlive(group), true, 'the other process of the group still runs');
+    process.kill(-group, 'SIGKILL');
+    await until('a group of ended processes counts as running', () => !stepAlive(group));
+    try {
+      process.kill(-group, 0);
+    } catch {
+      t.skip('this machine collected the ended process, so the case could not be made');
+    }
+  } finally {
+    if (group > 1) {
+      try {
+        process.kill(-group, 'SIGKILL');
+      } catch {
+        // it has ended
+      }
+    }
+    parent.kill('SIGKILL');
+  }
+});
+
+// On Windows the system ends what a step started; there is no group to ask about.
+test('a step whose processes cannot be ended is not called done, and the folder stays locked until they are gone', { skip: process.platform === 'win32' }, async () => {
+  const w = world();
+  try {
+    const result = w.run(w.folder, undefined, { T_STEP: 'stuck' });
+    assert.equal(result.status, 1, result.stdout);
+    const { step: group } = JSON.parse(readFileSync(path.join(w.folder, 'lock'), 'utf8'));
+    assert.match(result.stderr, new RegExp(`still running \\(process group ${group}\\).*stays locked`));
+    assert.doesNotMatch(result.stdout, /Ready in/);
+    assert.ok(!existsSync(path.join(w.folder, 'installed')));
+    await w.start(w.folder, 'Ready in');
+  } finally {
+    await w.remove();
+  }
+});
+
+test('npm runs as a step, and what it prints is shown', () => {
+  const code = `import { step } from ${JSON.stringify(pathToFileURL(SCRIPT).href)};
+await step(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['config', 'get', 'prefix', '--no-audit'], ${JSON.stringify(tmpdir())});
+console.log('DONE');`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: childEnv() });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^\S.*[\s\S]*DONE/);
+  assert.notEqual(result.stdout.trim(), 'DONE');
 });
 
 test('a build that outlives a killed script still holds the folder', { skip: process.platform === 'win32' }, async () => {

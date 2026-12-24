@@ -24,6 +24,7 @@ import { bulkMoveOptions, type SelectionSubject } from '../selection.ts';
 import { usePage } from '../store.ts';
 import { since } from '../time.ts';
 import { Dialog } from './Dialog.tsx';
+import { ItemLink } from '../item-link.ts';
 import { sourceName } from '../folder-sharing.ts';
 import { contextMenuAnchor, ITEMS, Menu, NewTabItem, SubMenu, type MenuPoint } from './Menu.tsx';
 
@@ -251,6 +252,8 @@ export interface FolderItemProps {
   selected?: boolean;
   onSelect?(event: ReactMouseEvent<HTMLElement>): void;
   onToggleSelect?(): void;
+  /** Its address for a browser tab (the host's `newTabLink`): the card is a real link to it. None: a button. */
+  href?: string | null;
 }
 
 function folderMeta({ at, place, status, now, t }: Pick<FolderItemProps, 'at' | 'place' | 'status' | 'now' | 't'>): string {
@@ -294,7 +297,7 @@ const folderAria = (folder: PageFolder, place: string | undefined, t: Translate)
   place ? t('folder.labelIn', { name: folderLabel(folder, t), place }) : t('folder.label', { name: folderLabel(folder, t) });
 
 export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
-  const { folder, place, t, menuOpen, onOpen, onMenu, drag, cells, selected = false, onSelect, onToggleSelect } = props;
+  const { folder, place, t, menuOpen, onOpen, onMenu, drag, cells, selected = false, onSelect, onToggleSelect, href } = props;
   const name = folderLabel(folder, t);
   return (
     <li
@@ -307,18 +310,13 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
       {...drag.target(folder.id)}
       onContextMenu={(event) => onMenu(folder, ...contextMenuAnchor(event))}
     >
-      <button
-        type="button"
+      <ItemLink
+        href={href}
         className="oa-card oa-folder-card"
         aria-label={folderAria(folder, place, t)}
-        onClick={(event) => {
-          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
-            event.preventDefault();
-            onSelect(event);
-            return;
-          }
-          onOpen(folder);
-        }}
+        disabled={false}
+        onOpen={() => onOpen(folder)}
+        {...(onSelect ? { onSelect } : {})}
       >
         <span className="oa-folder-cells" aria-hidden="true">
           {cells.map((cell, i) => (
@@ -335,7 +333,7 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
             </span>
           </span>
         </span>
-      </button>
+      </ItemLink>
       {onToggleSelect && (
         <button
           type="button"
@@ -359,7 +357,7 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
 }
 
 export function FolderRow(props: FolderItemProps) {
-  const { folder, place, t, menuOpen, onOpen, onMenu, drag, selected = false, onSelect, onToggleSelect } = props;
+  const { folder, place, t, menuOpen, onOpen, onMenu, drag, selected = false, onSelect, onToggleSelect, href } = props;
   const name = folderLabel(folder, t);
   return (
     <li
@@ -372,18 +370,13 @@ export function FolderRow(props: FolderItemProps) {
       {...drag.target(folder.id)}
       onContextMenu={(event) => onMenu(folder, ...contextMenuAnchor(event))}
     >
-      <button
-        type="button"
+      <ItemLink
+        href={href}
         className="oa-row"
         aria-label={folderAria(folder, place, t)}
-        onClick={(event) => {
-          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
-            event.preventDefault();
-            onSelect(event);
-            return;
-          }
-          onOpen(folder);
-        }}
+        disabled={false}
+        onOpen={() => onOpen(folder)}
+        {...(onSelect ? { onSelect } : {})}
       >
         <FolderMark />
         <span className="oa-name">{name}</span>
@@ -391,7 +384,7 @@ export function FolderRow(props: FolderItemProps) {
           {folderMeta(props)}
           <AccessMark access={props.access} status={props.status} t={t} />
         </span>
-      </button>
+      </ItemLink>
       <div className="oa-row-tools">
         {onToggleSelect && (
           <button

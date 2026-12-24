@@ -13,7 +13,7 @@ import { gzipSync } from 'node:zlib';
 import { archiveEntries, writeZip } from '@openartifactsai/type-server';
 import { tarGz } from '../../server-sdk/test/tar-fixture.ts';
 import { importArtifactArchive } from '../src/node/host.ts';
-import { after, before, describe, it, test } from 'node:test';
+import { after, before, describe, it, test, type TestContext } from 'node:test';
 import { parseConfig } from '../src/core/config.ts';
 import { parseMcpConfig } from '../src/core/mcp/config.ts';
 import { McpStore } from '../src/core/mcp/store.ts';
@@ -502,7 +502,7 @@ describe('MCP tools', () => {
     const driver = host.catalog.driver;
     const run = driver.run.bind(driver);
     const blocked = t.mock.method(driver, 'run', async (...args: Parameters<typeof run>) => {
-      if (args[0].includes('INSERT INTO mcp_seen')) throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row write limit.");
+      if (/(INSERT INTO|UPDATE) mcp_seen/.test(args[0])) throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row write limit.");
       return run(...args);
     });
     const result = await host.tool(adaToken, 'Artifact', { action: 'read', url, path: 'index.html' });
@@ -556,6 +556,54 @@ describe('MCP tools', () => {
     assert.ok(!(await tool({ action: 'publish', files: { 'index.html': '<h1>Mine</h1>' } })).error);
     release();
     assert.ok(!(await slow).error);
+    assert.equal((await tool({ action: 'read', path: 'index.html' })).changed_files, undefined, 'its own write is not a change by someone else');
+  });
+
+  /** Runs `meanwhile` once, just before the first statement on `mcp_seen` that `call` ("get" or "run") sends. */
+  const beforeSeen = (t: TestContext, call: 'get' | 'run', meanwhile: () => Promise<void>): (() => boolean) => {
+    const driver = host.catalog.driver;
+    const real = driver[call].bind(driver) as (...args: unknown[]) => Promise<unknown>;
+    let done = false;
+    t.mock.method(driver, call, async (...args: unknown[]) => {
+      if (!done && /(FROM|INTO|UPDATE) mcp_seen\b/.test(String(args[0]))) {
+        done = true;
+        await meanwhile();
+      }
+      return real(...args);
+    });
+    return () => done;
+  };
+
+  for (const known of [true, false]) {
+    it(`a publish that lands just before a slow read records what it saw stays recorded (${known ? 'a record existed' : 'no record yet'})`, async (t) => {
+      const artifact = await host.artifact(ada, { 'index.html': '<h1>Original</h1>' });
+      const url = `open-artifacts://artifact/${artifact.id}`;
+      const tool = (args: Record<string, unknown>) => host.tool(adaToken, 'Artifact', { url, ...args });
+      if (known) await tool({ action: 'read', path: 'index.html' });
+      await writeFile(join(host.dataDir, 'artifacts', artifact.id, 'index.html'), '<h1>By a person</h1>');
+      const raced = beforeSeen(t, 'run', async () => {
+        assert.ok(!(await tool({ action: 'publish', files: { 'index.html': '<h1>Mine</h1>' }, if_match: { 'index.html': '*' } })).error);
+      });
+      const slow = await tool({ action: 'read', path: 'index.html' });
+      assert.ok(raced());
+      assert.equal(slow.content, '<h1>By a person</h1>');
+      assert.deepEqual(slow.changed_files, known ? ['index.html'] : undefined, 'the change it did find is still told');
+      assert.doesNotMatch(JSON.stringify(slow.notes ?? []), /quota/);
+      assert.equal((await tool({ action: 'read', path: 'index.html' })).changed_files, undefined, 'its own write is not a change by someone else');
+      assert.ok(!(await tool({ action: 'publish', files: { 'index.html': '<h1>Mine again</h1>' } })).error, 'nor a conflict');
+    });
+  }
+
+  it('a publish that lands while a read lists the files is not taken back by that list', async (t) => {
+    const artifact = await host.artifact(ada, { 'index.html': '<h1>Original</h1>' });
+    const url = `open-artifacts://artifact/${artifact.id}`;
+    const tool = (args: Record<string, unknown>) => host.tool(adaToken, 'Artifact', { url, ...args });
+    await tool({ action: 'read', path: 'index.html' });
+    const raced = beforeSeen(t, 'get', async () => {
+      assert.ok(!(await tool({ action: 'publish', files: { 'index.html': '<h1>Mine</h1>' }, if_match: { 'index.html': '*' } })).error);
+    });
+    assert.ok(!(await tool({ action: 'read' })).error);
+    assert.ok(raced());
     assert.equal((await tool({ action: 'read', path: 'index.html' })).changed_files, undefined, 'its own write is not a change by someone else');
   });
 

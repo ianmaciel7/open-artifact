@@ -162,6 +162,10 @@ workflow runs the E2E suites on pull requests or pushes; they need Chrome. Linux
 suites also need `cd deploy/cloudflare && npm ci`; without it they skip, and `npm run e2e` lists them after its totals
 with the reason.
 
+Cloudflare's Workers Builds also sets `CI=true`, and has no browser. A test that fails without Chrome when `CI` is set, so that it
+cannot go quiet in GitHub Actions, skips when `WORKERS_CI` is set too; otherwise it stops every production release
+(`deploy/cloudflare/RELEASE-VALIDATION.md`). `npm test` includes the release gate's own tests, `deploy/cloudflare/*.test.mjs`.
+
 Two more workflows keep issues and pull requests tied together (the rule is in `AGENTS.md`). Issue branch
 (`.github/workflows/issue-branch.yml`, `scripts/issue-branch.mjs`) creates a linked `issue/N-…` branch from `main` when
 the owner, a member or a collaborator opens an issue, or by hand for any issue number. Linked issue

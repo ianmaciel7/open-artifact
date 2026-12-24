@@ -36,11 +36,13 @@ export const designHistory = createHistory<VersionPreview>({
   settle,
   async loadPreview(history, n) {
     // The newest version can grow while it is read: then it is read again, so its parts belong together.
+    // One still growing, or with a file that cannot be read, on the third try is not shown.
     for (let tries = 1; ; tries++) {
       const files = await history.files(n);
       const preview = await readVersion(history, n, files).catch((error: unknown) => (tries < 3 ? null : Promise.reject(error)));
       const state = JSON.stringify(await history.files(n));
-      if (preview && (state === preview.state || tries >= 3)) return preview;
+      if (preview && state === preview.state) return preview;
+      if (tries >= 3) throw new Error('it kept changing while it was read');
     }
   },
 });
@@ -50,10 +52,10 @@ async function readVersion(history: HistoryCapability, n: number, files: FileLis
   const canvas = normalizeCanvas(canvasText ? JSON.parse(canvasText) : {});
   // Artboards on the canvas of that version (their sources load in parallel).
   const paths = Object.keys(canvas.boards).filter((path) => files[artifactPath(path)]);
-  const texts = await Promise.all(paths.map((path) => history.read(n, artifactPath(path)).catch(() => null)));
+  const texts = await Promise.all(paths.map((path) => history.read(n, artifactPath(path))));
   const boards: Record<string, string> = {};
   paths.forEach((path, i) => {
-    if (texts[i] != null) boards[path] = texts[i]!;
+    boards[path] = texts[i]!;
   });
   const drawn = Object.entries(files).filter(([path]) => path.startsWith('project/') && path !== 'project/canvas.json');
   return { n, state: JSON.stringify(files), assets: JSON.stringify(drawn.filter(([path]) => !path.endsWith('.dc.html'))), parts: JSON.stringify(drawn), canvas, boards };

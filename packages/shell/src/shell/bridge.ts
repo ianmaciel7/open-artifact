@@ -250,26 +250,46 @@ export function command(cmd: ChromeCommand): void {
 export const DEV_BUTTON = 'data-shell-dev';
 
 /**
+ * Brings the Dev panel's own window, which the page opened, to the front. Opening a window by the name it has shows that
+ * one and loads nothing in it. A name that is gone makes an empty window instead: closed at once, and the page, asked
+ * for its panel, has it beside itself again.
+ */
+function frontDevWindow(name: string): void {
+  const win = window.open('', name);
+  try {
+    if (win && !win.document.getElementById('devPanel')) win.close();
+  } catch {
+    // Of the page's origin, not of this one: the panel's window.
+  }
+}
+
+/**
  * Opens or closes the page's Dev panel (the bar's Dev button). Opening hands the keyboard focus to the page's frame,
  * where the panel takes it; the panel gives it back with `dev_refocus` when it closes with the focus in it.
  * The Chat pane closes for it: the two together would leave the page little room. `pointer`: the button was clicked,
  * not pressed from the keyboard, so the panel needs no ring around it to show where the focus went.
+ * A panel in a browser window of its own takes no room here: the Chat pane stays, and that window comes to the front.
  */
 export function showDev(open: boolean, pointer = false): void {
-  if (!useShell.getState().report.dev) return;
-  if (open) useShell.getState().setAskOpen(false);
+  const { dev } = useShell.getState().report;
+  if (!dev) return;
+  const takesRoom = open && !dev.window;
+  if (open && dev.window) frontDevWindow(dev.window);
+  if (takesRoom) useShell.getState().setAskOpen(false);
   command({ cmd: 'dev', open, ...(pointer ? { pointer } : {}) });
-  if (open) frame?.focus();
+  if (takesRoom) frame?.focus();
 }
 
 /**
  * Keeps the Dev panel and the Chat pane from being open together, each of which takes its room from the page: the Chat
  * pane opening closes the panel. A panel that opens without the button only came back with the page, as it was left:
- * it closes a Chat pane that opened by itself, and gives way to one the person (or the address) opened.
+ * it closes a Chat pane that opened by itself, and gives way to one the person (or the address) opened. One that comes
+ * back from a window of its own, where the Chat pane could be open too, was brought back by the person: it has the room.
  */
 function keepOneOpen(state: ReturnType<typeof useShell.getState>, before: ReturnType<typeof useShell.getState>): void {
   // With no bar the Chat pane is not drawn, whatever the store says of it.
   if (state.barHidden || !state.askOpen || !state.report.dev?.open) return;
+  if (before.askOpen && before.report.dev?.window) return state.setAskOpen(false);
   if (!before.askOpen || state.askByPerson) {
     // Once for each of the two that opened, not for every report meanwhile.
     if (!before.askOpen || !before.report.dev?.open) command({ cmd: 'dev', open: false });

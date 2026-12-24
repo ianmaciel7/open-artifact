@@ -1322,6 +1322,27 @@ conflict merged and retried, and each `files` change event read and merged in pl
   and merges them as pushed changes. A failed listing or read leaves the project as it is. The camera, the selection
   and open drafts stay; the Shell's Refresh still reloads the frame.
 
+## A page's versions (`page-history.ts`)
+
+A `page` has no editor, so the daemon keeps its versions: each `Artifact publish` to a page with `url` first records
+what changed on disk since the last version (the agent's own edits; the files as they were, when the history begins),
+then what the publish wrote (`packages/daemon/src/tools.ts`, `catchUpPage` and `recordPage`). They go to
+`<root>/history/` through the same store the type server keeps an editor's versions with
+(`packages/server-sdk/src/history.ts`, re-exported by `packages/type-server/src/history.ts`), with no joining: one
+publish, one version. Only the page's own files are tracked, never what a page may not write (`db/`, `history/`,
+`_…`, dot files, `comments.json`), so a restore never rewinds its database. `open-artifacts history <root>`
+(`packages/daemon/src/cli-history.ts`) lists, shows and restores them on disk, without the daemon; a restore is
+recorded as a version of its own and the open views reload on the file change. A restore stages the new bytes in a
+hidden folder of the page, moves aside what it removes (removals first, so a disk that ignores case cannot lose a file
+renamed only in case) and what it replaces, then moves the new files in and records the version; a failure up to the record puts back
+what was moved. After the record, removing the staging folder is cleanup only: if it fails, the restore stands and
+`restorePage` returns a `warning` naming the folder (the command prints it on stderr and exits 0). A capture tells a
+file that is gone (`ENOENT`) from one it cannot read (`EACCES`, `EIO`): the latter throws before anything is recorded,
+so an unreadable file is never taken for a deleted one; the publish logs it and goes on, and the command refuses to
+restore over files it could not keep first. A page's zip (`archiveEntries` in `packages/server-sdk/src/zip.ts`: the download and the publish)
+leaves its `history/` out. Keeping a version never fails the
+publish. Not recorded: the page's own `artifact.publish` in the browser, and pages on a hosted site.
+
 ## Sharing to the web (`webshare`)
 
 One artifact gets a read-only link at a share service: the official one (`https://open-artifacts.ai`) or another site
@@ -1616,14 +1637,19 @@ reports by then is the new one.
 Between the Shell and its framed page, `bridge.ts` speaks the chrome messages of the same file (`chrome_hello`,
 `chrome_report`, `chrome_cmd`). The page's Dev panel (server-sdk `frame/dev.ts`, drawn by the frame's inner shell)
 has its button in the Shell's bar: a Shell that names `dev` in `chrome_hello`'s `draws` shows it while the report has
-`dev: {open, waiting?}` (`waiting`: how much waits there for the owner), opens and closes the panel with `chrome_cmd {cmd: 'dev', open}`, and takes the focus back when the page
+`dev: {open, window?, waiting?}` (`waiting`: how much waits there for the owner; `window`: the name of the browser window the panel is in, when it has its own), opens and closes the panel with `chrome_cmd {cmd: 'dev', open}`, and takes the focus back when the page
 sends `dev_refocus`. The inner shell docks the panel beside the page itself (`layoutDev` in `client/shell.ts`): the room it
 takes is two custom properties of its document, `--dock-left` and `--dock-right`, that the page's frame, the comment views
 (`#comments-ui`) and everything else it draws over the page keep to, so a point of the page stays where its frame says.
-How the person has it is kept in that origin's `localStorage` (`open-artifacts.dev-panel.<id>`). `keepOneOpen` in
+How the person has it is kept in that origin's `localStorage` (`open-artifacts.dev-panel.<id>`). `openDevWindow` in the same file moves the
+panel's element into an empty window (`about:blank`) of the shell's origin and goes on running it from here: one panel, one
+state, one event stream. It does not open the frame's own address, which on a site holds the viewer's page token; code of
+the panel asks `devView()` and `devActive()` for the window and the focus, not `window` and `document`. The Shell's button
+brings that window to the front by its name (`report.dev.window`, `frontDevWindow` in `bridge.ts`): a browser raises a window
+only for the document that was pressed. `keepOneOpen` in
 `bridge.ts` closes the Chat pane or the panel when the other opens; on a page with the panel the Chat draft
 outlives its pane (`ask-draft.ts`). The button only places the panel; who may read and answer is the frame server's rule
-(`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`; the owner's notes, `frame/dev-notes.ts`:
+(`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`; the Plano tab reads `GET api/frame/dev/plano`, which `planOf` in `frame/dev.ts` makes of the `andamento` and `duvidas` documents; the owner's notes, `frame/dev-notes.ts`:
 `GET` and `POST api/frame/dev/notes`). The notes' pins, box and card on the page are the
 comment views (`client/comments-ui/main.tsx`) mounted a second time, in `#notes-ui`: the shell tells the page which places
 to follow and whether the next click is one (`__open_artifacts_notes`), and the page answers with `__open_artifacts_note_at`

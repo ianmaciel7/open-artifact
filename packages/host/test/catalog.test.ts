@@ -596,6 +596,36 @@ test('outbox: wakes an MCP connection takes as events, in one claim, are its log
   assert.equal(await store.eventsSeqNow(), seq2);
 });
 
+test('mcp_seen: a read confirms its file list only over the record it started from', async () => {
+  const me = await owner('Seen');
+  const store = new McpStore(catalog, () => clock);
+  const art = (await catalog.createArtifact({ type: 'whiteboard', title: 'Seen once', ownerUser: me })).id;
+  const none = await store.seenRecord('tok_s', art);
+  assert.deepEqual(none, { raw: null, files: null });
+  assert.equal(await store.sawForRead('tok_s', art, { a: '1' }, none), 'tracked');
+  // Another call recorded first: a read that started with no record, or with an older one, leaves it.
+  assert.equal(await store.sawForRead('tok_s', art, { a: '0' }, none), 'superseded');
+  const first = await store.seenRecord('tok_s', art);
+  await store.saw('tok_s', art, { a: '3' });
+  assert.equal(await store.sawForRead('tok_s', art, { a: '2' }, first), 'superseded');
+  assert.deepEqual(await store.seen('tok_s', art), { a: '3' });
+  // From the current record it is written; another token's record is its own.
+  await store.saw('tok_t', art, { a: '3' });
+  const current = await store.seenRecord('tok_s', art);
+  assert.equal(await store.sawForRead('tok_s', art, { a: '4', b: '1' }, current), 'tracked');
+  assert.deepEqual(await store.seen('tok_s', art), { a: '4', b: '1' });
+  assert.deepEqual(await store.seen('tok_t', art), { a: '3' });
+  // A record that cannot be read is replaced, and one deleted meanwhile does not come back.
+  await catalog.driver.run('UPDATE mcp_seen SET files_json = ? WHERE token_id = ?', ['not json', 'tok_s']);
+  const broken = await store.seenRecord('tok_s', art);
+  assert.deepEqual(broken, { raw: 'not json', files: null });
+  assert.equal(await store.sawForRead('tok_s', art, { a: '5' }, broken), 'tracked');
+  const last = await store.seenRecord('tok_s', art);
+  await catalog.driver.run('DELETE FROM mcp_seen WHERE token_id = ?', ['tok_s']);
+  assert.equal(await store.sawForRead('tok_s', art, { a: '6' }, last), 'superseded');
+  assert.equal(await store.seen('tok_s', art), null);
+});
+
 test('outbox: a webhook subscription reserves wakes, confirms, declines and gives them back; one delivery at a time', async () => {
   const me = await owner('Hooks');
   const store = new McpStore(catalog, () => clock);

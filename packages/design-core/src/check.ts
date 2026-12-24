@@ -21,6 +21,7 @@ import {
 import { checkFidelityContract } from './fidelity.ts';
 import { droppedNoteCss } from './note-css.ts';
 import { droppedNoteMedia } from './note-media.ts';
+import { checkBoardReview } from './review.ts';
 import { checkDesignSections, danglingSectionMembers } from './sections.ts';
 
 /** A finding tied to a file. */
@@ -107,6 +108,7 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
     if (entry?.print !== undefined && entry.print !== 'flow' && entry.print !== 'fixed') add('canvas.json', 'error', `Board "${path}" print must be "flow" or "fixed".`);
     if (entry?.paper !== undefined && entry.paper !== 'letter' && entry.paper !== 'a4') add('canvas.json', 'error', `Board "${path}" paper must be "letter" or "a4".`);
     if (entry?.locked !== undefined && typeof entry.locked !== 'boolean') add('canvas.json', 'error', `Board "${path}" locked must be true or false.`);
+    if (entry && typeof entry === 'object') for (const finding of checkBoardReview(path, entry, files.get(path))) add('canvas.json', finding.level, finding.message);
     if (Array.isArray(entry?.guides) && entry.guides.length > MAX_GUIDES) add('canvas.json', 'error', `Board "${path}" has more than ${MAX_GUIDES} guides.`);
     if (!order.includes(path)) add('canvas.json', 'error', `Board "${path}" is missing from "order".`);
   }

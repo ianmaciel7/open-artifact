@@ -866,6 +866,7 @@ export function normalizeReport(raw: unknown): ChromeReport {
   if (Array.isArray(raw.peers)) out.peers = peersOf(raw.peers);
   if (isRecord(raw.dev) && typeof raw.dev.open === 'boolean') {
     out.dev = { open: raw.dev.open };
+    if (typeof raw.dev.window === 'string' && /^dev-\w{20}$/.test(raw.dev.window)) out.dev.window = raw.dev.window;
     const waiting = raw.dev.waiting;
     if (typeof waiting === 'number' && Number.isSafeInteger(waiting) && waiting > 0) out.dev.waiting = waiting;
   }
