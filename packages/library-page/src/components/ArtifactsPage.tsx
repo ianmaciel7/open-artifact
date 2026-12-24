@@ -41,7 +41,7 @@ import { ChangelogFooter, ChangelogView, closeChangelog, useChangelog, VersionBa
 import { UpdatePanel } from '../updates.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
 import { composing, Dialog } from './Dialog.tsx';
-import { contextMenuAnchor, Menu, SubMenu, type MenuPoint } from './Menu.tsx';
+import { contextMenuAnchor, Menu, NewTabItem, SubMenu, type MenuPoint } from './Menu.tsx';
 import { AccessBadge, BulkMoveDialog, DragPill, FolderCard, FolderDeleteDialog, FolderDescribeDialog, FolderInstructions, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
 import { FolderSharingDialog } from './FolderSharing.tsx';
 import { FolderStrips } from './FolderStrips.tsx';
@@ -273,6 +273,7 @@ function ActionsMenu({
   onExtra,
   canDuplicate = false,
   canCopyArtifact = false,
+  newTabHref,
   move,
   inFolder,
 }: {
@@ -288,6 +289,8 @@ function ActionsMenu({
   canDuplicate?: boolean;
   /** Copy artifact to internal clipboard for pasting into a folder or root. */
   canCopyArtifact?: boolean;
+  /** The artifact's own address, where the host has one a browser tab can open. */
+  newTabHref?: string | null;
   /** Move to, with the host's folders: a panel beside the menu, or a dialog on a narrow page. */
   move?: { narrow: boolean; panel: ReactNode; openDialog(): void };
   /**
@@ -335,6 +338,7 @@ function ActionsMenu({
         return true;
       }}
     >
+      {newTabHref && <NewTabItem href={newTabHref} label={t('action.openNewTab')} anchor={anchor} onClose={onClose} onEnter={() => setOpen(null)} />}
       {item('pin', ICON.pin, t(artifact.pinned ? 'action.unpin' : 'action.pin'), 'P')}
       {acts.rename && item('rename', ICON.rename, t('action.rename'), 'R')}
       {item('copy', ICON.link, t('action.copy'), 'C')}
@@ -1157,6 +1161,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const folderAt = usePage((s) => (hasFolders ? s.folder : null));
   const folderDialog = usePage((s) => s.folderDialog);
   const folderLinks = usePage((s) => s.folderLinks);
+  const newTabLink = usePage((s) => s.newTabLink);
   const folderShare = usePage((s) => s.folderShare);
   const moveConfirm = usePage((s) => s.moveConfirm);
   const localFolders = usePage((s) => s.localFolders);
@@ -2323,6 +2328,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           t={t}
           onClose={closePopup}
           extra={cardActions}
+          newTabHref={actionsFor.openable ? newTabLink({ kind: 'artifact', id: actionsFor.id }) : null}
           canDuplicate={canDuplicateArtifact(actionsFor)}
           canCopyArtifact={canCopyArtifactFor(actionsFor)}
           {...(inFolderActs(actionsFor) ? { inFolder: inFolderActs(actionsFor)! } : {})}
@@ -2417,6 +2423,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           t={t}
           pinToSidebar={pinToSidebar}
           links={folderLinks}
+          newTabHref={newTabLink({ kind: 'folder', id: folderFor.id })}
           share={folderShare}
           local={localFolders}
           pasteLabel={

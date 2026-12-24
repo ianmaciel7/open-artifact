@@ -176,6 +176,8 @@ export interface PageState {
   said: string;
   /** The host has a link to a folder ({@link PageHost.folderLink}): its menu offers Copy link. */
   folderLinks: boolean;
+  /** The address a new browser tab opens for this ({@link PageHost.newTabLink}); none: its menu does not offer it. */
+  newTabLink(what: MoveSubject): string | null;
   /** The host shares folders ({@link PageHost.shareFolder}): a folder that can be shared offers Share. */
   folderShare: boolean;
   /** The move waiting for the person to agree to what it changes, while its dialog is open. */
@@ -350,6 +352,8 @@ export interface PageHost {
   create(type?: { id: string; title: string }, into?: string | null): void;
   /** A folder's link, for its Copy link; none (or null) where the host has none. */
   folderLink?(id: string): string | null;
+  /** The address of an artifact or folder for a new browser tab; absent or null where there are no browser tabs. */
+  newTabLink?(what: MoveSubject): string | null;
   /**
    * Shows the host's own dialog that shares a folder (a site's library). With it, a folder the person may share (its
    * `can` has `share`) or one already shared offers Share in its menu and on its page; without it, neither shows.
@@ -677,6 +681,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       folderDialog: null,
       said: '',
       folderLinks: typeof host.folderLink === 'function',
+      newTabLink: (what) => host.newTabLink?.(what) ?? null,
       folderShare: typeof host.shareFolder === 'function' || typeof api.folders?.call === 'function',
       moveConfirm: null,
       localFolders: typeof api.folders?.call === 'function',
