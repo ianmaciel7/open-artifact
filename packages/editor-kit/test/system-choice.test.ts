@@ -118,6 +118,20 @@ test('storage that is blocked or throws: the editor carries on without rememberi
   assert.equal(throwing.read(['acme']), null);
 });
 
+test('a read that fails for a moment keeps the saved choice for the next read', () => {
+  const device = deviceStorage();
+  systemChoiceMemory('art_1', () => device).write(acme);
+  // Reading throws for a moment (the browser briefly denies it) while removing still works.
+  const getItem = device.getItem;
+  device.getItem = () => {
+    throw new DOMException('denied', 'SecurityError');
+  };
+  assert.equal(systemChoiceMemory('art_1', () => device).read(['acme']), null, 'unreadable: the default applies for now');
+  assert.equal(device.entries.has(systemChoiceKey('art_1')), true, 'but the key is kept');
+  device.getItem = getItem;
+  assert.deepEqual(systemChoiceMemory('art_1', () => device).read(['acme']), acme, 'once readable again, the choice is back');
+});
+
 test('a full storage keeps the earlier choice rather than failing', () => {
   const device = deviceStorage();
   systemChoiceMemory('art_1', () => device).write(acme);

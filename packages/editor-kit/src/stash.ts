@@ -16,9 +16,20 @@ export function stashFresh(at: number, now: number): boolean {
   return now - at <= STASH_KEEP_MS && at <= now + 60_000;
 }
 
+/**
+ * What reading a stored value found: a usable `value`; nothing under the key
+ * (`absent`); something `parse` or `JSON.parse` refuses (`invalid`); or storage
+ * that is missing or threw on the read (`unavailable`), which says nothing about
+ * what is stored.
+ */
+export type StoredJsonRead<T> = { kind: 'value'; value: T } | { kind: 'absent' } | { kind: 'invalid' } | { kind: 'unavailable' };
+
 /** A stored JSON value under one key, every access guarded. */
 export interface StoredJson<T> {
+  /** The value, or `null` whatever the reason there is none. */
   read(): T | null;
+  /** The value, or why there is none, for a caller that treats those reasons differently. */
+  readResult(): StoredJsonRead<T>;
   /** Writes `value`; `null` clears. */
   write(value: T | null): void;
   clear(): void;
@@ -37,17 +48,31 @@ export function storedJson<T>(key: string, parse: (value: unknown) => T | null, 
       // Unavailable: nothing to clear.
     }
   };
+  const readResult = (): StoredJsonRead<T> => {
+    let raw: string | null;
+    try {
+      // A stash an older version left under its key (`open-artifact-design:recovery:…`) moves to this one first.
+      adoptLegacyBrowserStorage();
+      const device = storage();
+      if (!device) return { kind: 'unavailable' };
+      raw = device.getItem(key);
+    } catch {
+      return { kind: 'unavailable' };
+    }
+    if (raw === null) return { kind: 'absent' };
+    try {
+      const value = raw ? parse(JSON.parse(raw)) : null;
+      return value === null ? { kind: 'invalid' } : { kind: 'value', value };
+    } catch {
+      return { kind: 'invalid' };
+    }
+  };
   return {
     read() {
-      try {
-        // A stash an older version left under its key (`open-artifact-design:recovery:…`) moves to this one first.
-        adoptLegacyBrowserStorage();
-        const raw = storage()?.getItem(key);
-        return raw ? parse(JSON.parse(raw)) : null;
-      } catch {
-        return null;
-      }
+      const result = readResult();
+      return result.kind === 'value' ? result.value : null;
     },
+    readResult,
     write(value) {
       if (value === null) return clear();
       try {

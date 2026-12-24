@@ -1,15 +1,19 @@
 /**
  * Which design system the person chose for an artifact, remembered on this
  * device (#60): in the browser's `localStorage`, one key per artifact, never
- * on the server and never in the artifact's files, so another device or
- * another person starts from the default. Two artifacts never share a choice.
+ * on the server and never in the artifact's files, so another device, or
+ * another browser profile on this one, starts from the default; anyone using
+ * the same browser profile sees the same choice. Two artifacts never share a
+ * choice.
  *
  * A choice is one installed system (by its namespace, the folder under
  * `project/ds/`) or **No design system**; no stored choice means the default
  * applies. A choice whose system is no longer installed reads as the default
  * and its key is dropped, so installing that system again later does not
  * bring it back. Storage that is missing, full or blocked reads as no choice
- * and ignores writes: the editor carries on without remembering.
+ * and ignores writes: the editor carries on without remembering. A read that
+ * fails (storage blocked for a moment) never drops the key, so the choice is
+ * back once storage reads again.
  * Pure (no DOM).
  */
 
@@ -43,7 +47,8 @@ export interface SystemChoiceMemory {
    * `designSystems` records, including a copy that failed to read, so a copy
    * that is being fixed keeps its choice). Call it once those records are
    * loaded. `null`: nothing chosen, or the chosen system is no longer installed
-   * (its key is then dropped), or storage is unavailable; the default applies.
+   * or the stored value is not a choice (its key is then dropped), or storage
+   * cannot be read (its key is kept); the default applies.
    */
   read(installed: readonly string[]): SystemChoice | null;
   /** Remembers `choice`; `null` forgets it (back to the default). */
@@ -55,9 +60,15 @@ export function systemChoiceMemory(artifactId: string, storage: () => Storage | 
   const stored = storedJson(systemChoiceKey(artifactId), parseSystemChoice, storage);
   return {
     read(installed) {
-      const choice = stored.read();
-      if (choice && (choice.kind === 'none' || installed.includes(choice.namespace))) return choice;
-      // Nothing usable: a stale or unreadable value goes, so it cannot come back later.
+      const result = stored.readResult();
+      // Nothing stored, or storage that cannot be read right now: the default applies and the key stays as it is,
+      // so a choice behind a read that failed for a moment comes back once storage reads again.
+      if (result.kind === 'absent' || result.kind === 'unavailable') return null;
+      if (result.kind === 'value') {
+        const choice = result.value;
+        if (choice.kind === 'none' || installed.includes(choice.namespace)) return choice;
+      }
+      // A value that is not a choice, or names a system no longer installed, goes, so it cannot come back later.
       stored.clear();
       return null;
     },
