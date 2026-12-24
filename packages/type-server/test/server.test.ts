@@ -548,7 +548,7 @@ describe('type server', () => {
     const list = (await (await call('/__open-artifacts/actions')).json()) as { actions: { name: string }[] };
     assert.deepEqual(
       list.actions.map((a) => a.name),
-      ['check', 'upload', 'context', 'asking', 'snapshot', 'show', 'read', 'update', 'refresh', 'batch', 'widget', 'info', 'export', 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import', 'upgrade'],
+      ['check', 'upload', 'context', 'asking', 'snapshot', 'versions', 'name-version', 'show', 'read', 'update', 'refresh', 'batch', 'widget', 'info', 'export', 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import', 'upgrade'],
     );
     // upgrade is a motion film's alone.
     assert.equal((await call('/__open-artifacts/actions/upgrade', { id: 'x', root, args: { dry_run: true } })).status, 404);
@@ -1005,11 +1005,13 @@ describe('type server: top-level visits, stale frames and cached editor files', 
 });
 
 describe('actionsOfType', () => {
-  it('lists the server\'s actions for every type, and a design\'s, a Sheet\'s or a doc\'s own after them', async () => {
+  it('lists the server\'s actions for every type, the version history\'s, and a design\'s, a Sheet\'s or a doc\'s own after them', async () => {
     const { actionsOfType, SERVER_ACTIONS } = await import('../src/index.ts');
     const server = SERVER_ACTIONS.map((a) => a.name);
-    assert.deepEqual(actionsOfType('whiteboard').map((a) => a.name), server);
-    assert.deepEqual(actionsOfType('design').map((a) => a.name), [...server, 'show']);
+    // A Sheet and a doc keep versions of their own: no versions or name-version.
+    const history = ['versions', 'name-version'];
+    assert.deepEqual(actionsOfType('whiteboard').map((a) => a.name), [...server, ...history]);
+    assert.deepEqual(actionsOfType('design').map((a) => a.name), [...server, ...history, 'show']);
     assert.deepEqual(actionsOfType('sheets').map((a) => a.name), [...server, 'read', 'update', 'refresh', 'batch', 'widget', 'info', 'export']);
     // A doc's list starts with duplicate: nothing depends on where one list ends any more.
     assert.deepEqual(actionsOfType('docs').map((a) => a.name), [...server, 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import']);
