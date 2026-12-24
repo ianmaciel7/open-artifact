@@ -1043,12 +1043,14 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   };
   window.addEventListener('scroll', onPlaceMove, { capture: true, passive: true });
   window.addEventListener('resize', onPlaceMove);
+  window.addEventListener('load', onPlaceMove);
   /** The fallback's pins follow the page's layout while comment mode is on, and the Dev panel's while they show. */
   function watchLayout(): void {
     const on = fallbackOn || notesShown();
-    if (on && !placeObserver && typeof MutationObserver === 'function' && document.body) {
+    if (on && !placeObserver && typeof MutationObserver === 'function') {
       placeObserver = new MutationObserver(onPlaceMove);
-      placeObserver.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+      // The notes are told as soon as the page connects, which a slow script in its head has happen before its body.
+      placeObserver.observe(document.body ?? document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
     } else if (!on && placeObserver) {
       placeObserver.disconnect();
       placeObserver = null;

@@ -2261,6 +2261,20 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     assert.deepEqual(told(shell).pins, [], 'closed, it leaves nothing on the page');
   });
 
+  it('a refusal (403) takes the comments off the page at once, without waiting for the page to say so', async () => {
+    const views = fakeViews();
+    let refuse = false;
+    const shell = await opened({ views, notes: () => (refuse ? json({ error: { code: 'forbidden', message: 'no' } }, 403) : notes([note(1, { place: PLACE })])) });
+    shell.fromPage({ __open_artifacts_notes_placed: true, map: { n1: { x: 5, y: 6 } } });
+    rows(shell)[0]!.fire('click', { target: null });
+    assert.equal(views.active, 'n1');
+    refuse = true;
+    shell.event({ t: 'db', paths: ['dev_notes/n1'] });
+    await shell.until(() => !shell.panel()!.shown, 'the panel to close');
+    assert.deepEqual([views.threads, views.placed, views.active], [[], {}, null]);
+    assert.deepEqual(told(shell).pins, []);
+  });
+
   it('on a narrow window the panel, which covers the page, steps aside until the box or the card is closed', async () => {
     const views = fakeViews();
     const shell = await opened({ views, width: 500, notes: () => notes([note(1, { place: PLACE })]) });

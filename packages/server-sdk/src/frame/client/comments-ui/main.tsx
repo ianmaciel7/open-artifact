@@ -383,7 +383,8 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
       lastActive = state.active;
       bridge.activeChanged(state.active);
     }
-    if (notes && prev.draft && !state.draft && !state.active && !state.draftText) dropped = prev.draftText;
+    // Closed, or its place taken by the card of a pin that was pressed (one just sent opens its card with no text left).
+    if (notes && prev.draft && !state.draft && (state.active ? state.draftText : !state.draftText)) dropped = prev.draftText;
     if ((prev.draft === null) !== (state.draft === null)) {
       if (state.draft === null) draftAt = null;
       bridge.composingChanged(state.draft !== null);

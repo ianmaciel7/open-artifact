@@ -1704,10 +1704,17 @@ type Any = any;
         sendToAgent: (a) => sendToAgent(a, true),
         refresh: refreshThreads,
         agent: () => ({ available: !!session?.agent?.available, name: agentName(), ...(session?.agent?.wakesIdle === false ? { wakesIdle: false } : {}) }),
-        activeChanged: () => pushThreads(),
+        activeChanged: (id) => {
+          pushThreads();
+          // One card on the page at a time: the Dev panel's gives way, as this one does to it.
+          if (id) notes.views?.close();
+        },
         listChanged: (open) => setList(open),
         modeChanged: (on) => setMode(on),
-        composingChanged: (open) => toPage({ __open_artifacts_comments: true, op: 'composing', state: open }),
+        composingChanged: (open) => {
+          if (open) notes.views?.close();
+          toPage({ __open_artifacts_comments: true, op: 'composing', state: open });
+        },
         reveal: (id) => {
           // The page only reveals threads it has.
           pushThreads();
@@ -2176,9 +2183,14 @@ type Any = any;
     /** Where the one being written is; null: no box is open. */
     at: null as DevNotePlace | null,
     views: null as FrameCommentsUi | null,
-    /** As last read, and which read of them is the latest. */
+    /** As last read ({@link takeNotes}): how many reads were begun, and which of them it is from. */
     last: null as DevNotes | null,
     read: 0,
+    took: 0,
+    /** The panel was closed with a comment on its way: its card does not open over the page. */
+    left: false,
+    /** The note whose card was opened from the panel's list: the focus goes back there. */
+    from: '',
     placed: {} as Record<string, Point>,
     /** What the page was last told of them. */
     told: '',
@@ -2664,6 +2676,7 @@ type Any = any;
     // Over the whole page, it is not hidden by what was being done there.
     if (devNarrow()) setMode(false);
     dev.open = true;
+    notes.left = false;
     dev.stale.add(DEV_DUVIDAS).add(DEV_ANDAMENTO);
     layoutDev();
     dev.button.setAttribute('aria-expanded', 'true');
@@ -2687,6 +2700,8 @@ type Any = any;
    */
   function closeDev(refocus: boolean): void {
     if (!dev.open || !dev.panel || !dev.button) return;
+    notes.left = !!notes.spot?.sending;
+    notes.from = '';
     setNoting(false);
     notes.views?.close();
     endDevDrag(false);
@@ -3339,6 +3354,10 @@ type Any = any;
         refresh: refreshNotes,
         agent: () => ({ available: false, name: agentName() }),
         activeChanged: (id) => {
+          if (id && notes.left) {
+            notes.left = false;
+            return notes.views?.close();
+          }
           if (id) {
             // A pin pressed instead of a place: its card is what the person wanted.
             setNoting(false);
@@ -3346,6 +3365,7 @@ type Any = any;
           }
           layoutDev();
           tellNotes();
+          if (!id) backToRow();
         },
         listChanged: () => undefined,
         modeChanged: () => undefined,
@@ -3364,6 +3384,8 @@ type Any = any;
         toast: () => {
           const said = noteSpot().said;
           said.textContent ||= 'O comentário não pôde ser gravado. Ele pode estar longo demais.';
+          // Closed meanwhile: there is no box to say it in, and the next one opens with the words.
+          if ((notes.views?.draftText() ?? null) === null) toast(said.textContent);
         },
       },
       {
@@ -3396,6 +3418,18 @@ type Any = any;
     return { threadId: id };
   }
 
+  /** The card opened from the panel's list closed: the focus is back on what opened it, unless it went elsewhere. */
+  function backToRow(): void {
+    const id = notes.from;
+    notes.from = '';
+    if (!id || !dev.open || dev.tab !== 'notas') return;
+    // Once the card, which has the focus, is gone.
+    setTimeout(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      (dev.keys.get(`where:${id}`) ?? dev.panel)?.focus();
+    });
+  }
+
   /** The person puts a comment on the page: the next click there (or Enter on the focused element) says where. */
   function setNoting(on: boolean): void {
     if (on === notes.on) return;
@@ -3404,6 +3438,8 @@ type Any = any;
       if (notes.last && notes.last.write !== 'yes') return toast('Aqui não dá para escrever comentários.');
       if (!ready) return toast('A página ainda não abriu. Espere e tente de novo.');
       setMode(false);
+      notes.from = '';
+      notes.left = false;
       notes.views?.close();
       // Not randomUUID, which a browser has only on https and localhost: a site may be on plain http in a local network.
       notes.nonce = randomId(20);
@@ -3561,14 +3597,29 @@ type Any = any;
     }
   }
 
-  /** Reads the notes again for their pins, and for the list where it is shown. */
-  async function refreshNotes(): Promise<void> {
+  /**
+   * Reads the notes. Two reads can be on their way at once and answer in any order: one that began before the read last
+   * taken changes nothing, and what is known since is given in its place. Null: this viewer may not (any more).
+   */
+  async function takeNotes(): Promise<DevNotes | number | null> {
     const n = ++notes.read;
     const out = await readNotes();
-    if (n !== notes.read || !devShown()) return;
-    if (out === 403) return devRefused();
-    if (typeof out === 'number') return;
+    if (!devShown()) return null;
+    if (n < notes.took) return notes.last;
+    if (out === 403) {
+      devRefused();
+      return null;
+    }
+    if (typeof out === 'number') return out;
+    notes.took = n;
     tookNotes(out);
+    return out;
+  }
+
+  /** Reads the notes again for their pins, and for the list where it is shown. */
+  async function refreshNotes(): Promise<void> {
+    const out = await takeNotes();
+    if (out === null || typeof out === 'number') return;
     if (dev.open && dev.tab === 'notas' && dev.drawn) drawDevNotes(out);
   }
 
@@ -3587,6 +3638,8 @@ type Any = any;
   function showNote(id: string): void {
     setNoting(false);
     setMode(false);
+    if (notes.views?.active() !== id) notes.views?.close();
+    notes.from = id;
     if (!noteViews()?.reveal(id)) toast('Não foi possível mostrar o comentário na página.');
   }
 
@@ -3748,16 +3801,16 @@ type Any = any;
     head.append(devEl('b', `dev-status dev-status-${note.status}`, DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new), when ? ` · escrito em ${when}` : '');
     row.append(head, devEl('p', 'dev-detail', note.text));
     if (note.place) {
-      row.append(devWhere(note.place.label, () => showNote(note.id), row));
+      row.append(devWhere(note.id, note.place.label, () => showNote(note.id), row));
     }
     row.append(...devNoteMade(note));
     return row;
   }
 
   /** Where on the page a comment is: a button that shows it there, as a click anywhere on its card does. */
-  function devWhere(label: string, show: () => void, row: HTMLElement): HTMLElement {
+  function devWhere(id: string, label: string, show: () => void, row: HTMLElement): HTMLElement {
     const where = devEl('p', 'dev-place');
-    const go = devEl('button', 'dev-where', label) as HTMLButtonElement;
+    const go = devKeep(devEl('button', 'dev-where', label) as HTMLButtonElement, `where:${id}`);
     go.type = 'button';
     go.title = 'Mostrar na página';
     go.setAttribute('aria-label', `Mostrar na página: ${label}`);
@@ -3814,7 +3867,7 @@ type Any = any;
     const head = devEl('p', 'dev-meta');
     head.append(devEl('b', 'dev-status', thread.resolved ? 'Resolvido' : 'Aberto'), [first?.author?.name ? ` · de ${first.author.name}` : '', Number.isFinite(at) ? ` · escrito em ${devWhen(at)}` : '', more.length ? ` · ${more.length} ${more.length === 1 ? 'resposta' : 'respostas'}` : ''].join(''));
     row.append(head, devEl('p', 'dev-detail', first?.text ?? ''));
-    row.append(devWhere(thread.label || 'a página', () => void needUi()?.show(thread.id), row));
+    row.append(devWhere(thread.id, thread.label || 'a página', () => void needUi()?.show(thread.id), row));
     return row;
   }
 
@@ -3823,6 +3876,9 @@ type Any = any;
     if (!dev.body) return;
     const at = document.activeElement;
     const inHistory = devHasFocus() && (at as HTMLElement | null)?.id === 'devHistory';
+    // The form is drawn once: only what is in the lists loses the focus to a new drawing.
+    const was = !dev.compose?.form.contains(at) && !inHistory ? devFocused() : null;
+    for (const key of [...dev.keys.keys()]) if (key.startsWith('where:')) dev.keys.delete(key);
     const first = !dev.drawn;
     // One list: the page's own comments, where it has them, are among the owner's, by time.
     const threads = session?.comments?.available ? comments.threads.filter((t) => t.messages.length) : [];
@@ -3877,6 +3933,7 @@ type Any = any;
       if (inBody) dev.panel?.focus();
     }
     if (inHistory) (toggle ?? dev.panel)?.focus({ preventScroll: true });
+    else if (!first) devRefocus(was);
   }
 
   /** Reads the notes and draws them; a read started after this one draws instead. */
@@ -3884,12 +3941,9 @@ type Any = any;
     const n = ++dev.read;
     if (!dev.open || !dev.body) return;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
-    notes.read++;
-    const out = await readNotes();
-    if (n !== dev.read) return;
-    if (out === 403) return devRefused();
+    const out = await takeNotes();
+    if (n !== dev.read || out === null) return;
     if (typeof out === 'number') return drawDevError();
-    tookNotes(out);
     drawDevNotes(out);
   }
 
@@ -3999,6 +4053,11 @@ type Any = any;
     // What the person typed is kept, out of the page: it is there again if the panel comes back.
     setNoting(false);
     notes.views?.close();
+    // Nothing read before counts, and what the page shows of it goes now, without waiting for the page to answer.
+    notes.took = ++notes.read;
+    notes.last = null;
+    notes.views?.setThreads([]);
+    setNotesPlaced({});
     tellNotes();
     syncDev();
   }
