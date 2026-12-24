@@ -80,6 +80,10 @@ the end of an exported page, or for a page at another screen width or a screensh
   - `locked: true` on a `boards` or `notes` entry, like `data-locked="true"` on an element in an artboard file, is a
     lock the person set in the editor: don't move, resize or delete that frame, note or element yourself, even to
     make room, and never add or remove the mark unless asked (`reference/revising.md`, Locks).
+  - `review` on a `boards` entry is its review status: `{"status":"ready"}` (ready for review) or an approval a
+    person made in the editor. Read it before changing an artboard; when you finish one the person should look at,
+    you may set `{"status":"ready"}`. Never write `"approved"`: only a person approves. `check` says when an approved
+    artboard changed since (`reference/canvas.md`, Boards).
 - **`project/<path>`**, one file per artboard: the WHOLE `.dc.html` source. `<path>` ends `.dc.html`; segments
   start with a letter, digit or `_`, then only those and `.` `-`, no spaces; stems unique.
 - A support file you name goes under `project/` too, linked relatively; an unnamed image or a font stays an upload

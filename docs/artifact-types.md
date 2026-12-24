@@ -20,6 +20,8 @@ Open Artifacts ships with **9 built-in artifact types**. Each type combines a pl
 
 Design supports area comments that follow the reviewed part of a layout and tell your agent which elements were inside.
 
+A Design artboard can be marked ready for review or approved from its menu; the status shows beside its title, and an edit after an approval shows as changed since. Your agent can read it and mark an artboard ready for review, never approve it.
+
 ### Making one without an agent
 
 The home page's type tiles, under **Make something new**, offer every type you can make (Open Artifacts Desktop's

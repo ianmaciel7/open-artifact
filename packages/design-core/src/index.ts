@@ -9,6 +9,7 @@ export * from './note-css.ts';
 export * from './note-media.ts';
 export * from './note-groups.ts';
 export * from './locks.ts';
+export * from './review.ts';
 export * from './merge.ts';
 export * from './view-context.ts';
 export * from './check.ts';
