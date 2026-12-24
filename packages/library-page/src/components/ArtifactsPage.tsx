@@ -43,6 +43,7 @@ import { UpdatePanel } from '../updates.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
 import { composing, Dialog } from './Dialog.tsx';
 import { contextMenuAnchor, Menu, NewTabItem, SubMenu, type MenuPoint } from './Menu.tsx';
+import { FolderHandoff } from './FolderHandoff.tsx';
 import { AccessBadge, BulkMoveDialog, DragPill, FolderCard, FolderDeleteDialog, FolderDescribeDialog, FolderInstructions, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
 import { FolderSharingDialog } from './FolderSharing.tsx';
 import { FolderStrips } from './FolderStrips.tsx';
@@ -2113,6 +2114,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
                   </p>
                 )}
                 <FolderInstructions folder={current} folders={folders} t={t} />
+                <FolderHandoff folder={current} t={t} />
                 {localFolders && <FolderStrips folder={current} byId={index.byId} t={t} />}
               </>
             )
