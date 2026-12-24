@@ -1,0 +1,169 @@
+// The no-build library lab: every demo uses one third-party library, loaded from its copy in ./vendor/ (listed with
+// its version, licence and sha256 in vendor/manifest.json), and its result is what this browser did when it ran.
+// PASS: the library did what the demo checks. FAIL: it is there but did something else (or threw). BLOCKED: the
+// library is not here (not vendored, or its file did not load) or this browser does not offer what it needs.
+// Nothing is loaded from another site and no code is made from text here (works without unsafe-eval).
+
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const runners = new Map();
+
+/** Registers the runner of the `<section data-demo="id">`; it returns `{ status, detail }` or throws (FAIL). */
+function demo(id, run) {
+  runners.set(id, run);
+}
+
+const pass = (detail) => ({ status: 'PASS', detail });
+const fail = (detail) => ({ status: 'FAIL', detail });
+const blocked = (detail) => ({ status: 'BLOCKED', detail });
+const timeout = (ms, what) => new Promise((_, reject) => setTimeout(() => reject(new Error(`${what} did not finish in ${ms} ms`)), ms));
+
+// D3 ---------------------------------------------------------------------------------------------------------------
+
+const VISITS = [
+  { day: 'Mon', value: 42 }, { day: 'Tue', value: 58 }, { day: 'Wed', value: 35 }, { day: 'Thu', value: 71 },
+  { day: 'Fri', value: 64 }, { day: 'Sat', value: 23 }, { day: 'Sun', value: 30 },
+];
+
+/** Draws the chart once and returns its controls: `sort(sorted, animate)` resolves when the bars are in place. */
+function barChart(section) {
+  const d3 = globalThis.d3;
+  const svg = d3.select(section.querySelector('[data-chart]'));
+  svg.selectAll('g, rect').remove();
+  const selected = section.querySelector('[data-selected]');
+  const days = VISITS.map((d) => d.day);
+  const byValue = [...VISITS].sort((a, b) => d3.descending(a.value, b.value)).map((d) => d.day);
+  const x = d3.scaleBand().domain(days).range([30, 350]).padding(0.15);
+  const y = d3.scaleLinear().domain([0, d3.max(VISITS, (d) => d.value)]).nice().range([160, 10]);
+  const choose = (event, d) => {
+    if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    svg.selectAll('rect').attr('aria-pressed', (other) => String(other === d));
+    selected.textContent = `${d.day}: ${d.value} visits selected.`;
+  };
+  const bars = svg.selectAll('rect').data(VISITS, (d) => d.day).join('rect')
+    .attr('x', (d) => x(d.day)).attr('width', x.bandwidth())
+    .attr('y', (d) => y(d.value)).attr('height', (d) => 160 - y(d.value))
+    .attr('tabindex', 0).attr('role', 'button').attr('aria-pressed', 'false')
+    .attr('aria-label', (d) => `${d.day}: ${d.value} visits`)
+    .on('click', choose).on('keydown', choose);
+  const axis = svg.append('g').attr('transform', 'translate(0,160)').call(d3.axisBottom(x));
+  svg.append('g').attr('transform', 'translate(30,0)').call(d3.axisLeft(y).ticks(4));
+  const sort = (sorted, animate) => {
+    x.domain(sorted ? byValue : days);
+    if (!animate) {
+      bars.attr('x', (d) => x(d.day));
+      axis.call(d3.axisBottom(x));
+      return Promise.resolve();
+    }
+    const t = svg.transition().duration(reducedMotion.matches ? 0 : 400);
+    const moving = bars.transition(t).attr('x', (d) => x(d.day));
+    const ticks = axis.transition(t).call(d3.axisBottom(x));
+    return Promise.all([t.end(), moving.end(), ticks.end()]);
+  };
+  return { svg, bars, sort, selected };
+}
+
+let chart = null;
+
+function setUpChart(section) {
+  if (!globalThis.d3) return;
+  chart = barChart(section);
+  const button = section.querySelector('[data-sort]');
+  button.setAttribute('aria-pressed', 'false');
+  button.onclick = async () => {
+    const sorted = button.getAttribute('aria-pressed') !== 'true';
+    button.setAttribute('aria-pressed', String(sorted));
+    await chart.sort(sorted, true);
+  };
+}
+
+demo('d3-bars', async (section) => {
+  const d3 = globalThis.d3;
+  if (!d3) return blocked('d3 is not defined: ./vendor/d3@7.9.2/d3.min.js did not load');
+  if (d3.version !== '7.9.2') return fail(`d3.version is ${d3.version}, the manifest says 7.9.2`);
+  setUpChart(section);
+  const { bars, sort, selected } = chart;
+  if (bars.size() !== VISITS.length) return fail(`${bars.size()} bars for ${VISITS.length} values`);
+  const order = () => bars.nodes().sort((a, b) => a.x.baseVal.value - b.x.baseVal.value).map((node) => d3.select(node).datum().value);
+  const tallest = bars.nodes().reduce((a, b) => (a.height.baseVal.value > b.height.baseVal.value ? a : b));
+  if (d3.select(tallest).datum().value !== d3.max(VISITS, (d) => d.value)) return fail('the tallest bar is not the largest value');
+  await sort(true, false);
+  const sorted = order();
+  if (sorted.some((value, i) => i > 0 && value > sorted[i - 1])) return fail(`after sorting: ${sorted.join(', ')}`);
+  await Promise.race([sort(false, true), timeout(3000, 'the transition')]);
+  if (order().join() !== VISITS.map((d) => d.value).join()) return fail(`after the transition back: ${order().join(', ')}`);
+  const first = bars.node();
+  first.focus();
+  first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  if (document.activeElement !== first || first.getAttribute('aria-pressed') !== 'true') return fail('Enter on a focused bar did not select it');
+  if (!selected.textContent.startsWith('Mon: 42')) return fail(`the announcement reads "${selected.textContent}"`);
+  first.blur();
+  return pass(`d3 ${d3.version}: ${bars.size()} bars drawn, sorted, transitioned back${reducedMotion.matches ? ' (0 ms, reduced motion)' : ''}, selected with Enter`);
+});
+
+// GSAP -------------------------------------------------------------------------------------------------------------
+
+demo('gsap-panel', async (section) => {
+  const gsap = globalThis.gsap;
+  if (!gsap) return blocked('not vendored: its licence names no right to redistribute its files (vendor/README.md)');
+  const panel = section.querySelector('[data-panel]');
+  const tween = gsap.to(panel, { x: 80, duration: reducedMotion.matches ? 0 : 0.3, paused: true });
+  tween.progress(1);
+  const moved = Math.round(new DOMMatrix(getComputedStyle(panel).transform).m41);
+  tween.reverse(0).progress(0);
+  const back = Math.round(new DOMMatrix(getComputedStyle(panel).transform).m41);
+  tween.kill();
+  if (moved !== 80 || back !== 0) return fail(`moved to ${moved} px, back to ${back} px (expected 80 and 0)`);
+  return pass(`gsap ${gsap.version}: moved 80 px and reversed to 0`);
+});
+
+// Runner -----------------------------------------------------------------------------------------------------------
+
+const results = new Map();
+const matrix = document.querySelector('[data-matrix]');
+
+function renderMatrix() {
+  matrix.replaceChildren(...[...document.querySelectorAll('[data-demo]')].map((section) => {
+    const row = document.createElement('tr');
+    const result = results.get(section.dataset.demo) ?? { status: 'NOT RUN', detail: '' };
+    for (const text of [section.querySelector('h2').textContent, section.dataset.library, result.status, result.detail]) {
+      const cell = document.createElement('td');
+      cell.textContent = text;
+      row.append(cell);
+    }
+    return row;
+  }));
+}
+
+async function run(section) {
+  const output = section.querySelector('[data-status]');
+  const detail = section.querySelector('[data-detail]');
+  let result;
+  try {
+    result = await runners.get(section.dataset.demo)(section);
+  } catch (error) {
+    result = fail(error instanceof Error ? error.message : String(error));
+  }
+  output.value = result.status;
+  output.dataset.status = result.status;
+  detail.textContent = result.detail;
+  results.set(section.dataset.demo, result);
+  renderMatrix();
+  return result;
+}
+
+async function runAll() {
+  document.body.removeAttribute('data-lab-done');
+  for (const section of document.querySelectorAll('[data-demo]')) await run(section);
+  const scheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  document.querySelector('[data-environment]').textContent =
+    `${innerWidth}×${innerHeight}, ${scheme}, reduced motion ${reducedMotion.matches ? 'on' : 'off'}, ${navigator.userAgent}`;
+  globalThis.noBuildLibs = Object.fromEntries(results);
+  document.body.dataset.labDone = 'true';
+}
+
+for (const section of document.querySelectorAll('[data-demo]')) {
+  section.querySelector('[data-run]').addEventListener('click', () => run(section));
+}
+document.querySelector('[data-run-all]').addEventListener('click', runAll);
+runAll();
