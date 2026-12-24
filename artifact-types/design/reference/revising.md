@@ -62,6 +62,17 @@ frame, note or element yourself, even to make room, and never add or remove the 
 the editor come unlocked, and an element moved to another file (a piece, another artboard) keeps the locks in it.
 In the index it is `true` or `false`: `open-artifacts check` reports anything else.
 
+## Review status
+
+A `boards` entry's `review` is its review status, shown beside the artboard's title: `{"status": "ready"}` (ready
+for review) or `{"status": "approved", …}`, an approval a person made from the artboard's menu, which records the
+artboard file it approved. Read it before you change an artboard. When you finish an artboard the person should look
+at, you may set `"review": {"status": "ready"}`. Never write `"approved"`, and never change or remove an approval
+unless asked: only a person approves. Editing an approved artboard is allowed when asked; its title then shows
+**Changed since approved**, `open-artifacts check` warns `changed since it was approved`, and your reply says which
+approved artboards you changed. An `"approved"` without the editor's `fingerprint` shows as changed too, and `check`
+warns about it. `reference/canvas.md` (Boards) has the fields.
+
 ## Requests from the page
 
 While the page is open, people select artboards or elements and press **Send to agent**; **Ask agent to fix** on a

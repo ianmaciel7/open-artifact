@@ -226,6 +226,41 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-photo a { display: block; border-radius: 6px; }
 .dev-photo a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .dev-photo img { display: block; width: 88px; height: 66px; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; }
+/* The plan: a path of points, each a mark in a circle and its state's word. The line between two is their order. */
+.dev-path { list-style: none; margin: 0; padding: 0; }
+.dev-path li { position: relative; padding-bottom: 10px; }
+.dev-path li:not(:last-child)::before { content: ""; position: absolute; top: 1.5em; bottom: -1.5em; left: calc(4.5px + 1.0769em); width: 1px; background: var(--line); }
+.dev-panel .dev-node { position: relative; width: 100%; justify-content: flex-start; align-items: flex-start; gap: 0.7692em; padding: 4px; border-color: transparent; background: transparent; text-align: left; }
+.dev-panel .dev-node:hover { background: var(--hover); }
+.dev-path .dev-more { position: relative; margin: 0 0 0 2.9231em; }
+.dev-node-text { min-width: 0; overflow-wrap: anywhere; }
+.dev-node-text small, .dev-inside-head small { display: block; font-size: 0.8462em; font-weight: 400; color: var(--muted); }
+.dev-mark { flex: none; display: grid; place-items: center; width: 2.1538em; height: 2.1538em; border: 1.5px solid currentColor; border-radius: 50%; background: var(--card); color: var(--muted); }
+.dev-panel .dev-mark svg { width: 1.3846em; height: 1.3846em; }
+.dev-mark-execucao path { fill: currentColor; }
+.dev-mark-confirmado { color: var(--success); }
+.dev-mark-execucao { color: var(--accent); }
+.dev-mark-duvida { color: var(--warning); }
+.dev-mark-planejado { border-style: dashed; }
+/* One point from the inside. */
+.dev-inside-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 14px; }
+.dev-trail { flex: 1 1 8em; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9231em; color: var(--muted); }
+.dev-trail b { font-weight: 500; color: var(--fg); }
+.dev-inside-head { display: flex; align-items: center; gap: 0.7692em; }
+.dev-inside-head .dev-mark { width: 3.2308em; height: 3.2308em; }
+.dev-panel .dev-inside-head .dev-mark svg { width: 1.8462em; height: 1.8462em; }
+.dev-inside-head h3 { min-width: 0; margin: 0; font-size: 1.1538em; font-weight: 500; overflow-wrap: anywhere; }
+.dev-inside-head h3:focus { outline: none; }
+.dev-inside-head h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dev-plan .dev-group { margin: 18px 0 0; }
+/* Going into a point, it grows out of its place; coming back, the path closes on it. Only when the person goes, not when it is drawn again. */
+@media (prefers-reduced-motion: no-preference) {
+  .dev-body[data-go] { overflow-x: hidden; }
+  .dev-body[data-go] .dev-plan { transform-origin: 1.4em var(--dev-from, 0); animation: 260ms cubic-bezier(0.2, 0, 0, 1) dev-go-in; }
+  .dev-body[data-go="out"] .dev-plan { animation-name: dev-go-out; }
+}
+@keyframes dev-go-in { from { opacity: 0; transform: scale(0.4); } }
+@keyframes dev-go-out { from { opacity: 0; transform: scale(1.6); } }
 /* The owner's notes: the form stays above the lists; a handled note is in the folded history. */
 .dev-cards[hidden] { display: none; }
 .dev-compose { margin: 0 0 14px; }

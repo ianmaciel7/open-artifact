@@ -24,7 +24,7 @@
 
 
 import type { ChromeAction, ChromeCommand, ChromeExportItem, ChromeFormat, ChromeReport, ChromeWhy, PageToShell, ShellToPage, TranslateStatus } from '@openartifactsai/protocol';
-import type { CapErrorBody, DevAndamento, DevCard, DevCardStatus, DevDuvida, DevDuvidasPage, DevNote, DevNotePlace, DevNotes, DevNoteStatus, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
+import type { CapErrorBody, DevAndamento, DevCard, DevCardStatus, DevDuvida, DevDuvidasPage, DevNote, DevNotePlace, DevNotes, DevNoteStatus, DevPlanNode, DevPlano, DevPlanState, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
 import type { FrameCommentsUi, PageThread } from './comments-ui/main.tsx';
 import type { DevTasks, DevTasksPanel } from './dev-tasks.ts';
 import type { McpShellHost, McpShellModule } from './mcp-shell.ts';
@@ -2002,7 +2002,9 @@ type Any = any;
    * wrong, written on the page itself or here as one new document of `dev_notes` each, `POST api/frame/dev/notes`, and what the agent made
    * of it: `GET api/frame/dev/notes`); and "Andamento" (the agent's work as its `andamento` documents say it: a
    * board, one column for each status where the panel has room for four and one under the other where it has not, and when an agent last read the owner's words: `GET api/frame/dev/andamento`, read only;
-   * and above it the artifact's tasks, which are written: dev-tasks.ts).
+   * and above it the artifact's tasks, which are written: dev-tasks.ts);
+   * and "Plano" (that work and those questions as one path, from what is done to what is planned: `GET
+   * api/frame/dev/plano`; pressing a point of it goes into it, in place, and its questions are answered as in "Para você").
    *
    * It can also be in a browser window of its own, for a second screen ({@link openDevWindow}): the same elements, moved
    * there and still run by this script, so a tab added here is there too; the page then has all of this window.
@@ -2019,6 +2021,10 @@ type Any = any;
     message: 'M4 5h16v14H4zM4 7l8 6 8-6',
     ok: 'M5 12.5l4.5 4.5L19 7.5',
     later: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8v4l3 2',
+    back: 'M19 12H5M11 6l-6 6 6 6',
+    doing: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8',
+    doubt: 'M9 9a3 3 0 1 1 4.2 2.7c-.8.4-1.2 1-1.2 1.8M12 17.5v.1',
+    planned: 'M12 5l7 7-7 7-7-7z',
     away: 'M13 4h7v7M20 4l-9 9M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4',
   };
   const DEV_DUVIDAS = 'duvidas' as const;
@@ -2072,16 +2078,27 @@ type Any = any;
     voce: 'Não foi possível carregar as perguntas.',
     notas: 'Não foi possível carregar os comentários.',
     andamento: 'Não foi possível carregar o andamento.',
+    plano: 'Não foi possível carregar o plano.',
   };
   /** A note's status, as the panel says it. */
   const DEV_NOTE_STATUS: Record<DevNoteStatus, string> = { new: 'Nova', seen: 'Vista', fixing: 'Em conserto', fixed: 'Consertada' };
   /** The panel's tabs, in order: it opens on the first. */
-  type DevTab = 'voce' | 'notas' | 'andamento';
+  type DevTab = 'voce' | 'notas' | 'andamento' | 'plano';
   const DEV_TABS: readonly (readonly [DevTab, string])[] = [
     ['voce', 'Para você'],
     ['notas', 'Comentários'],
     ['andamento', 'Andamento'],
+    ['plano', 'Plano'],
   ];
+  /** How a point of the plan stands: its mark and its word. */
+  const DEV_PLAN: Record<DevPlanState, { word: string; icon: string }> = {
+    confirmado: { word: 'Confirmado', icon: DEV_ICONS.ok },
+    execucao: { word: 'Em execução', icon: DEV_ICONS.doing },
+    duvida: { word: 'Dúvida', icon: DEV_ICONS.doubt },
+    planejado: { word: 'Planejado', icon: DEV_ICONS.planned },
+  };
+  /** The point of the plan that holds the questions (the server's name for it, dev.ts). */
+  const DEV_PLAN_ASKS = 'perguntas';
   /** The agent's work by status: in the order it is stacked, and that of the board's columns; and how many cards of each show before "Ver mais". */
   const DEV_GROUPS: readonly (readonly [DevCardStatus, string])[] = [
     ['voce', 'Esperando você'],
@@ -2140,6 +2157,10 @@ type Any = any;
     texts: new Set<string>(),
     done: false,
     board: false,
+    /** The plan as last read; the point the person is in ('': the whole of it), and how far the whole was scrolled. */
+    plan: null as DevPlano | null,
+    point: '',
+    planTop: 0,
     /**
      * How much waits for the owner; one that is not known has no number, never 0. Kept while the panel is closed too: the
      * Dev button says it.
@@ -2544,13 +2565,15 @@ type Any = any;
 
   /** Keeps how far the shown tab is scrolled, before it is cleared. */
   function keepDevScroll(): void {
-    if (dev.drawn && dev.body) dev.scroll.set(dev.tab, dev.body.scrollTop);
+    if (dev.drawn && dev.body) dev.scroll.set(dev.tab, dev.point ? dev.planTop : dev.body.scrollTop);
   }
 
   /** Puts what a tab lists in the panel, scrolled as it was: before this drawing, or when the tab was left. */
   function fillDev(...nodes: HTMLElement[]): void {
     if (!dev.body) return;
     const top = dev.drawn ? dev.body.scrollTop : (dev.scroll.get(dev.tab) ?? 0);
+    // What is drawn again does not come in as when the person went there ({@link goDevPoint}).
+    delete dev.body.dataset.go;
     dev.body.replaceChildren(...nodes);
     dev.body.scrollTop = top;
     dev.drawn = true;
@@ -2633,6 +2656,8 @@ type Any = any;
       dev.notice = '';
       if (!notes.on) tellDev('');
       dev.cards = null;
+      dev.plan = null;
+      dev.point = '';
       dev.rows.clear();
       dev.keys.clear();
       dev.next = [];
@@ -2647,6 +2672,7 @@ type Any = any;
 
   /** Whether a change at a db path is one of the shown list: only while its tab is open. */
   function devReads(path: string): boolean {
+    if (dev.open && dev.tab === 'plano') return path.startsWith(`${DEV_DUVIDAS}/`) || path.startsWith(`${DEV_ANDAMENTO}/`);
     if (path.startsWith(`${DEV_DUVIDAS}/`)) return dev.open && dev.tab === 'voce';
     if (dev.open && dev.tab === 'notas') return path.startsWith(`${DEV_NOTES}/`);
     return dev.open && dev.tab === 'andamento' && (path.startsWith(`${DEV_ANDAMENTO}/`) || path === DEV_LEITURA);
@@ -2765,6 +2791,8 @@ type Any = any;
     dev.body?.replaceChildren();
     // It opens again on the same tab, but keeps nothing of what it showed.
     dev.cards = null;
+    dev.plan = null;
+    dev.point = '';
     dev.whys.clear();
     dev.texts.clear();
     dev.done = false;
@@ -2798,6 +2826,9 @@ type Any = any;
   function tellDev(text: string): void {
     if (dev.said) dev.said.textContent = text;
   }
+
+  /** Whether an Esc is for the panel: not one already handled, or that ends a word being composed. */
+  const devEscapes = (ev: KeyboardEvent): boolean => !ev.defaultPrevented && !ev.isComposing && ev.keyCode !== 229;
 
   /** What the document the panel is in tells of the person: whether they last used the keyboard, or the pointer. */
   function hearDevHand(doc: Document): void {
@@ -2853,8 +2884,12 @@ type Any = any;
     }
     hearDevHand(doc);
     doc.addEventListener('keydown', (ev) => {
-      // Esc gives up a comment being put on the page; it does not close the window.
-      if (ev.key === 'Escape') return escapeNotes();
+      // Esc gives up a comment being put on the page, or else leaves a point of the plan; it does not close the window.
+      if (ev.key === 'Escape') {
+        if (notes.on || notes.views?.open()) escapeNotes();
+        else if (dev.point && devEscapes(ev)) goDevPoint('');
+        return;
+      }
       if (!isCommentShortcut(ev)) return;
       ev.preventDefault();
       if (!ev.repeat) toggleCommentsByKey(false);
@@ -2900,6 +2935,8 @@ type Any = any;
   function moveDev(win: Window | null): void {
     if (!dev.panel) return;
     const top = dev.body?.scrollTop ?? 0;
+    // In another document it would come in again, as when the person went into the point ({@link goDevPoint}).
+    if (dev.body) delete dev.body.dataset.go;
     dev.win = win;
     devView().document.body.append(dev.panel);
     layoutDev();
@@ -3240,13 +3277,25 @@ type Any = any;
     return !messages ? questions : !asked ? said : `${questions} e ${said}`;
   }
 
-  function drawDev(items: DevDuvida[], total: number, more: boolean): void {
+  /** Draws the questions (`more`: there are others, not in `items`); `place` puts the line that says how many, and their list (none: no question), in the panel. */
+  function drawDev(
+    items: DevDuvida[],
+    total: number,
+    more: boolean,
+    place = (...parts: HTMLElement[]): void => fillDev(...parts, makeDevWaits()),
+  ): void {
     if (!dev.body) return;
     // A question that changed, or was answered elsewhere, is not answered with what was chosen for the one before. An
     // answer that waits for one that did not goes on waiting: its new card has its Desfazer.
     const seen = [...dev.waiting.keys()].filter(devCancelSeen);
     for (const [id, { item, failed }] of [...dev.kept, ...[...dev.waiting].map(([id, { item }]) => [id, { item, failed: false }] as const)]) {
-      if (items.some((now) => now.id === id && now.sha256 === item.sha256)) continue;
+      const now = items.find((one) => one.id === id);
+      if (now && now.sha256 === item.sha256) continue;
+      if (!now && more) {
+        // Not in a list that is cut: nothing is known of it, so it stays chosen, for the list that has it.
+        holdDevWait(id, 'o cartão saiu da tela antes');
+        continue;
+      }
       dropDevWait(id);
       dev.kept.delete(id);
       // One that failed may have been written all the same.
@@ -3259,12 +3308,13 @@ type Any = any;
     dev.next = [];
     // Only what the list does not show by itself: that none of these can be answered here.
     if (dev.note) dev.note.textContent = items.length && !items.some((item) => !!item.sha256) ? DEV_NOTE_READ : '';
-    for (const id of [...dev.drafts.keys()]) if (!items.some((item) => item.id === id)) dev.drafts.delete(id);
+    // A list that is cut does not say that a question is gone: what was written for it is kept.
+    if (!more) for (const id of [...dev.drafts.keys()]) if (!items.some((item) => item.id === id)) dev.drafts.delete(id);
     dev.keys.clear();
     dev.rows.clear();
     if (!items.length) {
-      fillDev(devState(`${said}Nenhuma pergunta agora.`), makeDevWaits());
-      if (was) dev.panel?.focus();
+      place(devState(`${said}Nenhuma pergunta agora.`));
+      devRefocus(was);
       return;
     }
     const list = devEl('ol', 'dev-list');
@@ -3273,7 +3323,7 @@ type Any = any;
       dev.rows.set(item.id, made);
       list.append(made.row);
     });
-    fillDev(devState(said + devWaiting(items, total, more)), list, makeDevWaits());
+    place(devState(said + devWaiting(items, total, more)), list);
     // The list stays where it is: the next card came up to the place of the one answered.
     if (next) dev.rows.get(next)?.row.focus({ preventScroll: true });
     else devRefocus(was);
@@ -3561,6 +3611,161 @@ type Any = any;
     dev.work = typeof out === 'number' ? 'failed' : out;
     if (typeof out === 'number') return drawDevError();
     drawDevCards(out);
+  }
+
+  // ---- the plan ----
+
+  /** A point's mark: its state's, in a circle. The state's word is always beside it. */
+  function devMark(state: DevPlanState): HTMLElement {
+    const mark = devEl('span', `dev-mark dev-mark-${state}`);
+    mark.append(devIcon(DEV_PLAN[state].icon));
+    return mark;
+  }
+
+  function drawDevPlan(): void {
+    const plan = dev.plan;
+    if (!plan || !dev.body) return;
+    const node = plan.nodes.find((one) => one.key === dev.point);
+    if (node?.key === DEV_PLAN_ASKS) return drawDev(node.questions, node.asked, node.asked > node.questions.length, (...asked) => fillDev(devPoint(node, asked)));
+    // The point the person was in is gone: back to the whole.
+    if (!node) dev.point = '';
+    const was = devFocused();
+    dev.keys.clear();
+    dev.rows.clear();
+    if (dev.note) dev.note.textContent = '';
+    fillDev(node ? devPoint(node, []) : devPath(plan));
+    devRefocus(was);
+  }
+
+  /** The whole plan: its points one after the other, each a button that goes into it. The line between them is the order, not a dependency. */
+  function devPath(plan: DevPlano): HTMLElement {
+    const out = devEl('div', 'dev-plan');
+    if (!plan.nodes.length) {
+      out.append(devState('Ainda não há plano aqui.'));
+      return out;
+    }
+    if (plan.openCount) out.append(devState(`Atenção · ${plan.openCount === 1 ? '1 ponto' : `${plan.openCount} pontos`} em aberto`));
+    const list = devEl('ol', 'dev-path');
+    list.setAttribute('aria-label', 'O plano, do que está feito ao que está planejado');
+    // As on the board: what is done shows its last ones first, so what goes on now is near.
+    const done = plan.nodes.filter((node) => node.state === 'confirmado' && node.key !== DEV_PLAN_ASKS);
+    const folded = dev.more.has('feito') ? [] : done.slice(DEV_GROUP_FIRST);
+    for (const node of plan.nodes) {
+      if (folded.includes(node)) {
+        if (node !== folded[0]) continue;
+        const more = devKeep(devEl('button', 'dev-more', `Ver mais (${folded.length})`) as HTMLButtonElement, 'more:feito');
+        more.type = 'button';
+        more.setAttribute('aria-label', `Ver mais de Confirmado: ${folded.length}`);
+        more.addEventListener('click', () => {
+          dev.more.add('feito');
+          drawDevPlan();
+          dev.keys.get(`node:${node.key}`)?.focus({ preventScroll: true });
+        });
+        const row = devEl('li', '');
+        row.append(more);
+        list.append(row);
+        continue;
+      }
+      const button = devKeep(devEl('button', 'dev-node') as HTMLButtonElement, `node:${node.key}`);
+      button.type = 'button';
+      const text = devEl('span', 'dev-node-text');
+      text.append(devEl('span', '', node.title), ' ', devEl('small', '', DEV_PLAN[node.state].word));
+      button.append(devMark(node.state), text);
+      button.addEventListener('click', () => goDevPoint(node.key));
+      const row = devEl('li', '');
+      row.append(button);
+      list.append(row);
+    }
+    out.append(list);
+    if (plan.left) out.append(devEl('p', 'dev-none', plan.left === 1 ? '1 trabalho não coube aqui.' : `${plan.left} trabalhos não couberam aqui.`));
+    return out;
+  }
+
+  /** One point from the inside: where it is, the way back, and its three parts. `asked`: its questions, drawn as in "Para você". */
+  function devPoint(node: DevPlanNode, asked: readonly HTMLElement[]): HTMLElement {
+    const out = devEl('div', 'dev-plan');
+    const back = devKeep(devEl('button', '') as HTMLButtonElement, 'back');
+    back.type = 'button';
+    back.append(devIcon(DEV_ICONS.back), 'Voltar');
+    back.addEventListener('click', () => goDevPoint(''));
+    const trail = devEl('p', 'dev-trail');
+    trail.append('Plano › ', devEl('b', '', node.title));
+    const bar = devEl('div', 'dev-inside-bar');
+    bar.append(back, trail);
+    const title = devKeep(devEl('h3', ''), 'point');
+    // Focusable from here only: going in puts the focus on what one went into.
+    title.tabIndex = -1;
+    title.append(node.title, ' ', devEl('small', '', DEV_PLAN[node.state].word));
+    const head = devEl('div', 'dev-inside-head');
+    head.append(devMark(node.state), title);
+    out.append(bar, head);
+    if (node.who || node.updatedAt) out.append(devFacts(node.who, node.updatedAt ? devTime(node.updatedAt) : null));
+
+    const part = (name: string, ...content: HTMLElement[]): void => {
+      const section = devEl('section', 'dev-group');
+      section.append(devEl('h3', '', name), ...content);
+      out.append(section);
+    };
+    const none = (text: string): HTMLElement => devEl('p', 'dev-none', text);
+    const waits = node.state === 'duvida' ? 'Este trabalho espera você, mas não tem pergunta ligada a ele.' : 'Nenhuma pergunta ligada a este ponto.';
+    part('Dúvida do agente', ...(asked.length ? asked : [none(waits)]));
+    if (node.decided.length) {
+      const list = devEl('ul', 'dev-cards');
+      for (const { q, answer, answeredAt } of node.decided) {
+        const row = devEl('li', 'dev-card');
+        row.append(devEl('h4', '', q), devEl('p', 'dev-detail', answer), ...(answeredAt ? [devFacts(devTime(answeredAt))] : []));
+        list.append(row);
+      }
+      const cut = node.answered - node.decided.length;
+      part('Já decidido', list, ...(cut > 0 ? [none(`Mostrando as últimas ${node.decided.length} de ${node.answered}.`)] : []));
+    } else part('Já decidido', none('Nenhuma decisão ligada a este ponto.'));
+    part('Rascunho do que o agente entendeu', node.draft ? devEl('p', 'dev-detail', node.draft) : none('Ainda sem rascunho.'));
+    return out;
+  }
+
+  /** The person goes into a point, or back to the whole (''): in place, growing out of the point's own mark, or shrinking to it. */
+  function goDevPoint(key: string): void {
+    const body = dev.body;
+    if (!dev.plan || !body || key === dev.point) return;
+    // Its card goes out of view, and with it the way to take the answer back.
+    holdDevWaits('você saiu deste ponto antes');
+    const from = dev.point;
+    /** Where a point's mark is in the panel, from the top of what is seen. */
+    const at = (name: string): number => (dev.keys.get(`node:${name}`)?.getBoundingClientRect().top ?? 0) - body.getBoundingClientRect().top;
+    if (!from) dev.planTop = body.scrollTop;
+    let origin = key ? at(key) : 0;
+    dev.point = key;
+    dev.next = [];
+    drawDevPlan();
+    body.scrollTop = key ? 0 : dev.planTop;
+    if (!key) origin = at(from) + body.scrollTop;
+    const to = dev.keys.get(key ? 'point' : `node:${from}`);
+    (to ?? dev.panel)?.focus({ preventScroll: true });
+    // The panel may have another size since: the point one left is in view all the same.
+    if (!key) to?.scrollIntoView({ block: 'nearest' });
+    body.style.setProperty('--dev-from', `${Math.round(origin)}px`);
+    body.dataset.go = key ? 'in' : 'out';
+  }
+
+  /** Reads the plan and draws it, or the point of it the person is in; a read started after this one draws instead. */
+  async function loadDevPlan(): Promise<void> {
+    const n = ++dev.read;
+    if (!dev.open || !dev.body) return;
+    if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
+    let status = 0;
+    let out: DevPlano | null = null;
+    try {
+      const r = await fetch(api('dev/plano'), { credentials: 'same-origin' });
+      status = r.status;
+      if (r.ok) out = (await r.json()) as DevPlano;
+    } catch {
+      out = null;
+    }
+    if (n !== dev.read) return;
+    if (status === 403) return devRefused();
+    if (!out || !Array.isArray(out.nodes)) return drawDevError();
+    dev.plan = out;
+    drawDevPlan();
   }
 
   // ---- the owner's notes ----
@@ -4360,7 +4565,7 @@ type Any = any;
     // Kept with the choice, so its card says it whenever it is drawn, and offers another try where one may help.
     if (status !== 200) dev.kept.set(item.id, { item, at: status === 403 || status === 400 ? -1 : at, text: answer, why, failed: true });
     // Its list is not shown now (the panel closed, or another tab): a failure is there when it is.
-    if (!dev.open || dev.tab !== 'voce') return;
+    if (!dev.open || !(dev.tab === 'voce' || dev.point === DEV_PLAN_ASKS)) return;
     if (status === 200) {
       dev.next = focused !== null ? around : [];
       devSay('Resposta gravada.');
@@ -4414,6 +4619,7 @@ type Any = any;
     if (dev.open) loadDevCounts(devListed());
     if (dev.tab === 'andamento') return loadDevCards();
     if (dev.tab === 'notas') return loadDevNotes();
+    if (dev.tab === 'plano') return loadDevPlan();
     const n = ++dev.read;
     if (!dev.open || !dev.body) return;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
@@ -4508,12 +4714,15 @@ type Any = any;
   };
   document.addEventListener('keydown', (ev) => {
     // Esc gives up what is under way first (a drag of the panel's edge, the asking for a place, a word being composed);
-    // in the Dev panel, or with the panel over the whole page, it then closes it and gives the focus back to its button;
+    // in the Dev panel, or with the panel over the whole page, it then leaves a point of the plan, or closes it and gives the focus back to its button;
     // anywhere else, as before.
     if (ev.key === 'Escape' && dev.drag) endDevDrag(false);
     else if (ev.key === 'Escape' && (notes.on || notes.views?.open())) escapeNotes();
     else if (ev.key === 'Escape' && !dev.win && (devHasFocus() || dev.covers)) {
-      if (!ev.defaultPrevented && !ev.isComposing && ev.keyCode !== 229) dismissDev(true);
+      // In a point of the plan it goes back to the whole first.
+      if (!devEscapes(ev)) return;
+      if (dev.point) goDevPoint('');
+      else dismissDev(true);
     }
     else if (ev.key === 'Escape') onEscape();
     else if ((session?.comments?.available || devShown()) && !document.fullscreenElement && isCommentShortcut(ev)) {

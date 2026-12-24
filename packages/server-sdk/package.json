@@ -31,6 +31,7 @@
     "./zip": "./src/zip.ts",
     "./type-package": "./src/type-package.ts",
     "./snapshot": "./src/snapshot.ts",
+    "./history": "./src/history.ts",
     "./chrome": "./src/chrome.ts"
   },
   "dependencies": {

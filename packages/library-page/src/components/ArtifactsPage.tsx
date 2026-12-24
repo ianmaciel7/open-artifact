@@ -37,11 +37,13 @@ import { isKey, type Translate } from '../i18n.ts';
 import { dragOffersLink, droppedLink, isEditableTarget, sharedLinkIn } from '../import-link.ts';
 import { ArtifactsIcon, BETA, Doodle, Drawn, Icon, ICON, inTypeOrder, svg, TypeIcon, typeStyle } from '../look.tsx';
 import { usePage } from '../store.ts';
+import { ItemLink } from '../item-link.ts';
 import { ChangelogFooter, ChangelogView, closeChangelog, useChangelog, VersionBadge, WhatsNewPanel } from '../changelog.tsx';
 import { UpdatePanel } from '../updates.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
 import { composing, Dialog } from './Dialog.tsx';
 import { contextMenuAnchor, Menu, NewTabItem, SubMenu, type MenuPoint } from './Menu.tsx';
+import { FolderHandoff } from './FolderHandoff.tsx';
 import { AccessBadge, BulkMoveDialog, DragPill, FolderCard, FolderDeleteDialog, FolderDescribeDialog, FolderInstructions, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
 import { FolderSharingDialog } from './FolderSharing.tsx';
 import { FolderStrips } from './FolderStrips.tsx';
@@ -781,6 +783,8 @@ interface ItemProps {
   selected?: boolean;
   onSelect?(event: ReactMouseEvent<HTMLElement>): void;
   onToggleSelect?(): void;
+  /** Its address for a browser tab (the host's `newTabLink`): the card is a real link to it. None: a button. */
+  href?: string | null;
 }
 
 /** An artifact's mark on a folder's page: Home page, or Not shared (left out of the folder's shares). */
@@ -826,7 +830,7 @@ function MoreButton({ artifact, t, menuOpen, onMenu, extra }: Pick<ItemProps, 'a
   );
 }
 
-function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark, selected = false, onSelect, onToggleSelect }: ItemProps) {
+function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark, selected = false, onSelect, onToggleSelect, href }: ItemProps) {
   const busy = opening === artifact.id;
   return (
     <li
@@ -839,20 +843,14 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
       {...dragOf(artifact, drag)}
       onContextMenu={(event) => onMenu(artifact, ...contextMenuAnchor(event))}
     >
-      <button
-        type="button"
+      <ItemLink
+        href={href}
         className="oa-card"
         disabled={opening !== null}
-        aria-busy={busy}
+        busy={busy}
         title={hint(artifact, conversation)}
-        onClick={(event) => {
-          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
-            event.preventDefault();
-            onSelect(event);
-            return;
-          }
-          onOpen(artifact);
-        }}
+        onOpen={() => onOpen(artifact)}
+        {...(onSelect ? { onSelect } : {})}
         data-type={artifact.type}
       >
         <span className="oa-preview-wrap" style={{ display: 'block', position: 'relative', width: '100%' }}>
@@ -878,7 +876,7 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
             </span>
           </span>
         </span>
-      </button>
+      </ItemLink>
       {onToggleSelect && (
         <button
           type="button"
@@ -901,7 +899,7 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
   );
 }
 
-function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark, selected = false, onSelect, onToggleSelect }: ItemProps) {
+function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark, selected = false, onSelect, onToggleSelect, href }: ItemProps) {
   const busy = opening === artifact.id;
   return (
     <li
@@ -914,20 +912,14 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
       {...dragOf(artifact, drag)}
       onContextMenu={(event) => onMenu(artifact, ...contextMenuAnchor(event))}
     >
-      <button
-        type="button"
+      <ItemLink
+        href={href}
         className="oa-row"
         disabled={opening !== null}
-        aria-busy={busy}
+        busy={busy}
         title={hint(artifact, conversation)}
-        onClick={(event) => {
-          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
-            event.preventDefault();
-            onSelect(event);
-            return;
-          }
-          onOpen(artifact);
-        }}
+        onOpen={() => onOpen(artifact)}
+        {...(onSelect ? { onSelect } : {})}
         data-type={artifact.type}
       >
         <span className="oa-glyph">{busy ? <span className="oa-spinner" /> : <TypeIcon type={artifact.type} />}</span>
@@ -944,7 +936,7 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
             </>
           )}
         </span>
-      </button>
+      </ItemLink>
       <div className="oa-row-tools">
         {onToggleSelect && (
           <button
@@ -1567,6 +1559,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       selected: selectedSet.has(key),
       onSelect: (event) => handleItemSelect(key, event),
       onToggleSelect: () => toggleSelected(key),
+      href: artifact.openable ? newTabLink({ kind: 'artifact', id: artifact.id }) : null,
     };
   };
 
@@ -1592,6 +1585,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       selected: selectedSet.has(key),
       onSelect: (event: ReactMouseEvent<HTMLElement>) => handleItemSelect(key, event),
       onToggleSelect: () => toggleSelected(key),
+      href: newTabLink({ kind: 'folder', id: folder.id }),
     };
     return layout === 'grid' ? <FolderCard {...props} cells={folderCells(folder.id, folders, artifacts, locale)} /> : <FolderRow {...props} />;
   };
@@ -2120,6 +2114,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
                   </p>
                 )}
                 <FolderInstructions folder={current} folders={folders} t={t} />
+                <FolderHandoff folder={current} t={t} />
                 {localFolders && <FolderStrips folder={current} byId={index.byId} t={t} />}
               </>
             )
