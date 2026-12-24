@@ -52,6 +52,8 @@ export interface HistoryState<P> {
   comparing: ComparedVersions | null;
   /** What was last read for them: a side whose `n` is not the one in `comparing` is still loading. */
   compared: { before: LoadedVersion<P>; after: LoadedVersion<P> } | null;
+  /** The version of the pair that could not be read (`error` says why). */
+  unread: number | null;
   /** The kept versions, newest first. */
   versions: HistoryVersion[];
   loading: boolean;
@@ -85,8 +87,11 @@ export function createHistory<P>(adapter: HistoryAdapter<P>): HistoryController<
   const notify = (message: { title: string; description?: string }): void => adapter.notify?.(message);
   let capability: HistoryCapability | null = null;
   let request = 0;
+  // The newest version still grows (its author's next writes join it): a comparison reads it again when it does.
+  let reread = 0;
+  let fresher: LoadedVersion<P> | null = null;
 
-  const nothingShown = { previewing: null, preview: null, comparing: null, compared: null, loading: false, error: null };
+  const nothingShown = { previewing: null, preview: null, comparing: null, compared: null, unread: null, loading: false, error: null };
 
   const store = create<HistoryState<P>>()((set) => ({
     available: false,
@@ -99,6 +104,24 @@ export function createHistory<P>(adapter: HistoryAdapter<P>): HistoryController<
       set(open ? { open } : { open, ...nothingShown });
     },
   }));
+
+  /** Reads the newer side again, leaving what shows in place until it is there (and when it cannot be read now). */
+  const rereadNewer = async (): Promise<void> => {
+    const { comparing } = store.getState();
+    if (!comparing || !capability) return;
+    const [pair, id, n] = [request, ++reread, comparing.after];
+    try {
+      const preview = await adapter.loadPreview(capability, n);
+      if (pair !== request || id !== reread) return;
+      fresher = { n, preview };
+      const { compared, unread } = store.getState();
+      if (compared) store.setState({ compared: { ...compared, after: fresher } });
+      // It could not be read before (a file half written): the pair is read again.
+      else if (unread === n) await controller.compare(comparing);
+    } catch {
+      // the next change reads it again
+    }
+  };
 
   const controller: HistoryController<P> = {
     store,
@@ -113,7 +136,10 @@ export function createHistory<P>(adapter: HistoryAdapter<P>): HistoryController<
         );
       };
       refresh();
-      found.onChange(refresh);
+      found.onChange(() => {
+        refresh();
+        void rereadNewer();
+      });
     },
     capability: () => capability,
     toggle(open) {
@@ -127,7 +153,8 @@ export function createHistory<P>(adapter: HistoryAdapter<P>): HistoryController<
         store.setState(nothingShown);
         return;
       }
-      store.setState({ previewing: n, comparing: null, compared: null, loading: true, error: null });
+      // Without what showed before: under this version's number it would be taken for it.
+      store.setState({ ...nothingShown, previewing: n, loading: true });
       try {
         const preview = await adapter.loadPreview(capability, n);
         if (id === request) store.setState({ preview, loading: false });
@@ -142,13 +169,15 @@ export function createHistory<P>(adapter: HistoryAdapter<P>): HistoryController<
         return;
       }
       const { before, after } = versions;
-      store.setState({ comparing: { before, after }, previewing: null, preview: null, loading: true, error: null });
-      try {
-        const [older, newer] = await Promise.all([adapter.loadPreview(capability, before), adapter.loadPreview(capability, after)]);
-        if (id === request) store.setState({ compared: { before: { n: before, preview: older }, after: { n: after, preview: newer } }, loading: false });
-      } catch (error) {
-        if (id === request) store.setState({ loading: false, error: message(error) });
-      }
+      fresher = null;
+      store.setState({ comparing: { before, after }, previewing: null, preview: null, unread: null, loading: true, error: null });
+      const [older, newer] = await Promise.allSettled([adapter.loadPreview(capability, before), adapter.loadPreview(capability, after)]);
+      if (id !== request) return;
+      const failed = older.status === 'rejected' ? { n: before, reason: older.reason as unknown } : newer.status === 'rejected' && !fresher ? { n: after, reason: newer.reason as unknown } : null;
+      if (failed) return store.setState({ compared: null, unread: failed.n, loading: false, error: message(failed.reason) });
+      if (older.status !== 'fulfilled') return;
+      const latest = fresher ?? (newer.status === 'fulfilled' ? { n: after, preview: newer.value } : null);
+      if (latest) store.setState({ compared: { before: { n: before, preview: older.value }, after: latest }, loading: false });
     },
     async restore(n) {
       if (!capability) return;

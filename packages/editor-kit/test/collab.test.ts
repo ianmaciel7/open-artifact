@@ -226,9 +226,67 @@ describe('history controller', () => {
     assert.equal(history.store.getState().compared?.before.preview, 'v2');
     await history.compare({ before: 2, after: 9 });
     assert.equal(history.store.getState().error, 'too old');
+    assert.equal(history.store.getState().unread, 9);
     assert.equal(history.store.getState().loading, false);
     history.store.getState().setOpen(false);
     assert.equal(history.store.getState().comparing, null);
+  });
+
+  it('reads the newer side again when that version grows, and keeps an older answer from undoing it', async () => {
+    let changed = (): void => undefined;
+    const held: Array<(text: string) => void> = [];
+    let hold = false;
+    let text = 'one';
+    const history = createHistory<string>({ loadPreview: (_h, n) => (n !== 5 ? Promise.resolve(`v${n}`) : hold ? new Promise<string>((resolve) => held.push(resolve)) : text ? Promise.resolve(text) : Promise.reject(new Error('half written'))) });
+    history.start({ list: async () => ({ canRestore: false }), onChange: (listener: () => void) => ((changed = listener), () => undefined) } as unknown as HistoryCapability);
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+    const after = () => history.store.getState().compared?.after.preview;
+    await history.compare({ before: 2, after: 5 });
+    text = 'two';
+    changed();
+    assert.equal(history.store.getState().loading, false, 'what shows stays until the new one is there');
+    await settled();
+    assert.equal(after(), 'two');
+    hold = true;
+    changed();
+    changed();
+    held[1]!('four');
+    await settled();
+    held[0]!('three');
+    await settled();
+    assert.equal(after(), 'four');
+    // It grows while the pair is still loading: the later reading stays.
+    const opening = history.compare({ before: 3, after: 5 });
+    changed();
+    held[3]!('six');
+    await settled();
+    held[2]!('five');
+    await opening;
+    assert.deepEqual(history.store.getState().compared, { before: { n: 3, preview: 'v3' }, after: { n: 5, preview: 'six' } });
+    // One that could not be read is read once it can.
+    hold = false;
+    text = '';
+    await history.compare({ before: 2, after: 5 });
+    assert.deepEqual([history.store.getState().unread, history.store.getState().error], [5, 'half written']);
+    text = 'seven';
+    changed();
+    await settled();
+    assert.equal(after(), 'seven');
+    assert.equal(history.store.getState().error, null);
+    // Closed: nothing is read or shown.
+    await history.compare(null);
+    changed();
+    await settled();
+    assert.equal(history.store.getState().compared, null);
+  });
+
+  it('shows nothing under the number of a version that could not be read', async () => {
+    const history = createHistory<string>({ loadPreview: (_h, n) => (n === 3 ? Promise.reject(new Error('damaged')) : Promise.resolve(`v${n}`)) });
+    history.start({ list: async () => ({ canRestore: false }), onChange: () => () => undefined } as unknown as HistoryCapability);
+    await history.preview(2);
+    await history.preview(3);
+    assert.equal(history.store.getState().preview, null);
+    assert.equal(history.store.getState().error, 'damaged');
   });
 
   it('keeps only the latest preview request', async () => {

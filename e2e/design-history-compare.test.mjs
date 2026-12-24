@@ -157,6 +157,19 @@ test('a design version is drawn from its own files, and two versions show side b
     await new Promise(resolve => setTimeout(resolve, 1500));
     assert.deepEqual(snapshot(root), before, 'nothing was written: not the design, not its history');
     await shows('iframe[data-board="Main.dc.html"]', GREEN, 128);
+
+    // The newest version still grows while its author writes: the comparison follows it, a style on its own included.
+    const write = (file, text) => fs.writeFileSync(path.join(root, file), text);
+    write('project/ds/acme/tokens.css', tokens(RED));
+    assert.ok(await page.waitFor(`document.querySelectorAll('aside[aria-label="Version history"] button[aria-expanded]').length === 4`, 10000), 'a new version is listed');
+    await clickOn(page, row('Current'), 'the new version');
+    await clickOn(page, buttonNamed('Compare'));
+    await shows(mainIn('before'), GREEN, 128);
+    await shows(mainIn('after'), RED, 128);
+    write('project/ds/acme/tokens.css', tokens(BLUE));
+    await shows(mainIn('after'), BLUE, 128);
+    await shows(mainIn('before'), GREEN, 128);
+    assert.match(await page.evaluate(labels('after')), /Version 4 · /, 'still the same version');
     assert.deepEqual(page.problems, []);
   } finally {
     await browser?.close();

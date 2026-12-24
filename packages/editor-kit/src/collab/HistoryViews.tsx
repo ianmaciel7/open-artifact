@@ -232,6 +232,7 @@ function CompareView<P>({ history, viewerId, bounds, renderWorld, renderOverlay,
   const compared = history.store((s) => s.compared);
   const versions = history.store((s) => s.versions);
   const error = history.store((s) => s.error);
+  const unread = history.store((s) => s.unread);
   const region = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLDivElement>(null);
   const moved = useRef(false);
@@ -288,9 +289,10 @@ function CompareView<P>({ history, viewerId, bounds, renderWorld, renderOverlay,
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || isComposingKey(event)) return;
-      // A list that was closed stays in the page, hidden: only one that shows takes the key.
-      const popups = document.querySelectorAll('[role="listbox"], [role="dialog"]:not([data-toast]), [role="alertdialog"]:not([data-toast])');
-      if ([...popups].some((popup) => popup.getClientRects().length > 0)) return;
+      // A list that was closed stays in the page, hidden: only one that shows takes the key. A dialog takes it while the
+      // focus is in it: one on the canvas under the comparison does not.
+      const lists = [...document.querySelectorAll('[role="listbox"]')];
+      if (lists.some((list) => list.getClientRects().length > 0) || document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
       event.stopPropagation();
       void history.compare(null);
     };
@@ -351,7 +353,7 @@ function CompareView<P>({ history, viewerId, bounds, renderWorld, renderOverlay,
                 <CompareSurface surface={side === 'before' ? first : undefined} label={`Version ${n}, read-only. Arrow keys move both versions, plus and minus zoom, 0 fits.`} camera={camera} setCamera={setCamera} onKeyDown={onSurfaceKey}>
                   {compared?.[side].n !== n ? (
                     <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-[13px] text-fg-muted">
-                      {error ? `Version ${n} could not be read: ${error}` : <Loader2 className="size-5 animate-spin" aria-label="Loading the version" />}
+                      {error ? (n === unread ? `Version ${n} could not be read: ${error}` : `Not shown, since version ${unread} could not be read.`) : <Loader2 className="size-5 animate-spin" aria-label="Loading the version" />}
                     </div>
                   ) : (
                     <>

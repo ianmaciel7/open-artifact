@@ -8,7 +8,7 @@
  */
 
 import { normalizeCanvas, type Canvas } from '@openartifactsai/design-core';
-import { useCapability } from '@openartifactsai/runtime';
+import { useCapability, type FileListing, type HistoryCapability } from '@openartifactsai/runtime';
 import { toast } from '@openartifactsai/ui';
 import { createHistory } from '@openartifactsai/editor-kit';
 import { useDocument } from '../state/document.ts';
@@ -19,6 +19,8 @@ import { settle } from './sync.ts';
 export interface VersionPreview {
   n: number;
   canvas: Canvas;
+  /** Every file it had, as one text: another one when the newest version grew. */
+  state: string;
   /** Artboard sources by project path. */
   boards: Record<string, string>;
 }
@@ -30,19 +32,28 @@ export const designHistory = createHistory<VersionPreview>({
   // Edits not written yet go out first: a restore must not be overwritten by them.
   settle,
   async loadPreview(history, n) {
-    const files = await history.files(n);
-    const canvasText = files['project/canvas.json'] ? await history.read(n, 'project/canvas.json') : null;
-    const canvas = normalizeCanvas(canvasText ? JSON.parse(canvasText) : {});
-    // Artboards on the canvas of that version (their sources load in parallel).
-    const paths = Object.keys(canvas.boards).filter((path) => files[artifactPath(path)]);
-    const texts = await Promise.all(paths.map((path) => history.read(n, artifactPath(path)).catch(() => null)));
-    const boards: Record<string, string> = {};
-    paths.forEach((path, i) => {
-      if (texts[i] != null) boards[path] = texts[i]!;
-    });
-    return { n, canvas, boards };
+    // The newest version can grow while it is read: then it is read again, so its parts belong together.
+    for (let tries = 1; ; tries++) {
+      const files = await history.files(n);
+      const preview = await readVersion(history, n, files).catch((error: unknown) => (tries < 3 ? null : Promise.reject(error)));
+      const state = JSON.stringify(await history.files(n));
+      if (preview && (state === preview.state || tries >= 3)) return preview;
+    }
   },
 });
+
+async function readVersion(history: HistoryCapability, n: number, files: FileListing): Promise<VersionPreview> {
+  const canvasText = files['project/canvas.json'] ? await history.read(n, 'project/canvas.json') : null;
+  const canvas = normalizeCanvas(canvasText ? JSON.parse(canvasText) : {});
+  // Artboards on the canvas of that version (their sources load in parallel).
+  const paths = Object.keys(canvas.boards).filter((path) => files[artifactPath(path)]);
+  const texts = await Promise.all(paths.map((path) => history.read(n, artifactPath(path)).catch(() => null)));
+  const boards: Record<string, string> = {};
+  paths.forEach((path, i) => {
+    if (texts[i] != null) boards[path] = texts[i]!;
+  });
+  return { n, state: JSON.stringify(files), canvas, boards };
+}
 
 /** The history store. */
 export const useHistory = designHistory.store;
