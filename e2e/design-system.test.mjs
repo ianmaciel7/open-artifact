@@ -1097,6 +1097,44 @@ editorSuite({
       }
     });
 
+    it('a shadow of one theme is offered that theme’s colors', T, async () => {
+      const { root, url } = await ctx.openNew('shadow-theme-colors', (c, dir) => {
+        copyFixture('design-system', dir);
+        const file = path.join(dir, 'project', 'tokens.json');
+        const tokens = JSON.parse(fs.readFileSync(file, 'utf8'));
+        tokens.color = {
+          themes: [{ id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }],
+          tokens: [{ name: 'glow', value: { light: '#cc2222', dark: '#22aa55' } }, { name: 'edge', value: '#123456' }, { name: 'halo', value: '{glow}' }],
+        };
+        tokens.shadow = { tokens: [{ name: 'shadow-sm', value: { light: '0 1px 2px #00000033', dark: '0 1px 2px #ffffff33' } }] };
+        fs.writeFileSync(file, JSON.stringify(tokens));
+      });
+      const file = path.join(root, 'project', 'tokens.json');
+      const saved = () => JSON.parse(fs.readFileSync(file, 'utf8')).shadow.tokens[0].value;
+      const page = await (await ctx.browser()).load(url, { ready: `document.querySelectorAll('button[aria-label="Edit shadow-sm"]').length === 2` });
+      const swatch = name => `[...document.querySelectorAll('button[data-swatch]')].find(el => el.title === ${JSON.stringify(name)})`;
+      const wanted = { light: { glow: 'rgb(204, 34, 34)', edge: 'rgb(18, 52, 86)', halo: 'rgb(204, 34, 34)' }, dark: { glow: 'rgb(34, 170, 85)', edge: 'rgb(18, 52, 86)', halo: 'rgb(34, 170, 85)' } };
+      try {
+        for (const [at, theme] of ['light', 'dark'].entries()) {
+          const edit = `document.querySelectorAll('button[aria-label="Edit shadow-sm"]')[${at}]`;
+          await page.evaluate(`${edit}.scrollIntoView({ block: 'center' })`);
+          await clickOn(page, edit, `the ${theme} shadow`);
+          await clickOn(page, `document.querySelector('button[aria-label^="Shadow 1 color"]')`, 'its color');
+          assert.ok(await page.waitFor(swatch('glow'), 5000), 'no swatches');
+          const offered = await page.evaluate(`Object.fromEntries(['glow', 'edge', 'halo'].map(name => [name, [...document.querySelectorAll('button[data-swatch]')].find(el => el.title === name)?.style.backgroundImage.match(/rgb\\([^)]*\\)/)?.[0]]))`);
+          assert.deepEqual(offered, wanted[theme], `the colors offered in ${theme}`);
+          await clickOn(page, swatch('glow'), 'glow');
+          const hex = { light: '#cc2222', dark: '#22aa55' }[theme];
+          assert.ok(await until(() => saved()[theme].includes(hex), 10000), `saved ${JSON.stringify(saved())}`);
+          for (let open = 2; open > 0; open--) await page.press('Escape');
+          assert.ok(await page.waitFor(`!document.querySelector('button[data-swatch], [aria-label="Layers of shadow-sm"]')`, 5000), 'the editor closed');
+        }
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
     it('a unitless line height above 4 is kept at 4, and the field says so', T, async () => {
       const { root, url } = await ctx.openNew('line-height-max');
       const file = path.join(root, 'project', 'tokens.json');
