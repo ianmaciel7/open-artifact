@@ -9,15 +9,24 @@ loaded from a CDN. Each copy here is unchanged from its package on the official 
 | Package | Version | Licence | Released (npm) | Files | Loading |
 |---|---|---|---|---|---|
 | d3@7.9.2 | 7.9.2 | ISC (`d3@7.9.2/LICENSE`, the same text as the d3/d3 repository at tag v7.9.2) | 2026-11-03 | `d3.min.js` (`package/dist/d3.min.js`, UMD bundle of every D3 module), `LICENSE` | `<script src="./vendor/d3@7.9.2/d3.min.js">`, sets `d3` |
+| motion@15.0.3 | 15.0.3 | MIT (`motion@15.0.3/LICENSE.md`, the same text as `LICENSE.md` of the motiondivision/motion repository) | 2026-12-15 | `motion.js` (`package/dist/motion.js`, minified UMD bundle), `LICENSE.md` | `<script src="./vendor/motion@15.0.3/motion.js">`, sets `Motion` |
 
 | sha256 | File |
 |---|---|
 | `912111098ea99503a6f4967361d2bbdc9dbf58cf9c678c8e27e5b02d1a07f0c1` | `d3@7.9.2/d3.min.js` |
 | `2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3` | `d3@7.9.2/LICENSE` |
+| `c37ba99f27232bf8d99ff79fe9e3eb121b4262a7bc6cb821bdc70843bfdceea6` | `motion@15.0.3/motion.js` |
+| `1bf0dc3f7727723e5a032ed12164a47cf92c05204cb1a3485f123c24e2833ed1` | `motion@15.0.3/LICENSE.md` |
 
 D3's bundle has one `new Function` in `d3-dsv` (`csvParse` and the other parsers that build row objects). It runs only
 when one of those is called, and a page under a CSP without `unsafe-eval` cannot call them. The lab does not use them.
 `d3.mjs` in the package is not a single file (it imports the `d3-*` packages by bare name), so the UMD file is kept.
+
+Motion's tarball (integrity `sha512-TNEN/ALprlMM/uhPSZyTnf3volbuE383YZ2U54Vs46KMahPt6nUu6uE5/d/S3IkGgkFiF4Eo/x4bbgjP/8JBgQ==`,
+checked against `npm view motion@15.0.3 dist.integrity`) has two browser bundles in `dist/`: `motion.js` (minified) and
+`motion.dev.js` (unminified, 860 kB); the minified one is kept. It has no `eval` or `new Function`, and needs no other
+file. `dist/es/` is ES modules split across many files, so it is not kept. The bundle carries no version string, so
+the demo checks only that `Motion.animate` is there.
 
 ## Left out
 
@@ -28,7 +37,8 @@ website, web application or digital interface) and names no right to distribute 
 prohibits use "in tools that allow users to build visual animations without code" that compete with Webflow, which a
 visual animation editor such as this repository's Motion type may be. The npm tarball carries no licence file, only a
 link in its README and file headers. Redistributing its files in this Apache-2.0 repository is not clearly allowed, so
-the lab shows its demo as BLOCKED. Keeping a copy needs the owner's decision, or written consent from GSAP (Webflow).
+no copy is kept. **Motion replaces GSAP**, by the owner's choice (24 Dec 2026: "Usar o Motion"): the lab's
+reversible panel demo uses Motion's `animate()` from `motion@15.0.3/`, and has no GSAP demo.
 
 ## Adding or updating a copy
 
