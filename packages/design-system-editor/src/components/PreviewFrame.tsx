@@ -25,7 +25,7 @@ import { useView } from '../state/view.ts';
 import { useFiles } from '../state/files.ts';
 import { useHostedFonts } from '../services/fonts.ts';
 import { liveScript, LivePropsLink } from '../lib/live-props.ts';
-import { PreviewErrorGate, previewDocumentId, previewErrorScript } from '../lib/preview-errors.ts';
+import { PreviewDocuments, PreviewErrorGate, previewErrorScript } from '../lib/preview-errors.ts';
 import { PREVIEW_FOCUS_HOLD } from '../lib/preview-focus.ts';
 import { previewFrameState, previewMarkup } from '../lib/preview-frame-state.ts';
 
@@ -155,12 +155,10 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
   }, [eager]);
 
   // Each document the frame loads has its own id, so an error the replaced one posted late is not shown.
-  const generation = useRef(0);
-  const doc = useMemo(() => {
-    if (!preview || !shouldMount) return null;
-    const docId = previewDocumentId(id, ++generation.current);
-    return { id: docId, srcDoc: previewDocument(component, preview, head, docId) };
-  }, [preview, shouldMount, component, head, id]);
+  // The frame is only in the page while the card has a width: at width 0 there is no document (nor error),
+  // and the frame mounted again loads a new one; a resize keeps the document.
+  const documents = useMemo(() => new PreviewDocuments(id, previewDocument), [id]);
+  const doc = documents.current({ preview: preview && shouldMount ? preview : null, width, component, head });
   const srcDoc = doc?.srcDoc ?? null;
   const errors = useMemo(() => new PreviewErrorGate(), []);
   // At commit, before any message the old document left queued is handled.
@@ -189,7 +187,7 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
 
   return (
     <div ref={box} className={cn('relative w-full overflow-hidden bg-surface', className)} style={{ height: rowHeight * scale }}>
-      {srcDoc && width ? (
+      {srcDoc ? (
         <iframe
           ref={frame}
           title={`${component} preview`}

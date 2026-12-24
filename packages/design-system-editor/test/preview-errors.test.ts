@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { PreviewErrorGate, previewDocumentId, previewErrorScript } from '../src/lib/preview-errors.ts';
+import { PreviewDocuments, PreviewErrorGate, previewDocumentId, previewErrorScript, type PreviewDocument } from '../src/lib/preview-errors.ts';
 
 function display() {
   const messages: string[] = [];
@@ -73,4 +73,74 @@ test('a preview frame with no document takes no error, nor anything that is not 
   assert.equal(gate.receive('x'), null);
   gate.load(null);
   assert.equal(gate.receive(message), null);
+});
+
+/**
+ * A preview card as the component wires it: its document from `PreviewDocuments`, and, each time
+ * that document changes (the layout effect), the gate loads it and the shown error is cleared.
+ */
+function card() {
+  const documents = new PreviewDocuments('preview-1', (component, preview, head, id) => `${head}|${component}|${preview}|${id}`);
+  const gate = new PreviewErrorGate();
+  let doc: PreviewDocument | null = null;
+  let shown: string | null = null;
+  return {
+    render(width: number): PreviewDocument | null {
+      const next = documents.current({ preview: '<button>Go</button>', width, component: 'Button', head: '<style></style>' });
+      if (next !== doc) {
+        doc = next;
+        gate.load(doc?.id ?? null);
+        shown = null;
+      }
+      return doc;
+    },
+    receive(message: unknown): void {
+      const failure = gate.receive(message);
+      if (failure !== null) shown = failure;
+    },
+    get shown() {
+      return shown;
+    },
+  };
+}
+
+test('a preview frame unmounted at width 0 drops its error, and the frame mounted again shows only its own', () => {
+  const preview = card();
+  const first = preview.render(100)!;
+  const [old] = errorsFrom(first.id, 'old document error');
+  preview.receive(old);
+  assert.equal(preview.shown, 'old document error');
+  // Width 0: the iframe leaves the page, with no document and no error.
+  assert.equal(preview.render(0), null);
+  assert.equal(preview.shown, null);
+  // Wide again, with the same markup and head: a new frame, a new document.
+  const second = preview.render(100)!;
+  assert.notEqual(second.id, first.id);
+  assert.equal(preview.shown, null);
+  preview.receive(old);
+  assert.equal(preview.shown, null);
+  const [current] = errorsFrom(second.id, 'new document error');
+  preview.receive(current);
+  assert.equal(preview.shown, 'new document error');
+});
+
+test('a preview frame resized from 100 to 120 keeps its document and its error', () => {
+  const preview = card();
+  const first = preview.render(100)!;
+  const [failure] = errorsFrom(first.id, 'error');
+  preview.receive(failure);
+  const resized = preview.render(120);
+  assert.equal(resized, first);
+  assert.equal(preview.shown, 'error');
+});
+
+test('a preview frame makes a new document when its markup or head changes, and none without markup', () => {
+  const documents = new PreviewDocuments('preview-1', (component, preview, head, id) => `${head}|${component}|${preview}|${id}`);
+  const first = documents.current({ preview: '<a>1</a>', width: 100, component: 'Link', head: 'h' })!;
+  const edited = documents.current({ preview: '<a>2</a>', width: 100, component: 'Link', head: 'h' })!;
+  assert.notEqual(edited.id, first.id);
+  assert.equal(edited.srcDoc, `h|Link|<a>2</a>|${edited.id}`);
+  const rethemed = documents.current({ preview: '<a>2</a>', width: 100, component: 'Link', head: 'h2' })!;
+  assert.notEqual(rethemed.id, edited.id);
+  assert.equal(documents.current({ preview: null, width: 100, component: 'Link', head: 'h2' }), null);
 });

@@ -50,3 +50,53 @@ export class PreviewErrorGate {
     return message.openArtifactsPreviewError;
   }
 }
+
+/** A preview frame's document: the id its error script reports with, and its `srcdoc`. */
+export interface PreviewDocument {
+  id: string;
+  srcDoc: string;
+}
+
+/** What a preview frame's document is made from. */
+export interface PreviewDocumentInputs {
+  /** The markup, or null while the card is not near or has none. */
+  preview: string | null;
+  /** The card's width: at 0 the frame is not in the page. */
+  width: number;
+  component: string;
+  head: string;
+}
+
+/**
+ * The documents a static preview frame loads, one generation each. The
+ * frame is only in the page while the card has a width, so a card that
+ * drops to width 0 has no document (its error goes with it), and the frame
+ * mounted when it is wide again loads a new one. A resize that keeps a
+ * width keeps the document, and so the frame does not reload.
+ */
+export class PreviewDocuments {
+  private generation = 0;
+  private last: { preview: string | null; mounted: boolean; component: string; head: string; doc: PreviewDocument | null } | null = null;
+
+  private readonly frameId: string;
+  private readonly build: (component: string, preview: string, head: string, id: string) => string;
+
+  constructor(frameId: string, build: (component: string, preview: string, head: string, id: string) => string) {
+    this.frameId = frameId;
+    this.build = build;
+  }
+
+  /** The document for these inputs: the same object while they mean the same document. */
+  current({ preview, width, component, head }: PreviewDocumentInputs): PreviewDocument | null {
+    const mounted = preview !== null && width > 0;
+    const last = this.last;
+    if (last && last.preview === preview && last.mounted === mounted && last.component === component && last.head === head) return last.doc;
+    let doc: PreviewDocument | null = null;
+    if (mounted) {
+      const id = previewDocumentId(this.frameId, ++this.generation);
+      doc = { id, srcDoc: this.build(component, preview, head, id) };
+    }
+    this.last = { preview, mounted, component, head, doc };
+    return doc;
+  }
+}
