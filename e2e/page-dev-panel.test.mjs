@@ -179,7 +179,7 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
 
   it('shows the Dev button in the bar, beside Chat, with the panel closed and no corner button', T, async () => {
     assert.ok(await ctx.page.waitFor(`window === top && !!${BAR}`, 10000), 'no Dev button in the bar');
-    assert.equal(await inBar(`${BAR}.textContent`), 'Dev');
+    assert.match(await inBar(`${BAR}.textContent`), /^Dev\d*$/);
     assert.equal(await barExpanded(), 'false');
     assert.deepEqual(
       await inBar(`(() => { const chat = ${BAR}.nextElementSibling; return [chat?.textContent, chat?.getAttribute('aria-label')?.startsWith('Chat with ')]; })()`),
@@ -202,7 +202,7 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     await waitShell("document.querySelectorAll('#devPanel .dev-ask').length === 2");
     assert.deepEqual(await questions(), ['Keep the sidebar open by default?', 'Which chart for the weekly view?']);
     assert.equal(await inShell("document.querySelector('#devPanel .dev-state').textContent"), '2 perguntas abertas');
-    assert.match(await inShell("document.querySelector('#devPanel .dev-note').textContent"), /Clique numa resposta pronta/);
+    assert.equal(await inShell("document.querySelector('#devPanel .dev-note').textContent"), '');
     // The first question: its reason, its options in order, and the recommended one marked in words.
     assert.match(await inShell("document.querySelector('#devPanel .dev-ask .dev-why').textContent"), /It hides part of the table on a small screen\./);
     assert.deepEqual(await inShell("[...document.querySelector('#devPanel .dev-ask .dev-opts').children].map(li => [li.className, li.textContent])"), [['', 'Open'], ['', 'Closed'], ['rec', 'Remember the last state recomendo']]);

@@ -1,8 +1,8 @@
-// End-to-end tests, in Chrome, of the Dev panel's own cards and counters, and of what shares the page with the panel: the
+// End-to-end tests, in Chrome, of the Dev panel's own cards, and of what shares the page with the panel: the
 // frame's comment views beside it, and the Chat pane that closes for it. All are bundled here from source, so only
 // Chrome is needed, and nothing built.
 //
-// The cards and counters are the frame's real shell, on a session and two lists served here: how they fit (each
+// The cards are the frame's real shell, on a session and two lists served here: how they fit (each
 // width, a narrow window), and what the keyboard and the mouse do to them.
 //
 // The comment views are mounted as the frame's shell mounts them, under its own stylesheet, with the room the panel
@@ -149,7 +149,7 @@ describe('the comment views beside the Dev panel', { skip }, () => {
   }
 });
 
-describe('the cards and counters of the Dev panel', { skip }, () => {
+describe('the cards of the Dev panel', { skip }, () => {
   const ctx = {};
   const run = expression => ctx.page.evaluate(expression);
   const until = async expression => assert.ok(await ctx.page.waitFor(expression, 10000), `not so: ${expression}`);
@@ -168,7 +168,7 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     await ctx.page.cdp('Page.reload');
     await until("!window.before && !!document.getElementById('devOpen')");
     await run("document.getElementById('devOpen').click()");
-    await until(`document.querySelectorAll('.dev-ask').length === ${ctx.asks.length} && document.querySelector('#devCount-feito b').textContent === '6'`);
+    await until(`document.querySelectorAll('.dev-ask').length === ${ctx.asks.length} && document.querySelectorAll('.dev-waits .dev-card').length === 1`);
   };
   /** What of the panel is out of it, or of its body's width: nothing should be. */
   const OUT = `(() => {
@@ -195,7 +195,7 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     };
     ctx.reset();
     const card = (status, n) => ({ id: `${status}${n}`, order: n, status, title: `Trabalho ${n}`, detail: 'Detalhe.', who: 'agente', updatedAt: null });
-    const cards = [card('fazendo', 1), card('fila', 1), card('fila', 2), ...[1, 2, 3, 4, 5, 6].map(n => card('feito', n))];
+    const cards = [card('voce', 1), card('fazendo', 1), card('fila', 1), card('fila', 2), ...[1, 2, 3, 4, 5, 6].map(n => card('feito', n))];
     const files = {
       '/f/art_x/': ['text/html', source('shell.html')], '/f/art_x/shell.css': ['text/css', source('shell.css')],
       '/f/art_x/shell.js': ['text/javascript', outputFiles[0].text], '/f/art_x/comments.css': ['text/css', ''], '/f/art_x/comments.js': ['text/javascript', ''],
@@ -253,7 +253,7 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
       sizes.push(Math.round(10 * parseFloat(await run("getComputedStyle(document.getElementById('devBody')).fontSize"))) / 10);
       assert.deepEqual(await run(OUT), [], `${width} px wide`);
       tops.push(await run("Math.round(document.getElementById('devBody').getBoundingClientRect().top)"));
-      assert.ok(await run("Math.min(...[...document.querySelectorAll('.dev-toggle, .dev-count')].map(b => b.getBoundingClientRect().height)) >= 24"), 'big enough to press');
+      assert.ok(await run("Math.min(...[...document.querySelectorAll('.dev-toggle')].map(b => b.getBoundingClientRect().height)) >= 24"), 'big enough to press');
       await shots(ctx.page, `dev-cards-3-width-${width}.png`);
     }
     assert.deepEqual(sizes, [13, 13, 13.9, 15]);
@@ -272,14 +272,17 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     await windowIs(1280);
   });
 
-  it('a counter takes the person to its part of the work, and back to the first card', T, async () => {
+  it('what waits for the person is under the questions and counted with them, and the work has its own tab', T, async () => {
     await open();
-    assert.deepEqual(await run("[...document.querySelectorAll('.dev-count')].map(b => b.textContent)"), ['4 Para você', '1 Esperando você', '1 Fazendo', '2 Na fila', '6 Feito']);
-    assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 4', 'Comentários', 'Andamento 1']);
-    await press('#devCount-feito');
+    assert.equal(await run("document.querySelectorAll('.dev-count').length"), 0);
+    assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 5', 'Comentários', 'Andamento']);
+    assert.deepEqual(await run("[...document.querySelectorAll('.dev-group h3')].map(h => h.textContent)"), ['Esperando você (1)']);
+    assert.ok(await run("document.querySelector('.dev-waits').getBoundingClientRect().top >= document.querySelector('.dev-list').getBoundingClientRect().bottom"), 'under the questions');
+    await press('.dev-waits .dev-card');
+    assert.deepEqual(await run(OUT), []);
+    await shots(ctx.page, 'dev-cards-5-waits.png');
+    await press('#devTab-andamento');
     await until("document.querySelectorAll('.dev-group').length === 4");
-    assert.equal(await focus(), 'group:feito');
-    assert.ok(await run("(() => { const h = document.activeElement.getBoundingClientRect(), b = document.getElementById('devBody').getBoundingClientRect(); return h.top >= b.top - 1 && h.bottom <= b.bottom; })()"), 'and it is in view');
     assert.equal(await run('document.scrollingElement.scrollTop'), 0, 'only the list scrolled');
     await shots(ctx.page, 'dev-cards-5-work.png');
     const columns = "getComputedStyle([...document.querySelectorAll('.dev-group .dev-cards')].at(-1)).gridTemplateColumns.split(' ').length";
@@ -290,12 +293,15 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     assert.deepEqual(await run(OUT), []);
     await shots(ctx.page, 'dev-cards-5-work-wide.png');
     await run("document.getElementById('devEdge').dispatchEvent(new MouseEvent('dblclick'))");
-    await press('#devCount-voce');
+    await press('#devClose');
+    assert.equal(await run("document.getElementById('devOpen').textContent"), 'Dev 5', 'the button says it too');
+    await run("document.getElementById('devOpen').click()");
+    await press('#devTab-voce');
     await until("document.querySelectorAll('.dev-ask').length === 4");
-    assert.equal(await focus(), 'card:q1');
+    await run("document.querySelector('.dev-ask').focus()");
   });
 
-  it('by keyboard: a number chooses, Tab reaches Cancelar, and it takes the answer back', T, async () => {
+  it('by keyboard: a number chooses, Tab reaches Desfazer, and it takes the answer back', T, async () => {
     for (const type of ['keyDown', 'keyUp']) await ctx.page.cdp('Input.dispatchKeyEvent', { type, key: '1', code: 'Digit1', windowsVirtualKeyCode: 49 });
     assert.equal(await run("document.querySelector('.dev-pick').getAttribute('aria-pressed')"), 'true');
     await run("document.querySelector('.dev-ask:first-child .dev-opts li:last-child .dev-pick').focus()");
@@ -316,17 +322,17 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     assert.deepEqual(ctx.answers.map(({ at, ...a }) => a), [{ id: 'q1', answer: 'Fechada', if_match: '1' }]);
     assert.ok(ctx.answers[0].at - chosen >= 3900, `it waited ${ctx.answers[0].at - chosen} ms`);
     assert.equal(await focus(), 'card:q2');
-    assert.equal(await run("document.querySelector('#devCount-voce b').textContent"), '3');
+    assert.equal(await run("document.querySelector('#devTab-voce .dev-tab-n').textContent"), '4');
   });
 
   it('a second answer chosen right after the first is sent too, with nothing more to press', T, async () => {
     ctx.reset();
     await open();
     await press('.dev-ask:nth-child(1) .dev-pick');
+    await new Promise(resolve => setTimeout(resolve, 1500));
     await press('.dev-ask:nth-child(2) .dev-opts li:nth-child(2) .dev-pick');
-    await press('.dev-ask:nth-child(1) .dev-wait button:last-child');
     await until("document.querySelectorAll('.dev-ask').length === 3");
-    assert.equal(await run("document.querySelector('.dev-wait span').textContent"), '“Linhas” será enviada em instantes.');
+    assert.equal(await run("document.querySelector('.dev-wait').innerText.replace(/\\s+/g, ' ')"), 'Enviando “Linhas”… Desfazer');
     assert.equal(await run("document.querySelector('.dev-said').textContent"), '');
     await shots(ctx.page, 'dev-cards-9-second.png');
     await until("document.querySelectorAll('.dev-ask').length === 2");
@@ -368,7 +374,7 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     for (let i = 0; i < 2; i++) await ctx.page.press('Tab');
     assert.equal(await focus(), 'cancel:q1');
     await new Promise(resolve => setTimeout(resolve, 4600));
-    assert.deepEqual(ctx.answers, [], 'four seconds passed with the focus on Cancelar');
+    assert.deepEqual(ctx.answers, [], 'four seconds passed with the focus on Desfazer');
     for (let i = 0; i < 4; i++) await ctx.page.press('Tab');
     assert.equal(await run("document.querySelector('.dev-ask').contains(document.activeElement)"), false);
     const left = Date.now();

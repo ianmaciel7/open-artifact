@@ -135,7 +135,7 @@ function AskButton() {
 }
 
 /**
- * Dev: opens and closes the page's Dev panel (the owner's open questions). Drawn only while the page reports the panel
+ * Dev: opens and closes the page's Dev panel (the owner's open questions, and how much waits for them). Drawn only while the page reports the panel
  * for this viewer (`report.dev`, which its server decides): the button places the panel, it gives no access to it.
  * Enter and Space press it; Esc on it closes an open panel. The panel takes the focus when it opens and gives it back
  * here when it closes (bridge.ts, `dev_refocus`).
@@ -148,11 +148,11 @@ function DevButton() {
     <Button
       size="lg"
       variant="ghost"
-      title={open ? t('hideDev') : t('showDev')}
+      title={open ? t('hideDev') : dev.waiting ? t('showDevWaiting', { count: dev.waiting }) : t('showDev')}
       aria-expanded={open}
       className={cn(open && 'bg-hover')}
       icon={<SquareTerminal className="size-4" />}
-      onClick={() => showDev(!open)}
+      onClick={(event) => showDev(!open, event.detail > 0)}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || !open) return;
         event.stopPropagation();
@@ -161,6 +161,7 @@ function DevButton() {
       {...{ [DEV_BUTTON]: '' }}
     >
       <span className="max-sm:hidden">{t('dev')}</span>
+      {dev.waiting ? <span className="min-w-5 rounded-full bg-hover px-1.5 text-center text-xs tabular-nums text-fg-muted">{dev.waiting}</span> : null}
     </Button>
   );
 }
