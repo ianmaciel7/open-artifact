@@ -33,6 +33,14 @@ export interface ArtifactFiles {
 export interface ArtifactWriteOptions {
   /** Write nothing when any `if_match` fails, and answer the conflicts alone. */
   atomic?: boolean;
+  /**
+   * Preconditions on files the request does not write (`if_match`: the etag expected, null = must not exist). They are
+   * checked inside the artifact's write queue together with the writes' own `if_match`, before anything changes, so a
+   * writer that goes through the same queue cannot land in between. A stale guard is answered as a conflict and writes
+   * nothing (as `atomic`). A guard is never written and hears no event; a path both guarded and written, a path named
+   * twice, a path a read refuses and a bad `if_match` fail the whole request with `invalid_argument`.
+   */
+  guards?: Array<{ path: string; if_match: string | null }>;
 }
 
 /** Which users have a Link connected (the registry behind the rooms' `LinkPresence`). */
