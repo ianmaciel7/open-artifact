@@ -224,7 +224,12 @@ type Any = any;
     toPage({ __frame_cap_rewired: true, caps: m.caps.map((c) => (c === 'artifact' ? 'self' : c)).concat(m.caps.includes('artifact') ? ['artifact'] : []), brokerGen: gen });
     try {
       const r = await fetch(api('session'), { credentials: 'same-origin' });
-      if (r.ok) session = (await r.json()) as FrameSession;
+      if (r.ok) {
+        const next = (await r.json()) as FrameSession;
+        const switched = !!session?.comments?.available !== !!next.comments?.available;
+        session = next;
+        if (switched) commentsSwitched();
+      }
     } catch {
       // keep the old one
     }
@@ -1761,9 +1766,37 @@ type Any = any;
     toPage({ __frame_comments: true, offered: available, available, showsList: available, on: comments.on, listOpen: comments.listOpen, count: comments.count });
   }
 
+  /**
+   * The artifact's Comments were turned off, or on again, while it is open here. Off: comment mode, the list and the
+   * card end, so the page has its clicks back, and nothing read before is kept (the threads first: closing a card hands
+   * the page the pins again). On: the threads are read.
+   */
+  function commentsSwitched(): void {
+    const available = !!session?.comments?.available;
+    if (!available) {
+      comments.threads = [];
+      comments.listed = false;
+      comments.count = 0;
+      setMode(false);
+      setList(false);
+      closeCard();
+      moves.clear();
+      setPlaced({});
+      views?.setThreads([]);
+      pushThreads();
+    }
+    // The views' own Comments button, where no bar has one.
+    if (views) $('comments-ui').hidden = !available;
+    else if (available && !outer) ui();
+    sendCommentsState();
+    sendReport();
+    if (available) void refreshThreads();
+  }
+
   function setMode(on: boolean): void {
-    if (!session?.comments?.available) return;
     on = !!on;
+    // Always off when asked: a page must not stay in a mode nobody can leave.
+    if (on && !session?.comments?.available) return;
     if (on === comments.on) return;
     // One of the two takes the page's clicks at a time.
     if (on) {
@@ -1783,7 +1816,7 @@ type Any = any;
   }
 
   function setList(open: boolean): void {
-    if (comments.listOpen === !!open) return;
+    if (comments.listOpen === !!open || (open && !session?.comments?.available)) return;
     const views = open ? needUi() : ui();
     if (open && !views) return;
     comments.listOpen = !!open;
@@ -1827,6 +1860,8 @@ type Any = any;
     if (!session?.comments?.available) return;
     try {
       const r = await cap('comments', 'list', { all: true }, true);
+      // Turned off while the list was on its way.
+      if (!session?.comments?.available) return;
       comments.threads = r.threads || [];
       comments.listed = true;
     } catch {

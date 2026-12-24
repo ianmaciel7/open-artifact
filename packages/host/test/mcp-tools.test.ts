@@ -20,6 +20,7 @@ import { McpStore } from '../src/core/mcp/store.ts';
 import { REMOTE_NOTE } from '../src/core/mcp/tools.ts';
 import { contentOriginOf, verifyPageToken } from '../src/core/page-token.ts';
 import type { UserRecord } from '../src/core/types.ts';
+import { rewriteCopyArtifactMarker } from '../src/core/copy.ts';
 import { copyArtifactFolder } from '../src/node/copy.ts';
 import { BlobStore, blobClaims } from '../../server-sdk/src/frame/files.ts';
 import { nodeMcpServices } from '../src/node/mcp.ts';
@@ -1288,6 +1289,9 @@ describe('MCP tools', () => {
               '{"ok":true}',
             );
             assert.deepEqual(await readFile(join(rootOf(copyId), `_blobs/${'2'.repeat(32)}.png`)), blobBytes, 'a picture the page uses too');
+            const copied = (capabilities: unknown): unknown => rewriteCopyArtifactMarker({ id: 'x', title: 'X', type: 'page', sourceMarker: { type: 'page', capabilities } }).capabilities;
+            assert.deepEqual(copied({ comments: false, db: true }), { comments: false }, 'comments its owner turned off stay off in the copy');
+            assert.deepEqual(copied({ comments: true, db: true }), {}, 'and nothing is granted by copying');
             for (const skipped of [
               'db/dev_notes/n1.json',
               `_blobs/${'1'.repeat(32)}`,

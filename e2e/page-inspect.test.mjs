@@ -210,4 +210,23 @@ describe('a page in inspect mode', { skip: skip() }, () => {
     assert.equal(await inPage("window.openArtifacts.use('comments').then(c => String(c))"), 'null');
     await shots(ctx.page, 'inspect-5-comment-kept.png');
   });
+
+  it('comments turned off while comment mode is on: the page gets its clicks back, with nobody reloading the tab', T, async () => {
+    // Comment mode is still on from the case above.
+    const save = await inTab('#save');
+    await ctx.page.hover(save.x, save.y + 2);
+    await waitIn("document.querySelector('[data-open-artifacts-hover-tag]')?.style.display === 'block'");
+    await inPage('(window.beforeOff = true)');
+    await tool({ action: 'publish', url: ctx.url, capabilities: { comments: false } });
+    await waitIn("!window.beforeOff && document.readyState === 'complete' && !!document.getElementById('save')", 15000);
+    await sleep(1000);
+    const again = await inTab('#save');
+    await ctx.page.click(again.x, again.y);
+    await waitIn("document.getElementById('clicks').textContent === '1'");
+    assert.equal(await tagText(), null, 'nothing follows the mouse');
+    await altKey('c');
+    await ctx.page.click(again.x, again.y);
+    await waitIn("document.getElementById('clicks').textContent === '2'");
+    await shots(ctx.page, 'inspect-6-comments-off.png');
+  });
 });

@@ -428,7 +428,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     const path = url.pathname.replace(/^\/f\/art_x\/api\/frame\//, '') + url.search;
     fetched.push({ method: init?.method ?? 'GET', path });
     if (path === 'session') return json(session);
-    if (path === 'cap' && opts.cap) return json({ result: opts.cap(JSON.parse(String(init!.body))) });
+    if (path === 'cap' && opts.cap) return json({ result: await opts.cap(JSON.parse(String(init!.body))) });
     if (path === 'dev/duvidas/answer') {
       const body = JSON.parse(String(init?.body ?? 'null'));
       answers.push(body);
@@ -584,12 +584,14 @@ interface Views {
   draft: Any;
   text: string;
   active: string | null;
+  listOpen: boolean;
+  mode: boolean;
   /** The person sends the box's words; whether they were written. */
   send(text: string): Promise<boolean>;
 }
 function fakeViews(): Views {
   const views: Views = {
-    host: null, bridge: null, options: null, threads: [], placed: {}, draft: null, text: '', active: null,
+    host: null, bridge: null, options: null, threads: [], placed: {}, draft: null, text: '', active: null, listOpen: false, mode: false,
     mount(host, bridge, options) {
       assert.equal(views.host, null, 'mounted once');
       Object.assign(views, { host, bridge, options });
@@ -611,7 +613,8 @@ function fakeViews(): Views {
         },
         close: () => set(null, null),
         outsidePress: () => undefined,
-        setMode: () => undefined,
+        setList: (open: boolean) => void (views.listOpen = open),
+        setMode: (on: boolean) => void (views.mode = on),
         setPageButton: () => undefined,
         setMovable: () => undefined,
         active: () => views.active,
@@ -3022,6 +3025,86 @@ describe('inner shell: comments on a page that declares none', () => {
     declared.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_mode', on: true });
     void theirs.bridge.sendToAgent({ text: 'Hello' });
     assert.equal(asked(declared)[0].payload.text, 'Hello');
+  });
+
+  describe('turned off (`comments: false`) while the page is open', () => {
+    const THREAD = { id: 't1', anchor: ANCHOR, label: 'p "Due"', resolved: false, agent: null, messages: [{ id: 'm1', author: { kind: 'person', name: 'Ann' }, text: 'Late', at: '2026-01-01T00:00:00Z' }] };
+    const reported = (shell: Shell): Any => shell.toOuter.filter((m) => m.openArtifacts === 'chrome_report').at(-1)?.report?.comments;
+    const modes = (shell: Shell): Any[] => shell.toPage.filter((m) => m.__open_artifacts_comments && m.op === 'mode').map((m) => m.on);
+    const lists = (shell: Shell): Any[] => shell.toPage.filter((m) => m.__open_artifacts_comments && m.op === 'threads').map((m) => m.threads.length);
+    const open = async (views: Views, more: ShellOptions = {}): Promise<Shell> => {
+      const shell = await innerShell({ views, comments: true, outer: { draws: ['comments'] }, cap: () => ({ threads: [THREAD] }), ...more });
+      shell.fromPage({ __frame_connect: true });
+      shell.fromPage({ __frame_ready: true });
+      await shell.until(() => views.threads.length === 1, 'the thread');
+      return shell;
+    };
+    const turn = (shell: Shell, available: boolean, brokerGen: number): void => {
+      shell.session.comments = { available, count: 0 };
+      shell.event({ t: 'rewired', brokerGen, caps: [], reason: 'files' });
+    };
+
+    it('comment mode, the list and the open card go; the page has its clicks back, also after it loads again', async () => {
+      const views = fakeViews();
+      const shell = await open(views);
+      shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_mode', on: true });
+      shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_list', open: true });
+      shell.fromPage({ __open_artifacts_comments_placed: true, map: { t1: { x: 10, y: 20 } } });
+      views.draft = { anchor: ANCHOR };
+      assert.deepEqual([modes(shell).at(-1), views.mode, views.listOpen], [true, true, true]);
+      turn(shell, false, 4);
+      await shell.until(() => reported(shell).available === false, 'the button to go');
+      assert.deepEqual(reported(shell), { available: false, on: false, open: false, count: 0, pageButton: false });
+      assert.equal(modes(shell).at(-1), false, 'the page is told');
+      assert.deepEqual([views.mode, views.listOpen, views.draft, views.active, views.placed, views.threads], [false, false, null, null, {}, []]);
+      assert.equal(lists(shell).at(-1), 0, 'the page keeps no pins');
+      const said = modes(shell).length;
+      shell.fromPage({ __frame_connect: true });
+      assert.equal(modes(shell).length, said, 'the page that loads again is not put in comment mode');
+      // Nothing opens them again: not the bar, not the page.
+      shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_mode', on: true });
+      shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_list', open: true });
+      shell.fromPage({ __frame_comments_request: true, show: true });
+      assert.deepEqual([modes(shell).length, views.mode, views.listOpen], [said, false, false]);
+    });
+
+    it('a list of threads on its way when they are turned off is not kept or given to the page', async () => {
+      const views = fakeViews();
+      let hold = false;
+      const held: (() => void)[] = [];
+      const shell = await open(views, { cap: () => (hold ? new Promise((resolve) => held.push(() => resolve({ threads: [THREAD, THREAD] }))) : { threads: [THREAD] }) });
+      hold = true;
+      shell.event({ t: 'comments' });
+      await shell.until(() => held.length === 1, 'the read');
+      turn(shell, false, 4);
+      await shell.until(() => reported(shell).available === false, 'the button to go');
+      held[0]!();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepEqual(views.threads, []);
+      assert.equal(lists(shell).at(-1), 0);
+      assert.equal(reported(shell).count, 0);
+    });
+
+    it('turned on again: the button, and the threads read anew, comment mode off', async () => {
+      const views = fakeViews();
+      const shell = await open(views);
+      shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_mode', on: true });
+      turn(shell, false, 4);
+      await shell.until(() => reported(shell).available === false, 'the button to go');
+      turn(shell, true, 5);
+      await shell.until(() => reported(shell).available === true && views.threads.length === 1, 'the comments');
+      assert.deepEqual([reported(shell).on, reported(shell).count, modes(shell).at(-1)], [false, 1, false]);
+    });
+
+    it('with no bar around it, the views’ own Comments button goes and comes back too', async () => {
+      const views = fakeViews();
+      const shell = await open(views, { outer: undefined });
+      assert.equal(!!views.host!.hidden, false);
+      turn(shell, false, 4);
+      await shell.until(() => views.host!.hidden === true, 'the button to go');
+      turn(shell, true, 5);
+      await shell.until(() => views.host!.hidden === false, 'the button to come back');
+    });
   });
 });
 
