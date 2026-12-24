@@ -795,6 +795,9 @@ backup stop working.
     `access`, `boot` and `shell` (the last two at once) and `total`, in milliseconds, names and durations only. The
     browser's network panel shows them. Every page that opens has them, a public artifact opened signed out and a link
     guest's page included; a refusal, a redirect to sign in, a missing or a trashed artifact has none. A proxy that strips the header hides it.
+  - On a Cloudflare site, a page artifact's requests (the inner shell's, and its page host's) answer one too, from
+    `host-cloudflare/src/frames.ts`: `enter`, `boot`, `place`, `open`, `answer` and `total`, inside the artifact's
+    object (#285). A refusal, a redirect, an event stream or a socket has none.
 - **Live editing or presence does not work behind your own proxy.**
   - The proxy is not passing WebSocket upgrades (`Upgrade` and `Connection` headers).
 - **The library or Link updates arrive late.**

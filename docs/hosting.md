@@ -436,6 +436,14 @@ out, and only on a page that opens, for anyone it opens for (someone signed out 
 guest who joined through a link): a refusal, a redirect to sign in, an artifact that does not exist or one in the trash
 has no such header, so the header says nothing about whether an artifact exists.
 
+On a Cloudflare site, a **page** artifact's own requests say the same in their `Server-Timing` header: the inner
+shell's document and files and its `api/frame/session` (on the content host), and the page's files (`/_f/<ver>/…`, on
+its page host). The phases are `enter` and `boot` (the artifact's object waking and starting), `place` (the page
+address and who it is), `open` (the page's engine, made on the object's first request), `answer` (the engine's own
+answer) and `total`, in milliseconds, all inside the artifact's object. What a browser waits on beyond `total` is the
+Worker and the network. A refusal, a redirect, an event stream or a socket has none. On Workers the clock moves only
+while the object waits on something (storage, the catalog, another object), so time spent computing reads as 0.
+
 ## What the site does not do
 
 - **It never runs a browser.** Pictures, PDFs and videos of an artifact are made on someone's own computer: people
