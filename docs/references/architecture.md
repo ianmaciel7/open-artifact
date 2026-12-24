@@ -1678,6 +1678,6 @@ Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders, s
 
 The hosted shadow gate in Linux Check reuses the compiled workspace and creates a deterministic SHA-256 manifest of the Worker, WASM, assets, lockfiles and deployment template. Wrangler dry-run consumes that bundle; the manifest is checked again afterward. This is not yet an authenticated production handoff; current deployment safeguards still apply.
 
-The Linux Check workflow offers a manual `visual_audit` input for Chromium checks on synthetic Design fixtures. The runner uses a local type server, not a deployment or a signed-in browser.
+CI partitions the full test-file suite across four independent builds per OS; aggregate gates retain their names and require all four groups. Linux shard 1 owns the hosted shadow gate and optional visual audit. The Linux Check workflow offers a manual `visual_audit` input for Chromium checks on synthetic Design fixtures. The runner uses a local type server, not a deployment or a signed-in browser.
 
 The local type-server `design-sections` command reads the Design canvas index and derives membership through Design core without writing files. The `design-section-<create|rename|resize|move|add|detach|remove>` commands post to the open artifact's `actions/design-section-<name>` route, which applies one `editDesignSections` edit under the given canvas SHA-256 and copies only the changed section and artboard fields into the file's JSON.
