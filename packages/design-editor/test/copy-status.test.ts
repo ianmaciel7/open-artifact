@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { copyStatusLine, copyStatusView, latestRequest } from '../src/lib/design-systems.ts';
+import { confirmationStands, copyStatusLine, copyStatusView, latestRequest } from '../src/lib/design-systems.ts';
 
 describe('Copy status line', () => {
   it('says the copy is behind and offers Sync when files changed', () => {
@@ -72,5 +72,28 @@ describe('Latest request gate', () => {
     const b = begin();
     assert.equal(a(), false);
     assert.equal(b(), true);
+  });
+});
+
+describe('Sync confirmation against the newest check', () => {
+  const asked = { state: 'behind', changed: 2, removed: 0, sourceToken: 'old' };
+
+  it('stands while the newest check still offers Sync for the same source', () => {
+    assert.equal(confirmationStands(asked, asked), true);
+    assert.equal(confirmationStands(asked, { ...asked, removed: 1 }), true);
+  });
+
+  it('closes when a focus check finds the source held, with a new token', () => {
+    assert.equal(confirmationStands(asked, { state: 'behind', changed: 2, removed: 0, invalid: ['tokens.json'], sourceToken: 'new' }), false);
+  });
+
+  it('closes when the source changed since the dialog asked, even if Sync is still offered', () => {
+    assert.equal(confirmationStands(asked, { ...asked, sourceToken: 'new' }), false);
+  });
+
+  it('closes when the newest check is held or no longer behind, whatever its token', () => {
+    assert.equal(confirmationStands(asked, { ...asked, invalid: ['tokens.json'] }), false);
+    assert.equal(confirmationStands(asked, { state: 'current', changed: 0, removed: 0, sourceToken: 'old' }), false);
+    assert.equal(confirmationStands(asked, null), false);
   });
 });

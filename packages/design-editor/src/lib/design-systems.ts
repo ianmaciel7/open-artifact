@@ -294,6 +294,17 @@ export function copyStatusView(status: Parameters<typeof copyStatusLine>[0], err
 }
 
 /**
+ * Whether an open Sync confirmation (`asked`, the check it was opened from)
+ * still stands against the newest check (`latest`): only while that check
+ * still offers Sync and names the same source (`sourceToken`). A newer check
+ * that finds the source held, up to date or changed closes the dialog, so
+ * its Sync never sends a token the page already knows is old.
+ */
+export function confirmationStands(asked: { sourceToken?: string }, latest: Parameters<typeof copyStatusLine>[0] & { sourceToken?: string } | null): boolean {
+  return latest !== null && copyStatusLine(latest).canSync && latest.sourceToken === asked.sourceToken;
+}
+
+/**
  * Hands out one ticket per request; a ticket reads true only while no newer
  * request has started, so an older answer that arrives late is dropped
  * rather than shown over a newer one.

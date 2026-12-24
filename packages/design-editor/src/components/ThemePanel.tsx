@@ -18,7 +18,7 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { styleSelection } from '../services/commands.ts';
-import { conflictingTokens, copyStatusLine, copyStatusView, latestRequest, readmePath, swatchValue, syncConfirmation, systemStylePatch, useDesignSystems, type CopyStatusError, type InstalledSystem } from '../services/design-systems.ts';
+import { confirmationStands, conflictingTokens, copyStatusLine, copyStatusView, latestRequest, readmePath, swatchValue, syncConfirmation, systemStylePatch, useDesignSystems, type CopyStatusError, type InstalledSystem } from '../services/design-systems.ts';
 import { session } from '../services/session.ts';
 import { announce } from '../services/announce.ts';
 import { PButton, PNote, PRow, PSection, PSegments } from './fields.tsx';
@@ -79,7 +79,11 @@ function CopyStatus({ system }: { system: InstalledSystem }) {
     const refresh = () => {
       const current = begin();
       return copy(system.namespace, 'status').then(value => {
-        if (active && current()) { setStatus(value); setError(''); }
+        if (!active || !current()) return;
+        setStatus(value);
+        setError('');
+        // An open confirmation closes when this check finds the source held or changed since it asked.
+        setConfirm(asked => asked && confirmationStands(asked, value) ? asked : null);
       }, () => { if (active && current()) setError('check'); });
     };
     void refresh();
@@ -119,17 +123,19 @@ function CopyStatus({ system }: { system: InstalledSystem }) {
     }
     finally { setBusy(false); }
   };
-  const text = confirm ? syncConfirmation(system.namespace, confirm) : null;
+  // The dialog shows (and its Sync sends) only a confirmation the newest check still bears out.
+  const pending = confirm && confirmationStands(confirm, status) ? confirm : null;
+  const text = pending ? syncConfirmation(system.namespace, pending) : null;
   const line = copyStatusView(status, error);
   return <div className="flex items-center justify-between gap-2 px-3 py-1 text-[12px] text-chrome-secondary">
     <span role="status">{line.text}</span>
     {line.canSync && !readOnly ? <PButton disabled={busy} onClick={() => void ask()}>{busy ? 'Syncing…' : 'Sync'}</PButton> : null}
     <Dialog
-      open={confirm !== null}
+      open={pending !== null}
       onOpenChange={(open) => !open && setConfirm(null)}
       title={text?.title ?? ''}
       description={text?.description}
-      footer={<><Button onClick={() => setConfirm(null)}>Cancel</Button><Button variant="primary" onClick={() => confirm && void sync(confirm)}>Sync</Button></>}
+      footer={<><Button onClick={() => setConfirm(null)}>Cancel</Button><Button variant="primary" onClick={() => pending && void sync(pending)}>Sync</Button></>}
     >
       {text ? <div className="rounded-[8px] bg-surface-2 p-3">
         <p className="text-[13px]">{text.system}</p>
