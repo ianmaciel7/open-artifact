@@ -773,7 +773,6 @@ test('a hosted-only action or argument is refused as unsupported, with the way o
     restore: LOCAL_REFUSALS.restore,
     empty_trash: LOCAL_REFUSALS.empty_trash,
     copy: LOCAL_REFUSALS.copy,
-    waiting: LOCAL_REFUSALS.waiting,
   })) {
     const result = await tool('Artifact', { action, url, title: 'Renamed', copy_key: 'key-0001', library_folder: 'fld_x', confirm: true });
     assert.deepEqual(result.error, { code: 'unsupported', message: refusal.message, fix: refusal.fix }, action);

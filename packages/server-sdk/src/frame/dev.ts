@@ -44,7 +44,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { FRAME_DEV_CAPABILITY, isDevAnswer as isAnswer, isOpenDevQuestion as isOpen } from '@openartifactsai/protocol';
+import { DEV_QUESTIONS_COLLECTION, FRAME_DEV_CAPABILITY, isDevAnswer as isAnswer, isOpenDevQuestion as isOpen } from '@openartifactsai/protocol';
 import type { FrameViewer } from './env.ts';
 import { FrameError } from './files.ts';
 import type { DevAndamento, DevCard, DevCardStatus, DevDecided, DevDuvida, DevDuvidasPage, DevPlanNode, DevPlano, DevPlanState } from './wire.ts';
@@ -52,7 +52,7 @@ import type { DevAndamento, DevCard, DevCardStatus, DevDecided, DevDuvida, DevDu
 /** The name a page artifact declares among its capabilities to turn its Dev panel on. */
 export const DEV_CAPABILITY = FRAME_DEV_CAPABILITY;
 /** The collection the questions are kept in. */
-export const DEV_DUVIDAS = 'duvidas';
+export const DEV_DUVIDAS = DEV_QUESTIONS_COLLECTION;
 /** The collection the agent's work is kept in, and the document that says when an agent last read the owner's words. */
 export const DEV_ANDAMENTO = 'andamento';
 export const DEV_LEITURA = 'meta/leitura';

@@ -102,6 +102,19 @@ export class Ownership {
   }
 
   /**
+   * Whether writing would make `writer`, which does not own the artifact, its owner: nobody's, or its session is gone
+   * and `writer` is of the same harness and workspace.
+   */
+  free(owner: SessionRef | null | undefined, writer: SessionRef): boolean {
+    if (!writer.session || writer.harness === HOME_HARNESS) return false;
+    if (!owner || !sessionKeyOf(owner)) return true;
+    const hub = this.options.hub();
+    const ownerWorkspace = owner.workspace ?? hub?.workspaceOf(owner) ?? null;
+    const writerWorkspace = writer.workspace ?? hub?.workspaceOf(writer) ?? null;
+    return writer.harness === owner.harness && !!ownerWorkspace && !!writerWorkspace && samePath(ownerWorkspace, writerWorkspace) && !this.present(owner);
+  }
+
+  /**
    * The session `writer` wrote artifact `id`: moves it to the writer when its owner is gone, else says (once) whose it
    * is. The line waits for the writer's next tool result ({@link afterTool}).
    */
@@ -121,7 +134,7 @@ export class Ownership {
     const hub = this.options.hub();
     if (!owner || !sessionKeyOf(owner)) {
       // Nobody's: the writing session takes it. Not a caller that is no session.
-      if (!writer.session || writer.harness === HOME_HARNESS) return none;
+      if (!writer.session || !this.free(owner, writer)) return none;
       const next: SessionRef = { harness: writer.harness, session: writer.session, workspace: writer.workspace ?? hub?.workspaceOf(writer) ?? null };
       this.options.store.update(id, { owner: next });
       this.options.log(`owner of ${id}: nobody -> ${writerKey} (it wrote it)`);
@@ -129,12 +142,8 @@ export class Ownership {
       return { moved: true, note: `${artifactUrl(id)} had no owner session, so it is yours now: comments on it come to this session.` };
     }
     if (sessionKeyOf(owner) === writerKey) return none;
-    const ownerWorkspace = owner.workspace ?? hub?.workspaceOf(owner) ?? null;
-    const writerWorkspace = writer.workspace ?? hub?.workspaceOf(writer) ?? null;
-    const sameHarness = writer.harness === owner.harness;
-    const sameWorkspace = !!ownerWorkspace && !!writerWorkspace && samePath(ownerWorkspace, writerWorkspace);
-    if (sameHarness && sameWorkspace && writer.session && !this.present(owner)) {
-      const next: SessionRef = { harness: writer.harness, session: writer.session, workspace: writerWorkspace };
+    if (writer.session && this.free(owner, writer)) {
+      const next: SessionRef = { harness: writer.harness, session: writer.session, workspace: writer.workspace ?? hub?.workspaceOf(writer) ?? null };
       this.options.store.update(id, { owner: next });
       this.options.log(`owner of ${id}: ${sessionKeyOf(owner)} -> ${writerKey} (its session is gone; another one of ${writer.harness} wrote it)`);
       this.options.claimed?.(id, next, seen);

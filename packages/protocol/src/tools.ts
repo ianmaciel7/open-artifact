@@ -65,7 +65,7 @@ export interface ToolAnnotations {
 }
 
 /** `Artifact` actions. */
-export const ARTIFACT_ACTIONS = ['quickstart', 'list', 'publish', 'read', 'open', 'call', 'adopt', 'import', 'delete', 'share'] as const;
+export const ARTIFACT_ACTIONS = ['quickstart', 'list', 'waiting', 'publish', 'read', 'open', 'call', 'adopt', 'import', 'delete', 'share'] as const;
 /** `ArtifactData` actions. */
 export const DATA_ACTIONS = ['get', 'list', 'query', 'set', 'update', 'delete', 'str_replace', 'batch'] as const;
 /** `ArtifactComments` actions. */
@@ -117,7 +117,6 @@ export const LOCAL_REFUSALS = {
     'Deleting for good is the person\'s to decide.',
     'For a site\'s trash, open-artifacts trash empty [--site <site>] --dry-run previews it (you may run it); --confirm is the person\'s to run.',
   ),
-  waiting: hostedOnly('waiting', 'Here what people send you comes with your next call, as messages.', 'Artifact {action: "read", url} gives an artifact, and ArtifactComments {action: "read", url} its open comments.'),
   copy: hostedOnly('copy', 'Here the person makes a copy with Duplicate on the library page.'),
   listTrashed: {
     tool: 'Artifact',
@@ -231,7 +230,7 @@ export interface ArtifactArgs {
   type?: string;
   /** list: only artifacts whose title contains it. quickstart: same as intent. */
   query?: string;
-  /** list: page size (default 50, at most 200). read (file list): page size (default and at most 400). */
+  /** list: page size (default 50, at most 200). waiting: how many items (default 20, at most 50). read (file list): page size (default and at most 400). */
   limit?: number;
   /** list / read (file list): `next_cursor` of the previous page. */
   cursor?: string;
@@ -446,7 +445,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     action: {
       type: 'string',
       enum: ARTIFACT_ACTIONS,
-      description: 'What to do: quickstart, list, publish, read, open, call, adopt, import, delete or share. Omitted: publish.',
+      description: 'What to do: quickstart, list, waiting, publish, read, open, call, adopt, import, delete or share. Omitted: publish.',
     },
     intent: {
       type: 'string',
@@ -463,7 +462,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     },
     query: { type: 'string', description: 'list: only artifacts whose title contains this text.' },
     limit: { type: 'integer', description: 'list: how many to return (default 50, at most 200). read (file list): how many files (default and at most 400).' },
-    cursor: { type: 'string', description: 'list / read (file list): the next_cursor of the previous page.' },
+    cursor: { type: 'string', description: 'list / waiting / read (file list): the next_cursor of the previous page.' },
     type_url: {
       type: 'string',
       description: 'publish without url: the type to create from (open-artifacts://type/<id>, from quickstart). read without url: the type to describe.',
@@ -483,7 +482,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     library_folder: {
       type: 'string',
       description:
-        'publish without url: the library folder (fld_..., a folder of the library page that organizes artifacts) to file the new artifact in. Not a folder on disk: that is folder. Only when the person or the prompt gave a folder id; never guess one or file artifacts on your own. A folder that is not there is refused (not_found) and nothing is made.',
+        'publish without url: the library folder (fld_..., a folder of the library page that organizes artifacts) to file the new artifact in. Not a folder on disk: that is folder. Only when the person or the prompt gave a folder id; never guess one or file artifacts on your own. A folder that is not there is refused (not_found) and nothing is made. waiting: only the artifacts directly in this library folder.',
     },
     source: {
       type: 'string',
@@ -595,6 +594,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Make and change artifacts: typed folders of files that open as live pages the person can view, edit, comment on and export. Actions:',
     '- quickstart {intent, type?}: call first for a new artifact; recommends a type (or takes the one given) and returns the call that creates it, the steps for this app and similar artifacts that already exist.',
     '- list {scope: "mine" | "all" | "types", type?, query?}: find existing artifacts, or the installed types.',
+    '- waiting {url? | library_folder?, limit?, cursor?}: what waits for you, oldest first: comments sent to you, the owner\'s notes, questions still waiting for your user and, on a hosted server, chat messages and requests to you; with the instructions of the library folders they are in. In all your artifacts, or in one artifact or library folder. It only looks. Call it when you start or come back to earlier work.',
     "- publish {type_url, title, folder?, open?}: create an artifact; the result carries its root folder and the type's instructions. publish {url, files, if_match?, check?}: write files when you have no file tools of your own. A page artifact also takes capabilities (on create or write): the runtime capabilities its page may use.",
     "- read {url, path? | paths?, limit?, cursor?}: the artifact's record, files and actions, or some of its files with their sha256 (file listings page with limit and cursor). read {type_url}: a type's instructions, before creating; with path (reference/<file>), one of the reference files those instructions name.",
     '- open {url, panel?}: show it to the person in the computer\'s browser (or the app, when it shows pages), once its content is written. When your app has a built-in browser, open view_url there instead. panel "share" or "export" opens its Share panel or Export tab for them.',
@@ -629,7 +629,7 @@ export const TOOL_ANNOTATIONS: Record<ToolName, ToolAnnotations> = {
  * their `effect` instead, wherever they are listed.
  */
 export const TOOL_ACTION_KINDS: Record<ToolName, Record<string, ActionKind>> = {
-  Artifact: { quickstart: 'read', list: 'read', read: 'read', publish: 'write', call: 'write', import: 'write', open: 'ui', delete: 'remove', adopt: 'remove', share: 'person' },
+  Artifact: { quickstart: 'read', list: 'read', waiting: 'read', read: 'read', publish: 'write', call: 'write', import: 'write', open: 'ui', delete: 'remove', adopt: 'remove', share: 'person' },
   // `delete` removes one document inside the artifact (an element of a board): an edit, not removing the artifact.
   ArtifactData: { get: 'read', list: 'read', query: 'read', set: 'write', update: 'write', str_replace: 'write', batch: 'write', delete: 'write' },
   ArtifactComments: { read: 'read', wait: 'read', reply: 'write', resolve: 'write', reopen: 'write' },

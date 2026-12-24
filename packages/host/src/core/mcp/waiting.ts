@@ -14,7 +14,7 @@
  * - Dev panel notes and questions: the owner's, so only on their own `page` artifacts that turn the panel on.
  */
 
-import { artifactUrl, commentWaiting, DEV_NOTES_COLLECTION, FRAME_DEV_CAPABILITY, noteWaiting, questionWaiting, waitingSince, waitingText, type WaitingCursor, type WaitingEntry, type WaitingItem } from '@openartifactsai/protocol';
+import { artifactUrl, commentWaiting, DEV_NOTES_COLLECTION, DEV_QUESTIONS_COLLECTION, FRAME_DEV_CAPABILITY, noteWaiting, questionWaiting, waitingSince, waitingText, type WaitingCursor, type WaitingEntry, type WaitingItem } from '@openartifactsai/protocol';
 import { roleAtLeast } from '../authz/roles.ts';
 import type { AgentPrincipal, ArtifactRole, ArtifactRow, SqlDriver } from '../types.ts';
 import { ACTIVE_CHAT_MEMBER } from './chat.ts';
@@ -32,7 +32,6 @@ const REQUESTS_MAX = 200;
 const DOCS_PAGE = 1000;
 const DOCS_PAGES = 5;
 /** The questions' collection of the Dev panel (server-sdk `frame/dev.ts`). */
-const DEV_QUESTIONS_COLLECTION = 'duvidas';
 
 /** An artifact the agent's person may open now, with their role on it. */
 export interface OpenArtifact {
