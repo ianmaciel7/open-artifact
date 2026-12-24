@@ -86,7 +86,8 @@ import { motionUploadNext, motionUploadProblem } from './motion.ts';
 import { ARM_RESCAN_MS, DbHost, threadRequestText, toHttpError } from './db-host.ts';
 import { HISTORY_AGENT, HistoryHost, catchUpHistory, personOf, versionsOf } from './history-host.ts';
 import { History } from './history.ts';
-import { findChrome, snapshotPage } from './snapshot.ts';
+import { findChrome, SnapshotAreaError, snapshotPageAndRead, type SnapshotClip } from './snapshot.ts';
+import { boardShotOf, SnapshotBoardError, type BoardShot } from './snapshot-board.ts';
 import { LanSharing, assertRoleMay, withShim, type ShareChange } from './sharing.ts';
 import { indexedUploads, normalizeSystemIndex } from '@openartifactsai/design-system-core';
 import { sendArchive } from './archive.ts';
@@ -176,13 +177,18 @@ export const SERVER_ACTIONS = [
   },
   {
     name: 'snapshot',
-    title: 'A PNG of the page as it draws now, to look at your own work; returns its path as image',
+    title: 'A PNG of the page as it draws now, to look at your own work (a design: args.board takes one artboard alone); returns its path as image',
     effect: 'read',
     schema: {
       type: 'object',
       properties: {
         width: { type: 'integer', description: 'Viewport width in pixels, 320 to 3840 (default 1440).' },
         height: { type: 'integer', description: 'Viewport height in pixels, 240 to 2160 (default 900).' },
+        board: {
+          type: 'string',
+          description:
+            'A design only: the path of one artboard under project/ (Main.dc.html). The page opens on it, fitted in the viewport, and the picture is that artboard alone.',
+        },
       },
     },
   },
@@ -1917,6 +1923,18 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     );
   };
 
+  /** A `snapshot`'s `board`: one artboard of a design (snapshot-board.ts), refused for any other type. */
+  const boardShot = async (root: string, type: TypeName, value: unknown): Promise<BoardShot> => {
+    if (type !== 'design') throw new HttpError(400, 'invalid_argument', `snapshot: board names an artboard of a design, and ${root} is a ${type}. Leave board out.`);
+    const canvas = await readFile(join(root, 'project', 'canvas.json'), 'utf8').catch(() => null);
+    try {
+      return boardShotOf(canvas, value);
+    } catch (error) {
+      if (error instanceof SnapshotBoardError) throw new HttpError(400, 'invalid_argument', `snapshot: ${error.message}`);
+      throw error;
+    }
+  };
+
   /** The `snapshot` action: the page in headless Chrome, under a read-only token, saved as a PNG in `_agent/snapshots/`. */
   const snapshot = async (root: string, type: TypeName, opened: OpenArtifacts | undefined, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
     const size = (value: unknown, min: number, max: number, fallback: number): number => {
@@ -1928,6 +1946,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     };
     const width = size(args.width, 320, 3840, 1440);
     const height = size(args.height, 240, 2160, 900);
+    const shot = args.board === undefined ? null : await boardShot(root, type, args.board);
     const chrome = findChrome();
     if (!chrome) {
       throw new HttpError(400, 'unsupported', 'snapshot needs Chrome, Chromium or Edge on this computer, and none was found.', {
@@ -1940,13 +1959,26 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     byToken.set(token, artifact);
     snapshotTokens.add(token);
     let png: Buffer;
+    let clip: SnapshotClip | null = null;
     try {
       const sheets = artifact.sheet?.agentRead({ kind: 'readSheets' }, artifact.sheet.revision).sheets;
-      png = await snapshotPage(chrome, {
-        url: new URL(`${artifact.type}/${token}/`, baseUrl).href, width, height,
+      const taken = await snapshotPageAndRead(chrome, {
+        url: new URL(`${artifact.type}/${token}/${shot?.hash ?? ''}`, baseUrl).href, width, height,
         ...(Array.isArray(sheets) && sheets.length > 0 && { ready: "document.querySelector('[role=gridcell]') !== null" }),
+        // The artboard's rect, strictly: measured right before the picture and again after it, or no picture at all.
+        ...(shot && { area: shot.area, strictArea: true }),
       });
+      png = taken.png;
+      clip = taken.clip;
+      // The clip the picture was actually cut to, not a later reading: no clip, or a PNG of another size, is the whole view.
+      if (shot && (!clip || png.readUInt32BE(16) !== clip.width || png.readUInt32BE(20) !== clip.height)) {
+        throw new Error(`the picture taken was not the artboard ${shot.board} alone, so it was not kept.`);
+      }
     } catch (error) {
+      if (shot && error instanceof SnapshotAreaError) {
+        const what = error.reason === 'missing' ? 'was not in view when the picture was taken' : 'moved while the picture was taken';
+        throw new HttpError(500, 'failed', `snapshot: the artboard ${shot.board} ${what}, so no picture of it alone was taken.`);
+      }
       throw new HttpError(500, 'failed', `snapshot: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       byToken.delete(token);
@@ -1960,6 +1992,11 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     const old = (await readdir(dir)).filter((name) => /^snapshot-.*\.png$/.test(name)).sort();
     for (const name of old.slice(0, Math.max(0, old.length - SNAPSHOTS_KEPT))) await rm(files.resolve(join(dir, name), false), { force: true });
     // Named as the folder is (its real path checked above), so it reads as a file of the artifact the agent knows.
+    if (shot && clip) {
+      // The picture is the artboard as the fitted view draws it (cut to the viewport): its own size, not the viewport's,
+      // and `clip` is where in the viewport it was taken.
+      return { image: join(root, relative(files.root, image)), board: shot.board, width: clip.width, height: clip.height, clip, viewport: { width, height }, bytes: png.length, note: SNAPSHOT_NOTE };
+    }
     return { image: join(root, relative(files.root, image)), width, height, bytes: png.length, note: SNAPSHOT_NOTE };
   };
 
