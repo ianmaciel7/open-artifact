@@ -30,7 +30,7 @@ import { deriveModel } from '../state/model.ts';
 import { session } from './session.ts';
 import { deleteFiles, flush, moveFile, publishAssetMove, writeFiles } from './sync.ts';
 import { addFontFiles, ensureFamily, guessFontFace, removeFontFile } from '../lib/type-edit.ts';
-import { prepareFontImport } from '../lib/font-import.ts';
+import { confirmFontImport, readFontCandidates } from '../lib/font-import.ts';
 import { fontLicenseAsk } from '../lib/license-ask.ts';
 
 const INDEX = 'design-system.json';
@@ -373,8 +373,11 @@ const FONT = /\.(woff2?|ttf|otf|ttc)$/i;
  * no loadable font, or whose licence forbids embedding, is refused with the
  * reason, and one already in `fonts/` (same bytes) is not added again. One
  * whose licence cannot be read (WOFF2) is added only once the person
- * confirms its licence in the page's dialog (lib/license-ask.ts); its
- * `type.fonts` entry then records `licenseConfirmed`. Returns the families added.
+ * confirms its licence in the page's dialog (lib/license-ask.ts); the yes
+ * covers only the files the dialog named (their place and SHA-256), and a
+ * file that needs confirming only after the listing changed is asked about in
+ * turn (`confirmFontImport`). Its `type.fonts` entry then records
+ * `licenseConfirmed`. Returns the families added.
  */
 export async function uploadFonts(files: readonly File[], added?: ImportedFile[]): Promise<string[]> {
   const fonts = files.filter((file) => FONT.test(file.name));
@@ -383,11 +386,13 @@ export async function uploadFonts(files: readonly File[], added?: ImportedFile[]
     toast.add({ title: 'Choose .woff2, .woff, .ttf or .otf files' });
     return [];
   }
-  let plan = await prepareFontImport(fonts, useFiles.getState().listing);
-  if (plan.unconfirmed.length && (await fontLicenseAsk.ask(plan.unconfirmed.map(({ name }) => name)))) {
-    if (useFiles.getState().readOnly) return [];
-    plan = await prepareFontImport(fonts, useFiles.getState().listing, { confirmLicense: true });
-  }
+  const plan = await confirmFontImport(
+    await readFontCandidates(fonts),
+    () => useFiles.getState().listing,
+    (names) => fontLicenseAsk.ask(names),
+    () => useFiles.getState().readOnly,
+  );
+  if (useFiles.getState().readOnly) return [];
   if (plan.unconfirmed.length) {
     toast.add({
       title: plan.unconfirmed.length === 1 ? `${plan.unconfirmed[0]!.name} was not added` : `${plan.unconfirmed.length} font files were not added`,

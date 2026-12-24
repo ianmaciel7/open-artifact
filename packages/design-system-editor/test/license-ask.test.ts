@@ -13,12 +13,13 @@ describe('the licence question of a font upload (issue #34)', () => {
     let changes = 0;
     ask.subscribe(() => changes++);
     const yes = ask.ask(['Brand.woff2']);
-    assert.deepEqual(ask.current(), { names: ['Brand.woff2'] });
-    ask.answer(true);
+    const first = ask.current()!;
+    assert.deepEqual(first.names, ['Brand.woff2']);
+    ask.answer(first.id, true);
     assert.equal(await yes, true);
     assert.equal(ask.current(), null);
     const no = ask.ask(['Brand.woff2']);
-    ask.answer(false);
+    ask.answer(ask.current()!.id, false);
     assert.equal(await no, false);
     assert.equal(changes, 4);
   });
@@ -26,13 +27,27 @@ describe('the licence question of a font upload (issue #34)', () => {
   it('answers an open question "no" when a newer one replaces it, and ignores an answer with none open', async () => {
     const ask = licenseAsk();
     const first = ask.ask(['A.woff2']);
+    const firstId = ask.current()!.id;
     const second = ask.ask(['B.woff2']);
     assert.equal(await first, false);
-    assert.deepEqual(ask.current(), { names: ['B.woff2'] });
-    ask.answer(true);
+    assert.deepEqual(ask.current()!.names, ['B.woff2']);
+    ask.answer(ask.current()!.id, true);
     assert.equal(await second, true);
-    ask.answer(true);
+    ask.answer(firstId, true);
     assert.equal(ask.current(), null);
+  });
+
+  it('ignores a late answer that names an earlier question', async () => {
+    const ask = licenseAsk();
+    void ask.ask(['A.woff2']);
+    const stale = ask.current()!.id;
+    const second = ask.ask(['B.woff2']);
+    ask.answer(stale, true);
+    assert.deepEqual(ask.current()!.names, ['B.woff2']);
+    ask.answer(stale, false);
+    assert.deepEqual(ask.current()!.names, ['B.woff2']);
+    ask.answer(ask.current()!.id, false);
+    assert.equal(await second, false);
   });
 
   it('says that the licence stays unknown and names every file', () => {

@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { prepareFontImport } from '../src/lib/font-import.ts';
+import { confirmFontImport, planFontImport, prepareFontImport, readFontCandidates, type FontImportPlan } from '../src/lib/font-import.ts';
 
 const u16 = (...values: number[]): number[] => values.flatMap((value) => [(value >> 8) & 0xff, value & 0xff]);
 const u32 = (...values: number[]): number[] => values.flatMap((value) => [(value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff]);
@@ -107,7 +107,9 @@ describe('uploading font files (issue #34)', () => {
   it('gives a different font with a taken name a free path', async () => {
     const plan = await prepareFontImport([file(truetype(0x0008), 'Brand-Regular.woff2')], LISTING);
     assert.deepEqual(paths(plan), ['fonts/Brand-Regular.ttf']);
-    const again = await prepareFontImport([file(WOFF2.subarray(0), 'Other.woff2')], { 'fonts/Other.woff2': { hash: 'different' } }, { confirmLicense: true });
+    const otherListing = { 'fonts/Other.woff2': { hash: 'different' } };
+    const shown = await prepareFontImport([file(WOFF2.subarray(0), 'Other.woff2')], otherListing);
+    const again = await prepareFontImport([file(WOFF2.subarray(0), 'Other.woff2')], otherListing, approve(shown));
     assert.deepEqual(paths(again), ['fonts/Other-2.woff2']);
   });
 
@@ -116,6 +118,9 @@ describe('uploading font files (issue #34)', () => {
     assert.deepEqual(paths(plan), ['fonts/Mislabelled-Regular.ttf', 'fonts/Outlines.otf']);
   });
 });
+
+/** The approval of exactly the fonts a plan asked about. */
+const approve = (plan: FontImportPlan) => ({ confirmLicense: plan.unconfirmed.map(({ index, sha256: hash }) => ({ index, sha256: hash })) });
 
 describe('a font whose licence cannot be read (issue #34, owner decision of 24/12)', () => {
   const NONE = { 'tokens.json': { hash: 't0' } };
@@ -130,7 +135,8 @@ describe('a font whose licence cannot be read (issue #34, owner decision of 24/1
   });
 
   it('takes it in once confirmed: its licence stays unknown, and the confirmation is recorded', async () => {
-    const plan = await prepareFontImport([file(WOFF2, 'Manrope-Medium.woff2'), file(truetype(0x0008), 'Editable-Regular.ttf')], NONE, { confirmLicense: true });
+    const files = [file(WOFF2, 'Manrope-Medium.woff2'), file(truetype(0x0008), 'Editable-Regular.ttf')];
+    const plan = await prepareFontImport(files, NONE, approve(await prepareFontImport(files, NONE)));
     assert.deepEqual(plan.unconfirmed, []);
     assert.deepEqual(plan.add.map(({ path, embedding, licenseConfirmed }) => ({ path, embedding, licenseConfirmed })), [
       { path: 'fonts/Manrope-Medium.woff2', embedding: 'unknown', licenseConfirmed: true },
@@ -139,7 +145,7 @@ describe('a font whose licence cannot be read (issue #34, owner decision of 24/1
   });
 
   it('leaves a TrueType font whose licence allows embedding as it was, confirmed or not', async () => {
-    for (const options of [undefined, { confirmLicense: true }]) {
+    for (const options of [undefined, { confirmLicense: [{ index: 0, sha256: sha256(truetype(0x0008)) }] }]) {
       const plan = await prepareFontImport([file(truetype(0x0008), 'Editable-Regular.ttf')], NONE, options);
       assert.deepEqual(plan.add, [{ name: 'Editable-Regular.ttf', path: 'fonts/Editable-Regular.ttf', index: 0, embedding: 'default' }]);
       assert.deepEqual(plan.unconfirmed, []);
@@ -147,7 +153,7 @@ describe('a font whose licence cannot be read (issue #34, owner decision of 24/1
   });
 
   it('still refuses a font whose licence forbids embedding, even confirmed', async () => {
-    const plan = await prepareFontImport([file(truetype(0x0002), 'Restricted-Regular.ttf')], NONE, { confirmLicense: true });
+    const plan = await prepareFontImport([file(truetype(0x0002), 'Restricted-Regular.ttf')], NONE, { confirmLicense: [{ index: 0, sha256: sha256(truetype(0x0002)) }] });
     assert.deepEqual(paths(plan), []);
     assert.deepEqual(plan.rejected.map((entry) => entry.name), ['Restricted-Regular.ttf']);
   });
@@ -156,5 +162,67 @@ describe('a font whose licence cannot be read (issue #34, owner decision of 24/1
     const plan = await prepareFontImport([file(WOFF2, 'brand copy.woff2')], LISTING);
     assert.deepEqual(plan.unconfirmed, []);
     assert.equal(plan.duplicates.length, 1);
+  });
+
+  it('takes in only the font the person was shown, bound to its place and bytes', async () => {
+    const [candidate] = await readFontCandidates([file(WOFF2, 'Manrope-Medium.woff2')]);
+    const shown = planFontImport([candidate!], NONE);
+    assert.deepEqual(shown.unconfirmed.map(({ index, sha256: hash }) => ({ index, hash })), [{ index: 0, hash: sha256(WOFF2) }]);
+    const otherBytes = planFontImport([{ ...candidate!, sha256: 'f'.repeat(64) }], NONE, approve(shown));
+    assert.deepEqual(otherBytes.add, []);
+    assert.equal(otherBytes.unconfirmed.length, 1);
+    const otherPlace = planFontImport([candidate!, candidate!], NONE, { confirmLicense: [{ index: 1, sha256: sha256(WOFF2) }] });
+    assert.deepEqual(otherPlace.add.map(({ index }) => index), [1]);
+  });
+});
+
+describe('asking about the licences of an upload (issue #34, QA of PR #386)', () => {
+  /** Two WOFF2 files with different bytes: A is already in the system, B is new. */
+  async function setup() {
+    const [a, b] = await readFontCandidates([file(WOFF2, 'A-Regular.woff2'), file(WOFF2, 'B-Regular.woff2')]);
+    const bHash = 'b'.repeat(64);
+    const candidates = [a!, { ...b!, sha256: bHash }];
+    const listing: Record<string, { hash: string }> = { 'tokens.json': { hash: 't0' }, 'fonts/A-Regular.woff2': { hash: sha256(WOFF2) } };
+    return { candidates, listing, bHash };
+  }
+
+  it('keeps A a duplicate and asks only about B when nothing changes while the question is open', async () => {
+    const { candidates, listing } = await setup();
+    const questions: string[][] = [];
+    const plan = await confirmFontImport(candidates, () => listing, async (names) => (questions.push([...names]), true));
+    assert.deepEqual(questions, [['B-Regular.woff2']]);
+    assert.deepEqual(plan.add.map(({ name, licenseConfirmed }) => ({ name, licenseConfirmed })), [{ name: 'B-Regular.woff2', licenseConfirmed: true }]);
+    assert.deepEqual(plan.duplicates, [{ name: 'A-Regular.woff2', path: 'fonts/A-Regular.woff2' }]);
+    assert.deepEqual(plan.unconfirmed, []);
+  });
+
+  it('asks again about A when its copy leaves the system while the question is open, and adds it only on that yes', async () => {
+    for (const second of [false, true]) {
+      const { candidates, listing } = await setup();
+      const questions: string[][] = [];
+      const plan = await confirmFontImport(
+        candidates,
+        () => listing,
+        async (names) => {
+          questions.push([...names]);
+          if (questions.length === 1) delete listing['fonts/A-Regular.woff2'];
+          return questions.length === 1 ? true : second;
+        },
+      );
+      assert.deepEqual(questions, [['B-Regular.woff2'], ['A-Regular.woff2']]);
+      assert.deepEqual(
+        plan.add.map(({ name }) => name),
+        second ? ['A-Regular.woff2', 'B-Regular.woff2'] : ['B-Regular.woff2'],
+      );
+      assert.deepEqual(plan.unconfirmed.map(({ name }) => name), second ? [] : ['A-Regular.woff2']);
+      assert.ok(plan.add.every((entry) => entry.licenseConfirmed === true));
+    }
+  });
+
+  it('adds nothing whose licence cannot be read on a no', async () => {
+    const { candidates, listing } = await setup();
+    const plan = await confirmFontImport(candidates, () => listing, async () => false);
+    assert.deepEqual(plan.add, []);
+    assert.deepEqual(plan.unconfirmed.map(({ name }) => name), ['B-Regular.woff2']);
   });
 });

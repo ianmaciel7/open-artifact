@@ -2,7 +2,8 @@
  * Asks the person to confirm the licence of a font whose own cannot be read
  * (a WOFF2 file) before an upload adds it (issue #34): the question is
  * lib/license-ask.ts's, which `uploadFonts` waits on. Closing the dialog
- * answers "no".
+ * answers "no". Each answer names the question shown, so a late callback
+ * cannot answer a newer one.
  */
 
 import { useSyncExternalStore, type ReactNode } from 'react';
@@ -16,14 +17,16 @@ export function FontLicenseDialog(): ReactNode {
     <ConfirmDialog
       open={question !== null}
       onOpenChange={(open) => {
-        if (!open) fontLicenseAsk.answer(false);
+        if (!open && question) fontLicenseAsk.answer(question.id, false);
       }}
       title={text.title}
       description={text.description}
       confirmLabel={text.confirmLabel}
       cancelLabel={text.cancelLabel}
       initialFocus="cancel"
-      onConfirm={() => fontLicenseAsk.answer(true)}
+      onConfirm={() => {
+        if (question) fontLicenseAsk.answer(question.id, true);
+      }}
     />
   );
 }
