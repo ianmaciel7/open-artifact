@@ -60,10 +60,17 @@ The key is the artboard path under `project/`. Fields:
 | `frameless` | Drawn without a frame, name or white page: a piece (below). Set by the page; leave it. |
 | `locked` | `true`: the person locked the frame in the editor, so it can't be moved, resized or deleted there until they unlock it (that removes the key). Leave it. |
 | `radius` | Corner radius of the frame, px: a phone or tablet screen (about 40 for a phone). Leave it off a PAGE, print or poster. |
+| `review` | Review status, shown beside the title: `{"status": "ready", "at": "…"}` (ready for review) or `{"status": "approved", "at": "…", "fingerprint": "…"}`. People set and clear it from the artboard's menu; an agent may set `{"status": "ready"}` when it finishes an artboard, never `"approved"`. |
 | `guides` | Up to 6 layout guides: `{ "kind": "columns" \| "rows" \| "grid", "count": 12, "gutter": 24, "margin": 32 }`. |
 
 Keep boards on one page apart: lay them out on a grid with 80–120 px
 gaps; leave at least 223 px above a row that has a title note.
+
+An approval records the artboard file it approved (`fingerprint`). When the file changes after that, the
+title shows **Changed since approved** instead of **Approved**, and `check` warns: `Board "<path>" changed
+since it was approved`. An `"approved"` without the editor's `fingerprint` shows as changed too. Moving or
+renaming the frame is no change; copies start without a status. Read `review` before you change an
+artboard, and say in your reply when you changed one that was approved.
 
 A **piece** is an element someone dragged out of an artboard onto bare
 canvas (or a copy of one, Alt-dragged there): the editor writes it as a small artboard file of its own
@@ -167,7 +174,9 @@ its components: `design-systems.md`.
 bad page or note ids, boards whose file is missing, sizes out of range,
 unknown pages, boards missing from `order` (or listed twice), artboard files
 not on the canvas, a `launch` that names nothing, a
-`locked` on a board or note that is not `true` or `false`, and installed
+`locked` on a board or note that is not `true` or `false`, a board `review`
+that is not `ready` or `approved` (and, as warnings, an approval that no longer
+matches its artboard or has no `fingerprint`), and installed
 systems without `tokens.json`. A note's `css` that is not an object, or a key
 in it a note drops, is a warning: `Note "<id>" css "<key>" is ignored: …`.
 

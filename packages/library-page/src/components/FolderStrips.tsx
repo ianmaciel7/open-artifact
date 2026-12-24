@@ -19,7 +19,7 @@ function SuggestedStrip({ folder, t }: { folder: PageFolder; t: Translate }) {
   const { api } = usePageEnv();
   const move = usePage((s) => s.move);
   const showToast = usePage((s) => s.showToast);
-  const reload = usePage((s) => s.reload);
+  const changed = usePage((s) => s.changed);
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<FolderSuggestion[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -53,7 +53,7 @@ function SuggestedStrip({ folder, t }: { folder: PageFolder; t: Translate }) {
       await call.call(api.folders, 'folders.suggestions.dismiss', { body: { id: folder.id, artifacts: ids } });
       setList((now) => (now ? now.filter((one) => !ids.includes(one.id)) : now));
       showToast(t('fs.passed'));
-      await reload();
+      await changed();
     } catch (error) {
       showToast(t('action.failed', { message: errorText(error) }), 'error');
     } finally {

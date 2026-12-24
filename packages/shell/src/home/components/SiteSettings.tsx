@@ -116,7 +116,7 @@ function TrashItem({ row }: { row: TrashRow }) {
     >
       {row.mine && (
         <>
-          <SettingsButton onClick={() => void restoreTrashed(row, () => void siteStore.getState().reload())}>{t('restore')}</SettingsButton>
+          <SettingsButton onClick={() => void restoreTrashed(row, () => void siteStore.getState().changed())}>{t('restore')}</SettingsButton>
           {offersPurge(row, unsupported) && (
             <SettingsButton variant="danger" onClick={() => useHome.getState().setPurging({ id: row.id, title: row.title })}>
               {t('deleteForever')}
@@ -221,7 +221,7 @@ export function EmptyTrashDialog() {
         <button type="button" className="oa-btn" onClick={close}>
           {t('cancel')}
         </button>
-        <button type="button" className="oa-btn" data-danger="true" data-home-empty-trash-confirm="" onClick={() => void confirmEmptyTrash(() => void siteStore.getState().reload())}>
+        <button type="button" className="oa-btn" data-danger="true" data-home-empty-trash-confirm="" onClick={() => void confirmEmptyTrash(() => void siteStore.getState().changed())}>
           {t('emptyTrashConfirm')}
         </button>
       </div>

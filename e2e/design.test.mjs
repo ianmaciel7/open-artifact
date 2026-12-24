@@ -744,6 +744,39 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally { await unknown.close(); }
     });
 
+    // #121: the agent's snapshot of one artboard. The camera opens the editor on the artboard's place link (which turns
+    // to its page and fits it) and takes the artboard's rect: the PNG has the artboard's proportions, not the view's.
+    it('snapshot with board: the picture is that artboard alone, from another page too', T, async () => {
+      const root = tmpDir('design-board-snapshot');
+      copyFixture('design', root);
+      const index = canvasOf(root);
+      index.pages = [{ id: 'first', name: 'First page' }, { id: 'review', name: 'Review page' }];
+      index.boards['Main.dc.html'].page = 'review';
+      fs.writeFileSync(path.join(root, 'project/canvas.json'), JSON.stringify(index));
+      const server = createTypeServer({ assetsDir: path.join(ctx.typeDir, 'scripts'), idleMs: 0, secret: 'test-owner' });
+      await server.listen();
+      try {
+        const opened = await server.open({ root, type: 'design' });
+        const shot = async (args) => {
+          const response = await fetch(new URL('/__open-artifacts/actions/snapshot', opened.url), { method: 'POST',
+            headers: { authorization: 'Bearer test-owner', 'content-type': 'application/json' },
+            body: JSON.stringify({ id: opened.id, root, args }) });
+          return { status: response.status, body: await response.json() };
+        };
+        const one = await shot({ width: 1200, height: 800, board: 'Main' });
+        assert.equal(one.status, 200, JSON.stringify(one.body));
+        assert.equal(one.body.board, 'Main.dc.html');
+        const image = fs.readFileSync(one.body.image);
+        const [w, h] = [image.readUInt32BE(16), image.readUInt32BE(20)];
+        assert.deepEqual([w, h], [one.body.width, one.body.height]);
+        assert.ok(w < 1200 && h < 800, `the artboard alone, not the ${w} × ${h} view`);
+        assert.ok(Math.abs(w / h - 880 / 560) < 0.03, `the artboard's proportions (880 × 560), not ${w} × ${h}`);
+        const unknown = await shot({ board: 'Nowhere' });
+        assert.equal(unknown.status, 400);
+        assert.match(unknown.body.message, /Its artboards: Main\.dc\.html\./);
+      } finally { await server.stop(); }
+    });
+
     it('opens a canonical stable note link through the Shell after a reload', T, async () => {
       const noteId = 'n_3d4fdd5d011f430fb94aa05217e5acb9';
       const { url } = await ctx.openNew('stable-note-link', (_ctx, root) => {

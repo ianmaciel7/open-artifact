@@ -21,6 +21,7 @@ interface Status {
   source?: string;
   sourceTitle?: string;
   sourceToken?: string;
+  invalid?: string[];
 }
 
 async function writeFiles(root: string, files: Record<string, string>): Promise<void> {
@@ -135,6 +136,36 @@ describe('design system copy (Theme tab Sync)', () => {
     const sync = await call({ action: 'sync', sourceToken: body.sourceToken });
     assert.equal(sync.status, 409);
     assert.equal(await copied(), '{"color":"old"}');
+  });
+
+  it('a copy that is in step has no invalid list', async () => {
+    const { body } = await call({ action: 'status' });
+    assert.equal('invalid' in body, false, 'a status of a source that parses is as it was');
+  });
+
+  it('a source .json that does not parse holds the sync: status names it, and a sync copies nothing', async () => {
+    await writeFile(join(acme, 'project', 'tokens.json'), '{"color":');
+    await writeFile(join(acme, 'project', 'tokens.css'), ':root{--color:acme-new}');
+    const before = await canvasJson();
+    const { status, body } = await call({ action: 'status' });
+    assert.equal(status, 200);
+    assert.equal(body.state, 'behind');
+    assert.equal(body.changed, 2);
+    assert.deepEqual(body.invalid, ['tokens.json']);
+    const sync = await call({ action: 'sync', sourceToken: body.sourceToken });
+    assert.equal(sync.status, 200);
+    assert.equal(sync.body.state, 'behind', 'nothing was copied, so the copy is still behind');
+    assert.equal(sync.body.changed, 2);
+    assert.deepEqual(sync.body.invalid, ['tokens.json']);
+    assert.equal(await copied(), '{"color":"old"}');
+    assert.equal(await copied('tokens.css'), ':root{--color:old}', 'not even the file that parses');
+    assert.equal(await canvasJson(), before, 'the record is not stamped');
+    await writeFile(join(acme, 'project', 'tokens.json'), '{"color":"acme-fixed"}');
+    const again = await call({ action: 'status' });
+    assert.equal('invalid' in again.body, false, 'once the source parses, the hold is gone');
+    const done = await call({ action: 'sync', sourceToken: again.body.sourceToken });
+    assert.equal(done.body.state, 'current');
+    assert.equal(await copied(), '{"color":"acme-fixed"}');
   });
 
   it('copies exactly the files the confirmed status listed', async () => {
