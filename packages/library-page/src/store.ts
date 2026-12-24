@@ -383,6 +383,9 @@ export interface PageStoreOptions {
   eventDelayMs?: number;
 }
 
+/** While library events keep coming, the reloads for them start at least this many `eventDelayMs` apart. */
+const EVENT_GAP = 10;
+
 /** A URL with one search parameter set; the URL as it is when it does not parse. */
 function withParam(url: string, name: string, value: string): string {
   try {
@@ -398,8 +401,12 @@ function withParam(url: string, name: string, value: string): string {
 export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreOptions): StoreApi<PageStore> {
   let toastId = 0;
   let loading: Promise<void> | null = null;
-  // A library change can supersede an in-flight snapshot before its response arrives.
-  let snapshotVersion = 0;
+  /** Renames and moves this page made while the list was being read: that answer may hold the old name or place, and is never shown. */
+  let localChanges = 0;
+  /** Library events heard. A list they overtook is read again once, then shown all the same: they may never stop. */
+  let heard = 0;
+  /** Reloads the list some time after a library event; null while nobody listens to them. */
+  let reloadSoon: (() => void) | null = null;
   /** Thumbnails tried in this run of the app, whether they worked or not: a page that gives no picture is not tried again and again. */
   const tried = new Set<string>();
   let watching: AbortController | null = null;
@@ -506,7 +513,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       }
       // The move is made: a read taken before it holds the old place. One still on its way reads again; one shown
       // while the move was on its way is read again now.
-      if (loading) snapshotVersion++;
+      if (loading) localChanges++;
       else if (snapshots !== seen) void get().reload();
       set({ moveConfirm: null });
       say(to === null ? t('folder.saidOut', { what: title, from: name(from) }) : t('folder.saidTo', { what: title, to: name(to) }));
@@ -699,17 +706,22 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         loading = (async () => {
           // Assign the shared promise before invoking the API; clear it in the draining task itself.
           await Promise.resolve();
+          let changes = localChanges;
+          let events = heard;
+          let reads = 0;
+          const outdated = () => changes !== localChanges || (events !== heard && reads < 2);
           try {
-            let version: number;
             do {
-              version = snapshotVersion;
+              changes = localChanges;
+              events = heard;
+              reads++;
               try {
                 // The folders fail alone: the artifacts are listed without them, and a notice says so.
                 const [{ artifacts, types }, folders] = await Promise.all([
                   api.list(),
                   api.folders ? api.folders.list().catch((error: unknown) => error as Error) : null,
                 ]);
-                if (version !== snapshotVersion) continue;
+                if (outdated()) continue;
                 snapshots++;
                 if (folders instanceof Error) {
                   if (!foldersFailed) get().showToast(t('folder.loadFailed'), 'error');
@@ -749,11 +761,13 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
                 }
                 pump();
               } catch (error) {
-                if (version === snapshotVersion) set({ status: 'error', error: (error as Error).message });
+                if (!outdated()) set({ status: 'error', error: (error as Error).message });
               }
-            } while (version !== snapshotVersion);
+            } while (outdated());
           } finally {
             loading = null;
+            // Events overtook the list shown: it is read again, but later.
+            if (events !== heard) reloadSoon?.();
           }
         })();
         return loading;
@@ -842,7 +856,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         patch(artifact.id, { title: next });
         try {
           const saved = await api.update(artifact.id, { title: next });
-          if (loading) snapshotVersion++;
+          if (loading) localChanges++;
           if (saved && typeof saved.id === 'string' && saved.id) patch(artifact.id, saved);
         } catch (error) {
           patch(artifact.id, { title: artifact.title });
@@ -941,6 +955,19 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
 
       watchEvents() {
         let timer: ReturnType<typeof setTimeout> | undefined;
+        let last = -Infinity;
+        // An event does not restart the wait of one before it: events that keep coming would put the reload off for ever.
+        reloadSoon = () => {
+          if (timer !== undefined) return;
+          const gap = eventDelayMs * EVENT_GAP;
+          // At most the gap, also when the clock was set back.
+          const wait = Math.min(gap, Math.max(eventDelayMs, last + gap - Date.now()));
+          timer = setTimeout(() => {
+            timer = undefined;
+            last = Date.now();
+            void get().reload();
+          }, wait);
+        };
         const stop = api.events(
           (event) => {
             // A send of a folder moved on: its progress, not a reload (the folder changes come as `folders/changed`).
@@ -951,14 +978,14 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
               return;
             }
             set({ changes: get().changes + 1, ...(get().live ? {} : { live: true }) });
-            clearTimeout(timer);
-            if (loading) snapshotVersion++;
-            else timer = setTimeout(() => void get().reload(), eventDelayMs);
+            heard++;
+            if (!loading) reloadSoon?.();
           },
           () => set({ live: false }),
         );
         return () => {
           clearTimeout(timer);
+          reloadSoon = null;
           stop?.();
           set({ live: false });
         };
@@ -1074,7 +1101,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         }
         try {
           const saved = await folders.update(folder.id, { name: checked.name }, folder.etag);
-          if (loading) snapshotVersion++;
+          if (loading) localChanges++;
           patchFolder(folder.id, saved && saved.id ? saved : { name: checked.name });
         } catch (error) {
           if (errorCode(error) === 'folder_stale') void get().reload();
