@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prévias das mudanças</title>
+<!-- Served by scripts/preview-hub.mjs, which fills in the nonce and the token. In Portuguese, as the Dev panel. -->
+<style nonce="{{nonce}}">
+/* The light and dark values of packages/ui/src/styles.css. */
+:root { color-scheme: light dark; --canvas: #f2f2f0; --surface: #fff; --hover: rgb(0 0 0 / 0.05); --line: rgb(0 0 0 / 0.1); --line-strong: rgb(0 0 0 / 0.2); --fg: #1c1c1a; --muted: #5c5c57; --accent: #2563eb; --accent-fg: #fff; --danger: #c2410c; --warning: #b45309; --success: #15803d; }
+@media (prefers-color-scheme: dark) {
+  :root { --canvas: #1a1a19; --surface: #242423; --hover: rgb(255 255 255 / 0.07); --line: rgb(255 255 255 / 0.1); --line-strong: rgb(255 255 255 / 0.2); --fg: #ededeb; --muted: #a8a8a3; --accent: #60a5fa; --accent-fg: #0b1220; --danger: #fb923c; --warning: #fbbf24; --success: #4ade80; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--canvas); color: var(--fg); font: 14px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 800px; margin: 0 auto; padding: 32px 16px 64px; }
+header { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 20px; }
+header > div { flex: 1; min-width: 0; }
+h1 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 600; }
+h2 { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
+.unseen { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.muted { color: var(--muted); }
+.small { font-size: 12.5px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.change { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-start; }
+.change > div { flex: 1 1 320px; min-width: 0; }
+.meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 8px; }
+.passed { color: var(--success); } .failed { color: var(--danger); } .warn { color: var(--warning); }
+button, .button { font: inherit; font-weight: 500; min-height: 32px; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); cursor: pointer; text-decoration: none; white-space: nowrap; display: inline-block; }
+button:hover:not(:disabled), .button:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
+button:disabled { opacity: 0.55; cursor: default; }
+.primary { background: var(--accent); border-color: transparent; color: var(--accent-fg); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: var(--accent); }
+#current { margin-bottom: 24px; border-color: var(--line-strong); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.how { white-space: pre-wrap; margin-top: 6px; }
+details { margin-top: 10px; } summary { cursor: pointer; }
+pre { margin: 8px 0 0; padding: 10px; max-height: 260px; overflow: auto; background: var(--canvas); border-radius: 6px; font: 12px/1.5 "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notice { margin-bottom: 16px; }
+dialog { max-width: 480px; border: 1px solid var(--line-strong); border-radius: 10px; padding: 20px; background: var(--surface); color: var(--fg); }
+dialog::backdrop { background: rgb(0 0 0 / 0.4); }
+dialog .row { justify-content: flex-end; margin-top: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Prévias das mudanças</h1>
+      <p class="muted">Abra uma mudança proposta e use de verdade, antes de ela entrar. Roda só neste computador, com artefatos de exemplo.</p>
+    </div>
+    <button id="refresh" type="button">Atualizar</button>
+  </header>
+  <div id="notice" class="card notice failed" role="alert" hidden></div>
+  <section id="current" class="card" aria-label="Prévia" hidden></section>
+  <p id="live" role="status" class="unseen"></p>
+  <div id="list" aria-busy="true"><p class="muted">Lendo as mudanças no GitHub…</p></div>
+</main>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Este código veio de fora do projeto</h2>
+  <p id="confirm-who"></p>
+  <p>Abrir a prévia roda esse código neste computador, com acesso a tudo que a sua conta alcança: arquivos, senhas salvas, rede. Leia a mudança antes.</p>
+  <p class="muted small" id="confirm-commit"></p>
+  <div class="row">
+    <a class="button" id="confirm-read" target="_blank" rel="noopener noreferrer">Ler no GitHub</a>
+    <button type="button" id="confirm-yes">Rodar mesmo assim</button>
+    <button type="button" id="confirm-no" class="primary" autofocus>Cancelar</button>
+  </div>
+</dialog>
+<script nonce="{{nonce}}">
+const TOKEN = '{{token}}';
+const STATES = {
+  preparing: 'Preparando…',
+  installing: 'Instalando o que a mudança precisa… Pode levar vários minutos.',
+  building: 'Construindo… Costuma levar alguns minutos.',
+  starting: 'Quase pronta…',
+  ready: 'Pronta para usar',
+  stopping: 'Fechando…',
+  failed: 'Não abriu',
+};
+const DURING = {
+  preparing: 'Não deu para preparar a mudança.',
+  installing: 'A instalação do que a mudança precisa falhou.',
+  building: 'A mudança não passou da construção: o erro está nela ou no ambiente deste computador.',
+  starting: 'A mudança foi construída, mas o app não abriu.',
+  ready: 'A prévia estava aberta e parou sozinha.',
+};
+const ERRORS = {
+  'gh-missing': 'O programa gh, do GitHub, não está instalado neste computador.',
+  'gh-login': 'O gh não está conectado ao GitHub. No terminal, rode: gh auth login',
+  gh: 'O GitHub não respondeu.',
+  busy: 'Já há uma prévia sendo preparada. Espere ou pare aquela primeiro.',
+  moved: 'Essa mudança recebeu código novo agora há pouco. A lista já mostra o atual: clique de novo.',
+  'not-open': 'Essa mudança já foi fechada ou já entrou.',
+  closed: 'A página de prévias está sendo encerrada.',
+  token: 'A página de prévias foi reiniciada. Recarregue esta aba.',
+  offline: 'A página de prévias não está mais rodando. No terminal, rode: node scripts/preview-hub.mjs',
+};
+const CHECKS = { passed: 'Verificações passaram', pending: 'Verificações rodando', none: 'Sem verificações' };
+const $ = (id) => document.getElementById(id);
+let state = null;
+let asking = null; // the number being asked for, between the click and the answer
+let problem = null;
+let shown = '';
+let show = false; // bring the preview's card into view: the button clicked may be far below it
+
+/** An element with text set as text: titles and descriptions are written by others. */
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(props)) name in node ? (node[name] = value) : node.setAttribute(name, value);
+  node.append(...children.filter((child) => child !== null));
+  return node;
+}
+
+async function call(method, path, body) {
+  let response;
+  try {
+    response = await fetch(path, { method, headers: { 'x-hub-token': TOKEN }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  } catch {
+    throw { code: 'offline' };
+  }
+  const answer = await response.json();
+  if (response.ok) return (state = answer);
+  if (answer.state) state = answer.state;
+  throw answer;
+}
+
+async function act(work) {
+  problem = null;
+  try {
+    await work();
+  } catch (error) {
+    problem = error;
+  }
+  render();
+}
+
+const open = (change, confirmed = false) =>
+  act(async () => {
+    asking = change.number;
+    render();
+    try {
+      await call('POST', '/api/start', { number: change.number, commit: change.commit, confirmed });
+      show = true;
+    } catch (error) {
+      const now = state?.changes.find((one) => one.number === change.number);
+      if (error.code !== 'confirm' || !now) throw error;
+      ask(now);
+    } finally {
+      asking = null;
+    }
+  });
+const stop = () => act(() => call('POST', '/api/stop'));
+const refresh = () => act(() => call('POST', '/api/refresh'));
+
+const outside = (change) => (change.distrust === 'fork' ? `“${change.title}” vem de uma cópia do repositório, de ${change.author || 'autor desconhecido'}.` : `${change.author || 'O autor'}, que propôs “${change.title}”, não tem permissão de escrita neste repositório.`);
+
+function ask(change) {
+  $('confirm-who').textContent = outside(change);
+  $('confirm-commit').textContent = `Vale só para esta versão do código: ${change.commit.slice(0, 10)}.`;
+  $('confirm-read').hidden = !change.url;
+  if (change.url) $('confirm-read').href = `${change.url}/files`;
+  $('confirm-yes').onclick = () => {
+    $('confirm').close();
+    open(change, true);
+  };
+  $('confirm').showModal();
+}
+$('confirm-no').onclick = () => $('confirm').close();
+$('refresh').onclick = refresh;
+
+/** How long the step has taken, once it is a minute: a long build that says nothing looks stuck. */
+function waited(current) {
+  const minutes = Math.floor((Date.now() - current.since) / 60000);
+  return minutes && ['installing', 'building'].includes(current.state) ? ` Há ${minutes} min.` : '';
+}
+
+function currentCard(current) {
+  const failed = current.state === 'failed';
+  const actions = el('div', { className: 'row' });
+  if (current.url) actions.append(el('a', { className: 'button primary', href: current.url, target: '_blank', rel: 'noopener noreferrer', id: 'open-current', textContent: 'Abrir' }));
+  const again = failed && state.changes.find((change) => change.number === current.number);
+  if (again) actions.append(el('button', { type: 'button', id: 'again', textContent: 'Tentar de novo', disabled: asking !== null, onclick: () => (again.distrust ? ask(again) : open(again)) }));
+  actions.append(el('button', { type: 'button', id: 'stop', textContent: failed ? 'Dispensar' : 'Parar', disabled: current.state === 'stopping', onclick: stop }));
+  return [
+    el('p', { className: `small ${failed ? 'failed' : current.state === 'ready' ? 'passed' : 'muted'}` }, `${STATES[current.state]}${waited(current)}`),
+    el('h2', { id: 'current-title', tabIndex: -1, textContent: current.title }),
+    failed ? el('p', { textContent: DURING[current.failure.during] ?? '' }) : null,
+    failed ? el('p', { className: 'muted small', textContent: current.failure.reason }) : null,
+    failed && current.log ? el('details', { id: 'log' }, el('summary', { textContent: 'O que o programa disse' }), el('pre', { tabIndex: 0, textContent: current.log })) : null,
+    current.state === 'ready' ? el('p', { className: 'muted small', textContent: 'Abre em outra aba. O que você fizer nela não chega aos seus artefatos.' }) : null,
+    actions,
+    failed ? null : el('details', { id: 'how', open: true }, el('summary', { textContent: 'Como ver' }), el('p', { className: 'how small', textContent: current.how || 'A mudança não diz como ver. Peça a quem fez a página, os cliques e o que deve acontecer.' })),
+  ];
+}
+
+function changeCard(change) {
+  const { current } = state;
+  const mine = current?.number === change.number && current.state !== 'failed';
+  const busy = asking !== null || (current && !['ready', 'failed'].includes(current.state));
+  const said = change.checks.state === 'failed' ? `Falhou: ${change.checks.failed.join(', ')}` : CHECKS[change.checks.state];
+  return el(
+    'li',
+    { className: 'card change' },
+    el(
+      'div',
+      {},
+      el('h2', { id: `title-${change.number}`, textContent: change.title }),
+      el('p', { textContent: change.summary || 'Sem descrição.' }),
+      change.hosted === 'all' ? el('p', { className: 'warn small', textContent: 'Esta mudança só aparece no site hospedado. A prévia abre o app deste computador, onde ela não se vê.' }) : null,
+      change.hosted === 'some' ? el('p', { className: 'warn small', textContent: 'Parte desta mudança só aparece no site hospedado, não na prévia.' }) : null,
+      change.distrust ? el('p', { className: 'warn small', textContent: 'Código de fora do projeto: só abre depois do seu sim.' }) : null,
+      el(
+        'div',
+        { className: 'meta muted small' },
+        el('span', { textContent: `de ${change.author || 'autor desconhecido'}` }),
+        change.draft ? el('span', { textContent: 'Rascunho' }) : null,
+        el('span', { className: change.checks.state, textContent: said }),
+        change.url ? el('a', { href: change.url, target: '_blank', rel: 'noopener noreferrer', id: `github-${change.number}`, textContent: `Ver no GitHub (nº ${change.number})` }) : null,
+      ),
+    ),
+    el('button', {
+      type: 'button',
+      id: `open-${change.number}`,
+      textContent: asking === change.number ? 'Um momento…' : mine ? (current.state === 'ready' ? 'Aberta' : 'Preparando…') : 'Abrir prévia',
+      disabled: Boolean(busy || mine),
+      title: mine ? '' : busy ? 'Uma prévia de cada vez: espere ou pare a que está sendo preparada.' : current?.state === 'ready' ? 'Fecha a prévia que está aberta e abre esta.' : '',
+      'aria-describedby': `title-${change.number}`,
+      onclick: () => (change.distrust ? ask(change) : open(change)),
+    }),
+  );
+}
+
+/** Draws again only when something changed, and gives the focus and the open sections back. */
+function render() {
+  const next = JSON.stringify([state, asking, problem, show, state?.current ? waited(state.current) : '']);
+  if (next === shown) return;
+  shown = next;
+  const focused = document.activeElement?.id;
+  const sections = new Map([...document.querySelectorAll('details')].map((node) => [node.id, node.open]));
+  const said = problem ?? (state?.listError ? { ...state.listError } : null);
+  $('notice').hidden = !said;
+  $('notice').replaceChildren(...(said ? [el('div', { textContent: ERRORS[said.code] ?? 'Algo deu errado.' }), said.detail && said.detail !== said.code ? el('div', { className: 'muted small', textContent: said.detail }) : ''] : []));
+  if (state) {
+    $('current').hidden = !state.current;
+    $('current').replaceChildren(...(state.current ? currentCard(state.current).filter(Boolean) : []));
+    const status = state.current ? `${state.current.title}: ${STATES[state.current.state]}` : '';
+    if ($('live').textContent !== status) $('live').textContent = status;
+    $('refresh').disabled = state.listing;
+    $('list').setAttribute('aria-busy', String(state.listedAt === null && !state.listError));
+    if (state.listedAt !== null) $('list').replaceChildren(state.changes.length ? el('ul', {}, ...state.changes.map(changeCard)) : el('p', { className: 'muted', textContent: 'Nenhuma mudança esperando.' }));
+    else if (state.listError) $('list').replaceChildren();
+  }
+  for (const [id, wasOpen] of sections) if (id && $(id)) $(id).open = wasOpen;
+  if (show && state.current) $('current-title').focus();
+  else if (focused) $(focused)?.focus({ preventScroll: true });
+  show = false;
+}
+
+let read = 0;
+async function poll() {
+  try {
+    await call('GET', '/api/state');
+    if (['offline', 'token'].includes(problem?.code)) problem = null;
+    // The list is read again every two minutes while the page is seen.
+    if (!document.hidden && !state.listing && Date.now() - Math.max(read, state.listedAt ?? 0) > 120000) {
+      read = Date.now();
+      call('POST', '/api/refresh').then(render, () => undefined);
+    }
+  } catch (error) {
+    problem = error;
+  }
+  render();
+  setTimeout(poll, 1500);
+}
+poll();
+</script>
+</body>
+</html>
