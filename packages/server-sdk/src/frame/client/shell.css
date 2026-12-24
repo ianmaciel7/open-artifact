@@ -159,6 +159,18 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 /* The agent's work, by status. */
 .dev-group { margin: 0 0 14px; }
 .dev-group h3 { margin: 0 0 6px; font-size: 1em; font-weight: 500; }
+/* As a board, where the panel has room for its four columns (DEV_BOARD in shell.ts). */
+.dev-board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; gap: 12px; }
+.dev-board .dev-group { margin: 0; padding: 10px; border-radius: 16px; background: var(--soft); }
+.dev-board .dev-card { background: var(--card); }
+/* What a press opens and closes: a card's text, or what is done. */
+.dev-panel .dev-fold { width: 100%; min-height: 24px; justify-content: flex-start; padding: 0; border: 0; background: transparent; font-size: 1em; font-weight: 500; text-align: left; overflow-wrap: anywhere; }
+.dev-panel .dev-fold:hover { background: transparent; }
+.dev-panel .dev-fold::after {
+  content: ""; flex: none; width: 0.42em; height: 0.42em; margin: -0.2em 0.2em 0 auto; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+.dev-panel .dev-fold[aria-expanded="true"]::after { margin-top: 0.2em; transform: rotate(225deg); }
+.dev-detail[hidden] { display: none; }
 .dev-waits { margin-top: 18px; }
 .dev-waits[hidden] { display: none; }
 .dev-none { margin: 0; color: var(--muted); font-size: 0.9231em; }
