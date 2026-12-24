@@ -412,7 +412,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     return made.id;
   };
   /** What the Ask pane says under each message it sent ("just now · delivered", ...). */
-  const SENT_STATE = "[...document.querySelectorAll('aside ol li span')].map(s => s.textContent).join(' | ')";
+  const SENT_STATE = "[...document.querySelectorAll('aside ol li .chat-kind')].map(s => s.textContent).join(' | ')";
   /** Types `text` in the Ask pane's box and sends it. */
   const sendFromPane = async (page, text) => {
     await clickOn(page, 'aside form textarea');
@@ -562,7 +562,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       // The page says the session has it; the pane's log shows what the person said, not the whole prompt.
       assert.ok(await page.waitFor("!!document.querySelector('[data-testid=empty-artifact][data-owned]')", 10000), 'the page does not say a session has it');
       assert.equal(await page.evaluate("!!document.querySelector('[data-testid=empty-hand-over-box]')"), false);
-      const logged = await page.evaluate("[...document.querySelectorAll('aside ol li')].map(li => li.firstChild.textContent).join('|')");
+      const logged = await page.evaluate("[...document.querySelectorAll('aside ol li')].map(li => li.lastChild.textContent).join('|')");
       assert.equal(logged, 'Release notes for version 2');
       // The session writes it (here: the type's starting files): the page takes the empty state's place by itself.
       const started = await fetch(`${ctx.daemon.origin}/api/open-artifacts.artifacts.blank`, {
@@ -876,7 +876,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       // It has its owner: Send is back, the box is empty, and the log shows what went with it.
       assert.ok(await page.waitFor("!document.querySelector('[data-testid=assign-box]') && !!document.querySelector('aside button[type=submit]')", 10000), 'the pane did not go back to Send');
       assert.equal(await page.evaluate("document.querySelector('aside form textarea').value"), '');
-      assert.equal(await page.evaluate("[...document.querySelectorAll('aside ol li')].map(li => li.firstChild.textContent).join('|')"), 'Tighten the opening');
+      assert.equal(await page.evaluate("[...document.querySelectorAll('aside ol li')].map(li => li.lastChild.textContent).join('|')"), 'Tighten the opening');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
@@ -904,7 +904,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       // The page says the session has it; the pane's picker stays, on that session now (the app can start another).
       assert.ok(await empty.waitFor(`!!document.querySelector('[data-testid=empty-artifact][data-owned]') && ${SESSION}?.value === 'stay'`, 10000), 'the page does not say a session has it');
       assert.equal(await empty.evaluate(`${SESSION}.options[0].textContent`), 'Pane Launcher · current session');
-      assert.equal(await empty.evaluate("[...document.querySelectorAll('aside ol li')].map(li => li.firstChild.textContent).join('|')"), 'A poster for the spring sale');
+      assert.equal(await empty.evaluate("[...document.querySelectorAll('aside ol li')].map(li => li.lastChild.textContent).join('|')"), 'A poster for the spring sale');
       assert.deepEqual(empty.problems, []);
     } finally {
       await empty.close();
@@ -948,7 +948,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       // The pane shows the owner now: Send is back, the box is empty, the log has what went.
       assert.ok(await page.waitFor("!document.querySelector('[data-testid=assign-box]') && !!document.querySelector('aside button[type=submit]')", 10000), 'the pane did not go back to Send');
       assert.equal(await page.evaluate("document.querySelector('aside form textarea').value"), '');
-      assert.equal(await page.evaluate("[...document.querySelectorAll('aside ol li')].map(li => li.firstChild.textContent).join('|')"), 'Add a closing paragraph');
+      assert.equal(await page.evaluate("[...document.querySelectorAll('aside ol li')].map(li => li.lastChild.textContent).join('|')"), 'Add a closing paragraph');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
