@@ -102,6 +102,24 @@ describe('tokens', () => {
     assert.doesNotMatch(css, /body \{/);
   });
 
+  it('reports a type style value it drops, and compiles the same CSS', () => {
+    const tokens = (style: object) => ({ type: { groups: [{ name: 'Text', styles: [{ name: 'body', fontSize: '15px', ...style }] }] } });
+    const bad = tokens({ lineHeight: 'normal', fontWeight: 1001, letterSpacing: 'nope' });
+    assert.equal(compileTokensCss(normalizeTokens(bad).tokens), compileTokensCss(normalizeTokens(tokens({})).tokens));
+    const index = JSON.stringify({ v: 2, title: 'Acme' });
+    const errors = checkDesignSystem(new Map([['design-system.json', index], ['tokens.json', JSON.stringify(bad)]]))
+      .filter((d) => d.file === 'tokens.json' && d.level === 'error')
+      .map((d) => d.message);
+    assert.equal(errors.length, 3, errors.join('\n'));
+    assert.match(errors[0]!, /style body: lineHeight "normal".*ignored/);
+    assert.match(errors[1]!, /style body: fontWeight 1001.*ignored/);
+    assert.match(errors[2]!, /style body: letterSpacing "nope".*ignored/);
+    // Values that are read, and letterSpacing "normal" (the same as the default 0), say nothing.
+    for (const style of [{}, { lineHeight: 1.4, fontWeight: 'bold', letterSpacing: '-0.01em' }, { lineHeight: '22px', fontWeight: '300 800', letterSpacing: 'normal' }, { lineHeight: null, fontWeight: '', letterSpacing: null }]) {
+      assert.deepEqual(normalizeTokens(tokens(style)).notes, [], JSON.stringify(style));
+    }
+  });
+
   it('reports a bad font descriptor in check', () => {
     const files = new Map<string, string>([
       ['design-system.json', JSON.stringify(emptySystemIndex('Acme UI', new Date('2026-01-01T00:00:00Z')))],

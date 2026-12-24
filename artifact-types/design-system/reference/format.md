@@ -116,7 +116,7 @@ so. (`readme.md` in any case is read as the README.)
   none|uppercase|lowercase|capitalize. opticalSize: a
   number (→ `'opsz' N`). A style may carry its own `family` (a `families` key, else a stack of its own; else the
   group's), `sample`, `usage`; a bad name, a duplicate or a bad fontSize drops the style; any other bad field
-  is left out.
+  is left out (`check` reports a lineHeight, fontWeight or letterSpacing left out that way).
 - `type.families` values: CSS font-family stacks ≤200 chars, no
   `; { } < > \ ( )` (no functions), balanced quotes. `type.fonts[]`: `family` a bare name (no
   quotes), `file` a path under `project/` (a bare name means `fonts/<file>`; no spaces, quotes or parentheses),
