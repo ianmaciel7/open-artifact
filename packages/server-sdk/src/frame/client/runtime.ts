@@ -1405,6 +1405,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
 
   /** The shell's name for the placing under way, given back with each answer; null: none. */
   let noting: string | null = null;
+  let pickingDraft = false;
   let notePins: { id: string; anchor: unknown }[] = [];
   let noteCursor: HTMLStyleElement | null = null;
   let notesFrame = 0;
@@ -1426,6 +1427,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   function onNotes(d: Record<string, unknown>): void {
     const pins: unknown[] = Array.isArray(d.pins) ? d.pins : [];
     notePins = pins.filter(isRecord).map((pin) => ({ id: String(pin.id), anchor: pin.anchor }));
+    pickingDraft = d.on === true && d.draft === true;
     setNoting(d.on === true && typeof d.nonce === 'string' ? d.nonce : null);
     watchLayout();
     if (typeof d.reveal === 'string') revealAnchor(notePins.find((pin) => pin.id === d.reveal)?.anchor);
@@ -1457,9 +1459,34 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     }
     syncHover();
   }
+  /** Only explicit stable leaf text, not raw HTML or form values, in a visual sample. */
+  function pickedDraft(el: Element | null): unknown {
+    const target = el?.closest('[data-oa-edit-id]');
+    if (!(target instanceof HTMLElement) || target.getRootNode() !== document ||
+        !/^(P|SPAN|LABEL|BUTTON|H[1-6]|DIV|SMALL|STRONG|EM)$/.test(target.tagName) ||
+        target.closest('input,textarea,select,[contenteditable],[aria-hidden=true],[inert]') ||
+        target.childNodes.length !== 1 || target.firstChild?.nodeType !== 3) return null;
+    const id = target.getAttribute('data-oa-edit-id') ?? '';
+    const text = target.firstChild.nodeValue ?? '';
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || !text || text.length > 4096 ||
+        [...document.querySelectorAll('[data-oa-edit-id]')].filter(n => n.getAttribute('data-oa-edit-id') === id).length !== 1) return null;
+    const rgb = /^rgb\((\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})\)$/.exec(getComputedStyle(target).color);
+    if (!rgb) return null;
+    const values = rgb.slice(1).map(Number);
+    if (values.some(v => v > 255)) return null;
+    return { id, tag: target.tagName, text, color: '#' + values.map(v => v.toString(16).padStart(2,'0')).join('') };
+  }
   /** The answer: the element (with the point in it), or null when the person gave up. The shell ends the placing. */
   function answerNote(el: Element | null, ev?: MouseEvent): void {
     if (noting === null) return;
+    if (pickingDraft) {
+      const nonce = noting;
+      const draft = pickedDraft(el);
+      pickingDraft = false;
+      setNoting(null);
+      post({ __open_artifacts_note_at: true, nonce, draft, cancelled: el === null });
+      return;
+    }
     const anchor = el ? anchorFor(el, ev) : null;
     fallbackLeave();
     post({
@@ -1473,7 +1500,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     // The page does not get this click: a link is not followed, a button does nothing.
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    answerNote(fallbackTarget(ev), ev);
+    if (!pickingDraft || ev.isTrusted) answerNote(fallbackTarget(ev), ev);
   }
   function notePress(ev: Event): void {
     ev.stopImmediatePropagation();
@@ -1487,7 +1514,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     if (!pick && ev.key !== 'Escape') return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    answerNote(pick ? at : null);
+    if (!pickingDraft || ev.isTrusted) answerNote(pick ? at : null);
   }
 
   function onCommentsEvent(d: Record<string, unknown>): void {
