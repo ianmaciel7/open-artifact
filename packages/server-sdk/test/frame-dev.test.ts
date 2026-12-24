@@ -870,6 +870,65 @@ describe('POST /api/frame/dev/duvidas/answer: the owner answers an open question
     }
   });
 
+  it('a text at the limit fits the store whatever its characters are; one the document has no room for is refused as too large, and nothing is written', async () => {
+    assert.deepEqual([DEV_ANSWER_MAX, DEV_NOTE_MAX], [40_000, 40_000], 'one limit for both');
+    const { core, root } = mount();
+    try {
+      seed(root, 'duvidas', { ...FIXTURE, full: { order: 1, q: 'Full?', why: 'w'.repeat(250_000) } });
+      const worst = '\u0001'.repeat(DEV_ANSWER_MAX);
+      const r = await send(core, 'owner', { id: 'q05', answer: worst, if_match: await shaOf(core, 'q05') });
+      assert.equal(r.status, 200, r.text);
+      assert.equal(core.db.readDoc('duvidas/q05')!.answer, worst);
+      const no = await send(core, 'owner', { id: 'full', answer: 'x'.repeat(DEV_ANSWER_MAX), if_match: await shaOf(core, 'full') });
+      assert.deepEqual([no.status, no.body.error.code], [409, 'too_large']);
+      assert.equal('answer' in core.db.readDoc('duvidas/full')!, false);
+    } finally {
+      core.close();
+    }
+  });
+
+  it('with `assets`: an answer holds the pictures uploaded here, which the next answer does not inherit; without, they are refused', async () => {
+    const m = mount({ db: {}, assets: {} });
+    try {
+      seed(m.root, 'duvidas', FIXTURE);
+      const upload = async (type: string): Promise<string> => {
+        const r = await answer(m.core, post('owner', `${type} bytes`, { url: `/api/frame/upload?type=${encodeURIComponent(type)}`, headers: { 'content-type': 'application/octet-stream' } }));
+        assert.equal(r.status, 200, r.text);
+        return r.body.result.id as string;
+      };
+      const photo = await upload('image/png');
+      const words = await upload('text/plain');
+      const before = m.core.db.readDoc('duvidas/q05');
+      for (const photos of [[words], ['f'.repeat(32)]]) {
+        const no = await send(m.core, 'owner', { id: 'q05', answer: 'See', if_match: await shaOf(m.core, 'q05'), photos });
+        assert.deepEqual([no.status, no.body.error.code], [400, 'photo_refused']);
+      }
+      for (const photos of ['x', ['../x'], Array.from({ length: DEV_NOTE_PHOTOS_MAX + 1 }, (_, i) => String(i).padStart(32, '0'))]) {
+        assert.equal((await send(m.core, 'owner', { id: 'q05', answer: 'See', if_match: await shaOf(m.core, 'q05'), photos })).body.error.code, 'invalid_argument');
+      }
+      assert.deepEqual(m.core.db.readDoc('duvidas/q05'), before, 'nothing written');
+      const r = await send(m.core, 'owner', { id: 'q05', answer: 'See the picture', if_match: await shaOf(m.core, 'q05'), photos: [photo, photo] });
+      assert.equal(r.status, 200, r.text);
+      assert.deepEqual(m.core.db.readDoc('duvidas/q05'), { ...before, answer: 'See the picture', answeredAt: r.body.answeredAt, answerPhotos: [photo] });
+      assert.equal((await answer(m.core, get('owner', `/_blob/${photo}`))).status, 200);
+      // The agent asks again.
+      m.core.db.update('duvidas/q05', { answer: null });
+      const again = await send(m.core, 'owner', { id: 'q05', answer: 'Only words', if_match: await shaOf(m.core, 'q05') });
+      assert.equal(again.status, 200, again.text);
+      assert.deepEqual(m.core.db.readDoc('duvidas/q05')!.answerPhotos, []);
+      // Where the artifact keeps no files.
+      const plain = mount({ root: m.root });
+      try {
+        const no = await send(plain.core, 'owner', { id: 'q09', answer: 'See', if_match: await shaOf(plain.core, 'q09'), photos: [photo] });
+        assert.deepEqual([no.status, no.body.error.code], [403, 'not_granted']);
+      } finally {
+        plain.core.close();
+      }
+    } finally {
+      m.core.close();
+    }
+  });
+
   it('db rules that keep `duvidas` to the owner change nothing for the owner', async () => {
     const { core, root } = mount({ db: { rules: [{ path: 'duvidas', read: 'owner', write: 'owner' }] } });
     try {
