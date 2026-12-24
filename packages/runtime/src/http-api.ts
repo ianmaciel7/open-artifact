@@ -73,6 +73,12 @@ export const API = {
   historyFiles: '_api/history/files',
   historyFile: '_api/history/file',
   historyDiff: '_api/history/diff',
+  /**
+   * `GET <historyTree>/<n>/project/<path>`: the raw bytes of a page file as version `n` left it, 404 when it had none.
+   * A path rather than a query, so a page drawn with `<historyTree>/<n>/project/` as its base finds that version's
+   * styles, tokens, fonts and pictures through its own relative addresses.
+   */
+  historyTree: '_api/history/tree',
   historyRestore: '_api/history/restore',
   historyDismiss: '_api/history/dismiss',
   historyNote: '_api/history/note',

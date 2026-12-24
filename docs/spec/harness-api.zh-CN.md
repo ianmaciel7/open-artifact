@@ -358,6 +358,7 @@ WebSocket 和 stdio 桥用同一套数字回答（`@openartifactsai/protocol` �
 `FolderView` 是 `{ id, name, parentId, path, createdAt, updatedAt, pinned, etag, shared, can, description?, home, source?, follow, suggested?, shares?, sharedBy?, ended? }`。`parentId` 在最上层时是 `null`。`path` 是它所在的各级文件夹，从上到下，每项 `{ id, name }`。`etag` 是字符串，文件夹每次写入都会变；在 `folders.update` 和 `folders.delete` 里原样作为 `etag` 传回，就能拒绝覆盖你没看到的改动。`can` 列出能对它做什么：`add_artifact`、`add_child`、`delete`、`delete_keeps`、`move`、`rename`，分享打开且有站点接收文件夹时还有 `share`。在这台电脑上：
 
 - `description` 是最多 2,000 个字符的纯文本（否则 `folder_description_invalid`）；空的就清掉。
+- `instructions` 是最多 8,000 个字符的纯文本（否则 `folder_instructions_invalid`），代理处理文件夹里的每个作品时都会收到；空的或 `null` 就清掉。在站点上只有文件夹的所有者本人能设置。`FolderView.instructions` 是文件夹自己的指令；没有时使用上层最近一个有指令的文件夹的。
 - `home` 是直接放在文件夹里的一个作品，或 `null`（其他的答 `folder_home_invalid`）。
 - `source` 是 `{ kind: "project", project }`（磁盘上的一个文件夹）或 `{ kind: "session", harness, session }`。它里面不在任何文件夹的作品是 `suggested`（个数；`folders.suggestions` 列出它们）。`folders.create` 带 `source` 而不带 `artifacts` 时，会把来源里还不在任何文件夹的作品放进来；`artifacts`（id 或 URL）放进新文件夹，有一个不存在就什么都不建（`not_found`）。
 - `follow` 是 `suggest`（默认）、`auto`（来源通过 `Artifact` 工具新建、又不在任何文件夹的作品，放进用 `auto` 跟随它来源的最早的文件夹，记一行 `audit:`）或 `off`。带 `X-Open-Artifacts-Agent` 的调用方设 `auto` 会被拒绝（`not_granted`）。
@@ -404,6 +405,7 @@ WebSocket 和 stdio 桥用同一套数字回答（`@openartifactsai/protocol` �
 | `folder_stale` | 409 | 传的 `etag` 已不是文件夹现在的 |
 | `moved_elsewhere` | 409 | 传的 `from` 不是这一项现在所在的位置 |
 | `folder_description_invalid` | 400 | 简介超过 2,000 个字符或不是文本 |
+| `folder_instructions_invalid` | 400 | 指令超过 8,000 个字符或不是文本 |
 | `folder_home_invalid` | 400 | 主页不是直接放在文件夹里的作品 |
 | `folder_shared` | 409 | `folders.delete` 删除已共享、或里面有已共享文件夹的文件夹 |
 | `move_preview_required`、`move_preview_stale` | 409 | 移进或移出共享文件夹而未确认（带 `preview`） |

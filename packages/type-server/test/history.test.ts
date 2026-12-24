@@ -356,6 +356,46 @@ describe('History on the type server', () => {
     await events.close();
   });
 
+  it('serves the page files of a version under a path of its own, never the current ones in their place', async () => {
+    const root = join(dir, 'Versions');
+    const project = join(root, 'project');
+    await mkdir(join(project, 'ds'), { recursive: true });
+    await writeFile(join(project, 'canvas.json'), '{}');
+    await writeFile(join(project, 'A.dc.html'), '<p>A</p>');
+    await writeFile(join(project, 'ds', 'tokens.css'), ':root{--brand:red}');
+    await writeFile(join(project, 'ds', 'Sans.woff2'), 'font');
+    const page = (await server.open({ root, type: 'design', title: 'Versions' })).url;
+    await until(async () => (await list(page)).versions.length === 1);
+    // Only a token changes, and a file that the first version did not have comes.
+    await writeFile(join(project, 'ds', 'tokens.css'), ':root{--brand:blue}');
+    await writeFile(join(project, 'new.css'), 'b{}');
+    await until(async () => {
+      const { versions } = await list(page);
+      return versions.length === 2 && versions[0]!.files.length === 2;
+    });
+    const kept = (await list(page)).versions.length;
+    const index = await readFile(join(root, 'history', 'index.json'), 'utf8');
+
+    const at = (n: number | string, path: string): Promise<Response> => fetch(new URL(`_api/history/tree/${n}/project/${path}`, page));
+    // Relative addresses resolve from the artboard's base, as a browser does it.
+    assert.equal(await (await fetch(new URL('ds/tokens.css', new URL('_api/history/tree/1/project/', page)))).text(), ':root{--brand:red}');
+    const old = await at(1, 'ds/tokens.css');
+    assert.match(old.headers.get('content-type')!, /^text\/css/);
+    assert.equal(old.headers.get('cache-control'), 'no-store');
+    assert.equal(await (await at(2, 'ds/tokens.css')).text(), ':root{--brand:blue}');
+    assert.equal((await at(1, 'new.css')).status, 404, 'the current file does not stand in');
+    assert.equal((await at(2, 'new.css')).status, 200);
+    assert.equal((await at(99, 'ds/tokens.css')).status, 404);
+    assert.equal((await at('x', 'ds/tokens.css')).status, 404);
+    // The same guards as the current files.
+    assert.match((await at(1, 'A.dc.html')).headers.get('content-security-policy')!, /^sandbox /);
+    assert.equal((await at(1, 'ds/Sans.woff2')).headers.get('access-control-allow-origin'), '*');
+    assert.equal((await fetch(new URL('_api/history/tree/1/project/ds/tokens.css', page), { method: 'POST' })).status, 404);
+    // Reading versions records none.
+    assert.equal((await list(page)).versions.length, kept);
+    assert.equal(await readFile(join(root, 'history', 'index.json'), 'utf8'), index);
+  });
+
   it('keeps history out of the page listing and the check', async () => {
     const root = join(dir, 'Design');
     const page = (await server.open({ root, type: 'design' })).url;

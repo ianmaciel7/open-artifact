@@ -19,7 +19,7 @@ import { Avatar, Button, cn, Icon, Menu, MenuItems, MenuPopup, Tooltip, type Men
 import { Actions, Comment, CommentCard, DeleteConfirm, EditField, MoreMenu, Replies, ReplyField, ResolveAction, useLayerMenu, type WorkingState } from './cds/comment-card.tsx';
 import { CommentComposer as CdsComposer } from './cds/comment-composer.tsx';
 import { type MentionsSpec } from './mentions/mention-list.tsx';
-import { EdgePiles, edgePiles, stackPins } from './cds/edge-piles.tsx';
+import { EdgePiles, edgePiles, stackPins, type PileWords } from './cds/edge-piles.tsx';
 import { CommentsLayer, InLayer } from './cds/layer.tsx';
 import { commentMarkdown } from './cds/markdown.tsx';
 import { commentTime } from './cds/time.ts';
@@ -51,6 +51,23 @@ export interface AgentBadge {
   wakesIdle?: boolean;
 }
 
+
+/**
+ * What a host adds to the views in its own words and parts (the Dev panel of a page): each is optional, and without
+ * them the views are as every editor has them.
+ */
+export interface CommentSlots {
+  /** Under the first comment of a thread's card, inside it. */
+  card?(thread: CommentThread): ReactNode;
+  /** Under the field of a new comment, inside its box. */
+  composer?: ReactNode;
+  /** Around that box (to take what is pasted or dropped on it). */
+  wrapComposer?(box: ReactNode): ReactNode;
+  /** How a comment's time is said. */
+  time?(iso: string): string;
+  /** The new comment's prompt and name, its send button, a card's close button, the pins' names, and the edge tabs. */
+  words?: { prompt?: string; send?: string; close?: string; draft?: string; pin?(thread: CommentThread): string; edge?: PileWords };
+}
 
 /** Stops surface gestures from starting inside comment UI. */
 const stop = (event: { stopPropagation(): void }): void => event.stopPropagation();
@@ -504,6 +521,7 @@ export interface CommentPinsProps<A> {
   piles?: boolean;
   /** Bars over the surface's edges (px): a toolbar at its top or its bottom, which the tabs keep clear of. */
   insets?: { top?: number; bottom?: number };
+  slots?: CommentSlots;
 }
 
 interface Anchored<A> {
@@ -519,7 +537,7 @@ interface Anchored<A> {
 
 
 
-export function CommentPins<A>({ comments, camera, viewport, place, highlight, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets }: CommentPinsProps<A>): ReactNode {
+export function CommentPins<A>({ comments, camera, viewport, place, highlight, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, slots }: CommentPinsProps<A>): ReactNode {
   const canMove = movable !== false && Boolean(anchorAt || onMove);
   const movableThread = (thread: CommentThread): boolean => canMove && (typeof movable !== 'function' || movable(thread));
   const available = comments.store((s) => s.available);
@@ -624,6 +642,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
               thread={thread}
               box={box}
               avatar={threadAvatar(thread, agent)}
+              name={slots?.words?.pin?.(thread)}
               expanded={active === thread.id}
               detached={p.state === 'detached'}
               onDrag={(delta) => setDrag(delta ? { id: thread.id, ...delta } : null)}
@@ -641,6 +660,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
           <div style={{ display: 'contents', pointerEvents: 'auto' }}>
             <EdgePiles
               piles={pileSet}
+              words={slots?.words?.edge}
               onOpen={(id) => {
                 const thread = threads.find((t) => t.id === id);
                 if (thread) comments.show(thread);
@@ -650,7 +670,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
         ) : null}
         {open ? (
           <CommentPopover key={open.key} pin={pinBox(open.screen, viewport)} viewport={viewport} onEscape={() => select(null)}>
-            {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={open.thread!} state={open.state} maxHeight={maxHeight} />}
+            {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={open.thread!} state={open.state} maxHeight={maxHeight} slots={slots} />}
           </CommentPopover>
         ) : null}
         {waiting && parked ? (
@@ -665,9 +685,9 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
         ) : null}
         {focus && !focus.thread && draft !== null ? (
           <>
-            <PinButton pin={pinBox(focus.screen, viewport)} draft screenTransform={screenTransform} label="New comment" avatar={<Avatar name={comments.viewerName()} size="sm" />} />
+            <PinButton pin={pinBox(focus.screen, viewport)} draft screenTransform={screenTransform} label={slots?.words?.draft ?? 'New comment'} avatar={<Avatar name={comments.viewerName()} size="sm" />} />
             <CommentPopover pin={pinBox(focus.screen, viewport)} viewport={viewport} onEscape={() => comments.store.getState().setDraft(null)}>
-              {() => <CommentComposer comments={comments} agent={agent} anchor={draft} />}
+              {() => <CommentComposer comments={comments} agent={agent} anchor={draft} slots={slots} />}
             </CommentPopover>
           </>
         ) : null}
@@ -682,6 +702,7 @@ function ThreadPin<A>({
   thread,
   box,
   avatar,
+  name,
   expanded,
   detached,
   movable,
@@ -693,6 +714,8 @@ function ThreadPin<A>({
   thread: CommentThread;
   box: PinBox;
   avatar: ReactNode;
+  /** Its name (default: "Comment: …"). */
+  name?: string;
   expanded: boolean;
   detached: boolean;
   movable: boolean;
@@ -720,7 +743,7 @@ function ThreadPin<A>({
       avatar={avatar}
       expanded={expanded}
       faded={detached}
-      label={`Comment: ${thread.label}${resolved ? ' (resolved)' : ''}`}
+      label={name ?? `Comment: ${thread.label}${resolved ? ' (resolved)' : ''}`}
       title={detached ? 'What this comment was on is gone' : thread.label}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
@@ -819,6 +842,7 @@ export interface ThreadCardProps<A> {
   maxHeight?: number;
   /** The close button (default: closes the card). */
   onClose?(): void;
+  slots?: CommentSlots;
 }
 
 export function ThreadCard<A>(props: ThreadCardProps<A>): ReactNode {
@@ -829,7 +853,7 @@ export function ThreadCard<A>(props: ThreadCardProps<A>): ReactNode {
   );
 }
 
-function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose }: ThreadCardProps<A>): ReactNode {
+function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose, slots }: ThreadCardProps<A>): ReactNode {
   const [confirming, setConfirming] = useState(false);
   // What is being edited and what is on its way live in the store: the panel's composer waits for them.
   const editing = comments.store((s) => (s.editing?.thread === thread.id ? s.editing : null));
@@ -898,6 +922,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
       expanded
       active
       onClose={close}
+      closeLabel={slots?.words?.close}
       labelledBy={nameId}
       maxHeight={maxHeight}
       scrollRef={region}
@@ -928,7 +953,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
         nameId={nameId}
         authorName={authorName(top, agent)}
         agent={top.author.kind === 'agent'}
-        timestamp={commentTime(top.at)}
+        timestamp={(slots?.time ?? commentTime)(top.at)}
         footnote={note ?? undefined}
         editor={editor(top)}
         confirm={
@@ -961,6 +986,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
       >
         {messageText(top, agent)}
       </Comment>
+      {slots?.card?.(thread)}
       {replies.length > 0 || working ? (
         <Replies>
           {replies.map((message) => (
@@ -1002,6 +1028,7 @@ export interface CommentComposerProps<A> {
   anchor: A;
   /** Escape and Cancel (default: drops the draft). */
   onCancel?(): void;
+  slots?: CommentSlots;
 }
 
 
@@ -1013,7 +1040,7 @@ export function CommentComposer<A>(props: CommentComposerProps<A>): ReactNode {
   );
 }
 
-function ComposerBody<A>({ comments, agent, anchor, onCancel }: CommentComposerProps<A>): ReactNode {
+function ComposerBody<A>({ comments, agent, anchor, onCancel, slots }: CommentComposerProps<A>): ReactNode {
   const text = comments.store((s) => s.draftText);
   const send = comments.store((s) => s.sendNew);
   const busy = comments.store((s) => s.writing.includes('new'));
@@ -1026,11 +1053,15 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel }: CommentComposerP
   const cancel = (): void => (onCancel ? onCancel() : comments.store.getState().setDraft(null));
   // On the whole artifact (the panel's composer): no line saying what it is on.
   const whole = comments.isWholeAnchor(anchor);
-  return (
+  const prompt = slots?.words?.prompt;
+  const box = (
     <CdsComposer
       textareaRef={field}
       context={whole ? undefined : comments.labelOf(anchor)}
       {...(whole ? { placeholder: WHOLE_PLACEHOLDER, label: WHOLE_PLACEHOLDER } : {})}
+      {...(prompt ? { placeholder: prompt, label: prompt } : {})}
+      submitLabel={slots?.words?.send}
+      extra={slots?.composer}
       value={text}
       onChange={(next) => comments.store.getState().setDraftText(next)}
       sendBox={sendable ? { label: `Send to ${agent.name}`, checked: send, onCheckedChange: (on) => comments.store.getState().setSendNew(on) } : undefined}
@@ -1043,6 +1074,7 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel }: CommentComposerP
       onCancel={cancel}
     />
   );
+  return slots?.wrapComposer ? slots.wrapComposer(box) : box;
 }
 
 /* -------------------------------------------------------------------------- */

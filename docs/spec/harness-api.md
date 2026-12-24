@@ -450,6 +450,7 @@ lists what can be done with it: `add_artifact`, `add_child`, `delete`, `delete_k
 when sharing is on and some site takes folders. On this computer:
 
 - `description` is plain text of at most 2,000 characters (`folder_description_invalid`); an empty one clears it.
+- `instructions` is plain text of at most 8,000 characters (`folder_instructions_invalid`) that agents get with every artifact in the folder; an empty one or `null` clears it. On a site only the folder's own owner sets it. `FolderView.instructions` is the folder's own; one without uses the nearest folder above that has some.
 - `home` is an artifact directly in the folder, or `null` (`folder_home_invalid` for any other).
 - `source` is `{ kind: "project", project }` (a folder on disk) or `{ kind: "session", harness, session }`. Its
   artifacts in no folder are `suggested` (a count; `folders.suggestions` lists them). `folders.create` with a `source`
@@ -529,6 +530,7 @@ Refusals are errors with the usual body `{ code, message }`:
 | `folder_stale` | 409 | the `etag` given is not the folder's now |
 | `moved_elsewhere` | 409 | the `from` given is not where the item is now |
 | `folder_description_invalid` | 400 | the description is longer than 2,000 characters or not text |
+| `folder_instructions_invalid` | 400 | the instructions are longer than 8,000 characters or not text |
 | `folder_home_invalid` | 400 | the home page is not an artifact directly in the folder |
 | `folder_shared` | 409 | `folders.delete` of a folder that is shared, or holds a shared folder |
 | `move_preview_required`, `move_preview_stale` | 409 | a move into or out of a shared folder, not confirmed (with `preview`) |

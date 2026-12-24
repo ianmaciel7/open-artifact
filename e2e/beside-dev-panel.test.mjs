@@ -2,11 +2,11 @@
 // frame's comment views beside it, and the Chat pane that closes for it. All are bundled here from source, so only
 // Chrome is needed, and nothing built.
 //
-// The cards and counters are the frame's real shell, on a session and two lists served here: how they fit (every text
-// size, the least width, a narrow window, both sides), and what the keyboard and the mouse do to them.
+// The cards and counters are the frame's real shell, on a session and two lists served here: how they fit (each
+// width, a narrow window), and what the keyboard and the mouse do to them.
 //
 // The comment views are mounted as the frame's shell mounts them, under its own stylesheet, with the room the panel
-// takes on the left, on the right or on neither side: the list of names an @ opens is at the @, inside the page's area,
+// takes at the right, or none: the list of names an @ opens is at the @, inside the page's area,
 // and the menu and tooltips of a card stay in it too; a pin that is dragged lands at the page's own point.
 //
 // The Chat pane talks to an API that answers when the test says so. Closed while a message is on its way and opened
@@ -65,8 +65,8 @@ describe('the comment views beside the Dev panel', { skip }, () => {
   const rect = selector => run(`(() => { ${DEEP} const el = deep(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })()`);
   const shown = selector => until(`(() => { ${DEEP} const el = deep(${JSON.stringify(selector)}); return !!el && el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility === 'visible'; })()`);
   const press = async selector => { const r = await rect(selector); await ctx.page.click((r.left + r.right) / 2, (r.top + r.bottom) / 2); };
-  const dock = (left, right) => run(`(() => { ui.close(); document.documentElement.style.setProperty('--dock-left', '${left}px'); document.documentElement.style.setProperty('--dock-right', '${right}px'); })()`);
-  const inside = (box, left, right, what) => assert.ok(box.left >= left && box.right <= right && box.top >= 0 && box.bottom <= 700, `${what} is at ${JSON.stringify(box)}, not within ${left} to ${right}`);
+  const dock = right => run(`(() => { ui.close(); document.documentElement.style.setProperty('--dock-right', '${right}px'); })()`);
+  const inside = (box, right, what) => assert.ok(box.left >= 0 && box.right <= right && box.top >= 0 && box.bottom <= 700, `${what} is at ${JSON.stringify(box)}, not within 0 to ${right}`);
 
   before(async () => {
     const app = await bundle("import './main.tsx';", 'packages/server-sdk/src/frame/client/comments-ui');
@@ -90,35 +90,35 @@ describe('the comment views beside the Dev panel', { skip }, () => {
   }, { timeout: 120000 });
   after(async () => { try { await ctx.browser?.close(); } finally { await ctx.server?.close(); } });
 
-  for (const [name, left, right] of [['closed', 0, 0], ['on the left', 420, 0], ['on the left, at its widest', 720, 0], ['on the right', 0, 420]]) {
+  for (const [name, right] of [['closed', 0], ['open', 420], ['open, at its widest', 720]]) {
     const end = 1280 - right;
     it(`the panel ${name}: the names an @ opens are at the @, inside the page's area`, T, async () => {
-      await dock(left, right);
+      await dock(right);
       // A new comment in the middle of the page's area, then one by its right edge.
-      for (const x of [120, end - left - 40]) {
+      for (const x of [120, end - 40]) {
         await run(`(ui.compose({ a: 2 }, { x: ${x}, y: 200 }, 'Title'), true)`);
         await shown('textarea');
         await press('textarea');
         await ctx.page.type('@');
         await shown('[data-mention-list]');
         const [box, list] = [await rect('textarea'), await rect('[data-mention-list]')];
-        inside(list, left, end, 'the list');
+        inside(list, end, 'the list');
         // At the @, but for what keeps it 16 px from the edges.
         assert.ok(Math.abs(list.left - box.left) <= 24 || Math.abs(list.right - (end - 16)) <= 1, `the list opens at ${list.left}, the box at ${box.left}`);
         assert.ok(list.top - box.bottom < 40 && box.top - list.bottom < 40, 'just under or over its line');
-        if (left === 420) await shots(ctx.page, `beside-mentions-${x}.png`);
+        if (right === 420) await shots(ctx.page, `beside-mentions-${x}.png`);
         await ctx.page.press('Escape');
         await run('(ui.close(), true)');
       }
     });
 
     it(`the panel ${name}: a pin dragged is moved to the page's own point under it`, T, async () => {
-      await dock(left, right);
+      await dock(right);
       await run("(window.moved = null, ui.setPlaced({ t1: { x: 100, y: 300 } }), true)");
       await shown('[data-comment-pin="t1"]');
       const pin = await rect('[data-comment-pin="t1"]');
       const from = [(pin.left + pin.right) / 2, (pin.top + pin.bottom) / 2];
-      inside(pin, left, left + 140, 'the pin');
+      inside(pin, 140, 'the pin');
       await ctx.page.dragMouse(from, [from[0] + 60, from[1] + 40]);
       await until('!!window.moved');
       const { id, x, y } = await run('window.moved');
@@ -127,21 +127,21 @@ describe('the comment views beside the Dev panel', { skip }, () => {
     });
 
     it(`the panel ${name}: a card's menu and tooltips stay in the page's area`, T, async () => {
-      await dock(left, right);
-      for (const x of [120, end - left - 30]) {
+      await dock(right);
+      for (const x of [120, end - 30]) {
         await run(`(ui.setPlaced({ t1: { x: ${x}, y: 200 } }), ui.openThread('t1', { x: ${x}, y: 200 }))`);
         await shown('[aria-haspopup="menu"]');
         const button = await rect('[aria-haspopup="menu"]');
-        inside(button, left, end, 'the card');
+        inside(button, end, 'the card');
         await ctx.page.hover((button.left + button.right) / 2, (button.top + button.bottom) / 2);
         await shown('[data-cds="Tooltip"]');
-        inside(await rect('[data-cds="Tooltip"]'), left, end, 'the tooltip');
+        inside(await rect('[data-cds="Tooltip"]'), end, 'the tooltip');
         await press('[aria-haspopup="menu"]');
         await shown('[role="menu"]');
         const menu = await rect('[role="menu"]');
-        inside(menu, left, end, 'the menu');
+        inside(menu, end, 'the menu');
         assert.ok(menu.left - button.right < 20 && button.left - menu.right < 20 && menu.top - button.bottom < 20, `the menu, at ${JSON.stringify(menu)}, is by its button`);
-        if (left === 420) await shots(ctx.page, `beside-menu-${x}.png`);
+        if (right === 420) await shots(ctx.page, `beside-menu-${x}.png`);
         await ctx.page.press('Escape');
         await run('(ui.close(), true)');
       }
@@ -239,23 +239,24 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     await shots(ctx.page, 'dev-cards-2-open.png');
   });
 
-  it('nothing leaves the panel: each text size at the least width, on both sides, with a reason open and an answer waiting', T, async () => {
+  it('nothing leaves the panel: from the least width to the most, with a reason open and an answer waiting; the text follows the width', T, async () => {
     await run("document.getElementById('devEdge').focus()");
     await ctx.page.press('Home');
     await press('.dev-ask:nth-child(2) .dev-pick');
-    for (let i = 0; i < 6; i++) await run("document.getElementById('devSmaller').click()");
     const sizes = [];
     const tops = [];
-    for (let i = 0; i < 5; i++) {
-      sizes.push(await run("getComputedStyle(document.getElementById('devPanel')).fontSize"));
-      assert.equal(await run("document.getElementById('devPanel').getBoundingClientRect().width"), 320);
-      assert.deepEqual(await run(OUT), [], `text size ${sizes.at(-1)}`);
+    for (const width of [320, 416, 560, 720]) {
+      // The arrows take 24 px each: from the least width, up to this one.
+      await run("document.getElementById('devEdge').focus()");
+      while (await run("document.getElementById('devPanel').getBoundingClientRect().width") < width) await ctx.page.press('ArrowLeft');
+      assert.equal(await run("document.getElementById('devPanel').getBoundingClientRect().width"), width);
+      sizes.push(Math.round(10 * parseFloat(await run("getComputedStyle(document.getElementById('devBody')).fontSize"))) / 10);
+      assert.deepEqual(await run(OUT), [], `${width} px wide`);
       tops.push(await run("Math.round(document.getElementById('devBody').getBoundingClientRect().top)"));
       assert.ok(await run("Math.min(...[...document.querySelectorAll('.dev-toggle, .dev-count')].map(b => b.getBoundingClientRect().height)) >= 24"), 'big enough to press');
-      await shots(ctx.page, `dev-cards-3-size-${i}.png`);
-      await run("document.getElementById('devSide').click(), document.getElementById('devLarger').click()");
+      await shots(ctx.page, `dev-cards-3-width-${width}.png`);
     }
-    assert.deepEqual(sizes, ['12px', '13px', '15px', '17px', '19px']);
+    assert.deepEqual(sizes, [13, 13, 13.9, 15]);
     assert.ok(tops.at(-1) <= 280, `what stays above the list leaves it most of the window: ${tops}`);
     await press('.dev-ask:nth-child(2) .dev-wait button');
     assert.deepEqual(ctx.answers, []);
@@ -274,13 +275,21 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
   it('a counter takes the person to its part of the work, and back to the first card', T, async () => {
     await open();
     assert.deepEqual(await run("[...document.querySelectorAll('.dev-count')].map(b => b.textContent)"), ['4 Para você', '1 Esperando você', '1 Fazendo', '2 Na fila', '6 Feito']);
-    assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 4', 'Notas', 'Andamento 1']);
+    assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 4', 'Comentários', 'Andamento 1']);
     await press('#devCount-feito');
     await until("document.querySelectorAll('.dev-group').length === 4");
     assert.equal(await focus(), 'group:feito');
     assert.ok(await run("(() => { const h = document.activeElement.getBoundingClientRect(), b = document.getElementById('devBody').getBoundingClientRect(); return h.top >= b.top - 1 && h.bottom <= b.bottom; })()"), 'and it is in view');
     assert.equal(await run('document.scrollingElement.scrollTop'), 0, 'only the list scrolled');
     await shots(ctx.page, 'dev-cards-5-work.png');
+    const columns = "getComputedStyle([...document.querySelectorAll('.dev-group .dev-cards')].at(-1)).gridTemplateColumns.split(' ').length";
+    assert.equal(await run(columns), 1);
+    await run("document.getElementById('devEdge').focus()");
+    await ctx.page.press('End');
+    assert.equal(await run(columns), 2, 'with room for two, one work beside the other');
+    assert.deepEqual(await run(OUT), []);
+    await shots(ctx.page, 'dev-cards-5-work-wide.png');
+    await run("document.getElementById('devEdge').dispatchEvent(new MouseEvent('dblclick'))");
     await press('#devCount-voce');
     await until("document.querySelectorAll('.dev-ask').length === 4");
     assert.equal(await focus(), 'card:q1');
@@ -308,6 +317,20 @@ describe('the cards and counters of the Dev panel', { skip }, () => {
     assert.ok(ctx.answers[0].at - chosen >= 3900, `it waited ${ctx.answers[0].at - chosen} ms`);
     assert.equal(await focus(), 'card:q2');
     assert.equal(await run("document.querySelector('#devCount-voce b').textContent"), '3');
+  });
+
+  it('a second answer chosen right after the first is sent too, with nothing more to press', T, async () => {
+    ctx.reset();
+    await open();
+    await press('.dev-ask:nth-child(1) .dev-pick');
+    await press('.dev-ask:nth-child(2) .dev-opts li:nth-child(2) .dev-pick');
+    await press('.dev-ask:nth-child(1) .dev-wait button:last-child');
+    await until("document.querySelectorAll('.dev-ask').length === 3");
+    assert.equal(await run("document.querySelector('.dev-wait span').textContent"), '“Linhas” será enviada em instantes.');
+    assert.equal(await run("document.querySelector('.dev-said').textContent"), '');
+    await shots(ctx.page, 'dev-cards-9-second.png');
+    await until("document.querySelectorAll('.dev-ask').length === 2");
+    assert.deepEqual(ctx.answers.map(a => a.answer), ['Aberta', 'Linhas']);
   });
 
   it('closed, or scrolled away, before it goes: nothing is sent, the choice is there, and it goes when sent on purpose', T, async () => {

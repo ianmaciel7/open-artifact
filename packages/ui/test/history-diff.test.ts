@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { diffHunks, diffLines, diffStats, groupVersions } from '../src/history-diff.ts';
+import { comparePair, diffHunks, diffLines, diffStats, groupVersions } from '../src/history-diff.ts';
 
 const ops = (before: string | null, after: string | null): string =>
   diffLines(before, after)
@@ -63,5 +63,17 @@ describe('groupVersions', () => {
         ['2026-11-15', [[1]]],
       ],
     );
+  });
+});
+
+describe('comparePair', () => {
+  it('puts a version beside the kept one before it, and the oldest beside the next', () => {
+    // Newest first, with a gap where a version was dropped.
+    const versions = [{ n: 9 }, { n: 7 }, { n: 2 }];
+    assert.deepEqual(comparePair(versions, 9), { before: 7, after: 9 });
+    assert.deepEqual(comparePair(versions, 7), { before: 2, after: 7 });
+    assert.deepEqual(comparePair(versions, 2), { before: 2, after: 7 });
+    assert.equal(comparePair(versions, 5), null);
+    assert.equal(comparePair([{ n: 1 }], 1), null);
   });
 });
