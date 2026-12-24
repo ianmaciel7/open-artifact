@@ -87,12 +87,14 @@ describe('which mode', () => {
 
 /** A script that reports what it sees, stops on SIGTERM after writing `stopped`, and otherwise stays. */
 const REPORTER = `
-import { writeFileSync } from 'node:fs';
+import { renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 const out = process.env.OUT;
 process.env.CHANGED_BY_CHILD = 'yes';
-writeFileSync(out + '.seen', JSON.stringify({ args: process.argv.slice(2), script: process.argv[1], cwd: process.cwd(), resolved: resolve('x'), mine: process.env.MINE ?? null }));
 process.once('SIGTERM', () => { writeFileSync(out + '.stopped', 'yes'); setTimeout(() => process.exit(7), 20); });
+// Publish readiness only after the JSON is fully written and closed; the parent polls for existence.
+writeFileSync(out + '.seen.tmp', JSON.stringify({ args: process.argv.slice(2), script: process.argv[1], cwd: process.cwd(), resolved: resolve('x'), mine: process.env.MINE ?? null }));
+renameSync(out + '.seen.tmp', out + '.seen');
 console.log('to stdout');
 console.error('to stderr');
 setInterval(() => {}, 1000);
