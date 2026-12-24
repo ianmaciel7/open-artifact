@@ -1076,6 +1076,11 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await waitShell("document.querySelectorAll('#devPanel .dev-ask').length === 202");
     assert.equal(await inShell(typed), 'Half an answer');
     await inParts([...many, 'duvidas/x1', 'duvidas/x2'].map(path => ({ op: 'delete', path, if_match: '*' })));
+    // The question is gone, and what was written for it is there until it is let go.
+    await waitShell("document.querySelectorAll('#devPanel .dev-ask').length === 1 && !!document.querySelector('#devPanel .dev-left')");
+    assert.equal(await inShell("document.querySelector('#devPanel .dev-left textarea').value"), 'Half an answer');
+    await shots(ctx.page, 'dev-panel-19-not-sent.png');
+    await press(await middle('#devPanel .dev-left button'));
     await waitShell("document.querySelectorAll('#devPanel .dev-ask').length === 0");
   });
 

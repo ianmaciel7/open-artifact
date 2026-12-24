@@ -393,7 +393,8 @@ describe('the cards of the Dev panel', { skip }, () => {
     assert.equal(await focus(), 'cancel:q1');
     await new Promise(resolve => setTimeout(resolve, 4600));
     assert.deepEqual(ctx.answers, [], 'four seconds passed with the focus on Desfazer');
-    for (let i = 0; i < 4; i++) await ctx.page.press('Tab');
+    // Enviar agora, the field, Enviar, Adicionar foto, and out.
+    for (let i = 0; i < 5; i++) await ctx.page.press('Tab');
     assert.equal(await run("document.querySelector('.dev-ask').contains(document.activeElement)"), false);
     const left = Date.now();
     await until("document.querySelectorAll('.dev-ask').length === 3");
