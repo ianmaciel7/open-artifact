@@ -52,7 +52,7 @@ describe('no-build library lab', () => {
   it('loads nothing from other sites: every script is its own or a vendored copy listed in the manifest', () => {
     const html = read('index.html');
     assert.deepEqual(pageDependencies(html), []);
-    assert.doesNotMatch(html, /\b(?:src|href)=["']?(?:https?:)?\/\/(?![^"']*(?:d3js\.org|github\.com|gsap\.com|npmjs\.com|developer\.mozilla\.org))/, 'an address on another site that is not a documentation link');
+    assert.doesNotMatch(html, /\b(?:src|href)=["']?(?:https?:)?\/\/(?![^"']*(?:d3js\.org|motion\.dev|github\.com|gsap\.com|npmjs\.com|developer\.mozilla\.org))/, 'an address on another site that is not a documentation link');
     const listed = new Set(manifest().packages.flatMap((pkg) => pkg.files.map((file) => `./vendor/${file.path}`)));
     const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map((match) => match[1]);
     assert.ok(scripts.length >= 2, 'the page loads no library');
@@ -110,11 +110,10 @@ describe('no-build library lab', () => {
     }
   });
 
-  it('has one demo per library, each with a result left for the browser, and one runner per demo', () => {
-    const { packages, notVendored = [] } = manifest();
+  it('has one demo per vendored library, each with a result left for the browser, and one runner per demo', () => {
+    const { packages } = manifest();
     const list = demos(read('index.html'));
-    const names = [...packages, ...notVendored].map((lib) => lib.name).sort();
-    assert.deepEqual(list.map((demo) => demo.library).sort(), names);
+    assert.deepEqual(list.map((demo) => demo.library).sort(), packages.map((lib) => lib.name).sort());
     for (const demo of list) {
       assert.match(demo.body, /<output data-status>NOT RUN<\/output>/, `${demo.id}: its result is not left to the browser`);
       assert.match(demo.body, /<button type="button" data-run>/, `${demo.id}: cannot be run again`);
@@ -122,6 +121,32 @@ describe('no-build library lab', () => {
     assert.match(read('index.html'), /<tbody data-matrix><\/tbody>/);
     const inScript = [...read('libs.js').matchAll(/^\s*demo\('([a-z0-9-]+)'/gm)].map((match) => match[1]).sort();
     assert.deepEqual(inScript, list.map((demo) => demo.id).sort());
+  });
+
+  it('keeps Motion (MIT) in place of GSAP, by the owner\'s choice, and animates with it from the local copy', () => {
+    const { packages, notVendored = [] } = manifest();
+    const motion = packages.find((pkg) => pkg.name === 'motion');
+    assert.ok(motion, 'motion is not vendored');
+    assert.equal(motion.license, 'MIT');
+    assert.equal(motion.licenseFile, `motion@${motion.version}/LICENSE.md`);
+    assert.match(readFileSync(join(VENDOR, motion.licenseFile), 'utf8'), /^The MIT License \(MIT\)/);
+    assert.equal(motion.repository, 'https://github.com/motiondivision/motion');
+    assert.match(motion.loading, /globalThis\.Motion/);
+    const script = `./vendor/motion@${motion.version}/motion.js`;
+    assert.ok(motion.files.some((file) => `./vendor/${file.path}` === script), `${script} is not one of its files`);
+    assert.match(read('index.html'), new RegExp(`<script src="${script.replaceAll('.', '\\.')}"></script>`));
+    const gsap = notVendored.find((lib) => lib.name === 'gsap');
+    assert.ok(gsap, 'gsap no longer says why it is left out');
+    assert.equal(gsap.replacedBy, 'motion');
+    assert.match(gsap.reason, /owner/);
+    const html = read('index.html');
+    assert.ok(!demos(html).some((demo) => demo.library === 'gsap'), 'the GSAP demo is still on the page');
+    const js = read('libs.js');
+    assert.doesNotMatch(js, /globalThis\.gsap/);
+    assert.match(js, /globalThis\.Motion/);
+    assert.match(js, /\banimate\(/);
+    assert.match(js, /reducedMotion\.matches \? 0 :/);
+    assert.match(read('vendor/README.md'), /Motion replaces GSAP/);
   });
 
   it('honours reduced motion and both colour schemes', () => {

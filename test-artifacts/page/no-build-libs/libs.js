@@ -1,7 +1,7 @@
 // The no-build library lab: every demo uses one third-party library, loaded from its copy in ./vendor/ (listed with
 // its version, licence and sha256 in vendor/manifest.json), and its result is what this browser did when it ran.
 // PASS: the library did what the demo checks. FAIL: it is there but did something else (or threw). BLOCKED: the
-// library is not here (not vendored, or its file did not load) or this browser does not offer what it needs.
+// library is not here (its file did not load) or this browser does not offer what it needs.
 // Nothing is loaded from another site and no code is made from text here (works without unsafe-eval).
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -101,20 +101,43 @@ demo('d3-bars', async (section) => {
   return pass(`d3 ${d3.version}: ${bars.size()} bars drawn, sorted, transitioned back${reducedMotion.matches ? ' (0 ms, reduced motion)' : ''}, selected with Enter`);
 });
 
-// GSAP -------------------------------------------------------------------------------------------------------------
+// Motion -----------------------------------------------------------------------------------------------------------
 
-demo('gsap-panel', async (section) => {
-  const gsap = globalThis.gsap;
-  if (!gsap) return blocked('not vendored: its licence names no right to redistribute its files (vendor/README.md)');
+const offsetX = (element) => Math.round(new DOMMatrix(getComputedStyle(element).transform).m41);
+
+/** Slides the panel to `x` px with Motion's `animate()`; resolves when it is there (0 ms under reduced motion). */
+function slide(panel, x) {
+  const controls = globalThis.Motion.animate(panel, { x }, { duration: reducedMotion.matches ? 0 : 0.3, ease: 'easeOut' });
+  return Promise.resolve(controls.finished ?? controls);
+}
+
+function setUpPanel(section) {
   const panel = section.querySelector('[data-panel]');
-  const tween = gsap.to(panel, { x: 80, duration: reducedMotion.matches ? 0 : 0.3, paused: true });
-  tween.progress(1);
-  const moved = Math.round(new DOMMatrix(getComputedStyle(panel).transform).m41);
-  tween.reverse(0).progress(0);
-  const back = Math.round(new DOMMatrix(getComputedStyle(panel).transform).m41);
-  tween.kill();
+  const button = section.querySelector('[data-toggle]');
+  /** Opens or closes the panel; resolves when it has arrived. */
+  const toggle = (open = button.getAttribute('aria-pressed') !== 'true') => {
+    button.setAttribute('aria-pressed', String(open));
+    button.textContent = open ? 'Close panel' : 'Open panel';
+    return slide(panel, open ? 80 : 0);
+  };
+  button.onclick = () => toggle();
+  return { panel, button, toggle };
+}
+
+demo('motion-panel', async (section) => {
+  const Motion = globalThis.Motion;
+  if (!Motion) return blocked('Motion is not defined: ./vendor/motion@15.0.3/motion.js did not load');
+  if (typeof Motion.animate !== 'function') return fail('Motion.animate is not a function');
+  const { panel, button, toggle } = setUpPanel(section);
+  await Promise.race([toggle(false), timeout(3000, 'closing the panel first')]);
+  await Promise.race([toggle(), timeout(3000, 'the opening animation')]);
+  const moved = offsetX(panel);
+  const opened = button.getAttribute('aria-pressed');
+  await Promise.race([toggle(), timeout(3000, 'the closing animation')]);
+  const back = offsetX(panel);
   if (moved !== 80 || back !== 0) return fail(`moved to ${moved} px, back to ${back} px (expected 80 and 0)`);
-  return pass(`gsap ${gsap.version}: moved 80 px and reversed to 0`);
+  if (opened !== 'true' || button.getAttribute('aria-pressed') !== 'false') return fail('the toggle did not report open, then closed');
+  return pass(`motion animate(): moved 80 px and back to 0${reducedMotion.matches ? ' (0 ms, reduced motion)' : ''}`);
 });
 
 // Runner -----------------------------------------------------------------------------------------------------------

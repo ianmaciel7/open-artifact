@@ -16,6 +16,22 @@
         { "path": "d3@7.9.2/d3.min.js", "from": "package/dist/d3.min.js", "sha256": "912111098ea99503a6f4967361d2bbdc9dbf58cf9c678c8e27e5b02d1a07f0c1" },
         { "path": "d3@7.9.2/LICENSE", "from": "package/LICENSE", "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3" }
       ]
+    },
+    {
+      "name": "motion",
+      "version": "15.0.3",
+      "license": "MIT",
+      "licenseFile": "motion@15.0.3/LICENSE.md",
+      "released": "2026-12-15T12:16:44.909Z",
+      "source": "https://registry.npmjs.org/motion/-/motion-15.0.3.tgz",
+      "integrity": "sha512-TNEN/ALprlMM/uhPSZyTnf3volbuE383YZ2U54Vs46KMahPt6nUu6uE5/d/S3IkGgkFiF4Eo/x4bbgjP/8JBgQ==",
+      "homepage": "https://motion.dev/",
+      "repository": "https://github.com/motiondivision/motion",
+      "loading": "classic script (UMD), sets globalThis.Motion; no dependencies",
+      "files": [
+        { "path": "motion@15.0.3/motion.js", "from": "package/dist/motion.js", "sha256": "c37ba99f27232bf8d99ff79fe9e3eb121b4262a7bc6cb821bdc70843bfdceea6" },
+        { "path": "motion@15.0.3/LICENSE.md", "from": "package/LICENSE.md", "sha256": "1bf0dc3f7727723e5a032ed12164a47cf92c05204cb1a3485f123c24e2833ed1" }
+      ]
     }
   ],
   "notVendored": [
@@ -25,7 +41,8 @@
       "license": "Standard 'no charge' GSAP License (not an open-source licence)",
       "licenseUrl": "https://gsap.com/standard-license",
       "released": "2026-11-04T01:06:00.570Z",
-      "reason": "The licence grants a right 'to use, reproduce, display, and implement GSAP Products solely for Permitted Uses' (use on a website or web application) and names no right to distribute or sublicense copies; it also prohibits use in tools that let users build visual animations without code in competition with Webflow, which a visual animation editor such as this repository's Motion type may be. The npm tarball carries no licence file to keep beside a copy. Redistributing it in this Apache-2.0 repository is not clearly allowed, so no copy is kept."
+      "reason": "The licence grants a right 'to use, reproduce, display, and implement GSAP Products solely for Permitted Uses' (use on a website or web application) and names no right to distribute or sublicense copies; it also prohibits use in tools that let users build visual animations without code in competition with Webflow, which a visual animation editor such as this repository's Motion type may be. The npm tarball carries no licence file to keep beside a copy. Redistributing it in this Apache-2.0 repository is not clearly allowed, so no copy is kept. The owner chose Motion in its place (24 Dec 2026: \"Usar o Motion\"), so the lab has no GSAP demo.",
+      "replacedBy": "motion"
     }
   ]
 }

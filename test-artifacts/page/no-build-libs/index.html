@@ -42,18 +42,23 @@
     <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
   </section>
 
-  <section data-demo="gsap-panel" data-library="gsap">
-    <h2>GSAP: a reversible panel</h2>
-    <p>Not vendored: GSAP's Standard "no charge" License grants use on a website but names no right to redistribute
-      its files, and the npm package has no licence file to keep with a copy. See <code>vendor/README.md</code>. The
-      native alternative is the Web Animations panel of the native API lab.</p>
-    <div class="stage"><div class="panel" data-panel>Panel</div></div>
-    <p><a href="https://gsap.com/standard-license">gsap.com/standard-license</a></p>
+  <section data-demo="motion-panel" data-library="motion">
+    <h2>Motion: a reversible panel</h2>
+    <p><em>Open</em> slides the panel 80 px with Motion's <code>animate()</code> and <em>Close</em> slides it back (0 ms
+      with reduced motion). Motion is kept here in place of GSAP, by the owner's choice: GSAP's licence does not clearly
+      allow keeping its files in this repository (see <code>vendor/README.md</code>).</p>
+    <div class="stage">
+      <p><button type="button" data-toggle aria-pressed="false">Open panel</button></p>
+      <div class="panel" data-panel>Panel</div>
+    </div>
+    <p>Loaded from <code>./vendor/motion@15.0.3/motion.js</code> (MIT) ·
+      <a href="https://motion.dev/">motion.dev</a> · <a href="https://github.com/motiondivision/motion">github.com/motiondivision/motion</a></p>
     <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
   </section>
 </main>
 
 <script src="./vendor/d3@7.9.2/d3.min.js"></script>
+<script src="./vendor/motion@15.0.3/motion.js"></script>
 <script type="module" src="./libs.js"></script>
 </body>
 </html>

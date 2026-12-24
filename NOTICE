@@ -9,3 +9,6 @@ The source repository (not the npm packages) also keeps these third-party files,
 - test-artifacts/page/no-build-libs/vendor/d3@7.9.2/: D3 (d3 7.9.2), Copyright 2010-2026 Mike Bostock, ISC License
   (see the LICENSE file beside it). Listed with its source and sha256 in
   test-artifacts/page/no-build-libs/vendor/manifest.json.
+- test-artifacts/page/no-build-libs/vendor/motion@15.0.3/: Motion (motion 15.0.3), Copyright 2024 Motion B.V.,
+  MIT License (see the LICENSE.md file beside it). Listed with its source and sha256 in
+  test-artifacts/page/no-build-libs/vendor/manifest.json.
