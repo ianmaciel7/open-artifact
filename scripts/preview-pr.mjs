@@ -8,6 +8,7 @@
 // One folder, ~/.oa-preview/checkout (OA_PREVIEW_DIR), is reused by every pull request: dependencies are installed
 // again only when package-lock.json changes. So one preview runs at a time: a lock file in the folder refuses a second
 // run. The script cleans and deletes only inside a folder it marked as its own, when that folder was new or empty.
+// The commits it fetches are kept under a ref name of that folder, so --clean forgets those of no other folder.
 // Building a pull request runs its code on this machine, so one from a fork is refused unless --allow-fork.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -121,33 +122,62 @@ function signalStep(pid, signal) {
   }
 }
 
-/** Ends what is left of a step: asked to first, then killed. */
+/** Ends what is left of a step: asked to first, then killed. False when some of it still runs after ten seconds. */
 async function endStep(pid) {
   if (stepAlive(pid)) signalStep(pid, 'SIGTERM');
   for (let tries = 0; tries < 100 && stepAlive(pid); tries++) {
     if (tries === 50) signalStep(pid, 'SIGKILL');
     await new Promise((done) => setTimeout(done, 100));
   }
+  return !stepAlive(pid);
+}
+
+/** Runs a command line as `shell: true` does, for a supervisor that starts programs only (`npm.cmd` is not one). */
+const SHELL = "process.exit(require('node:child_process').spawnSync(process.argv[1], { shell: true, stdio: 'inherit' }).status ?? 1)";
+
+/**
+ * Starts a step so that all it starts can be found again. On POSIX that is a process group. Windows keeps no such link
+ * once a parent has ended, so there the step runs in a Job, which ends every process in it when the step is over or
+ * this script is gone; without a Job the step does not start.
+ */
+async function startStep(command, args, cwd) {
+  const options = { cwd, env: childEnv() };
+  if (process.platform !== 'win32') return spawn(command, args, { ...options, stdio: ['ignore', 'inherit', 'inherit'], detached: true });
+  const { windowsJobCommand } = await import('../packages/daemon/src/models/cli/windows-job.ts');
+  // `npm.cmd` starts only through a shell; the arguments here are plain words.
+  const job = command.endsWith('.cmd') ? windowsJobCommand(process.execPath, ['-e', SHELL, [command, ...args].join(' ')]) : windowsJobCommand(command, args);
+  // The Job gives its programs no console, so what they print comes through pipes.
+  const child = spawn(job.command, job.args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.pipe(process.stdout, { end: false });
+  child.stderr.pipe(process.stderr, { end: false });
+  return child;
 }
 
 /**
- * Runs without blocking the event loop, so that a signal is handled while npm is still working. The step has a process
- * group of its own, so stopping it stops everything it started; `started` is told its id, then null once it is over.
+ * Runs without blocking the event loop, so that a signal is handled while npm is still working. `started` is told the
+ * step's process id (on POSIX also its group), then null once nothing of it runs. While something does, it is not told,
+ * so the lock stays.
  */
 export async function step(command, args, cwd, started = () => undefined) {
-  // `npm.cmd` on Windows starts only through a shell; the arguments here are plain words.
   const windows = process.platform === 'win32';
-  const child = spawn(command, args, { cwd, env: childEnv(), stdio: ['ignore', 'inherit', 'inherit'], shell: windows && command.endsWith('.cmd'), detached: !windows });
+  const child = await startStep(command, args, cwd);
   current = child;
   if (child.pid) started(child.pid);
   const failure = await new Promise((done) => {
     child.once('error', (error) => done(error.message));
-    child.once('exit', (code, signal) => done(code === 0 ? null : (signal ?? `exit ${code}`)));
+    // `close` comes after the last of the output, and on Windows after every process that could write to it.
+    child.once(windows ? 'close' : 'exit', (code, signal) => done(code === 0 ? null : (signal ?? `exit ${code}`)));
   });
-  // Nothing may still write in the folder once the lock is released: what a failed step left behind ends too.
-  if (interrupted || failure) await endStep(child.pid);
-  if (interrupted) process.exit(130);
+  // Nothing may still write in the folder once the step is over, also when it succeeded: what it left behind ends too.
+  // On Windows the Job has done that, and the id may already be another program's.
+  const ended = windows || (await endStep(child.pid));
+  const left = `Some of what ${command} ${args.join(' ')} started is still running (process group ${child.pid}) and may write in ${cwd}, so the preview folder stays locked. End it (kill -KILL -- -${child.pid}), then run again.`;
+  if (interrupted) {
+    if (!ended) console.error(left);
+    process.exit(130);
+  }
   current = null;
+  if (!ended) throw new Error(failure ? `${command} ${args.join(' ')} failed (${failure}). ${left}` : left);
   started(null);
   if (failure) throw new Error(`${command} ${args.join(' ')} failed (${failure}).`);
 }
@@ -218,12 +248,18 @@ export function checkFolder(folder, repo = REPO) {
     const git = linkStats(path.join(checkout, '.git'));
     if (git?.isDirectory()) refuse('its "checkout" is a repository of its own, not one this script made.');
     // The preview is always on a detached commit: a branch there means someone is working in it.
-    if (git && spawnSync('git', ['symbolic-ref', '-q', 'HEAD'], { cwd: checkout, env: childEnv() }).status === 0) refuse('its "checkout" has a branch checked out, so someone may be working in it.');
+    const head = git && spawnSync('git', ['symbolic-ref', '-q', 'HEAD'], { cwd: checkout, env: childEnv() }).status;
+    if (head === 0) refuse('its "checkout" has a branch checked out, so someone may be working in it.');
     if (!linkStats(made)) refuse('its "checkout" was not made by this script.');
+    // The record that this script made a checkout says nothing about what is there now.
+    const byHand = `Look at what is in ${checkout} and, if you do not need it, remove it by hand.`;
+    if (!git?.isFile() && readdirSync(checkout).length) refuse(`its "checkout" has files but no .git file, so nothing shows that this script made them. ${byHand}`);
     // The file git writes in a working tree names the repository it belongs to.
     if (git) {
       const gitdir = /^gitdir: (.+)$/m.exec(readFileSync(path.join(checkout, '.git'), 'utf8'))?.[1];
       if (!gitdir || !contains(path.join(commonDir(repo), 'worktrees'), realPath(path.resolve(checkout, gitdir)))) refuse('its "checkout" belongs to another repository.');
+      // 1 is git's answer for a detached commit; any other is an error.
+      if (head !== 1) refuse(`git cannot read its "checkout". ${byHand}`);
     }
   }
   return { root, checkout, marker, made, content };
@@ -344,8 +380,9 @@ export function lockFolder(folder) {
       record.server = pid;
       save();
     },
+    /** Keeps the file while a step still runs: a later run replaces it once that has ended. */
     release() {
-      if (mine()) rmSync(file, { force: true });
+      if (mine() && !stepAlive(record.step)) rmSync(file, { force: true });
     },
   };
 }
@@ -376,10 +413,18 @@ export function removeCheckout(folder, repo = REPO) {
   }
   if (!existsSync(marker)) throw new Error(`${checkout} was not made by this script: remove it yourself.`);
   // Not `git worktree remove` first: on Windows it gives up half-way through node_modules ("Directory not empty").
-  rmSync(checkout, { recursive: true, force: true, maxRetries: 5 });
+  // `.git` goes last: if a file in use stops this half-way, the rest is still known as this script's.
+  const remove = (target) => rmSync(target, { recursive: true, force: true, maxRetries: 5 });
+  for (const name of readdirSync(checkout)) if (name !== '.git') remove(path.join(checkout, name));
+  remove(checkout);
   for (const name of ['built', 'installed']) rmSync(path.join(root, name), { force: true });
   rmSync(made, { force: true });
   return true;
+}
+
+/** Where the commits fetched for this folder's previews are kept: each folder has a name of its own. */
+export function refPrefix(root) {
+  return `refs/pr-preview/folder-${createHash('sha256').update(root).digest('hex').slice(0, 16)}/`;
 }
 
 /** The first free port from `from` on, on the loopback address the daemon listens on. */
@@ -443,7 +488,7 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
     } catch {
       // git did not know it
     }
-    for (const kept of capture('git', ['for-each-ref', '--format=%(refname)', 'refs/pr-preview/'], repo).split('\n').filter(Boolean)) capture('git', ['update-ref', '-d', kept], repo);
+    for (const kept of capture('git', ['for-each-ref', '--format=%(refname)', refPrefix(root)], repo).split('\n').filter(Boolean)) capture('git', ['update-ref', '-d', kept], repo);
     lock.release();
     return console.log(removed ? `Removed ${checkout}` : `${checkout} was already gone.`);
   }
@@ -453,7 +498,7 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
   console.log(`${about}\n\nThis runs the pull request's code with your account's access to this computer. If you have not read it, stop now (Ctrl+C).\n`);
   await running();
 
-  const ref = `refs/pr-preview/${options.number}`;
+  const ref = `${refPrefix(root)}${options.number}`;
   capture('git', ['fetch', '--quiet', 'origin', `+refs/pull/${options.number}/head:${ref}`], repo);
   if (!existsSync(checkout)) {
     rmSync(builtStamp, { force: true });
