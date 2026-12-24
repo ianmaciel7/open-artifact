@@ -1312,7 +1312,7 @@ export class HostTools {
   }
 
   /** The manifest as path → etag, and which watched files changed since this token last saw the artifact. */
-  async #changes(id: string, own: ReadonlySet<string> = new Set()): Promise<{ etags: Record<string, string>; changed: string[] }> {
+  async #changes(id: string, own: ReadonlySet<string> = new Set()): Promise<{ etags: Record<string, string>; changed: string[]; seen: Record<string, string> | null }> {
     const manifest = await this.#s.files.manifest(id);
     const etags = Object.fromEntries(Object.entries(manifest).map(([path, file]) => [path, file.etag]));
     const seen = await this.#store.seen(this.#agent.id, id);
@@ -1323,7 +1323,7 @@ export class HostTools {
         if (seen[path] !== etags[path]) changed.push(path);
       }
     }
-    return { etags, changed: changed.sort() };
+    return { etags, changed: changed.sort(), seen: seen ?? null };
   }
 
   /**
@@ -1594,10 +1594,12 @@ export class HostTools {
     const { artifact, role } = await this.#reach(args.url, 'viewer', 'artifacts.read', 'read it');
     const id = artifact.id;
     const manifest = await this.#s.files.manifest(id);
-    const { etags, changed } = await this.#changes(id);
-    // Seen only once there is an answer to return: a read that throws must leave the change notice for the next one.
+    const { etags, changed, seen: before } = await this.#changes(id);
+    // Seen only once there is an answer to return: a read that fails must leave the change notice for the next one.
     const seen = async (result: ToolCallResult): Promise<ToolCallResult> => {
-      const tracked = await this.#store.sawForRead(this.#agent.id, id, etags);
+      // Another call of this agent may have finished meanwhile (a publish): what it saw is newer than this read's.
+      const latest = JSON.stringify((await this.#store.seen(this.#agent.id, id)) ?? null) === JSON.stringify(before);
+      const tracked = !latest || (await this.#store.sawForRead(this.#agent.id, id, etags));
       const notes = changed.length ? [changedNote(changed.length)] : [];
       if (!tracked) notes.push('D1 daily write quota exceeded: read succeeded, but manifest tracking was deferred. Change notices may repeat and feedback registration may be delayed until tracking succeeds.');
       return { ...result, ...(changed.length ? { changed_files: changed } : {}), ...(notes.length ? { notes } : {}) };
@@ -1617,7 +1619,8 @@ export class HostTools {
           files.push({ path, error: errorBody(error) });
         }
       }
-      return seen({ url: artifactUrl(id), files });
+      const answer = { url: artifactUrl(id), files };
+      return files.some((file) => !('error' in file)) ? seen(answer) : answer;
     }
     const page = readPage(args);
     if (args.path) return seen(await this.#readOne(id, args.path, MAX_READ, manifest, page));

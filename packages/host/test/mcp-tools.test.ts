@@ -525,14 +525,38 @@ describe('MCP tools', () => {
     const url = `open-artifacts://artifact/${artifact.id}`;
     const read = (args: Record<string, unknown>) => host.tool(adaToken, 'Artifact', { action: 'read', url, ...args });
     await read({ path: 'index.html' });
-    const failing = [{ path: 'missing.txt' }, { cursor: 'not-a-cursor' }, { paths: [] }, { path: 'index.html', paths: ['index.html'] }];
+    const failing = [{ path: 'missing.txt' }, { cursor: 'not-a-cursor' }, { paths: [] }, { path: 'index.html', paths: ['index.html'] }, { paths: ['missing.txt', 'gone.txt'] }];
     for (const [i, args] of failing.entries()) {
       await writeFile(join(host.dataDir, 'artifacts', artifact.id, 'index.html'), `<h1>Changed ${i}</h1>`);
-      assert.ok((await read(args)).error, JSON.stringify(args));
+      const failed = await read(args);
+      assert.ok(failed.error ?? (failed.files as { error?: unknown }[]).every((file) => file.error), JSON.stringify(args));
       const next = await read({ path: 'index.html' });
       assert.deepEqual(next.changed_files, ['index.html'], JSON.stringify(args));
       assert.equal((await read({ path: 'index.html' })).changed_files, undefined);
     }
+    // One file of several is an answer, with the notice.
+    await writeFile(join(host.dataDir, 'artifacts', artifact.id, 'index.html'), '<h1>Changed again</h1>');
+    assert.deepEqual((await read({ paths: ['missing.txt', 'index.html'] })).changed_files, ['index.html']);
+    assert.equal((await read({ path: 'index.html' })).changed_files, undefined);
+  });
+
+  it('a slow read does not take back what a publish of the same agent saw meanwhile', async (t) => {
+    const artifact = await host.artifact(ada, { 'index.html': '<h1>Original</h1>' });
+    const url = `open-artifacts://artifact/${artifact.id}`;
+    const tool = (args: Record<string, unknown>) => host.tool(adaToken, 'Artifact', { url, ...args });
+    await tool({ action: 'read', path: 'index.html' });
+    let release = (): void => undefined;
+    const held = new Promise<void>((done) => { release = done; });
+    const reached = new Promise<void>((arrived) => {
+      const real = host.catalog.artifactFolderId.bind(host.catalog);
+      t.mock.method(host.catalog, 'artifactFolderId', async (id: string) => { arrived(); await held; return real(id); }, { times: 1 });
+    });
+    const slow = tool({ action: 'read' });
+    await reached;
+    assert.ok(!(await tool({ action: 'publish', files: { 'index.html': '<h1>Mine</h1>' } })).error);
+    release();
+    assert.ok(!(await slow).error);
+    assert.equal((await tool({ action: 'read', path: 'index.html' })).changed_files, undefined, 'its own write is not a change by someone else');
   });
 
   it('files hosted MCP creation in the requested private library folder and reports its placement', async () => {
