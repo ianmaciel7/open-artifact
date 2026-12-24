@@ -1210,7 +1210,7 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
       assert.deepEqual(await menuItems(page), ['pin', 'share', 'copy'], 'an editor’s folder: no rename, move or delete either');
       await closeMenu(page);
       await moreOf(page, folderCard(MINE));
-      assert.deepEqual(await menuItems(page), ['pin', 'rename', 'describe', 'move', 'share', 'copy', 'delete'], 'the owner’s folder: everything');
+      assert.deepEqual(await menuItems(page), ['pin', 'rename', 'describe', 'instruct', 'move', 'share', 'copy', 'delete'], 'the owner’s folder: everything');
       await closeMenu(page);
       const draggable = await page.evaluate(`({
         viewer: ${q(card(VIEWED))}.getAttribute('draggable'),

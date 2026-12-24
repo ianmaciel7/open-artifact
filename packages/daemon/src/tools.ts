@@ -1532,9 +1532,15 @@ export class Tools {
     }
     const record = this.o.store.require(args.url);
     const directory = this.artifactFiles(record, caller);
+    const lookedAt = now();
     const changed = changedFiles(record);
-    this.o.store.update(record.id, { agentSeenAt: now(), updatedAt: record.updatedAt });
-    const seen = changed.length ? { changed_files: changed, notes: [changedNote(changed.length)] } : {};
+    // Seen only once there is an answer to return: a read that fails must leave the change notice for the next one.
+    const seen = (): Record<string, unknown> => {
+      // Another call of the agent may have finished meanwhile: what it saw is newer than this read's.
+      const latest = this.o.store.get(record.id) ?? record;
+      if (!latest.agentSeenAt || latest.agentSeenAt < lookedAt) this.o.store.update(record.id, { agentSeenAt: lookedAt, updatedAt: latest.updatedAt });
+      return changed.length ? { changed_files: changed, notes: [changedNote(changed.length)] } : {};
+    };
     const applied = this.o.folderInstructionsOf?.(record.id) ?? null;
     const pointer = folderInstructionsPointer(applied, artifactUrl(record.id));
     if (args.paths !== undefined) {
@@ -1552,10 +1558,10 @@ export class Tools {
           return { path, error: errorBody(error) };
         }
       });
-      return { url: artifactUrl(record.id), files, ...seen, ...pointer, ...this.pageContentFields(record) };
+      return { url: artifactUrl(record.id), files, ...(files.some((file) => !('error' in file)) ? seen() : {}), ...pointer, ...this.pageContentFields(record) };
     }
     const page = this.readPage(args);
-    if (args.path) return { ...this.readOne(record, args.path, MAX_READ, directory, page), ...seen, ...pointer, ...this.pageContentFields(record) };
+    if (args.path) return { ...this.readOne(record, args.path, MAX_READ, directory, page), ...seen(), ...pointer, ...this.pageContentFields(record) };
     const { owner, userEdits: _edits, remote, workspaceDirectory: _workspace, ...shown } = record;
     const type = this.o.types.get(record.type, owner?.workspace ?? undefined);
     const actions = type ? await this.knownActions(type, false) : null;
@@ -1573,7 +1579,7 @@ export class Tools {
       ...(type && !type.trusted ? { third_party_notice: `${restrictedTypeNotice(type)} ${PAGE_CONTENT_NOTICE}` } : {}),
       ...this.listFiles(record.root, true, directory, page),
       ...(actions ? { actions } : {}),
-      ...seen,
+      ...seen(),
     };
   }
 
