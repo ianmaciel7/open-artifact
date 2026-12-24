@@ -5,16 +5,17 @@
  */
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import * as fs from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import type { DaemonState, ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { historyCommand } from '../src/cli-history.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
-import { pageContents, pageHistory, pageTracks } from '../src/page-history.ts';
+import { catchUpPage, pageContents, pageHistory, pageTracks, restorePage, type RestoreFs } from '../src/page-history.ts';
 
 let daemon: Daemon;
 let state: DaemonState;
@@ -130,4 +131,114 @@ test('refuses a folder that is not a page, and an unknown version', async () => 
   assert.equal(refused.code, 1);
   assert.match(refused.out, /a design/);
   assert.equal(existsSync(join(other, 'history')), false);
+});
+
+/** Writes `files` into `root` (in place of a folder of that name too; null: removes that path) and records them as a version of the page. */
+const version = (root: string, files: Record<string, string | null>, history = pageHistory(root)): void => {
+  for (const [path, text] of Object.entries(files)) {
+    const file = join(root, ...path.split('/'));
+    if (text === null) rmSync(file, { recursive: true, force: true });
+    else {
+      rmSync(file, { recursive: true, force: true });
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    }
+  }
+  catchUpPage(history, root);
+};
+
+/** The page's files on disk now, by the names the folder lists (path → text). */
+const onDisk = (root: string): Record<string, string> => Object.fromEntries([...pageContents(root)].map(([path, bytes]) => [path, bytes.toString('utf8')]).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/**
+ * The real disk seen as a disk that ignores case does (Windows, macOS): every step of a path finds an entry whose name
+ * differs only in case, so `Logo.svg` and `logo.svg` are one file. A write or rename keeps the name the entry has.
+ */
+const caseInsensitive = (): RestoreFs => {
+  const real = (path: string): string => {
+    const steps = path.split(sep);
+    let at = steps[0] === '' ? sep : steps[0]!;
+    for (const step of steps.slice(1)) {
+      if (!step) continue;
+      let name = step;
+      try {
+        name = readdirSync(at).find((entry) => entry.toLowerCase() === step.toLowerCase()) ?? step;
+      } catch {
+        // Not a folder (yet): the step is taken as given.
+      }
+      at = join(at, name);
+    }
+    return at;
+  };
+  return {
+    lstatSync: ((path: string, options?: never) => fs.lstatSync(real(path), options)) as RestoreFs['lstatSync'],
+    mkdirSync: ((path: string, options?: never) => fs.mkdirSync(real(path), options)) as RestoreFs['mkdirSync'],
+    readdirSync: ((path: string, options?: never) => fs.readdirSync(real(path), options)) as RestoreFs['readdirSync'],
+    renameSync: (from, to) => fs.renameSync(real(String(from)), real(String(to))),
+    rmSync: (path, options) => fs.rmSync(real(String(path)), options),
+    rmdirSync: (path, options) => fs.rmdirSync(real(String(path)), options),
+    writeFileSync: ((path: string, data: never, options?: never) => fs.writeFileSync(real(path), data, options)) as RestoreFs['writeFileSync'],
+  };
+};
+
+test('a restore brings back a file whose name changed only in case, on a disk that ignores case too', () => {
+  for (const disk of [undefined, caseInsensitive()]) {
+    const root = tempDir('open-artifacts-page-case-');
+    const history = pageHistory(root);
+    version(root, { 'index.html': '<img src="Logo.svg">', 'Logo.svg': '<svg>one</svg>' }, history);
+    // Renamed by hand, as a disk that ignores case lets one rename a file.
+    rmSync(join(root, 'Logo.svg'));
+    version(root, { 'index.html': '<img src="logo.svg">', 'logo.svg': '<svg>two</svg>' }, history);
+    const restored = restorePage(history, root, 1, undefined, undefined, disk);
+    assert.equal(restored.version?.n, 3);
+    assert.deepEqual(onDisk(root), { 'Logo.svg': '<svg>one</svg>', 'index.html': '<img src="Logo.svg">' }, disk ? 'ignoring case' : 'this disk');
+    assert.equal(catchUpPage(history, root), null, 'the disk matches the version the restore recorded');
+  }
+});
+
+test('a restore brings a file back where a folder of the same name is now, and a folder where a file is', () => {
+  const root = tempDir('open-artifacts-page-kinds-');
+  const history = pageHistory(root);
+  version(root, { 'index.html': 'one', 'img': 'a file named img', 'pics/a.png': 'a' }, history);
+  version(root, { 'img': null, 'img/b.png': 'b', 'pics': null }, history);
+  version(root, { 'pics': 'now a file' }, history);
+  assert.deepEqual(onDisk(root), { 'img/b.png': 'b', 'index.html': 'one', 'pics': 'now a file' });
+  restorePage(history, root, 1);
+  assert.deepEqual(onDisk(root), { 'img': 'a file named img', 'index.html': 'one', 'pics/a.png': 'a' });
+  restorePage(history, root, 3);
+  assert.deepEqual(onDisk(root), { 'img/b.png': 'b', 'index.html': 'one', 'pics': 'now a file' });
+  assert.equal(catchUpPage(history, root), null);
+});
+
+test('a restore that cannot finish reports it and leaves the page, and its history, as they were', () => {
+  const root = tempDir('open-artifacts-page-failed-');
+  const history = pageHistory(root);
+  version(root, { 'index.html': 'one', 'a.css': 'a1', 'b.js': 'b1', 'gone.txt': 'g' }, history);
+  version(root, { 'index.html': 'two', 'a.css': 'a2', 'b.js': 'b2', 'gone.txt': null, 'new.txt': 'n' }, history);
+  const before = onDisk(root);
+  const versions = history.versions().length;
+  // The disk fails the third file put in place (a full disk, a file another program holds open).
+  let renames = 0;
+  const failing: RestoreFs = {
+    ...fs,
+    renameSync: (from, to) => {
+      if (String(from).endsWith('.tmp') && ++renames === 3) throw Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' });
+      fs.renameSync(from, to);
+    },
+  };
+  assert.throws(() => restorePage(history, root, 1, undefined, undefined, failing), /EIO/);
+  assert.deepEqual(onDisk(root), before);
+  assert.deepEqual(readdirSync(root).filter((name) => name.startsWith('.')), [], 'no staging folder or temp file is left');
+  assert.equal(pageHistory(root).versions().length, versions, 'no version was recorded');
+  // A path only, whose folder is a file now that the restore was not asked to remove: refused, nothing changed.
+  version(root, { 'kit': 'a file', 'index.html': 'three' }, history);
+  version(root, { 'kit': null, 'kit/x.js': 'x' }, history);
+  version(root, { 'kit': 'a file again' }, history);
+  const now = onDisk(root);
+  assert.throws(() => restorePage(history, root, 4, ['kit/x.js']), /kit/);
+  assert.deepEqual(onDisk(root), now);
+  // And through the command: it fails, with the reason.
+  const refused = historyCommand([root, 'restore', '4', 'kit/x.js']);
+  assert.equal(refused.code, 1);
+  assert.deepEqual(onDisk(root), now);
 });

@@ -1332,7 +1332,11 @@ then what the publish wrote (`packages/daemon/src/tools.ts`, `catchUpPage` and `
 publish, one version. Only the page's own files are tracked, never what a page may not write (`db/`, `history/`,
 `_…`, dot files, `comments.json`), so a restore never rewinds its database. `open-artifacts history <root>`
 (`packages/daemon/src/cli-history.ts`) lists, shows and restores them on disk, without the daemon; a restore is
-recorded as a version of its own and the open views reload on the file change. Keeping a version never fails the
+recorded as a version of its own and the open views reload on the file change. A restore stages the new bytes in a
+hidden folder of the page, moves aside what it removes (removals first, so a disk that ignores case cannot lose a file
+renamed only in case) and what it replaces, then moves the new files in and records the version; a failure puts back
+what was moved. A page's zip (`archiveEntries` in `packages/server-sdk/src/zip.ts`: the download and the publish)
+leaves its `history/` out. Keeping a version never fails the
 publish. Not recorded: the page's own `artifact.publish` in the browser, and pages on a hosted site.
 
 ## Sharing to the web (`webshare`)

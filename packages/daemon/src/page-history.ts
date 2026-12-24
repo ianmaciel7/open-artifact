@@ -15,7 +15,8 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import * as nodeFs from 'node:fs';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { HISTORY_AGENT, HISTORY_SYSTEM, History, type StoredVersion } from '@openartifactsai/server-sdk/history';
@@ -89,33 +90,128 @@ export function recordPage(history: History, root: string, paths: Iterable<strin
   return changes.size ? history.record(changes, who) : null;
 }
 
+/** The file operations a restore makes: the real disk's, or a test's (a disk that ignores case, one that fails). */
+export type RestoreFs = Pick<typeof nodeFs, 'lstatSync' | 'mkdirSync' | 'readdirSync' | 'renameSync' | 'rmSync' | 'rmdirSync' | 'writeFileSync'>;
+
+/** A path as a disk that ignores case and Unicode form compares it (Windows, macOS): `Logo.svg` and `logo.svg` are one. */
+const folded = (path: string): string => path.normalize('NFC').toLowerCase();
+
 /**
- * Brings the page's files back as version `n` left them (all, or `paths`), as a version of its own: recorded first,
- * then written, so the next catch-up finds nothing new. The database and comments are left as they are. Throws when
- * the version is not kept.
+ * Brings the page's files back as version `n` left them (all, or `paths`), as a version of its own, so the next
+ * catch-up finds nothing new. The database and comments are left as they are. Throws when the version is not kept,
+ * and when the restore cannot finish, with the page's files and its history as they were.
+ *
+ * How, so that it holds on a disk that ignores case (where `Logo.svg` and `logo.svg` are one file) and where a folder
+ * became a file of the same name or the other way round: every path is checked first; the new bytes are written into
+ * a hidden staging folder in the page; then the files the restore removes or replaces are moved aside into it, the
+ * removals first (so a removed `logo.svg` cannot take a restored `Logo.svg` with it), and folders left empty are
+ * removed (so a file can come back in their place); then the new files are moved in and the version is recorded. A
+ * failure at any step puts back what was moved, in reverse order.
  */
-export function restorePage(history: History, root: string, n: number, paths?: string[], who: HistoryAuthor = HISTORY_AGENT): { version: StoredVersion | null; changed: string[] } {
+export function restorePage(
+  history: History,
+  root: string,
+  n: number,
+  paths?: string[],
+  who: HistoryAuthor = HISTORY_AGENT,
+  fs: RestoreFs = nodeFs,
+): { version: StoredVersion | null; changed: string[] } {
   const restored = history.restoreTo(n, paths);
   if (!restored) throw new Error(`Version ${n} is not kept (or a file it holds is missing from the history).`);
   for (const path of restored.keys()) if (!pageTracks(path)) restored.delete(path);
+  if (!restored.size) return { version: null, changed: [] };
   const directory = new WorkspaceDirectory(root);
   // Every path is checked before anything is written: none may lead out of the folder.
-  const files = [...restored].map(([path, bytes]) => ({ path, bytes, file: directory.resolve(join(root, ...path.split('/')), false) }));
-  const version = history.record(restored, who, { restoredFrom: n });
-  for (const { file, bytes } of files) {
-    if (bytes === null) {
-      rmSync(file, { force: true });
-      continue;
-    }
-    mkdirSync(dirname(file), { recursive: true });
-    const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  const plan = [...restored].map(([path, bytes]) => ({ path, bytes, file: directory.resolve(join(root, ...path.split('/')), false) }));
+  const removals = plan.filter((item) => item.bytes === null);
+  const writes = plan.filter((item): item is typeof item & { bytes: Buffer } => item.bytes !== null);
+  // The page's folder as the resolved paths spell it (each is `<top><sep><path>`).
+  const top = plan[0]!.file.slice(0, plan[0]!.file.length - plan[0]!.path.length - 1);
+  const exists = (file: string): nodeFs.Stats | null => {
     try {
-      writeFileSync(temp, bytes, { flag: 'wx' });
-      renameSync(temp, file);
-    } catch (error) {
-      rmSync(temp, { force: true });
-      throw error;
+      return fs.lstatSync(file);
+    } catch {
+      return null;
+    }
+  };
+
+  // A file that would come back inside a folder whose name is a file now, which the restore does not remove: refused
+  // before anything changes (a restore of some paths only; a whole restore removes that file).
+  const removed = new Set(removals.map((item) => folded(item.path)));
+  for (const { path } of writes) {
+    const steps = path.split('/');
+    for (let i = 1; i < steps.length; i++) {
+      const folder = steps.slice(0, i).join('/');
+      const info = exists(join(top, ...steps.slice(0, i)));
+      if (info && !info.isDirectory() && !removed.has(folded(folder))) {
+        throw new Error(`${folder} is a file now, and version ${n} has ${path} inside a folder of that name: restore ${folder} too (or the whole version). Nothing was changed.`);
+      }
     }
   }
-  return { version, changed: files.map((f) => f.path) };
+
+  const stage = join(top, `.history-restore-${process.pid}-${randomBytes(4).toString('hex')}`);
+  fs.mkdirSync(stage);
+  const undo: Array<() => void> = [];
+  /** Removes the empty folders from `dir` up to, not including, `stop`. */
+  const prune = (dir: string, stop: string): void => {
+    for (let at = dir; at !== stop && at.length > stop.length && at !== dirname(at); at = dirname(at)) {
+      try {
+        fs.rmdirSync(at);
+      } catch {
+        return;
+      }
+    }
+  };
+  let step = 'staging';
+  try {
+    // 1. The new bytes, staged: nothing of the page has changed if this fails (a full disk).
+    const staged = writes.map(({ bytes }, i) => {
+      const file = join(stage, `${i}.tmp`);
+      fs.writeFileSync(file, bytes, { flag: 'wx' });
+      return file;
+    });
+    // 2. What is removed or replaced, moved aside: removals first, then what a write replaces. A folder is left.
+    let aside = 0;
+    for (const { path, file } of [...removals, ...writes]) {
+      const info = exists(file);
+      if (!info || info.isDirectory()) continue;
+      step = path;
+      const backup = join(stage, `${aside++}.aside`);
+      fs.renameSync(file, backup);
+      undo.push(() => {
+        fs.mkdirSync(dirname(file), { recursive: true });
+        fs.renameSync(backup, file);
+      });
+    }
+    // Folders the removals left empty go too, so a file of the same name can come back.
+    for (const { file } of removals) prune(dirname(file), top);
+    // 3. The new files, moved in.
+    writes.forEach(({ path, file }, i) => {
+      step = path;
+      const made = fs.mkdirSync(dirname(file), { recursive: true });
+      if (made) undo.push(() => prune(dirname(file), dirname(made)));
+      fs.renameSync(staged[i]!, file);
+      undo.push(() => fs.rmSync(file, { force: true }));
+    });
+    // 4. The version, last: a restore that did not happen is not in the history.
+    step = 'the history';
+    const version = history.record(restored, who, { restoredFrom: n });
+    fs.rmSync(stage, { recursive: true, force: true });
+    return { version, changed: plan.map((item) => item.path) };
+  } catch (error) {
+    const failed: string[] = [];
+    for (const back of undo.reverse()) {
+      try {
+        back();
+      } catch (undoError) {
+        failed.push(undoError instanceof Error ? undoError.message : String(undoError));
+      }
+    }
+    const reason = error instanceof Error ? error.message : String(error);
+    if (failed.length) {
+      throw new Error(`Version ${n} could not be brought back (${step}: ${reason}), and putting the files back failed too (${failed.join('; ')}): what was moved aside is in ${stage}.`);
+    }
+    fs.rmSync(stage, { recursive: true, force: true });
+    throw new Error(`Version ${n} could not be brought back (${step}: ${reason}); the page's files are as they were.`);
+  }
 }
