@@ -75,7 +75,11 @@ export function createRemoteChanges(options: RemoteChangesOptions): ApplyRemoteC
       const project = options.projectPath(path);
       if (!project || project.startsWith('_blobs/')) continue;
       const before = start.listing[project]?.hash;
-      if (!force && before === hash) continue;
+      if (!force && before === hash) {
+        // Back to the file held: a read still on its way for it is outdated (#345).
+        newest.delete(project);
+        continue;
+      }
       const token = ++next;
       newest.set(project, token);
       // Files nobody has opened only need their new hash.

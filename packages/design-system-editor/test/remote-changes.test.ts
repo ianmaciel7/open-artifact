@@ -243,3 +243,80 @@ describe('generated files follow what is saved', () => {
     assert.ok(!('new.md' in view));
   });
 });
+
+describe('a hash that returns to the one held while a change is still being read (#345)', () => {
+  const asset = 'components/Button/Button.tsx';
+  const assetPath = `project/${asset}`;
+
+  /** An unread asset changes (A → B) in one group with a file whose read is late. */
+  function late() {
+    const page = setup({ 'tokens.json': '{"a":1}\n' });
+    useFiles.getState().acknowledge({ [asset]: { hash: 'A', size: 1 } });
+    const done = page.apply({ [assetPath]: 'B', 'project/tokens.json': 'th1' });
+    const settle = async () => {
+      page.read('tokens.json').resolve('{"a":2}\n');
+      await done;
+    };
+    return { ...page, settle };
+  }
+
+  it('does not record the outdated hash, and the rest of the group still lands', async () => {
+    const { apply, settle } = late();
+    await apply({ [assetPath]: 'A' });
+    await settle();
+    const state = useFiles.getState();
+    assert.equal(state.listing[asset]?.hash, 'A');
+    assert.equal(state.listing['tokens.json']?.hash, 'th1');
+    assert.equal(state.server['tokens.json'], '{"a":2}\n');
+  });
+
+  it('takes a later change to the value that was rolled back', async () => {
+    const { apply, read } = setup({ 'notes.md': 'A\n', 'tokens.json': '{"a":1}\n' });
+    const first = apply({ 'project/notes.md': 'B', 'project/tokens.json': 'th1' });
+    await apply({ 'project/notes.md': 'notes.md@0' });
+    // A read answered this late returns what the file holds by now.
+    read('notes.md').resolve('B\n');
+    read('tokens.json').resolve('{"a":2}\n');
+    await first;
+    assert.equal(useFiles.getState().server['notes.md'], 'A\n');
+    const again = apply({ 'project/notes.md': 'B' });
+    read('notes.md', 1).resolve('B\n');
+    await again;
+    const state = useFiles.getState();
+    assert.equal(state.server['notes.md'], 'B\n');
+    assert.equal(state.texts['notes.md'], 'B\n');
+    assert.equal(state.listing['notes.md']?.hash, 'B');
+  });
+
+  it('takes a newer value that follows the rollback', async () => {
+    const { apply, settle } = late();
+    await apply({ [assetPath]: 'A' });
+    await apply({ [assetPath]: 'C' });
+    await settle();
+    assert.equal(useFiles.getState().listing[asset]?.hash, 'C');
+  });
+
+  it('keeps a file whose pending deletion was undone by re-creating it', async () => {
+    const { apply, read } = setup({ 'notes.md': 'A\n', 'tokens.json': '{"a":1}\n' });
+    const first = apply({ 'project/notes.md': null, 'project/tokens.json': 'th1' });
+    await apply({ 'project/notes.md': 'notes.md@0' });
+    read('tokens.json').resolve('{"a":2}\n');
+    await first;
+    const state = useFiles.getState();
+    assert.equal(state.server['notes.md'], 'A\n');
+    assert.equal(state.listing['notes.md']?.hash, 'notes.md@0');
+  });
+
+  it('raises no conflict with an edit made while the rolled-back change was read', async () => {
+    const { apply, read } = setup({ 'notes.md': 'A\n' });
+    const first = apply({ 'project/notes.md': 'B' });
+    useFiles.getState().edit({ 'notes.md': 'mine\n' });
+    await apply({ 'project/notes.md': 'notes.md@0' });
+    read('notes.md').resolve('B\n');
+    await first;
+    const state = useFiles.getState();
+    assert.deepEqual(state.conflicts, []);
+    assert.equal(state.texts['notes.md'], 'mine\n');
+    assert.equal(state.server['notes.md'], 'A\n');
+  });
+});
