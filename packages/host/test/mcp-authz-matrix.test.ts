@@ -31,6 +31,7 @@ const OPERATIONS: Operation[] = [
   { name: 'publish files', tool: 'Artifact', args: { action: 'publish', files: { 'note.txt': 'x' } }, scope: 'artifacts.write', roles: ['editor', 'owner'] },
   { name: 'read sharing', tool: 'Artifact', args: { action: 'share' }, scope: 'share.read', roles: EVERY_ROLE },
   { name: 'read comments', tool: 'ArtifactComments', args: { action: 'read' }, scope: 'comments', roles: ['commenter', 'editor', 'owner'] },
+  { name: 'list tasks', tool: 'ArtifactComments', args: { action: 'task_list' }, scope: 'comments', roles: ['commenter', 'editor', 'owner'] },
   { name: 'delete', tool: 'Artifact', args: { action: 'delete' }, scope: 'artifacts.write', roles: ['owner'] },
 ];
 
@@ -75,6 +76,36 @@ test('decision table: role floor and scope are both required', async () => {
       if (scopes.includes('artifacts.read')) assert.ok(Array.isArray(listed.artifacts), JSON.stringify(listed));
       else assert.equal(errorOf(listed)?.code, 'not_granted', `list with ${scopes.join(' ')}`);
     }
+  } finally {
+    await host.close();
+  }
+});
+
+test('a task is changed by who may edit, with both scopes, as the connection it is and not as who it says', async () => {
+  const host = await makeMcpHost();
+  try {
+    const bo = await host.person('Bo');
+    const ada = await host.person('Ada');
+    const artifact = await host.artifact(bo.user);
+    const url = urlOf(artifact.id);
+    const create = { action: 'task_create', url, title: 'A', as: 'Bo' };
+    await grant(host, artifact.id, ada.user, 'commenter', bo.user);
+    const both = await connectWith(host, ada.cookie, ['artifacts.write', 'comments']);
+    for (const action of ['task_create', 'task_comment', 'task_finish', 'task_reopen']) {
+      const args = action === 'task_create' ? create : { action, url, task: 'T-1', ...(action === 'task_comment' ? { text: 'x' } : {}) };
+      assert.equal(errorOf(await host.tool(both, 'ArtifactComments', args))?.code, 'not_granted', `${action} as a commenter`);
+    }
+    await grant(host, artifact.id, ada.user, 'editor', bo.user);
+    for (const scopes of [['artifacts.write'], ['comments']] as Scope[][]) {
+      assert.equal(errorOf(await host.tool(await connectWith(host, ada.cookie, scopes), 'ArtifactComments', create))?.code, 'not_granted', scopes.join());
+    }
+    assert.equal(host.actions.some((a) => a.name.startsWith('open-artifacts.tasks.')), false, 'no refusal reached the artifact');
+    assert.equal(errorOf(await host.tool(both, 'ArtifactComments', create)), undefined);
+    const { args } = host.actions.at(-1)!;
+    assert.deepEqual({ ...(args.by as object), id: 'x' }, { kind: 'agent', id: 'x', name: 'Client <b>Example</b>', via: 'site', user: 'Ada' });
+    assert.equal(args.declared, 'Bo');
+    // An actor is no argument of the tool.
+    assert.equal(errorOf(await host.tool(both, 'ArtifactComments', { ...create, by: { kind: 'owner', id: 'u', name: 'Bo', via: 'site' } }))?.code, 'invalid_argument');
   } finally {
     await host.close();
   }

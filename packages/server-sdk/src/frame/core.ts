@@ -26,6 +26,9 @@ import {
   declaredMcpServers,
   FRAME_STUBBED_CAPABILITIES,
   LEGACY_CAPABILITY_IMPORT_PREFIX,
+  RESERVED_ACTIONS,
+  TASKS_ACTION_PREFIX,
+  TASKS_FILE,
   adoptLegacyManifest,
   RESTRICTED_FRAME_SANDBOX,
   declaredCapabilities,
@@ -33,10 +36,12 @@ import {
   type SampleError,
   type FrameSampleState,
   type SampleLimits,
+  type TaskActor,
   type TypeApiSampleRequest,
 } from '@openartifactsai/protocol';
 import type { ArtifactRef, ServerAction } from '../serve.ts';
 import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, type Author, type Thread } from './comments.ts';
+import { TaskStore, runTaskAction } from './tasks.ts';
 import { compileDbRules, dbAllows, meets, topicLevel, uploadLevel, userScopes, type DbRules } from './access.ts';
 import { DbStore, checkSpec, docPathsOf, docSha256, newDocId, splitPath } from './db.ts';
 import type { Declaration } from './declaration.ts';
@@ -70,6 +75,12 @@ export const CONTRACT = '0.2.92';
 const BACKED = new Set(FRAME_BACKED_CAPABILITIES);
 /** Declared capabilities that answer, but only with an error code: nothing here can serve them. */
 const STUBBED: Readonly<Record<string, string>> = FRAME_STUBBED_CAPABILITIES;
+/** What the inner shell sends to change a task: the operation, and what it takes. Who acts is never among it. */
+const TASK_OPS: readonly string[] = ['create', 'comment', 'finish', 'reopen'];
+const TASK_FIELDS: readonly string[] = ['op', 'task', 'title', 'text'];
+const TASKS_BODY = `A change to a task is a JSON object: {op: "${TASK_OPS.join('" | "')}", task?, title?, text?}.`;
+/** A text of the longest length fits, whatever its characters are. */
+const TASKS_BODY_MAX = 32 * 1024;
 /** A page artifact's marker: its declared capabilities are there (`capabilities`), put by the daemon. */
 export const MARKER_FILE = '.artifact.json';
 /** Caps whose stale-generation reply is `unavailable`; `user` answers null; others use the fallback error code. */
@@ -231,6 +242,7 @@ export class FrameCore {
   readonly shellOrigin: string;
   readonly db: DbStore;
   readonly comments: CommentStore;
+  readonly tasks: TaskStore;
   readonly files: FileStore;
   readonly blobs: BlobStore;
   /** The broker generation: bumped when the type or the files change under an open page. */
@@ -304,6 +316,7 @@ export class FrameCore {
     const guard = { guard: env.guard };
     this.db = new DbStore(root, { ...guard, imports: env.imports });
     this.comments = new CommentStore(root, guard);
+    this.tasks = new TaskStore(root, guard);
     this.files = new FileStore(root, { ownIndex: this.pageMode, ...guard });
     this.blobs = new BlobStore(root, guard);
     this.ver = this.files.manifest().ver;
@@ -524,7 +537,8 @@ export class FrameCore {
     const docs = docPathsOf(rels);
     if (docs.length || rels.some((r) => r === 'db' || r.startsWith('db/'))) this.dbChanged(docs);
     if (rels.includes(COMMENTS_FILE)) this.commentsChanged();
-    if (rels.some((r) => r !== COMMENTS_FILE && !r.startsWith('db/') && r !== 'db')) this.filesChanged(rels.filter((r) => !reservedPath(r)));
+    if (rels.includes(TASKS_FILE)) this.tasksChanged();
+    if (rels.some((r) => r !== COMMENTS_FILE && r !== TASKS_FILE && !r.startsWith('db/') && r !== 'db')) this.filesChanged(rels.filter((r) => !reservedPath(r)));
     if (this.pageMode && rels.includes('index.html')) this.pageTitle();
   }
 
@@ -641,6 +655,7 @@ export class FrameCore {
     if (p === '/' || p === '/index.html') return this.sendClientFile(req, 'shell.html');
     if (p === '/shell.js' || p === '/shell.css' || p === '/comments.js' || p === '/comments.css') return this.sendClientFile(req, p.slice(1));
     if (p === '/mcp-shell.js') return this.sendScript(req, 'mcp-shell');
+    if (p === '/dev-tasks.js') return this.sendScript(req, 'dev-tasks');
     if (!p.startsWith('/api/frame/')) return deny(404, 'Not found');
     if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
     const name = p.slice('/api/frame/'.length);
@@ -657,6 +672,7 @@ export class FrameCore {
       if (name === 'dev/duvidas' && req.method === 'GET') return json(200, this.devDuvidas(viewer, url.searchParams));
       if (name === 'dev/andamento' && req.method === 'GET') return json(200, this.devAndamento(viewer));
       if (name === 'dev/notes' && req.method === 'GET') return json(200, this.devNotes(viewer));
+      if (name === 'tasks' && req.method === 'GET') return json(200, await this.tasksRead(viewer, url.searchParams));
       if (p === FRAME_SAMPLE_ROUTES.limits && req.method === 'GET') return json(200, await this.sampleLimits(String(url.searchParams.get('client') ?? ''), viewer));
       if (p === FRAME_SAMPLE_ROUTES.state && req.method === 'GET') return json(200, await this.sampleState(viewer));
       if (p === FRAME_MCP_ROUTES.state && req.method === 'GET') return json(200, await this.mcp.answer(p, {}, url.searchParams, viewer));
@@ -684,6 +700,18 @@ export class FrameCore {
           throw new FrameError('invalid_argument', 'An answer is a JSON object: {id, answer, if_match}.');
         }
         return json(200, this.devAnswer(viewer, body));
+      }
+      if (name === 'tasks') {
+        // Refused before the body is read, as the panel's own writes are.
+        this.mustTasks(viewer, true);
+        const raw = bufferOf(await req.body(TASKS_BODY_MAX));
+        let body: unknown;
+        try {
+          body = JSON.parse(raw.toString('utf8') || '{}');
+        } catch {
+          throw new FrameError('invalid_argument', TASKS_BODY);
+        }
+        return json(200, await this.taskWrite(viewer, body));
       }
       if (name === 'dev/notes') {
         // As the answer: refused before the body is read, and a body over the limit is 413.
@@ -1498,6 +1526,53 @@ export class FrameCore {
     this.broadcast((c) => (c.viewer.canComment ? { t: 'comments', count } : null));
   }
 
+  // ---- the artifact's tasks (tasks.ts holds the rules) ----
+
+  /** The tasks changed: only viewers who may read them hear of it, and only that they did. */
+  tasksChanged(): void {
+    this.broadcast((c) => (this.mayTasks(c.viewer, false) ? { t: 'tasks' } : null));
+  }
+
+  /** Who may comment reads the tasks; who edits the artifact changes them. Nobody does through the page's token or a snapshot. */
+  private mayTasks(viewer: FrameViewer, write: boolean): boolean {
+    return viewer.canComment && !viewer.readOnly && !viewer.snapshot && (!write || FrameCore.edits(viewer));
+  }
+
+  private mustTasks(viewer: FrameViewer, write: boolean): void {
+    if (!this.mayTasks(viewer, write)) throw new FrameError('forbidden', write ? "Only who may edit this artifact changes its tasks." : 'Only who may read the comments reads the tasks.', 403);
+  }
+
+  /**
+   * Whether a site holds the artifact, so its tasks are changed there: this computer's copy of them is the site's,
+   * and the next sync would drop a change made here.
+   */
+  private async tasksElsewhere(): Promise<boolean> {
+    const daemon = this.env.daemon;
+    if (!daemon?.available || !daemon.artifact) return false;
+    return (await daemon.artifact(this.id).catch(() => null))?.published === true;
+  }
+
+  /** `GET /api/frame/tasks`: the list (`all=1`: the done ones too), or one task with its history (`task=T-1`). */
+  private async tasksRead(viewer: FrameViewer, query: URLSearchParams): Promise<unknown> {
+    this.mustTasks(viewer, false);
+    const id = query.get('task');
+    if (id !== null) return { task: this.tasks.get(id) };
+    const list = this.tasks.list({ all: query.get('all') === '1' });
+    return { ...list, can_write: this.mayTasks(viewer, true) && !(await this.tasksElsewhere()) };
+  }
+
+  /** `POST /api/frame/tasks` `{op, task?, title?, text?}`: one change, as the viewer this request was checked for. */
+  private async taskWrite(viewer: FrameViewer, body: unknown): Promise<unknown> {
+    if (!isObject(body) || !TASK_OPS.includes(body.op as string) || Object.keys(body).some((key) => !TASK_FIELDS.includes(key))) throw new FrameError('invalid_argument', TASKS_BODY);
+    if (await this.tasksElsewhere()) throw new FrameError('conflict', 'This artifact is published: its tasks are changed on its site.', 409);
+    const { op, task, title, text } = body;
+    const by: TaskActor = { kind: viewer.level === 'owner' ? 'owner' : 'viewer', id: viewer.id, name: viewer.name, via: viewer.id === 'local' ? 'computer' : 'site' };
+    const out = runTaskAction(this.tasks, `${TASKS_ACTION_PREFIX}${String(op)}`, { task, title, text, by });
+    this.touched([TASKS_FILE], viewer);
+    this.tasksChanged();
+    return out;
+  }
+
   /** Resolving, moving or deleting a thread (or one message of it): its starter (that message's author) or an editor. */
   private mustModerate(viewer: FrameViewer, threadId: unknown, commentId?: unknown): void {
     if (FrameCore.edits(viewer)) return;
@@ -1784,7 +1859,7 @@ export class FrameCore {
   }
 
   /** A browser script: the built `<name>.js`, or one the environment makes (from source, locally). */
-  private sendScript(req: FrameRequest, name: 'runtime' | 'page' | 'review' | 'translate' | 'shell' | 'imports' | 'sample' | 'mcp' | 'mcp-shell'): FrameReply {
+  private sendScript(req: FrameRequest, name: 'runtime' | 'page' | 'review' | 'translate' | 'shell' | 'imports' | 'sample' | 'mcp' | 'mcp-shell' | 'dev-tasks'): FrameReply {
     let file: FrameFile | null;
     try {
       file = this.env.client.file(`${name}.js`);
@@ -1936,7 +2011,7 @@ function frameOf(artifact: ArtifactRef): FrameCore {
 
 /**
  * The type's actions (`/__open-artifacts/actions/<name>`): `info` for Artifact `call`,
- * and the hidden `open-artifacts.db.*` and `open-artifacts.comments.*` that ArtifactData and
+ * and the hidden `open-artifacts.db.*`, `open-artifacts.comments.*` and `open-artifacts.tasks.*` that ArtifactData and
  * ArtifactComments use, in the shapes `libraryActions` answers.
  */
 export const frameActions: Record<string, ServerAction> = {
@@ -1993,4 +2068,18 @@ export const frameActions: Record<string, ServerAction> = {
       return { thread: agentView(thread) };
     },
   },
+  ...Object.fromEntries(
+    RESERVED_ACTIONS.filter((name) => name.startsWith(TASKS_ACTION_PREFIX)).map((name): [string, ServerAction] => [
+      name,
+      {
+        hidden: true,
+        run: (artifact, a) => {
+          const site = frameOf(artifact);
+          const out = runTaskAction(site.tasks, name, a);
+          if (out && 'changed' in out && out.changed) site.tasksChanged();
+          return out;
+        },
+      },
+    ]),
+  ),
 };

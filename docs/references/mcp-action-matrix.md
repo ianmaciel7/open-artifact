@@ -60,6 +60,11 @@ broken down here; their own descriptions list what they take.
 | `ArtifactComments` | `resolve` | yes | yes | Takes `url`, `thread_id`. |
 | `ArtifactComments` | `reopen` | yes | yes | Takes `url`, `thread_id`. |
 | `ArtifactComments` | `wait` | yes | yes | Takes `url`, `timeout_ms`. Holds the request at most 25 s. |
+| `ArtifactComments` | `task_list` | yes | yes | Takes `url`, `all`, `task`. |
+| `ArtifactComments` | `task_create` | yes | yes | Takes `url`, `title`, `text`, `as`. |
+| `ArtifactComments` | `task_comment` | yes | yes | Takes `url`, `task`, `text`, `as`. |
+| `ArtifactComments` | `task_finish` | yes | yes | Takes `url`, `task`, `text`, `as`. |
+| `ArtifactComments` | `task_reopen` | yes | yes | Takes `url`, `task`, `text`, `as`. |
 
 ## Type actions (`Artifact call`)
 

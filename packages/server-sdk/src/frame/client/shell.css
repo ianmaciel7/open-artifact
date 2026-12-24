@@ -191,6 +191,22 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-detail { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dev-meta { margin: 4px 0 0; font-size: 0.8462em; color: var(--muted); overflow-wrap: anywhere; }
 .dev-read { margin: -6px 0 14px; }
+/* The artifact's tasks, above the agent's work. */
+.dev-tasks[hidden], .dev-tasks-new[hidden] { display: none; }
+.dev-tasks { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.dev-tasks-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.dev-tasks-head h3 { margin: 0; }
+.dev-tasks-new { margin: 0 0 10px; }
+.dev-tasks-new input { flex: 1; min-width: 12em; font: inherit; color: inherit; }
+.dev-tasks .dev-said:not(:empty) { margin: 0 0 8px; }
+.dev-task-id { color: var(--muted); font-variant-numeric: tabular-nums; }
+.dev-task-state { padding: 0 0.6em; border-radius: 999px; background: var(--soft); color: var(--fg); }
+.dev-task-state[data-state="fazendo"] { background: var(--accent-soft); }
+.dev-task-open { margin-top: 8px; }
+.dev-task-history { list-style: none; display: grid; gap: 8px; margin: 0 0 10px; padding: 0; }
+.dev-task-history .dev-meta { margin: 0; }
+.dev-task-history b { font-weight: 500; color: var(--fg); }
+.dev-task-open textarea { display: block; width: 100%; min-height: 56px; max-height: 40vh; field-sizing: content; resize: vertical; font: inherit; color: inherit; }
 /* Where on the page a note is about; and, while the person points at it, what says so at the foot of the page. */
 .dev-place { margin: 6px 0 0; overflow-wrap: anywhere; }
 .dev-point {
@@ -217,11 +233,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   display: block; width: 100%; min-height: 72px; max-height: 40vh; field-sizing: content; resize: vertical; font: inherit; color: inherit;
 }
 /* Every field, as the Chat pane's is. */
-.dev-panel textarea { background: var(--soft); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; outline: none; }
-.dev-panel textarea::placeholder { color: var(--muted); opacity: 1; }
-.dev-panel textarea:focus { border-color: var(--accent); }
+.dev-panel :is(textarea, .dev-tasks-new input) { background: var(--soft); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; outline: none; }
+.dev-panel :is(textarea, .dev-tasks-new input)::placeholder { color: var(--muted); opacity: 1; }
+.dev-panel :is(textarea, .dev-tasks-new input):focus { border-color: var(--accent); }
 @media (forced-colors: active) {
-  .dev-panel textarea:focus { outline: 2px solid; }
+  .dev-panel :is(textarea, .dev-tasks-new input):focus { outline: 2px solid; }
 }
 .dev-compose textarea:disabled { opacity: 0.55; }
 .dev-compose-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }

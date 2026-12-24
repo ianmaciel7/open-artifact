@@ -635,6 +635,7 @@ test('comments and the db go to the host; check stays local', async () => {
   const docs = { id: 'docs', store: 'doc' } as Parameters<typeof daemon.link.forwards>[1];
   for (const name of ['check', 'upload', 'snapshot', 'share', 'duplicate', 'export']) assert.equal(daemon.link.forwards(record, docs, name), false, name);
   for (const name of ['import', 'insert', 'context', 'open-artifacts.db.read']) assert.equal(daemon.link.forwards(record, docs, name), true, name);
+  assert.equal(daemon.link.forwards(record, null, 'open-artifacts.tasks.create'), true, 'the site that holds the artifact holds its tasks, whatever its type');
   assert.equal(daemon.link.forwards(record, null, 'insert'), false, 'a type without a server store keeps its own actions');
 
   // A host's refusal comes back in the tool's usual error shape.

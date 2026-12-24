@@ -3,7 +3,7 @@ name: open-artifacts
 description: Make and change Open Artifacts, live local pages the person views, edits, comments on and exports. Use when the person types `/open-artifacts <type> <what to make>`, or wants something to keep, change, comment on or present - a presentation, slide or pitch deck; app screens, a mockup, a landing page, a poster, flyer, graphic or design options; a design system or brand kit; a brainstorm or retro board, a flowchart or an architecture sketch; a spreadsheet, budget or tracker; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes; a short video, explainer, promo, motion graphics or GIF; a widget or mini game. Use also to keep or share a diagram you drew, or when a comment or request arrives from one of these pages. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type> <what to make>
 generated-by: open-artifacts 0.26.2
-etag: 9bf94888e59f25fc
+etag: 6b3beb72a9440057
 ---
 
 # Make an artifact: `/open-artifacts <type> <what to make>`
@@ -176,6 +176,7 @@ A library folder can hold instructions its owner wrote for every artifact in it.
 - One message with several requests: list what you heard, in their words, and say which you do now and which wait. Small, clear changes that fit in one go are all done now; what waits is queued, not dropped (a card each if the page has a Dev panel, else the list in your reply).
 - A name they use for something that should already exist (a file, a screen, a library) and that matches nothing: do not build on a guess. Ask "I heard X and took it to mean Y, is that right?", and note the pair in the project's glossary or notes, if it has them.
 - Rank what waits P1, P2 or P3: a P1 comes next, and asks before it goes ahead of work in progress; P2 and P3 wait until they say. Do not propose again what they refused.
+- Work on an artifact goes through a task of that artifact. Before you change one: ArtifactComments `task_list` {url}, then take the task that fits or open one with `task_create` {url, title}, the title saying what will change for them. While you work, say on it with `task_comment` {url, task, text} what you did, found or decided; `task_finish` it when the change is written and checked. The server writes who did what, and nobody can edit that. A type that answers `unsupported` keeps no tasks: go on without.
 - Name work by what changes for them, never only by a number.
 - Asked where things stand, answer in three lines: Now, Waiting for you, Changed since last time.
 - A question stands on its own: a whole sentence with no acronym or issue number, and what the choice changes for them.

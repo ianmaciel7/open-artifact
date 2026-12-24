@@ -156,7 +156,7 @@ export interface FrameWatchHandlers {
 }
 
 /** The daemon's side, on this computer: the change log and the agent's presence. */
-export type FrameDaemon = Pick<TypeApi, 'available' | 'touch' | 'presence'>;
+export type FrameDaemon = Pick<TypeApi, 'available' | 'touch' | 'presence'> & Partial<Pick<TypeApi, 'artifact'>>;
 
 /**
  * The model calls of the `sample` capability, as the daemon's Type API serves them (`sample`, `sample.tool`,

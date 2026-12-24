@@ -6,7 +6,7 @@
  * comments, history, the Dev panel's notes with the pictures only they use, sharing grants, asset uploader claims, runtime permissions, and ephemeral/per-user state.
  */
 
-import { archiveIncludes, devNotePhotoIds, isDevNotesPath, isHostedFileCopyType, uploadIdOfPath, type LinkFile } from '@openartifactsai/protocol';
+import { archiveIncludes, devNotePhotoIds, isDevNotesPath, isHostedFileCopyType, isTasksPath, uploadIdOfPath, type LinkFile } from '@openartifactsai/protocol';
 import { sha256Hex } from './crypto.ts';
 import { httpError } from './http.ts';
 
@@ -54,7 +54,7 @@ export function copyPathSafetyError(path: string): string | null {
 
 /**
  * Whether a syntactically safe path is runtime/metadata/ephemeral state excluded from copies.
- * Comments, history, the owner's Dev panel notes, local agent channels, sharing grants, and ephemeral/per-user db/doc files are never copied.
+ * Comments, tasks, history, the owner's Dev panel notes, local agent channels, sharing grants, and ephemeral/per-user db/doc files are never copied.
  */
 export function isSkippedCopyPath(path: string): boolean {
   const lower = folded(path);
@@ -62,6 +62,7 @@ export function isSkippedCopyPath(path: string): boolean {
   if (lower === 'history' || lower.startsWith('history/')) return true;
   if (lower === '_agent' || lower.startsWith('_agent/')) return true;
   if (lower === 'db/board/timer.json' || lower.startsWith('db/board/claim-')) return true;
+  if (isTasksPath(lower)) return true;
   if (isDevNotesPath(lower)) return true;
   if (lower === 'db/data' || lower.startsWith('db/data/')) return true;
   if (lower === 'doc/history' || lower.startsWith('doc/history/')) return true;

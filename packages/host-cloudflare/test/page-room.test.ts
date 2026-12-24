@@ -694,6 +694,31 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal((await at(page, fresh.host, `/_f/${fresh.ver}/app.js`)).status, 200);
   });
 
+  it('keeps a page’s tasks: the owner changes them, a viewer without comments learns nothing, an agent as the Worker says', async () => {
+    const made = await catalog.createArtifact({ type: 'page', title: 'Tasks', ownerUser: ada.id });
+    const { room } = await objectOf(made, { '.artifact.json': JSON.stringify({ type: 'page', id: made.id, capabilities: {} }), 'index.html': '<!doctype html><title>Tasks</title>' });
+    await catalog.upsertGrant({ artifactId: made.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
+    await catalog.upsertGrant({ artifactId: made.id, subjectKind: 'user', subject: cam.id, role: 'commenter', createdBy: ada.id });
+    const ask = async (who: Principal, role: ArtifactRole, body?: unknown, query = ''): Promise<Answer> => {
+      const path = `${await shellPath(made, who, role)}api/frame/tasks${query}`;
+      return body ? at(made, contentHost(made.id), path, { origin: core.contentOriginOf(config, made.id), 'content-type': 'application/json' }, { method: 'POST', body: JSON.stringify(body) }) : at(made, contentHost(made.id), path);
+    };
+    const by = { kind: 'agent', id: 'agt_1', name: 'Desk', via: 'site', user: 'Ada' };
+    await room.action('open-artifacts.tasks.create', { title: 'Trocar o topo', by, declared: 'Bot' });
+    await room.action('open-artifacts.tasks.comment', { task: 'T-1', text: 'Comecei', by });
+    const done = await ask(user(ada), 'owner', { op: 'finish', task: 'T-1', text: 'Vi, ficou bom' });
+    assert.equal(done.status, 200, done.body);
+    const { task } = JSON.parse(done.body);
+    assert.deepEqual(task.history.map((e: { who: { kind: string }; after: { state: string } | null }) => [e.who.kind, e.after?.state]), [['agent', 'aberta'], ['agent', undefined], ['agent', 'fazendo'], ['owner', 'feita']]);
+    const listed = await ask(user(cam), 'commenter', undefined, '?all=1');
+    assert.deepEqual([listed.status, JSON.parse(listed.body).tasks.length, JSON.parse(listed.body).can_write], [200, 1, false]);
+    assert.equal((await ask(user(cam), 'commenter', { op: 'reopen', task: 'T-1' })).status, 403);
+    assert.equal((await ask(user(bob), 'viewer')).status, 403);
+    await assert.rejects(room.action('open-artifacts.tasks.create', { title: 'Sem autor' }), (error: { code?: string }) => error.code === 'invalid_argument');
+    await assert.rejects(room.writeFiles([{ path: '_tasks.json', content: Buffer.from('{}').toString('base64') }], 'test'));
+    assert.equal(((await room.action('open-artifacts.tasks.list', { task: 'T-1' })) as { task: { state: string } }).task.state, 'feita');
+  });
+
   it('runs the frame actions for the Worker; an unknown one is unknown_action', async () => {
     const { room } = live.get(page.id)!;
     const info = (await room.action('info', {})) as Record<string, unknown>;

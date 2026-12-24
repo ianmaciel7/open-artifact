@@ -144,6 +144,18 @@ describe('whiteboard type server', () => {
     assert.equal((await server.open({ root, type: 'whiteboard' })).url, page);
   });
 
+  it('keeps the artifact’s tasks through the reserved actions, for whoever the daemon says acts', async () => {
+    const by = { kind: 'agent', id: 'dsh:1', name: 'dsh', via: 'computer' };
+    const made = await action('open-artifacts.tasks.create', { title: 'Agrupar as notas', by, declared: 'Bot' });
+    assert.equal(made.status, 200, await made.clone().text());
+    assert.equal((await action('open-artifacts.tasks.comment', { task: 'T-1', text: 'Comecei', by })).status, 200);
+    const read = (await (await action('open-artifacts.tasks.list', { task: 'T-1' })).json()) as { task: { state: string; history: unknown[]; created_by: Record<string, unknown> } };
+    assert.deepEqual([read.task.state, read.task.history.length, read.task.created_by], ['fazendo', 3, { kind: 'agent', name: 'dsh', via: 'computer', declared: 'Bot' }]);
+    assert.equal((await action('open-artifacts.tasks.finish', { task: 'T-1' })).status, 400, 'nobody known acts');
+    assert.equal((await action('open-artifacts.tasks.finish', { task: 'T-9', by })).status, 404);
+    assert.equal(existsSync(join(root, '_tasks.json')), true);
+  });
+
   it('reads and writes documents, merging updates (RFC 7396)', async () => {
     const res = await write('a', [
       { op: 'set', path: 'elements/n1', data: { type: 'note', x: 0, y: 0, text: 'Hi', color: 'yellow' } },

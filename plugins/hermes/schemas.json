@@ -299,7 +299,7 @@
   },
   {
    "name": "ArtifactComments",
-   "description": "Comments and Ask-pane requests the person leaves on their artifact's page, kept on this computer (no outside service). read lists the threads (read every open thread sent to you before changing anything); reply answers one (thread_id is after \";thread=\" in the message, or a Request ID \"ask_…\" from the Ask pane), with resolve: true when a comment thread is done; resolve and reopen change a thread's state. A thread or request sent to you is the person asking for your answer in it, so replying there is what they asked for. Answer only threads or requests sent to you, in one or two lines. wait blocks until the next message for this session: use it only when nothing else can wake you.",
+   "description": "Comments and Ask-pane requests the person leaves on their artifact's page, kept on this computer (no outside service). read lists the threads (read every open thread sent to you before changing anything); reply answers one (thread_id is after \";thread=\" in the message, or a Request ID \"ask_…\" from the Ask pane), with resolve: true when a comment thread is done; resolve and reopen change a thread's state. A thread or request sent to you is the person asking for your answer in it, so replying there is what they asked for. Answer only threads or requests sent to you, in one or two lines. wait blocks until the next message for this session: use it only when nothing else can wake you.\nThe tasks of an artifact, which the person follows: before you change an artifact, find the task for it with task_list or open one with task_create {url, title}; say what you do on it with task_comment {url, task, text} as you work (your first comment marks it as being worked on); task_finish {url, task, text?} when it is done, task_reopen {url, task, text?} when it is not after all. Every change is recorded by the server with who made it, and no one can edit or remove what is recorded.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -310,9 +310,14 @@
        "reply",
        "resolve",
        "reopen",
-       "wait"
+       "wait",
+       "task_list",
+       "task_create",
+       "task_comment",
+       "task_finish",
+       "task_reopen"
       ],
-      "description": "What to do: read, reply, resolve, reopen or wait."
+      "description": "What to do. On comments: read, reply, resolve, reopen or wait. On the tasks of the artifact: task_list, task_create, task_comment, task_finish or task_reopen."
      },
      "url": {
       "type": "string",
@@ -324,7 +329,7 @@
      },
      "text": {
       "type": "string",
-      "description": "reply: the answer."
+      "description": "reply: the answer. task_comment: what you did or found. task_create / task_finish / task_reopen: optional, more on it."
      },
      "resolve": {
       "type": "boolean",
@@ -332,7 +337,7 @@
      },
      "all": {
       "type": "boolean",
-      "description": "read: resolved threads too."
+      "description": "read: resolved threads too. task_list: finished tasks too."
      },
      "since": {
       "type": "string",
@@ -345,6 +350,18 @@
      "timeout_ms": {
       "type": "number",
       "description": "wait: how long (default 600000)."
+     },
+     "task": {
+      "type": "string",
+      "description": "task_comment / task_finish / task_reopen: the task's number, such as \"T-1\". task_list: that one task, with its whole history."
+     },
+     "title": {
+      "type": "string",
+      "description": "task_create: what will be done, on one line (at most 200 characters), in the person's language."
+     },
+     "as": {
+      "type": "string",
+      "description": "task_create / task_comment / task_finish / task_reopen: the name you go by. Shown as your own word; who acted is recorded apart, from your connection."
      }
     },
     "required": [
@@ -361,13 +378,23 @@
     "wait": "read",
     "reply": "write",
     "resolve": "write",
-    "reopen": "write"
+    "reopen": "write",
+    "task_list": "read",
+    "task_create": "write",
+    "task_comment": "write",
+    "task_finish": "write",
+    "task_reopen": "write"
    },
    "remoteActions": [
     "read",
     "reply",
     "resolve",
-    "reopen"
+    "reopen",
+    "task_list",
+    "task_create",
+    "task_comment",
+    "task_finish",
+    "task_reopen"
    ]
   }
  ]

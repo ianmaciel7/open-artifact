@@ -7,6 +7,8 @@
  * `.git`, the OS's `.DS_Store` / `Thumbs.db` / `desktop.ini`, and the temp files of atomic writes.
  */
 
+import { isTasksPath } from './tasks.ts';
+
 /** Hidden paths carrying portable artifact data, relative to the artifact folder. */
 const KEPT_DOT_FILES = new Set(['.artifact.json', '.gitignore', 'doc/.sessions.json', 'doc/.people.json', 'doc/tabs/.deleted']);
 /** Never carried, at any depth. */
@@ -35,9 +37,10 @@ export function archiveIncludes(path: string): boolean {
 }
 
 /**
- * Whether a path is written only by the server that holds the artifact (Docs' `doc/`, Sheets' `sheet/`): a Link sync
+ * Whether a path is written only by the server that holds the artifact (Docs' `doc/`, Sheets' `sheet/`, any type's
+ * tasks, whose history is the server's word): a Link sync
  * never pushes it and keeps the working copy's version as a read-only mirror of the host's.
  */
 export function serverWrittenPath(path: string): boolean {
-  return path === 'doc' || path === 'sheet' || path.startsWith('doc/') || path.startsWith('sheet/');
+  return path === 'doc' || path === 'sheet' || path.startsWith('doc/') || path.startsWith('sheet/') || isTasksPath(path);
 }

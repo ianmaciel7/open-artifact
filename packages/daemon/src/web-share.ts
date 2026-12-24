@@ -1221,7 +1221,7 @@ export class WebShareHub {
         try {
           state.watcher = watch(this.o.store.authorizedRoot(record), { recursive: true }, (_event, name) => {
             const path = String(name ?? '').replaceAll('\\', '/');
-            if (/^(history|_agent)(\/|$)|^comments\.json$|(^|\/)\./.test(path)) return;
+            if (/^(history|_agent)(\/|$)|^comments\.json$|^_tasks\.json|(^|\/)\./.test(path)) return;
             this.touched(id);
           });
           state.watcher.on('error', () => undefined);

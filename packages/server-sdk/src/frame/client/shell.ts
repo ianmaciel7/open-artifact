@@ -26,6 +26,7 @@
 import type { ChromeAction, ChromeCommand, ChromeExportItem, ChromeFormat, ChromeReport, ChromeWhy, PageToShell, ShellToPage, TranslateStatus } from '@openartifactsai/protocol';
 import type { CapErrorBody, DevAndamento, DevCard, DevCardStatus, DevDuvida, DevDuvidasPage, DevNote, DevNotePlace, DevNotes, DevNoteStatus, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
 import type { FrameCommentsUi, PageThread } from './comments-ui/main.tsx';
+import type { DevTasks, DevTasksPanel } from './dev-tasks.ts';
 import type { McpShellHost, McpShellModule } from './mcp-shell.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -207,6 +208,8 @@ type Any = any;
       reloadPage(m.ver);
     } else if (m.t === 'comments') {
       void refreshThreads();
+    } else if (m.t === 'tasks') {
+      if (dev.open && dev.tab === 'andamento' && tasksPart) void tasksPart.load();
     } else if (m.t === 'rewired') {
       void rewired(m);
     }
@@ -1998,7 +2001,8 @@ type Any = any;
    * then the agent's work that waits for the owner; how many both are is beside its name and on the Dev button); "Comentários" (what the owner found
    * wrong, written on the page itself or here as one new document of `dev_notes` each, `POST api/frame/dev/notes`, and what the agent made
    * of it: `GET api/frame/dev/notes`); and "Andamento" (the agent's work as its `andamento` documents say it: a
-   * board, one column for each status where the panel has room for four and one under the other where it has not, and when an agent last read the owner's words: `GET api/frame/dev/andamento`, read only).
+   * board, one column for each status where the panel has room for four and one under the other where it has not, and when an agent last read the owner's words: `GET api/frame/dev/andamento`, read only;
+   * and above it the artifact's tasks, which are written: dev-tasks.ts).
    *
    * It can also be in a browser window of its own, for a second screen ({@link openDevWindow}): the same elements, moved
    * there and still run by this script, so a tab added here is there too; the page then has all of this window.
@@ -3470,11 +3474,43 @@ type Any = any;
     if (dev.tab === 'voce' && dev.drawn) redrawDevWaits();
   }
 
+  /** The artifact's tasks: dev-tasks.js, loaded the first time their tab is shown. Without it the tab is as it was. */
+  let tasksPart: DevTasks | null = null;
+  let tasksLoading = false;
+  function loadDevTasks(): void {
+    if (tasksPart) return void tasksPart.load();
+    if (tasksLoading) return;
+    tasksLoading = true;
+    const slot = '__openArtifactsDevTasks';
+    const script = document.createElement('script');
+    const over = (): void => {
+      tasksLoading = false;
+      Reflect.deleteProperty(window, slot);
+    };
+    Object.defineProperty(window, slot, {
+      configurable: true,
+      value: (make: (panel: DevTasksPanel) => DevTasks) => {
+        tasksPart ??= make({ api, active: devActive, time: devTime });
+        void tasksPart.load();
+        if (dev.open && dev.tab === 'andamento' && dev.drawn && dev.cards) drawDevCards(dev.cards);
+      },
+    });
+    script.src = new URL('dev-tasks.js', location.href).href;
+    script.async = true;
+    script.addEventListener('load', over);
+    script.addEventListener('error', over);
+    document.head.appendChild(script);
+  }
+
   /** The agent's work as a board: four columns, or the parts that have something one under the other. Read only: nothing here writes. */
   function drawDevCards(out: DevAndamento): void {
     if (!dev.body) return;
     dev.cards = out;
-    const was = devFocused();
+    const tasks = tasksPart?.element;
+    const at = devActive();
+    // The tasks keep their own elements, so what had the focus there is there still.
+    const inTasks = !!at && !!tasks?.contains(at);
+    const was = inTasks ? null : devFocused();
     dev.keys.clear();
     const items = Array.isArray(out.items) ? out.items : [];
     const total = typeof out.total === 'number' ? out.total : items.length;
@@ -3484,7 +3520,7 @@ type Any = any;
     const read = devEl('p', 'dev-meta dev-read');
     if (out.read && typeof out.read.at === 'number') read.append(`${out.read.by || 'O agente'} leu `, devTime(out.read.at));
     else read.textContent = 'Sem registro de leitura do agente.';
-    const parts: HTMLElement[] = [devState(`${count}${cut}`), read];
+    const parts: HTMLElement[] = [...(tasks ? [tasks] : []), devState(`${count}${cut}`), read];
     dev.board = devInColumns();
     const board = devEl('div', dev.board ? 'dev-board' : '');
     const order = dev.board ? DEV_COLUMNS.map((status) => DEV_GROUPS.find(([name]) => name === status)!) : DEV_GROUPS;
@@ -3494,6 +3530,7 @@ type Any = any;
     }
     parts.push(board);
     fillDev(...parts);
+    if (inTasks) at.focus({ preventScroll: true });
     devRefocus(was);
   }
 
@@ -3516,6 +3553,7 @@ type Any = any;
     if (!dev.drawn) dev.body.replaceChildren(devState('Carregando…'));
     dev.tally.andamento++;
     dev.stale.delete(DEV_ANDAMENTO);
+    loadDevTasks();
     const out = await devWork();
     if (n !== dev.read) return leftDevList(DEV_ANDAMENTO);
     if (out === 403) return devRefused();

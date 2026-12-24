@@ -52,7 +52,14 @@ of claude.ai artifact is refused in the dialog, which says how to bring a Claude
 ## How to use (for agents)
 
 - **Type ID**: `page` (`type_url: "open-artifacts://type/page"`)
-- **Storage model**: the folder itself. `<root>/index.html` is the page; other files beside it are served by relative URL. `<root>/db/` holds the database (one JSON file per document), `<root>/_blobs/` uploads, `<root>/comments.json` comments. The declared capabilities are kept in the artifact's record and in `<root>/.artifact.json`.
+<a id="tasks"></a>
+- **Tasks**: an artifact of any type has its own tasks, numbered `T-1`, `T-2`…, each with a title, a state (`aberta`, `fazendo`, `feita`), who created it and a history. An agent opens one before it changes the artifact, comments on it as it works and finishes it, with `ArtifactComments` (`task_create`, `task_comment`, `task_finish`, `task_reopen`, `task_list`); the first comment of an agent moves a task from `aberta` to `fazendo`.
+  - The server writes the history in the same write as the change, with the state before and after. No tool and no page can edit or remove an entry, and the file is refused to every publish and sync. Whoever can change files on the computer that holds the artifact can still change it there.
+  - Each entry says who acted as the server knows it: the owner, another person, or an agent's connection, with whose it is. The name an agent gives itself (`as`) is a label beside that, never instead of it.
+  - Who may edit the artifact changes its tasks; who may comment reads them; anyone else gets nothing. Copies and archives for other people do not carry them.
+  - In the Dev panel (`dev`), the top of **Andamento** lists them: **Nova tarefa** opens one, a task opens to its history, **Comentar**, **Concluir** and **Reabrir** act on it, and **Feitas** folds the finished ones. An artifact without the panel has tasks only through the tool, for now.
+  - For a published artifact the site holds the tasks: a linked computer's agent writes them there, and this computer's own view only shows them. The first publish takes the tasks the artifact already has along.
+- **Storage model**: the folder itself. `<root>/index.html` is the page; other files beside it are served by relative URL. `<root>/db/` holds the database (one JSON file per document), `<root>/_blobs/` uploads, `<root>/comments.json` comments, `<root>/_tasks.json` the [tasks](#tasks). The declared capabilities are kept in the artifact's record and in `<root>/.artifact.json`.
 - **Runtime**: served by `frame-host` in page mode, on the artifact's own origin (`<id>.frame.localhost`). The type folder has no `index.html`; its manifest says `openArtifacts.style: "page"`.
 - **From claude.ai**: a link to a page shared publicly on claude.ai becomes a page artifact with `Artifact {action: "import", source: "https://claude.ai/artifact/<id>"}`, with no capabilities declared. When the result's `notes` say the page asks for capabilities, declare the ones it uses (`Artifact {action: "publish", url, capabilities: {…}}`); the notes also name any upload left out ([Bring a page over from claude.ai](#bring-a-page-over-from-claudeai)).
 

@@ -11,7 +11,7 @@ import type { ToolName } from './tools.ts';
 import { COMMENT_HEADER, REQUEST_HEADER, TASK_HEADER, WAKE_HANDOFF_PREFIX } from './wake.ts';
 
 /** Bumped whenever the text changes, so adapters know to refresh a cached copy. */
-export const AGENT_PROMPT_VERSION = 9;
+export const AGENT_PROMPT_VERSION = 10;
 
 /** One installed type, as the prompt lists it. */
 export interface TypeSummary {
@@ -120,6 +120,7 @@ export const WORKING_RULES: readonly string[] = [
   'One message with several requests: list what you heard, in their words, and say which you do now and which wait. Small, clear changes that fit in one go are all done now; what waits is queued, not dropped (a card each if the page has a Dev panel, else the list in your reply).',
   'A name they use for something that should already exist (a file, a screen, a library) and that matches nothing: do not build on a guess. Ask "I heard X and took it to mean Y, is that right?", and note the pair in the project\'s glossary or notes, if it has them.',
   'Rank what waits P1, P2 or P3: a P1 comes next, and asks before it goes ahead of work in progress; P2 and P3 wait until they say. Do not propose again what they refused.',
+  'Work on an artifact goes through a task of that artifact. Before you change one: ArtifactComments `task_list` {url}, then take the task that fits or open one with `task_create` {url, title}, the title saying what will change for them. While you work, say on it with `task_comment` {url, task, text} what you did, found or decided; `task_finish` it when the change is written and checked. The server writes who did what, and nobody can edit that. A type that answers `unsupported` keeps no tasks: go on without.',
   'Name work by what changes for them, never only by a number.',
   'Asked where things stand, answer in three lines: Now, Waiting for you, Changed since last time.',
   'A question stands on its own: a whole sentence with no acronym or issue number, and what the choice changes for them.',
