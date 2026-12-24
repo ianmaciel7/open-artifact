@@ -149,7 +149,8 @@ export async function listAccountConversations(driver: SqlDriver, userId: string
  * Stores a message in one of the account's conversations, with a pending receipt for each recipient. A retry with the
  * same sender and `requestId` stores nothing more and gives the first message; the same key with other content is a
  * conflict. A reply stays in its parent's thread, and its parent must be a message of this conversation. Recipients
- * are participant ids the caller has already resolved (a roster comes in a later slice); duplicates count once.
+ * are participant ids the caller has already resolved (`resolveAccountConversationRecipients`); duplicates count once.
+ * The write checks them again: if one stopped taking part since, nothing is stored and the send is refused (400).
  * Stored is not delivered: delivery is the recipient's receipt.
  */
 export async function appendAccountConversationMessage(
@@ -161,7 +162,9 @@ export async function appendAccountConversationMessage(
   const key = requestId(input.requestId);
   if (typeof input.senderId !== 'string' || !input.senderId || input.senderId.length > ID_MAX) throw invalid('Choose a valid sender.');
   const recipients = [...new Set(input.recipientIds ?? [])];
-  if (recipients.some((r) => typeof r !== 'string' || !r || r.length > ID_MAX)) throw invalid('Choose valid recipients.');
+  if (recipients.length > ACCOUNT_CONVERSATION_RECIPIENTS_MAX || recipients.some((r) => typeof r !== 'string' || !r || r.length > ID_MAX)) {
+    throw invalid('Choose valid recipients.');
+  }
   const text = askRequestText(input.text);
   const id = randomId('acm', 12);
   let thread = id;
@@ -181,20 +184,27 @@ export async function appendAccountConversationMessage(
       // no message behind.
       sql: 'INSERT INTO account_conversation_messages (id, conversation_id, thread_id, reply_to, sender_id, request_id, payload, text, sent_at) ' +
         'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM account_conversations WHERE id = ? AND owner_user = ?) ' +
+        // And only while every recipient still takes part: one removed or revoked since the caller checked the
+        // recipients leaves no message behind, rather than a message stored for fewer recipients than it named.
+        recipients.map(() => `AND ${CURRENT_PARTICIPANT} `).join('') +
         'ON CONFLICT (conversation_id, sender_id, request_id) DO NOTHING',
-      params: [id, conversation.id, thread, parent, input.senderId, key, fingerprint, text, now().toISOString(), conversation.id, input.userId],
+      params: [id, conversation.id, thread, parent, input.senderId, key, fingerprint, text, now().toISOString(), conversation.id, input.userId,
+        ...recipients.flatMap((recipient) => currentParticipantParams(conversation.id, recipient))],
     },
-    // Only when the message above was stored now: a retry adds no receipt.
+    // Only when the message above was stored now (a retry adds no receipt), and only to a recipient that takes part now.
     ...recipients.map((recipient) => ({
-      sql: 'INSERT INTO account_conversation_deliveries (message_id, recipient_id) SELECT id, ? FROM account_conversation_messages WHERE id = ?',
-      params: [recipient, id],
+      sql: `INSERT INTO account_conversation_deliveries (message_id, recipient_id) SELECT id, ? FROM account_conversation_messages WHERE id = ? AND ${CURRENT_PARTICIPANT}`,
+      params: [recipient, id, ...currentParticipantParams(conversation.id, recipient)],
     })),
   ]);
   const row = await driver.get<{ id: string; thread_id: string; payload: string }>(
     'SELECT id, thread_id, payload FROM account_conversation_messages WHERE conversation_id = ? AND sender_id = ? AND request_id = ?',
     [conversation.id, input.senderId, key],
   );
-  if (!row) await owned(driver, input.userId, conversation.id);
+  if (!row) {
+    await owned(driver, input.userId, conversation.id);
+    if (recipients.length) throw invalid('Every recipient must be a participant of this conversation.');
+  }
   if (!row || row.payload !== fingerprint) throw httpError('conflict', 'That request_id was already used for different content.', { status: 409 });
   return { id: row.id, thread_id: row.thread_id, status: 'stored', replayed: row.id !== id };
 }
@@ -242,6 +252,14 @@ export async function listAccountConversationMessages(
     .map(({ recipient_id, ack_at }) => ({ recipient_id, ack_at })) }));
   return more ? { items, next_cursor: page[0]!.id } : { items };
 }
+
+/**
+ * Whether one participant id takes part in a conversation now: its owner, or an enrolled agent whose grant is unrevoked.
+ * Its parameters are `currentParticipantParams(conversationId, participantId)`.
+ */
+const CURRENT_PARTICIPANT = '(? IN (SELECT owner_user FROM account_conversations WHERE id = ?) OR EXISTS (SELECT 1 FROM account_conversation_members m ' +
+  'WHERE m.conversation_id = ? AND m.participant_id = ? AND ' + ACTIVE_CHAT_MEMBER + '))';
+const currentParticipantParams = (conversationId: string, participantId: string) => [participantId, conversationId, conversationId, participantId];
 
 /** The conversation's enrolled agents that may take part now. */
 const ACTIVE_MEMBERS = 'SELECT m.participant_id AS id, m.alias, m.label FROM account_conversation_members m ' +

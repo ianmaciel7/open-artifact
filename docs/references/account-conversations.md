@@ -59,7 +59,9 @@ Owner's decision, 24 Dec 2026, on issue #137.
   `comments` scope, as in the artifact chat's roster (`chat-roster.ts`), under an @alias (`role: 'agent'`, its id
   `acp_…`). A grant is offered by a `ref` that names it for this conversation only, never by its id.
 - Every read checks that an agent's grant is still unrevoked (`ACTIVE_CHAT_MEMBER`), so a revoked connection is out at
-  once, whatever path revoked it. A removed agent keeps its row (`disabled_at`), so history still names its id; its
+  once, whatever path revoked it. Revoking a connection (`revokeAgentToken`), disabling a user (`disableUser`) or
+  ending their sessions (`endUserSessions`) also sets `disabled_at` on the agent's rows, as for `artifact_chat_members`,
+  so its alias is free again. A removed agent keeps its row (`disabled_at`), so history still names its id; its
   alias is free again, but the same grant is not offered again (a new connection is), as in the artifact chat.
 - Routes, a signed-in browser session as above:
   - `GET /api/open-artifacts.conversation.participants?id=`: `self` (the owner's id), `participants` (the owner first,
@@ -71,7 +73,9 @@ Owner's decision, 24 Dec 2026, on issue #137.
     was no such current agent; the owner's id is a 400.
 - A send's `recipients` are participant ids (not aliases): 1 to 16 of the conversation's current participants, none of
   them the sender, duplicates counted once. An unknown, removed or revoked one, an empty list, or the sender refuses the
-  whole send (400); it is never stored for fewer recipients than it named. A send without `recipients` stores a
+  whole send (400); it is never stored for fewer recipients than it named. The write checks the recipients again in
+  the same statement, so one removed or revoked after the check refuses the send (400) and gets no receipt. A send
+  without `recipients` stores a
   message with no receipt, as before. The check (`resolveAccountConversationRecipients`) is the store's, for the MCP
   slice to reuse; it also refuses a sender who is not a participant (403).
 - Another account's conversation is a 404 on every roster route, and its grants are never offered.
@@ -84,8 +88,6 @@ Nothing else reads these tables yet. No MCP tool and no page uses them.
 
 - A create retried with the `request_id` of a conversation that was deleted since makes a new conversation: the delete
   frees the key with the row. Keeping the key (a tombstone) would answer such a retry instead; that is the owner's call.
-- A recipient removed between the check and the write of a send still gets its receipt. The delivery slice should read
-  receipts through the roster check, so such a receipt is never delivered.
 
 ## Next slices
 
