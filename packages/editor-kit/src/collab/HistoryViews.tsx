@@ -344,6 +344,7 @@ function CompareView<P>({ history, viewerId, bounds, renderWorld, renderOverlay,
                   <SelectInput
                     aria-label={`${SIDE_TITLE[side]} version`}
                     className="min-w-0 max-w-80 flex-1"
+                    truncate
                     value={String(n)}
                     placeholder={`Version ${n}`}
                     options={choices.map((version) => ({ value: String(version.n), label: versionLabel(version, viewerId) }))}

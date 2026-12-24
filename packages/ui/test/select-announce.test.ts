@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { createSelectAnnouncer, type AnnounceDocument, type AnnounceTrigger } from '../src/select-announce.ts';
+import { createSelectAnnouncer, selectOptionText, type AnnounceDocument, type AnnounceTrigger } from '../src/select-announce.ts';
 
 /** A node of the tiny DOM below: it knows its parent. */
 interface FakeNode {
@@ -91,5 +93,25 @@ describe('select announcements', () => {
     assert.equal(dom.regions()[0]?.textContent, 'B');
     dom.focusin();
     assert.equal(dom.regions().length, 0);
+  });
+});
+
+describe('selectOptionText', () => {
+  it('is the label when it is text, else the title, else the value', () => {
+    assert.equal(selectOptionText({ value: '2', label: 'Version 2 · Before the review · Today 9:24 AM · Agent' }), 'Version 2 · Before the review · Today 9:24 AM · Agent');
+    assert.equal(selectOptionText({ value: 'bold', label: { type: 'svg' }, title: 'Bold' }), 'Bold');
+    assert.equal(selectOptionText({ value: 'bold', label: { type: 'svg' } }), 'bold');
+    assert.equal(selectOptionText(undefined), '');
+  });
+});
+
+describe('a select that keeps its value on one line', () => {
+  const fields = readFileSync(join(import.meta.dirname, '..', 'src', 'fields.tsx'), 'utf8');
+
+  it('cuts the picked option with an ellipsis and keeps the whole text as the title, only when asked', () => {
+    assert.match(fields, /truncate\?: boolean;/);
+    assert.match(fields, /title=\{truncate \? text \|\| undefined : undefined\}/);
+    assert.match(fields, /<BaseSelect\.Value className=\{truncate \? 'min-w-0 truncate' : undefined\}>/);
+    assert.match(fields, /useSelectAnnouncement\(text\)/);
   });
 });
