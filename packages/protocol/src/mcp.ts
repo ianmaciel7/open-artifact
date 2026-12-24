@@ -154,6 +154,13 @@ export interface McpEndpoint {
 /** One JSON-RPC message → its answer (`null` for a notification). */
 export async function serveMcp(message: McpMessage, endpoint: McpEndpoint): Promise<McpReply | null> {
   const { id, method, params } = message ?? {};
+  // A tool call is a request, not a notification. Never run a tool that cannot return its result.
+  if (method === 'tools/call') {
+    if (id === undefined) return null;
+    if (typeof id !== 'string' && !(typeof id === 'number' && Number.isInteger(id))) {
+      return mcpError(-32600, 'tools/call requires a string or integer request id.', null);
+    }
+  }
   if (endpoint.modern && method !== 'initialize') {
     const era = requestEra(message, MCP_PROTOCOL_VERSIONS);
     if (era.era === 'modern') return serveModern(message, endpoint, era);
