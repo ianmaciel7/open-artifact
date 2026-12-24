@@ -711,7 +711,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal(saved.type, 'page');
     assert.deepEqual(saved.capabilities, { db: true, identity: true });
     // Nothing said of comments: whoever may comment still does, a viewer does not, and the page's script gets none.
-    for (const [who, role, comments] of [[ada, 'owner', true], [cam, 'commenter', true], [bob, 'viewer', false]] as const) {
+    for (const [who, role, comments] of [[ada, 'owner', true], [eve, 'editor', true], [bob, 'viewer', false]] as const) {
       const session = await sessionOf(page, user(who), role);
       assert.equal(session.comments.available, comments, role);
       assert.equal(session.grants.includes('comments'), false, role);
