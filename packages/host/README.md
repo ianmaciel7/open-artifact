@@ -495,10 +495,18 @@ has a role on that folder, else `null`.
   skipped without an error). `link.folders.stop` makes the folder restricted (no shares,
   links off) and forgets the keys of it and its subfolders. `link.folder.share` reads and changes the sharing of the
   caller's own folders as `folder.share` does.
+- **Hand-off notes** (`core/app/folder-notes.ts`, `folder_notes`). One plain text a folder (at most 4,000 code points), not
+  inherited. Written only by the folder's own owner and agents of theirs (not an admin): MCP `ArtifactFolders`
+  `set_note`, and the Link's `folder.note` (`GET ?id=[&all=1]`, `POST {id, text, follows}`; `link.hello` says
+  `features.folderNotes`; the `link` scope). `follows` names the current note (`none`: there is none), checked in the
+  statement that writes; another one there is 409 `folder_note_stale` with it in `current`. Whoever has a role on the
+  folder reads the current one; its owner the last 20 (`list_notes`). A text that plainly holds a credential is 400
+  `folder_note_secret`. Deleting the folder deletes them.
 - **Plugins.** The guards `folder.share` and `folder.move` (with `via`: `site` or `link`) and `folder.publish` (a linked
   computer's `link.folders`) ([Plugins](../../docs/plugins.md#guarded-actions)). A folder's sharing sends no
   `share.changed` or `share.invited` event; the audit log has `folder.create`, `folder.rename`, `folder.update`,
-  `folder.delete`, `folder.share`, `folder.join`, `folder.move`, `link.folders` and `link.folders.stop`.
+  `folder.delete`, `folder.share`, `folder.join`, `folder.move`, `folder.note` (never its text), `link.folders` and
+  `link.folders.stop`.
 - Cloudflare registers the same routes (`packages/host-cloudflare`).
 
 ## Getting artifacts onto the host

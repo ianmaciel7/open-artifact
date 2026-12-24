@@ -1143,7 +1143,8 @@ Every event also carries `event` (its name) and `at` (an ISO time). `artifact` i
 
 Library folders send no `share.changed` or `share.invited` event, and no invitation e-mail: those carry an artifact,
 and a folder's sharing is about a folder. A plugin that wants to know sees it in the `audit` event: `folder.create`,
-`folder.rename`, `folder.update` (a description or home page), `folder.delete` and `folder.join` (someone opened a
+`folder.rename`, `folder.update` (a description or home page), `folder.note` (a hand-off note written or cleared: its id,
+never its text), `folder.delete` and `folder.join` (someone opened a
 folder's link; the actor is a guest when they joined by name), `folder.share` (`detail` has the folder, its owner, what
 was asked: `access`, `members`, `links`, `reset`, `guests`, and `via`) and `folder.move` (written only for a move that
 changed who may open something, after it was done: `kind`, `id`, `from`, `to`, `gains`, `loses`). A linked computer's

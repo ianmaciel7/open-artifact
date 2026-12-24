@@ -772,6 +772,12 @@ export const FOLDER_ERRORS = {
   /** 400: a `description` that holds a character it cannot, or is too long ({@link folderDescription}). */
   descriptionInvalid: 'folder_description_invalid',
   instructionsInvalid: 'folder_instructions_invalid',
+  /** 400: a hand-off note that is too long or holds a character it cannot (`folder-notes.ts`). */
+  noteInvalid: 'folder_note_invalid',
+  /** 400: a hand-off note that plainly holds a credential. The error names its kind, never the text. */
+  noteSecret: 'folder_note_secret',
+  /** 409: the note the write follows is not the folder's now; the error's `current` is (`null`: there is none). */
+  noteStale: 'folder_note_stale',
   /**
    * 400: `refs` that are not a list of `{ artifact, role }`, a role not in {@link FOLDER_REF_ROLES}, an artifact named
    * twice, more than {@link FOLDER_REFS_MAX}, or a new reference to an artifact the library does not have.

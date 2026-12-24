@@ -441,6 +441,7 @@ folder id is `fld_` and 10 to 40 lowercase letters and digits.
 | `POST /api/open-artifacts.folders.move` | `{ kind: "artifact" \| "folder", id, to, from?, confirm?, publish? }` (`to`: a folder id, or `null` for the top level) | `{ kind, id, folderId, folder? }`: where it is now, and a moved folder as it is now |
 | `GET /api/open-artifacts.folders.suggestions?id=` | | `{ id, suggestions }`: the artifacts of the folder's source in no folder, newest first, each `{ id, title, type, updatedAt, source }` |
 | `POST /api/open-artifacts.folders.suggestions.dismiss` | `{ id, artifacts }` | `{ id, suggestions }`: those passed over are not suggested again |
+| `POST /api/open-artifacts.folders.note` | `{ id, site?, all? }`, or to write `{ id, site?, text, follows }` (`text` empty or `null` clears it; `follows`: the note's id, or `"none"`) | this computer's daemon only: the hand-off note of the person's folder on a site: `{ folder, folder_note?, folder_notes?, site, host }`. `id` is the folder's there, or that of a folder here shared there live. Not the folder's `checkpoint` |
 
 A `FolderView` is `{ id, name, parentId, path, createdAt, updatedAt, pinned, etag, shared, can, description?, home,
 source?, follow, suggested?, shares?, sharedBy?, ended? }`. `parentId` is `null` at the top level. `path` is the folders
@@ -531,6 +532,9 @@ Refusals are errors with the usual body `{ code, message }`:
 | `moved_elsewhere` | 409 | the `from` given is not where the item is now |
 | `folder_description_invalid` | 400 | the description is longer than 2,000 characters or not text |
 | `folder_instructions_invalid` | 400 | the instructions are longer than 8,000 characters or not text |
+| `folder_note_invalid` | 400 | the hand-off note is longer than 4,000 characters or not text |
+| `folder_note_secret` | 400 | the hand-off note plainly holds a credential |
+| `folder_note_stale` | 409 | the note `follows` names is not the one there now (with `current`, or `null` when there is none) |
 | `folder_home_invalid` | 400 | the home page is not an artifact directly in the folder |
 | `folder_shared` | 409 | `folders.delete` of a folder that is shared, or holds a shared folder |
 | `move_preview_required`, `move_preview_stale` | 409 | a move into or out of a shared folder, not confirmed (with `preview`) |

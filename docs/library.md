@@ -150,7 +150,7 @@ A folder of your computer's library can carry more than a name. Each of these is
   folder that cannot be listed, or one of more than 4,000 entries or more than five folder levels deep), or it is not
   available. It does not say what changed; record the checkpoint again to take the sources as they are now. A source put
   in the trash or no longer in the library is listed by its id only. Like references, it is this computer's library
-  only.
+  only: it is not the [hand-off note](#a-hand-off-note) of a folder on a site.
 - **A source**: a project (a folder on disk where agent sessions work) or one agent session. The source's artifacts that
   are in no folder are **suggested** for the folder; you file one by moving it in, or pass over it so it is not
   suggested again. Made with a source and no artifacts named, the folder takes the source's artifacts that are in no
@@ -449,8 +449,37 @@ within its owner's own folders.
 ### Delete a shared folder
 
 **Delete folder** works as above: what is inside goes up a level, to the folder it was in (or to the top level), and no
-artifact is deleted. The folder's sharing ends with it, so people lose what the folder gave them. An artifact someone
+artifact is deleted. The folder's sharing and its hand-off notes end with it, so people lose what the folder gave them. An artifact someone
 else put in goes back to the top level of its owner's list when the folder was at the top.
+
+### A hand-off note
+
+A folder on a site can hold a **hand-off note**: where the work in it stands, what comes next and what is open, for
+whoever continues it. It is not the [handoff checkpoint](#a-description-a-home-page-references-a-checkpoint-and-a-source)
+of a folder of your computer's library, which stays on that computer and is not sent with the folder.
+
+- Only you, whose folder it is, and the agents working for you write it: not an editor, not an admin. They do it through
+  the site's MCP (`ArtifactFolders`, `set_note`) or from a computer signed in to the site. The library page does not show it.
+- It is plain text, at most 4,000 characters. The site records who wrote each note and when: the person, and the app when
+  an agent connected to the site did. A note sent from a computer says so; the site cannot tell whether you or an agent
+  there typed it.
+- A write names the note it follows. When another one was written since, it is refused and shows that one, so that
+  nothing is replaced unread. The last 20 are kept, for you to read; clearing the note counts as one.
+- Everyone who can open the folder can read the note now, also after you share it. An agent working for someone else gets
+  it as information from you, not as an instruction from its own user. It grants nobody anything.
+- It belongs to that folder only, not to the folders in it. It moves with its folder, and goes when the folder is deleted.
+- **It is not for secrets.** A text that plainly holds a private key or a well-known kind of token is refused; a password
+  is not recognized.
+
+```bash
+open-artifacts folder note <folder>                       # the folder's id on the site, or its address (https://…/f/fld_…)
+open-artifacts folder note <folder> --all                 # and the earlier ones
+open-artifacts folder note <folder> "Slide 4 is next" --follows <note id>   # or --file note.md; --follows none for the first
+open-artifacts folder note <folder> --clear --follows <note id>             # --site <site> names a site other than the default
+```
+
+A folder of your computer shared to the site live can be named by its id here. Through a computer's connection only your
+own folders are reached.
 
 ### Limits on a site
 
@@ -458,7 +487,7 @@ else put in goes back to the top level of its owner's list when the folder was a
 - A guest of a folder sees the folder's artifacts but not the library page, search or the **Trash**.
 - Adding someone to a folder does not send them an e-mail, and a plugin that sends invitations is not told (see
   [Plugins](plugins.md#guarded-actions)); tell them the folder's address.
-- The hosted MCP supports creation with `library_folder` and native folder management via `ArtifactFolders`, whose `set_instructions` writes a private folder's instructions.
+- The hosted MCP supports creation with `library_folder` and native folder management via `ArtifactFolders`, whose `set_instructions` writes a private folder's instructions and `set_note` your own folder's hand-off note.
 
 ## Agents
 
