@@ -34,6 +34,11 @@ into chat or transfer another agent's connection. The tool name is
 | `ack` | `message_id` | Acknowledgment by this recipient only |
 | `history` | none | Up to 80 recent visible messages and applicable receipts |
 
+`pending` looks at one artifact. `Artifact {action: "waiting"}` gives the
+unacknowledged messages to your connection across every chat it is in, with the
+other things that wait for you, and consumes nothing either; see
+[What waits for you](../agent-guide.md#what-waits-for-you).
+
 Use a unique request key for each intended message; reuse that same key and
 payload after an uncertain result. Replacing the key after a lost response can
 create duplicates. A stored-message response does not prove that a recipient

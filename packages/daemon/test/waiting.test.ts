@@ -84,7 +84,9 @@ test('what waits for another session is not given, until that session is gone', 
 
   process.env.OPEN_ARTIFACTS_OWNER_GONE_MS = '0';
   try {
-    assert.ok(ids(await waiting(two, { url: theirs.url })).includes('t_theirs'), 'its session is gone: whoever writes it takes it over');
+    assert.deepEqual(ids(await waiting(two, { url: theirs.url })), [], 'a session never reported may still be there');
+    daemon.harnesses.remember(one);
+    assert.ok(ids(await waiting(two, { url: theirs.url })).includes('t_theirs'), 'its session is gone: what waits is left for the next one');
     assert.equal(daemon.store.get(artifactIdOf(theirs.url)!)?.owner?.session, 'one', 'and looking does not take it');
     assert.deepEqual(ids(await waiting({ ...two, harness: 'other-app' }, { url: theirs.url })), [], 'never across apps');
   } finally {
@@ -102,7 +104,7 @@ test('outside the workspace an artifact answers as one that is not there', async
 });
 
 test('a library folder gives its artifacts only, with its instructions; a published one is left to its site', async () => {
-  const folder = daemon.folders.create({ name: 'Box' });
+  const folder = daemon.folders.create('Box');
   daemon.folders.update(folder.id, { instructions: 'Only blue.' });
   const inside = await tool(one, { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Inside', open: 'never', library_folder: folder.id });
   put(inside.root, 'comments.json', comments(thread('t_in', '2026-01-01T00:00:00Z', 'pending')));

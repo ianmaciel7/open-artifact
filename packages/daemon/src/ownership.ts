@@ -105,13 +105,21 @@ export class Ownership {
    * Whether writing would make `writer`, which does not own the artifact, its owner: nobody's, or its session is gone
    * and `writer` is of the same harness and workspace.
    */
-  free(owner: SessionRef | null | undefined, writer: SessionRef): boolean {
+  private free(owner: SessionRef | null | undefined, writer: SessionRef): boolean {
     if (!writer.session || writer.harness === HOME_HARNESS) return false;
     if (!owner || !sessionKeyOf(owner)) return true;
     const hub = this.options.hub();
     const ownerWorkspace = owner.workspace ?? hub?.workspaceOf(owner) ?? null;
     const writerWorkspace = writer.workspace ?? hub?.workspaceOf(writer) ?? null;
     return writer.harness === owner.harness && !!ownerWorkspace && !!writerWorkspace && samePath(ownerWorkspace, writerWorkspace) && !this.present(owner);
+  }
+
+  /**
+   * Whether what waits in an artifact of `owner` may be shown to `reader`, another session: only once it is free for
+   * it, and `owner` was seen before. A session no hook or attach ever reported may well be there still.
+   */
+  leftFor(owner: SessionRef | null | undefined, reader: SessionRef): boolean {
+    return this.free(owner, reader) && (!owner || !sessionKeyOf(owner) || (this.options.hub()?.seenAt(owner) ?? null) !== null);
   }
 
   /**

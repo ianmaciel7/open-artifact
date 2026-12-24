@@ -470,7 +470,7 @@ export interface ToolsOptions {
   /** Cloud publishing (off when there is no remote: no artifact has a `remote`). */
   link?: LinkTools;
   /** Moves ownership when another session writes an artifact (`ownership.ts`). */
-  ownership?: Pick<Ownership, 'afterTool' | 'wrote' | 'free'>;
+  ownership?: Pick<Ownership, 'afterTool' | 'wrote' | 'leftFor'>;
   /**
    * A session became an artifact's owner by `adopt`: what was sent from it while no session owned it moves to that
    * session's inbox, so this call's result carries it (`WakeRouter.handOff`).
@@ -772,11 +772,11 @@ export class Tools {
     }
   }
 
-  /** Whether what waits in an artifact waits for this session: it is its own, or would be once it wrote there (`waiting.ts`). */
+  /** Whether what waits in an artifact waits for this session: it is its own, or left for it (`Ownership.leftFor`). */
   private waitsFor(caller: SessionRef): (record: ArtifactRecord) => boolean {
     const me = sessionKeyOf(caller);
     const inProject = this.projectScope(caller.workspace ? resolve(caller.workspace) : null);
-    return (record) => (!!me && !!record.owner && sessionKeyOf(record.owner) === me) || (inProject(record) && !!this.o.ownership?.free(record.owner, caller));
+    return (record) => (!!me && !!record.owner && sessionKeyOf(record.owner) === me) || (inProject(record) && !!this.o.ownership?.leftFor(record.owner, caller));
   }
 
   /** `waiting`: what waits for this session in its artifacts (`waiting.ts`): all of them, one, or a library folder's. */

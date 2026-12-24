@@ -3,7 +3,7 @@ name: open-artifacts
 description: Make and change Open Artifacts, live local pages the person views, edits, comments on and exports. Use when the person types `/open-artifacts <type> <what to make>`, or wants something to keep, change, comment on or present - a presentation, slide or pitch deck; app screens, a mockup, a landing page, a poster, flyer, graphic or design options; a design system or brand kit; a brainstorm or retro board, a flowchart or an architecture sketch; a spreadsheet, budget or tracker; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes; a short video, explainer, promo, motion graphics or GIF; a widget or mini game. Use also to keep or share a diagram you drew, or when a comment or request arrives from one of these pages. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type> <what to make>
 generated-by: open-artifacts 0.26.2
-etag: 9bf94888e59f25fc
+etag: fd700572e1b4cf46
 ---
 
 # Make an artifact: `/open-artifacts <type> <what to make>`
@@ -184,7 +184,8 @@ A library folder can hold instructions its owner wrote for every artifact in it.
 ## Later
 
 - To change an artifact made earlier, find it with `Artifact {action: "list"}` and change that one; do not make a
-  second artifact for a new version.
+  second artifact for a new version. `Artifact {action: "waiting"}` says what people left for you meanwhile (comments,
+  notes, questions for the person); reading an artifact shows it as `waiting_for_you`.
 - **Read before you change.** The person may have edited the artifact in its page. `list` marks such artifacts
   `changed`, `read` lists the files they touched in `changed_files`, and `notes` say so: read those files again
   before writing. When you write through the tools, pass the `sha256` you read as `if_match`

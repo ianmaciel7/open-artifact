@@ -3,7 +3,7 @@
  *
  * Every agent here works for the same person, so what separates them is whose artifact it is: comments go to the
  * session that owns it. An agent is given what waits in the artifacts that are its own, and in those of its project
- * that writing would make its own (nobody's, or whose session is gone: `Ownership.free`). What waits in another
+ * that are left for it (nobody's, or whose session is known to be gone: `Ownership.leftFor`). What waits in another
  * session's artifacts is that session's.
  *
  * It reads the artifact's own files (`comments.json`, `db/`): no type server is started, no page opened, nothing

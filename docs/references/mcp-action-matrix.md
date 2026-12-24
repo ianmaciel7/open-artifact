@@ -32,6 +32,7 @@ broken down here; their own descriptions list what they take.
 | --- | --- | --- | --- | --- |
 | `Artifact` | `quickstart` | yes | yes | Takes `intent`, `query`, `type`, `title`, `related`. |
 | `Artifact` | `list` | yes | yes | Takes `scope`, `type`, `query`, `limit`, `cursor`, `trashed`. Not in the local schema: `trashed`. |
+| `Artifact` | `waiting` | yes | yes | Takes `url`, `library_folder`, `limit`, `cursor`. |
 | `Artifact` | `publish` | yes | yes | Takes `type_url`, `title`, `library_folder`, `open`, `capabilities`, `idempotency_key` without `url`; `url`, `files`, `if_match`, `check`, `capabilities`, `package` with `url`. Not in the local schema: `idempotency_key`, `package`. Refuses `file_path`, `asset` (`invalid_argument`) with `url` (without `url` the error says the argument is not supported for this hosted action). Refuses `folder`, `location` (`invalid_argument`) without `url`. |
 | `Artifact` | `read` | yes | yes | Takes `type_url`, `path` without `url`; `url`, `path`, `paths`, `limit`, `cursor` with `url`. |
 | `Artifact` | `open` | yes | yes | Takes `url`, `panel`. Shows no page: returns `view_url` for the person (`opened: false`). |
@@ -45,7 +46,6 @@ broken down here; their own descriptions list what they take.
 | `Artifact` | `restore` | no (`unsupported`) | yes | Takes `url`. |
 | `Artifact` | `pin` | no (`unsupported`) | yes | Takes `url`. |
 | `Artifact` | `unpin` | no (`unsupported`) | yes | Takes `url`. |
-| `Artifact` | `waiting` | no (`unsupported`) | yes | Takes `url`, `library_folder`, `limit`, `cursor`. |
 | `Artifact` | `empty_trash` | no (`unsupported`) | yes, when the server can delete artifacts for good | Takes `plan`, `confirm`. Not in the local schema: `plan`, `confirm`. Without `plan`, a preview that deletes nothing; with the preview's `plan` and `confirm: true`, deletes exactly those trashed artifacts of the person for good, with a result for each. |
 | `Artifact` | `copy` | no (`unsupported`) | yes, when the server can copy artifacts | Takes `url`, `library_folder`, `title`, `copy_key`. Not in the local schema: `copy_key`. |
 | `ArtifactData` | `get` | yes | yes | Takes `url`, `path`, `collection`, `doc_id`. Refuses `out_file` (`unsupported`). |
@@ -127,7 +127,6 @@ error before anything runs, through MCP, `tools.call` and the command line alike
 | `Artifact` | `unpin` | (the action) | `unsupported` | unpin is not available on this computer's Open Artifacts: only a hosted server's MCP has it. Here the person unpins artifacts on the library page. | Tell the person: on this computer they do it themselves on the library page of Open Artifacts. |
 | `Artifact` | `restore` | (the action) | `unsupported` | restore is not available on this computer's Open Artifacts: only a hosted server's MCP has it. Here putting back a deleted artifact is the person's to do, with Undo on the library page. | Tell the person: on this computer they do it themselves on the library page of Open Artifacts. |
 | `Artifact` | `empty_trash` | (the action) | `unsupported` | empty_trash is not available on this computer's Open Artifacts: only a hosted server's MCP has it. Deleting for good is the person's to decide. | For a site's trash, open-artifacts trash empty [--site <site>] --dry-run previews it (you may run it); --confirm is the person's to run. |
-| `Artifact` | `waiting` | (the action) | `unsupported` | waiting is not available on this computer's Open Artifacts: only a hosted server's MCP has it. Here what people send you comes with your next call, as messages. | Artifact {action: "read", url} gives an artifact, and ArtifactComments {action: "read", url} its open comments. |
 | `Artifact` | `copy` | (the action) | `unsupported` | copy is not available on this computer's Open Artifacts: only a hosted server's MCP has it. Here the person makes a copy with Duplicate on the library page. | Tell the person: on this computer they do it themselves on the library page of Open Artifacts. |
 | `Artifact` | `list` | `trashed` | `unsupported` | trashed is not available on this computer's Open Artifacts: its list has no trash view, so nothing was listed. | Leave out trashed to list the artifacts that are not deleted. |
 | `Artifact` | `publish` | `package` | `unsupported` | package is not available on this computer's Open Artifacts: only a hosted server downloads a release archive. Nothing was written. | Write the files into the artifact's root with your own file tools, or pass them in files: {"<rel/path>": "<text>"}. |
