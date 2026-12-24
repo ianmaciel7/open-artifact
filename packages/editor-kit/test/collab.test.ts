@@ -233,12 +233,13 @@ describe('history controller', () => {
   });
 
   it('reads the newer side again when that version grows, and keeps an older answer from undoing it', async () => {
-    let changed = (): void => undefined;
+    let changed = (_event?: { n: number | null }): void => undefined;
+    let reads = 0;
     const held: Array<(text: string) => void> = [];
     let hold = false;
     let text = 'one';
-    const history = createHistory<string>({ loadPreview: (_h, n) => (n !== 5 ? Promise.resolve(`v${n}`) : hold ? new Promise<string>((resolve) => held.push(resolve)) : text ? Promise.resolve(text) : Promise.reject(new Error('half written'))) });
-    history.start({ list: async () => ({ canRestore: false }), onChange: (listener: () => void) => ((changed = listener), () => undefined) } as unknown as HistoryCapability);
+    const history = createHistory<string>({ loadPreview: (_h, n) => (n === 5 && reads++, n !== 5 ? Promise.resolve(`v${n}`) : hold ? new Promise<string>((resolve) => held.push(resolve)) : text ? Promise.resolve(text) : Promise.reject(new Error('half written'))) });
+    history.start({ list: async () => ({ canRestore: false }), onChange: (listener: typeof changed) => ((changed = listener), () => undefined) } as unknown as HistoryCapability);
     const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
     const after = () => history.store.getState().compared?.after.preview;
     await history.compare({ before: 2, after: 5 });
@@ -248,13 +249,20 @@ describe('history controller', () => {
     await settled();
     assert.equal(after(), 'two');
     hold = true;
-    changed();
-    changed();
-    held[1]!('four');
-    await settled();
+    // Writes that keep coming: one reading at a time, each shown, and one more for all that came meanwhile.
+    for (let i = 0; i < 5; i++) changed({ n: 5 });
+    assert.equal(held.length, 1);
     held[0]!('three');
     await settled();
+    assert.equal(after(), 'three');
+    assert.equal(held.length, 2);
+    held[1]!('four');
+    await settled();
     assert.equal(after(), 'four');
+    const before = reads;
+    changed({ n: 9 });
+    await settled();
+    assert.equal(reads, before, 'another version growing reads nothing again');
     // It grows while the pair is still loading: the later reading stays.
     const opening = history.compare({ before: 3, after: 5 });
     changed();

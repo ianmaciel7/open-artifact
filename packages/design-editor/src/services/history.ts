@@ -21,6 +21,9 @@ export interface VersionPreview {
   canvas: Canvas;
   /** Every file it had, as one text: another one when the newest version grew. */
   state: string;
+  /** The same of what its artboards draw with: styles, fonts, pictures (`parts`: and one another). */
+  assets: string;
+  parts: string;
   /** Artboard sources by project path. */
   boards: Record<string, string>;
 }
@@ -52,7 +55,8 @@ async function readVersion(history: HistoryCapability, n: number, files: FileLis
   paths.forEach((path, i) => {
     if (texts[i] != null) boards[path] = texts[i]!;
   });
-  return { n, state: JSON.stringify(files), canvas, boards };
+  const drawn = Object.entries(files).filter(([path]) => path.startsWith('project/') && path !== 'project/canvas.json');
+  return { n, state: JSON.stringify(files), assets: JSON.stringify(drawn.filter(([path]) => !path.endsWith('.dc.html'))), parts: JSON.stringify(drawn), canvas, boards };
 }
 
 /** The history store. */

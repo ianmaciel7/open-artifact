@@ -88,7 +88,8 @@ export function createHistory<P>(adapter: HistoryAdapter<P>): HistoryController<
   let capability: HistoryCapability | null = null;
   let request = 0;
   // The newest version still grows (its author's next writes join it): a comparison reads it again when it does.
-  let reread = 0;
+  let rereading: Promise<void> | null = null;
+  let again = false;
   let fresher: LoadedVersion<P> | null = null;
 
   const nothingShown = { previewing: null, preview: null, comparing: null, compared: null, unread: null, loading: false, error: null };
@@ -109,10 +110,10 @@ export function createHistory<P>(adapter: HistoryAdapter<P>): HistoryController<
   const rereadNewer = async (): Promise<void> => {
     const { comparing } = store.getState();
     if (!comparing || !capability) return;
-    const [pair, id, n] = [request, ++reread, comparing.after];
+    const [pair, n] = [request, comparing.after];
     try {
       const preview = await adapter.loadPreview(capability, n);
-      if (pair !== request || id !== reread) return;
+      if (pair !== request) return;
       fresher = { n, preview };
       const { compared, unread } = store.getState();
       if (compared) store.setState({ compared: { ...compared, after: fresher } });
@@ -121,6 +122,18 @@ export function createHistory<P>(adapter: HistoryAdapter<P>): HistoryController<
     } catch {
       // the next change reads it again
     }
+  };
+
+  /** One reading at a time, and one more when it changed meanwhile: writes that keep coming do not hold it back. */
+  const follow = (): void => {
+    again = true;
+    rereading ??= (async () => {
+      while (again) {
+        again = false;
+        await rereadNewer();
+      }
+      rereading = null;
+    })();
   };
 
   const controller: HistoryController<P> = {
@@ -136,9 +149,10 @@ export function createHistory<P>(adapter: HistoryAdapter<P>): HistoryController<
         );
       };
       refresh();
-      found.onChange(() => {
+      found.onChange((event) => {
         refresh();
-        void rereadNewer();
+        // Another version than the one shown there: what it holds is as it was.
+        if (typeof event?.n !== 'number' || event.n === store.getState().comparing?.after) follow();
       });
     },
     capability: () => capability,
