@@ -656,6 +656,36 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await waitShell("document.getElementById('devBody').textContent.includes('Half written')");
   });
 
+  it('closed while the list is read again after it: the comment sent does not come back in the next box, nor its card over a closed panel', T, async () => {
+    await inShell("(window.fetchBefore = window.fetch, window.fetch = async (url, init) => { const late = window.readHeld; if (init?.method !== 'POST' && String(url).includes('dev/notes') && late) { window.reading = true; await late; } return window.fetchBefore(url, init); }, true)");
+    const sendHeld = async words => {
+      await comment();
+      await ctx.page.type(words);
+      await inShell('(window.reading = false, window.readHeld = new Promise(go => { window.readGo = go; }), true)');
+      await ctx.page.press('Enter');
+      await waitShell('window.reading');
+    };
+    const release = async words => {
+      await inShell('(window.readGo(), window.readHeld = null, true)');
+      if (words) await waitShell(`document.getElementById('devBody').textContent.includes(${JSON.stringify(words)})`);
+      await sleep(400);
+    };
+    await sendHeld('Sent once');
+    await ctx.page.press('Escape');
+    await release('Sent once');
+    if (await inShell(deep(`return !!deep('${CARD}');`))) await ctx.page.press('Escape');
+    await comment();
+    assert.equal(await inShell(deep(`return deep('${BOX}').value;`)), '');
+    await ctx.page.press('Escape');
+    await sendHeld('Sent, then closed');
+    await press(await middle('#devClose'));
+    await release('');
+    await nothingOpen();
+    await inShell('(window.fetch = window.fetchBefore, true)');
+    await press(await middle('#devOpen'));
+    await waitShell("document.getElementById('devBody').textContent.includes('Sent, then closed')");
+  });
+
   it('the list drawn again leaves the focus where it was, and a card opened from it gives the focus back', T, async () => {
     await press(await middle('#devTab-notas'));
     await waitShell("!!document.querySelector('.dev-where')");
@@ -821,6 +851,11 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
       await ctx.page.type('Page two meanwhile');
       await landed('A note meanwhile and more');
       await typing('comments-ui', 'Page two meanwhile');
+      // A pin the person presses does open its card, and the page's comment keeps its words.
+      await inShell(`(${inHost('notes-ui', PIN)}.click(), true)`);
+      await waitShell(has('notes-ui', '[data-cds=CommentCard]'));
+      assert.equal(await inShell(`${inHost('comments-ui', '[data-cds=CommentComposer] textarea')}?.value`), 'Page two meanwhile and more');
+      await ctx.page.press('Escape');
       await ctx.page.press('Escape');
       await press(await middle('#devTab-notas'));
       await waitShell("['For everyone', 'For the agent'].every(t => document.getElementById('devBody').textContent.includes(t))");

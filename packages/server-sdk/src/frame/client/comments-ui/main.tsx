@@ -62,6 +62,8 @@ export interface FrameCommentsBridge {
   reveal(id: string): void;
   /** A pin was dragged to a viewport point: the page says what is there and the thread moves. */
   move?(id: string, at: { x: number; y: number }): void;
+  /** Whether the card of a comment just written opens (default: yes): the person may have gone on to something else. */
+  opensCreated?(): boolean;
   toast(text: string): void;
 }
 
@@ -252,6 +254,8 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
       dropped = '';
       const id = String(out.threadId);
       await bridge.refresh();
+      // …or closed while the list was read again after it.
+      dropped = '';
       // It is written whatever became of that read (failed, or overtaken by another): a box left open would send it twice.
       return threads.find((t) => t.id === id) ?? toThread({
         id,
@@ -314,6 +318,7 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     onModeChange: (on) => {
       if (!quiet) bridge.modeChanged(on);
     },
+    opensCreated: () => bridge.opensCreated?.() ?? true,
     noun: 'page',
     // The whole page: no pin; written from the "All comments" panel.
     wholeArtifact: () => WHOLE_PAGE,
@@ -344,7 +349,7 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
         else if (out?.threadId) {
           
           cardPoints.set(out.threadId, point);
-          base.store.getState().setActive(out.threadId);
+          if (bridge.opensCreated?.() ?? true) base.store.getState().setActive(out.threadId);
         } else bridge.toast(`Sent to ${bridge.agent().name}.`);
         return true;
       } catch (error) {

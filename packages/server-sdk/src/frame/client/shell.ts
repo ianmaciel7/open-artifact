@@ -1707,9 +1707,7 @@ type Any = any;
         activeChanged: (id) => {
           pushThreads();
           if (!id) return;
-          // One card on the page at a time: the Dev panel's gives way, as this one does to it. Not words being written
-          // there: a comment sent before can land meanwhile, and its card is a press on its pin away.
-          if (writingNote()) return closeCard();
+          // One card on the page at a time: the Dev panel's gives way (the words of a box are in the next one).
           notes.views?.close();
         },
         listChanged: (open) => setList(open),
@@ -1724,6 +1722,8 @@ type Any = any;
           toPage({ __open_artifacts_comments: true, op: 'reveal', id });
         },
         move: (id, at) => movePin(id, at),
+        // Not over a note being written since: it is a press on its pin away.
+        opensCreated: () => !writingNote(),
         toast,
       },
       
@@ -2190,7 +2190,7 @@ type Any = any;
     last: null as DevNotes | null,
     read: 0,
     took: 0,
-    /** The panel was closed with a comment on its way: its card does not open over the page. */
+    /** Since the last one was sent, the panel was closed or another place asked for: its card does not open by itself. */
     left: false,
     /** The note whose card was opened from the panel's list: the focus goes back there. */
     from: '',
@@ -2679,7 +2679,6 @@ type Any = any;
     // Over the whole page, it is not hidden by what was being done there.
     if (devNarrow()) setMode(false);
     dev.open = true;
-    notes.left = false;
     dev.stale.add(DEV_DUVIDAS).add(DEV_ANDAMENTO);
     layoutDev();
     dev.button.setAttribute('aria-expanded', 'true');
@@ -2703,7 +2702,7 @@ type Any = any;
    */
   function closeDev(refocus: boolean): void {
     if (!dev.open || !dev.panel || !dev.button) return;
-    notes.left = !!notes.spot?.sending;
+    notes.left = true;
     notes.from = '';
     setNoting(false);
     notes.views?.close();
@@ -3359,14 +3358,11 @@ type Any = any;
         refresh: refreshNotes,
         agent: () => ({ available: false, name: agentName() }),
         activeChanged: (id) => {
-          if (id && (notes.left || views?.draftText()?.trim())) {
-            notes.left = false;
-            return notes.views?.close();
-          }
           if (id) {
             // A pin pressed instead of a place: its card is what the person wanted.
             setNoting(false);
-            closeCard();
+            // The page's own card gives way, but not a comment with words in it.
+            if (!views?.draftText()?.trim()) closeCard();
           }
           layoutDev();
           tellNotes();
@@ -3386,6 +3382,7 @@ type Any = any;
           if (given && !views?.open()) refocusNotes();
         },
         reveal: (id) => tellNotes(id),
+        opensCreated: () => !notes.left && !views?.draftText()?.trim(),
         // Why it was not written is said in the box itself ({@link sendDevNote}).
         toast: () => {
           const said = noteSpot().said;
@@ -3417,6 +3414,7 @@ type Any = any;
   /** Writes the comment of the box on the page. Refused, the box stays, with its words and why. */
   async function writeSpot(arg: Any): Promise<{ threadId: string }> {
     const made = noteSpot();
+    notes.left = false;
     made.field.value = String(arg.text ?? '');
     made.place = notes.at;
     const id = await sendDevNote(made);
@@ -3438,7 +3436,7 @@ type Any = any;
     // Once the card, which has the focus, is gone.
     setTimeout(() => {
       const at = document.activeElement;
-      if (at && at !== document.body && at !== dev.panel) return;
+      if (notes.views?.open() || (at && at !== document.body && at !== dev.panel)) return;
       devRefocus({ key: `where:${id}`, caret: null });
     });
   }
@@ -3452,7 +3450,7 @@ type Any = any;
       if (!ready) return toast('A página ainda não abriu. Espere e tente de novo.');
       setMode(false);
       notes.from = '';
-      notes.left = false;
+      notes.left = true;
       notes.views?.close();
       // Not randomUUID, which a browser has only on https and localhost: a site may be on plain http in a local network.
       notes.nonce = randomId(20);
@@ -3651,6 +3649,7 @@ type Any = any;
   function showNote(id: string): void {
     setNoting(false);
     setMode(false);
+    notes.from = '';
     if (notes.views?.active() !== id) notes.views?.close();
     notes.from = id;
     if (!noteViews()?.reveal(id)) toast('Não foi possível mostrar o comentário na página.');
