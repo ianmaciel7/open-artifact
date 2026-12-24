@@ -575,6 +575,18 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE INDEX account_conversation_pending ON account_conversation_deliveries (recipient_id, message_id) WHERE ack_at IS NULL',
     ],
   },
+  {
+    version: 28,
+    name: 'account-conversation-members',
+    // The roster of an account conversation (#137): the agents the owner enrolled from the account's OAuth grants, as
+    // `artifact_chat_members` (migration 22) with `conversation_id` in place of `artifact_id`. The owner is not a row:
+    // they are always a participant, by their user id. A removed agent keeps its row (`disabled_at`), so history still
+    // names it; its alias is free again. New table only.
+    statements: [
+      'CREATE TABLE account_conversation_members (conversation_id TEXT NOT NULL, participant_id TEXT NOT NULL, alias TEXT NOT NULL, label TEXT NOT NULL, user_id TEXT NOT NULL, client_id TEXT NOT NULL, grant_id TEXT NOT NULL, disabled_at TEXT, created_at TEXT NOT NULL, PRIMARY KEY (conversation_id, participant_id), UNIQUE (conversation_id, user_id, grant_id))',
+      'CREATE UNIQUE INDEX account_conversation_alias ON account_conversation_members (conversation_id, alias COLLATE NOCASE) WHERE disabled_at IS NULL',
+    ],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

@@ -8,11 +8,16 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import {
+  accountConversationCandidates,
+  addAccountConversationParticipant,
   appendAccountConversationMessage,
   createAccountConversation,
   deleteAccountConversation,
   listAccountConversationMessages,
+  listAccountConversationParticipants,
   listAccountConversations,
+  removeAccountConversationParticipant,
+  resolveAccountConversationRecipients,
 } from '../src/core/catalog/account-conversations.ts';
 import { Catalog } from '../src/core/catalog/catalog.ts';
 import { openSqlite } from '../src/node/sqlite.ts';
@@ -172,5 +177,90 @@ describe('account conversations in the host database', () => {
     await append(ada, id, 'b', 'ada-clock-b');
     const { items } = await listAccountConversationMessages(driver, { userId: ada, conversationId: id, limit: 1 });
     assert.deepEqual(items.map((m) => m.text), ['b']);
+  });
+  // The roster (third slice): the owner, always, and agents enrolled from the account's own OAuth grants.
+  const resource = 'https://app.example/mcp';
+  let grants = 0;
+  /** An unrevoked OAuth grant of the account for this host's MCP resource, as the code flow leaves it. */
+  const grant = async (userId: string, name: string, scopes: string[] = ['comments']): Promise<string> => {
+    const id = `tok_roster_${++grants}`;
+    const at = now().toISOString();
+    await driver.run("INSERT INTO oauth_clients (id, name, redirect_uris, created_at) VALUES (?, ?, '[]', ?)", [`client-${id}`, name, at]);
+    await driver.run('INSERT INTO agent_tokens (id, user_id, label, scopes, token_hash, refresh_hash, created_at, access_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, userId, name, JSON.stringify(scopes), `hash-${id}`, `refresh-${id}`, at, '2099-01-01T00:00:00.000Z']);
+    await driver.run('INSERT INTO oauth_grants (token_id, client_id, user_id, resource, created_at) VALUES (?, ?, ?, ?, ?)', [id, `client-${id}`, userId, resource, at]);
+    return id;
+  };
+  const roster = (userId: string, conversationId: string) => listAccountConversationParticipants(driver, { userId, conversationId });
+  const candidates = (userId: string, conversationId: string) => accountConversationCandidates(driver, { userId, conversationId, resource }, now);
+  const add = async (userId: string, conversationId: string, label: string, alias: string) => {
+    const ref = (await candidates(userId, conversationId)).find((c) => c.label === label)?.ref ?? 'no-such-connection';
+    return addAccountConversationParticipant(driver, { userId, conversationId, resource, connection: ref, alias }, now);
+  };
+  const recipients = (userId: string, conversationId: string, ids: unknown, senderId = userId) =>
+    resolveAccountConversationRecipients(driver, { userId, conversationId, senderId, recipients: ids });
+
+  it('the owner is always a participant and cannot be removed; agents join from the account’s own grants and leave', async () => {
+    const { id } = await conversation(ada, 'ada-roster');
+    assert.deepEqual(await roster(ada, id), [{ id: ada, role: 'owner', alias: null, label: 'Ada' }], 'the owner, by their user id');
+    await assert.rejects(removeAccountConversationParticipant(driver, { userId: ada, conversationId: id, participantId: ada }, now), status(400));
+    await grant(ada, 'Claude');
+    await grant(ada, 'Reader', ['artifacts.read']);
+    await grant(bob, 'Bob App');
+    assert.deepEqual((await candidates(ada, id)).map((c) => c.label), ['Claude'], 'only this account’s grants that may chat (the comments scope)');
+    await assert.rejects(add(ada, id, 'Claude', '1bad'), status(400), 'a malformed alias');
+    await assert.rejects(add(ada, id, 'Reader', 'reader'), status(400), 'a grant without the comments scope');
+    await assert.rejects(add(ada, id, 'Bob App', 'bob'), status(400), 'another account’s grant');
+    const claude = await add(ada, id, 'Claude', 'Claude');
+    assert.match(claude.id, /^acp_/);
+    assert.deepEqual({ ...claude, id: '' }, { id: '', role: 'agent', alias: 'Claude', label: 'Claude' });
+    assert.deepEqual((await roster(ada, id)).map((p) => p.id), [ada, claude.id]);
+    assert.deepEqual(await candidates(ada, id), [], 'an enrolled grant is no longer offered');
+    await grant(ada, 'Other');
+    await assert.rejects(add(ada, id, 'Other', 'claude'), status(409), 'an alias is taken whatever its case');
+    await assert.rejects(removeAccountConversationParticipant(driver, { userId: ada, conversationId: id, participantId: 7 as unknown as string }, now), status(400));
+    assert.deepEqual(await removeAccountConversationParticipant(driver, { userId: ada, conversationId: id, participantId: claude.id }, now), { removed: true });
+    assert.deepEqual(await removeAccountConversationParticipant(driver, { userId: ada, conversationId: id, participantId: claude.id }, now), { removed: false }, 'a retried remove changes nothing');
+    assert.deepEqual((await roster(ada, id)).map((p) => p.id), [ada]);
+    assert.ok((await add(ada, id, 'Other', 'claude')).id, 'a removed participant frees its alias');
+  });
+
+  it('only the owning account reads or changes a conversation’s participants', async () => {
+    const { id } = await conversation(ada, 'ada-roster-private');
+    await grant(ada, 'Private');
+    const agent = await add(ada, id, 'Private', 'Private');
+    await assert.rejects(roster(bob, id), status(404));
+    await assert.rejects(candidates(bob, id), status(404));
+    await assert.rejects(addAccountConversationParticipant(driver, { userId: bob, conversationId: id, resource, connection: 'x', alias: 'bob' }, now), status(404));
+    await assert.rejects(removeAccountConversationParticipant(driver, { userId: bob, conversationId: id, participantId: agent.id }, now), status(404));
+    await assert.rejects(recipients(bob, id, [agent.id]), status(404));
+    const theirs = await conversation(bob, 'bob-roster');
+    assert.deepEqual((await candidates(bob, theirs.id)).map((c) => c.label), ['Bob App'], 'Bob is offered only his own grants');
+    await assert.rejects(recipients(bob, theirs.id, [agent.id]), status(400), 'a participant of another conversation is unknown here');
+    assert.deepEqual((await roster(ada, id)).map((p) => p.id), [ada, agent.id], 'Bob’s tries changed nothing');
+  });
+
+  it('recipients must be current participants other than the sender', async () => {
+    const { id } = await conversation(ada, 'ada-recipients');
+    const token = await grant(ada, 'Helper');
+    const helper = await add(ada, id, 'Helper', 'Helper');
+    assert.deepEqual(await recipients(ada, id, [helper.id, helper.id]), [helper.id], 'duplicates count once');
+    assert.deepEqual(await recipients(ada, id, [ada], helper.id), [ada], 'an agent may address the owner');
+    await assert.rejects(recipients(ada, id, [helper.id], 'acp_stranger'), status(403), 'the sender must take part too');
+    for (const bad of [[], 'x', [7], ['acp_unknown'], [ada], Array.from({ length: 17 }, () => helper.id)]) {
+      await assert.rejects(recipients(ada, id, bad), status(400), JSON.stringify(bad));
+    }
+    await driver.run('UPDATE agent_tokens SET revoked_at = ? WHERE id = ?', [now().toISOString(), token]);
+    assert.deepEqual((await roster(ada, id)).map((p) => p.id), [ada], 'a revoked grant is out at once');
+    await assert.rejects(recipients(ada, id, [helper.id]), status(400));
+  });
+
+  it('a delete takes the conversation’s participants with it', async () => {
+    const { id } = await conversation(ada, 'ada-roster-delete');
+    await grant(ada, 'Gone');
+    await add(ada, id, 'Gone', 'Gone');
+    await deleteAccountConversation(driver, { userId: ada, conversationId: id });
+    const left = await driver.get<{ n: number }>('SELECT COUNT(*) AS n FROM account_conversation_members WHERE conversation_id = ?', [id]);
+    assert.equal(Number(left?.n), 0);
   });
 });
