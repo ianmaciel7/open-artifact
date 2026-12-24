@@ -328,9 +328,16 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     await sleep(500);
     assert.equal((await ctx.browser.tabs()).length, windows, 'no other window');
     assert.deepEqual(await own.evaluate("[!!document.getElementById('devPanel'), document.URL]"), [true, 'about:blank']);
+    // The Chat pane may be open beside the page meanwhile; the panel that comes back takes its place, and stays.
+    await inBar(`(${BAR}.nextElementSibling.click(), true)`);
+    await sleep(300);
+    assert.equal(await inBar(`${BAR}.nextElementSibling.getAttribute('aria-expanded')`), 'true');
     await own.evaluate("document.getElementById('devClose').click()").catch(() => {});
     await waitShell("!!document.getElementById('devPanel') && !document.getElementById('devPanel').hidden");
+    await sleep(500);
+    assert.equal(await panelOpen(), true);
     assert.equal(await barExpanded(), 'true');
+    assert.equal(await inBar(`${BAR}.nextElementSibling.getAttribute('aria-expanded')`), 'false');
     assert.equal((await ctx.browser.tabs()).length, windows - 1);
   });
 

@@ -283,11 +283,13 @@ export function showDev(open: boolean, pointer = false): void {
 /**
  * Keeps the Dev panel and the Chat pane from being open together, each of which takes its room from the page: the Chat
  * pane opening closes the panel. A panel that opens without the button only came back with the page, as it was left:
- * it closes a Chat pane that opened by itself, and gives way to one the person (or the address) opened.
+ * it closes a Chat pane that opened by itself, and gives way to one the person (or the address) opened. One that comes
+ * back from a window of its own, where the Chat pane could be open too, was brought back by the person: it has the room.
  */
 function keepOneOpen(state: ReturnType<typeof useShell.getState>, before: ReturnType<typeof useShell.getState>): void {
   // With no bar the Chat pane is not drawn, whatever the store says of it.
   if (state.barHidden || !state.askOpen || !state.report.dev?.open) return;
+  if (before.askOpen && before.report.dev?.window) return state.setAskOpen(false);
   if (!before.askOpen || state.askByPerson) {
     // Once for each of the two that opened, not for every report meanwhile.
     if (!before.askOpen || !before.report.dev?.open) command({ cmd: 'dev', open: false });

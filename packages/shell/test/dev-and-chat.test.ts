@@ -95,6 +95,14 @@ describe('the Dev panel and the Chat pane: one at a time', () => {
     assert.deepEqual(devCommands(), [true, true], 'and the page is asked for its panel');
   });
 
+  it('a panel that comes back from its own window has the room: the Chat pane opened meanwhile closes, not the panel', () => {
+    useShell.getState().setReport({ dev: { open: false, window: `dev-${'a'.repeat(20)}` } });
+    useShell.getState().setAskOpen(true, { byPerson: true });
+    report(true);
+    assert.equal(useShell.getState().askOpen, false);
+    assert.deepEqual(devCommands(), []);
+  });
+
   it('the Chat pane opening closes an open panel, once, and leaves a closed one alone', () => {
     report(false);
     useShell.getState().setAskOpen(true, { byPerson: true });
