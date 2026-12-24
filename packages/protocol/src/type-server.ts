@@ -226,10 +226,21 @@ export const ARCHIVE_CONTENT_TYPE = 'application/zip';
 /**
  * Reserved action names a server with `actions: true` may implement; the
  * daemon uses them for the ArtifactData and ArtifactComments tools when the
- * server owns those stores. Other names are the type's own (`check`,
+ * server owns those stores (`open-artifacts.tasks.*`: the artifact's tasks, `tasks.ts`). Other names are the type's own (`check`,
  * `upload`…). An unknown name answers 404 `unknown_action`.
  */
-export const RESERVED_ACTIONS = ['open-artifacts.db.read', 'open-artifacts.db.write', 'open-artifacts.comments.read', 'open-artifacts.comments.reply', 'open-artifacts.comments.resolve'] as const;
+export const RESERVED_ACTIONS = [
+  'open-artifacts.db.read',
+  'open-artifacts.db.write',
+  'open-artifacts.comments.read',
+  'open-artifacts.comments.reply',
+  'open-artifacts.comments.resolve',
+  'open-artifacts.tasks.list',
+  'open-artifacts.tasks.create',
+  'open-artifacts.tasks.comment',
+  'open-artifacts.tasks.finish',
+  'open-artifacts.tasks.reopen',
+] as const;
 
 /** A reserved action name. */
 export type ReservedAction = (typeof RESERVED_ACTIONS)[number];
@@ -315,6 +326,8 @@ export interface TypeApiArtifact {
   read_only?: boolean;
   type_release?: string | null;
   type_version?: string | null;
+  /** The artifact is published to a site, which holds it: what only its server writes (its tasks) is read here, and changed there. */
+  published?: true;
 }
 
 /** `POST /api/open-artifacts.type.wake`. */

@@ -2,7 +2,7 @@
  * What of an artifact folder goes to the share service: the manifest of one revision (the protocol's `share.ts`).
  *
  * The folder as the export archive carries it (`archiveIncludes`, the protocol's mirror of the archive's own rule: no
- * `_agent/`, no temp files or junk), minus the version history (`history/`) and the comments (`comments.json`), and
+ * `_agent/`, no temp files or junk), minus the version history (`history/`) and the comments (`comments.json`) and tasks (`_tasks.json`), and
  * the Dev panel's notes (`db/dev_notes/`, the owner's own) with the pictures only they use, and with no dot file at all (`.artifact.json`, `.gitignore` and a Doc's `doc/.sessions.json` included: the service
  * refuses a path step that starts with a dot, and writes what the viewer needs itself). Symbolic links are not
  * followed, as the archive does not follow them.
@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
-import { BLOB_RECORD_MEDIA_TYPES, archiveIncludes, blobFileNames, devNotePhotoIds, isDevNotesPath, mediaTypeOf, uploadIdOfPath, webSharePathKey, webSharePathProblem, type WebShareLeftOut, type WebShareManifestFile } from '@openartifactsai/protocol';
+import { BLOB_RECORD_MEDIA_TYPES, archiveIncludes, blobFileNames, devNotePhotoIds, isDevNotesPath, isTasksPath, mediaTypeOf, uploadIdOfPath, webSharePathKey, webSharePathProblem, type WebShareLeftOut, type WebShareManifestFile } from '@openartifactsai/protocol';
 
 /** The most paths {@link WebShareLeftOut.unservable} names. */
 const UNSERVABLE_KEEP = 50;
@@ -147,8 +147,9 @@ export function listSharedFiles(root: string, cache: HashCache = new Map()): Sha
         leftOut.history += count(full);
         continue;
       }
-      if (!rel && entry.name === 'comments.json') {
-        leftOut.comments = entry.isFile();
+      if (!rel && (entry.name === 'comments.json' || isTasksPath(entry.name))) {
+        // The tasks are words about the work, as the comments are: no share carries them.
+        leftOut.comments ||= entry.isFile();
         continue;
       }
       // What no export carries, and every dot file (the service refuses a step that starts with a dot).

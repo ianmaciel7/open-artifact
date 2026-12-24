@@ -34,7 +34,8 @@
  * loopback listener `listen()` opens, behind the Bearer secret.
  */
 
-import { ARTIFACT_ID, DATA_REFRESH_ACTION, SHELL_PARAMS, shellComputer, shellPath, type ShellBoot } from '@openartifactsai/protocol';
+import { runTaskAction, TaskStore } from '@openartifactsai/server-sdk/tasks';
+import { ARTIFACT_ID, DATA_REFRESH_ACTION, SHELL_PARAMS, TASKS_ACTION_PREFIX, shellComputer, shellPath, type ShellBoot } from '@openartifactsai/protocol';
 import { refreshDataSnapshot } from './data.ts';
 import { groupUploadRecord, prepareSystemUpload, systemUploadLimit } from './design-system-upload.ts';
 import type { StoredBlob } from './store.ts';
@@ -1850,7 +1851,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
   /* ---------------------------------------------------------------------- */
 
   /**
-   * The reserved `open-artifacts.db.*` / `open-artifacts.comments.*` actions (ArtifactData and
+   * The reserved `open-artifacts.db.*` / `open-artifacts.comments.*` / `open-artifacts.tasks.*` actions (ArtifactData and
    * ArtifactComments). `open-artifacts.db.*` is answered by db-backed types,
    * `open-artifacts.comments.*` by every type that keeps comments; the open artifact's
    * host is used so its pages hear about the agent's writes.
@@ -1863,9 +1864,19 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     if (open) requireAuthorized(open);
     const type = open?.type ?? (await detectType(root));
     if (!type || !hosted.has(type)) throw new HttpError(404, 'unknown_action', `No action ${name}: this type keeps no document store.`);
+    const args = body.args && typeof body.args === 'object' ? body.args : {};
+    if (name.startsWith(TASKS_ACTION_PREFIX)) {
+      // Every type's: they are the artifact's, beside whatever store its type keeps.
+      try {
+        const out = runTaskAction(new TaskStore(root, { lock: commentLock }), name, args);
+        if (out) return sendJson(res, 200, out);
+      } catch (error) {
+        throw toHttpError(error);
+      }
+      throw new HttpError(404, 'unknown_action', `No action ${name}.`);
+    }
     if (name.startsWith('open-artifacts.comments.') && !TYPES[type].comments) throw new HttpError(404, 'unknown_action', `No action ${name}: this type has no comments.`);
     if (!name.startsWith('open-artifacts.comments.') && TYPES[type].store !== 'db') throw new HttpError(404, 'unknown_action', `No action ${name}: this type keeps no document store.`);
-    const args = body.args && typeof body.args === 'object' ? body.args : {};
     const host = open?.db ?? new DbHost({ root, documents: TYPES[type].store === 'db', ...(TYPES[type].writesProblem ? { writesProblem: TYPES[type].writesProblem } : {}), viewerName: ownerOf(open?.id ?? opened?.id).name, commentLock, emit: () => undefined, log });
     if (name === DATA_REFRESH_ACTION) return sendJson(res, 200, await refreshData(type, host, open, args));
     const run = () => host.runReserved(name, args);

@@ -697,7 +697,7 @@ export interface WebShareEnded {
 export interface WebShareLeftOut {
   /** Files of the version history (`history/`). */
   history: number;
-  /** `comments.json` is there (comments are not shared). */
+  /** `comments.json` or `_tasks.json` is there (comments and tasks are not shared). */
   comments: boolean;
   /** Files of the Dev panel's notes (`db/dev_notes/`), when there are any; the pictures only they use stay too. */
   notes?: number;
