@@ -1572,7 +1572,7 @@ type Any = any;
       exports: exportItems().length > 0,
       ...snapshotChrome(snap),
       // Only where the Dev panel is this viewer's: the Shell's bar then has its button.
-      ...(devShown() ? { dev: { open: dev.open && !dev.win, ...(dev.win ? { window: true } : {}), ...(devTotal() ? { waiting: devTotal() } : {}) } } : {}),
+      ...(devShown() ? { dev: { open: dev.open && !dev.win, ...(dev.win ? { window: dev.win.name } : {}), ...(devTotal() ? { waiting: devTotal() } : {}) } } : {}),
     };
     if (shellPrints()) report.formats = [{ format: SHELL_PRINT }];
     dev.reported = devReported();
@@ -2826,7 +2826,8 @@ type Any = any;
     let win: Window | null = null;
     try {
       const size = (most: number, there: unknown): number => (typeof there === 'number' && there > 0 ? Math.min(most, there) : most);
-      win = window.open('', '', `popup,width=${size(DEV_WINDOW.width, window.screen?.availWidth)},height=${size(DEV_WINDOW.height, window.screen?.availHeight)}`);
+      // Named, so the outer Shell can bring it to the front ({@link frontDev}); by a name no page can guess.
+      win = window.open('', `dev-${randomId(20)}`, `popup,width=${size(DEV_WINDOW.width, window.screen?.availWidth)},height=${size(DEV_WINDOW.height, window.screen?.availHeight)}`);
     } catch {
       // refused: said below
     }
@@ -2870,7 +2871,11 @@ type Any = any;
     dev.panel.focus();
   }
 
-  /** The panel's window comes to the front. Gone without a word (its process ended), the panel is beside the page. */
+  /**
+   * The panel's window comes to the front. Chrome does that only for the document that was pressed: for a press on the
+   * outer Shell's bar the Shell does it itself, by the window's name (`report.dev.window`). Gone without a word (its
+   * process ended), the panel is beside the page.
+   */
   function frontDev(): void {
     if (dev.win?.closed) dockDev(true);
     else dev.win?.focus();

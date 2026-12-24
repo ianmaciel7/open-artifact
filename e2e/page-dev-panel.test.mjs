@@ -313,6 +313,27 @@ describe("the Dev panel of a page's frame", { skip: skip() }, () => {
     await ctx.page.cdp('Emulation.clearDeviceMetricsOverride');
   });
 
+  it('in a window of its own the bar’s button brings that window forward, the same one, and its own button docks it again', T, async () => {
+    const at = await barPoint();
+    if (!(await panelOpen())) await ctx.page.click(at.x, at.y);
+    await waitShell("!!document.getElementById('devAway') && !document.getElementById('devPanel').hidden");
+    const away = await shellPoint('#devAway');
+    await ctx.page.click(away.x, away.y);
+    const own = await ctx.browser.popup();
+    assert.ok(await ctx.page.waitFor(`window === top && /another window/.test(${BAR}.title)`, 5000), 'the bar’s button does not say where the panel is');
+    assert.equal(await barExpanded(), 'false');
+    const windows = (await ctx.browser.tabs()).length;
+    // That it is then in front of the others is not asked: without a screen every window is.
+    await ctx.page.click(at.x, at.y);
+    await sleep(500);
+    assert.equal((await ctx.browser.tabs()).length, windows, 'no other window');
+    assert.deepEqual(await own.evaluate("[!!document.getElementById('devPanel'), document.URL]"), [true, 'about:blank']);
+    await own.evaluate("document.getElementById('devClose').click()").catch(() => {});
+    await waitShell("!!document.getElementById('devPanel') && !document.getElementById('devPanel').hidden");
+    assert.equal(await barExpanded(), 'true');
+    assert.equal((await ctx.browser.tabs()).length, windows - 1);
+  });
+
   it('a page with no `duvidas` has the Dev button all the same (a note can be written), and its panel closed', T, async () => {
     const plain = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.daemon.store.require(ctx.plainUrl).id}`, { ready: `${IN_PAGE} && !!document.getElementById('save')`, ignore: [/favicon\.ico/] });
     await sleep(500);

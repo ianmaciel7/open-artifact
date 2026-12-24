@@ -232,7 +232,7 @@ interface Shell {
   /** A message from the outer Shell. */
   fromOuter(m: Record<string, unknown>): void;
   /** The `dev` of the last report sent to the outer Shell (`undefined`: the report names no panel). */
-  reportedDev(): { open: boolean; window?: boolean; waiting?: number } | undefined;
+  reportedDev(): { open: boolean; window?: string; waiting?: number } | undefined;
   button(): El | undefined;
   panel(): El | undefined;
   /** The document element: what the shell sets on it (the room the panel takes). */
@@ -322,6 +322,7 @@ function popupOf(asked: unknown[]): Popup {
     focused: 0,
     win: {
       document: doc,
+      name: asked[1],
       closed: false,
       innerWidth: 1280,
       addEventListener: listen(on.win),
@@ -2974,7 +2975,8 @@ describe('the Dev panel in a browser window of its own', () => {
     assert.equal(dock(shell), '420px');
     away.click();
     const popup = shell.popups[0]!;
-    assert.deepEqual(popup.asked, ['', '', 'popup,width=1280,height=700'], 'no address, so nothing of the page’s own is in it; no taller than the screen');
+    assert.deepEqual([popup.asked[0], popup.asked[2]], ['', 'popup,width=1280,height=700'], 'no address, so nothing of the page’s own is in it; no taller than the screen');
+    assert.match(String(popup.asked[1]), /^dev-\w{20}$/, 'a name no page can guess');
     assert.equal(shell.panel(), undefined, 'no longer in the page’s window');
     assert.equal(popup.panel(), panel, 'the same element, not another');
     assert.equal(panel.byClass('dev-ask')[0], row, 'with what was drawn in it');
@@ -3069,14 +3071,14 @@ describe('the Dev panel in a browser window of its own', () => {
     assert.deepEqual(shell.answers, []);
   });
 
-  it('the bar’s button is told, brings the window to the front, and opens no second one', async () => {
+  it('the bar is told the window’s name, to bring it to the front; pressed, no second one is opened', async () => {
     const shell = await innerShell({ dev: { duvidas: true }, duvidas: pagesOf(() => [ask(1)], 50), outer: { draws: BAR } });
     await shell.until(() => shell.reportedDev()?.waiting === 1, 'the report');
     shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true });
     const panel = shell.panel()!;
     by(panel, 'devAway').click();
     const popup = shell.popups[0]!;
-    assert.deepEqual(shell.reportedDev(), { open: false, window: true, waiting: 1 });
+    assert.deepEqual(shell.reportedDev(), { open: false, window: popup.win.name, waiting: 1 });
     shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev', open: true });
     shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'dev' });
     assert.equal(popup.focused, 2);
