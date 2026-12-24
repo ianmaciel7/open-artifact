@@ -4,6 +4,7 @@
 // (the "Release marker" job of ci.yml and ci-windows.yml), and the gate reads the markers with `git ls-remote`. The public
 // GitHub API is the second source. It cannot be the only one: without a token GitHub allows 60 requests an hour from an
 // address, and build machines share addresses, so it often answers nothing but 403.
+// Git reads are not API requests. GitHub limits anonymous ones too, without saying at what number.
 //
 // The rules: a "no" from either source ends the release at once; a "yes" for both workflows from either source passes;
 // a missing marker or a source that cannot be read is not an answer, and the gate asks again until its deadline.
