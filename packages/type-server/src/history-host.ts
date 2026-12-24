@@ -56,6 +56,9 @@ import { ArtifactStore, PROJECT_DIR, pagePathProblem, writeAtomic } from './stor
 /** Prefix of a db document's history path. */
 const DOC_PREFIX = `${DB_DIR}/`;
 
+/** A page file of a version: `_api/history/tree/<n>/project/<path>`. */
+const TREE_ROUTE = new RegExp(`^${API.historyTree}/(\\d{1,9})/(${PROJECT_DIR}/.+)$`, 's');
+
 /** Whether the history tracks a document (path without `db/`); absent: every document. */
 export type DocFilter = (path: string) => boolean;
 
@@ -314,6 +317,23 @@ export class HistoryHost {
     const version = Number.isInteger(n) ? this.history.version(n) : undefined;
     if (!version) throw new HttpError(404, 'not_found', `There is no version ${url.searchParams.get('n') ?? ''} (it may be too old to keep).`);
     return version;
+  }
+
+  /**
+   * The page file a `_api/history/tree/<n>/project/…` address names, as version `n` left it; `null` for any other
+   * route. Never the current file in its place: what that version did not have is `not_found`.
+   */
+  treeFile(route: string): { path: string; bytes: Buffer; sha256: string } | null {
+    const match = TREE_ROUTE.exec(route);
+    if (!match) return null;
+    const n = Number(match[1]);
+    const path = match[2]!;
+    const state = this.history.stateAt(n);
+    if (!state) throw new HttpError(404, 'not_found', `There is no version ${n} (it may be too old to keep).`);
+    const sha = state.get(path);
+    const bytes = sha ? this.history.read(sha) : null;
+    if (!sha || !bytes) throw new HttpError(404, 'not_found', `${path} did not exist after version ${n}.`);
+    return { path, bytes, sha256: sha };
   }
 
   /** Answers a `_api/history*` route; `false` for any other route. */

@@ -173,6 +173,10 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
   - a rectangle drawn over a row of an `sc-for` list while editing the artboard goes outside the repeat and shows once; Shift-drawn rectangles on the canvas at a fractional zoom are square. Before, the drawing went into the row's template and showed in every row, and a square could come out a pixel off;
   - "8 16" typed in the Padding field says "Nothing changed. Padding takes a number in px.", and "1,5" in Line height says "Nothing changed. Line height takes a number only."; the file stays as it was. Before, the space and the comma were dropped, so they were written as 816 px and 15.
 
+**Design history** (`design-history-compare.test.mjs`)
+
+- An earlier version of a design is drawn with its own styles, tokens and pictures when only those files changed, and two versions show side by side, or one above the other in a narrow window. Another version can be picked from the keyboard, both sides pan together, and comparing writes no file.
+
 **Design system only** (`design-system.test.mjs`)
 
 - `check` refuses a namespace that is not a JavaScript identifier, and a `design-system.json` that is not valid JSON.
