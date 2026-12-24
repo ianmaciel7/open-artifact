@@ -113,6 +113,7 @@ const pr = { number: 7, title: 't', body: '', headRefOid: ${JSON.stringify(head)
 const run = async (command, args, cwd, started) => {
   // A build as npm runs one: a process whose own child does the writing.
   if (process.env.T_STEP === 'real') return step(process.execPath, ['-e', ${JSON.stringify("require('node:child_process').spawn(process.execPath, ['-e', \"setInterval(() => require('node:fs').appendFileSync('ticks', 'x'), 20)\"], { stdio: 'inherit' }); setInterval(() => {}, 1000)")}], cwd, started);
+  if (process.env.T_STEP === 'leaves') return step(process.execPath, ['-e', ${JSON.stringify("require('node:child_process').spawn(process.execPath, ['-e', \"setInterval(() => require('node:fs').appendFileSync('ticks', 'x'), 20)\"], { stdio: 'ignore' }); setTimeout(() => process.exit(1), 500)")}], cwd, started);
   if (process.env.T_STEP === 'fail') throw new Error('the build broke');
   if (process.env.T_STEP === 'interrupt') { process.emit('SIGINT'); await new Promise((done) => setTimeout(done, 30000)); }
   if (process.env.T_STEP === 'wait') { console.log('BUILDING'); await new Promise((done) => setTimeout(done, 60000)); }
@@ -433,6 +434,18 @@ test('stopping a build stops all it started before the lock is released', { skip
     const ended = new Promise((done) => child.once('exit', done));
     child.kill('SIGTERM');
     assert.equal(await ended, 130);
+    assert.equal(await ticking(w.folder), false);
+    assert.ok(!existsSync(path.join(w.folder, 'lock')));
+  } finally {
+    await w.remove();
+  }
+});
+
+test('a step that fails leaves nothing of it writing in the folder', { skip: process.platform === 'win32' }, async () => {
+  const w = world();
+  try {
+    const result = w.run(w.folder, undefined, { T_STEP: 'leaves' });
+    assert.match(result.stderr, /failed \(exit 1\)/);
     assert.equal(await ticking(w.folder), false);
     assert.ok(!existsSync(path.join(w.folder, 'lock')));
   } finally {

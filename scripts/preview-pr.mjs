@@ -121,6 +121,15 @@ function signalStep(pid, signal) {
   }
 }
 
+/** Ends what is left of a step: asked to first, then killed. */
+async function endStep(pid) {
+  if (stepAlive(pid)) signalStep(pid, 'SIGTERM');
+  for (let tries = 0; tries < 100 && stepAlive(pid); tries++) {
+    if (tries === 50) signalStep(pid, 'SIGKILL');
+    await new Promise((done) => setTimeout(done, 100));
+  }
+}
+
 /**
  * Runs without blocking the event loop, so that a signal is handled while npm is still working. The step has a process
  * group of its own, so stopping it stops everything it started; `started` is told its id, then null once it is over.
@@ -135,15 +144,9 @@ export async function step(command, args, cwd, started = () => undefined) {
     child.once('error', (error) => done(error.message));
     child.once('exit', (code, signal) => done(code === 0 ? null : (signal ?? `exit ${code}`)));
   });
-  if (interrupted) {
-    // Nothing may still write in the folder once the lock is released.
-    for (let tries = 0; stepAlive(child.pid); tries++) {
-      if (tries === 50) signalStep(child.pid, 'SIGKILL');
-      if (tries === 100) break;
-      await new Promise((done) => setTimeout(done, 100));
-    }
-    process.exit(130);
-  }
+  // Nothing may still write in the folder once the lock is released: what a failed step left behind ends too.
+  if (interrupted || failure) await endStep(child.pid);
+  if (interrupted) process.exit(130);
   current = null;
   started(null);
   if (failure) throw new Error(`${command} ${args.join(' ')} failed (${failure}).`);
@@ -153,7 +156,10 @@ export async function step(command, args, cwd, started = () => undefined) {
 function stopStep(signal) {
   if (!current?.pid) process.exit(130);
   interrupted = true;
-  signalStep(current.pid, signal);
+  const { pid } = current;
+  signalStep(pid, signal);
+  // One that ignores the signal does not hold the terminal.
+  setTimeout(() => signalStep(pid, 'SIGKILL'), 5000).unref();
 }
 
 /** The path with links and junctions resolved, as far as it exists. */
