@@ -109,7 +109,7 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./landing   # 放
 1. 设计前先检查是否已有可复用的 `design-system`；如果它包含组件包（`window.<Ns>`），必须挂载其真实组件而不要手写仿制品，并将其文件复制到 `project/ds/<folder>/`。
 2. 先写 `project/canvas.json` 和第一个画板并展示页面，之后按 `order` 顺序**每轮只写一个画板**，让用户清晰看到每个画板逐步落地。
 3. 图片、字体等素材必须通过 `upload` 上传为 `/_blob/<id>`，禁止使用 `data:` URI 或裸文件名。
-4. 完成后运行 `check` 并修复所有报错（如缺失 `support.js`、`$preview` 尺寸不匹配、无效 `/_blob/` 引用或过期的设计系统副本）。
+4. 完成后运行 `check` 并修复所有报错（如缺失 `support.js`、`$preview` 尺寸不匹配、无效 `/_blob/` 引用）。过期的设计系统副本只会被提示：告诉对方，并在对方要求时再同步。
 5. 用 Gemini 模型时，如果会话里已加载 `gemini-frontend-design` skill，就用它来定视觉；文件怎么写、图片怎么进画布、要检查什么，仍以 Design skill 的规则为准。没加载时，在开始设计前提一次它的链接（本来就要提问时，把它并进那一轮问题；否则说一句就直接开工，不等回复），没人要求就不要自行安装。
 
 完整 `.dc.html` 语法、布局、着色器与打印参考见 [artifact-types/design/SKILL.md](../../artifact-types/design/SKILL.md) 及 `artifact-types/design/reference/`。
@@ -121,6 +121,8 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./landing   # 放
 当 `check` 报告令牌冲突（token collision）时，表示某个画板同时链接了两个已安装设计系统的 `tokens.css`，而它们对同一个变量或文字样式类的声明不同（例如都设置了 `--brand`）。这些名称都声明在 `:root` 上，没有命名空间，所以后链接的系统会生效，另一个系统的样式随之改变。请询问该处应遵循哪个系统，或把两个系统放在不同的画板上；不会自动合并或改名。在编辑器中，如果另一个已安装系统对某个颜色令牌的声明不同，该颜色色板会直接写入颜色值，而不是 `var(--token, …)`，确保看到的就是所选的颜色。只有一个系统，或令牌声明一致时，色板仍像以前一样写入 `var(--token, …)`。
 
 当 `check` 报告组件包冲突（bundle collision）时，表示某个画板同时加载了两个位于不同文件夹的已安装设计系统的 `components/bundle.js`，而它们的 `@ds-bundle` 头部声明了同一个全局对象（例如都赋值给 `window.Acme`）。无论各自来自哪个文件夹，后加载的组件包都会替换另一个系统的组件。请询问该处应使用哪个系统，或把两个系统放在不同的画板上；不会自动改名。没有头部的组件包不参与比较。
+
+放在画板上的组件（每个加载系统组件包的 `x-import`）和系统的颜色，都从画布在 `project/ds/<folder>/` 中的副本渲染，从不直接读取设计系统本身。因此，组件放入后设计系统再发生变化时，已放置的组件保持原样：重新打开画布、“主题”标签的检查和 `check` 都只会提示副本已落后（“主题”标签显示 “Behind source” 和 **Sync**，`check` 报告 “Stale copy”），不会自动更新。所有者点击 **Sync**（或要求运行 `open-artifacts ds-sync`）后，副本才会取得有变化的文件，加载该副本的每个画板都会显示新版本；画板文件本身，包括每个组件的属性和位置，不会被改写。文字样式是以普通数值写入文字的，因此会保留当时写入的值。
 
 当 `check` 报告已移除的设计系统仍在使用（removed design system in use）时，表示某个画板仍链接或加载 `ds/<folder>/` 下的文件（它的 `tokens.css`、它的组件包），但设计中已经没有这份副本或它的 `designSystems` 记录，所以该系统的样式和组件在那里不再加载。请重新安装该系统，或把这些标签从画板中移除；由于该系统是你选择的，智能体会先征求你的同意。如果只是部分文件不在了，`check` 会改为报告缺失的设计系统文件（missing design system file）并逐一列出：请从该系统自己的文件夹把它重新复制到 `ds/<folder>/`，或重新安装该系统（`open-artifacts ds-sync` 只更新副本中仍有的文件，不会找回缺失的文件），或把标签改为该系统 README 现在指定的文件。如果标签中的路径与文件只有大小写不同（`BUNDLE.js` 对应 `bundle.js`），也会同样报告，并列出副本中实际的文件名：它在不区分大小写的磁盘（macOS、Windows）上能加载，但在 Linux 上或托管、共享的副本中无法加载。只统计真正会加载文件的标签：`<template>` 中的 `<link>` 或 `<script>`，以及 `type` 不是 JavaScript 的脚本（如 `application/json` 或 `importmap`）不会被报告。`check` 从不修改文件。
 

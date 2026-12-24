@@ -99,7 +99,9 @@ A font the system keeps as an upload (`url("/_blob/…")` in its `tokens.css`) h
 in `<helmet><style>` with the url printed.
 
 Update: steps 1 to 4 again. The files land at the paths its README now gives and the record's `copiedAt` is
-replaced; a copy never changes by itself. When only the system's files changed (same paths), `open-artifacts
+replaced; a copy never changes by itself. Components placed from it keep the version they were placed with until
+the copy is synced: when the system changes, say the copy is behind and sync only when the person asks (or presses
+Sync in the Theme tab); never rewrite a placed `x-import` to follow the system. When only the system's files changed (same paths), `open-artifacts
 ds-sync <root> <namespace>` copies the changed ones again and stamps `copiedAt` (`--check` lists them first;
 `--from <system folder>` when the record's `artifact` is not found); `check` warns "Stale copy" while a copy is
 behind. It also writes the record's `files`, the copy's files it found in the system, so a file the system later
