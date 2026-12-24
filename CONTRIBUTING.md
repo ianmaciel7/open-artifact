@@ -45,7 +45,7 @@ node scripts/preview-pr.mjs <number>
 It checks the pull request out into `~/.oa-preview/`, installs, builds, serves the example artifacts on localhost and
 prints the description's "How to see it" section. It needs `gh` logged in. The first run takes several minutes; later
 ones only build, unless the dependencies changed. One preview runs at a time. It runs the pull request's code on your machine, with everything your account can reach (it is not a sandbox), so read the change first; one from a fork is refused without `--allow-fork`. `origin` must be this repository, not your fork. It runs
-the local app only, not the hosted site. `--clean` removes the preview checkout. The command cleans and deletes only a checkout it made, inside a folder it created (or found empty) and marked: a folder with other files in it, your home folder or one of your checkouts set in `OA_PREVIEW_DIR` is refused. A second run on the same folder is refused while one is building or serving.
+the local app only, not the hosted site. `--clean` removes the preview checkout and the commits fetched for it, not those of another preview folder. The command cleans and deletes only a checkout it made, inside a folder it created (or found empty) and marked: a folder with other files in it, your home folder or one of your checkouts set in `OA_PREVIEW_DIR` is refused. So is a `checkout` in it that has files but no `.git` file: remove that one by hand. A second run on the same folder is refused while one is building or serving, or while something an install or build started is still running.
 
 ### Windows
 
