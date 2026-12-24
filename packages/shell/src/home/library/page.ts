@@ -235,6 +235,8 @@ export interface LibraryHostEnv {
   fetcher?: typeof fetch;
   /** The app that frames the page now (null: none said hello). */
   app(): LibraryHostApp | null;
+  /** Something frames the page, whether or not it said hello (yet). */
+  framed: boolean;
   /** Sends the app a message, to its origin. */
   toApp(message: HomeToHost, origin: string): void;
   /** Goes to an address in the page's own place (unframed, or the app does not show artifacts). */
@@ -301,9 +303,9 @@ export function libraryHost(env: LibraryHostEnv): PageHost {
     visible: () => env.visible(),
     storage: env.storage,
     ...(env.home ? { folderLink: (id: string) => `${env.home}${hashOfFolder(id)}` } : {}),
-    // Not inside an app: it shows artifacts in its own tabs.
+    // Not inside another app: it may show artifacts in its own tabs, or allow no new ones.
     newTabLink: ({ kind, id }) => {
-      if (env.app()) return null;
+      if (env.framed) return null;
       if (kind === 'artifact') return shellPath(id);
       return env.home ? `${env.home}${hashOfFolder(id)}` : null;
     },

@@ -80,6 +80,7 @@ export const siteStore = createPageStore({
         .catch((error: unknown) => siteStore.getState().showToast(error instanceof Error ? error.message : String(error), 'error'))
         .finally(() => { creating = false; });
     } } : {}),
+    framed: window.parent !== window,
     app: () => useHome.getState().host,
     toApp: toHost,
     navigate: (url) => location.assign(url),
