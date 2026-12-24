@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { balancedPlan, discoverTests } from './test-shard-balance.mjs';
 import { fileTiming } from './test-shard-timing-reporter.mjs';
 
@@ -43,7 +44,7 @@ test('real Node reporter measures each filename once, without hiding normal test
   try {
     mkdirSync(join(root,'scripts'));
     for (const name of ['a','b']) writeFileSync(join(root,'scripts',name+'.test.mjs'),"import {test} from 'node:test';test('same name',()=>{});");
-    const reporter=resolve('scripts/test-shard-timing-reporter.mjs');
+    const reporter=pathToFileURL(resolve('scripts/test-shard-timing-reporter.mjs')).href;
     const env={...process.env}; delete env.NODE_TEST_CONTEXT;
     const r=spawnSync(process.execPath,['--test','--test-reporter=spec','--test-reporter='+reporter,'--test-reporter-destination=stdout','--test-reporter-destination=stdout','scripts/*.test.mjs'],{cwd:root,env,encoding:'utf8'});
     assert.equal(r.status,0,r.stderr);
