@@ -28,6 +28,7 @@
  *   `db` is not declared, or its rules refuse the write, the notes are read and none is written.
  * - The owner reads the agent's work (`GET /api/frame/dev/andamento`): the `andamento` documents that are a card, by
  *   status then order, with the fields the panel shows and no other, and when an agent last read the owner's words.
+ *   The Plano (`GET /api/frame/dev/plano`) is that work and the questions as one path.
  *   The same viewers are refused the same way, the db rules hide the same documents, and the read writes nothing.
  */
 import assert from 'node:assert/strict';
@@ -45,6 +46,7 @@ import {
   DEV_CARD_DETAIL_MAX,
   DEV_CARD_TITLE_MAX,
   DEV_CARD_WHO_MAX,
+  DEV_DECIDED_MAX,
   DEV_PAGE_DEFAULT,
   DEV_PAGE_MAX,
   answerAsk,
@@ -55,12 +57,13 @@ import {
   mayUseDev,
   openDuvidas,
   pageOfDuvidas,
+  planOf,
 } from '../src/frame/dev.ts';
 import { DEV_NOTES_MAX, DEV_NOTE_BODY_MAX, DEV_NOTE_MAX, DEV_NOTE_PHOTOS_MAX, noteAsk, notesOf } from '../src/frame/dev-notes.ts';
 import type { FrameEnv, FrameReply, FrameRequest, FrameViewer } from '../src/frame/env.ts';
 import { PLAIN_GUARD } from '../src/frame/files.ts';
 import { localUser } from '../src/frame/local.ts';
-import type { DevAndamento, DevAnswered, DevDuvida, DevDuvidasPage, DevNotes, FrameEvent, FrameSession } from '../src/frame/wire.ts';
+import type { DevAndamento, DevAnswered, DevDuvida, DevDuvidasPage, DevNotes, DevPlano, FrameEvent, FrameSession } from '../src/frame/wire.ts';
 
 const SHELL = 'https://inner.dev.example.test';
 const PAGE = 'https://page.dev.example.test';
@@ -1360,6 +1363,127 @@ describe('GET /api/frame/dev/andamento: the server refuses everyone but the owne
       // Taking the declaration away refuses the very next read.
       declare(m.root, capabilitiesOf({}, undefined));
       assert.equal((await andamento(m.core, 'owner')).status, 403);
+    } finally {
+      m.core.close();
+    }
+  });
+});
+
+// ---- the plan (Plano), read only -------------------------------------------------------------------------------------
+
+describe('dev.ts: the plan, from the work and the questions', () => {
+  const docsOf = (docs: Record<string, unknown>): { id: string; data: unknown }[] => Object.entries(docs).map(([id, data]) => ({ id, data }));
+  const asks = docsOf({
+    a1: { order: 2, q: 'Which colour?', options: ['Blue'], rec: 0 },
+    a2: { order: 1, q: 'Read this', kind: 'recado' },
+    b1: { order: 1, q: 'Keep it?', answer: true, answeredAt: 10 },
+    b2: { order: 2, q: 'How many?', answer: 0, answeredAt: 30, mentions: ['kept from the panel'] },
+    b3: { order: 3, q: 'Which name?', answer: '  Plan ' },
+    x1: { answer: 'no question' },
+    x2: ['a list'],
+  });
+
+  it('one point for each card, in the state its status says, from what is done to what is planned; the questions in their own', () => {
+    const plan = planOf(docsOf(WORK), asks);
+    assert.deepEqual(plan.nodes.map((n) => [n.key, n.state, n.title]), [
+      ['trabalho:w02', 'confirmado', 'Draft the plan'],
+      ['perguntas', 'duvida', 'Perguntas'],
+      ['trabalho:w06', 'duvida', 'Read the draft'],
+      ['trabalho:w03', 'duvida', 'Pick a colour'],
+      ['trabalho:w05', 'execucao', 'Wire the button'],
+      ['trabalho:w01', 'execucao', 'Build the list'],
+      ['trabalho:w04', 'planejado', 'Write the tests'],
+    ]);
+    assert.equal(plan.openCount, 4, 'two open questions and two cards that wait');
+    assert.equal(plan.left, 0);
+    // A card is what its document says, and no question is put under it: none names a card.
+    assert.deepEqual(plan.nodes[5], { key: 'trabalho:w01', state: 'execucao', title: 'Build the list', draft: 'Half way.', who: 'agent-a', updatedAt: 1_700_000_000_000, questions: [], asked: 0, decided: [], answered: 0 });
+    const own = plan.nodes[1]!;
+    assert.deepEqual(own.questions, openDuvidas(asks), 'the open ones, as the first tab has them');
+    assert.deepEqual([own.asked, own.answered], [2, 3]);
+    assert.deepEqual(own.decided, [
+      { id: 'b2', q: 'How many?', answer: '0', answeredAt: 30 },
+      { id: 'b1', q: 'Keep it?', answer: 'Sim', answeredAt: 10 },
+      { id: 'b3', q: 'Which name?', answer: 'Plan', answeredAt: null },
+    ]);
+  });
+
+  it('what is done last comes first among what is done, as on the board; the same whatever order the documents come in', () => {
+    const cards = docsOf({ a: { order: 1, status: 'feito', title: 'A', updatedAt: 5 }, b: { order: 2, status: 'feito', title: 'B', updatedAt: 9 }, c: { order: 3, status: 'feito', title: 'C' } });
+    assert.deepEqual(planOf(cards, []).nodes.map((n) => n.title), ['B', 'A', 'C']);
+    assert.deepEqual(planOf([...cards].reverse(), [...asks].reverse()), planOf(cards, asks));
+  });
+
+  it('nothing stored is no point; every question answered leaves their point, confirmed; a card cannot take its name', () => {
+    assert.deepEqual(planOf([], []), { nodes: [], openCount: 0, left: 0 });
+    const answered = planOf([], asks.filter((d) => d.id.startsWith('b')));
+    assert.deepEqual([answered.nodes.map((n) => [n.key, n.state]), answered.openCount], [[['perguntas', 'confirmado']], 0]);
+    assert.deepEqual(planOf(docsOf({ perguntas: { status: 'fila', title: 'Another' } }), []).nodes.map((n) => n.key), ['trabalho:perguntas']);
+  });
+
+  it('long lists are cut, and still counted whole', () => {
+    const many = (n: number, data: (i: number) => unknown): { id: string; data: unknown }[] => Array.from({ length: n }, (_, i) => ({ id: `d${String(i).padStart(4, '0')}`, data: data(i) }));
+    const plan = planOf(many(DEV_CARDS_MAX + 3, () => ({ status: 'fila', title: 'T' })), [...many(DEV_PAGE_MAX + 1, () => ({ q: 'Q' })), ...many(DEV_DECIDED_MAX + 1, (i) => ({ q: 'Q', answer: `${i}` }))]);
+    assert.equal(plan.left, 3);
+    const own = plan.nodes[0]!;
+    assert.deepEqual([own.questions.length, own.asked, own.decided.length, own.answered], [DEV_PAGE_MAX, DEV_PAGE_MAX + 1, DEV_DECIDED_MAX, DEV_DECIDED_MAX + 1]);
+    assert.equal(plan.openCount, DEV_PAGE_MAX + 1);
+  });
+});
+
+describe('GET /api/frame/dev/plano: the owner reads the plan, and nobody else', () => {
+  const plano = (core: FrameCore, who: string): Promise<{ status: number; body: DevPlano & { error?: { code: string } }; text: string }> => answer(core, get(who, '/api/frame/dev/plano'));
+
+  it('the points of what is stored, each open question with the sha256 that answers it; reading writes nothing', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'andamento', WORK);
+      seed(m.root, 'duvidas', FIXTURE);
+      const w = watch(m);
+      const r = await plano(m.core, 'owner');
+      assert.equal(r.status, 200, r.text);
+      const own = r.body.nodes.find((n) => n.key === 'perguntas')!;
+      assert.deepEqual(own.questions, (await duvidas(m.core, 'owner')).body.items, 'the same questions, answerable the same way');
+      assert.ok(own.questions.length && own.questions.every((q) => q.sha256));
+      assert.equal(r.body.nodes.length, 7);
+      assert.doesNotMatch(r.text, /mark|seenAt|result|kept from the panel|Another vocabulary/, 'no other field and no document that is no card');
+      await w.unchanged('reading the plan');
+    } finally {
+      m.core.close();
+    }
+  });
+
+  it('everyone else gets the questions’ own 403, and so does the owner of an artifact that does not turn the panel on', async () => {
+    const m = mount();
+    try {
+      seed(m.root, 'andamento', WORK);
+      const words = (await duvidas(m.core, 'editor')).text;
+      for (const who of REFUSED) assert.deepEqual([(await plano(m.core, who)).status, (await plano(m.core, who)).text], [403, words], who);
+      for (const who of ['token', 'snapshot']) {
+        const r = await plano(m.core, who);
+        assert.equal(r.status, 403, who);
+        assert.doesNotMatch(r.text, /Build the list/, who);
+      }
+    } finally {
+      m.core.close();
+    }
+    const off = mount({ dev: false });
+    try {
+      seed(off.root, 'andamento', WORK);
+      assert.equal((await plano(off.core, 'owner')).status, 403);
+    } finally {
+      off.core.close();
+    }
+  });
+
+  it('a card or a question the db rules keep from the owner is not in the plan, nor counted', async () => {
+    const rules = ['andamento', 'duvidas'].flatMap((name) => [{ path: name, read: 'self', write: 'self' }, { path: `${name}/{self}`, read: 'view', write: 'view' }]);
+    const m = mount({ db: { rules } as CapabilityDecl });
+    try {
+      seed(m.root, 'andamento', { ...WORK, u_owner: { status: 'voce', title: 'The owner’s own' } });
+      seed(m.root, 'duvidas', FIXTURE);
+      const r = await plano(m.core, 'owner');
+      assert.deepEqual([r.body.nodes.map((n) => n.key), r.body.openCount], [['trabalho:u_owner'], 1], r.text);
     } finally {
       m.core.close();
     }

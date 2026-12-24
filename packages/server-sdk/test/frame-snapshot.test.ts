@@ -270,7 +270,7 @@ describe('frame-host snapshot', () => {
     assert.deepEqual(snap.schema.properties.scheme.enum, ['light', 'dark']);
   });
 
-  it('refuses a size out of range or not an integer, and a scheme that is not light or dark, before Chrome', async () => {
+  it('refuses a size out of range or not an integer, a scheme that is not light or dark, and a design\'s board, before Chrome', async () => {
     for (const args of [{ width: 319 }, { width: 3841 }, { height: 239 }, { height: 2161 }, { width: 400.5 }, { width: '400' }]) {
       const r = await action('snapshot', COLOR, args);
       assert.equal(r.status, 400, JSON.stringify(args));
@@ -282,6 +282,10 @@ describe('frame-host snapshot', () => {
       assert.equal(r.status, 400, String(scheme));
       assert.equal(r.json.code, 'invalid_argument');
     }
+    const board = await action('snapshot', COLOR, { board: 'Main.dc.html' });
+    assert.equal(board.status, 400);
+    assert.equal(board.json.code, 'invalid_argument');
+    assert.equal(board.json.message, 'snapshot: board names an artboard of a design, and this is a page. Leave board out.');
     assert.equal(site(COLOR).snapshotVisits, 0);
   });
 

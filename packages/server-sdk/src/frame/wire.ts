@@ -178,6 +178,47 @@ export interface DevAndamento {
   read: { at: number; by: string } | null;
 }
 
+/** How a point of the Dev panel's Plano stands: done, being done, waiting for the owner, not started. */
+export type DevPlanState = 'confirmado' | 'execucao' | 'duvida' | 'planejado';
+
+/** One answered question of `duvidas`, as the Plano says it. */
+export interface DevDecided {
+  id: string;
+  q: string;
+  /** The answer as text (`true` and `false` as Sim and Não). */
+  answer: string;
+  /** When it was answered (milliseconds); null: the document does not say. */
+  answeredAt: number | null;
+}
+
+/** One point of the Dev panel's Plano: a card of `andamento`, or `perguntas`, which holds every question. */
+export interface DevPlanNode {
+  /** `perguntas`, or `trabalho:<card id>`. */
+  key: string;
+  state: DevPlanState;
+  title: string;
+  /** What the agent wrote of it (the card's `detail`); '' when it wrote none. */
+  draft: string;
+  /** The card's `who` and `updatedAt`. */
+  who: string;
+  updatedAt: number | null;
+  /** The open questions of this point: the first ones, and how many there are. */
+  questions: DevDuvida[];
+  asked: number;
+  /** Its answered questions: the last ones, and how many there are. */
+  decided: DevDecided[];
+  answered: number;
+}
+
+/** `GET /api/frame/dev/plano`: the agent's work and the questions as one path, from what is done to what is planned. Read only. */
+export interface DevPlano {
+  nodes: DevPlanNode[];
+  /** What waits for the owner: every open question, and every card in `voce`. */
+  openCount: number;
+  /** The cards that `nodes` leaves out (`DEV_CARDS_MAX`). */
+  left: number;
+}
+
 /** Where a note stands: just written, then as the agent says (`fixed` moves it to the history). */
 export type DevNoteStatus = 'new' | 'seen' | 'fixing' | 'fixed';
 

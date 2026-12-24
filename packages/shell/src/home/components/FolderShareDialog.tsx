@@ -116,7 +116,7 @@ function FolderShareBody({ folder }: { folder: SharingFolder }) {
       setError(null);
       try {
         setView(await sendFolderShare(folder.id, folderShareChange(request)));
-        void siteStore.getState().reload();
+        void siteStore.getState().changed();
         return true;
       } catch (failure) {
         if (before) setView(before);

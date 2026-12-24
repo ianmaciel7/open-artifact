@@ -84,9 +84,17 @@ export interface SnapshotRequest {
   settleMs?: number;
   /**
    * An expression that gives the part of the page to take, `{ x, y, width, height }` in CSS pixels, or `null` while it
-   * is not there yet. Waited for like `ready`, and measured again after settling; the whole viewport when it never is.
+   * is not there yet. Waited for like `ready`, and measured again after settling; the whole viewport when it never is
+   * (unless `strictArea`).
    */
   area?: string;
+  /**
+   * With `area`: that area or no picture. The area is measured again after settling, right before the picture, and that
+   * measurement is the clip taken; when the area is not on the page then, or is not where it was once the picture is
+   * taken (measured once more), the picture fails with a {@link SnapshotAreaError} rather than being the whole viewport
+   * or a stale rect.
+   */
+  strictArea?: boolean;
   /**
    * An expression read once the picture is taken (it may give a promise, waited for up to 10 s): what
    * {@link snapshotPageAndRead} returns with the PNG.
@@ -122,8 +130,26 @@ interface CdpMessage {
   params?: Record<string, unknown>;
 }
 
+/** A part of the viewport, in whole CSS pixels: what a picture of an `area` was cut to. */
+export interface SnapshotClip {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** A `strictArea` picture that was not taken: the area was not on the page (`missing`) or moved as it was taken (`moved`). */
+export class SnapshotAreaError extends Error {
+  readonly reason: 'missing' | 'moved';
+  constructor(reason: 'missing' | 'moved') {
+    super(reason === 'missing' ? 'the area to take was not on the page when the picture was taken' : 'the area to take moved while the picture was taken');
+    this.name = 'SnapshotAreaError';
+    this.reason = reason;
+  }
+}
+
 /** A page's answer to `area`, in whole pixels inside the viewport; `null` when it is not an area of at least 2×2. */
-function areaIn(value: unknown, view: { width: number; height: number }): { x: number; y: number; width: number; height: number } | null {
+function areaIn(value: unknown, view: { width: number; height: number }): SnapshotClip | null {
   if (!value || typeof value !== 'object') return null;
   const { x, y, width, height } = value as Record<string, unknown>;
   if (![x, y, width, height].every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
@@ -134,13 +160,62 @@ function areaIn(value: unknown, view: { width: number; height: number }): { x: n
   return right - left >= 2 && bottom - top >= 2 ? { x: left, y: top, width: right - left, height: bottom - top } : null;
 }
 
+const sameClip = (a: SnapshotClip, b: SnapshotClip): boolean => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
+/** What {@link shootPage} needs of a loaded page: its DevTools calls and a clock (stand-ins in tests). */
+export interface PageCamera {
+  /** `Runtime.evaluate` by value; undefined when it failed. */
+  evaluate(expression: string): Promise<unknown>;
+  /** `Page.captureScreenshot` as PNG, of `clip` or of the whole viewport when `null`. */
+  capture(clip: SnapshotClip | null): Promise<Buffer>;
+  sleep(ms: number): Promise<void>;
+  now(): number;
+}
+
+/**
+ * On a loaded page: waits for `ready`, then for `area`, settles and takes the picture. Returns it with the clip it was
+ * cut to (`null`: the whole viewport). With `strictArea`, see {@link SnapshotRequest.strictArea}.
+ */
+export async function shootPage(
+  camera: PageCamera,
+  request: Pick<SnapshotRequest, 'width' | 'height' | 'ready' | 'settleMs' | 'area' | 'strictArea'>,
+): Promise<{ png: Buffer; clip: SnapshotClip | null }> {
+  const ready = request.ready ?? DEFAULT_READY;
+  const until = camera.now() + 10_000;
+  while (camera.now() < until) {
+    if ((await camera.evaluate(`!!(${ready})`)) === true) break;
+    await camera.sleep(150);
+  }
+  let clip = request.area ? areaIn(await camera.evaluate(request.area), request) : null;
+  while (request.area && !clip && camera.now() < until) {
+    await camera.sleep(250);
+    clip = areaIn(await camera.evaluate(request.area), request);
+  }
+  await camera.sleep(request.settleMs ?? 1500);
+  if (request.area && request.strictArea) {
+    // Measured now, right before the picture, whatever the wait found: an area that came late is taken, one that went
+    // away is not, and the whole viewport never stands in for it.
+    const taken = areaIn(await camera.evaluate(request.area), request);
+    if (!taken) throw new SnapshotAreaError('missing');
+    const png = await camera.capture(taken);
+    const after = areaIn(await camera.evaluate(request.area), request);
+    if (!after || !sameClip(after, taken)) throw new SnapshotAreaError('moved');
+    return { png, clip: taken };
+  }
+  if (clip && request.area) clip = areaIn(await camera.evaluate(request.area), request) ?? clip;
+  return { png: await camera.capture(clip), clip };
+}
+
 /** Loads `request.url` in a fresh headless Chrome and returns the PNG of the viewport, or of `request.area` in it. */
 export async function snapshotPage(chrome: string, request: SnapshotRequest): Promise<Buffer> {
   return (await snapshotPageAndRead(chrome, request)).png;
 }
 
-/** {@link snapshotPage}, and the value of `request.read` after the picture (undefined without one, or when it failed). */
-export async function snapshotPageAndRead(chrome: string, request: SnapshotRequest): Promise<{ png: Buffer; read: unknown }> {
+/**
+ * {@link snapshotPage}, the clip the picture was cut to (`null`: the whole viewport), and the value of `request.read`
+ * after the picture (undefined without one, or when it failed).
+ */
+export async function snapshotPageAndRead(chrome: string, request: SnapshotRequest): Promise<{ png: Buffer; read: unknown; clip: SnapshotClip | null }> {
   const profile = mkdtempSync(join(tmpdir(), 'open-artifacts-snapshot-'));
   const stderr = join(profile, 'chrome-stderr.log');
   const fd = openSync(stderr, 'a');
@@ -184,7 +259,7 @@ export async function snapshotPageAndRead(chrome: string, request: SnapshotReque
     await stopChild(child, { graceMs: 0, settleMs: 3000 });
     removeProfile(profile);
   };
-  const work = async (): Promise<{ png: Buffer; read: unknown }> => {
+  const work = async (): Promise<{ png: Buffer; read: unknown; clip: SnapshotClip | null }> => {
     const readStderr = (): string => {
       try {
         return readFileSync(stderr, 'utf8');
@@ -246,29 +321,19 @@ export async function snapshotPageAndRead(chrome: string, request: SnapshotReque
       } | null;
       return out?.result?.value;
     };
-    const ready = request.ready ?? DEFAULT_READY;
-    const until = Date.now() + 10_000;
-    while (Date.now() < until) {
-      if ((await evaluate(`!!(${ready})`)) === true) break;
-      await sleep(150);
-    }
-    let clip = request.area ? areaIn(await evaluate(request.area), request) : null;
-    while (request.area && !clip && Date.now() < until) {
-      await sleep(250);
-      clip = areaIn(await evaluate(request.area), request);
-    }
-    await sleep(request.settleMs ?? 1500);
-    if (clip && request.area) clip = areaIn(await evaluate(request.area), request) ?? clip;
-    const shot = (await send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) }, sessionId)) as {
-      data: string;
+    const capture = async (clip: SnapshotClip | null): Promise<Buffer> => {
+      const shot = (await send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) }, sessionId)) as {
+        data: string;
+      };
+      return Buffer.from(shot.data, 'base64');
     };
-    const png = Buffer.from(shot.data, 'base64');
-    if (!request.read) return { png, read: undefined };
+    const { png, clip } = await shootPage({ evaluate, capture, sleep, now: Date.now }, request);
+    if (!request.read) return { png, read: undefined, clip };
     const read = (await Promise.race([
       send('Runtime.evaluate', { expression: request.read, returnByValue: true, awaitPromise: true }, sessionId).catch(() => null),
       sleep(10_000).then(() => null),
     ])) as { result?: { value?: unknown } } | null;
-    return { png, read: read?.result?.value };
+    return { png, read: read?.result?.value, clip };
   };
   try {
     return await Promise.race([

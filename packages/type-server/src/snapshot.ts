@@ -3,4 +3,13 @@
  * `@openartifactsai/server-sdk/snapshot`, shared with frame-host's `snapshot` action; this
  * module keeps the type server's own imports where they were.
  */
-export { CANDIDATES, findChrome, snapshotPage, windowsCandidates, type SnapshotRequest } from '@openartifactsai/server-sdk/snapshot';
+export {
+  CANDIDATES,
+  findChrome,
+  SnapshotAreaError,
+  snapshotPage,
+  snapshotPageAndRead,
+  windowsCandidates,
+  type SnapshotClip,
+  type SnapshotRequest,
+} from '@openartifactsai/server-sdk/snapshot';

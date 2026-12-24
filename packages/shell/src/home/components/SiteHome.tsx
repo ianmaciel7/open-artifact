@@ -335,7 +335,7 @@ function DuplicateDialog({ artifact, returnFocus, onClose }: { artifact: PageArt
     setError('');
     try {
       const copy = await siteCopyPage({ id: artifact.id, title: title.trim(), folderId: folderId || null, copyKey });
-      await siteStore.getState().reload();
+      await siteStore.getState().changed();
       siteStore.getState().showToast(`${copyWords.done}: ${copy.title}`);
       onClose();
     } catch (reason) {

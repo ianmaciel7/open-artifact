@@ -40,7 +40,7 @@ import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, type Author, type
 import { compileDbRules, dbAllows, meets, topicLevel, uploadLevel, userScopes, type DbRules } from './access.ts';
 import { DbStore, checkSpec, docPathsOf, docSha256, newDocId, splitPath } from './db.ts';
 import type { Declaration } from './declaration.ts';
-import { DEV_ANDAMENTO, DEV_ANSWER_BODY_MAX, DEV_CAPABILITY, DEV_DUVIDAS, DEV_LEITURA, answerAsk, cardsOf, devDeclared, isOpen, lastRead, mayUseDev, openDuvidas, pageOfDuvidas } from './dev.ts';
+import { DEV_ANDAMENTO, DEV_ANSWER_BODY_MAX, DEV_CAPABILITY, DEV_DUVIDAS, DEV_LEITURA, answerAsk, cardsOf, devDeclared, isOpen, lastRead, mayUseDev, openDuvidas, pageOfDuvidas, planOf } from './dev.ts';
 import { DEV_NOTES, DEV_NOTE_BODY_MAX, DEV_NOTE_PHOTO_TYPES, newNote, noteAsk, notesOf } from './dev-notes.ts';
 import type { FrameEnv, FrameEventsAsk, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameSampleStream, FrameViewer } from './env.ts';
 import { SAMPLE_BODY_MAX, SAMPLE_STREAM_HEADERS, checkSampleRequest, checkToolRequest, relaySample, sampleError, sampleErrorReply } from './sample-relay.ts';
@@ -56,6 +56,8 @@ import {
   type DevNotes,
   type DevAndamento,
   type DevDuvidasPage,
+  type DevDuvida,
+  type DevPlano,
   type FrameBoot,
   type FrameEvent,
   type FrameSession,
@@ -674,6 +676,7 @@ export class FrameCore {
       if (name === 'session' && req.method === 'GET') return json(200, this.session(viewer));
       if (name === 'dev/duvidas' && req.method === 'GET') return json(200, this.devDuvidas(viewer, url.searchParams));
       if (name === 'dev/andamento' && req.method === 'GET') return json(200, this.devAndamento(viewer));
+      if (name === 'dev/plano' && req.method === 'GET') return json(200, this.devPlano(viewer));
       if (name === 'dev/notes' && req.method === 'GET') return json(200, this.devNotes(viewer));
       if (p === FRAME_SAMPLE_ROUTES.limits && req.method === 'GET') return json(200, await this.sampleLimits(String(url.searchParams.get('client') ?? ''), viewer));
       if (p === FRAME_SAMPLE_ROUTES.state && req.method === 'GET') return json(200, await this.sampleState(viewer));
@@ -930,9 +933,31 @@ export class FrameCore {
     this.mustDev(viewer);
     const docs = this.devDocs(viewer);
     const page = pageOfDuvidas(openDuvidas(docs), { limit: query.get('limit'), cursor: query.get('cursor') });
+    return { ...page, items: this.devAnswerable(viewer, page.items, docs), documents: docs.length };
+  }
+
+  /** The questions, each one this viewer may answer from the panel with its `sha256` ({@link mayDevWrite}). */
+  private devAnswerable(viewer: FrameViewer, items: readonly DevDuvida[], docs: readonly { id: string; data: unknown }[]): DevDuvida[] {
     const stored = new Map(docs.map((d) => [d.id, d.data]));
-    const items = page.items.map((item) => (this.mayDevWrite(viewer, item.id) ? { ...item, sha256: docSha256(stored.get(item.id)) } : item));
-    return { ...page, items, documents: docs.length };
+    return items.map((item) => (this.mayDevWrite(viewer, item.id) ? { ...item, sha256: docSha256(stored.get(item.id)) } : item));
+  }
+
+  /** The `andamento` documents one viewer reads through the Dev panel, as {@link devDocs}. */
+  private devCardDocs(viewer: FrameViewer): { id: string; data: unknown }[] {
+    if (!this.mayDev(viewer)) return [];
+    return this.db.listCollection(DEV_ANDAMENTO).filter((d) => this.mayDb(viewer, [DEV_ANDAMENTO, d.id], 'read'));
+  }
+
+  /**
+   * `GET /api/frame/dev/plano`: the agent's work and the questions as one path (`planOf`), for the artifact's owner
+   * where the panel is on (`forbidden`, 403, for anyone else: {@link mustDev}). Never a document the declaration's db
+   * rules keep from that viewer; a question they may answer here carries its `sha256`. It writes nothing.
+   */
+  private devPlano(viewer: FrameViewer): DevPlano {
+    this.mustDev(viewer);
+    const docs = this.devDocs(viewer);
+    const plan = planOf(this.devCardDocs(viewer), docs);
+    return { ...plan, nodes: plan.nodes.map((node) => ({ ...node, questions: this.devAnswerable(viewer, node.questions, docs) })) };
   }
 
   /**
@@ -943,7 +968,7 @@ export class FrameCore {
    */
   private devAndamento(viewer: FrameViewer): DevAndamento {
     this.mustDev(viewer);
-    const docs = this.db.listCollection(DEV_ANDAMENTO).filter((d) => this.mayDb(viewer, [DEV_ANDAMENTO, d.id], 'read'));
+    const docs = this.devCardDocs(viewer);
     const read = this.mayDb(viewer, DEV_LEITURA.split('/'), 'read') ? lastRead(this.db.readDoc(DEV_LEITURA)) : null;
     return { ...cardsOf(docs), documents: docs.length, read };
   }
