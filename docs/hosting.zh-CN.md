@@ -303,7 +303,7 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
   开着时，没有会话的人填一个名字加入，成为这个文件夹的访客（每个文件夹一个 cookie），对里面所有东西有这条链接的角色，但没有自己的
   作品库；设了 `OA_GUESTS=false` 时，他要先登录。文件夹不能公开。文件夹可以有简介和主页：有主页时 `/f/<id>` 在阅读视图里打开它
   （`/f/<id>/<作品 id>`：和 `/a/` 一样的作品，旁边是服务器写出的文件夹目录树，不需要脚本），`/f/<id>?list` 打开列表。已连接的电脑
-  可以通过 Link API（`link.folders`，需要 `share` 权限范围）把它作品库里的一个文件夹放到站点上。`OA_SHARE_PEOPLE` 对文件夹和对作品一样：关掉的那类人会被拒绝
+  可以通过 Link API（`link.folders`，需要 `share` 权限范围）把它作品库里的一个文件夹放到站点上。文件夹的所有者和替其工作的 agent 可以在上面留一条[交接便笺](library.zh-CN.md#交接便笺)。`OA_SHARE_PEOPLE` 对文件夹和对作品一样：关掉的那类人会被拒绝
   （"This site does not let folders be shared with …"），之前已经做出的这类文件夹分享仍列出，但不给任何权限，对文件夹本身和
   其中的任何东西都是。见[在站点上的文件夹](library.zh-CN.md#在站点上的文件夹)。
 - **怎么登录**（`OA_AUTH`）：默认是 owner key，还可以用 OIDC、GitHub、Cloudflare Access 和[插件](plugins.zh-CN.md)。
@@ -347,6 +347,8 @@ curl https://artifacts.example.com/.well-known/open-artifacts
 想对不同账号说不同的话（只有付费套餐才有实时分享、给出升级页面），用插件的 [`capabilities` 钩子](plugins.zh-CN.md#已连接电脑的分享面板显示什么capabilities)；这份文档的完整参考是[站点发现](spec/site-discovery.zh-CN.md)。
 
 作品打开得慢时，它的页面（`/a/<id>`）会在 `Server-Timing` 响应头里说明时间花在哪里：`access`（让这个人登录并检查其角色）、`boot`（Shell 启动所需的数据）、`shell`（构建好的页面）和 `total`，单位是毫秒。`boot` 和 `shell` 同时进行。浏览器的网络面板会显示它们，页面上可以用 `performance.getEntriesByType('navigation')[0].serverTiming` 读取。只发出名称和时长，而且只在能打开的页面上发出，对任何能打开它的人都会发出（包括公开作品的未登录访客，以及通过链接加入的访客）：被拒绝、被重定向去登录、作品不存在或在回收站中时，都没有这个响应头，因此它不会透露作品是否存在。
+
+在 Cloudflare 站点上，**page** 作品自己的请求也在 `Server-Timing` 响应头里说明同样的事：内层 Shell 的文档和文件以及它的 `api/frame/session`（在内容主机上），还有页面的文件（`/_f/<ver>/…`，在它的页面主机上）。阶段是 `enter` 和 `boot`（作品的对象被唤醒并启动）、`place`（页面地址以及访问者是谁）、`open`（页面引擎，在对象的第一个请求时创建）、`answer`（引擎自己的回答）和 `total`，单位是毫秒，全部发生在作品的对象内部。浏览器在 `total` 之外等待的时间花在 Worker 和网络上。被拒绝、重定向、事件流和 socket 都没有这个响应头。在 Workers 上，时钟只在对象等待某样东西（存储、目录、另一个对象）时才走，所以计算花的时间显示为 0。
 
 ## 站点不做的事
 

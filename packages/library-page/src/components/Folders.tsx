@@ -25,7 +25,7 @@ import { usePage } from '../store.ts';
 import { since } from '../time.ts';
 import { Dialog } from './Dialog.tsx';
 import { sourceName } from '../folder-sharing.ts';
-import { contextMenuAnchor, ITEMS, Menu, SubMenu, type MenuPoint } from './Menu.tsx';
+import { contextMenuAnchor, ITEMS, Menu, NewTabItem, SubMenu, type MenuPoint } from './Menu.tsx';
 
 /**
  * A folder's mark: a filled folder. By default it fills the 36px box an artifact's glyph takes (a card's, a row's);
@@ -448,7 +448,7 @@ export type FolderAct = 'pin' | 'rename' | 'describe' | 'instruct' | 'move' | 's
  * artifacts (a folder of a project or a session, on this computer), delete. What the folder's `can` does not allow is
  * left out ({@link folderActs}); pinning is the person's own, always there.
  */
-export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, share, local = false, pasteLabel, onClose, act, onFollow }: {
+export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, share, local = false, pasteLabel, newTabHref, onClose, act, onFollow }: {
   anchor: HTMLElement;
   point?: MenuPoint;
   folder: PageFolder;
@@ -461,6 +461,8 @@ export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, shar
   local?: boolean;
   /** Non-empty label for Paste when an artifact is copied and the folder accepts artifacts. */
   pasteLabel?: string | null;
+  /** The folder's own address, where the host has one a browser tab can open. */
+  newTabHref?: string | null;
   onClose(): void;
   act(what: FolderAct): void;
   onFollow?(follow: FolderFollow): void;
@@ -486,6 +488,7 @@ export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, shar
   );
   return (
     <Menu anchor={anchor} point={point} label={t('folder.moreOptions', { name: folderLabel(folder, t) })} onClose={onClose}>
+      {newTabHref && <NewTabItem href={newTabHref} label={t('action.openNewTab')} anchor={anchor} onClose={onClose} />}
       {item('pin', ICON.pin, t(pin))}
       {acts.rename && item('rename', ICON.rename, t('action.rename'), { dialog: true })}
       {acts.rename && item('describe', ICON.info, t('fs.describe'), { dialog: true })}

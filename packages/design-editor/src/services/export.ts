@@ -20,7 +20,7 @@
  * it lists come from `lib/export-formats.ts`.
  */
 
-import { SUPPORT_SCRIPT_TAG, supportScriptTag, escapeAttribute, escapeText, type BoardBoot } from '@openartifactsai/dc';
+import { SUPPORT_SCRIPT_TAG, supportScriptTag, escapeAttribute, escapeText, attributeValue, resolveElement, type BoardBoot } from '@openartifactsai/dc';
 import { boardsOnPage, notesOnPage, pageOf, type BoardEntry, type CanvasNote } from '@openartifactsai/design-core';
 import { saveFile } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
@@ -28,7 +28,7 @@ import { contentBottom, groupLines, maxCaptureScale } from '@openartifactsai/exp
 import { buildPdf, optimizePng, packZip, PT_PER_PX, type PdfPage, type ZipEntry } from '@openartifactsai/wasm-export';
 import { figmaHtmlEmbedPlaceholder, htmlEmbedBounds } from '../lib/html-embed-export.ts';
 import { ExportFonts } from '../lib/export-fonts.ts';
-import { blankTail, blankTailNotice, type BlankTail } from '../lib/export-notices.ts';
+import { blankTail, blankTailNotice, lostPicturesNotice, type BlankTail } from '../lib/export-notices.ts';
 import { FAILED, INCOMPLETE, keptInProjectZip, leftOutNotice, OVER_LIMIT, planZipParts, PREPARING, preparingPart, PROJECT_ZIP_LIMITS, projectReadme, readmeName, savedAll, savedSome, UNREADABLE, WAITING, zipPartName, type LeftOut } from '../lib/project-zip.ts';
 import type { ExportJob } from '../lib/export-formats.ts';
 import { assetName, blobRefs, canvasIndexHtml, dataUrl, exportReadme, relativePath, rewriteRefs, standaloneCanvas, standaloneDocument, TEXT_FILE, type ExportedBoard } from '../lib/export-html.ts';
@@ -38,7 +38,10 @@ import { readUploadFiles, SKIP_REASONS, type ReadUpload } from '../lib/upload-re
 import { pageBookmark, pageLinks, pageRuns } from '../lib/pdf-text.ts';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
-import { captureFigmaHtml, captureLimits, pageImage } from './capture.ts';
+import { captureFigmaHtml, captureLimits, captureSvg, pageImage, selectedLiveElement } from './capture.ts';
+import { templateOf } from './agent.ts';
+import { frameOf } from './frames.ts';
+import { describeElement } from '../lib/outline.ts';
 import { documentBackground, documentBands, documentHeight, documentKeepBlocks, documentLinks, documentWords } from './print.ts';
 import { artifactPath, projectPath, session } from './session.ts';
 import { unfoldPage } from '../lib/unfold-page.ts';
@@ -261,6 +264,8 @@ export function runJob(job: ExportJob): Promise<ExportOutcome> {
       return exportAllPng(job.page);
     case 'jpeg':
       return exportJpeg(job.path, job.scale);
+    case 'svg':
+      return exportSvg(job.path, job.element);
     case 'pdf':
       return exportPdf(job.path);
     case 'pdfAll':
@@ -303,6 +308,48 @@ export function exportJpeg(path: string, scale: number): Promise<ExportOutcome> 
       return pageImage(doc, w, h, { scale, type: 'image/jpeg', onSkippedFonts: noteLostFonts, onSmaller: noteSmaller });
     });
     await save(fileName(`${boardName(path)}${scale > 1 ? `@${scale}x` : ''}`, 'jpg'), blob);
+  });
+}
+
+/** The selected element's name for its file: its label when it has one, else its name in Layers. */
+function selectedElementName(): string | null {
+  const { selection } = useView.getState();
+  if (selection.kind !== 'elements' || selection.items.length !== 1) return null;
+  const source = useDocument.getState().boards[selection.board]?.source;
+  const element = source ? resolveElement(templateOf(source), selection.items[0]!.tid, selection.items[0]!.path) : null;
+  if (!element) return null;
+  const label = (attributeValue(element, 'data-label') ?? attributeValue(element, 'aria-label'))?.trim();
+  return label ? label.slice(0, 80).trim() : describeElement(element).name;
+}
+
+/**
+ * The artboard, or the selected element, as an SVG file: the drawing "Copy as
+ * SVG" copies. An artboard is drawn from the canvas as that copy is; one that
+ * is not on the canvas now is rendered at its own size.
+ */
+export function exportSvg(path: string, element: boolean): Promise<ExportOutcome> {
+  return run('SVG', async () => {
+    const entry = entryOf(path);
+    const draw = async (target: Element): Promise<string> => {
+      const { svg, width, height, lost } = await captureSvg(target, element ? {} : { artboard: { width: entry.w, height: entry.h } });
+      if (width < 1 || height < 1) throw new Error('The element has no size.');
+      if (lost) note(lostPicturesNotice(lost));
+      return svg;
+    };
+    let name = boardName(path);
+    let svg: string;
+    if (element) {
+      // Read before drawing: the selection can change while it draws.
+      const target = selectedLiveElement();
+      const elementName = selectedElementName();
+      if (!target || elementName === null) throw new Error('Select just one element to download it.');
+      name = elementName;
+      svg = await draw(target);
+    } else {
+      const live = useView.getState().mode === 'canvas' ? frameOf(path)?.contentDocument?.body : null;
+      svg = live?.childElementCount ? await draw(live) : await withBoard(path, { width: entry.w, height: entry.h }, (doc) => draw(doc.body));
+    }
+    await save(fileName(name, 'svg'), new Blob([svg], { type: 'image/svg+xml' }));
   });
 }
 

@@ -18,7 +18,7 @@ describe('capture-safe background images', () => {
   it('drops an interpolation space given alone', () => {
     assert.equal(
       safeBackgroundImage('linear-gradient(in oklch, oklch(1 5.96046e-8 90 / 0.75) 0%, oklch(1 5.96046e-8 90 / 0.15) 100%)', toRgba),
-      'linear-gradient(rgba(<oklch(1 5.96046e-8 90 / 0.75)>) 0%, rgba(<oklch(1 5.96046e-8 90 / 0.15)>) 100%)',
+      'linear-gradient(to bottom, rgba(<oklch(1 5.96046e-8 90 / 0.75)>) 0%, rgba(<oklch(1 5.96046e-8 90 / 0.15)>) 100%)',
     );
   });
 
@@ -30,7 +30,7 @@ describe('capture-safe background images', () => {
   it('rewrites only the linear layers of a list', () => {
     assert.equal(
       safeBackgroundImage('url("a.png"), linear-gradient(lab(50 10 10), rgba(0, 0, 0, 0)), radial-gradient(in oklch, red, blue)', toRgba),
-      'url("a.png"), linear-gradient(rgba(<lab(50 10 10)>), rgba(0, 0, 0, 0)), radial-gradient(in oklch, red, blue)',
+      'url("a.png"), linear-gradient(to bottom, rgba(<lab(50 10 10)>), rgba(0, 0, 0, 0)), radial-gradient(in oklch, red, blue)',
     );
   });
 });

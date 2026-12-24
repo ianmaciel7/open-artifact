@@ -74,7 +74,10 @@ function safeLinearGradient(layer: string, toRgba: (color: string) => string): s
     const direction = first.replace(INTERPOLATION, ' ').trim();
     if (direction) args[0] = direction;
     else args.shift();
+    if (direction) return `${name}(${args.map((arg) => plainColors(arg, toRgba)).join(', ')})`;
   }
+  // With no direction it runs down (the prefixed one says it the other way round); dom-to-svg draws the last colour alone.
+  if (!/^-webkit-/i.test(name)) args.unshift('to bottom');
   return `${name}(${args.map((arg) => plainColors(arg, toRgba)).join(', ')})`;
 }
 

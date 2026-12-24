@@ -10,7 +10,7 @@
  *
  * - TrueType and OpenType (`sfnt`): the table directory must fit in the
  *   file, with `cmap`, `head`, `hhea`, `hmtx` and `maxp` present and `head`
- *   carrying its magic number;
+ *   whole (54 bytes) and carrying its magic number;
  * - WOFF: its header's length must be the file's, and its table directory
  *   must fit;
  * - WOFF2: its header's length must be the file's;
@@ -50,6 +50,8 @@ const TTCF = 0x74746366; // 'ttcf'
 const WOFF = 0x774f4646; // 'wOFF'
 const WOFF2 = 0x774f4632; // 'wOF2'
 const HEAD_MAGIC = 0x5f0f3cf5;
+/** The size of a `head` table: a browser drops a font whose own is declared shorter. */
+const HEAD_LENGTH = 54;
 /** Tables every font a browser draws text with has. */
 const REQUIRED = ['cmap', 'head', 'hhea', 'hmtx', 'maxp'];
 
@@ -84,17 +86,18 @@ function checkSfnt(r: Reader, start: number): void {
   const count = r.u16(start + 4);
   if (!count) throw new Bad('it lists no tables');
   if (!r.fits(start + 12, count * 16)) throw new Bad('it is cut off: its table directory runs past the end of the file');
-  const tables = new Map<string, number>();
+  const tables = new Map<string, { offset: number; length: number }>();
   for (let at = start + 12; at < start + 12 + count * 16; at += 16) {
     const tag = r.tag(at);
     const offset = r.u32(at + 8);
     const length = r.u32(at + 12);
     if (!r.fits(offset, length)) throw new Bad(`it is cut off: its '${tag.trim()}' table runs past the end of the file`);
-    tables.set(tag, offset);
+    tables.set(tag, { offset, length });
   }
   const missing = REQUIRED.filter((tag) => !tables.has(tag));
   if (missing.length) throw new Bad(`it has no ${missing.map((tag) => `'${tag}'`).join(', ')} table${missing.length === 1 ? '' : 's'}`);
-  if (r.u32(tables.get('head')! + 12) !== HEAD_MAGIC) throw new Bad("its 'head' table is damaged");
+  const head = tables.get('head')!;
+  if (head.length < HEAD_LENGTH || r.u32(head.offset + 12) !== HEAD_MAGIC) throw new Bad("its 'head' table is damaged");
 }
 
 /**

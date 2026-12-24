@@ -95,6 +95,7 @@
  */
 
 import { archiveIncludes } from './archive-paths.ts';
+import type { FolderNoteAnswer, FolderNoteWrite } from './folder-notes.ts';
 import { ARTIFACT_ID } from './refs.ts';
 import type { SiteAccountCaps } from './sites.ts';
 import type { FolderGeneralAccess } from './folders.ts';
@@ -191,6 +192,13 @@ export const LINK_ROUTES = {
    * guard (403 `not_granted` with the plugin's sentence); `lan: true` is 400 `unsupported`.
    */
   share: 'share',
+  /**
+   * The hand-off note of one of the person's own library folders (`folder-notes.ts`): `GET ?id=[&all=1]` and `POST`
+   * {@link FolderNoteWrite} → {@link FolderNoteAnswer}. Only on a host whose `hello` says `features.folderNotes`. The
+   * `link` scope is enough: a note changes nobody's access. Another person's folder is 404 `not_found`. The site
+   * records the person and the computer; a write over a note that is not the current one is 409 `folder_note_stale`.
+   */
+  folderNote: 'folder.note',
 } as const;
 
 /**
@@ -486,8 +494,9 @@ export interface LinkHello {
    * `folders: 1`: {@link LINK_FOLDER_ROUTES} (library folders shared from the computer); how the site takes them is its
    * `live.folders` (`SyncCaps.folders`, in its discovery document or {@link capabilities}).
    * `trash: 1`: {@link LINK_ROUTES.trashEmpty} (Empty trash, `open-artifacts trash empty`).
+   * `folderNotes: 1`: {@link LINK_ROUTES.folderNote} (a folder's hand-off note, `open-artifacts folder note`).
    */
-  features?: { pages?: 1; types?: 1; requests?: 1; share?: 1; folders?: 1; trash?: 1 };
+  features?: { pages?: 1; types?: 1; requests?: 1; share?: 1; folders?: 1; trash?: 1; folderNotes?: 1 };
   /** With `features.types`: who may publish a type ({@link TypesPublishPolicy}). */
   typesPublish?: TypesPublishPolicy;
   /**

@@ -12,6 +12,9 @@
  *   folder ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>…   its references, by id and role
  *   folder checkpoint <id> --next <text> [--decision <text>]… [--question <text>]… [--source <artifact>]… | --clear
  *   folder handoff <id>                                          the checkpoint as a summary to give the next collaborator
+ *   folder note <folder> [--all]                                the hand-off note of a folder ON A SITE (its id or address
+ *                                                               there); not the checkpoint above, which stays here
+ *   folder note <folder> <text>|--file <path>|--clear --follows <note id>|none [--site <site>]   writes it over the one read
  *   folder move <folder|artifact> <folder>|top [--yes] [--publish]   a move into or out of a shared folder asks first
  *   folder delete <id> [--up]                                   only an empty folder, unless --up moves what it holds up a level
  *   folder suggestions <id> | dismiss <id> <artifact>…           the source's artifacts suggested for it
@@ -28,12 +31,17 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   FOLDER_ERRORS,
+  FOLDER_ID,
   LIBRARY_ROUTES,
   folderInstructionsField,
   folderInstructionsOf,
   type AppliedFolderInstructions,
   OpenArtifactsError,
   type FolderMovePreview,
+  type FolderNoteAnswer,
+  type FolderNoteAuthor,
+  type FolderNoteField,
+  type FolderNoteRequest,
   type FolderShareFacts,
   type FolderShareStatus,
   type FolderSuggestionsResponse,
@@ -88,7 +96,7 @@ const looksLikeArtifact = (value: string): boolean => /^art_|^open-artifacts:\/\
 const looksLikeFolder = (value: string): boolean => /^fld_/.test(value);
 
 const USAGE =
-  'folder list | show <id> | create <name> [--in <folder>] [--description <text>] [--project [<dir>]] [--session <id> --harness <app>] [--follow off|suggest|auto] [<artifact>…] | rename <id> <name> | describe <id> <text> | instructions <id> [<text>|--file <path>|--clear] | home <id> <artifact>|none | follow <id> off|suggest|auto | ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>… | checkpoint <id> --next <text> [--decision <text>]… [--question <text>]… [--source <artifact>]… | checkpoint <id> --clear | handoff <id> | move <folder|artifact> <folder>|top [--yes] [--publish] | delete <id> [--up] | suggestions <id> | dismiss <id> <artifact>… | share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes] | share <id> --status|--stop|--exclude <item>…|--include <item>… [--site <site>]';
+  'folder list | show <id> | create <name> [--in <folder>] [--description <text>] [--project [<dir>]] [--session <id> --harness <app>] [--follow off|suggest|auto] [<artifact>…] | rename <id> <name> | describe <id> <text> | instructions <id> [<text>|--file <path>|--clear] | home <id> <artifact>|none | follow <id> off|suggest|auto | ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>… | checkpoint <id> --next <text> [--decision <text>]… [--question <text>]… [--source <artifact>]… | checkpoint <id> --clear | handoff <id> | note <folder on a site> [--all] [--site <site>] | note <folder on a site> <text>|--file <path>|--clear --follows <note id>|none [--site <site>] | move <folder|artifact> <folder>|top [--yes] [--publish] | delete <id> [--up] | suggestions <id> | dismiss <id> <artifact>… | share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes] | share <id> --status|--stop|--exclude <item>…|--include <item>… [--site <site>]';
 
 /** Where a folder's source is, in words. */
 function sourceText(view: FolderView): string | null {
@@ -145,6 +153,40 @@ const artifactId = (value: string): string => value.replace(/^open-artifacts:\/\
 export function folderInstructionsText(applied: AppliedFolderInstructions): string {
   const { note, folder, text } = folderInstructionsField(applied).folder_instructions!;
   return `Folder instructions${applied.inherited ? `, from the folder above ${folder.name} (${folder.id})` : ''}. ${note}\n${text.split('\n').map((line) => `  | ${line}`).join('\n')}`;
+}
+
+/** A text file the person names, without a byte order mark. */
+function readText(cwd: string, file: string): string {
+  try {
+    return readFileSync(resolve(cwd, file), 'utf8').replace(/^\uFEFF/, '');
+  } catch {
+    throw new OpenArtifactsError('not_found', `Cannot read ${file}.`);
+  }
+}
+
+/** A site's folder as a command names it: its id, or its address there (`<site>/f/<id>`). */
+function siteFolder(value: string): { id: string; origin?: string } | null {
+  const [, origin, there] = /^(https?:\/\/[^/]+)\/f\/([^/?#]+)/i.exec(value) ?? [];
+  const id = there ?? value;
+  return FOLDER_ID.test(id) ? { id, ...(origin ? { origin } : {}) } : null;
+}
+
+/** Who wrote a note and when, in one line. */
+const noteBy = (note: FolderNoteAuthor): string => `${note.written_by.name || note.written_by.id}${note.agent ? ` (${note.agent})` : note.from_computer ? ' (from their computer)' : ''}, ${note.written_at}`;
+
+/** A hand-off note as text: whose it is and how to take it, then its words, marked as quoted. */
+function noteLines(note: FolderNoteField): string {
+  return `Hand-off note ${note.id} by ${noteBy(note)}. ${note.note}\n${note.text.split('\n').map((line) => `  | ${line}`).join('\n')}`;
+}
+
+type SitedNote = FolderNoteAnswer & { site?: string; host?: string };
+
+/** What `folder note` reads: the note there now and, with `--all`, the kept ones, newest first. */
+export function folderNoteText(answer: SitedNote): string {
+  const { folder, folder_note: now, folder_notes: kept } = answer;
+  const lines = [`${folder.name} (${folder.id})${answer.host ? ` on ${answer.host}` : ''}`, now ? noteLines(now) : 'No hand-off note. The first one is written with --follows none.'];
+  for (const note of (kept ?? []).filter((entry) => entry.id !== now?.id)) lines.push(`Earlier, ${note.id} by ${noteBy(note)}:\n${'text' in note ? note.text.split('\n').map((line) => `  | ${line}`).join('\n') : '  cleared'}`);
+  return lines.join('\n');
 }
 
 /** One folder as text; `artifacts` are those directly in it, `applied` the instructions that apply in it. */
@@ -330,19 +372,47 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
         if (json) return out({ folder: id, ...folderInstructionsField(applied) });
         return out(applied ? folderInstructionsText(applied) : 'No instructions here, nor in a folder above.');
       }
-      let text = rest.join(' ');
-      if (file !== undefined) {
-        try {
-          text = readFileSync(resolve(io.cwd, file), 'utf8').replace(/^\uFEFF/, '');
-        } catch {
-          throw new OpenArtifactsError('not_found', `Cannot read ${file}.`);
-        }
-      }
+      const text = file !== undefined ? readText(io.cwd, file) : rest.join(' ');
       // A mistyped option must not replace the text every agent gets.
       const stray = rest.length > 1 || rest[0]?.startsWith('--') ? rest.find((word) => word.startsWith('--')) : undefined;
       if (stray) throw usage(`${line}: ${stray} is not an option of it; quote the text, or put it in a file.`);
       if (!text.trim()) throw usage(`${line}: the text is empty; --clear removes the instructions.`);
       return replace(text, 'Instructions saved: agents get them with every artifact in the folder.');
+    }
+    case 'note': {
+      const line = 'folder note <folder on a site> [--all] | <text>|--file <path>|--clear --follows <note id>|none [--site <site>] [--json]';
+      const clear = has(args, 'clear');
+      const every = has(args, 'all');
+      const file = valueOf(args, 'file');
+      const follows = valueOf(args, 'follows');
+      const site = valueOf(args, 'site');
+      const [where, ...rest] = args;
+      const named = where ? siteFolder(where) : null;
+      const id = named?.id;
+      const given = [clear, file !== undefined, rest.length > 0].filter(Boolean).length;
+      if (!id || given > 1 || (given && every)) throw usage(line);
+      const stray = rest.length > 1 || rest[0]?.startsWith('--') ? rest.find((word) => word.startsWith('--')) : undefined;
+      if (stray) throw usage(`${line}: ${stray} is not an option of it; quote the text, or put it in a file.`);
+      const ask = (body: Omit<FolderNoteRequest, 'id' | 'site'>): Promise<SitedNote> => io.call<SitedNote>(R.foldersNote, { ...named, ...(site ? { site } : {}), ...body });
+      if (!given) {
+        if (follows !== undefined) throw usage(`${line}: --follows goes with a text, --file or --clear.`);
+        const answer = await ask(every ? { all: true } : {});
+        return out(json ? answer : folderNoteText(answer));
+      }
+      const text = clear ? null : file !== undefined ? readText(io.cwd, file) : rest.join(' ');
+      if (text !== null && !text.trim()) throw usage(`${line}: the text is empty; --clear removes the note.`);
+      if (follows === undefined) {
+        throw new OpenArtifactsError('invalid_argument', 'Say which note yours comes after, so that none is replaced unread: --follows <note id>, or --follows none.', { fix: `open-artifacts folder note ${id} shows the note there now, with its id.` });
+      }
+      try {
+        const answer = await ask({ text, follows });
+        return out(json ? answer : clear ? `The hand-off note of ${answer.folder.name} on ${answer.host} is cleared.` : `Saved on ${answer.host}: whoever can open the folder there can read it.\n${folderNoteText(answer)}`);
+      } catch (error) {
+        const { code, message, fix, current } = error as { code?: string; message: string; fix?: string; current?: FolderNoteField | null };
+        if (code !== FOLDER_ERRORS.noteStale || !current) throw error;
+        // The note that is there now is what the writer needs next: with the refusal, not after another command.
+        throw Object.assign(new Error(`${message}\n${noteLines(current)}`), { code, ...(fix ? { fix: fix.replace('follows: ', '--follows ') } : {}), current });
+      }
     }
     case 'home': {
       const [id, artifact] = args;

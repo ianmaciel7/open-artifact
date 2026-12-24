@@ -875,5 +875,8 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
   /** Cancel every download without a word to the page, as some embedded browsers do. */
   const dropDownloads = () => send('Browser.setDownloadBehavior', { behavior: 'deny' });
 
-  return { load, close, downloadsTo, dropDownloads, pid: child.pid };
+  /** The address of every tab Chrome has, including one a page opened itself. */
+  const tabs = async () => (await send('Target.getTargets')).targetInfos.filter(t => t.type === 'page').map(t => t.url);
+
+  return { load, close, tabs, downloadsTo, dropDownloads, pid: child.pid };
 }

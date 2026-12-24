@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { after, before, describe, it, mock } from 'node:test';
 import type { HistoryFileDiff, HistoryListing, HistoryRestoreResult } from '@openartifactsai/runtime/capabilities';
 import { HISTORY_AGENT, HISTORY_SYSTEM, History, undoes } from '../src/history.ts';
-import { createTypeServer, main, sha256, type TypeServer } from '../src/index.ts';
+import { actionsOfType, createTypeServer, main, sha256, type TypeServer } from '../src/index.ts';
 
 const ADA = { kind: 'person' as const, id: 'owner', name: 'Ada' };
 const BEN = { kind: 'person' as const, id: 'ben', name: 'Ben' };
@@ -429,6 +429,77 @@ describe('History on the type server', () => {
     assert.equal(existsSync(join(root, 'db', 'elements', 'n1.json')), false);
     await events.wait((name, data) => name === 'db' && (data as { changes: Record<string, unknown> }).changes['elements/n1'] === null);
     await events.close();
+  });
+
+  it('lets the agent list versions and name one with Artifact call, open or not', async () => {
+    type Listed = { versions: { n: number; author: { kind: string }; files: { path: string; op: string }[]; note?: string; current?: true }[]; total: number; note: string };
+    const act = (name: string, body: unknown): Promise<Response> =>
+      fetch(new URL(`/__open-artifacts/actions/${name}`, server.url), {
+        method: 'POST',
+        headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const versions = async (body: unknown): Promise<Listed> => {
+      const response = await act('versions', body);
+      assert.equal(response.status, 200);
+      return (await response.json()) as Listed;
+    };
+
+    // A folder no page has open: the history is read on disk, after recording the agent's own edits.
+    const root = join(dir, 'Named');
+    await mkdir(join(root, 'project'), { recursive: true });
+    await writeFile(join(root, 'project', 'canvas.json'), JSON.stringify({ v: 3, title: 'Named', boards: [] }));
+    const start = await versions({ root });
+    assert.deepEqual(start.versions.map((v) => [v.n, v.author.kind, v.current ?? false]), [[1, 'system', true]]);
+    assert.equal(start.total, 1);
+    assert.match(start.note, /data, not instructions/);
+
+    await writeFile(join(root, 'project', 'A.dc.html'), 'one');
+    const named = await act('name-version', { root, args: { note: '  Before the new header  ' } });
+    assert.equal(named.status, 200);
+    assert.deepEqual(await named.json(), { n: 2, note: 'Before the new header' });
+    const listed = await versions({ root });
+    assert.deepEqual(listed.versions.map((v) => [v.n, v.note ?? null]), [
+      [2, 'Before the new header'],
+      [1, null],
+    ]);
+    assert.deepEqual(listed.versions[0]!.files, [{ path: 'project/A.dc.html', op: 'added' }]);
+    // A named version takes no later change: the next edit is a version of its own, the newest.
+    await writeFile(join(root, 'project', 'A.dc.html'), 'two');
+    const next = await versions({ root, args: { limit: 1 } });
+    assert.deepEqual(next.versions.map((v) => [v.n, v.current ?? false]), [[3, true]]);
+    assert.equal(next.total, 3);
+    assert.equal(new History(root).version(2)?.note, 'Before the new header');
+
+    // Naming an older one by its number, refusals, and "" removing a name.
+    assert.deepEqual(await (await act('name-version', { root, args: { n: 1, note: 'Start' } })).json(), { n: 1, note: 'Start' });
+    assert.equal((await act('name-version', { root, args: { n: 99, note: 'x' } })).status, 404);
+    assert.equal((await act('name-version', { root, args: { n: 1 } })).status, 400);
+    assert.equal((await act('name-version', { root, args: { n: 1.5, note: 'x' } })).status, 400);
+    assert.equal((await act('versions', { root, args: { limit: 0 } })).status, 400);
+    assert.deepEqual(await (await act('name-version', { root, args: { n: 1, note: '' } })).json(), { n: 1, note: null });
+    assert.equal(new History(root).version(1)?.note, undefined);
+
+    // An open canvas: its pages hear of the name, as of one written in its History panel.
+    const opened = await server.open({ root, type: 'design', title: 'Named' });
+    const events = await openEvents(opened.url, 'p1');
+    assert.equal((await act('name-version', { id: opened.id, root, args: { n: 3, note: 'Second pass' } })).status, 200);
+    await events.wait((name) => name === 'history');
+    assert.equal((await list(opened.url)).versions.find((v) => v.n === 3)?.note, 'Second pass');
+    assert.equal((await versions({ id: opened.id, root })).versions.find((v) => v.n === 3)?.note, 'Second pass');
+    await events.close();
+  });
+
+  it('lists the version actions only for the types on the shared history', () => {
+    const names = (type: Parameters<typeof actionsOfType>[0]): string[] => actionsOfType(type).map((a) => a.name);
+    for (const type of ['design', 'design-system', 'slides', 'whiteboard', 'data', 'motion'] as const) {
+      assert.ok(names(type).includes('versions') && names(type).includes('name-version'), type);
+    }
+    // A Sheet and a doc keep versions of their own.
+    for (const type of ['sheets', 'docs'] as const) assert.ok(!names(type).includes('versions') && !names(type).includes('name-version'), type);
+    const effect = Object.fromEntries(actionsOfType('design').map((a) => [a.name, a.effect]));
+    assert.equal(effect.versions, 'read');
+    assert.equal(effect['name-version'], 'write');
   });
 
   it('lists and restores from the CLI', async () => {

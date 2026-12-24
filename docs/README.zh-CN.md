@@ -23,7 +23,7 @@
 | 类型 | 详细指南 | 适用场景 | 导出格式 |
 | --- | --- | --- | --- |
 | `slides` | [Slides（幻灯片）](types/slides.zh-CN.md) | 16:9 / 4:3 演示文稿、演讲者备注、逐项动画、全屏演示 | PDF、PPTX、HTML、PNG |
-| `design` | [Design（设计画布）](types/design.zh-CN.md) | 实时 `.dc.html` 画板组成的无限画布、可点击原型、海报印刷 | PNG、JPEG、PDF、HTML（含 Figma、ZIP） |
+| `design` | [Design（设计画布）](types/design.zh-CN.md) | 实时 `.dc.html` 画板组成的无限画布、可点击原型、海报印刷 | PNG、JPEG、PDF、SVG、HTML（含 Figma、ZIP） |
 | `design-system` | [Design System（设计系统）](types/design-system.zh-CN.md) | 品牌手册、多主题令牌、实时组件预览、素材分组 | 供 Design、Slides、Data、Motion 安装复用 |
 | `whiteboard` | [Whiteboard（白板）](types/whiteboard.zh-CN.md) | 多人共享无限白板：便利贴、图形、智能箭头、手绘、表格、交互网页嵌入 | PNG |
 | `sheets` | [Sheets（电子表格）](types/sheets.zh-CN.md) | 多工作表表格、Rust/WASM 公式引擎、筛选表、图表、交互控制面板 | XLSX、CSV |

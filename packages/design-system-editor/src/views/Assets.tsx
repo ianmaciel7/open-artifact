@@ -13,7 +13,7 @@ import { create } from 'zustand';
 import { useFiles } from '../state/files.ts';
 import { useModel } from '../state/model.ts';
 import { anchorId, useView } from '../state/view.ts';
-import { projectUrl } from '../lib/color.ts';
+import { previewUrl, projectUrl } from '../lib/color.ts';
 import { canSampleTone, sampleTone, toneFromName, type AssetTone } from '../lib/asset-tone.ts';
 import { addAssetGroup, editIndex, editText, relocateAssets, removeAsset, renameAsset, reorderAssets, uploadAssets } from '../services/edit.ts';
 import { droppedBrandFiles } from '../lib/drop-files.ts';
@@ -46,6 +46,12 @@ function assetUrl(item: AssetItem): string | null {
   return item.path ? projectUrl(item.path) : null;
 }
 
+/** Where a preview reads an asset: another URL once the file at its path changed. */
+function usePreviewUrl(item: AssetItem): string | null {
+  const hash = useFiles((s) => (item.path ? s.listing[item.path]?.hash : undefined));
+  return item.blob || !item.path ? assetUrl(item) : previewUrl(item.path, hash);
+}
+
 function isImage(item: AssetItem): boolean {
   return (item.type ?? '').startsWith('image/') || IMAGE.test(item.name);
 }
@@ -66,7 +72,7 @@ function checker(tone: AssetTone | null): string {
 function useAssetTone(item: AssetItem): { tone: AssetTone | null; onLoad(event: SyntheticEvent<HTMLImageElement>): void } {
   const named = toneFromName(item.name);
   const [sampled, setSampled] = useState<AssetTone | null>(null);
-  const url = assetUrl(item);
+  const url = usePreviewUrl(item);
   useEffect(() => setSampled(null), [url]);
   const sampleable = canSampleTone(item.name) && item.type !== 'image/jpeg';
   const vector = /\.svg$/i.test(item.name) || item.type === 'image/svg+xml';
@@ -134,7 +140,7 @@ function Tile({ item, width, editable, dragging, selected, onSelect, onDragStart
   const renaming = useAssetUi((s) => s.renaming === itemKey(item));
   const setRenaming = (on: boolean): void => useAssetUi.setState({ renaming: on ? itemKey(item) : null });
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const url = assetUrl(item);
+  const url = usePreviewUrl(item);
   const size = item.size ?? useFiles.getState().listing[item.path ?? '']?.size;
   const { tone, onLoad } = useAssetTone(item);
   return (
@@ -416,9 +422,10 @@ function NewGroup() {
 /** The details of one asset: a larger preview, its facts and actions. */
 function AssetDetails({ item, editable }: { item: AssetItem; editable: boolean }) {
   const url = assetUrl(item);
+  const shown = usePreviewUrl(item);
   const [dimensions, setDimensions] = useState<{ w: number; h: number } | null>(null);
   const size = item.size ?? useFiles.getState().listing[item.path ?? '']?.size;
-  useEffect(() => setDimensions(null), [url]);
+  useEffect(() => setDimensions(null), [shown]);
   const { tone, onLoad } = useAssetTone(item);
   const fact = (label: string, value: string | null | undefined) =>
     value ? (
@@ -437,13 +444,13 @@ function AssetDetails({ item, editable }: { item: AssetItem; editable: boolean }
         <IconButton size="sm" label="Close details" icon={<X className="size-3.5" />} onClick={() => useAssetUi.setState({ details: null })} />
       </div>
       <div className="flex h-40 items-center justify-center rounded-md" data-tone={tone ?? undefined} style={{ background: checker(tone) }}>
-        {url && isImage(item) ? (
-          <img src={url} alt={item.name} className="max-h-full max-w-full object-contain p-2" onLoad={(event) => {
+        {shown && isImage(item) ? (
+          <img src={shown} alt={item.name} className="max-h-full max-w-full object-contain p-2" onLoad={(event) => {
               setDimensions({ w: event.currentTarget.naturalWidth, h: event.currentTarget.naturalHeight });
               onLoad(event);
             }} />
-        ) : url && VIDEO.test(item.name) ? (
-          <video src={url} controls preload="metadata" className="max-h-full max-w-full" />
+        ) : shown && VIDEO.test(item.name) ? (
+          <video src={shown} controls preload="metadata" className="max-h-full max-w-full" />
         ) : (
           <FileIcon className="size-10 text-fg-subtle" />
         )}

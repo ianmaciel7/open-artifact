@@ -26,7 +26,8 @@ export interface PageDependency {
   /** `https://host` (a scheme-relative address is taken as https). */
   origin: string;
   /**
-   * `exact`: a full `x.y.z` version (`name@1.2.3`, or a `/1.2.3/` path segment as cdnjs has); `floating`: a version
+   * `exact`: a full `x.y.z` version (`name@1.2.3`, a `/1.2.3/` path segment as cdnjs has, or Plotly's own CDN's
+   * `plotly-1.2.3.min.js`); `floating`: a version
    * that moves (`@latest`, `@3`, `@3.1`, a range); `none`: no version in the address at all.
    */
   version: 'exact' | 'floating' | 'none';
@@ -35,6 +36,10 @@ export interface PageDependency {
 }
 
 const EXACT = /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+
+/** The file names of Plotly's own CDN, which keeps the version there: `plotly-4.1.1.min.js`, `plotly-basic-4.1.1.js`. */
+const PLOTLY_ORIGIN = 'https://cdn.plot.ly';
+const PLOTLY_FILE = /^\/plotly-(?:[a-z0-9]+-)?\d+\.\d+\.\d+(?:\.min)?\.js$/;
 
 const ENTITIES: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', colon: ':', sol: '/', quest: '?', num: '#', equals: '=', period: '.' };
 
@@ -87,8 +92,9 @@ function label(url: URL): string {
   return `${url.origin}${path}${url.search || url.hash ? '?…' : ''}`;
 }
 
-function versionOf(pathname: string): PageDependency['version'] {
-  const segments = pathname.split('/').map((s) => decodeURIComponentSafe(s));
+function versionOf(url: URL): PageDependency['version'] {
+  if (url.origin === PLOTLY_ORIGIN && PLOTLY_FILE.test(url.pathname)) return 'exact';
+  const segments = url.pathname.split('/').map((s) => decodeURIComponentSafe(s));
   let found: PageDependency['version'] = 'none';
   for (const segment of segments) {
     // `latest.js` or `latest/` under an exact version still moves.
@@ -299,7 +305,7 @@ export function pageDependencies(html: string): PageDependency[] {
     const found = external(raw, base, specifier);
     if (!found || seen.has(found.href)) return;
     seen.add(found.href);
-    out.push({ url: label(found), kind, origin: found.origin, version: versionOf(found.pathname), integrity });
+    out.push({ url: label(found), kind, origin: found.origin, version: versionOf(found), integrity });
   };
   const closer = /<\/script\s*>/gi;
   const nextClose = nextFinder((from) => {

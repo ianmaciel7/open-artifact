@@ -941,6 +941,23 @@ export class FolderShares {
   }
 
   /**
+   * The id a folder has on a live site: that of a folder here shared there live (itself, or inside one that is); any
+   * other id is taken as the site's own. A folder of this library that is not on the site is refused, saying so.
+   */
+  siteFolderId(id: string, siteId: string): string {
+    for (const record of this.o.folders.list()) {
+      const share = record.shares?.[siteId];
+      if (share?.sync !== 'live') continue;
+      if (record.id === id) return share.id;
+      if (share.folders?.[id]) return share.folders[id];
+    }
+    if (!this.o.folders.get(id)) return id;
+    throw new OpenArtifactsError('not_found', `The folder ${id} is of this computer's library and is not on ${siteId} live.`, {
+      fix: `Name the folder's id on the site (the end of its address, /f/<id>). A handoff of a folder here is its checkpoint: open-artifacts folder checkpoint ${id}.`,
+    });
+  }
+
+  /**
    * `POST folders.share`: uploads (or publishes) what is not on the site yet, one after another, sends new revisions of
    * those there that changed (`update`), then the tree. An artifact that could not go is left out and said in the
    * progress (`failed`); the tree goes all the same. `how.extra`: a send nobody asked for just now, which puts up only

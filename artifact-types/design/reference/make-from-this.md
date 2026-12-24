@@ -41,6 +41,8 @@ Open **Share › Export** in the global frame shell to choose the file format an
   picture. Canva imports a PDF as pages it can edit, swapping fonts it lacks. Never hand an import tool the
   canvas's local url: it is on this machine only.
 - An artboard's HTML (**HTML (.zip)** or **single file**) is what to give a developer or another page.
+- **SVG** is a vector drawing of the selected artboard or element (also **Download as SVG** in its context menu). It
+  does not embed web fonts: a program without them draws the text in another font.
 
 ## A page at another width
 
