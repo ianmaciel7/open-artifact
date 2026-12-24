@@ -14,9 +14,11 @@ Workers Builds runs `deploy-existing.mjs` on each push to the production branch.
 
 1. Reads the version that is live when it starts. It refuses while a gradual or split deployment is running.
 2. Checks the existing bindings (D1, Durable Objects, secrets, origins) and refuses if they differ.
-3. Waits for successful Linux and Windows push workflows on the exact main commit. Pull request jobs, other commits and skipped jobs do not satisfy this gate. The check is read-only; if both results are not available within 12 minutes, activation stops.
+3. Waits for successful Linux and Windows push workflows on the exact main commit. Pull request jobs, other commits and skipped jobs do not satisfy this gate. The check is read-only. It waits until 17.5 minutes after the build's checkout, because Cloudflare ends a build at 20 minutes and publishing needs the rest; if both results are not available by then, activation stops. A lookup GitHub refuses for a moment (403, 429, 5xx, a network error) is tried again within that time, and a check that cannot be read stops the activation too.
 4. Runs a dry run, uploads the version, checks that the upload kept every binding, and refuses if another version went live meanwhile.
 5. Activates the version at 100% and logs the commit and the version it replaced.
+
+Workers Builds sets `CI=true` and has no browser. If the production command runs `npm test` before this script, a test that fails without Chrome whenever `CI` is set stops every release before the gate: let such a test skip when `WORKERS_CI` is set. GitHub's runs of the same commit, which the gate requires, still run it.
 
 The optional fifth argument is a legacy compatibility input, not an approval gate. The final deployed-version read reduces the chance of overlap but is not an atomic lock; keep releases serialized and do not run manual and automated activations at the same time.
 

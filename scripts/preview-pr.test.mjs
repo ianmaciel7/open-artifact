@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { addExamples, checkFolder, childEnv, claimCheckout, claimFolder, freePort, howToSee, lockFolder, parseArgs, refPrefix, removeCheckout, report, runningServer, verifyCheckout } from './preview-pr.mjs';
+import { addExamples, checkFolder, childEnv, claimCheckout, claimFolder, freePort, howToSee, lockFolder, parseArgs, refPrefix, removeCheckout, report, runningServer, stepAlive, verifyCheckout } from './preview-pr.mjs';
 
 const PR = { number: 7, title: 'A change', body: '', headRefOid: 'abcdef0123456789', isCrossRepository: false, files: [] };
 
@@ -549,6 +549,43 @@ test('a step that succeeds leaves nothing of it writing in the folder', async ()
     assert.equal(await ticking(w.folder), false);
   } finally {
     await w.remove();
+  }
+});
+
+// Cloudflare's build machine: nobody collects a process whose parent is gone, and signals still find its group.
+const noGroups = process.platform !== 'linux' ? 'only Linux lists processes in /proc' : spawnSync('setsid', ['true']).status !== 0 ? 'setsid is missing' : false;
+test('a step whose processes have all ended is over, also when nobody collects them', { skip: noGroups }, async (t) => {
+  // The outer shell becomes a `sleep` that never collects its child: the leader of a group of two.
+  const parent = spawn('sh', ['-c', 'setsid sh -c "$0" & exec sleep 60', 'sleep 60 & echo $$; exec sleep 60'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let group = 0;
+  try {
+    group = Number(await new Promise((done) => parent.stdout.once('data', done)));
+    assert.ok(group > 1);
+    const until = async (what, reached) => {
+      for (let tries = 0; !reached(); tries++) {
+        assert.ok(tries < 100, what);
+        await new Promise((done) => setTimeout(done, 50));
+      }
+    };
+    process.kill(group, 'SIGKILL');
+    await until('the leader did not end', () => / Z /.test(readFileSync(`/proc/${group}/stat`, 'utf8')));
+    assert.equal(stepAlive(group), true, 'the other process of the group still runs');
+    process.kill(-group, 'SIGKILL');
+    await until('a group of ended processes counts as running', () => !stepAlive(group));
+    try {
+      process.kill(-group, 0);
+    } catch {
+      t.skip('this machine collected the ended process, so the case could not be made');
+    }
+  } finally {
+    if (group > 1) {
+      try {
+        process.kill(-group, 'SIGKILL');
+      } catch {
+        // it has ended
+      }
+    }
+    parent.kill('SIGKILL');
   }
 });
 
