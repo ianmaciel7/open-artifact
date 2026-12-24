@@ -117,7 +117,7 @@ function VersionContent({ version, shown }: { version: DesignVersion; shown: Pag
             className="absolute overflow-hidden bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.08),0_2px_8px_rgba(0,0,0,0.06)]"
             style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h, borderRadius: entry.radius }}
           >
-            {source != null ? <PreviewBoard n={version.n} uses={/<dc-import|<x-import/.test(source) ? version.parts : version.assets} path={path} source={source} entry={entry} /> : <div className="flex size-full items-center justify-center text-xs text-fg-subtle">No file in this version</div>}
+            {source != null ? <PreviewBoard n={version.n} uses={/<dc-import|<x-import/i.test(source) ? version.parts : version.assets} path={path} source={source} entry={entry} /> : <div className="flex size-full items-center justify-center text-xs text-fg-subtle">No file in this version</div>}
           </div>
         );
       })}
