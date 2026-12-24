@@ -1616,11 +1616,16 @@ reports by then is the new one.
 Between the Shell and its framed page, `bridge.ts` speaks the chrome messages of the same file (`chrome_hello`,
 `chrome_report`, `chrome_cmd`). The page's Dev panel (server-sdk `frame/dev.ts`, drawn by the frame's inner shell)
 has its button in the Shell's bar: a Shell that names `dev` in `chrome_hello`'s `draws` shows it while the report has
-`dev: {open, waiting?}` (`waiting`: how much waits there for the owner), opens and closes the panel with `chrome_cmd {cmd: 'dev', open}`, and takes the focus back when the page
+`dev: {open, window?, waiting?}` (`waiting`: how much waits there for the owner; `window`: the name of the browser window the panel is in, when it has its own), opens and closes the panel with `chrome_cmd {cmd: 'dev', open}`, and takes the focus back when the page
 sends `dev_refocus`. The inner shell docks the panel beside the page itself (`layoutDev` in `client/shell.ts`): the room it
 takes is two custom properties of its document, `--dock-left` and `--dock-right`, that the page's frame, the comment views
 (`#comments-ui`) and everything else it draws over the page keep to, so a point of the page stays where its frame says.
-How the person has it is kept in that origin's `localStorage` (`open-artifacts.dev-panel.<id>`). `keepOneOpen` in
+How the person has it is kept in that origin's `localStorage` (`open-artifacts.dev-panel.<id>`). `openDevWindow` in the same file moves the
+panel's element into an empty window (`about:blank`) of the shell's origin and goes on running it from here: one panel, one
+state, one event stream. It does not open the frame's own address, which on a site holds the viewer's page token; code of
+the panel asks `devView()` and `devActive()` for the window and the focus, not `window` and `document`. The Shell's button
+brings that window to the front by its name (`report.dev.window`, `frontDevWindow` in `bridge.ts`): a browser raises a window
+only for the document that was pressed. `keepOneOpen` in
 `bridge.ts` closes the Chat pane or the panel when the other opens; on a page with the panel the Chat draft
 outlives its pane (`ask-draft.ts`). The button only places the panel; who may read and answer is the frame server's rule
 (`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`; the owner's notes, `frame/dev-notes.ts`:

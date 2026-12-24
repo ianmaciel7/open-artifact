@@ -62,6 +62,7 @@ const EN = {
   showDev: 'Dev: show the questions waiting for your answer',
   showDevWaiting: 'Dev: show what waits for you ({count})',
   hideDev: 'Hide the Dev panel',
+  showDevWindow: 'Dev is in another window: bring it to the front',
   openHarnessSession: 'Open the {harness} session',
   messageAgent: 'Chat with {agent}',
 
@@ -1047,6 +1048,7 @@ const ZH: Partial<Record<MessageKey, string>> = {
   showDev: 'Dev：显示等你回答的问题',
   showDevWaiting: 'Dev：显示等你处理的内容（{count}）',
   hideDev: '收起 Dev 面板',
+  showDevWindow: 'Dev 面板在另一个窗口中：切换到该窗口',
   openHarnessSession: '打开 {harness} 会话',
   messageAgent: '和 {agent} 聊天',
   switchArtifact: '切换作品',

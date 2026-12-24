@@ -261,8 +261,11 @@ export interface ChromeReport {
    * The page has a Dev panel for this viewer (the owner's open questions, in a page artifact that turns it on), and
    * whether it is open: a Shell that draws `dev` shows a Dev button in its bar and sends the `dev` command. Absent for
    * everyone else and everywhere else. It only places a button: the page's server decides who reads and writes there.
+   * `window`: the panel is in a browser window of its own, of this name (`dev-` and 20 letters or digits), so it takes no
+   * room here (`open` is then false, which an older Shell reads as closed). A press on the Shell's button brings that
+   * window to the front, by the name: a browser lets only the document that was pressed do it, so the page cannot.
    */
-  dev?: { open: boolean; /** How much waits there for the owner's answer; absent from an older page. */ waiting?: number };
+  dev?: { open: boolean; window?: string; /** How much waits there for the owner's answer; absent from an older page. */ waiting?: number };
 }
 
 /** One export entry shown by the Shell's Export tab. */
@@ -310,7 +313,8 @@ export type ChromeCommand =
    * Opens (`open: true`) or closes (`false`) the page's Dev panel; without `open`, the other of what it is. Only sent
    * where the report has `dev`. Opening moves the focus into the panel; a panel that closes with the focus in it asks
    * for the focus back with `dev_refocus`. `pointer`: it was opened with a click, so the panel draws no focus ring until
-   * a key is pressed (an older page ignores it).
+   * a key is pressed (an older page ignores it). While the panel is in its own window (`report.dev.window`), `open: true`
+   * leaves it there, or docks a panel whose window is gone.
    */
   | { cmd: 'dev'; open?: boolean; pointer?: boolean };
 

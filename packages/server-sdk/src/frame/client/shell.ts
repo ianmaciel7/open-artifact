@@ -1572,7 +1572,7 @@ type Any = any;
       exports: exportItems().length > 0,
       ...snapshotChrome(snap),
       // Only where the Dev panel is this viewer's: the Shell's bar then has its button.
-      ...(devShown() ? { dev: { open: dev.open, ...(devTotal() ? { waiting: devTotal() } : {}) } } : {}),
+      ...(devShown() ? { dev: { open: dev.open && !dev.win, ...(dev.win ? { window: dev.win.name } : {}), ...(devTotal() ? { waiting: devTotal() } : {}) } } : {}),
     };
     if (shellPrints()) report.formats = [{ format: SHELL_PRINT }];
     dev.reported = devReported();
@@ -2000,6 +2000,9 @@ type Any = any;
    * of it: `GET api/frame/dev/notes`); and "Andamento" (the agent's work as its `andamento` documents say it: a
    * board, one column for each status where the panel has room for four and one under the other where it has not, and when an agent last read the owner's words: `GET api/frame/dev/andamento`, read only).
    *
+   * It can also be in a browser window of its own, for a second screen ({@link openDevWindow}): the same elements, moved
+   * there and still run by this script, so a tab added here is there too; the page then has all of this window.
+   *
    * Nothing of the panel is in the document until the session says it is this viewer's (`session.dev`; questions or
    * not, a note can be written), and the server refuses the reads and the writes to anyone else whatever this script
    * does. Its words are in Portuguese, as the questions are.
@@ -2012,6 +2015,7 @@ type Any = any;
     message: 'M4 5h16v14H4zM4 7l8 6 8-6',
     ok: 'M5 12.5l4.5 4.5L19 7.5',
     later: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8v4l3 2',
+    away: 'M13 4h7v7M20 4l-9 9M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4',
   };
   const DEV_DUVIDAS = 'duvidas' as const;
   const DEV_PAGE = 50;
@@ -2094,6 +2098,8 @@ type Any = any;
   const DEV_WIDTH = { start: 420, min: 320, max: 1200, share: 0.6, step: 24 };
   /** On a window narrower than this there is no room beside the page: the panel takes the whole width, over it. */
   const DEV_NARROW = 760;
+  /** The inside of the panel's own window when it opens, in px (less where the screen is smaller): the person resizes it from there. */
+  const DEV_WINDOW = { width: 1280, height: 720 };
   type DevCounted = 'duvidas' | 'andamento';
   const dev = {
     button: null as HTMLButtonElement | null,
@@ -2103,6 +2109,11 @@ type Any = any;
     /** The panel's edge, which sets its width. */
     edge: null as HTMLElement | null,
     close: null as HTMLButtonElement | null,
+    /** The browser window the panel is in ({@link openDevWindow}); null: it is beside the page. `open` is true in both. */
+    win: null as Window | null,
+    /** The button that puts it there, and the line under the head that says what became of that. */
+    away: null as HTMLButtonElement | null,
+    said: null as HTMLElement | null,
     /**
      * How the person has the panel, kept for this artifact on this device ({@link saveDev}). `width` is what they
      * chose, whatever the window has room for now ({@link devWidth}).
@@ -2228,15 +2239,20 @@ type Any = any;
     return !!outer && chrome.outerDraws.has('dev');
   }
 
+  /** The window the panel is in: this one, or its own. */
+  const devView = (): Window => dev.win ?? window;
+  /** What has the focus in the document the panel is in. */
+  const devActive = (): HTMLElement | null => devView().document.activeElement as HTMLElement | null;
+
   /** How much waits for the owner (0: nothing, or a part of it was never read; a part is not shown as if it were all). */
   const devTotal = (): number => {
     const [asked, works] = [dev.totals.get('voce'), dev.totals.get('espera')];
     return asked === undefined || works === undefined ? 0 : asked + works;
   };
 
-  /** What the outer Shell is told of the panel: nothing, or whether it is open and how much waits in it. */
+  /** What the outer Shell is told of the panel: nothing, or whether it is open (or in its own window) and how much waits in it. */
   function devReported(): string {
-    return devShown() ? `${dev.open ? 'open' : 'closed'} ${devTotal()}` : '';
+    return devShown() ? `${dev.win ? 'window' : dev.open ? 'open' : 'closed'} ${devTotal()}` : '';
   }
 
   /** Tells the outer Shell when that changed (its button shows, hides, or is pressed). */
@@ -2245,7 +2261,7 @@ type Any = any;
   }
 
   /** Whether the panel has room for the work's four columns. */
-  const devInColumns = (): boolean => (devNarrow() ? window.innerWidth : devWidth()) >= DEV_BOARD;
+  const devInColumns = (): boolean => (dev.win || devNarrow() ? devView().innerWidth : devWidth()) >= DEV_BOARD;
 
   // How the panel is laid out: at the right of the page, as wide as the person has it.
 
@@ -2274,7 +2290,8 @@ type Any = any;
     return kept.open === true;
   }
 
-  const devNarrow = (): boolean => window.innerWidth < DEV_NARROW;
+  /** The panel has no room beside the page here. In its own window it takes none. */
+  const devNarrow = (): boolean => !dev.win && window.innerWidth < DEV_NARROW;
   /** The widest the panel may be in this window. */
   const devMaxWidth = (): number => Math.max(DEV_WIDTH.min, Math.min(DEV_WIDTH.max, Math.floor(window.innerWidth * DEV_WIDTH.share)));
   const devFit = (width: number): number => Math.round(Math.min(Math.max(width, DEV_WIDTH.min), devMaxWidth()));
@@ -2289,6 +2306,7 @@ type Any = any;
    */
   function layoutDev(): void {
     if (!dev.panel || !dev.edge || !dev.close) return;
+    const apart = !!dev.win;
     const narrow = devNarrow();
     const width = devWidth();
     const max = devMaxWidth();
@@ -2296,31 +2314,34 @@ type Any = any;
     dev.panel.hidden = !dev.open || (narrow && (notes.on || comments.on || !!notes.views?.open()));
     if (narrow) dev.panel.dataset.narrow = '';
     else delete dev.panel.dataset.narrow;
-    dev.panel.style.width = narrow ? '' : `${width}px`;
+    if (apart) dev.panel.dataset.window = '';
+    else delete dev.panel.dataset.window;
+    dev.panel.style.width = narrow || apart ? '' : `${width}px`;
     // The board stacks, or stands in columns, as the panel's width changes.
     if (dev.open && dev.tab === 'andamento' && dev.drawn && dev.cards && dev.board !== devInColumns()) drawDevCards(dev.cards);
 
-    const at = document.activeElement;
+    const at = devActive();
     // The edge only makes sense beside the page: it is not there when the panel covers it, and leaves no focus behind.
-    if (narrow && at === dev.edge) dev.panel.focus();
-    dev.edge.hidden = narrow;
+    if ((narrow || apart) && at === dev.edge) dev.panel.focus();
+    dev.edge.hidden = narrow || apart;
     // The page came to be behind the panel, with the focus in it: the keyboard goes to what is seen.
     const covers = !dev.panel.hidden && narrow;
     if (covers && !dev.covers && document.hasFocus() && at !== dev.panel && !dev.panel.contains(at)) dev.panel.focus();
     dev.covers = covers;
-    // There the way out is the way back to the page.
-    const face = narrow ? 'dev-back' : 'dev-tool';
-    if (dev.close.className !== face) {
-      dev.close.className = face;
-      dev.close.replaceChildren(narrow ? 'Ver o app' : devIcon(DEV_ICONS.close));
+    // There the way out is the way back to the page; in its own window, the way back beside it.
+    const says = apart ? 'Voltar para o lado da página' : narrow ? 'Ver o app' : '';
+    if (!dev.close.className || dev.close.textContent !== says) {
+      dev.close.className = says ? 'dev-back' : 'dev-tool';
+      dev.close.replaceChildren(says || devIcon(DEV_ICONS.close));
     }
-    devName(dev.close, narrow ? 'Ver o app (fecha o painel Dev)' : 'Fechar o painel Dev');
+    devName(dev.close, apart ? says : narrow ? 'Ver o app (fecha o painel Dev)' : 'Fechar o painel Dev');
+    if (dev.away) dev.away.hidden = apart;
     dev.edge.setAttribute('aria-valuemin', String(DEV_WIDTH.min));
     dev.edge.setAttribute('aria-valuemax', String(max));
     dev.edge.setAttribute('aria-valuenow', String(width));
     dev.edge.setAttribute('aria-valuetext', `${width} pixels`);
 
-    const room = dev.open && !narrow ? `${width}px` : '0px';
+    const room = dev.open && !narrow && !apart ? `${width}px` : '0px';
     document.documentElement.style.setProperty('--dock-right', room);
     if (dev.drag || dev.docked === room) return;
     dev.docked = room;
@@ -2444,7 +2465,14 @@ type Any = any;
     close.id = 'devClose';
     close.type = 'button';
     dev.close = close;
-    close.addEventListener('click', () => dismissDev(true));
+    close.addEventListener('click', () => (dev.win ? dockDev(true) : dismissDev(true)));
+    const away = devEl('button', 'dev-tool dev-away') as HTMLButtonElement;
+    away.id = 'devAway';
+    away.type = 'button';
+    away.append(devIcon(DEV_ICONS.away));
+    devName(away, 'Abrir em outra janela');
+    away.addEventListener('click', (ev) => openDevWindow(((ev as MouseEvent | undefined)?.detail ?? 0) > 0));
+    dev.away = away;
     const comment = devEl('button', 'dev-comment') as HTMLButtonElement;
     comment.append(devIcon(DEV_ICONS.comment), 'Comentar na página');
     comment.id = 'devComment';
@@ -2453,7 +2481,7 @@ type Any = any;
     comment.title = 'Clique no lugar da página e escreva ali';
     comment.addEventListener('click', () => (notes.on ? escapeNotes() : setNoting(true)));
     dev.comment = comment;
-    head.append(title, comment, close);
+    head.append(title, comment, away, close);
     const tabs = devEl('div', 'dev-tabs');
     tabs.setAttribute('role', 'tablist');
     tabs.setAttribute('aria-label', 'Partes do painel Dev');
@@ -2477,13 +2505,16 @@ type Any = any;
       tabs.append(el);
     });
     const wasOpen = restoreDev();
+    const told = devEl('p', 'dev-told');
+    told.setAttribute('role', 'alert');
+    dev.said = told;
     const note = devEl('p', 'dev-note');
     const body = devEl('div', 'dev-body');
     body.id = 'devBody';
     body.setAttribute('role', 'tabpanel');
     body.addEventListener('scroll', () => holdDevWaits('o cartão saiu da tela antes', (id) => !devCancelSeen(id)));
     dev.edge = makeDevEdge();
-    panel.append(dev.edge, head, tabs, note, body);
+    panel.append(dev.edge, head, told, tabs, note, body);
     // A picture dropped anywhere on the panel joins the note; any other file does nothing (the browser would open it here).
     const holdsFiles = (ev: Event): boolean => [...((ev as DragEvent).dataTransfer?.types ?? [])].includes('Files');
     panel.addEventListener('dragover', (ev) => {
@@ -2538,8 +2569,9 @@ type Any = any;
     tab?.replaceChildren('Para você', ...number());
     if (total) tab?.setAttribute('aria-label', `Para você: ${total} esperando`);
     else tab?.removeAttribute('aria-label');
-    dev.button?.replaceChildren('Dev', ...number());
-    dev.button?.setAttribute('aria-label', total ? `Dev: abrir o painel, ${total} esperando você` : 'Dev: abrir o painel');
+    dev.button?.replaceChildren(dev.win ? 'Dev em outra janela' : 'Dev', ...number());
+    const does = dev.win ? 'Dev: mostrar a janela do painel' : 'Dev: abrir o painel';
+    dev.button?.setAttribute('aria-label', total ? `${does}, ${total} esperando você` : does);
     if (dev.button) devTell();
   }
 
@@ -2595,6 +2627,7 @@ type Any = any;
       dev.tab = tab;
       dev.drawn = false;
       dev.notice = '';
+      if (!notes.on) tellDev('');
       dev.cards = null;
       dev.rows.clear();
       dev.keys.clear();
@@ -2649,13 +2682,18 @@ type Any = any;
       if (wasOpen && !devNarrow()) openDev(false);
       else loadDevCounts();
     }
-    dev.button!.hidden = dev.open || devInBar();
+    syncDevButton();
     devTell();
   }
 
-  /** Whether the focus is in the panel (or on it). */
+  /** This shell's own button is one way in: not where the outer Shell's bar has it, nor while the panel is beside the page. */
+  function syncDevButton(): void {
+    if (dev.button) dev.button.hidden = !devShown() || devInBar() || (dev.open && !dev.win);
+  }
+
+  /** Whether the focus is in the panel (or on it), in whichever window it is. */
   function devHasFocus(): boolean {
-    const at = document.activeElement;
+    const at = devActive();
     return dev.open && !!dev.panel && !!at && (at === dev.panel || dev.panel.contains(at));
   }
 
@@ -2665,6 +2703,8 @@ type Any = any;
    * around the panel says that the focus is there, until a key is pressed.
    */
   function openDev(byPerson = true, pointer = false): void {
+    // In its own window: that one comes to the front.
+    if (dev.win) return frontDev();
     if (dev.open || !dev.panel || !dev.button) return;
     // Over the whole page, it is not hidden by what was being done there.
     if (devNarrow()) setMode(false);
@@ -2676,8 +2716,7 @@ type Any = any;
     dev.timer = null;
     layoutDev();
     dev.button.setAttribute('aria-expanded', 'true');
-    // One way in at a time.
-    dev.button.hidden = true;
+    syncDevButton();
     if (pointer) dev.panel.dataset.pointer = '';
     else delete dev.panel.dataset.pointer;
     if (byPerson) {
@@ -2712,7 +2751,12 @@ type Any = any;
     dev.read++;
     dev.drawn = false;
     dev.notice = '';
-    layoutDev();
+    tellDev('');
+    // Its own window goes with it, and keeps nothing of it.
+    const win = dev.win;
+    if (win) moveDev(null);
+    else layoutDev();
+    win?.close();
     tellNotes();
     dev.body?.replaceChildren();
     // It opens again on the same tab, but keeps nothing of what it showed.
@@ -2729,7 +2773,7 @@ type Any = any;
     dev.next = [];
     if (dev.note) dev.note.textContent = '';
     dev.button.setAttribute('aria-expanded', 'false');
-    dev.button.hidden = !devShown() || devInBar();
+    syncDevButton();
     devTell();
     if (!refocus && !hadFocus) return;
     // Back to the button that opened it; when the session took the button away, to the page.
@@ -2744,10 +2788,131 @@ type Any = any;
     saveDev();
   }
 
-  /** `dev {open?}` from the outer Shell's bar: opens or closes the panel (no `open`: the other of what it is). */
+  // The panel in a window of its own.
+
+  /** Says something in the panel, under its head, whatever tab is shown (`''`: nothing any more). */
+  function tellDev(text: string): void {
+    if (dev.said) dev.said.textContent = text;
+  }
+
+  /** What the document the panel is in tells of the person: whether they last used the keyboard, or the pointer. */
+  function hearDevHand(doc: Document): void {
+    // In the capture phase: known before the card hears the same press.
+    doc.addEventListener(
+      'keydown',
+      () => {
+        dev.keyboard = true;
+        if (dev.panel) delete dev.panel.dataset.pointer;
+      },
+      true,
+    );
+    doc.addEventListener('pointerdown', () => void (dev.keyboard = false), true);
+  }
+
+  /**
+   * Puts the panel in a browser window of its own, so the page can have a whole screen and the panel another. The
+   * window is an empty one (`about:blank`) of this shell's origin, and the panel's own element is moved into it:
+   * this script goes on running it, so there is one panel, one state and one event stream, and the window can do
+   * nothing the panel beside the page could not. It is not this shell's page opened a second time: on a site that
+   * page's address holds the viewer's token, which would then be in the window's address. For the same reason nothing
+   * is written with `document.write`, which would give the window this document's address.
+   *
+   * The window lives as long as this document: it closes when the page is left or loaded again, and the panel is then
+   * beside the page. Closed by the person, the panel comes back where it was ({@link dockDev}).
+   */
+  function openDevWindow(pointer: boolean): void {
+    if (!dev.open || !dev.panel || !devShown()) return;
+    if (dev.win) return frontDev();
+    let win: Window | null = null;
+    try {
+      const size = (most: number, there: unknown): number => (typeof there === 'number' && there > 0 ? Math.min(most, there) : most);
+      // Named, so the outer Shell can bring it to the front ({@link frontDev}); by a name no page can guess.
+      win = window.open('', `dev-${randomId(20)}`, `popup,width=${size(DEV_WINDOW.width, window.screen?.availWidth)},height=${size(DEV_WINDOW.height, window.screen?.availHeight)}`);
+    } catch {
+      // refused: said below
+    }
+    if (!win || win.closed) return tellDev('A janela não abriu: o navegador ou o aplicativo bloqueou. Permita janelas pop-up para este endereço e tente de novo. O painel continua aqui.');
+    const made = win;
+    const doc = made.document;
+    doc.title = `Dev: ${session?.title || 'Artifact'}`;
+    doc.documentElement.lang = 'pt-BR';
+    // Moved while it has no styles yet, the list is not scrolled: it is again once they are there.
+    const top = dev.body?.scrollTop ?? 0;
+    for (const sheet of document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')) {
+      const link = doc.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = sheet.href;
+      link.addEventListener('load', () => {
+        if (dev.win === made && dev.body && !dev.body.scrollTop) dev.body.scrollTop = top;
+      });
+      doc.head.append(link);
+    }
+    hearDevHand(doc);
+    doc.addEventListener('keydown', (ev) => {
+      // Esc gives up a comment being put on the page; it does not close the window.
+      if (ev.key === 'Escape') return escapeNotes();
+      if (!isCommentShortcut(ev)) return;
+      ev.preventDefault();
+      if (!ev.repeat) toggleCommentsByKey(false);
+    });
+    doc.addEventListener('visibilitychange', () => {
+      if (dev.win === made && doc.visibilityState === 'hidden') holdDevWaits('a janela saiu da tela antes');
+    });
+    made.addEventListener('resize', layoutDev);
+    // Closed, or loaded again (it would be empty): the panel is beside the page.
+    made.addEventListener('pagehide', () => {
+      if (dev.win === made) dockDev(false);
+    });
+    tellDev('');
+    holdDevWaits('o painel mudou de janela antes');
+    moveDev(made);
+    if (pointer) dev.panel.dataset.pointer = '';
+    else delete dev.panel.dataset.pointer;
+    dev.panel.focus();
+  }
+
+  /**
+   * The panel's window comes to the front. Chrome does that only for the document that was pressed: for a press on the
+   * outer Shell's bar the Shell does it itself, by the window's name (`report.dev.window`). Gone without a word (its
+   * process ended), the panel is beside the page.
+   */
+  function frontDev(): void {
+    if (dev.win?.closed) dockDev(true);
+    else dev.win?.focus();
+  }
+
+  /** The panel leaves its window and is beside the page again, as it was there. `byPerson`: with its button, so the focus goes with it. */
+  function dockDev(byPerson: boolean): void {
+    const win = dev.win;
+    if (!win) return;
+    holdDevWaits('o painel mudou de janela antes');
+    tellDev('');
+    moveDev(null);
+    win.close();
+    if (byPerson) dev.panel?.focus();
+  }
+
+  /** Moves the panel's element into a window, or back into this one (null), with its list scrolled as it was. */
+  function moveDev(win: Window | null): void {
+    if (!dev.panel) return;
+    const top = dev.body?.scrollTop ?? 0;
+    dev.win = win;
+    devView().document.body.append(dev.panel);
+    layoutDev();
+    if (dev.body) dev.body.scrollTop = top;
+    syncDevCounts();
+    syncDevButton();
+    devTell();
+  }
+
+  /**
+   * `dev {open?}` from the outer Shell's bar: opens or closes the panel (no `open`: the other of what it is). In its own
+   * window, that window comes to the front, unless the panel is to close.
+   */
   function toggleDev(open: unknown, pointer: boolean): void {
     if (!devShown()) return;
     if (!dev.button) buildDev();
+    if (dev.win && open !== false) return frontDev();
     if (typeof open === 'boolean' ? open : !dev.open) openDev(true, pointer);
     else dismissDev(false);
   }
@@ -2772,7 +2937,7 @@ type Any = any;
     caret: [number, number] | null;
   }
   function devFocused(): DevFocus | null {
-    const at = document.activeElement as HTMLTextAreaElement | null;
+    const at = devActive() as HTMLTextAreaElement | null;
     if (!devHasFocus() || !at || at === dev.panel || !dev.body?.contains(at)) return null;
     return { key: at.dataset.devKey ?? '', caret: at.tagName === 'TEXTAREA' && typeof at.selectionStart === 'number' ? [at.selectionStart, at.selectionEnd] : null };
   }
@@ -2784,7 +2949,7 @@ type Any = any;
     if (!again || again.disabled) return dev.panel?.focus();
     again.focus({ preventScroll: true });
     // It is in a part of the list that is folded now.
-    if (document.activeElement !== again) return dev.panel?.focus();
+    if (devActive() !== again) return dev.panel?.focus();
     if (was.caret) again.setSelectionRange?.(...was.caret);
   }
 
@@ -2962,7 +3127,7 @@ type Any = any;
     });
     row.addEventListener('focusout', (ev) => {
       // No other element takes it when the whole window loses it: it is still here.
-      if (!row.contains(((ev as FocusEvent).relatedTarget as Node | null) ?? document.activeElement)) runDevWait(item.id);
+      if (!row.contains(((ev as FocusEvent).relatedTarget as Node | null) ?? devActive())) runDevWait(item.id);
     });
     row.addEventListener('keydown', (ev) => {
       const key = ev as KeyboardEvent;
@@ -2996,7 +3161,7 @@ type Any = any;
   /** Whether the person can see, and press, the button that takes a question's chosen answer back. */
   function devCancelSeen(id: string): boolean {
     const made = dev.rows.get(id);
-    if (!made || !dev.open || !dev.body || !hostVisible()) return false;
+    if (!made || !dev.open || !dev.body || devView().document.visibilityState === 'hidden') return false;
     const at = made.cancel.getBoundingClientRect();
     const view = dev.body.getBoundingClientRect();
     const middle = (at.top + at.bottom) / 2;
@@ -3013,7 +3178,7 @@ type Any = any;
     dev.kept.delete(item.id);
     const made = dev.rows.get(item.id);
     if (made) made.said.textContent = '';
-    const stays = dev.keyboard && !!made?.row.contains(document.activeElement);
+    const stays = dev.keyboard && !!made?.row.contains(devActive());
     // Said in words that stay true: they change once at most, when the keyboard comes to the card.
     const instead = dev.drafts.get(item.id)?.trim() ? ' no lugar do que você escreveu' : '';
     dev.waiting.set(item.id, { item, at, text, instead, how: devHow(text, instead, stays), byKey: stays, timer: null });
@@ -3086,7 +3251,7 @@ type Any = any;
     const said = dev.notice && Date.now() < dev.noticeUntil ? `${dev.notice} ` : '';
     const was = devFocused();
     // An answer was just written: its card is gone, and the next one takes the focus the panel kept meanwhile.
-    const next = document.activeElement === dev.panel ? dev.next.find((id) => items.some((item) => item.id === id)) : undefined;
+    const next = devActive() === dev.panel ? dev.next.find((id) => items.some((item) => item.id === id)) : undefined;
     dev.next = [];
     // Only what the list does not show by itself: that none of these can be answered here.
     if (dev.note) dev.note.textContent = items.length && !items.some((item) => !!item.sha256) ? DEV_NOTE_READ : '';
@@ -3112,7 +3277,7 @@ type Any = any;
       // The list moved under the person, not they over it: the way to take the answer back stays in view.
       if (seen.includes(id) && !devCancelSeen(id)) dev.rows.get(id)?.cancel.scrollIntoView({ block: 'nearest' });
       // The card that had the keyboard's focus is gone, and the new one did not get it.
-      if (timer === null && !dev.rows.get(id)?.row.contains(document.activeElement)) runDevWait(id);
+      if (timer === null && !dev.rows.get(id)?.row.contains(devActive())) runDevWait(id);
     }
   }
 
@@ -3293,7 +3458,7 @@ type Any = any;
 
   /** Draws that part again and nothing else: a question being answered above it is left alone. */
   function redrawDevWaits(): void {
-    const at = document.activeElement;
+    const at = devActive();
     const inside = !!at && !!dev.waits?.contains(at);
     fillDevWaits();
     if (inside) (dev.keys.get('more:voce') ?? dev.panel)?.focus({ preventScroll: true });
@@ -3566,8 +3731,8 @@ type Any = any;
     if (!id || !dev.open || dev.tab !== 'notas' || views?.open()) return;
     // Once the card, which has the focus, is gone.
     setTimeout(() => {
-      const at = document.activeElement;
-      if (notes.views?.open() || (at && at !== document.body && at !== dev.panel)) return;
+      const at = devActive();
+      if (notes.views?.open() || (at && at !== devView().document.body && at !== dev.panel)) return;
       devRefocus({ key: `where:${id}`, caret: null });
     });
   }
@@ -3589,6 +3754,8 @@ type Any = any;
     notes.on = on;
     if (!on && notes.views && notes.views.draftText() !== null) notes.views.close();
     dev.comment?.setAttribute('aria-pressed', String(on));
+    // What to do next is said at the foot of the page, which may be on another screen.
+    if (dev.win) tellDev(on ? 'Agora vá à janela da página e clique onde está o problema.' : '');
     layoutDev();
     tellNotes();
     drawNoteBar();
@@ -3871,7 +4038,8 @@ type Any = any;
       made.field.focus();
       return null;
     }
-    const hadFocus = devHasFocus();
+    // The box on the page is not in the panel, whatever has the focus in the panel's own window.
+    const hadFocus = made !== notes.spot && devHasFocus();
     let id = '';
     made.sending = true;
     syncDevCompose(made);
@@ -3916,7 +4084,7 @@ type Any = any;
       dropDevPhotos(made);
     } else drawDevPhotos(made);
     if (!uploaded) {
-      if (hadFocus && document.activeElement === dev.panel) made.field.focus();
+      if (hadFocus && devActive() === dev.panel) made.field.focus();
       return null;
     }
     made.said.textContent =
@@ -3932,7 +4100,7 @@ type Any = any;
     // The box on the page reads them again itself.
     if (made === notes.spot || !dev.open || dev.tab !== 'notas') return status === 200 ? id : null;
     // Back to the field, unless the person moved on inside the panel meanwhile.
-    if (hadFocus && document.activeElement === dev.panel) made.field.focus();
+    if (hadFocus && devActive() === dev.panel) made.field.focus();
     if (status === 200 || status === 403) void loadDev();
     return status === 200 ? id : null;
   }
@@ -3962,7 +4130,7 @@ type Any = any;
     row.className += ' dev-goes';
     row.addEventListener('click', (ev) => {
       // A picture opens itself, and words being selected are not a click.
-      if ((ev.target as Element | null)?.closest?.('a') || window.getSelection?.()?.toString()) return;
+      if ((ev.target as Element | null)?.closest?.('a') || devView().getSelection?.()?.toString()) return;
       show();
     });
     return where;
@@ -4015,8 +4183,8 @@ type Any = any;
   /** The notes: the form (or why there is none), those still open, and those handled, folded. */
   function drawDevNotes(out: DevNotes): void {
     if (!dev.body) return;
-    const at = document.activeElement;
-    const inHistory = devHasFocus() && (at as HTMLElement | null)?.id === 'devHistory';
+    const at = devActive();
+    const inHistory = devHasFocus() && at?.id === 'devHistory';
     // The form is drawn once: only what is in the lists loses the focus to a new drawing.
     const was = !dev.compose?.form.contains(at) && !inHistory ? devFocused() : null;
     for (const key of [...dev.keys.keys()]) if (key.startsWith('where:')) dev.keys.delete(key);
@@ -4116,7 +4284,7 @@ type Any = any;
     dev.sending = item.id;
     dev.notice = '';
     const read = dev.read;
-    const active = document.activeElement as HTMLElement | null;
+    const active = devActive();
     const focused = made && active && made.row.contains(active) ? (active.dataset.devKey ?? '') : null;
     dev.kept.delete(item.id);
     if (!dropDevWait(item.id)) drawDevWait(item.id);
@@ -4173,7 +4341,7 @@ type Any = any;
     }
     if (made) for (const c of made.controls) c.disabled = false;
     drawDevWait(item.id, made ?? undefined);
-    if (focused !== null && document.activeElement === dev.panel) (dev.keys.get(focused) ?? made?.row)?.focus();
+    if (focused !== null && devActive() === dev.panel) (dev.keys.get(focused) ?? made?.row)?.focus();
   }
 
   /** One page of the open questions, or the status of the answer that refused it (0: no answer, or not a page). */
@@ -4277,8 +4445,14 @@ type Any = any;
     const t = $('toast');
     t.textContent = text;
     t.hidden = false;
+    // The person may be looking at the panel's own window, on another screen: said there too.
+    const there = dev.win;
+    if (there) tellDev(text);
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (t.hidden = true), 3500);
+    toastTimer = setTimeout(() => {
+      t.hidden = true;
+      if (there && dev.said?.textContent === text) tellDev('');
+    }, 3500);
   }
 
   $('problemReload').onclick = () => {
@@ -4300,7 +4474,7 @@ type Any = any;
     // anywhere else, as before.
     if (ev.key === 'Escape' && dev.drag) endDevDrag(false);
     else if (ev.key === 'Escape' && (notes.on || notes.views?.open())) escapeNotes();
-    else if (ev.key === 'Escape' && (devHasFocus() || dev.covers)) {
+    else if (ev.key === 'Escape' && !dev.win && (devHasFocus() || dev.covers)) {
       if (!ev.defaultPrevented && !ev.isComposing && ev.keyCode !== 229) dismissDev(true);
     }
     else if (ev.key === 'Escape') onEscape();
@@ -4314,19 +4488,12 @@ type Any = any;
   });
   document.addEventListener('visibilitychange', () => {
     toPage({ __frame_host_visible: { visible: hostVisible() } });
-    if (!hostVisible()) holdDevWaits('a janela saiu da tela antes');
-    else if (!dev.open && dev.stale.size) scheduleDev();
+    if (!hostVisible() && !dev.win) holdDevWaits('a janela saiu da tela antes');
+    else if (hostVisible() && !dev.open && dev.stale.size) scheduleDev();
   });
-  // In the capture phase: known before the card hears the same press.
-  document.addEventListener(
-    'keydown',
-    () => {
-      dev.keyboard = true;
-      if (dev.panel) delete dev.panel.dataset.pointer;
-    },
-    true,
-  );
-  document.addEventListener('pointerdown', () => void (dev.keyboard = false), true);
+  hearDevHand(document);
+  // The panel's own window is run from here: it does not outlive this document.
+  window.addEventListener('pagehide', () => dockDev(false));
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => toPage({ __frame_theme: { theme: theme() } }));
   window.addEventListener('resize', () => {
     layoutDev();
