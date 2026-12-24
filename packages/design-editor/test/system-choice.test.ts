@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import { systemChoiceKey, systemChoiceMemory } from '@openartifactsai/editor-kit';
 import type { InstalledSystem } from '../src/lib/design-systems.ts';
 import { swatchesOf } from '../src/services/design-systems.ts';
-import { choiceFromValue, choiceValue, installedNamespaces, preferredSystemParts, systemChoiceOptions } from '../src/lib/system-choice.ts';
+import { choiceFromValue, choiceValue, installedNamespaces, preferredSystemParts, systemChoiceOptions, systemChoiceSource } from '../src/lib/system-choice.ts';
 
 function system(namespace: string, title: string): InstalledSystem {
   return { namespace, title, artifact: '', version: null, copiedAt: '', colors: [{ name: `${namespace}-ink`, value: '#111111' }], looks: [], styles: [], families: [], spacing: [], radius: [] };
@@ -101,5 +101,73 @@ describe('design system picker', () => {
       assert.equal(JSON.stringify(systems), before);
       assert.equal(JSON.stringify(swatchesOf(systems)), swatches);
     }
+  });
+});
+
+/** Storage whose reads or writes can be made to fail for a while. */
+function flakyStorage(): Storage & { failReads: boolean; failWrites: boolean } {
+  const inner = memoryStorage();
+  const denied = () => {
+    throw new DOMException('denied', 'SecurityError');
+  };
+  const flaky = {
+    failReads: false,
+    failWrites: false,
+    get length() { return inner.length; },
+    clear: () => inner.clear(),
+    key: (index: number) => inner.key(index),
+    getItem: (key: string) => (flaky.failReads ? denied() : inner.getItem(key)),
+    removeItem: (key: string) => (flaky.failWrites ? denied() : inner.removeItem(key)),
+    setItem: (key: string, value: string) => (flaky.failWrites ? denied() : inner.setItem(key, value)),
+  };
+  return flaky;
+}
+
+describe('the picker and the agent share one pick', () => {
+  const installed = ['acme', 'brand'];
+  /** What the Theme tab shows, read the way it reads it. */
+  const shown = (source: ReturnType<typeof systemChoiceSource>, artifactId: string) => choiceValue(source.getState(artifactId).choice);
+
+  it('a write that fails: the agent receives the pick the picker shows, and the picker says it is not saved', () => {
+    const storage = flakyStorage();
+    const source = systemChoiceSource((id) => systemChoiceMemory(id, () => storage));
+    assert.equal(source.pick('art-1', installed, { kind: 'system', namespace: 'acme' }), true);
+    storage.failWrites = true;
+    assert.equal(source.pick('art-1', installed, { kind: 'none' }), false);
+    assert.equal(shown(source, 'art-1'), 'none');
+    assert.equal(source.getState('art-1').unsaved, true);
+    // The send path reads the same pick.
+    assert.deepEqual(source.current('art-1', installed), { kind: 'none' });
+    assert.deepEqual(preferredSystemParts(source.current('art-1', installed), [acme, brand], []), ['Preferred design system: none (the viewer picked No design system in the Theme tab).']);
+    storage.failWrites = false;
+    assert.equal(source.pick('art-1', installed, { kind: 'none' }), true);
+    assert.equal(source.getState('art-1').unsaved, false);
+  });
+
+  it('a read that was blocked and recovers: the picker follows what the agent receives', () => {
+    const storage = flakyStorage();
+    systemChoiceMemory('art-1', () => storage).write({ kind: 'system', namespace: 'acme' });
+    storage.failReads = true;
+    const source = systemChoiceSource((id) => systemChoiceMemory(id, () => storage));
+    let changes = 0;
+    source.subscribe(() => changes++);
+    // The Theme tab mounts while storage is blocked: the default.
+    assert.equal(source.current('art-1', installed), null);
+    assert.equal(shown(source, 'art-1'), 'default');
+    storage.failReads = false;
+    // The next send reads acme; the picker is told and shows it too.
+    assert.deepEqual(source.current('art-1', installed), { kind: 'system', namespace: 'acme' });
+    assert.equal(shown(source, 'art-1'), 'ds:acme');
+    assert.ok(changes > 0, 'the picker was notified');
+  });
+
+  it('keeps each artifact its own pick in one page', () => {
+    const storage = flakyStorage();
+    const source = systemChoiceSource((id) => systemChoiceMemory(id, () => storage));
+    source.pick('art-1', installed, { kind: 'system', namespace: 'acme' });
+    assert.equal(source.current('art-2', installed), null);
+    assert.equal(shown(source, 'art-2'), 'default');
+    assert.equal(shown(source, 'art-1'), 'ds:acme');
+    assert.deepEqual(source.current('art-1', installed), { kind: 'system', namespace: 'acme' });
   });
 });
