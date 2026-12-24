@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { findChrome } from '../src/snapshot.ts';
@@ -41,6 +41,31 @@ test('draft shell CI bridge refuses missing, skipped, duplicate or extra test re
   assert.ok(!new RegExp(pattern).test(names[0] + ' extra'));
 });
 
+function isolatedHomeEnv(home: string, make: (name: string) => string, platform = process.platform): NodeJS.ProcessEnv {
+  if (platform !== 'win32') return { HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home };
+  // Windows Known Folders need a coherent, existing temporary profile; never fall back to the runner's profile.
+  const root = win32.parse(home).root;
+  return { HOME: home, USERPROFILE: home,
+    ...(/^[a-z]:\\$/i.test(root) ? { HOMEDRIVE: root.slice(0, 2), HOMEPATH: home.slice(2) } : {}),
+    APPDATA: make('home/AppData/Roaming'), LOCALAPPDATA: make('home/AppData/Local') };
+}
+test('draft shell fixture gives Windows a coherent empty profile and preserves the Linux home', () => {
+  const home = 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\oa-fixture\\home';
+  const made: string[] = [];
+  const make = (name: string) => { made.push(name); return win32.join(home, '..', name); };
+  const windows = isolatedHomeEnv(home, make, 'win32');
+  assert.equal(windows.APPDATA, win32.join(home, 'AppData', 'Roaming'));
+  assert.equal(windows.LOCALAPPDATA, win32.join(home, 'AppData', 'Local'));
+  assert.equal(windows.USERPROFILE, home);
+  assert.equal(windows.HOME, home);
+  assert.equal(windows.HOMEDRIVE! + windows.HOMEPATH!, home);
+  assert.deepEqual(made, ['home/AppData/Roaming', 'home/AppData/Local']);
+  assert.deepEqual(isolatedHomeEnv('/tmp/home', make, 'linux'), {
+    HOME: '/tmp/home', USERPROFILE: '/tmp/home', APPDATA: '/tmp/home', LOCALAPPDATA: '/tmp/home',
+  });
+  assert.equal(made.length, 2);
+});
+
 const github = process.env.GITHUB_ACTIONS === 'true' && !process.env.WORKERS_CI;
 const requested = process.env.OA_DRAFT_SHELL_E2E === '1';
 const run = !process.env.WORKERS_CI && (github || requested);
@@ -62,7 +87,7 @@ test('real draft shell selection and denied contexts (six named E2E tests)', {
     const keep = new Set(['PATH','PATHEXT','SYSTEMROOT','SYSTEMDRIVE','WINDIR','COMSPEC','PROGRAMFILES','PROGRAMFILES(X86)','PROGRAMW6432','LANG','LC_ALL','CI','GITHUB_ACTIONS','RUNNER_OS']);
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => keep.has(key.toUpperCase()))) as NodeJS.ProcessEnv;
     Object.assign(env, {
-      HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
+      ...isolatedHomeEnv(home, make),
       XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, XDG_CACHE_HOME: home, XDG_RUNTIME_DIR: make('runtime'),
       TMPDIR: tmp, TMP: tmp, TEMP: tmp,
       OPEN_ARTIFACTS_HOME: make('oa-home'), OPEN_ARTIFACTS_APP_HOME: appHome,
