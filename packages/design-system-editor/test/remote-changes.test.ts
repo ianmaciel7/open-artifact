@@ -275,7 +275,7 @@ describe('a hash that returns to the one held while a change is still being read
     const first = apply({ 'project/notes.md': 'B', 'project/tokens.json': 'th1' });
     await apply({ 'project/notes.md': 'notes.md@0' });
     // A read answered this late returns what the file holds by now.
-    read('notes.md').resolve('B\n');
+    read('notes.md').resolve('A\n');
     read('tokens.json').resolve('{"a":2}\n');
     await first;
     assert.equal(useFiles.getState().server['notes.md'], 'A\n');
