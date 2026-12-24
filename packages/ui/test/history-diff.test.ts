@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { comparePair, diffHunks, diffLines, diffStats, groupVersions } from '../src/history-diff.ts';
+import {
+  comparePair,
+  diffHunks,
+  diffLines,
+  diffStats,
+  groupVersions,
+  nameVersion,
+  VERSION_NAME_MAX_LENGTH,
+  versionHeading,
+  versionNameLine,
+  versionNameToSave,
+} from '../src/history-diff.ts';
 
 const ops = (before: string | null, after: string | null): string =>
   diffLines(before, after)
@@ -75,5 +88,75 @@ describe('comparePair', () => {
     assert.deepEqual(comparePair(versions, 2), { before: 2, after: 7 });
     assert.equal(comparePair(versions, 5), null);
     assert.equal(comparePair([{ n: 1 }], 1), null);
+  });
+});
+
+describe('version names', () => {
+  it('reads a name on one line, after the version number', () => {
+    assert.equal(versionNameLine('  Before\nthe   review \t'), 'Before the review');
+    assert.equal(versionHeading({ n: 3 }), 'Version 3');
+    assert.equal(versionHeading({ n: 3, note: 'Before the review' }), 'Version 3 · Before the review');
+    assert.equal(versionHeading({ n: 4, note: 'Line one\nline two' }), 'Version 4 · Line one line two');
+  });
+
+  it('saves only a changed name: blank removes it, and a long note shown on one line is no change', () => {
+    assert.equal(versionNameToSave('  Before the review ', undefined), 'Before the review');
+    assert.equal(versionNameToSave('   ', undefined), null);
+    assert.equal(versionNameToSave('Before the review', 'Before the review'), null);
+    assert.equal(versionNameToSave('After', 'Before the review'), 'After');
+    assert.equal(versionNameToSave('', 'Before the review'), '');
+    // A field shows an agent's two-line note on one line: leaving it as it is keeps the note.
+    assert.equal(versionNameToSave('Line one line two', 'Line one\nline two'), null);
+    assert.equal(VERSION_NAME_MAX_LENGTH, 100);
+  });
+
+  it('names a version through the history note, and the name is in the listing after a reload', async () => {
+    // A stand-in for the page's history capability: notes kept as the server keeps them.
+    const kept = new Map<number, string>();
+    const calls: [number, string][] = [];
+    const history = {
+      async note(n: number, text: string): Promise<void> {
+        calls.push([n, text]);
+        if (text === '') kept.delete(n);
+        else kept.set(n, text);
+      },
+      async list(): Promise<{ versions: { n: number; note?: string }[] }> {
+        return { versions: [2, 1].map((n) => (kept.has(n) ? { n, note: kept.get(n)! } : { n })) };
+      },
+    };
+    const [v2] = (await history.list()).versions;
+    assert.equal(await nameVersion(history, v2!, '  Before the review  '), 'named');
+    assert.deepEqual(calls, [[2, 'Before the review']]);
+
+    // What a reload reads: a fresh listing carries the name, and the panel heads the version with it.
+    const reloaded = (await history.list()).versions;
+    assert.deepEqual(reloaded, [{ n: 2, note: 'Before the review' }, { n: 1 }]);
+    assert.equal(versionHeading(reloaded[0]!), 'Version 2 · Before the review');
+
+    assert.equal(await nameVersion(history, reloaded[0]!, 'Before the review'), 'unchanged');
+    assert.equal(calls.length, 1);
+    assert.equal(await nameVersion(history, reloaded[0]!, ''), 'removed');
+    assert.deepEqual(calls.at(-1), [2, '']);
+    assert.deepEqual((await history.list()).versions[0], { n: 2 });
+  });
+
+  it('a failed save rejects, so the panel keeps the field open', async () => {
+    const history = {
+      async note(): Promise<void> {
+        throw new Error('Only the owner and editors can write a note on a version.');
+      },
+    };
+    await assert.rejects(nameVersion(history, { n: 1 }, 'Start'), /owner and editors/);
+  });
+});
+
+describe('the history panel', () => {
+  const panel = readFileSync(join(import.meta.dirname, '..', 'src', 'history.tsx'), 'utf8');
+
+  it('names through nameVersion, heads versions with versionHeading, and takes Enter with isComposingKey', () => {
+    assert.match(panel, /nameVersion\(\{ note \}, version, typed\)/);
+    assert.ok((panel.match(/versionHeading\(/g) ?? []).length >= 3, 'the list label, the open version and the file view');
+    assert.match(panel, /isComposingKey\(/);
+    assert.match(panel, /maxLength=\{VERSION_NAME_MAX_LENGTH\}/);
   });
 });

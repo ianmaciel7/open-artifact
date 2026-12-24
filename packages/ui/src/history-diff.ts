@@ -190,3 +190,47 @@ export function comparePair(versions: readonly { n: number }[], n: number): Vers
   const newer = versions[at - 1];
   return newer ? { before: n, after: newer.n } : null;
 }
+
+/* ------------------------------- Version names ------------------------------ */
+
+/**
+ * The longest name the panel lets a person type, as in Sheets. A version's name is its note (`HistoryVersion.note`,
+ * set with `history.note(n, text)`), which an agent may also write; a longer note is still shown whole.
+ */
+export const VERSION_NAME_MAX_LENGTH = 100;
+
+/** A version's name on one line: line breaks, tabs and runs of spaces read as one space. */
+export function versionNameLine(note: string): string {
+  return note.replace(/[\p{Cc}\s]+/gu, ' ').trim();
+}
+
+/** How a version is headed: `Version 3 · Before the review`, or `Version 3` without a name. */
+export function versionHeading(version: { n: number; note?: string }): string {
+  const name = version.note === undefined ? '' : versionNameLine(version.note);
+  return name ? `Version ${version.n} · ${name}` : `Version ${version.n}`;
+}
+
+/**
+ * The name to save from what the field holds (`""` removes it), or null when it would not change: the field holds the
+ * name on one line, so a note written over several lines and left as it is stays as it was.
+ */
+export function versionNameToSave(typed: string, note: string | undefined): string | null {
+  const next = versionNameLine(typed);
+  return next === (note === undefined ? '' : versionNameLine(note)) ? null : next;
+}
+
+/** What naming calls: the `history` capability's `note` fits. */
+export interface VersionNamer {
+  note(n: number, text: string): Promise<void>;
+}
+
+/** What {@link nameVersion} did. */
+export type VersionNameOutcome = 'unchanged' | 'named' | 'removed';
+
+/** Names version `n` with what was typed (blank removes the name); rejects as `history.note` does. */
+export async function nameVersion(history: VersionNamer, version: { n: number; note?: string }, typed: string): Promise<VersionNameOutcome> {
+  const next = versionNameToSave(typed, version.note);
+  if (next === null) return 'unchanged';
+  await history.note(version.n, next);
+  return next === '' ? 'removed' : 'named';
+}
