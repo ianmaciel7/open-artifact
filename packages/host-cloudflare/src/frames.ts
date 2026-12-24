@@ -42,7 +42,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Buffer } from 'node:buffer';
 import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { ConfigError, type ArtifactRole, type HostConfig, type PrincipalRef } from '@openartifactsai/host';
+import { ConfigError, serverTiming, type ArtifactRole, type HostConfig, type PrincipalRef, type ServerTiming } from '@openartifactsai/host';
 import { installedTypeCsp, titleInHtml } from '@openartifactsai/protocol';
 import { FrameCore, frameActions, pageDeclaration, replyBytes } from '@openartifactsai/server-sdk/frame/core';
 import type { FrameClientFiles, FrameEnv, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameTypeSource, FrameViewer } from '@openartifactsai/server-sdk/frame/env';
@@ -536,13 +536,19 @@ export class RoomFrames {
   /**
    * A request for the page artifact: a page host's (read only), or the inner shell's (`/page/<token>/…` on the
    * content host). Anything else is not a page's: 404.
+   *
+   * `timing`: the room's, with the phases before this one. A plain answer the page gets (2xx, or 304) says in
+   * `Server-Timing` how long each phase took (#285): `place` (the page token and who it is), `open` (the core, made on
+   * the first request), `answer` (the core's own). A refusal, a redirect, an event stream or a socket says nothing.
    */
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, timing: ServerTiming = serverTiming()): Promise<Response> {
     this.#busy(+1);
     try {
       const url = new URL(request.url);
-      if (this.#o.pages.pageHostOf(url.host)) return await this.#content(request, url);
-      return await this.#shell(request, url);
+      const response = this.#o.pages.pageHostOf(url.host) ? await this.#content(request, url, timing) : await this.#shell(request, url, timing);
+      const plain = (response.status >= 200 && response.status < 300 && response.status !== 101) || response.status === 304;
+      if (plain && !response.headers.get('content-type')?.startsWith('text/event-stream')) response.headers.set('server-timing', timing.header());
+      return response;
     } catch (error) {
       const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : 500;
       return refuse(status, error instanceof Error ? error.message : 'The page cannot open.');
@@ -551,28 +557,28 @@ export class RoomFrames {
     }
   }
 
-  async #shell(request: Request, url: URL): Promise<Response> {
+  async #shell(request: Request, url: URL, timing: ServerTiming): Promise<Response> {
     const split = splitShellPath(url);
     if (!split) return refuse(404, 'Not found.');
     // `/page/<token>` → `/page/<token>/`: the inner shell's own addresses are relative to it.
     if (split.rest === '') return new Response(null, { status: 302, headers: { location: `${encodeURIComponent(split.token)}/${url.search}`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
     const socket = request.headers.get('upgrade')?.toLowerCase() === 'websocket';
-    const placed = await this.#place(() => this.#o.pages.placeShell(this.#o.id, split.token, socket ? 'socket' : useOf(split.rest), this.#o.index));
+    const placed = await timing.time('place', () => this.#place(() => this.#o.pages.placeShell(this.#o.id, split.token, socket ? 'socket' : useOf(split.rest), this.#o.index)));
     if (!placed) return refuse(403, 'This page address is not valid now: open the artifact again from the site.');
-    const core = await this.#open(placed);
+    const core = await timing.time('open', () => this.#open(placed));
     const frame = frameRequest(request, split.rest + url.search, placed);
     if (socket) return this.#socket(core, frame, split.rest, placed, `${url.origin}/page/${encodeURIComponent(split.token)}`);
-    const reply = await this.#current.run(placed.viewer as TaggedViewer, () => core.request(frame));
+    const reply = await timing.time('answer', () => this.#current.run(placed.viewer as TaggedViewer, () => core.request(frame)));
     if (!('events' in reply)) return fetchResponse(request, reply);
     return this.#events(request, core, frame, placed);
   }
 
-  async #content(request: Request, url: URL): Promise<Response> {
+  async #content(request: Request, url: URL, timing: ServerTiming): Promise<Response> {
     if (request.headers.get('upgrade')) return refuse(403, 'Not with this address.');
-    const placed = await this.#place(() => this.#o.pages.placeReader(this.#o.id, url.host, this.#o.index));
+    const placed = await timing.time('place', () => this.#place(() => this.#o.pages.placeReader(this.#o.id, url.host, this.#o.index)));
     if (!placed) return refuse(403, 'Not with this address.');
-    const core = await this.#open(placed);
-    return fetchResponse(request, await core.contentRequest(frameRequest(request, url.pathname + url.search, placed)));
+    const core = await timing.time('open', () => this.#open(placed));
+    return fetchResponse(request, await timing.time('answer', () => core.contentRequest(frameRequest(request, url.pathname + url.search, placed))));
   }
 
   /** Placed only while the artifact still has its folder here. */

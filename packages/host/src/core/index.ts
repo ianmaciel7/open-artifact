@@ -7,6 +7,7 @@
  * - `page-token.ts`: signed page tokens and content host names.
  * - `page-host.ts`: a page artifact's page hosts (`<idlabel>--<opaque>`), for both sites' frame engines.
  * - `config.ts`: the configuration from environment variables.
+ * - `server-timing.ts`: a `Server-Timing` header of fixed phase names and durations (#94, #285).
  * - `catalog/`: the schema, its migrations and the `Catalog` over a `SqlDriver`.
  * - `authz/`: a principal's role on an artifact (`roles.ts`) and its live lookup (`access.ts`).
  * - `auth/`: sign-in providers, accounts, sessions and principals, the sign-in routes and page shell.
@@ -25,6 +26,7 @@ export * from './crypto.ts';
 export * from './page-token.ts';
 export * from './page-host.ts';
 export * from './config.ts';
+export * from './server-timing.ts';
 export * from './catalog/schema.ts';
 export * from './catalog/catalog.ts';
 export * from './authz/index.ts';
