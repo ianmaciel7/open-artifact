@@ -1633,9 +1633,13 @@ outlives its pane (`ask-draft.ts`). The button only places the panel; who may re
 comment views (`client/comments-ui/main.tsx`) mounted a second time, in `#notes-ui`: the shell tells the page which places
 to follow and whether the next click is one (`__open_artifacts_notes`), and the page answers with `__open_artifacts_note_at`
 and `__open_artifacts_notes_placed`; no comment thread is made. How much waits for the owner is the `total` of the open questions
-plus `counts.voce` of `GET api/frame/dev/andamento` (whole, where `items` is cut), read while the panel is closed too. Its colours, sizes and controls
-are the Shell's (`packages/ui` `styles.css` and `button.tsx`) copied into `client/shell.css`, whose document does not load
-that package; a test compares the colours. The Shell covers the frame while its document loads and lifts the cover on the page's
+plus `counts.voce` of `GET api/frame/dev/andamento` (whole, where `items` is cut), read while the panel is closed too. Its shape (width, edge,
+head, strip, cards, field, send button, empty line) is the Chat pane's too, and is written once, in `packages/ui/src/panel.css`:
+the frame serves it at the start of `shell.css` (joined by `localClientFile` from source, by `scripts/build.mjs` when built),
+and the Shell imports it. The rest (its colours and buttons, from `packages/ui` `styles.css` and `button.tsx`) is copied into
+`client/shell.css`, whose document does not load that package; tests compare the colours and the two panels' look. The Chat
+pane's edge (`ChatEdge.tsx`) works as the panel's does, with the same numbers (`chat-width.ts`; a test compares them with
+`DEV_WIDTH`), and its width is kept for each artifact in the Shell's own `localStorage` (`open-artifacts.chat-panel.<id>`). The Shell covers the frame while its document loads and lifts the cover on the page's
 first report, on `load` for a static page, or `FRAME_READY_FALLBACK_MS` after `load`. A static page never reports, so
 a document it navigates to shows at once, with no cover. A new frame that gets neither `load` nor a report within
 `FRAME_LOAD_TIMEOUT_MS` of visible time keeps loading under its cover, with a notice over it that says so and offers

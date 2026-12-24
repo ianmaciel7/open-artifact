@@ -25,6 +25,8 @@ body,
   flex-shrink: 0;
 }
 .chat-panel[data-narrow] { position: absolute; top: 0; bottom: 0; z-index: 10; }
+/* A long word or a wide block of code stays in its card: `break-words` alone lets it widen the list. */
+.chat-card { min-width: 0; overflow-wrap: anywhere; }
 .chat-foot { padding: 0 14px 14px; }
 /* The kit's button, at the size of the text around it. */
 .chat-panel .chat-send { height: auto; border: 1px solid transparent; font-size: inherit; }

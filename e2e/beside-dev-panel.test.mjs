@@ -12,7 +12,8 @@
 // The Chat pane talks to an API that answers when the test says so. Closed while a message is on its way and opened
 // again, it sends it once; a directed reply comes back as the reply it was, and tried again it is the same message; an
 // artifact handed over leaves no text behind and opens no Chat over a Dev panel opened meanwhile. A page without a Dev
-// panel keeps no draft.
+// panel keeps no draft. The two panels have one shape: their heads, cards, fields and buttons measure the same, and the
+// Chat's edge sets its width as the Dev panel's does.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -53,6 +54,9 @@ async function bundle(contents, resolveDir) {
   return outputFiles.find(f => f.path.endsWith('.js')).text;
 }
 
+const read = file => fs.readFileSync(path.join(repoRoot, 'packages', file), 'utf8');
+/** The frame's stylesheet as it is served: the shape it shares with the Chat pane, then its own. */
+const frameStyles = () => `${read('ui/src/panel.css')}\n${read('server-sdk/src/frame/client/shell.css')}`;
 const page = (css, script) => ['text/html', `<!doctype html><html><head><meta charset="utf-8"><title>Fixture</title><style>${css}</style></head><body><div id="stage"></div><div id="comments-ui"></div><div id="root"></div><script src="/app.js"></script>${script}</body></html>`];
 const WAIT = 5000;
 
@@ -70,7 +74,7 @@ describe('the comment views beside the Dev panel', { skip }, () => {
 
   before(async () => {
     const app = await bundle("import './main.tsx';", 'packages/server-sdk/src/frame/client/comments-ui');
-    const css = fs.readFileSync(path.join(repoRoot, 'packages/server-sdk/src/frame/client/shell.css'), 'utf8');
+    const css = frameStyles();
     ctx.server = await serve({
       '/': page(css, `<script>
         const at = '2026-01-01T00:00:00Z';
@@ -197,7 +201,7 @@ describe('the cards of the Dev panel', { skip }, () => {
     const card = (status, n) => ({ id: `${status}${n}`, order: n, status, title: `Trabalho ${n}`, detail: 'Detalhe.', who: 'agente', updatedAt: null });
     const cards = [card('voce', 1), card('fazendo', 1), card('fila', 1), card('fila', 2), ...[1, 2, 3, 4, 5, 6].map(n => card('feito', n))];
     const files = {
-      '/f/art_x/': ['text/html', source('shell.html')], '/f/art_x/shell.css': ['text/css', source('shell.css')],
+      '/f/art_x/': ['text/html', source('shell.html')], '/f/art_x/shell.css': ['text/css', frameStyles()],
       '/f/art_x/shell.js': ['text/javascript', outputFiles[0].text], '/f/art_x/comments.css': ['text/css', ''], '/f/art_x/comments.js': ['text/javascript', ''],
     };
     ctx.server = await serve(files, async (pathname, body) => {
@@ -457,10 +461,10 @@ describe('the Chat pane that closes for the Dev panel', { skip }, () => {
   const OWNER = { harness: 'dsh', session: 's1', live: true };
   const sent = { json: { status: 'delivered', via: 'channel' } };
   /** A new page showing `boot`, which `owner` has (or no session), with the Chat pane open. */
-  async function start(boot, { owner = null, dev = true } = {}) {
+  async function start(boot, { owner = null, dev = true, at = '/' } = {}) {
     ctx.calls = [];
     ctx.held = null;
-    ctx.page = await ctx.browser.load(ctx.server.origin, { ready: "typeof useShell === 'function'", ignore: [/favicon\.ico/, /Failed to load resource/] });
+    ctx.page = await ctx.browser.load(ctx.server.origin + at, { ready: "typeof useShell === 'function'", ignore: [/favicon\.ico/, /Failed to load resource/] });
     await run(`(useShell.setState({ boot: ${JSON.stringify({ ...BOOT, id: `art_${++ctx.n}`, ...boot })}, artifact: ${JSON.stringify({ id: `art_${ctx.n}`, owner })}, report: ${dev ? '{ dev: { open: false } }' : '{}'} }), true)`);
     await chat(true);
   }
@@ -486,7 +490,12 @@ describe('the Chat pane that closes for the Dev panel', { skip }, () => {
       assign: { artifact: { id: 'x', owner: OWNER } },
       artifact: { artifact: { id: 'x', owner: OWNER } },
     };
-    ctx.server = await serve({ '/': page('', ''), '/app.js': ['text/javascript', app] }, async (pathname, body) => {
+    // The panes' own styles, without the utilities the build makes.
+    const styles = `${read('ui/src/styles.css')}\n${read('ui/src/panel.css')}\n${read('shell/src/styles.css')}`.replace(/^@(import|source) .*$/gm, '');
+    const styled = `${styles} * { box-sizing: border-box } #root { display: flex; justify-content: flex-end } button { font: inherit; border: 0 }`;
+    // The Dev panel's parts, under the frame's stylesheet, to measure against.
+    const parts = `<aside class="dev-panel" style="height:600px"><div class="dev-head"><h2>Dev</h2></div><p class="dev-note">x</p><div class="dev-body"><p class="dev-state">x</p><ol class="dev-list"><li class="dev-ask"><p class="dev-kind">x</p>x<div class="dev-answer"><textarea rows="1" placeholder="x"></textarea><button class="dev-send">x</button></div></li></ol></div></aside>`;
+    ctx.server = await serve({ '/': page('', ''), '/styled': page(styled, ''), '/dev': ['text/html', `<!doctype html><meta charset="utf-8"><style>${frameStyles()}</style>${parts}`], '/app.js': ['text/javascript', app] }, async (pathname, body) => {
       const route = pathname.split('.').at(-1);
       ctx.calls.push({ route, body });
       const name = route === 'chat' ? body.action : route;
@@ -570,5 +579,87 @@ describe('the Chat pane that closes for the Dev panel', { skip }, () => {
     assert.equal(await run('useShell.getState().askOpen'), false, 'no Chat over the panel');
     await chat(true);
     assert.equal(await value(), '');
+  });
+
+  /** What of an element makes the panels look alike. */
+  const LOOK = "(sel => { const s = getComputedStyle(document.querySelector(sel)); return ['fontSize', 'fontWeight', 'lineHeight', 'color', 'backgroundColor', 'minHeight', 'padding', 'gap', 'borderRadius', 'borderTopWidth', 'borderBottomWidth', 'borderBottomColor', 'boxSizing'].map(k => k + ': ' + s[k]).join('; '); })";
+  /** Not from the shared sheet: the button's are the kit's utilities, and a flex item's least height is the page's doing. */
+  const KITS = [['panel', 'minHeight'], ...['fontWeight', 'lineHeight', 'gap', 'borderRadius'].map(k => ['send', k])];
+  const width = () => run("document.querySelector('aside').getBoundingClientRect().width");
+  const REPLY = [{ text: 'Uma mensagem', at: '2026-01-01T00:00:00Z', delivery: 'delivered', settled: 'done', reply: 'Uma resposta', repliedAt: '2026-01-01T00:01:00Z' }];
+
+  it('has the shape of the Dev panel: head, strip, cards, field, button and empty line measure the same, light and dark', T, async () => {
+    const looks = {};
+    const read = async (name, prefix) => {
+      for (const scheme of ['light', 'dark']) {
+        await ctx.page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
+        looks[name] = { ...looks[name], [scheme]: {} };
+        for (const part of ['panel', 'head', 'head h2', 'note', 'body', 'list', 'kind', 'answer', 'answer textarea', 'send']) looks[name][scheme][part] = (await run(`${LOOK}('.${prefix}-${part}')`)).split('; ').filter((it) => !KITS.some(([of, k]) => of === part && it.startsWith(k + ':'))).join('; ');
+      }
+    };
+    await start({}, { owner: OWNER, at: '/styled' });
+    assert.equal(await run("document.querySelector('.chat-state').textContent"), 'No messages yet.');
+    assert.equal(await run("document.querySelectorAll('aside ol > li').length"), 0, 'the empty line is no message');
+    await ctx.page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    const empty = await run(`${LOOK}('.chat-state')`);
+    await run(`(useShell.setState({ sent: ${JSON.stringify(REPLY)} }), document.activeElement.blur(), true)`);
+    await until("document.querySelectorAll('.chat-card').length === 2 && !document.querySelector('.chat-state')");
+    assert.deepEqual(await run("[...document.querySelectorAll('.chat-kind')].map(p => p.textContent.split(' · ')[0])"), ['You', 'Agent'], 'each card says whose it is');
+    assert.equal(await run("document.querySelector('aside h2').textContent"), 'Chat');
+    assert.equal(await run("document.querySelector('aside').getAttribute('aria-label')"), 'Chat with Agent');
+    await until("(document.querySelector('.chat-send').disabled = false, true)");
+    await read('chat', 'chat');
+    const card = await run(`${LOOK}('.chat-card')`);
+    ctx.page = await ctx.browser.load(`${ctx.server.origin}/dev`, { ready: "!!document.querySelector('.dev-send')", ignore: [/favicon\.ico/] });
+    await read('dev', 'dev');
+    assert.deepEqual(looks.chat, looks.dev);
+    assert.equal(card, await run(`${LOOK}('.dev-ask')`));
+    await ctx.page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    assert.equal(empty, await run(`${LOOK}('.dev-state')`));
+  });
+
+  it('its edge sets its width, by mouse and by keyboard, and the width is there when it opens again', T, async () => {
+    await start({}, { owner: OWNER, at: '/styled' });
+    const EDGE = "document.querySelector('[role=separator]')";
+    const now = async () => [await width(), Number(await run(`${EDGE}.getAttribute('aria-valuenow')`))];
+    assert.deepEqual(await now(), [420, 420]);
+    assert.equal(await run(`${EDGE}.getAttribute('aria-label') + ' ' + (document.getElementById(${EDGE}.getAttribute('aria-controls')) === document.querySelector('aside'))`), 'Chat width true');
+    const at = await run(`(() => { const r = ${EDGE}.getBoundingClientRect(); return [r.x + 4, r.y + 100]; })()`);
+    await ctx.page.dragMouse(at, [at[0] - 100, at[1] + 20]);
+    await until("document.querySelector('aside').getBoundingClientRect().width === 520");
+    assert.equal(await run("!!document.querySelector('[data-drag-cover]')"), false, 'nothing is left over the page');
+    await chat(false);
+    await chat(true);
+    assert.deepEqual(await now(), [520, 520]);
+    await run(`(${EDGE}.focus(), true)`);
+    for (const [key, to] of [['ArrowLeft', 544], ['ArrowRight', 520], ['Home', 320], ['End', Math.min(1200, Math.floor(await run('innerWidth') * 0.6))]]) {
+      await ctx.page.press(key);
+      await until(`document.querySelector('aside').getBoundingClientRect().width === ${to}`);
+    }
+    await run(`(${EDGE}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true)`);
+    await until("document.querySelector('aside').getBoundingClientRect().width === 420");
+    // On a narrow window it takes all of it, and there is no edge to move.
+    await ctx.page.cdp('Emulation.setDeviceMetricsOverride', { width: 600, height: 800, deviceScaleFactor: 1, mobile: false });
+    await until(`document.querySelector('aside').getBoundingClientRect().width === 600 && !${EDGE}`);
+  });
+
+  it('nothing leaves it at its least width: a message, the longest send button, and the picker of who gets it', T, async () => {
+    const OUT = "[...document.querySelectorAll('aside button, aside textarea, aside select, aside li, aside p')].filter(el => { const r = el.getBoundingClientRect(), p = document.querySelector('aside').getBoundingClientRect(); return r.width && (r.left < p.left - 0.5 || r.right > p.right + 0.5); }).map(el => el.outerHTML.slice(0, 120))";
+    const least = async () => { await run("(document.querySelector('[role=separator]').focus(), true)"); await ctx.page.press('Home'); await until("document.querySelector('aside').getBoundingClientRect().width === 320"); };
+    await start({}, { owner: { ...OWNER, wakeMode: 'draft' }, at: '/styled' });
+    await run(`(useShell.setState({ sent: [{ ...${JSON.stringify(REPLY[0])}, text: 'UmaPalavraSemNenhumEspaço'.repeat(6) }] }), true)`);
+    await least();
+    await shots(ctx.page, 'chat-least-draft.png');
+    assert.deepEqual(await run(OUT), []);
+    await start({}, { at: '/styled' });
+    await until("!!document.querySelector('[data-testid=assign-button]')");
+    await least();
+    await shots(ctx.page, 'chat-least-picker.png');
+    assert.deepEqual(await run(OUT), []);
+    await start({ cloud: { user: { id: 'u1', name: 'Ana' }, role: 'owner', appOrigin: '', signInUrl: '', signOutUrl: '' } }, { at: '/styled' });
+    await click('Responder');
+    await least();
+    await shots(ctx.page, 'chat-least-directed.png');
+    assert.deepEqual(await run(OUT), []);
   });
 });
