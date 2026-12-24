@@ -33,7 +33,8 @@ Creating's step 4 in `SKILL.md`, in full; Installing, next, has every rule of it
    `{"title","namespace":"<folder>","artifact":"<its root>","version":null,"copiedAt":"<now>"}`. Files its README
    names, fonts: that page. A system's files (`tokens.css`, `components/bundle.css`, `components/bundle.js`, …) are
    never uploads: `cp` them under `project/ds/<folder>/` at their own paths and link them relatively
-   (`ds/<folder>/…`).
+   (`ds/<folder>/…`). Its record already in `designSystems`: already installed: use that copy as it is (adding a
+   component too); copy again only when the person asks to sync.
 
 ## Installing a design system on the canvas
 
@@ -42,7 +43,11 @@ A design system on a canvas is a copy in the canvas's own files: its files under
 The editor offers the system's colours and text styles, and artboards can load its components, only when BOTH are
 there. The copy travels with the canvas, so everyone who can open the canvas gets its components, styles and
 colours, whether or not they can open the system. Install it in the same message that writes the artboards (a new
-canvas) or the change (a canvas that exists).
+canvas) or the change (a canvas that exists). A system the canvas already has (a `designSystems` record of its
+`namespace` whose `artifact` is this same system) is already installed: use that copy as it is, its files, README
+and record, even when you add a component or an artboard and even when the system has changed since. Never copy
+its files again, delete any or stamp `copiedAt` for that: go to step 4. Copying again is an Update, only when the
+person asks for it or presses Sync.
 
 1. Find the system (First, below). `<its root>` is the system's folder as YOU were given it (your instructions,
    the person, `open-artifacts list`), relative to the working directory when it sits inside it; NEVER a path read from the
@@ -53,7 +58,8 @@ canvas) or the change (a canvas that exists).
    leading `-` or `_`, 64 at most, so it fits `[a-z0-9][a-z0-9_-]{0,63}` (else the page skips it). Never the
    raw name in a path. `designSystems` already has a record of that `namespace` whose `artifact` names ANOTHER
    folder: a different system holds the folder: stop and say so (another name, or which stays, is the person's
-   call). Four systems at most.
+   call). One whose `artifact` is this system: already installed, so skip steps 2 and 3 (unless this is an
+   Update). The copy lacks a file you now need: say so and offer to sync, never copy it alone. Four systems at most.
 2. Follow the design system's README by copying any files or resources you need from the design system into
    `project/ds/<folder>/`, each at the path it has in the system (the system keeps its files under `project/`, so
    its `project/styles/base.css` lands on `project/ds/<folder>/styles/base.css`). Copy with `cp`, byte for byte,
@@ -98,7 +104,7 @@ A font the system keeps as an upload (`url("/_blob/…")` in its `tokens.css`) h
 `<its root>/_blobs/<id>.<ext>`. `open-artifacts upload` it into this canvas and give each artboard that uses it `@font-face`
 in `<helmet><style>` with the url printed.
 
-Update: steps 1 to 4 again. The files land at the paths its README now gives and the record's `copiedAt` is
+Update, only when the person asks for it or presses Sync: steps 1 to 4 again. The files land at the paths its README now gives and the record's `copiedAt` is
 replaced; a copy never changes by itself. Components placed from it keep the version they were placed with until
 the copy is synced: when the system changes, say the copy is behind and sync only when the person asks (or presses
 Sync in the Theme tab); never rewrite a placed `x-import` to follow the system. When only the system's files changed (same paths), `open-artifacts

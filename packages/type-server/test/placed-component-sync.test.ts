@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { after, before, describe, it } from 'node:test';
 import { createTypeServer, type TypeServer } from '../src/index.ts';
 import { runCheck } from '../src/project-check.ts';
@@ -162,5 +163,35 @@ describe('a placed design-system component waits for Sync (#71)', () => {
     assert.match(stale.message, /keeps? (showing )?this version until (it is|someone) sync/i);
     assert.match(stale.message, /when the person asks/i);
     assert.deepEqual(await placed(), before);
+  });
+
+  it('adding a second component while the copy is behind keeps the pinned copy; Sync then updates both', async () => {
+    // The source moved on (the test above); the person only asks for another artboard with the same component.
+    const pinned = await placed();
+    const status = await call({ action: 'status' });
+    assert.equal(status.body.state, 'behind');
+    await writeFiles(join(root, 'project'), { 'Second.dc.html': BOARD.replace('<title>Screen</title>', '<title>Second</title>') });
+    assert.deepEqual(await placed(), pinned, 'the first artboard and the pinned copy stay as they were');
+    assert.match(await served('Second.dc.html'), /ds\/kit\/components\/bundle\.js/);
+    assert.equal(await served('ds/kit/components/bundle.js'), pinned.servedBundle, 'the new artboard loads the same pinned copy');
+    assert.equal((await call({ action: 'status' })).body.state, 'behind', 'nothing synced by itself');
+    const sync = await call({ action: 'sync', sourceToken: (await call({ action: 'status' })).body.sourceToken });
+    assert.equal(sync.body.state, 'current');
+    const bundle = await served('ds/kit/components/bundle.js');
+    assert.equal(bundle, `${BUNDLE_V2}// again\n`, 'after Sync both artboards load the new version');
+    assert.equal(await onDisk('Screen.dc.html'), pinned.board);
+  });
+
+  it("the Design skill keeps an installed copy as it is when a component is added, and copies again only on the person's Sync", async () => {
+    const repo = fileURLToPath(new URL('../../../', import.meta.url));
+    const skill = await readFile(join(repo, 'artifact-types/design/SKILL.md'), 'utf8');
+    const ref = await readFile(join(repo, 'artifact-types/design/reference/design-systems.md'), 'utf8');
+    const deck = await readFile(join(repo, 'artifact-types/slides/reference/deck-files.md'), 'utf8');
+    for (const [name, text] of [['SKILL.md', skill], ['design-systems.md', ref], ['deck-files.md', deck]] as const) {
+      assert.match(text.replace(/\s+/g, ' '), /already installed: use (that|its) copy as it is/i, `${name}: an installed system is used as it is`);
+    }
+    const flat = ref.replace(/\s+/g, ' ');
+    assert.match(flat, /even when you add a component/i);
+    assert.match(flat, /Update, only when the person asks for it or presses Sync/i);
   });
 });

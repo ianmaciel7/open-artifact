@@ -104,7 +104,10 @@ page skips it. Declare each `var()` token in `project/deck.css`, or its value is
    `[a-z0-9][a-z0-9_-]{0,63}` (`Brand 2.0` → `brand-2-0`). Never the raw name in a path. Read
    `project/deck.json` right before step 4. A record of that `namespace` whose `artifact` names ANOTHER
    folder: a different system holds the folder; stop and say so (another name, or which stays, is the
-   person's call). Four systems at most.
+   person's call). One whose `artifact` is this system: already installed: use its copy as it is, even
+   when you add a slide or the system has changed since; skip steps 3 and 4 (never copy again, delete a
+   file or stamp `copiedAt`) unless this is an Update. The copy lacks a font or picture you now need: say
+   so and offer to sync. Four systems at most.
 3. **Copy, with `cp`, byte for byte, paths quoted**; never retype a file or pass its content through
    your own output. Each file lands at the path it has in the system minus `project/`:
    `<its root>/project/tokens.json` → `<root>/project/ds/<folder>/tokens.json`;
@@ -133,7 +136,7 @@ page skips it. Declare each `var()` token in `project/deck.css`, or its value is
    files from a system, copy everything they reference (pictures, fonts); when in doubt, copy its
    `project/` folder's fonts and assets whole.
 
-Update: the same steps again; the files land on the same paths and the record's `copiedAt` is replaced. When
+Update, only when the person asks for it or presses Sync: the same steps again; the files land on the same paths and the record's `copiedAt` is replaced. When
 only the system's files changed, `open-artifacts ds-sync <root> <namespace>` copies the changed ones again and
 stamps `copiedAt` (`--check` lists them first; `--from <system folder>` when the record's `artifact` is not
 found); `check` warns "Stale copy" while a copy is behind. It also writes the record's `files`, the copy's files
