@@ -1649,7 +1649,7 @@ brings that window to the front by its name (`report.dev.window`, `frontDevWindo
 only for the document that was pressed. `keepOneOpen` in
 `bridge.ts` closes the Chat pane or the panel when the other opens; on a page with the panel the Chat draft
 outlives its pane (`ask-draft.ts`). The button only places the panel; who may read and answer is the frame server's rule
-(`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`; the owner's notes, `frame/dev-notes.ts`:
+(`GET api/frame/dev/duvidas`, `POST api/frame/dev/duvidas/answer`; the Plano tab reads `GET api/frame/dev/plano`, which `planOf` in `frame/dev.ts` makes of the `andamento` and `duvidas` documents; the owner's notes, `frame/dev-notes.ts`:
 `GET` and `POST api/frame/dev/notes`). The notes' pins, box and card on the page are the
 comment views (`client/comments-ui/main.tsx`) mounted a second time, in `#notes-ui`: the shell tells the page which places
 to follow and whether the next click is one (`__open_artifacts_notes`), and the page answers with `__open_artifacts_note_at`
