@@ -1,8 +1,8 @@
 // End-to-end test of a page's inspect mode, in Chrome: a real daemon (in this process, from source, in a temporary
-// home) shows a page that declares `comments`. Alt+I, pressed while the page has focus, turns inspect mode on through
+// home) shows a page that declares nothing. Alt+I, pressed while the page has focus, turns inspect mode on through
 // the frame's shell: the element under the real mouse is outlined with its name, its size and the distances to its
 // parent's edges, its clicks stay the page's own, G shows the layout grid, a reload comes back inspecting, and Esc
-// leaves. Alt+C still turns comment mode on, and a click there opens the composer for the element.
+// leaves. Alt+C still turns comment mode on (every page has it by default), and a comment written there is kept.
 //
 // OA_E2E_SHOTS=<folder> saves what the tab shows at each step (inspect-*.png).
 import assert from 'node:assert/strict';
@@ -104,7 +104,7 @@ describe('a page in inspect mode', { skip: skip() }, () => {
     const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
     ctx.daemon = await startDaemon({ port: await freePort(), idleMs: 0, quiet: true, browse: null });
     ctx.caller = { harness: 'dsh', session: 'e2e-page-inspect', workspace };
-    const made = await tool({ action: 'publish', type_url: 'open-artifacts://type/page', title: 'Inspect check', capabilities: { comments: true }, open: 'never' });
+    const made = await tool({ action: 'publish', type_url: 'open-artifacts://type/page', title: 'Inspect check', open: 'never' });
     ctx.url = made.url;
     await tool({ action: 'publish', url: made.url, files: { 'index.html': PAGE } });
     ctx.id = ctx.daemon.store.require(made.url).id;
@@ -196,7 +196,18 @@ describe('a page in inspect mode', { skip: skip() }, () => {
     await sleep(800);
     await shots(ctx.page, 'inspect-4-comment-click.png');
     assert.equal(await inPage("document.getElementById('clicks').textContent"), before, 'the click went to the composer, not the page');
-    // The composer itself (with the element's name as its placeholder) is checked by eye in inspect-4-comment-click.png;
-    // the unit test frame-comment-inspect.test.ts checks the label the compose call carries.
+    // This page declares nothing, so its Comments are the default ones: what is written in the composer becomes a
+    // thread on that element, and the page's own script is given no `comments`.
+    await ctx.page.cdp('Input.insertText', { text: 'Too close to the edge' });
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' };
+    await ctx.page.cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...enter });
+    await ctx.page.cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+    const file = path.join(ctx.daemon.store.require(ctx.url).root, 'comments.json');
+    for (let i = 0; i < 50 && !fs.existsSync(file); i++) await sleep(100);
+    const [thread] = JSON.parse(fs.readFileSync(file, 'utf8')).threads;
+    assert.equal(thread.messages[0].text, 'Too close to the edge');
+    assert.equal(thread.label, 'button "Save draft"');
+    assert.equal(await inPage("window.openArtifacts.use('comments').then(c => String(c))"), 'null');
+    await shots(ctx.page, 'inspect-5-comment-kept.png');
   });
 });

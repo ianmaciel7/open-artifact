@@ -250,6 +250,11 @@ interface ShellOptions {
   /** The comment views' bundle (comments.js); none: it did not load. */
   views?: Views;
   dev?: { duvidas: boolean };
+  /** The viewer may comment (`session.comments.available`), and the capabilities the page declares. */
+  comments?: boolean;
+  grants?: string[];
+  /** Answers `POST cap`, given the body sent. */
+  cap?: (body: Any) => unknown;
   snapshot?: boolean;
   duvidas?: Route;
   /** Answers `GET dev/andamento`. */
@@ -327,14 +332,14 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     contentOrigin: CONTENT,
     shellOrigin: HERE,
     brokerGen: 3,
-    grants: [],
+    grants: opts.grants ?? [],
     stubs: {},
     configs: {},
     capabilities: {},
     flags: {},
     readyTimeoutS: 60,
     me: { id: 'u', name: 'Me', avatarUrl: null, color: '#000' },
-    comments: { available: false, count: 0 },
+    comments: { available: opts.comments ?? false, count: 0 },
     agent: { available: false, name: null },
     ...(opts.dev ? { dev: opts.dev } : {}),
     ...(opts.snapshot ? { snapshot: true } : {}),
@@ -344,6 +349,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     const path = url.pathname.replace(/^\/f\/art_x\/api\/frame\//, '') + url.search;
     fetched.push({ method: init?.method ?? 'GET', path });
     if (path === 'session') return json(session);
+    if (path === 'cap' && opts.cap) return json({ result: opts.cap(JSON.parse(String(init!.body))) });
     if (path === 'dev/duvidas/answer') {
       const body = JSON.parse(String(init?.body ?? 'null'));
       answers.push(body);
@@ -517,6 +523,9 @@ function fakeViews(): Views {
         },
         close: () => set(null, null),
         outsidePress: () => undefined,
+        setMode: () => undefined,
+        setPageButton: () => undefined,
+        setMovable: () => undefined,
         active: () => views.active,
         open: () => views.draft !== null || views.active !== null,
         draftText: () => (views.draft === null ? null : views.text),
@@ -2546,6 +2555,23 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     assert.equal(comment(locked).shown, false);
   });
 
+  it("Alt+C stays the panel's where the page declares no comments, though people may comment on it; a page that declares them has it", async () => {
+    const press = (shell: Shell): void => shell.key({ key: 'c', code: 'KeyC', keyCode: 67, altKey: true });
+    const mode = (shell: Shell): boolean | undefined => shell.toPage.filter((m) => m.__open_artifacts_comments && m.op === 'mode').at(-1)?.on;
+    const cap = (): unknown => ({ threads: [] });
+    const kept = await opened({ views: fakeViews(), notes: () => notes([]), comments: true, cap });
+    kept.fromPage({ __frame_connect: true });
+    kept.fromPage({ __frame_ready: true });
+    press(kept);
+    assert.equal(told(kept).on, true);
+    assert.notEqual(mode(kept), true);
+    const theirs = await innerShell({ dev: { duvidas: false }, comments: true, grants: ['comments'], cap });
+    theirs.fromPage({ __frame_connect: true });
+    theirs.fromPage({ __frame_ready: true });
+    press(theirs);
+    assert.equal(mode(theirs), true);
+  });
+
   it('the notes read again, well or not, leave the form and the focus in it alone', async () => {
     let fail = false;
     const shell = await opened({ notes: () => (fail ? json({ error: { code: 'upstream_error', message: 'down' } }, 500) : notes([note(1)])) });
@@ -2851,5 +2877,62 @@ describe('the Dev panel docked beside the page', () => {
     by(shell, 'devTab-voce').click();
     await shell.until(() => asks(shell).length === 1, 'the list again');
     assert.equal(body.scrollTop, 130);
+  });
+});
+
+describe('inner shell: comments on a page that declares none', () => {
+  const ANCHOR = { path: 'main > p:nth-of-type(2)', x: 0.5, y: 0.25 };
+  const compose = (shell: Shell, id: string, more: Record<string, unknown> = {}): void =>
+    shell.fromPage({ __frame_cap: true, cap: 'comments', id, method: 'compose', args: [{ anchor: ANCHOR, at: { x: 10, y: 20 }, label: 'p "Due"', click: true, ...more }], brokerGen: 3 });
+  const answer = (shell: Shell, id: string): Any => shell.toPage.find((m) => m.__frame_cap_r && m.id === id);
+  const start = async (views: Views, calls: Any[], grants: string[] = []): Promise<Shell> => {
+    const shell = await innerShell({
+      views, comments: true, grants, outer: { draws: ['comments'] },
+      cap: (body) => (calls.push(body), body.method === 'list' ? { threads: [] } : { status: 'sent' }),
+    });
+    shell.fromPage({ __frame_connect: true });
+    shell.fromPage({ __frame_ready: true });
+    return shell;
+  };
+
+  it('the bar has the Comments button; in comment mode a click on an element opens the composer there', async () => {
+    const views = fakeViews();
+    const calls: Any[] = [];
+    const shell = await start(views, calls);
+    const reported = (): Any => shell.toOuter.filter((m) => m.openArtifacts === 'chrome_report').at(-1)?.report?.comments;
+    assert.equal(reported().available, true);
+    // Only the person's own mode lets the page name a place, and nothing else of `comments` is the page's.
+    compose(shell, 'early');
+    await shell.until(() => !!answer(shell, 'early'), 'the refusal');
+    assert.equal(answer(shell, 'early').error.code, 'not_granted');
+    assert.equal(views.draft === null, true, 'no composer');
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_mode', on: true });
+    assert.equal(reported().on, true);
+    compose(shell, 'scripted', { click: false });
+    shell.fromPage({ __frame_cap: true, cap: 'comments', id: 'list', method: 'list', args: [{}], brokerGen: 3 });
+    compose(shell, 'click');
+    await shell.until(() => !!answer(shell, 'click'), 'the composer');
+    assert.equal(answer(shell, 'scripted').error.code, 'not_granted');
+    assert.equal(answer(shell, 'list').error.code, 'not_granted');
+    assert.deepEqual(answer(shell, 'click').result, { opened: true });
+    assert.deepEqual(views.draft.anchor, ANCHOR);
+    // Its pin goes where the page says the element is.
+    shell.fromPage({ __open_artifacts_comments_placed: true, map: { composer: { x: 10, y: 20 } } });
+    assert.deepEqual(views.placed, { composer: { x: 10, y: 20 } });
+  });
+
+  it('what the person sends to the agent goes straight there: only a page that declares comments is asked first', async () => {
+    const asked = (shell: Shell): Any[] => shell.toPage.filter((m) => m.__open_artifacts_comments && m.op === 'send');
+    const [views, calls] = [fakeViews(), [] as Any[]];
+    const shell = await start(views, calls);
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_mode', on: true });
+    assert.deepEqual({ ...(await views.bridge.sendToAgent({ text: 'Private words' })) }, { status: 'sent' });
+    assert.equal(asked(shell).length, 0);
+    assert.deepEqual(calls.filter((c) => c.method === 'sendToAgent').map((c) => [c.shell, c.args[0].text]), [[true, 'Private words']]);
+    const theirs = fakeViews();
+    const declared = await start(theirs, [], ['comments']);
+    declared.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_mode', on: true });
+    void theirs.bridge.sendToAgent({ text: 'Hello' });
+    assert.equal(asked(declared)[0].payload.text, 'Hello');
   });
 });

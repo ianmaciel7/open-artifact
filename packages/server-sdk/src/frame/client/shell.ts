@@ -529,7 +529,7 @@ type Any = any;
     }
     if (m.__frame_comments_request === true) return commentsRequest(m);
     if (m.__open_artifacts_comments_placed === true) {
-      if (session?.grants.includes('comments')) onPlaced(m.map);
+      if (session?.comments?.available) onPlaced(m.map);
       return;
     }
     if (m.__frame_escape === true) return onEscape();
@@ -603,8 +603,9 @@ type Any = any;
   }
   function toggleCommentsByKey(fromPage: boolean): void {
     if (!session?.comments?.available && !devShown()) return;
-    // A page without comments of its own has the Dev panel's.
-    const own = !!session?.comments?.available;
+    // The Dev panel's owner keeps the key for the panel's comments, unless the page declares `comments` of its own (or
+    // comment mode is on, which the key then leaves).
+    const own = !!session?.comments?.available && (comments.on || !devShown() || session.grants.includes('comments'));
     const on = own ? !comments.on : !notes.on;
     if (own) setMode(on);
     else setNoting(on);
@@ -672,6 +673,11 @@ type Any = any;
     // Usage telemetry the type pages send on their own: nothing to report it to locally, so it is dropped quietly.
     if (capName === 'analytics') return reply({ result: null });
     if (session && !session.grants.includes(capName) && !(capName in session.stubs)) {
+      // The person's click in comment mode, on a page that declares no `comments`: the runtime names the element and
+      // this shell's composer opens there. Only that, and only while the person has the mode on.
+      if (capName === 'comments' && m.method === 'compose' && a.click === true && comments.on && session.comments?.available) {
+        return reply({ result: commentsUi('compose', { anchor: a.anchor, at: a.at, label: a.label, detail: a.detail, click: true }) });
+      }
       return reply({ error: { code: 'not_granted', message: `${capName}: ${UNDECLARED_MESSAGE}` } });
     }
     // A stubbed `sample` goes the usual way below, to its one error.
@@ -1927,6 +1933,12 @@ type Any = any;
   /** A comment for the agent: a page that takes it itself (onSendToAgent) says so; otherwise the server wakes the agent. */
   /** `own`: from the shell's comments UI (see {@link cap}); a page's call returns what the page may see. */
   async function sendToAgent(a: Record<string, unknown>, own = false): Promise<unknown> {
+    // A page that declares no `comments` has no listener to ask, and is not shown what the person wrote.
+    if (!session?.grants.includes('comments')) {
+      const out = await cap('comments', 'sendToAgent', a, own);
+      void refreshThreads();
+      return out;
+    }
     const ticket = randomId(10);
     const asked = new Promise<Any>((resolve) => {
       let timer = setTimeout(() => {

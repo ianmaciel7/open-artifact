@@ -165,7 +165,10 @@ export function wireUser(viewer: FrameViewer, scopes: { profile: boolean; email:
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** A page artifact's declaration: the capabilities its `.artifact.json` declares (none when it has none). */
+/**
+ * A page artifact's declaration: the capabilities its `.artifact.json` declares (none when it has none), and the
+ * frame's Comments button, on unless it declares `comments: false`.
+ */
 export function pageDeclaration(root: string): Declaration {
   let marker: unknown = null;
   try {
@@ -173,7 +176,8 @@ export function pageDeclaration(root: string): Declaration {
   } catch {
     // none yet, or being written: no capabilities
   }
-  return { key: 'page', capabilities: declaredCapabilities(isObject(marker) && isObject(marker.capabilities) ? marker.capabilities : null), monitoring: {} };
+  const declared = isObject(marker) && isObject(marker.capabilities) ? marker.capabilities : null;
+  return { key: 'page', capabilities: declaredCapabilities(declared), monitoring: {}, commentsUi: declared?.comments !== false };
 }
 
 /** What a page artifact shows before it has an index.html: a quiet empty page, which reloads once one is written. */
@@ -265,7 +269,7 @@ export class FrameCore {
   private watchTimer: ReturnType<typeof setTimeout> | null = null;
   private typeTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly pending = new Set<string>();
-  /** Page mode: the capabilities last read from the marker, to tell when they change. */
+  /** Page mode: what was last read from the marker ({@link seenOf}), to tell when it changes. */
   private capsSeen = '';
   /** The `mcp` routes (mcp-relay.ts). */
   private readonly mcp = new FrameMcp({
@@ -316,9 +320,14 @@ export class FrameCore {
     if (this.pageMode) this.pageTitle();
   }
 
+  /** What of a page's declaration open views follow: its capabilities, and whether its Comments button is there. */
+  private static seenOf(declaration: Declaration): string {
+    return JSON.stringify([declaration.capabilities ?? {}, declaration.commentsUi ?? null]);
+  }
+
   private applyDeclaration(declaration: Declaration): void {
     this.declaration = declaration;
-    if (this.pageMode) this.capsSeen = JSON.stringify(declaration.capabilities ?? {});
+    if (this.pageMode) this.capsSeen = FrameCore.seenOf(declaration);
     const caps = declaration.capabilities ?? {};
     // `sample` is backed only where the environment serves it; elsewhere it answers as it did before it was.
     const served = (c: string): boolean => BACKED.has(c) && (c !== 'sample' || !!this.env.sample || this.env.sampleBy === 'shell') && (c !== 'mcp' || mcpServed(this.env.mcp, caps));
@@ -361,6 +370,15 @@ export class FrameCore {
       if (cap === 'assets') return atLeast(viewer.level, uploadLevel(this.caps.assets));
       return true;
     });
+  }
+
+  /**
+   * Whether the inner shell's own comments UI is this viewer's: someone who may comment, on a type that declares
+   * `comments`, or on a page that does not turn them off ({@link Declaration.commentsUi}). The page's script is given
+   * nothing by it: that takes the capability ({@link grantsFor}).
+   */
+  commentsUiFor(viewer: FrameViewer): boolean {
+    return viewer.canComment && (this.declaration.commentsUi ?? this.grants.includes('comments'));
   }
 
   /** Whether a viewer may read / write a db path (`segs`): the declared rules, else the defaults. */
@@ -478,7 +496,7 @@ export class FrameCore {
   capabilitiesChanged(): boolean {
     if (!this.pageMode) return false;
     const declaration = pageDeclaration(this.root);
-    if (JSON.stringify(declaration.capabilities) === this.capsSeen) return false;
+    if (FrameCore.seenOf(declaration) === this.capsSeen) return false;
     this.applyDeclaration(declaration);
     this.rewire('type');
     return true;
@@ -1075,7 +1093,7 @@ export class FrameCore {
       ...(this.restricted ? { sandbox: RESTRICTED_FRAME_SANDBOX } : {}),
       ...(this.env.outsideLinks === false ? { outsideLinks: false as const } : {}),
       me: wireUser(viewer, this.scopes),
-      comments: { available: this.grantsFor(viewer).includes('comments'), count: viewer.canComment ? this.comments.openCount() : 0 },
+      comments: { available: this.commentsUiFor(viewer), count: viewer.canComment ? this.comments.openCount() : 0 },
       agent: {
         available: FrameCore.reachesAgent(viewer) && !!this.env.daemon?.available,
         name: this.env.agentName ?? null,
@@ -1228,7 +1246,9 @@ export class FrameCore {
 
   async capability(cap: string, method: string, a: Args, client: string, viewer: FrameViewer, forShell = false): Promise<unknown> {
     if (this.stubs[cap]) throw new FrameError(this.stubs[cap]!, `${cap} is not available on this computer.`);
-    if (!this.grantsFor(viewer).includes(cap)) throw new FrameError('not_granted', `${cap}: ${UNDECLARED_MESSAGE}`);
+    // The shell's own comments need no declaration on a page; the page's calls (never `forShell`) do.
+    const allowed = this.grantsFor(viewer).includes(cap) || (cap === 'comments' && forShell && this.commentsUiFor(viewer));
+    if (!allowed) throw new FrameError('not_granted', `${cap}: ${UNDECLARED_MESSAGE}`);
     if (viewer.snapshot && !SITE_SNAPSHOT_READS.has(`${cap}.${method}`)) throw snapshotRefusal(cap);
     if (cap === 'sample') throw new FrameError('invalid_request', `sample calls are streamed: POST ${FRAME_SAMPLE_ROUTES.call}.`);
     if (cap === 'mcp') throw new FrameError('invalid_request', `mcp calls go through ${FRAME_MCP_ROUTES.call}.`);
