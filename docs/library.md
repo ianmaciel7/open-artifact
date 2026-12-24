@@ -482,6 +482,8 @@ open-artifacts folder note <folder> "Slide 4 is next" --follows <note id>   # or
 open-artifacts folder note <folder> --clear --follows <note id>             # --site <site> names a site other than the default
 ```
 
+Given by its address, the folder is that site's; with only an id, it is looked for on the default site. While sharing is turned
+off, or that site is, no text is sent; reading and clearing still work.
 A folder of your computer shared to the site live can be named by its id here. Through a computer's connection only your
 own folders are reached.
 

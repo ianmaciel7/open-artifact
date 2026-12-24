@@ -281,6 +281,7 @@ open-artifacts folder note <folder> "接下来做第 4 页" --follows <note id> 
 open-artifacts folder note <folder> --clear --follows <note id>            # --site <site> 指定默认站点以外的站点
 ```
 
+按地址给出的文件夹属于那个站点；只给 id 时在默认站点上查找。关闭了分享或该站点时，不会发送任何文字；读取和清除仍然可用。
 以 live 方式共享到站点的电脑文件夹，也可以用它在这里的 id。通过电脑的连接只能访问你自己的文件夹。
 
 ### 站点上的限制

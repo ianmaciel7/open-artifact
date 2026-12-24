@@ -4190,13 +4190,21 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         if (refusal) throw new OpenArtifactsError('not_granted', refusal);
         if (get) throw new OpenArtifactsError('invalid_argument', `${R.foldersNote} is a POST.`, { status: 405 });
         const body = await readJsonBody<Record<string, unknown>>(req);
-        const asked = typeof body.site === 'string' && body.site ? body.site : this.link.defaultRemote();
+        const named = typeof body.site === 'string' && body.site ? body.site : null;
+        // Given by its address, the folder is that site's: the text goes to no other one.
+        const at = typeof body.origin === 'string' && body.origin ? this.sites.siteAt(body.origin) : null;
+        if (body.origin && !at) throw new OpenArtifactsError('not_found', `No site of this computer is at ${String(body.origin)}.`, { fix: 'open-artifacts site list shows the sites here; open-artifacts site add <address> adds one.' });
+        const asked = named ?? at?.id ?? this.link.defaultRemote();
         if (!asked) throw new OpenArtifactsError('invalid_argument', 'Which site?', { fix: 'Name one: --site <site> (open-artifacts site list shows them).' });
         const site = this.sites.get(asked);
+        if (at && at.id !== site?.id) throw new OpenArtifactsError('invalid_argument', `${String(body.origin)} is the site ${at.id}, not ${asked}.`, { fix: 'Leave --site out: the address says which site it is.' });
         if (typeof body.id !== 'string' || !FOLDER_ID.test(body.id)) throw new OpenArtifactsError('invalid_argument', "id is a folder's id (fld_…).");
         const folder = this.folderShares.siteFolderId(body.id, site?.id ?? asked);
         const writes = body.text !== undefined || body.follows !== undefined;
         if (writes && body.text !== null && typeof body.text !== 'string') throw new OpenArtifactsError(FOLDER_ERRORS.noteInvalid, 'text is the whole note, plain text; empty or null clears it.');
+        // Text leaves this computer as a share does: not while sharing, or that site, is turned off. Reading and clearing go on.
+        const off = writes && body.text ? this.link.publishRefusal(site?.remote ?? asked) : null;
+        if (off) throw off;
         const answer = await this.link.folderNote(site?.remote ?? asked, folder, {
           all: body.all === true,
           // Without `follows` the site says what is missing.

@@ -100,6 +100,30 @@ test('a folder of this computer is the site’s one it is shared as, or none; it
   assert.equal((await note([here, '--json'])).folder.id, box);
 });
 
+test('a folder given by its address is that site’s: the text goes to no other one', async () => {
+  const before = (await now()).folder_note;
+  await assert.rejects(note([`https://other.example/f/${box}`, 'for the other site', '--follows', 'none']), (error: any) => error.code === 'not_found' && /other\.example/.test(error.message));
+  await assert.rejects(note([`https://other.example/f/${box}`, 'for the other site', '--follows', 'none', '--site', 'cloud']), { code: 'not_found' });
+  assert.deepEqual((await now()).folder_note, before);
+  assert.equal((await note([`${real.app}/f/${box}`, '--json'])).folder.id, box);
+});
+
+test('while sharing, or the site, is turned off no text is sent; reading and clearing go on', async () => {
+  await note([box, 'Before', '--follows', 'none']);
+  const { id } = (await now()).folder_note!;
+  const settings = (value: unknown): Promise<unknown> => api(state, 'sites.settings', value);
+  for (const [off, on, code] of [
+    [{ enabled: false }, { enabled: true }, 'share_disabled'],
+    [{ site: 'cloud', enabled: false }, { site: 'cloud', enabled: true }, 'site_disabled'],
+  ] as const) {
+    await settings(off);
+    await assert.rejects(note([box, 'Sent while off', '--follows', id, '--site', 'cloud'], true), (error: any) => (assert.equal(error.code, code), true));
+    assert.equal((await note([box, '--site', 'cloud', '--json'])).folder_note.text, 'Before');
+    await settings(on);
+  }
+  assert.match(await note([box, '--clear', '--follows', id]), /is cleared/);
+});
+
 test('a page of another origin gets nowhere', async () => {
   const answer = await fetch(`${state.url}/api/open-artifacts.${R.foldersNote}`, {
     method: 'POST', headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'application/json', Origin: 'http://evil.example' }, body: JSON.stringify({ id: box }),

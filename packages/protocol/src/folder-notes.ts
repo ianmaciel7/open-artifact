@@ -109,6 +109,8 @@ export interface FolderNoteWrite {
 export interface FolderNoteRequest extends Partial<Omit<FolderNoteWrite, 'id'>> {
   id: string;
   site?: string;
+  /** The site's address, where the folder was given by its own (`https://…/f/fld_…`): never another site's folder. */
+  origin?: string;
   /** The kept notes too ({@link FolderNoteAnswer.folder_notes}). */
   all?: boolean;
 }

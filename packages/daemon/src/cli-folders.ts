@@ -165,9 +165,10 @@ function readText(cwd: string, file: string): string {
 }
 
 /** A site's folder as a command names it: its id, or its address there (`<site>/f/<id>`). */
-function siteFolder(value: string): string | null {
-  const id = /^https?:\/\/[^/]+\/f\/([^/?#]+)/.exec(value)?.[1] ?? value;
-  return FOLDER_ID.test(id) ? id : null;
+function siteFolder(value: string): { id: string; origin?: string } | null {
+  const [, origin, there] = /^(https?:\/\/[^/]+)\/f\/([^/?#]+)/i.exec(value) ?? [];
+  const id = there ?? value;
+  return FOLDER_ID.test(id) ? { id, ...(origin ? { origin } : {}) } : null;
 }
 
 /** Who wrote a note and when, in one line. */
@@ -386,12 +387,13 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
       const follows = valueOf(args, 'follows');
       const site = valueOf(args, 'site');
       const [where, ...rest] = args;
-      const id = where && siteFolder(where);
+      const named = where ? siteFolder(where) : null;
+      const id = named?.id;
       const given = [clear, file !== undefined, rest.length > 0].filter(Boolean).length;
       if (!id || given > 1 || (given && every)) throw usage(line);
       const stray = rest.length > 1 || rest[0]?.startsWith('--') ? rest.find((word) => word.startsWith('--')) : undefined;
       if (stray) throw usage(`${line}: ${stray} is not an option of it; quote the text, or put it in a file.`);
-      const ask = (body: Omit<FolderNoteRequest, 'id' | 'site'>): Promise<SitedNote> => io.call<SitedNote>(R.foldersNote, { id, ...(site ? { site } : {}), ...body });
+      const ask = (body: Omit<FolderNoteRequest, 'id' | 'site'>): Promise<SitedNote> => io.call<SitedNote>(R.foldersNote, { ...named, ...(site ? { site } : {}), ...body });
       if (!given) {
         if (follows !== undefined) throw usage(`${line}: --follows goes with a text, --file or --clear.`);
         const answer = await ask(every ? { all: true } : {});
