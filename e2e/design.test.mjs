@@ -5674,6 +5674,74 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally { await page.close(); }
     });
 
+    it('Copy as SVG says when a picture is left out, and keeps what the page styled while it was drawn', T, async () => {
+      const { root, url } = await ctx.openNew('copy-lost-picture', (_ctx, root) => {
+        copyFixture('design', root);
+        const file = path.join(root, BOARD);
+        fs.writeFileSync(path.join(root, 'project', 'dot.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle fill="rgb(0, 200, 0)" cx="10" cy="10" r="10"/></svg>');
+        const template = `<x-dc><helmet><style>body{margin:0;background:rgb(255, 247, 214)}</style></helmet>
+          <div class="card" style="width:200px;height:120px;background:rgb(200, 20, 50)"><img src="dot.svg" alt="" style="width:20px;height:20px"></div></x-dc>`;
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/<x-dc>[\s\S]*?<\/x-dc>/, template));
+      });
+      const editor = new URL('index.html', url);
+      const doc = `document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument`;
+      const page = await (await ctx.browser()).load(editor.href, { ready: `${doc}?.querySelector('.card')`, settle: 800 });
+      const title = `document.querySelector('[data-board-title="Main.dc.html"]')`;
+      const copy = async () => {
+        await clickOn(page, title, 'the artboard');
+        await page.rightClick(...await page.evaluate(`(() => { const r = ${title}.getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2]; })()`));
+        await clickOn(page, `[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.startsWith('Copy as SVG') && el.getAttribute('aria-disabled') !== 'true')`, 'Copy as SVG');
+      };
+      const styles = () => page.evaluate(`[${doc}.documentElement, ${doc}.body].map(el => el.getAttribute('style'))`);
+      const leftOut = textIn('A picture could not be read and is left out.');
+      try {
+        await page.cdp('Browser.grantPermissions', { origin: editor.origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+        // The page's own reads of the picture wait for `window.answer`, then give it or fail.
+        await page.evaluate(`(() => {
+          const real = window.fetch;
+          window.asked = 0;
+          window.fetch = async (...args) => {
+            if (!String(args[0]?.url ?? args[0]).includes('dot.svg')) return real(...args);
+            window.asked++;
+            const readable = await new Promise(answer => { window.answer = answer; });
+            return readable ? real(...args) : new Response('', { status: 404 });
+          };
+          const { documentElement: root, body } = ${doc};
+          root.style.cssText = 'min-height: 10px; color: rgb(1, 1, 1)';
+          body.style.cssText = 'overflow: hidden';
+        })()`);
+        const was = await styles();
+
+        await copy();
+        assert.ok(await page.waitFor('window.asked === 1', 20000), 'the picture is being read');
+        assert.notDeepEqual(await styles(), was, 'the page is styled for the drawing meanwhile');
+        await page.evaluate('window.answer(true)');
+        assert.ok(await page.waitFor(textIn('Copied as SVG'), 20000), 'the whole copy finished');
+        assert.equal(await page.evaluate(leftOut), false, 'nothing is missing from it');
+        assert.deepEqual(await styles(), was, 'the page is as it was');
+        assert.ok(await page.waitFor(`!${textIn('Copied as SVG')}`, 20000), 'the notice went');
+
+        await copy();
+        assert.ok(await page.waitFor('window.asked === 2', 20000), 'the picture is being read again');
+        // The page restyles itself while the drawing waits: things the drawing leaves alone, and one it sets.
+        await page.evaluate(`(() => {
+          const { documentElement: root, body } = ${doc};
+          root.style.setProperty('--accent', 'red');
+          root.style.color = 'rgb(2, 2, 2)';
+          body.style.background = 'rgb(9, 9, 9)';
+          window.answer(false);
+        })()`);
+        assert.ok(await page.waitFor(textIn('Copied as SVG'), 20000), 'the second copy finished');
+        assert.equal(await page.evaluate(leftOut), true, 'the notice says a picture is missing');
+        assert.match(await page.evaluate('navigator.clipboard.readText()'), /^<svg[\s\S]*rgb\(200, 20, 50\)/, 'the rest is on the clipboard');
+        assert.deepEqual(await page.evaluate(`(() => {
+          const { documentElement: { style: root }, body: { style: body } } = ${doc};
+          return { accent: root.getPropertyValue('--accent'), color: root.color, minHeight: root.minHeight, rootGround: root.backgroundColor, rootOverflow: root.overflow, ground: body.backgroundColor, overflow: body.overflow };
+        })()`), { accent: 'red', color: 'rgb(2, 2, 2)', minHeight: '10px', rootGround: '', rootOverflow: '', ground: 'rgb(9, 9, 9)', overflow: 'hidden' }, 'the page keeps its own style and what it changed, and none of the drawing’s');
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
     // The width and height of the JPEG that starts at `at`, from its start-of-frame marker.
     const jpegSize = (bytes, at) => {
       at += 2;

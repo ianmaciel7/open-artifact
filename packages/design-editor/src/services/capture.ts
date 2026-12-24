@@ -17,6 +17,8 @@ import { canWriteClipboard, writeClipboard } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView, type ElementSelection } from '../state/view.ts';
+import { lostPicturesNotice } from '../lib/export-notices.ts';
+import { lendStyle } from '../lib/lent-style.ts';
 import { frameOf } from './frames.ts';
 import { maybeSession } from './session.ts';
 
@@ -113,27 +115,28 @@ function outlineRoom(element: Element): number {
  */
 async function asCanvas<T>(page: Document, height: number, run: () => Promise<T>): Promise<T> {
   const { documentElement: root, body } = page;
-  const saved = [root, body].map((element) => [element, element.getAttribute('style')] as const);
   const paint = (element: Element) => {
     const style = page.defaultView!.getComputedStyle(element);
     return { image: style.backgroundImage, color: style.backgroundColor, style };
   };
   const own = paint(root);
-  if (own.image === 'none' && /^(transparent|rgba\(.*, 0\))$/.test(own.color)) {
-    const from = paint(body).style;
-    for (const name of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'background-clip']) root.style.setProperty(name, from.getPropertyValue(name), 'important');
-    body.style.setProperty('background', 'none', 'important');
-  }
-  for (const { style } of [root, body]) style.setProperty('overflow', 'visible', 'important');
-  root.style.setProperty('scrollbar-width', 'none', 'important');
-  root.style.setProperty('min-height', `${height}px`, 'important');
+  const from = own.image === 'none' && /^(transparent|rgba\(.*, 0\))$/.test(own.color) ? paint(body).style : null;
+  const takeBack = [
+    lendStyle(root, () => {
+      if (from) for (const name of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'background-clip']) root.style.setProperty(name, from.getPropertyValue(name), 'important');
+      root.style.setProperty('overflow', 'visible', 'important');
+      root.style.setProperty('scrollbar-width', 'none', 'important');
+      root.style.setProperty('min-height', `${height}px`, 'important');
+    }),
+    lendStyle(body, () => {
+      if (from) body.style.setProperty('background', 'none', 'important');
+      body.style.setProperty('overflow', 'visible', 'important');
+    }),
+  ];
   try {
     return await run();
   } finally {
-    for (const [element, style] of saved) {
-      if (style === null) element.removeAttribute('style');
-      else element.setAttribute('style', style);
-    }
+    for (const back of takeBack) back();
   }
 }
 
@@ -176,7 +179,8 @@ function selectedArtboard(): { width: number; height: number } | undefined {
   return entry && { width: entry.w, height: entry.h };
 }
 
-async function selectionPng(element: Element): Promise<Blob> {
+/** The element as a PNG; `onLost` hears how many of its pictures could not be read. */
+async function selectionPng(element: Element, onLost: (lost: number) => void): Promise<Blob> {
   const fonts = await documentFonts(element.ownerDocument);
   if (needsBrowserPaint(element)) {
     try {
@@ -187,8 +191,9 @@ async function selectionPng(element: Element): Promise<Blob> {
       });
     } catch { /* Fall back to native SVG shapes when foreignObject is unavailable. */ }
   }
-  const { svg, width, height } = await captureSvg(element, { fontCss: fonts.css });
+  const { svg, width, height, lost } = await captureSvg(element, { fontCss: fonts.css });
   if (width < 1 || height < 1) throw new Error('The element has no size.');
+  onLost(lost);
   return rasterize(svg, width, height);
 }
 
@@ -247,10 +252,15 @@ export async function copyAs(format: CaptureFormat): Promise<void> {
     return;
   }
   busy = true;
+  let missing = 0;
+  const onLost = (lost: number): void => void (missing = lost);
   // Start the clipboard write on the press; the content can finish later. Where
   // the browser keeps the clipboard from the framed editor, the Shell writes it.
-  const content: Promise<Blob | string> = format === 'png' ? selectionPng(element)
-    : format === 'svg' ? captureSvg(element, { artboard: selectedArtboard() }).then(({ svg }) => svg)
+  const content: Promise<Blob | string> = format === 'png' ? selectionPng(element, onLost)
+    : format === 'svg' ? captureSvg(element, { artboard: selectedArtboard() }).then(({ svg, lost }) => {
+      onLost(lost);
+      return svg;
+    })
       : captureHtml(element).then((html) => {
         if (!html.trim()) throw new Error('The element is empty.');
         if (html.length > MAX_HTML) throw new Error('The element is too large to copy as HTML.');
@@ -266,7 +276,7 @@ export async function copyAs(format: CaptureFormat): Promise<void> {
       : { 'text/html': as('text/html'), 'text/plain': as('text/plain') };
   try {
     await writeClipboard(items, maybeSession()?.shell);
-    toast.add({ title: `Copied as ${format.toUpperCase()}` });
+    toast.add({ title: `Copied as ${format.toUpperCase()}`, ...(missing ? { description: lostPicturesNotice(missing) } : {}) });
   } catch (error) {
     // Say what went wrong with the content, rather than how the clipboard took it.
     const reason = await content.then(() => error, (failure: unknown) => failure);

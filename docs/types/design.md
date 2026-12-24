@@ -16,7 +16,7 @@
 - **Print & pagination support**: Configure Letter or A4 paper and flow pagination (`print: "flow"`) for multi-page print PDFs.
 - **Rich exports**:
   - **PNG / JPEG** (single artboards or responsive full-page captures at 1×/2×)
-  - **SVG** — the selected artboard or element as a vector file, the same drawing as **Copy as SVG** (it does not embed web fonts)
+  - **SVG** — the selected artboard or element as a vector file, the same drawing as **Copy as SVG** (it does not embed web fonts; a notice says when a picture could not be read and is left out)
   - **PDF** (fixed frames or paginated print flow)
   - **HTML** — Standalone web page, **Figma capture HTML** (open in Chrome and capture with Figma's Chrome extension), or **Entire project (.zip)** (every project file with `canvas.json`, uploads, runtime, index, and README; hidden dot-files stay out, a large project is split into numbered zips, and the README lists anything left out). The one-file HTML embeds stylesheets an artboard pulls in with `@import`, and the Google Fonts it links. WOFF2 files, which Google Fonts serves to current browsers, are embedded without checking their embedding flags. A TTF, OTF or WOFF file is embedded only when its own flags allow it: one whose flags forbid embedding (Restricted License or bitmap only), or that cannot be read, stays linked from Google Fonts together with the other families of the same link, and the export names its family (the flags are evidence of a font's licence, not the licence itself). A full-window page exported with a lot of empty frame below its content gets a notice saying how much.
 

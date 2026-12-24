@@ -1,8 +1,13 @@
 /**
  * The notice an export shows when artboards that fill the window are taller
  * than what they show: their frame is exported whole, so the file ends with
- * blank space.
+ * blank space. And the one a file or a copy shows when it lacks pictures.
  */
+
+/** The notice for pictures a drawing could not read. */
+export function lostPicturesNotice(lost: number): string {
+  return lost === 1 ? 'A picture could not be read and is left out.' : `${lost} pictures could not be read and are left out.`;
+}
 
 /** Blank space below the content, px, from which an export mentions it. */
 export const BLANK_TAIL_NOTICE = 400;
