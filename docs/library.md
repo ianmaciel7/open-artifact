@@ -357,6 +357,10 @@ What the menu offers follows the person's role on the artifact:
 | **Move to**, and dragging onto a folder | The owner. |
 | **Move to trash** | The owner. It asks first, then says it moved the artifact with an **Undo**; **Settings → Trash** restores it. |
 
+In a browser, the menu of an artifact and of a folder starts with **Open in new tab**, for everyone who sees the menu (not on an artifact whose type is not installed, which does not open):
+it opens that artifact or folder at its own address and leaves the page as it is. Inside another app that frames the page,
+the item is not there.
+
 A folder's menu follows the role the same way: **Rename**, **Move to…** and **Delete** are the owner's, **Pin** and
 **Copy link** are everyone's, and **Share…** is there for the owner and for anyone a folder is shared with (who sees it
 as words, below).
