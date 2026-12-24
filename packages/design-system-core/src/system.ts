@@ -866,9 +866,16 @@ export function indexedUploads(index: SystemIndex): Map<string, AssetRecord> {
 /** Lists asset groups and their items: index records first (in `order`), then files. */
 export function listAssets(index: SystemIndex, paths: Iterable<string>): { name: string; tile: TileSize; items: AssetItem[] }[] {
   const groups = new Map<string, AssetItem[]>();
+  // The names each group already lists, so a large group is not scanned once per item.
+  const listed = new Map<string, Set<string>>();
   const add = (item: AssetItem): void => {
     const list = groups.get(item.group) ?? [];
-    if (!list.some((existing) => existing.name === item.name)) list.push(item);
+    let names = listed.get(item.group);
+    if (!names) listed.set(item.group, (names = new Set()));
+    if (!names.has(item.name)) {
+      names.add(item.name);
+      list.push(item);
+    }
     groups.set(item.group, list);
   };
   // A folder exported with both a file and its old upload record uses the file.
@@ -899,12 +906,12 @@ export function listAssets(index: SystemIndex, paths: Iterable<string>): { name:
   return order.map((name) => {
     const items = groups.get(name)!;
     const metadata = index.assetGroups[assetGroupKey(index.assetGroups, name)];
-    const tileOrder = metadata?.order ?? [];
-    items.sort((a, b) => {
-      const ia = tileOrder.indexOf(a.name);
-      const ib = tileOrder.indexOf(b.name);
-      return (ia === -1 ? Infinity : ia) - (ib === -1 ? Infinity : ib) || a.name.localeCompare(b.name);
+    // Each name's first place in the tile order, read once rather than per comparison.
+    const place = new Map<string, number>();
+    (metadata?.order ?? []).forEach((entry, i) => {
+      if (!place.has(entry)) place.set(entry, i);
     });
+    items.sort((a, b) => (place.get(a.name) ?? Infinity) - (place.get(b.name) ?? Infinity) || a.name.localeCompare(b.name));
     return { name, tile: isAssetTileSize(metadata?.tile) ? metadata.tile : 'm', items };
   });
 }
