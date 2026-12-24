@@ -126,11 +126,9 @@ Work in ONE folder, `<root>` (make it first), each file at its canvas path under
    stripped of `<style>`, animation, `foreignObject`, embedded images. Can't upload, or a file refused: code stays
    in the artboard, an image becomes a labelled placeholder; say so. A changed file is a new upload: repoint its
    artboards.
-4. Using a design system? INSTALL it: a MUST. Without `project/ds/<folder>/tokens.json` AND its `designSystems`
-   record the page's color and text-style pickers show bare hexes. Read `reference/design-systems.md` (Before you
-   build, then Installing) and follow every rule of it. A system's files are never uploads. Its record already in
-   `designSystems`: already installed: use its copy as it is (adding a component too); copy again only when the
-   person asks to sync.
+4. Design system? INSTALL it: a MUST. Without `project/ds/<folder>/tokens.json` and its `designSystems`
+   record, pickers show bare hexes. Follow every rule of `reference/design-systems.md` (Before you build,
+   Installing); never upload its files. Has a record? Already installed: use its copy as it is; only Sync recopies.
 5. `project/canvas.json` first: the one you read, else a new one with `createdOnFiles`; in it `title` (keep one it
    has), a `boards` entry and an `order` slot per artboard, `launch`, your `notes`, step 4's record. Then the first
    artboard. Write the two, then show the page so the person can watch the artboards arrive: with the Artifact
