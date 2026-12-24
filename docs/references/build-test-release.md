@@ -159,6 +159,8 @@ The Check workflows run four parallel exhaustive shards per OS on Node 24, with 
 suites also need `cd deploy/cloudflare && npm ci`; without it they skip, and `npm run e2e` lists them after its totals
 with the reason.
 
+Every CI shard emits `OA_TEST_TIMING` rows using the Node 24 native reporter; only relative test-file paths and durations are logged. To build a reviewed timing profile, first verify all four successful jobs for the same OS and exact SHA, download their complete logs, check out that SHA, then run `node scripts/test-shard-history.mjs linux <sha> <log1> <log2> <log3> <log4>` (or `win32`). It rejects missing and duplicate files. Commit the reviewed profile separately; no paid service, remote cache, or artifact upload. The planner uses longest predicted duration first; a new file gets a conservative 95th-percentile weight. Missing/malformed history, under 80% coverage, empty shards, or excessive argument length falls back to native sharding for every shard of that OS. Local `npm test` and required gates stay unchanged. Historical estimates are not proof of real speedup; compare all successful jobs on the same revision and measure the critical path including setup and queue.
+
 Cloudflare's Workers Builds also sets `CI=true`, and has no browser. A test that fails without Chrome when `CI` is set, so that it
 cannot go quiet in GitHub Actions, skips when `WORKERS_CI` is set too; otherwise it stops every production release
 (`deploy/cloudflare/RELEASE-VALIDATION.md`). `npm test` includes the release gate's own tests, `deploy/cloudflare/*.test.mjs`.

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { balancedPlan, discoverTests } from './test-shard-balance.mjs';
 
 export function shardArguments(testScript, shard) {
   const prefix = 'node --import ./scripts/test-env.mjs --test ';
@@ -26,7 +27,27 @@ export function shardArguments(testScript, shard) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));
-  const result = spawnSync(process.execPath, shardArguments(scripts.test, process.argv[2]), { stdio: 'inherit' });
+  const nativeArgs = shardArguments(scripts.test, process.argv[2]);
+  let args = nativeArgs;
+  // No historical profile is required to run CI. A committed, reviewed profile
+  // is optional; incomplete/invalid data cannot suppress current tests.
+  try {
+    const history = JSON.parse(readFileSync('scripts/test-shard-history.json', 'utf8'));
+    if (history.version === 1) {
+      const [index,total] = process.argv[2].split('/').map(Number);
+      const files = discoverTests(nativeArgs.slice(4));
+      const profile = history[process.platform];
+      const plan = balancedPlan(files,total,profile,profile?.fixedCosts);
+      if (plan) {
+        args = [...nativeArgs.slice(0,3),...plan[index-1].files];
+        console.log('OA_TEST_SHARD_PLAN ' + JSON.stringify(plan.map(group=>({files:group.files.length,estimatedMs:group.estimatedMs}))));
+      }
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.warn('Timing profile unavailable; using native shard partition');
+  }
+  const reporters = ['--test-reporter=spec','--test-reporter=./scripts/test-shard-timing-reporter.mjs','--test-reporter-destination=stdout','--test-reporter-destination=stdout'];
+  const result = spawnSync(process.execPath, [...reporters,...args], { stdio: 'inherit' });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 }
