@@ -169,6 +169,10 @@ What each capability does here, and what does not work on this computer, is in
 - `<root>/comments.json`: comment threads (`comments`); answer them with `ArtifactComments`.
 - `.artifact.json`, names starting with `.` or `_`, `db/`, `history/` and `comments.json` belong to Open Artifacts:
   never write them yourself.
+- `<root>/history/`: on this computer, each `Artifact publish` keeps a version of the page's files (never `db/`).
+  Asked to undo or go back: `open-artifacts history <root>` lists them, `open-artifacts history <root> show <n>
+  <path>` prints a file as version `n` left it, and `open-artifacts history <root> restore <n> [path…]` brings it back
+  as a new version. A hosted site keeps no versions of a page.
 
 ## Rules for the page
 

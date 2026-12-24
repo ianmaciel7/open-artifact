@@ -30,6 +30,7 @@
  *   open-artifacts share <id> --site <site> [...] | --update | --status | --stop [--site <site>]   shares on any site (cli-share.ts)
  *   open-artifacts folder list | show | create | rename | describe | home | follow | move | delete | share   library folders (cli-folders.ts)
  *   open-artifacts trash empty [--site <site>] [--dry-run | --confirm] [--json]   Empty trash on a site (cli-trash.ts)
+ *   open-artifacts history <page folder> [--all] [--json] | show <n> <path> | restore <n> [path…]   a page's versions (cli-history.ts)
  *   open-artifacts --version | -v                         print this runtime's version (as the single-file executable does)
  */
 
@@ -65,6 +66,7 @@ import { agentsCommand } from '../agent-apps/cli.ts';
 import { accountCommand, shareCommand, siteCommand, type ShareCommandIo } from '../cli-share.ts';
 import { folderCommand } from '../cli-folders.ts';
 import { trashCommand } from '../cli-trash.ts';
+import { historyCommand } from '../cli-history.ts';
 import { doctorText, runDoctor } from '../doctor.ts';
 import { DOCTOR_CHECKS } from '../doctor-checks.ts';
 import { runStdioBridge } from '../stdio-bridge.ts';
@@ -210,6 +212,9 @@ open-artifacts folder share <id> [--site <site>] [--sync snapshot|live] [--updat
                      | --status | --stop | --exclude|--include <item>… [--site <site>]   share a folder on a site: one link
 open-artifacts trash empty [--site <site>] [--dry-run | --confirm] [--json]   Empty trash on a site: --dry-run lists what
                                                      would go; --confirm deletes exactly that for good (cannot be undone)
+open-artifacts history <page folder> [--all] [--json]   a page's versions, newest first (each publish keeps one)
+open-artifacts history <page folder> show <n> <path> | restore <n> [path…]   a file as version n left it; bring it back
+                                                     (a version of its own; the page's data under db/ stays as it is)
 open-artifacts --version | -v                         print this runtime's version
 publish, unpublish and remote add / remove / default / auto are the person's decisions: run inside an agent's session,
 they are refused, and the agent asks the person instead (so are harness add / remove, runtime update / pin / policy,
@@ -1478,6 +1483,11 @@ async function main(): Promise<void> {
       return folderCommand(sub, { ...shareIo(), agent: AGENT ? { harness: AGENT.harness, session: AGENT.session } : null, cwd: process.cwd() }).catch(shareFailed);
     case 'trash':
       return trashCommand(sub, shareIo()).catch(shareFailed);
+    case 'history': {
+      const result = historyCommand(sub === undefined ? argv : [sub, ...argv]);
+      if (result.code) die(result.out);
+      return out(result.out);
+    }
     case 'publish':
       return publish(sub);
     case 'import':

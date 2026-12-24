@@ -1315,6 +1315,19 @@ conflict merged and retried, and each `files` change event read and merged in pl
   and merges them as pushed changes. A failed listing or read leaves the project as it is. The camera, the selection
   and open drafts stay; the Shell's Refresh still reloads the frame.
 
+## A page's versions (`page-history.ts`)
+
+A `page` has no editor, so the daemon keeps its versions: each `Artifact publish` to a page with `url` first records
+what changed on disk since the last version (the agent's own edits; the files as they were, when the history begins),
+then what the publish wrote (`packages/daemon/src/tools.ts`, `catchUpPage` and `recordPage`). They go to
+`<root>/history/` through the same store the type server keeps an editor's versions with
+(`packages/server-sdk/src/history.ts`, re-exported by `packages/type-server/src/history.ts`), with no joining: one
+publish, one version. Only the page's own files are tracked, never what a page may not write (`db/`, `history/`,
+`_…`, dot files, `comments.json`), so a restore never rewinds its database. `open-artifacts history <root>`
+(`packages/daemon/src/cli-history.ts`) lists, shows and restores them on disk, without the daemon; a restore is
+recorded as a version of its own and the open views reload on the file change. Keeping a version never fails the
+publish. Not recorded: the page's own `artifact.publish` in the browser, and pages on a hosted site.
+
 ## Sharing to the web (`webshare`)
 
 One artifact gets a read-only link at a share service: the official one (`https://open-artifacts.ai`) or another site

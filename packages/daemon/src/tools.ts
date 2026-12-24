@@ -82,6 +82,7 @@ import { IMPORT_LINK_FIX, importLinkOf } from './import-link.ts';
 import { markerSourceOf, typeSourceOf } from './type-packages.ts';
 import { mcpPublishCheck } from './page-mcp.ts';
 import { isPageType, siteRefusal, skillBody, typeLocation, type ListedType, type TypeInfo, type TypeRegistry } from './types.ts';
+import { catchUpPage, pageHistory, recordPage } from './page-history.ts';
 
 /** Characters of one file a read returns. */
 const MAX_READ = 256 * 1024;
@@ -1293,6 +1294,16 @@ export class Tools {
   }
 
   /** A file's sha256, `null` when there is none. */
+  /** A page's version history is bookkeeping: a failure to keep a version never fails the publish that caused it. */
+  private keepPageVersion<T>(task: () => T): T | undefined {
+    try {
+      return task();
+    } catch (error) {
+      this.o.log(`page history: ${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    }
+  }
+
   private hashOf(file: string): string | null {
     try {
       return statSync(file).isFile() ? sha256(readFileSync(file)) : null;
@@ -1387,6 +1398,10 @@ export class Tools {
         };
       }
     }
+    // A page keeps a version of its files per publish: what was there first (the agent's own edits too), then this one.
+    const pageRoot = record.type === 'page' ? this.keepPageVersion(() => directory?.resolve(record.root) ?? record.root) : undefined;
+    const history = pageRoot ? this.keepPageVersion(() => pageHistory(pageRoot)) : undefined;
+    if (pageRoot && history) this.keepPageVersion(() => catchUpPage(history, pageRoot));
     const written: Array<{ path: string; bytes?: number; sha256?: string; deleted?: boolean }> = [];
     for (const { clean, file, bytes } of plan) {
       if (bytes === null) {
@@ -1398,6 +1413,7 @@ export class Tools {
       writeFileSync(file, bytes);
       written.push({ path: clean, bytes: bytes.length, sha256: sha256(bytes) });
     }
+    if (pageRoot && history) this.keepPageVersion(() => recordPage(history, pageRoot, written.map((w) => w.path)));
     // Capabilities go after the files, so a page that reloads for them already finds its new index.html.
     if (capabilities !== undefined) record = this.o.store.setCapabilities(record.id, Object.keys(capabilities).length ? capabilities : null);
     const changed = changedFiles(record);
@@ -1456,6 +1472,8 @@ export class Tools {
     hashes = false,
     directory: WorkspaceDirectory | null = null,
     page: { offset: number; limit: number } = { offset: 0, limit: MAX_LIST },
+    /** A folder at the top left out (a page's `history`). */
+    skipTop?: string,
   ): { files: FileEntry[]; total_files: number; next_cursor?: string } {
     const found: Array<{ path: string; requested: string }> = [];
     const walk = (dir: string, rel: string): void => {
@@ -1467,6 +1485,7 @@ export class Tools {
       }
       for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+        if (!rel && e.isDirectory() && e.name === skipTop) continue;
         const r = rel ? `${rel}/${e.name}` : e.name;
         const requested = join(dir, e.name);
         if (e.isDirectory()) walk(requested, r);
@@ -1561,7 +1580,8 @@ export class Tools {
       // notice: the type's, then the page content's, in the one field).
       ...(type ? { type_title: type.title, ...typeLocationFields(type), ...this.sourceFields(type) } : {}),
       ...(type && !type.trusted ? { third_party_notice: `${restrictedTypeNotice(type)} ${PAGE_CONTENT_NOTICE}` } : {}),
-      ...this.listFiles(record.root, true, directory, page),
+      // A page's versions (page-history.ts) are the folder's bookkeeping, not its files.
+      ...this.listFiles(record.root, true, directory, page, record.type === 'page' ? 'history' : undefined),
       ...(actions ? { actions } : {}),
       ...seen,
     };
