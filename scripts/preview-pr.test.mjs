@@ -398,6 +398,13 @@ test('another commit starts without what the preview before it left, and --clean
     assert.equal(git(w.repo, 'for-each-ref', 'refs/pr-preview/').split('\n').length, 1);
     assert.match(w.run(w.folder, ['--clean']).stdout, /Removed/);
     assert.equal(git(w.repo, 'for-each-ref', 'refs/pr-preview/'), '');
+    // A checkout deleted by hand: --clean forgets it too, so what is put there next is not taken for the script's.
+    failed();
+    rmSync(checkout, { recursive: true, force: true });
+    assert.match(w.run(w.folder, ['--clean']).stdout, /already gone/);
+    git(w.repo, 'worktree', 'prune');
+    git(w.repo, 'worktree', 'add', '--quiet', '--detach', checkout);
+    assert.match(w.run(w.folder, ['--clean']).stderr, /was not made by this script/);
   } finally {
     await w.remove();
   }
@@ -454,6 +461,7 @@ test('a build that outlives a killed script still holds the folder', { skip: pro
 test('report prints no escape sequence of the pull request', () => {
   const text = report({ ...PR, title: 'a\u001b[2Jb', body: '## How to see it\n1. \u001b]0;x\u0007Olá, 你好\n2. ok' });
   assert.doesNotMatch(text, /[\u001b\u0007]/);
+  assert.doesNotMatch(report({ ...PR, files: [{ path: 'packages/host/\u001b[2Jx.ts' }] }), /\u001b/);
   assert.match(text, /Olá, 你好\n2\. ok/);
 });
 

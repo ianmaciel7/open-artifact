@@ -75,7 +75,7 @@ export function report(pr, { allowFork = false } = {}) {
   const lines = [`Pull request ${pr.number}: ${plain(pr.title)}`, `Commit ${pr.headRefOid.slice(0, 10)}`, '', 'How to see it:'];
   lines.push(plain(howToSee(pr.body)) || '  The description has no "How to see it" section. Ask its author for the page, the clicks and what should happen.');
   const hosted = hostedFiles((pr.files ?? []).map((file) => file.path));
-  if (hosted.length) lines.push('', `This preview runs the local app only. ${hosted.length} changed file(s) belong to the hosted site and may not show here, e.g. ${hosted[0]}.`);
+  if (hosted.length) lines.push('', `This preview runs the local app only. ${hosted.length} changed file(s) belong to the hosted site and may not show here, e.g. ${plain(hosted[0]).replace(/\s+/g, ' ')}.`);
   return lines.join('\n');
 }
 
@@ -363,7 +363,11 @@ export async function runningServer(checkout) {
 /** Deletes the preview checkout under `folder`, only when this script made it. Junctions are removed, never followed. */
 export function removeCheckout(folder, repo = REPO) {
   const { root, checkout, marker, made } = checkFolder(folder, repo);
-  if (!existsSync(checkout)) return false;
+  if (!existsSync(checkout)) {
+    // Deleted by hand: what is put there next is not this script's.
+    rmSync(made, { force: true });
+    return false;
+  }
   if (!existsSync(marker)) throw new Error(`${checkout} was not made by this script: remove it yourself.`);
   // Not `git worktree remove` first: on Windows it gives up half-way through node_modules ("Directory not empty").
   rmSync(checkout, { recursive: true, force: true, maxRetries: 5 });
@@ -400,8 +404,8 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
   const options = parseArgs(argv);
   const folder = path.resolve(process.env.OA_PREVIEW_DIR || path.join(homedir(), '.oa-preview'));
   // Checked before anything is written: a folder that is not ours is left exactly as it was.
-  const { root, checkout } = checkFolder(folder, repo);
-  if (options.clean && !existsSync(checkout)) return console.log(`Nothing to remove: ${checkout} does not exist.`);
+  const { root, checkout, made } = checkFolder(folder, repo);
+  if (options.clean && !existsSync(checkout) && !existsSync(made)) return console.log(`Nothing to remove: ${checkout} does not exist.`);
   mkdirSync(root, { recursive: true });
   const lock = lockFolder(root);
   process.on('exit', () => lock.release());
@@ -426,7 +430,7 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
 
   if (options.clean) {
     await running();
-    if (!removeCheckout(root, repo)) return console.log(`Nothing to remove: ${checkout} does not exist.`);
+    const removed = removeCheckout(root, repo);
     // Forget this one working tree only; `git worktree prune` would also forget others that are away for now.
     try {
       capture('git', ['worktree', 'remove', '--force', checkout], repo);
@@ -435,7 +439,7 @@ export async function main(argv, { repo = REPO, view = viewPullRequest, run = st
     }
     for (const kept of capture('git', ['for-each-ref', '--format=%(refname)', 'refs/pr-preview/'], repo).split('\n').filter(Boolean)) capture('git', ['update-ref', '-d', kept], repo);
     lock.release();
-    return console.log(`Removed ${checkout}`);
+    return console.log(removed ? `Removed ${checkout}` : `${checkout} was already gone.`);
   }
 
   const pr = view(options.number);
