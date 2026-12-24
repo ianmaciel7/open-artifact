@@ -789,6 +789,39 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
       await inShell(`(${inHost('comments-ui', PIN)}.click(), true)`);
       await waitShell(`${has('comments-ui', '[data-cds=CommentCard]')} && !${has('notes-ui', '[data-cds=CommentCard]')}`);
       await press(await at('notes-ui', PIN));
+      await ctx.page.press('Escape');
+      // A comment that lands late leaves the box the person is typing in now, of either kind, and the focus in it.
+      await inShell("(window.realFetch = window.fetch, window.fetch = async (url, init) => { const held = window.held; if (init?.method === 'POST' && held && !String(url).includes('/list')) await held; return window.realFetch(url, init); }, true)");
+      const holding = () => inShell('(window.held = new Promise(go => { window.letGo = go; }), true)');
+      const landed = async words => { await inShell('(window.letGo(), window.held = null, true)'); await waitShell(`document.getElementById('devBody').textContent.includes(${JSON.stringify(words)})`); await sleep(300); };
+      const typing = async (host, words) => {
+        await ctx.page.type(' and more');
+        await waitShell(`${inHost(host, '[data-cds=CommentComposer] textarea')}?.value === ${JSON.stringify(`${words} and more`)}`);
+        assert.equal(await inShell(`${has('notes-ui', '[data-cds=CommentCard]')} || ${has('comments-ui', '[data-cds=CommentCard]')}`), false, 'no card over it');
+      };
+      // Each its own spot, clear of the pins before it.
+      let spot = 0;
+      const place = async () => { const p = await elsewhere(); return { x: p.x + 80, y: p.y + 70 * ++spot }; };
+      const own = async () => { await inShell('(document.activeElement.shadowRoot?.activeElement?.blur(), document.activeElement.blur(), true)'); if (await inShell(`!${has('comments-ui', PIN)}`)) await altC(); await sleep(200); await press(await place()); await waitShell(has('comments-ui', '[data-cds=CommentComposer] textarea')); };
+      const note = async () => { await press(await middle('#devComment')); await waitShell("!document.getElementById('devPointBar').hidden"); await press(await place()); await waitShell(has('notes-ui', '[data-cds=CommentComposer] textarea')); };
+      await press(await middle('#devTab-notas'));
+      await own();
+      await ctx.page.type('Page one, slow');
+      await holding();
+      await ctx.page.press('Enter');
+      await sleep(100);
+      await note();
+      await ctx.page.type('A note meanwhile');
+      await landed('Page one, slow');
+      await typing('notes-ui', 'A note meanwhile');
+      await holding();
+      await ctx.page.press('Enter');
+      await sleep(100);
+      await own();
+      await ctx.page.type('Page two meanwhile');
+      await landed('A note meanwhile and more');
+      await typing('comments-ui', 'Page two meanwhile');
+      await ctx.page.press('Escape');
       await press(await middle('#devTab-notas'));
       await waitShell("['For everyone', 'For the agent'].every(t => document.getElementById('devBody').textContent.includes(t))");
       await ctx.page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });

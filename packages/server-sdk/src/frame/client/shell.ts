@@ -1706,8 +1706,11 @@ type Any = any;
         agent: () => ({ available: !!session?.agent?.available, name: agentName(), ...(session?.agent?.wakesIdle === false ? { wakesIdle: false } : {}) }),
         activeChanged: (id) => {
           pushThreads();
-          // One card on the page at a time: the Dev panel's gives way, as this one does to it.
-          if (id) notes.views?.close();
+          if (!id) return;
+          // One card on the page at a time: the Dev panel's gives way, as this one does to it. Not words being written
+          // there: a comment sent before can land meanwhile, and its card is a press on its pin away.
+          if (writingNote()) return closeCard();
+          notes.views?.close();
         },
         listChanged: (open) => setList(open),
         modeChanged: (on) => setMode(on),
@@ -2781,6 +2784,8 @@ type Any = any;
     const again = dev.keys.get(was.key) as HTMLTextAreaElement | undefined;
     if (!again || again.disabled) return dev.panel?.focus();
     again.focus({ preventScroll: true });
+    // It is in a part of the list that is folded now.
+    if (document.activeElement !== again) return dev.panel?.focus();
     if (was.caret) again.setSelectionRange?.(...was.caret);
   }
 
@@ -3354,7 +3359,7 @@ type Any = any;
         refresh: refreshNotes,
         agent: () => ({ available: false, name: agentName() }),
         activeChanged: (id) => {
-          if (id && notes.left) {
+          if (id && (notes.left || views?.draftText()?.trim())) {
             notes.left = false;
             return notes.views?.close();
           }
@@ -3377,7 +3382,8 @@ type Any = any;
           setNoting(false);
           tellNotes();
           layoutDev();
-          if (given) refocusNotes();
+          // Not where the page's own comments took over.
+          if (given && !views?.open()) refocusNotes();
         },
         reveal: (id) => tellNotes(id),
         // Why it was not written is said in the box itself ({@link sendDevNote}).
@@ -3418,15 +3424,22 @@ type Any = any;
     return { threadId: id };
   }
 
+  /** Something is in the box on the page that closing it would take from under the person's hands. */
+  function writingNote(): boolean {
+    const text = notes.views?.draftText() ?? null;
+    return text !== null && (!!text.trim() || noteSpot().photos.length > 0);
+  }
+
   /** The card opened from the panel's list closed: the focus is back on what opened it, unless it went elsewhere. */
   function backToRow(): void {
     const id = notes.from;
     notes.from = '';
-    if (!id || !dev.open || dev.tab !== 'notas') return;
+    if (!id || !dev.open || dev.tab !== 'notas' || views?.open()) return;
     // Once the card, which has the focus, is gone.
     setTimeout(() => {
-      if (document.activeElement && document.activeElement !== document.body) return;
-      (dev.keys.get(`where:${id}`) ?? dev.panel)?.focus();
+      const at = document.activeElement;
+      if (at && at !== document.body && at !== dev.panel) return;
+      devRefocus({ key: `where:${id}`, caret: null });
     });
   }
 
@@ -3503,7 +3516,7 @@ type Any = any;
       return setNoting(false);
     }
     // A box with something in it stays where it is.
-    if (views.draftText()?.trim() || (views.draftText() !== null && noteSpot().photos.length)) return;
+    if (writingNote()) return;
     const share = (v: unknown): number => (typeof v === 'number' && v >= 0 && v <= 1 ? v : 0.5);
     notes.at = {
       // A selector cut short would name another element.
