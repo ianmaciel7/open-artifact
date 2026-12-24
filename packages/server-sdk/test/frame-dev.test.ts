@@ -883,7 +883,7 @@ describe('POST /api/frame/dev/duvidas/answer: the owner answers an open question
       assert.equal(r.status, 200, r.text);
       assert.equal(core.db.readDoc('duvidas/q05')!.answer, worst);
       const no = await send(core, 'owner', { id: 'full', answer: 'x'.repeat(DEV_ANSWER_MAX), if_match: await shaOf(core, 'full') });
-      assert.deepEqual([no.status, no.body.error.code], [409, 'too_large']);
+      assert.deepEqual([no.status, no.body.error?.code], [409, 'too_large']);
       assert.equal('answer' in core.db.readDoc('duvidas/full')!, false);
     } finally {
       core.close();
@@ -904,10 +904,10 @@ describe('POST /api/frame/dev/duvidas/answer: the owner answers an open question
       const before = m.core.db.readDoc('duvidas/q05');
       for (const photos of [[words], ['f'.repeat(32)]]) {
         const no = await send(m.core, 'owner', { id: 'q05', answer: 'See', if_match: await shaOf(m.core, 'q05'), photos });
-        assert.deepEqual([no.status, no.body.error.code], [400, 'photo_refused']);
+        assert.deepEqual([no.status, no.body.error?.code], [400, 'photo_refused']);
       }
       for (const photos of ['x', ['../x'], Array.from({ length: DEV_NOTE_PHOTOS_MAX + 1 }, (_, i) => String(i).padStart(32, '0'))]) {
-        assert.equal((await send(m.core, 'owner', { id: 'q05', answer: 'See', if_match: await shaOf(m.core, 'q05'), photos })).body.error.code, 'invalid_argument');
+        assert.equal((await send(m.core, 'owner', { id: 'q05', answer: 'See', if_match: await shaOf(m.core, 'q05'), photos })).body.error?.code, 'invalid_argument');
       }
       assert.deepEqual(m.core.db.readDoc('duvidas/q05'), before, 'nothing written');
       const r = await send(m.core, 'owner', { id: 'q05', answer: 'See the picture', if_match: await shaOf(m.core, 'q05'), photos: [photo, photo] });
@@ -923,7 +923,7 @@ describe('POST /api/frame/dev/duvidas/answer: the owner answers an open question
       const plain = mount({ root: m.root });
       try {
         const no = await send(plain.core, 'owner', { id: 'q09', answer: 'See', if_match: await shaOf(plain.core, 'q09'), photos: [photo] });
-        assert.deepEqual([no.status, no.body.error.code], [403, 'not_granted']);
+        assert.deepEqual([no.status, no.body.error?.code], [403, 'not_granted']);
       } finally {
         plain.core.close();
       }
