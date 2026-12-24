@@ -37,6 +37,9 @@ function artifacts() {
   return folders(HERE).flatMap((type) => folders(path.join(HERE, type)).map((name) => ({ type, name, root: path.join(HERE, type, name) })));
 }
 
+/** What an example page declares: kept in the library's record, as `Artifact` publish does, since `.artifact.json` is out of git. */
+const CAPABILITIES = { 'page/dev-panel': { db: true, dev: true } };
+
 const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
 let daemon;
 try {
@@ -55,7 +58,7 @@ try {
 
 const found = artifacts();
 for (const { type, name, root } of found) {
-  if (!daemon.store.byRoot(root)) daemon.store.create({ root, type, title: `${type}/${name}` });
+  if (!daemon.store.byRoot(root)) daemon.store.create({ root, type, title: `${type}/${name}`, ...(CAPABILITIES[`${type}/${name}`] ? { capabilities: CAPABILITIES[`${type}/${name}`] } : {}) });
 }
 // Forget the ones whose folder is gone.
 for (const record of daemon.store.list()) {
