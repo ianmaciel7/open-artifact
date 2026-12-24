@@ -1,6 +1,7 @@
 /**
  * Working with the agent: the view context it receives with the viewer's
- * next message, "Send to agent" and "Ask agent to fix".
+ * next message, "Send to agent" and "Ask agent to fix". "Send to agent" also
+ * names the design system picked in the Theme tab, when there is a pick.
  *
  * Everything taken from the artifact (element text, labels, error messages)
  * was written by someone and is fenced as untrusted data before it is sent.
@@ -19,6 +20,8 @@ import { session } from './session.ts';
 import { visibleBoards } from './viewport.ts';
 import { errorsKey, fixRequest, type BoardProblem } from '../lib/board-errors.ts';
 import { designSelectionSnapshot } from '../lib/selection-snapshot.ts';
+import { preferredSystemParts } from '../lib/system-choice.ts';
+import { currentSystemChoice, useDesignSystems } from './design-systems.ts';
 import { elementGroupsOf, selectedBoardsOf } from '../lib/selection.ts';
 
 /** Live agent status. */
@@ -146,6 +149,9 @@ export async function sendToAgent(message: string): Promise<AgentSendResult | nu
   } else if (context.selectedArtboards.length) {
     parts.push(`Selected artboards: ${context.selectedArtboards.join(', ')}`);
   }
+  // The design system the viewer picked in the Theme tab, if any: it only tells the agent which one to use.
+  const { systems, missing } = useDesignSystems.getState();
+  parts.push(...preferredSystemParts(currentSystemChoice(), systems, missing));
   try {
     const result = await agent.send({
       title: 'Send to agent',
