@@ -1609,7 +1609,7 @@ reports by then is the new one.
 Between the Shell and its framed page, `bridge.ts` speaks the chrome messages of the same file (`chrome_hello`,
 `chrome_report`, `chrome_cmd`). The page's Dev panel (server-sdk `frame/dev.ts`, drawn by the frame's inner shell)
 has its button in the Shell's bar: a Shell that names `dev` in `chrome_hello`'s `draws` shows it while the report has
-`dev: {open}`, opens and closes the panel with `chrome_cmd {cmd: 'dev', open}`, and takes the focus back when the page
+`dev: {open, waiting?}` (`waiting`: how much waits there for the owner), opens and closes the panel with `chrome_cmd {cmd: 'dev', open}`, and takes the focus back when the page
 sends `dev_refocus`. The inner shell docks the panel beside the page itself (`layoutDev` in `client/shell.ts`): the room it
 takes is two custom properties of its document, `--dock-left` and `--dock-right`, that the page's frame, the comment views
 (`#comments-ui`) and everything else it draws over the page keep to, so a point of the page stays where its frame says.
@@ -1620,8 +1620,8 @@ outlives its pane (`ask-draft.ts`). The button only places the panel; who may re
 `GET` and `POST api/frame/dev/notes`). The notes' pins, box and card on the page are the
 comment views (`client/comments-ui/main.tsx`) mounted a second time, in `#notes-ui`: the shell tells the page which places
 to follow and whether the next click is one (`__open_artifacts_notes`), and the page answers with `__open_artifacts_note_at`
-and `__open_artifacts_notes_placed`; no comment thread is made. The panel's counters come from the same reads: the `total` of the open questions
-and the `counts` by status of `GET api/frame/dev/andamento` (whole, where `items` is cut). Its colours, sizes and controls
+and `__open_artifacts_notes_placed`; no comment thread is made. How much waits for the owner is the `total` of the open questions
+plus `counts.voce` of `GET api/frame/dev/andamento` (whole, where `items` is cut), read while the panel is closed too. Its colours, sizes and controls
 are the Shell's (`packages/ui` `styles.css` and `button.tsx`) copied into `client/shell.css`, whose document does not load
 that package; a test compares the colours. The Shell covers the frame while its document loads and lifts the cover on the page's
 first report, on `load` for a static page, or `FRAME_READY_FALLBACK_MS` after `load`. A static page never reports, so

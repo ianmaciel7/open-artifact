@@ -1572,7 +1572,7 @@ type Any = any;
       exports: exportItems().length > 0,
       ...snapshotChrome(snap),
       // Only where the Dev panel is this viewer's: the Shell's bar then has its button.
-      ...(devShown() ? { dev: { open: dev.open } } : {}),
+      ...(devShown() ? { dev: { open: dev.open, ...(devTotal() ? { waiting: devTotal() } : {}) } } : {}),
     };
     if (shellPrints()) report.formats = [{ format: SHELL_PRINT }];
     dev.reported = devReported();
@@ -1994,7 +1994,8 @@ type Any = any;
    * says the panel is there and whether it is open, `chrome_cmd {cmd: 'dev'}` opens and closes it): this shell's own
    * button, at the bottom left, is then hidden. Without such a Shell (none, or an older one) it is as before.
    *
-   * The panel has tabs, and opens on the one it was closed on (the first, to begin with): "Para você" (those questions); "Comentários" (what the owner found
+   * The panel has tabs, and opens on the one it was closed on (the first, to begin with): "Para você" (those questions,
+   * then the agent's work that waits for the owner; how many both are is beside its name and on the Dev button); "Comentários" (what the owner found
    * wrong, written on the page itself or here as one new document of `dev_notes` each, `POST api/frame/dev/notes`, and what the agent made
    * of it: `GET api/frame/dev/notes`); and "Andamento" (the agent's work as its `andamento` documents say it, by
    * status, and when an agent last read the owner's words: `GET api/frame/dev/andamento`, read only).
@@ -2079,15 +2080,8 @@ type Any = any;
     ['feito', 'Feito'],
   ];
   const DEV_GROUP_FIRST = 5;
-  /** What the panel counts, and where each number comes from: the open questions, or the agent's work by status. */
-  type DevCount = 'voce' | 'espera' | 'fazendo' | 'fila' | 'feito';
-  const DEV_COUNTS: readonly (readonly [DevCount, string])[] = [
-    ['voce', 'Para você'],
-    ['espera', 'Esperando você'],
-    ['fazendo', 'Fazendo'],
-    ['fila', 'Na fila'],
-    ['feito', 'Feito'],
-  ];
+  /** What waits for the owner: the open questions, and the agent's work that waits for them. */
+  type DevCount = 'voce' | 'espera';
   /**
    * The panel's width, in px: what it starts with, its limits, the most of the window it takes (the page keeps the
    * rest), and what one arrow key adds or takes.
@@ -2122,14 +2116,17 @@ type Any = any;
     /** The work last read, drawn again when a group is opened whole; and the groups that are. */
     cards: null as DevAndamento | null,
     more: new Set<DevCardStatus>(),
-    /** The counters under the header, and their numbers; one that is not known has none, never 0. */
-    counters: new Map<DevCount, { button: HTMLButtonElement; number: HTMLElement }>(),
+    /**
+     * How much waits for the owner; one that is not known has no number, never 0. Kept while the panel is closed too: the
+     * Dev button says it.
+     */
     totals: new Map<DevCount, number>(),
+    /** The work as last read for "Para você" (`failed`: it could not be read), and the part of that tab that shows what waits. */
+    work: null as DevAndamento | 'failed' | null,
+    waits: null as HTMLElement | null,
     /** The collections whose numbers are to be read (again); and, by collection, which read of them is the latest. */
     stale: new Set<DevCounted>(),
     tally: { duvidas: 0, andamento: 0 } as Record<DevCounted, number>,
-    /** The counter pressed: once its list is drawn, the focus goes to that part of it. */
-    goto: null as DevCount | null,
     /** The shown tab's list is to be read again, not only the numbers. */
     again: false,
     /** The new note's form, made once and kept as it is while the lists are drawn again, or the panel is closed. */
@@ -2218,9 +2215,12 @@ type Any = any;
     return !!outer && chrome.outerDraws.has('dev');
   }
 
-  /** What the outer Shell is told of the panel: nothing, there and closed, or open. */
+  /** How much waits for the owner, as far as it is known (0: nothing, or not known). */
+  const devTotal = (): number => (dev.totals.get('voce') ?? 0) + (dev.totals.get('espera') ?? 0);
+
+  /** What the outer Shell is told of the panel: nothing, or whether it is open and how much waits in it. */
   function devReported(): string {
-    return devShown() ? (dev.open ? 'open' : 'closed') : '';
+    return devShown() ? `${dev.open ? 'open' : 'closed'} ${devTotal()}` : '';
   }
 
   /** Tells the outer Shell when that changed (its button shows, hides, or is pressed). */
@@ -2433,19 +2433,6 @@ type Any = any;
     comment.addEventListener('click', () => (notes.on ? escapeNotes() : setNoting(true)));
     dev.comment = comment;
     head.append(title, comment, close);
-    const counts = devEl('div', 'dev-counts');
-    counts.setAttribute('role', 'group');
-    counts.setAttribute('aria-label', 'Resumo');
-    for (const [count, label] of DEV_COUNTS) {
-      const el = devEl('button', 'dev-count') as HTMLButtonElement;
-      el.id = `devCount-${count}`;
-      el.type = 'button';
-      const number = devEl('b', '');
-      el.append(number, ' ', devEl('span', '', label));
-      el.addEventListener('click', () => gotoDev(count));
-      dev.counters.set(count, { button: el, number });
-      counts.append(el);
-    }
     const tabs = devEl('div', 'dev-tabs');
     tabs.setAttribute('role', 'tablist');
     tabs.setAttribute('aria-label', 'Partes do painel Dev');
@@ -2475,7 +2462,7 @@ type Any = any;
     body.setAttribute('role', 'tabpanel');
     body.addEventListener('scroll', () => holdDevWaits('o cartão saiu da tela antes', (id) => !devCancelSeen(id)));
     dev.edge = makeDevEdge();
-    panel.append(dev.edge, head, counts, tabs, note, body);
+    panel.append(dev.edge, head, tabs, note, body);
     // A picture dropped anywhere on the panel joins the note; any other file does nothing (the browser would open it here).
     const holdsFiles = (ev: Event): boolean => [...((ev as DragEvent).dataTransfer?.types ?? [])].includes('Files');
     panel.addEventListener('dragover', (ev) => {
@@ -2522,26 +2509,20 @@ type Any = any;
     dev.body?.setAttribute('aria-labelledby', `devTab-${dev.tab}`);
   }
 
-  /** Writes the numbers known now: on the counters, and beside the tabs that have one. */
+  /** Writes how much waits for the owner: beside "Para você", and on the Dev button (here, or in the outer Shell's bar). */
   function syncDevCounts(): void {
-    for (const [count, label] of DEV_COUNTS) {
-      const made = dev.counters.get(count);
-      if (!made) continue;
-      const total = dev.totals.get(count);
-      made.number.textContent = total === undefined ? '–' : String(total);
-      devName(made.button, `${label}: ${total ?? 'número ainda não lido'}. ${count === 'voce' ? 'Ver as perguntas' : 'Ver em Andamento'}`);
-    }
-    for (const [tab, count, what] of [['voce', 'voce', 'esperando'], ['andamento', 'fazendo', 'fazendo agora']] as const) {
-      const el = dev.tabs.get(tab);
-      const label = DEV_TABS.find(([name]) => name === tab)![1];
-      const total = dev.totals.get(count);
-      el?.replaceChildren(label, ...(total ? [' ', devEl('span', 'dev-tab-n', String(total))] : []));
-      if (total) el?.setAttribute('aria-label', `${label}: ${total} ${what}`);
-      else el?.removeAttribute('aria-label');
-    }
+    const total = devTotal();
+    const number = (): (Node | string)[] => (total ? [' ', devEl('span', 'dev-tab-n', String(total))] : []);
+    const tab = dev.tabs.get('voce');
+    tab?.replaceChildren('Para você', ...number());
+    if (total) tab?.setAttribute('aria-label', `Para você: ${total} esperando`);
+    else tab?.removeAttribute('aria-label');
+    dev.button?.replaceChildren('Dev', ...number());
+    dev.button?.setAttribute('aria-label', total ? `Dev: abrir o painel, ${total} esperando você` : 'Dev: abrir o painel');
+    if (dev.button) devTell();
   }
 
-  /** A whole read of one collection: its numbers. `null`: it could not be read, so they are not known. */
+  /** A whole read of one collection: its number. `null`: it could not be read, so it is not known. */
   function countDev(of: DevCounted, out: Pick<DevDuvidasPage, 'total'> | Pick<DevAndamento, 'counts'> | null): void {
     if (of === 'duvidas') {
       const total = (out as DevDuvidasPage | null)?.total;
@@ -2549,10 +2530,8 @@ type Any = any;
       else dev.totals.delete('voce');
     } else {
       const counts = (out as DevAndamento | null)?.counts;
-      for (const [count, status] of [['espera', 'voce'], ['fazendo', 'fazendo'], ['fila', 'fila'], ['feito', 'feito']] as const) {
-        if (typeof counts?.[status] === 'number') dev.totals.set(count, counts[status]);
-        else dev.totals.delete(count);
-      }
+      if (typeof counts?.voce === 'number') dev.totals.set('espera', counts.voce);
+      else dev.totals.delete('espera');
     }
     // What could not be read is asked for again with the next read. What was read is not marked as read here: it may
     // have changed again meanwhile.
@@ -2579,33 +2558,13 @@ type Any = any;
       dev.stale.delete(of);
       const n = ++dev.tally[of];
       const out = await ask();
-      if (n !== dev.tally[of] || !dev.open) return;
+      if (n !== dev.tally[of] || !devShown()) return;
       if (out === 403) return devRefused();
       countDev(of, typeof out === 'number' ? null : out);
+      if (of === DEV_ANDAMENTO && dev.open) takeDevWork(typeof out === 'number' ? null : (out as DevAndamento));
     };
     void read('duvidas', () => devPage(1, undefined));
     void read('andamento', devWork);
-  }
-
-  /** A counter was pressed: its list is shown, and the focus goes to that part of it (once it is there). */
-  function gotoDev(count: DevCount): void {
-    const tab: DevTab = count === 'voce' ? 'voce' : 'andamento';
-    const there = tab === dev.tab && dev.drawn;
-    pickDevTab(tab, false);
-    dev.goto = count;
-    if (there) arriveDev();
-  }
-
-  /** The list is drawn: a counter pressed before it takes the person to its part, unless they went elsewhere since. */
-  function arriveDev(): void {
-    const count = dev.goto;
-    if (!count) return;
-    dev.goto = null;
-    const to = count === 'voce' ? [...dev.rows.values()][0]?.row : dev.keys.get(`group:${count === 'espera' ? 'voce' : count}`);
-    const at = document.activeElement;
-    if (!to || (at && at !== document.body && at !== dev.panel && at !== dev.counters.get(count)?.button)) return;
-    to.focus({ preventScroll: true });
-    to.scrollIntoView({ block: 'start' });
   }
 
   /** Shows one of the panel's tabs and reads what it lists; `focus`: the keyboard moved there, so the focus follows. */
@@ -2620,7 +2579,6 @@ type Any = any;
       dev.rows.clear();
       dev.keys.clear();
       dev.next = [];
-      dev.goto = null;
       dev.body?.replaceChildren();
       if (dev.note) dev.note.textContent = '';
       syncDevTabs();
@@ -2630,9 +2588,9 @@ type Any = any;
     if (focus) dev.tabs.get(tab)?.focus();
   }
 
-  /** Whether a change at a db path is one of the shown list: a question always (closed too); the rest only while its tab is open. */
+  /** Whether a change at a db path is one of the shown list: only while its tab is open. */
   function devReads(path: string): boolean {
-    if (path.startsWith(`${DEV_DUVIDAS}/`)) return !dev.open || dev.tab === 'voce';
+    if (path.startsWith(`${DEV_DUVIDAS}/`)) return dev.open && dev.tab === 'voce';
     if (dev.open && dev.tab === 'notas') return path.startsWith(`${DEV_NOTES}/`);
     return dev.open && dev.tab === 'andamento' && (path.startsWith(`${DEV_ANDAMENTO}/`) || path === DEV_LEITURA);
   }
@@ -2640,11 +2598,11 @@ type Any = any;
   /** The db changed at `paths` (none: it may have, anywhere): what the panel shows of it is read again, shortly after. */
   function devChanged(paths: readonly string[]): void {
     const any = (test: (path: string) => boolean): boolean => !paths.length || paths.some(test);
-    if (dev.open) for (const name of [DEV_DUVIDAS, DEV_ANDAMENTO]) if (any((p) => p.startsWith(`${name}/`))) dev.stale.add(name);
+    for (const name of [DEV_DUVIDAS, DEV_ANDAMENTO]) if (any((p) => p.startsWith(`${name}/`))) dev.stale.add(name);
     if (dev.open && dev.tab !== 'notas' && any((p) => p.startsWith(`${DEV_NOTES}/`))) void refreshNotes();
     const list = any(devReads);
     if (list) dev.again = true;
-    if (list || (dev.open && dev.stale.size)) scheduleDev();
+    if (list || dev.stale.size) scheduleDev();
   }
 
   /** Shows or hides the button as the session says; a panel left open closes when the session takes it away. */
@@ -2658,7 +2616,12 @@ type Any = any;
     }
     // Open when the page was last left: open again, and the focus stays where it is. Not on a narrow window, where it
     // would come back over the whole page.
-    if (!dev.button && buildDev() && !devNarrow()) openDev(false);
+    if (!dev.button) {
+      const wasOpen = buildDev();
+      dev.stale.add(DEV_DUVIDAS).add(DEV_ANDAMENTO);
+      if (wasOpen && !devNarrow()) openDev(false);
+      else loadDevCounts();
+    }
     dev.button!.hidden = dev.open || devInBar();
     devTell();
   }
@@ -2725,9 +2688,9 @@ type Any = any;
     // It opens again on the same tab, but keeps nothing of what it showed.
     dev.cards = null;
     dev.whys.clear();
-    dev.goto = null;
-    dev.stale.clear();
-    dev.totals.clear();
+    dev.work = null;
+    dev.waits = null;
+    if (!devShown()) dev.totals.clear();
     syncDevCounts();
     dev.rows.clear();
     dev.keys.clear();
@@ -3092,9 +3055,9 @@ type Any = any;
     dev.keys.clear();
     dev.rows.clear();
     if (!items.length) {
-      fillDev(devState(`${said}Nenhuma pergunta agora.`));
+      fillDev(devState(`${said}Nenhuma pergunta agora.`), makeDevWaits());
       if (was) dev.panel?.focus();
-      return arriveDev();
+      return;
     }
     const list = devEl('ol', 'dev-list');
     items.forEach((item, i) => {
@@ -3102,7 +3065,7 @@ type Any = any;
       dev.rows.set(item.id, made);
       list.append(made.row);
     });
-    fillDev(devState(said + devWaiting(items, total, more)), list);
+    fillDev(devState(said + devWaiting(items, total, more)), list, makeDevWaits());
     // The list stays where it is: the next card came up to the place of the one answered.
     if (next) dev.rows.get(next)?.row.focus({ preventScroll: true });
     else devRefocus(was);
@@ -3112,7 +3075,6 @@ type Any = any;
       // The card that had the keyboard's focus is gone, and the new one did not get it.
       if (timer === null && !dev.rows.get(id)?.row.contains(document.activeElement)) runDevWait(id);
     }
-    arriveDev();
   }
 
   function drawDevError(): void {
@@ -3196,6 +3158,66 @@ type Any = any;
     return row;
   }
 
+  /** The work of one status: its first cards, and "Ver mais" for the rest, which `redraw` then shows. */
+  function devGroup(out: DevAndamento, status: DevCardStatus, label: string, redraw: () => void): HTMLElement {
+    const cards = out.items.filter((card) => card.status === status);
+    const group = devEl('section', 'dev-group');
+    // The list may be cut: how many there are is the server's count.
+    const count = out.counts?.[status] ?? cards.length;
+    group.append(devEl('h3', '', `${label} (${count})`));
+    if (!cards.length) {
+      group.append(devEl('p', 'dev-none', count ? 'Não couberam nesta lista.' : 'Nada.'));
+      return group;
+    }
+    const whole = dev.more.has(status) || cards.length <= DEV_GROUP_FIRST;
+    const list = devEl('ul', 'dev-cards');
+    for (const card of whole ? cards : cards.slice(0, DEV_GROUP_FIRST)) list.append(devCard(card));
+    group.append(list);
+    if (!whole) {
+      const more = devKeep(devEl('button', 'dev-more', `Ver mais (${cards.length - DEV_GROUP_FIRST})`) as HTMLButtonElement, `more:${status}`);
+      more.type = 'button';
+      more.setAttribute('aria-label', `Ver mais de ${label}: ${cards.length - DEV_GROUP_FIRST}`);
+      more.addEventListener('click', () => {
+        dev.more.add(status);
+        redraw();
+      });
+      group.append(more);
+    }
+    return group;
+  }
+
+  /** The part of "Para você" under the questions: the agent's work that waits for the owner. Read only, and not there while nothing does. */
+  function makeDevWaits(): HTMLElement {
+    dev.waits = devEl('div', 'dev-waits');
+    fillDevWaits();
+    return dev.waits;
+  }
+
+  function fillDevWaits(): void {
+    if (!dev.waits) return;
+    const work = dev.work;
+    const waiting = work && work !== 'failed' && ((work.counts?.voce ?? 0) > 0 || work.items.some((card) => card.status === 'voce'));
+    dev.keys.delete('more:voce');
+    dev.waits.hidden = work !== 'failed' && !waiting;
+    if (work === 'failed') dev.waits.replaceChildren(devEl('p', 'dev-none', 'Não foi possível carregar os trabalhos que esperam você.'));
+    else if (waiting) dev.waits.replaceChildren(devGroup(work, 'voce', 'Esperando você', redrawDevWaits));
+    else dev.waits.replaceChildren();
+  }
+
+  /** Draws that part again and nothing else: a question being answered above it is left alone. */
+  function redrawDevWaits(): void {
+    const at = document.activeElement;
+    const inside = !!at && !!dev.waits?.contains(at);
+    fillDevWaits();
+    if (inside) (dev.keys.get('more:voce') ?? dev.panel)?.focus({ preventScroll: true });
+  }
+
+  /** The work was read while another tab than its own is shown. */
+  function takeDevWork(out: DevAndamento | null): void {
+    dev.work = out ?? 'failed';
+    if (dev.tab === 'voce' && dev.drawn) redrawDevWaits();
+  }
+
   /** The agent's work, by status: each group's first cards, and "Ver mais" for the rest. Read only: nothing here writes. */
   function drawDevCards(out: DevAndamento): void {
     if (!dev.body) return;
@@ -3211,38 +3233,9 @@ type Any = any;
     if (out.read && typeof out.read.at === 'number') read.append(`${out.read.by || 'O agente'} leu `, devTime(out.read.at));
     else read.textContent = 'O agente ainda não leu.';
     const parts: HTMLElement[] = [devState(`${count}${cut}`), read];
-    for (const [status, label] of DEV_GROUPS) {
-      const cards = items.filter((card) => card.status === status);
-      const group = devEl('section', 'dev-group');
-      // The list may be cut: how many there are is the server's count.
-      const count = out.counts?.[status] ?? cards.length;
-      const head = devKeep(devEl('h3', '', `${label} (${count})`), `group:${status}`);
-      // Focusable from here only: a counter brings the focus to it.
-      head.tabIndex = -1;
-      group.append(head);
-      if (!cards.length) {
-        group.append(devEl('p', 'dev-none', count ? 'Não couberam nesta lista.' : 'Nada.'));
-      } else {
-        const whole = dev.more.has(status) || cards.length <= DEV_GROUP_FIRST;
-        const list = devEl('ul', 'dev-cards');
-        for (const card of whole ? cards : cards.slice(0, DEV_GROUP_FIRST)) list.append(devCard(card));
-        group.append(list);
-        if (!whole) {
-          const more = devKeep(devEl('button', 'dev-more', `Ver mais (${cards.length - DEV_GROUP_FIRST})`) as HTMLButtonElement, `more:${status}`);
-          more.type = 'button';
-          more.setAttribute('aria-label', `Ver mais de ${label}: ${cards.length - DEV_GROUP_FIRST}`);
-          more.addEventListener('click', () => {
-            dev.more.add(status);
-            if (dev.cards) drawDevCards(dev.cards);
-          });
-          group.append(more);
-        }
-      }
-      parts.push(group);
-    }
+    for (const [status, label] of DEV_GROUPS) parts.push(devGroup(out, status, label, () => dev.cards && drawDevCards(dev.cards)));
     fillDev(...parts);
     devRefocus(was);
-    arriveDev();
   }
 
   /** The agent's work, or the status of the answer that refused it (0: no answer, or not the work). */
@@ -3268,6 +3261,7 @@ type Any = any;
     if (n !== dev.read) return leftDevList(DEV_ANDAMENTO);
     if (out === 403) return devRefused();
     countDev(DEV_ANDAMENTO, typeof out === 'number' ? null : out);
+    dev.work = typeof out === 'number' ? 'failed' : out;
     if (typeof out === 'number') return drawDevError();
     drawDevCards(out);
   }
@@ -4153,12 +4147,7 @@ type Any = any;
     drawDev(items, total, cursor !== undefined);
   }
 
-  /** While closed: only whether the panel is still this viewer's (one question is asked for, none is shown). */
-  async function checkDev(): Promise<void> {
-    if ((await devPage(1, undefined)) === 403) devRefused();
-  }
-
-  /** What the panel shows changed (or may have): the open list, or only the numbers, are read again; closed, the button is checked. */
+  /** What the panel shows changed (or may have): the open list, or only the numbers, are read again (closed, the numbers the button says; that also tells whether the panel is still this viewer's). */
   function scheduleDev(): void {
     if (!session?.dev || session.snapshot || dev.timer) return;
     dev.timer = setTimeout(() => {
@@ -4166,8 +4155,7 @@ type Any = any;
       if (!session?.dev) return;
       const again = dev.again;
       dev.again = false;
-      if (!dev.open) void checkDev();
-      else if (again) void loadDev();
+      if (dev.open && again) void loadDev();
       else loadDevCounts();
     }, 200);
   }

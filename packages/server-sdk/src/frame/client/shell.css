@@ -150,11 +150,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-panel .dev-tool[aria-disabled="true"] { opacity: 0.4; cursor: default; background: transparent; }
 .dev-panel .dev-tool svg { width: 16px; height: 16px; }
 .dev-panel .dev-back { min-height: 32px; margin-left: 4px; }
-/* How much there is of each thing: a button each, that goes to its list. Low, as what is above the list stays there. */
-.dev-counts { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 14px 2px; }
-.dev-panel .dev-count { gap: 0.35em; min-height: 24px; padding: 0 0.55em; font-size: 0.9231em; }
-.dev-count b { font-weight: 600; font-variant-numeric: tabular-nums; }
-.dev-count span { font-weight: 400; color: var(--muted); white-space: nowrap; }
 /* The panel's tabs: the one shown is underlined in the accent. */
 .dev-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); }
 .dev-panel .dev-tab { border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; padding: 0.4em 0.7692em; background: transparent; color: var(--muted); }
@@ -164,8 +159,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 /* The agent's work, by status. */
 .dev-group { margin: 0 0 14px; }
 .dev-group h3 { margin: 0 0 6px; font-size: 1em; font-weight: 500; }
-.dev-group h3:focus { outline: none; }
-.dev-group h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 6px; }
+.dev-waits { margin-top: 18px; }
+.dev-waits[hidden] { display: none; }
 .dev-none { margin: 0; color: var(--muted); font-size: 0.9231em; }
 /* One beside the other as soon as the panel has room for two. */
 .dev-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20em), 1fr)); align-items: start; gap: 10px; }

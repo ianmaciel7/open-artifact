@@ -262,7 +262,7 @@ export interface ChromeReport {
    * whether it is open: a Shell that draws `dev` shows a Dev button in its bar and sends the `dev` command. Absent for
    * everyone else and everywhere else. It only places a button: the page's server decides who reads and writes there.
    */
-  dev?: { open: boolean };
+  dev?: { open: boolean; /** How much waits there for the owner's answer; absent from an older page. */ waiting?: number };
 }
 
 /** One export entry shown by the Shell's Export tab. */
