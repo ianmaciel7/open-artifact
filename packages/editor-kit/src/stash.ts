@@ -30,9 +30,10 @@ export interface StoredJson<T> {
   read(): T | null;
   /** The value, or why there is none, for a caller that treats those reasons differently. */
   readResult(): StoredJsonRead<T>;
-  /** Writes `value`; `null` clears. */
-  write(value: T | null): void;
-  clear(): void;
+  /** Writes `value`; `null` clears. `false`: storage is missing, full or blocked, so nothing changed there. */
+  write(value: T | null): boolean;
+  /** `false`: storage is missing or blocked. */
+  clear(): boolean;
 }
 
 /**
@@ -41,11 +42,15 @@ export interface StoredJson<T> {
  * missing, full or blocked reads as empty and ignores writes.
  */
 export function storedJson<T>(key: string, parse: (value: unknown) => T | null, storage: () => Storage | undefined = () => globalThis.localStorage): StoredJson<T> {
-  const clear = (): void => {
+  const clear = (): boolean => {
     try {
-      storage()?.removeItem(key);
+      const device = storage();
+      if (!device) return false;
+      device.removeItem(key);
+      return true;
     } catch {
       // Unavailable: nothing to clear.
+      return false;
     }
   };
   const readResult = (): StoredJsonRead<T> => {
@@ -76,9 +81,13 @@ export function storedJson<T>(key: string, parse: (value: unknown) => T | null, 
     write(value) {
       if (value === null) return clear();
       try {
-        storage()?.setItem(key, JSON.stringify(value));
+        const device = storage();
+        if (!device) return false;
+        device.setItem(key, JSON.stringify(value));
+        return true;
       } catch {
         // Full or unavailable: recovery is best effort.
+        return false;
       }
     },
     clear,

@@ -5,10 +5,12 @@
  *
  * The pick is kept on this device, per artifact (`systemChoiceMemory` in
  * `@openartifactsai/editor-kit`). When there is one, what is sent to the agent
- * gains a line naming it; with none, nothing is added.
+ * gains a line naming it; with none, nothing is added. The Theme tab and
+ * what is sent read one pick per artifact from the same source
+ * (`systemChoiceSource`), so what the picker shows is what the agent receives.
  */
 
-import { DS_FOLDER_PATTERN, type SystemChoice } from '@openartifactsai/editor-kit';
+import { DS_FOLDER_PATTERN, type SystemChoice, type SystemChoiceMemory } from '@openartifactsai/editor-kit';
 import { fenceUntrusted } from '@openartifactsai/runtime';
 import type { InstalledSystem } from './design-systems.ts';
 
@@ -65,4 +67,59 @@ export function preferredSystemParts(choice: SystemChoice | null, systems: reado
   const title = systems.find((system) => system.namespace === choice.namespace)?.title;
   if (!title) return [`Preferred design system: ${folder} (the viewer picked it in the Theme tab).`];
   return [`Preferred design system: ${folder} (the viewer picked it in the Theme tab; its name follows).`, fenceUntrusted(title, { label: 'design system name', maxLength: 120 })];
+}
+
+/** The pick of one artifact as the Theme tab shows it. `unsaved`: the browser refused to keep the last pick. */
+export interface SystemChoiceState {
+  choice: SystemChoice | null;
+  unsaved: boolean;
+}
+
+/** One source of each artifact's pick, read by the Theme tab and by what is sent to the agent. */
+export interface SystemChoiceSource {
+  /** The pick, checked against `installed` (see `SystemChoiceMemory.read`); listeners hear of any change. */
+  current(artifactId: string, installed: readonly string[]): SystemChoice | null;
+  /** Makes `choice` the pick. `false`: kept for this page only (the browser refused to store it). */
+  pick(artifactId: string, installed: readonly string[], choice: SystemChoice | null): boolean;
+  /** What the Theme tab shows for `artifactId`: the pick last read or made. */
+  getState(artifactId: string): SystemChoiceState;
+  subscribe(listener: () => void): () => void;
+}
+
+const NO_PICK: SystemChoiceState = { choice: null, unsaved: false };
+
+/** A source holding one memory per artifact (`memoryFor`, e.g. `systemChoiceMemory`). */
+export function systemChoiceSource(memoryFor: (artifactId: string) => SystemChoiceMemory): SystemChoiceSource {
+  const memories = new Map<string, SystemChoiceMemory>();
+  const states = new Map<string, SystemChoiceState>();
+  const listeners = new Set<() => void>();
+  const memory = (artifactId: string): SystemChoiceMemory => {
+    let found = memories.get(artifactId);
+    if (!found) memories.set(artifactId, (found = memoryFor(artifactId)));
+    return found;
+  };
+  const getState = (artifactId: string): SystemChoiceState => states.get(artifactId) ?? NO_PICK;
+  const publish = (artifactId: string, choice: SystemChoice | null, unsaved: boolean): void => {
+    const before = getState(artifactId);
+    if (before.unsaved === unsaved && choiceValue(before.choice) === choiceValue(choice)) return;
+    states.set(artifactId, { choice, unsaved });
+    for (const listener of listeners) listener();
+  };
+  return {
+    current(artifactId, installed) {
+      const choice = memory(artifactId).read(installed);
+      publish(artifactId, choice, getState(artifactId).unsaved);
+      return choice;
+    },
+    pick(artifactId, installed, choice) {
+      const saved = memory(artifactId).write(choice);
+      publish(artifactId, memory(artifactId).read(installed), !saved);
+      return saved;
+    },
+    getState,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
 }

@@ -23,9 +23,8 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { styleSelection } from '../services/commands.ts';
-import { confirmationStands, conflictingTokens, copyStatusLine, copyStatusView, currentSystemChoice, latestRequest, readmePath, swatchValue, syncConfirmation, systemChoice, systemStylePatch, useDesignSystems, type CopyStatusError, type InstalledSystem } from '../services/design-systems.ts';
+import { confirmationStands, conflictingTokens, copyStatusLine, copyStatusView, currentSystemChoice, latestRequest, pickSystemChoice, readmePath, swatchValue, syncConfirmation, systemStylePatch, useDesignSystems, useSystemChoice, type CopyStatusError, type InstalledSystem } from '../services/design-systems.ts';
 import { choiceFromValue, choiceValue, systemChoiceOptions } from '../lib/system-choice.ts';
-import type { SystemChoice } from '@openartifactsai/editor-kit';
 import { session } from '../services/session.ts';
 import { announce } from '../services/announce.ts';
 import { PButton, PNote, PRow, PSection, PSegments, PSelect } from './fields.tsx';
@@ -287,9 +286,11 @@ function SystemCard({ system, target, onReadme, conflicting }: { system: Install
 
 /** Which installed system the agent should use, kept on this device for this canvas. */
 function AgentSystemPicker({ systems, missing }: { systems: readonly InstalledSystem[]; missing: readonly string[] }) {
-  const [choice, setChoice] = useState<SystemChoice | null>(null);
+  // One pick shared with what is sent to the agent, so this shows what the agent receives.
+  const { choice, unsaved } = useSystemChoice();
+  const loaded = useDesignSystems((s) => s.loaded);
   // Read again whenever what is installed changes: a pick whose system went is dropped.
-  useEffect(() => setChoice(currentSystemChoice()), [systems, missing]);
+  useEffect(() => void currentSystemChoice(), [systems, missing, loaded]);
   const options = useMemo(() => systemChoiceOptions(systems, missing), [systems, missing]);
   return (
     <PSection title="Design system for the agent">
@@ -300,13 +301,12 @@ function AgentSystemPicker({ systems, missing }: { systems: readonly InstalledSy
           value={choiceValue(choice)}
           options={options}
           onChange={(value) => {
-            const next = choiceFromValue(value);
-            systemChoice().write(next);
-            setChoice(next);
+            pickSystemChoice(choiceFromValue(value));
           }}
         />
       </PRow>
       <PNote className="py-0.5">Tells the agent which system to use. Kept in this browser, for this canvas.</PNote>
+      {unsaved ? <PNote className="py-0.5">This browser could not save the pick. It applies until you close this page.</PNote> : null}
     </PSection>
   );
 }

@@ -101,21 +101,28 @@ test('a stored value that is not a choice reads as the default and is dropped', 
   }
 });
 
-test('storage that is blocked or throws: the editor carries on without remembering', () => {
+test('storage that is blocked or throws: the editor carries on, holding the pick for this page only', () => {
   const memory = systemChoiceMemory('art_1', blockedStorage);
-  assert.doesNotThrow(() => memory.write(acme));
+  assert.equal(memory.write(acme), false, 'the write says it was not kept');
+  // This page still holds the pick (the picker and the agent agree), but the next visit starts from the default.
+  assert.deepEqual(memory.read(['acme']), acme);
+  assert.equal(systemChoiceMemory('art_1', blockedStorage).read(['acme']), null);
+  assert.equal(memory.write(null), false);
   assert.equal(memory.read(['acme']), null);
-  assert.doesNotThrow(() => memory.write(null));
   // No storage at all (a page with none, or a test without a DOM).
   const none = systemChoiceMemory('art_1', () => undefined);
-  assert.doesNotThrow(() => none.write(acme));
-  assert.equal(none.read(['acme']), null);
+  assert.equal(none.write(acme), false);
+  assert.deepEqual(none.read(['acme']), acme);
+  assert.equal(systemChoiceMemory('art_1', () => undefined).read(['acme']), null);
   // A getter that itself throws (reading `localStorage` can throw where it is blocked).
   const throwing = systemChoiceMemory('art_1', () => {
     throw new DOMException('denied', 'SecurityError');
   });
-  assert.doesNotThrow(() => throwing.write(acme));
-  assert.equal(throwing.read(['acme']), null);
+  assert.equal(throwing.write(acme), false);
+  assert.deepEqual(throwing.read(['acme']), acme);
+  assert.equal(systemChoiceMemory('art_1', () => {
+    throw new DOMException('denied', 'SecurityError');
+  }).read(['acme']), null);
 });
 
 test('a read that fails for a moment keeps the saved choice for the next read', () => {
@@ -153,4 +160,38 @@ test('a full storage keeps the earlier choice rather than failing', () => {
 test('the key names the artifact under one prefix', () => {
   assert.equal(systemChoiceKey('art_1'), `${SYSTEM_CHOICE_PREFIX}art_1`);
   assert.match(SYSTEM_CHOICE_PREFIX, /^open-artifacts\./);
+});
+
+test('a write that fails: this page reads the new pick, the stored one stays for the next visit', () => {
+  const device = deviceStorage();
+  systemChoiceMemory('art_1', () => device).write(acme);
+  const memory = systemChoiceMemory('art_1', () => device);
+  assert.deepEqual(memory.read(['acme']), acme);
+  const setItem = device.setItem;
+  device.setItem = () => {
+    throw new DOMException('quota', 'QuotaExceededError');
+  };
+  assert.equal(memory.write({ kind: 'none' }), false);
+  assert.deepEqual(memory.read(['acme']), { kind: 'none' }, 'the pick shown is the pick read');
+  assert.deepEqual(systemChoiceMemory('art_1', () => device).read(['acme']), acme, 'storage still holds the earlier one');
+  device.setItem = setItem;
+  assert.equal(memory.write({ kind: 'none' }), true);
+  assert.deepEqual(systemChoiceMemory('art_1', () => device).read(['acme']), { kind: 'none' });
+});
+
+test('one memory: a read that fails is not held, so the stored pick is read once storage recovers', () => {
+  const device = deviceStorage();
+  systemChoiceMemory('art_1', () => device).write(acme);
+  const memory = systemChoiceMemory('art_1', () => device);
+  const getItem = device.getItem;
+  device.getItem = () => {
+    throw new DOMException('denied', 'SecurityError');
+  };
+  assert.equal(memory.read(['acme']), null);
+  device.getItem = getItem;
+  assert.deepEqual(memory.read(['acme']), acme);
+  // A held pick whose system goes is dropped from the page and from storage.
+  assert.equal(memory.read(['other']), null);
+  assert.equal(device.entries.has(systemChoiceKey('art_1')), false);
+  assert.equal(memory.read(['acme']), null, 'it does not come back');
 });

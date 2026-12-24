@@ -14,6 +14,12 @@
  * and ignores writes: the editor carries on without remembering. A read that
  * fails (storage blocked for a moment) never drops the key, so the choice is
  * back once storage reads again.
+ *
+ * Each memory also holds the current choice for the page (storage is only an
+ * attempt to keep it for the next visit): once a choice is read or written,
+ * that is what every later read returns, even where storage refused the write,
+ * so whatever shows the choice and whatever sends it always agree. A read that
+ * failed holds nothing, so the stored choice is read once storage recovers.
  * Pure (no DOM).
  */
 
@@ -51,29 +57,43 @@ export interface SystemChoiceMemory {
    * cannot be read (its key is kept); the default applies.
    */
   read(installed: readonly string[]): SystemChoice | null;
-  /** Remembers `choice`; `null` forgets it (back to the default). */
-  write(choice: SystemChoice | null): void;
+  /**
+   * Makes `choice` the current one; `null` forgets it (back to the default).
+   * `false`: storage did not take it, so it holds only until the page closes.
+   */
+  write(choice: SystemChoice | null): boolean;
 }
 
 /** The remembered choice of the artifact `artifactId` on this device. */
 export function systemChoiceMemory(artifactId: string, storage: () => Storage | undefined = () => globalThis.localStorage): SystemChoiceMemory {
   const stored = storedJson(systemChoiceKey(artifactId), parseSystemChoice, storage);
+  // The current choice for this page, once known (read from storage, or written); `undefined`: not known yet.
+  let held: SystemChoice | null | undefined;
+  const fromStorage = (): SystemChoice | null | undefined => {
+    const result = stored.readResult();
+    // Storage that cannot be read right now: the default applies, nothing is held and the key stays as it is,
+    // so a choice behind a read that failed for a moment comes back once storage reads again.
+    if (result.kind === 'unavailable') return undefined;
+    if (result.kind === 'absent') return null;
+    if (result.kind === 'value') return result.value;
+    // A value that is not a choice goes, so it cannot come back later.
+    stored.clear();
+    return null;
+  };
   return {
     read(installed) {
-      const result = stored.readResult();
-      // Nothing stored, or storage that cannot be read right now: the default applies and the key stays as it is,
-      // so a choice behind a read that failed for a moment comes back once storage reads again.
-      if (result.kind === 'absent' || result.kind === 'unavailable') return null;
-      if (result.kind === 'value') {
-        const choice = result.value;
-        if (choice.kind === 'none' || installed.includes(choice.namespace)) return choice;
+      if (held === undefined) held = fromStorage();
+      if (held === undefined) return null;
+      // A choice that names a system no longer installed goes, from the page and from storage, so it cannot come back.
+      if (held && held.kind === 'system' && !installed.includes(held.namespace)) {
+        held = null;
+        stored.clear();
       }
-      // A value that is not a choice, or names a system no longer installed, goes, so it cannot come back later.
-      stored.clear();
-      return null;
+      return held;
     },
     write(choice) {
-      stored.write(choice ? parseSystemChoice(choice) : null);
+      held = choice ? parseSystemChoice(choice) : null;
+      return stored.write(held);
     },
   };
 }
