@@ -138,6 +138,8 @@ export interface FontFileEntry {
   file: string;
   weight: string;
   style: 'normal' | 'italic';
+  /** The person confirmed the licence of a font whose own cannot be read (a WOFF2 file); see lib/font-import.ts. */
+  licenseConfirmed?: true;
 }
 
 /** Adds font files (one per file, weight and style; existing ones are kept). */

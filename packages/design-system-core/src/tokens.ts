@@ -54,6 +54,11 @@ export interface FontFace {
   features?: string;
   /** Code points the face covers: `U+0000-00FF, U+20AC`. */
   unicodeRange?: string;
+  /**
+   * The person confirmed that the licence of this face lets it be used and embedded, where the file's own licence
+   * flags cannot be read (a WOFF2 file). Written only on their answer; the licence itself stays unknown.
+   */
+  licenseConfirmed?: true;
 }
 
 /** A type style. */
@@ -345,6 +350,8 @@ export interface NormalizedFont {
   style: 'normal' | 'italic' | 'oblique';
   features?: string;
   unicodeRange?: string;
+  /** See {@link FontFace.licenseConfirmed}. */
+  licenseConfirmed?: true;
 }
 
 /** An extra family (`opacity`, `zIndex`…). */
@@ -628,6 +635,8 @@ export function normalizeTokens(input: unknown): NormalizeResult {
         if (range) face.unicodeRange = range;
         else note(`type.fonts: ${family} unicodeRange ${JSON.stringify(font.unicodeRange)} is not a list like U+0000-00FF, U+20AC; ignored.`);
       }
+      if (font.licenseConfirmed === true) face.licenseConfirmed = true;
+      else if (font.licenseConfirmed !== undefined) note(`type.fonts: ${family} licenseConfirmed is true or absent, not ${JSON.stringify(font.licenseConfirmed)}; ignored.`);
       out.fonts.push(face);
     }
     let styleCount = 0;

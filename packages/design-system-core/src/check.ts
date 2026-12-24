@@ -45,8 +45,26 @@ const CAPS: Record<string, number> = {
 /** Embeds a preview may not use. */
 const PREVIEW_EMBEDS = /<(iframe|frame|object|embed|portal|noscript)\b/i;
 
-/** Checks a design system's files. */
-export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists?: (id: string) => boolean): SystemDiagnostic[] {
+/** The signature of a WOFF2 file (`wOF2`): its tables are Brotli-compressed, so its licence flags cannot be read here. */
+const WOFF2_SIGNATURE = [0x77, 0x4f, 0x46, 0x32];
+
+/** Whether the first bytes of a font file are a WOFF2 file's, whose licence (OS/2 `fsType`) stays unknown. */
+export function fontLicenseUnreadable(head: Uint8Array): boolean {
+  return WOFF2_SIGNATURE.every((byte, i) => head[i] === byte);
+}
+
+/**
+ * Checks a design system's files. `fileHead`, when the caller can read the
+ * folder, gives the first `length` bytes of a file under `project/` (or
+ * `null`): a font listed in `type.fonts` whose licence cannot be read (a
+ * WOFF2 file) is then an error until its entry carries
+ * `"licenseConfirmed": true`, the person's confirmation (issue #34).
+ */
+export function checkDesignSystem(
+  files: ReadonlyMap<string, string>,
+  blobExists?: (id: string) => boolean,
+  fileHead?: (path: string, length: number) => Uint8Array | null,
+): SystemDiagnostic[] {
   const out: SystemDiagnostic[] = [];
   const add = (file: string, level: SystemDiagnostic['level'], message: string): void => {
     out.push({ file, level, message });
@@ -158,6 +176,16 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
       for (const note of notes) add('tokens.json', note.level === 'warning' ? 'error' : note.level, note.message);
       for (const font of tokens.fonts) {
         if (!files.has(font.file) && !restored.has(font.file)) add('tokens.json', 'error', `Font file ${font.file} is missing.`);
+        else if (fileHead && !font.licenseConfirmed && files.has(font.file)) {
+          const head = fileHead(font.file, WOFF2_SIGNATURE.length);
+          if (head && fontLicenseUnreadable(head)) {
+            add(
+              'tokens.json',
+              'error',
+              `${font.file} is a WOFF2 file: its licence cannot be read, so it stays unknown. Ask the person to confirm that its licence lets ${font.family} be used and embedded in pages and exports; once they do, add "licenseConfirmed": true to its type.fonts entry. Without their answer, leave it out of type.fonts.`,
+            );
+          }
+        }
       }
     } catch (error) {
       add('tokens.json', 'error', `tokens.json is not valid JSON: ${String(error)}`);

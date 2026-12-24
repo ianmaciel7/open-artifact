@@ -107,12 +107,54 @@ describe('uploading font files (issue #34)', () => {
   it('gives a different font with a taken name a free path', async () => {
     const plan = await prepareFontImport([file(truetype(0x0008), 'Brand-Regular.woff2')], LISTING);
     assert.deepEqual(paths(plan), ['fonts/Brand-Regular.ttf']);
-    const again = await prepareFontImport([file(WOFF2.subarray(0), 'Other.woff2')], { 'fonts/Other.woff2': { hash: 'different' } });
+    const again = await prepareFontImport([file(WOFF2.subarray(0), 'Other.woff2')], { 'fonts/Other.woff2': { hash: 'different' } }, { confirmLicense: true });
     assert.deepEqual(paths(again), ['fonts/Other-2.woff2']);
   });
 
   it('stores a font under the extension of what it holds', async () => {
     const plan = await prepareFontImport([file(truetype(), 'Mislabelled-Regular.woff2'), file(truetype(0x0004), 'Outlines.otf')], LISTING);
     assert.deepEqual(paths(plan), ['fonts/Mislabelled-Regular.ttf', 'fonts/Outlines.otf']);
+  });
+});
+
+describe('a font whose licence cannot be read (issue #34, owner decision of 24/12)', () => {
+  const NONE = { 'tokens.json': { hash: 't0' } };
+
+  it('does not take in a WOFF2 file until the person confirms its licence', async () => {
+    const plan = await prepareFontImport([file(WOFF2, 'Manrope-Medium.woff2'), file(truetype(0x0008), 'Editable-Regular.ttf')], NONE);
+    assert.deepEqual(paths(plan), ['fonts/Editable-Regular.ttf']);
+    assert.deepEqual(plan.unconfirmed.map(({ name, code }) => ({ name, code })), [{ name: 'Manrope-Medium.woff2', code: 'LICENSE_UNCONFIRMED' }]);
+    assert.match(plan.unconfirmed[0]!.reason, /licence/);
+    assert.match(plan.unconfirmed[0]!.reason, /confirm/);
+    assert.deepEqual(plan.rejected, []);
+  });
+
+  it('takes it in once confirmed: its licence stays unknown, and the confirmation is recorded', async () => {
+    const plan = await prepareFontImport([file(WOFF2, 'Manrope-Medium.woff2'), file(truetype(0x0008), 'Editable-Regular.ttf')], NONE, { confirmLicense: true });
+    assert.deepEqual(plan.unconfirmed, []);
+    assert.deepEqual(plan.add.map(({ path, embedding, licenseConfirmed }) => ({ path, embedding, licenseConfirmed })), [
+      { path: 'fonts/Manrope-Medium.woff2', embedding: 'unknown', licenseConfirmed: true },
+      { path: 'fonts/Editable-Regular.ttf', embedding: 'default', licenseConfirmed: undefined },
+    ]);
+  });
+
+  it('leaves a TrueType font whose licence allows embedding as it was, confirmed or not', async () => {
+    for (const options of [undefined, { confirmLicense: true }]) {
+      const plan = await prepareFontImport([file(truetype(0x0008), 'Editable-Regular.ttf')], NONE, options);
+      assert.deepEqual(plan.add, [{ name: 'Editable-Regular.ttf', path: 'fonts/Editable-Regular.ttf', index: 0, embedding: 'default' }]);
+      assert.deepEqual(plan.unconfirmed, []);
+    }
+  });
+
+  it('still refuses a font whose licence forbids embedding, even confirmed', async () => {
+    const plan = await prepareFontImport([file(truetype(0x0002), 'Restricted-Regular.ttf')], NONE, { confirmLicense: true });
+    assert.deepEqual(paths(plan), []);
+    assert.deepEqual(plan.rejected.map((entry) => entry.name), ['Restricted-Regular.ttf']);
+  });
+
+  it('reports a WOFF2 file already in the system as a duplicate, not as unconfirmed', async () => {
+    const plan = await prepareFontImport([file(WOFF2, 'brand copy.woff2')], LISTING);
+    assert.deepEqual(plan.unconfirmed, []);
+    assert.equal(plan.duplicates.length, 1);
   });
 });

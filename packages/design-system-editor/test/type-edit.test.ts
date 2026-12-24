@@ -73,6 +73,11 @@ describe('families and font files', () => {
     const next = addFontFiles(raw(), [entry, { ...entry, file: 'fonts/Brand-Bold.woff2', weight: '700' }]);
     assert.equal((next.type as { fonts: unknown[] }).fonts.length, 2);
   });
+
+  it('records that the person confirmed the licence of a WOFF2 font (issue #34)', () => {
+    const next = addFontFiles(raw(), [{ family: 'Brand', file: 'fonts/Brand-Italic.woff2', weight: '400', style: 'italic', licenseConfirmed: true }]);
+    assert.deepEqual((next.type as { fonts: unknown[] }).fonts.at(-1), { family: 'Brand', file: 'fonts/Brand-Italic.woff2', weight: '400', style: 'italic', licenseConfirmed: true });
+  });
 });
 
 describe('guessFontFace', () => {

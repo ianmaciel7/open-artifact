@@ -23,6 +23,7 @@ import { Composer, ConflictBar, PipelineBanner, ReadOnlyBar, TopBar } from './co
 import { CommentsOverlay } from './components/Comments.tsx';
 import { HistoryAside, NoticesBar, PreviewBar } from './components/Collab.tsx';
 import { Nav } from './components/Nav.tsx';
+import { FontLicenseDialog } from './components/FontLicenseDialog.tsx';
 import { Overview } from './views/Overview.tsx';
 import { Colors } from './views/Colors.tsx';
 import { Typography } from './views/Typography.tsx';
@@ -185,6 +186,7 @@ export function App() {
         <CommentsOverlay />
       </div>
       <Composer />
+      <FontLicenseDialog />
     </div>
   );
 }

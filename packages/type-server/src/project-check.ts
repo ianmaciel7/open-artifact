@@ -5,7 +5,7 @@
  * links), then the stale copy notes of installed design systems.
  */
 
-import { existsSync, lstatSync, readFileSync, readdirSync, statSync, type Dirent } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync, statSync, type Dirent } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { connectorsFile, parseConnectors } from './connectors.ts';
@@ -66,6 +66,24 @@ function scanBlobs(root: string): { files: Map<string, { name: string; size: num
   return { files, bytes };
 }
 
+/** The first `length` bytes of a regular file under `<root>/project/` (never through a link), or `null`. */
+function projectFileHead(root: string, path: string, length: number): Uint8Array | null {
+  if (path.split('/').some((part) => part === '..' || part === '' || part.startsWith('.'))) return null;
+  const file = join(root, 'project', ...path.split('/'));
+  try {
+    if (!lstatSync(file).isFile()) return null;
+    const fd = openSync(file, 'r');
+    try {
+      const head = new Uint8Array(Math.max(0, Math.min(length, 64)));
+      return head.subarray(0, readSync(fd, head, 0, head.length, 0));
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
 /** The connectors a query can call (set up, usable and turned on); `null` when there is no readable file. */
 function configuredConnectors(): ReadonlySet<string> | null {
   try {
@@ -88,6 +106,7 @@ export async function checkContextOf(root: string, type: TypeName): Promise<Chec
     const project = await scanProject(root);
     Object.assign(context, project);
     if (type === 'design-system') {
+      context.fileHead = (path, length) => projectFileHead(root, path, length);
       const imported = scanBlobs(join(root, 'project'));
       context.blobExists = (id) => blobs.files.has(id) || imported.files.has(id);
     }

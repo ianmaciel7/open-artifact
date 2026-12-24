@@ -11,6 +11,12 @@
  *   exports, which is embedding. Captures already leave such fonts out
  *   (font-embed.ts), so taking it in would only make previews and exports
  *   disagree;
+ * - one whose licence cannot be read (a WOFF2 file: its tables are
+ *   Brotli-compressed, and no decoder is shipped) is taken in only once the
+ *   person confirms its licence (`confirmLicense`); without it, it is listed
+ *   in `unconfirmed` with the code `LICENSE_UNCONFIRMED`. Its licence stays
+ *   `'unknown'`: the plan records that the person confirmed it
+ *   (`licenseConfirmed`), which `type.fonts` keeps;
  * - one that holds the same bytes as a font already in `fonts/` (the
  *   listing's SHA-256), or as another file of the same upload, is not
  *   written again, whatever it is called;
@@ -33,14 +39,33 @@ export interface FontCandidate {
   inspection?: FontFileInspection;
 }
 
+/** How {@link planFontImport} treats a font whose licence cannot be read. */
+export interface FontImportOptions {
+  /**
+   * The person confirmed that the licence of every font in this upload whose
+   * licence cannot be read lets it be used and embedded. Only an answer of
+   * theirs sets it: never default it to `true`.
+   */
+  confirmLicense?: boolean;
+}
+
+/** The code of a font left out because its licence cannot be read and was not confirmed. */
+export const LICENSE_UNCONFIRMED = 'LICENSE_UNCONFIRMED';
+
 /** What {@link planFontImport} decided. */
 export interface FontImportPlan {
-  /** Files to write, at their project path; `index` is the file's place among the candidates. */
-  add: { name: string; path: string; index: number }[];
+  /**
+   * Files to write, at their project path; `index` is the file's place among the candidates, `embedding` what its
+   * licence flags allow (`'unknown'`: they cannot be read), and `licenseConfirmed` that the person confirmed the
+   * licence of a font whose own cannot be read.
+   */
+  add: { name: string; path: string; index: number; embedding: 'whole' | 'default' | 'unknown'; licenseConfirmed?: true }[];
   /** Files already in the system (or earlier in this upload): `path` is where. */
   duplicates: { name: string; path: string }[];
   /** Files refused, and why. */
   rejected: { name: string; reason: string }[];
+  /** Files left out until the person confirms their licence, which cannot be read; take them in again with `confirmLicense`. */
+  unconfirmed: { name: string; code: typeof LICENSE_UNCONFIRMED; reason: string }[];
 }
 
 /** A project path under `fonts/` for a file name: no separators or spaces, and the extension of what it holds. */
@@ -67,7 +92,7 @@ function freePath(taken: ReadonlySet<string>, path: string): string {
 }
 
 /** Reads chosen files (bytes and SHA-256) and plans their import against the listing. */
-export async function prepareFontImport(files: readonly File[], listing: Readonly<Record<string, { hash?: string | null }>>): Promise<FontImportPlan> {
+export async function prepareFontImport(files: readonly File[], listing: Readonly<Record<string, { hash?: string | null }>>, options: FontImportOptions = {}): Promise<FontImportPlan> {
   const candidates = await Promise.all(
     files.map(async (file) => {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -75,15 +100,15 @@ export async function prepareFontImport(files: readonly File[], listing: Readonl
       return { name: file.name, bytes, sha256: Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join(''), inspection: await readFontFile(bytes) };
     }),
   );
-  return planFontImport(candidates, listing);
+  return planFontImport(candidates, listing, options);
 }
 
 /**
  * Decides which candidates to write and where, against the project's file
  * listing (path to SHA-256).
  */
-export function planFontImport(candidates: readonly FontCandidate[], listing: Readonly<Record<string, { hash?: string | null }>>): FontImportPlan {
-  const plan: FontImportPlan = { add: [], duplicates: [], rejected: [] };
+export function planFontImport(candidates: readonly FontCandidate[], listing: Readonly<Record<string, { hash?: string | null }>>, options: FontImportOptions = {}): FontImportPlan {
+  const plan: FontImportPlan = { add: [], duplicates: [], rejected: [], unconfirmed: [] };
   const byHash = new Map<string, string>();
   for (const [path, file] of Object.entries(listing)) if (path.startsWith('fonts/') && file.hash) byHash.set(file.hash.toLowerCase(), path);
   const taken = new Set(Object.keys(listing).map(key));
@@ -103,10 +128,18 @@ export function planFontImport(candidates: readonly FontCandidate[], listing: Re
       plan.duplicates.push({ name: candidate.name, path: existing });
       continue;
     }
+    if (found.embedding === 'unknown' && options.confirmLicense !== true) {
+      plan.unconfirmed.push({
+        name: candidate.name,
+        code: LICENSE_UNCONFIRMED,
+        reason: `its licence cannot be read from a ${found.container.toUpperCase()} file: confirm that its licence lets it be used and embedded in pages and exports`,
+      });
+      continue;
+    }
     const path = freePath(taken, wantedPath(candidate.name, found.extension));
     taken.add(key(path));
     byHash.set(hash, path);
-    plan.add.push({ name: candidate.name, path, index });
+    plan.add.push({ name: candidate.name, path, index, embedding: found.embedding, ...(found.embedding === 'unknown' ? { licenseConfirmed: true as const } : {}) });
   }
   return plan;
 }

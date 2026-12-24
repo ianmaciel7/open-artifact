@@ -31,6 +31,7 @@ import { session } from './session.ts';
 import { deleteFiles, flush, moveFile, publishAssetMove, writeFiles } from './sync.ts';
 import { addFontFiles, ensureFamily, guessFontFace, removeFontFile } from '../lib/type-edit.ts';
 import { prepareFontImport } from '../lib/font-import.ts';
+import { fontLicenseAsk } from '../lib/license-ask.ts';
 
 const INDEX = 'design-system.json';
 
@@ -370,8 +371,10 @@ const FONT = /\.(woff2?|ttf|otf|ttc)$/i;
  * weight and style read from the file name), adding a family stack for
  * each new family. Each file is read first (lib/font-import.ts): one that is
  * no loadable font, or whose licence forbids embedding, is refused with the
- * reason, and one already in `fonts/` (same bytes) is not added again.
- * Returns the families added.
+ * reason, and one already in `fonts/` (same bytes) is not added again. One
+ * whose licence cannot be read (WOFF2) is added only once the person
+ * confirms its licence in the page's dialog (lib/license-ask.ts); its
+ * `type.fonts` entry then records `licenseConfirmed`. Returns the families added.
  */
 export async function uploadFonts(files: readonly File[], added?: ImportedFile[]): Promise<string[]> {
   const fonts = files.filter((file) => FONT.test(file.name));
@@ -380,7 +383,17 @@ export async function uploadFonts(files: readonly File[], added?: ImportedFile[]
     toast.add({ title: 'Choose .woff2, .woff, .ttf or .otf files' });
     return [];
   }
-  const plan = await prepareFontImport(fonts, useFiles.getState().listing);
+  let plan = await prepareFontImport(fonts, useFiles.getState().listing);
+  if (plan.unconfirmed.length && (await fontLicenseAsk.ask(plan.unconfirmed.map(({ name }) => name)))) {
+    if (useFiles.getState().readOnly) return [];
+    plan = await prepareFontImport(fonts, useFiles.getState().listing, { confirmLicense: true });
+  }
+  if (plan.unconfirmed.length) {
+    toast.add({
+      title: plan.unconfirmed.length === 1 ? `${plan.unconfirmed[0]!.name} was not added` : `${plan.unconfirmed.length} font files were not added`,
+      description: `${plan.unconfirmed.length === 1 ? 'Its licence was' : 'Their licences were'} not confirmed.`,
+    });
+  }
   if (plan.rejected.length) {
     toast.add({
       title: plan.rejected.length === 1 ? `${plan.rejected[0]!.name} was not added` : `${plan.rejected.length} font files were not added`,
@@ -394,14 +407,14 @@ export async function uploadFonts(files: readonly File[], added?: ImportedFile[]
     });
   }
   if (!plan.add.length) return [];
-  const entries = plan.add.map(({ name, path, index }) => ({ path, file: fonts[index]!, face: guessFontFace(name) }));
+  const entries = plan.add.map(({ name, path, index, licenseConfirmed }) => ({ path, file: fonts[index]!, face: guessFontFace(name), licenseConfirmed }));
   if (!(await writeFiles(entries.map((entry) => ({ path: entry.path, data: entry.file }))))) return [];
   for (const { file, path } of entries) added?.push({ file, fontPath: path });
   const families = [...new Set(entries.map((entry) => entry.face.family))];
   editTokens((raw) => {
     let next = addFontFiles(
       raw,
-      entries.map((entry) => ({ family: entry.face.family, file: entry.path, weight: entry.face.weight, style: entry.face.style })),
+      entries.map((entry) => ({ family: entry.face.family, file: entry.path, weight: entry.face.weight, style: entry.face.style, ...(entry.licenseConfirmed ? { licenseConfirmed: true as const } : {}) })),
     );
     for (const family of families) next = ensureFamily(next, family, `"${family}", sans-serif`).raw;
     return next;

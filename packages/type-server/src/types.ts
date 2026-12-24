@@ -57,6 +57,8 @@ export interface CheckContext {
   symlinks?: readonly string[];
   /** Bytes of the uploads (`_blobs/`). */
   blobBytes?: number;
+  /** The first `length` bytes of a file under `project/` (path under `project/`), or `null` when it cannot be read. */
+  fileHead?: (path: string, length: number) => Uint8Array | null;
   /** The text of an upload, or `null` when it is missing (db-backed types). */
   readBlob?: (id: string) => string | null;
   /** The size of an upload in bytes, or `undefined` when it is missing. */
@@ -147,7 +149,7 @@ export const TYPES: Record<TypeName, TypeDefinition> = {
     marker: 'design-system.json',
     scaffold: (title) => ({ 'design-system.json': `${JSON.stringify(emptySystemIndex(title), null, 2)}\n` }),
     check: (files, context) => {
-      const found = checkDesignSystem(files, context?.blobExists);
+      const found = checkDesignSystem(files, context?.blobExists, context?.fileHead);
       return [...found, ...bundleSyntaxFindings(files, found)];
     },
     // The Design System editor publishes a small record (tab, selection); accept plain objects only.
