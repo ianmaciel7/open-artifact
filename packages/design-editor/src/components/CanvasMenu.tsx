@@ -6,7 +6,8 @@
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { createContext, useContext, useMemo, useState, type ReactElement } from 'react';
 import { cn, toast } from '@openartifactsai/ui';
-import { boardsOnPage, notesOnPage, pageOf, readDesignSections, sectionOfBoard, unlockedObjects } from '@openartifactsai/design-core';
+import { boardReviewState, boardsOnPage, notesOnPage, pageOf, readDesignSections, sectionOfBoard, unlockedObjects } from '@openartifactsai/design-core';
+import { reviewMenu } from '../lib/board-review.ts';
 import { useDocument } from '../state/document.ts';
 import { useView, type Selection } from '../state/view.ts';
 import {
@@ -24,6 +25,7 @@ import {
   selectionIsPositioned,
   tryEdit,
   wrapSelection,
+  setArtboardReview,
 } from '../services/commands.ts';
 import { canPasteHere, copyToSystem, menuPasteRefusal, pasteFromSystem, pasteHere, pasteIntoLocked } from '../services/clipboard.ts';
 import { addCanvasSection, removeCanvasSectionMembership } from '../services/sections.ts';
@@ -373,6 +375,7 @@ function MenuItems({ openSections, addToSection }: SectionActions) {
           </ChromeMenuItem>
         </>
       ) : null}
+      {loneBoard && !loosePiece && !readOnly ? <ReviewItems path={loneBoard} /> : null}
       <ChromeMenuSeparator />
       {copyAsItems}
       {downloadSvgItem}
@@ -448,6 +451,23 @@ function MenuItems({ openSections, addToSection }: SectionActions) {
       <ChromeMenuItem shortcut="⌫" danger disabled={readOnly || Boolean(deleteLocked)} title={deleteLocked} onSelect={deleteSelection}>
         Delete
       </ChromeMenuItem>
+    </>
+  );
+}
+
+/** An artboard's review status: mark it ready for review, approve it, or clear it. */
+function ReviewItems({ path }: { path: string }) {
+  const entry = useDocument((s) => s.canvas.boards[path]);
+  const source = useDocument((s) => s.boards[path]?.source);
+  if (!entry || source == null) return null;
+  return (
+    <>
+      <ChromeMenuSeparator />
+      {reviewMenu(boardReviewState(entry, source)).map((item) => (
+        <ChromeMenuItem key={item.label} onSelect={() => setArtboardReview(path, item.status)}>
+          {item.label}
+        </ChromeMenuItem>
+      ))}
     </>
   );
 }
