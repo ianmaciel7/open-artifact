@@ -38,7 +38,9 @@ To look at one artboard as headless Chrome draws it, with the Artifact tool on t
 its own): `Artifact {action: "call", url, name: "snapshot", args: {board: "Main.dc.html"}}`. `board` is an artboard
 path under `project/` (`Main.dc.html`, or `Main`); the canvas opens on that artboard, fitted in the `width` × `height`
 view (default 1440 × 900), and the PNG under `<root>/_agent/snapshots/` is that artboard alone. The result names it in
-`board`, gives the picture's own `width` and `height`, and the `viewport`. An artboard the canvas does not have is
+`board`, gives the picture's own `width` and `height`, the `clip` it was cut to (`x`, `y`, `width`, `height` in the
+viewport), and the `viewport`. The artboard is measured right before the picture and again after it: when it is not in
+view then, or moves meanwhile, the call fails and keeps no picture, never giving the whole view in its place. An artboard the canvas does not have is
 refused, the answer listing the ones it has; so is one whose link name (its path in lower case without `.dc.html`,
 each run of other characters one `-`) another artboard shares. Without `board` the picture is the whole view. A hosted
 canvas answers a read-only address instead of a picture, and takes no `board`.

@@ -145,10 +145,18 @@ describe('snapshot board: the action', () => {
 
   it('takes the artboard alone, at its drawn size; without board, the whole viewport as before', { skip: findChrome() ? false : 'no Chrome, Chromium or Edge on this computer' }, async () => {
     const res = await call(design, { width: 800, height: 600, board: 'Main.dc.html' });
-    const shot = (await res.json()) as { image: string; board: string; width: number; height: number; viewport: { width: number; height: number } };
+    const shot = (await res.json()) as {
+      image: string;
+      board: string;
+      width: number;
+      height: number;
+      clip: { x: number; y: number; width: number; height: number };
+      viewport: { width: number; height: number };
+    };
     assert.equal(res.status, 200, JSON.stringify(shot));
     assert.equal(shot.board, 'Main.dc.html');
     assert.deepEqual([shot.width, shot.height], [300, 200]);
+    assert.deepEqual([shot.clip.width, shot.clip.height], [300, 200], 'the clip the picture was cut to');
     assert.deepEqual(shot.viewport, { width: 800, height: 600 });
     const png = await readFile(shot.image);
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [300, 200], 'the PNG is the artboard’s rect');

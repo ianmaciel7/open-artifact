@@ -86,7 +86,7 @@ import { motionUploadNext, motionUploadProblem } from './motion.ts';
 import { ARM_RESCAN_MS, DbHost, threadRequestText, toHttpError } from './db-host.ts';
 import { HISTORY_AGENT, HistoryHost, catchUpHistory, personOf, versionsOf } from './history-host.ts';
 import { History } from './history.ts';
-import { findChrome, snapshotPageAndRead } from './snapshot.ts';
+import { findChrome, SnapshotAreaError, snapshotPageAndRead, type SnapshotClip } from './snapshot.ts';
 import { boardShotOf, SnapshotBoardError, type BoardShot } from './snapshot-board.ts';
 import { LanSharing, assertRoleMay, withShim, type ShareChange } from './sharing.ts';
 import { indexedUploads, normalizeSystemIndex } from '@openartifactsai/design-system-core';
@@ -1959,17 +1959,26 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     byToken.set(token, artifact);
     snapshotTokens.add(token);
     let png: Buffer;
+    let clip: SnapshotClip | null = null;
     try {
       const sheets = artifact.sheet?.agentRead({ kind: 'readSheets' }, artifact.sheet.revision).sheets;
       const taken = await snapshotPageAndRead(chrome, {
         url: new URL(`${artifact.type}/${token}/${shot?.hash ?? ''}`, baseUrl).href, width, height,
         ...(Array.isArray(sheets) && sheets.length > 0 && { ready: "document.querySelector('[role=gridcell]') !== null" }),
-        // The artboard's rect, measured again once the picture is taken: without it the picture would be the whole view.
-        ...(shot && { area: shot.area, read: shot.area }),
+        // The artboard's rect, strictly: measured right before the picture and again after it, or no picture at all.
+        ...(shot && { area: shot.area, strictArea: true }),
       });
       png = taken.png;
-      if (shot && !taken.read) throw new Error(`the artboard ${shot.board} did not come into view, so no picture of it alone was taken.`);
+      clip = taken.clip;
+      // The clip the picture was actually cut to, not a later reading: no clip, or a PNG of another size, is the whole view.
+      if (shot && (!clip || png.readUInt32BE(16) !== clip.width || png.readUInt32BE(20) !== clip.height)) {
+        throw new Error(`the picture taken was not the artboard ${shot.board} alone, so it was not kept.`);
+      }
     } catch (error) {
+      if (shot && error instanceof SnapshotAreaError) {
+        const what = error.reason === 'missing' ? 'was not in view when the picture was taken' : 'moved while the picture was taken';
+        throw new HttpError(500, 'failed', `snapshot: the artboard ${shot.board} ${what}, so no picture of it alone was taken.`);
+      }
       throw new HttpError(500, 'failed', `snapshot: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       byToken.delete(token);
@@ -1983,10 +1992,10 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     const old = (await readdir(dir)).filter((name) => /^snapshot-.*\.png$/.test(name)).sort();
     for (const name of old.slice(0, Math.max(0, old.length - SNAPSHOTS_KEPT))) await rm(files.resolve(join(dir, name), false), { force: true });
     // Named as the folder is (its real path checked above), so it reads as a file of the artifact the agent knows.
-    if (shot) {
-      // The picture is the artboard as the fitted view draws it (cut to the viewport): its own size, not the viewport's.
-      const drawn = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
-      return { image: join(root, relative(files.root, image)), board: shot.board, ...drawn, viewport: { width, height }, bytes: png.length, note: SNAPSHOT_NOTE };
+    if (shot && clip) {
+      // The picture is the artboard as the fitted view draws it (cut to the viewport): its own size, not the viewport's,
+      // and `clip` is where in the viewport it was taken.
+      return { image: join(root, relative(files.root, image)), board: shot.board, width: clip.width, height: clip.height, clip, viewport: { width, height }, bytes: png.length, note: SNAPSHOT_NOTE };
     }
     return { image: join(root, relative(files.root, image)), width, height, bytes: png.length, note: SNAPSHOT_NOTE };
   };
