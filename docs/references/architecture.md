@@ -627,7 +627,7 @@ at a file that exists in this repository.
   (`FolderCheckpoint`: `next`, `decisions`, `questions`, `sources` chosen among `refs`, `at`; `FOLDER_CHECKPOINT_LIMITS`;
   refused with 400 `folder_checkpoint_invalid`; `contentPrint`, each source's fingerprint when recorded (`contentPrint`
   in `content-print.ts`: a hash of each content file's path, size and modification time, `null` when a listing or a stat
-  fails or the walk's bounds are passed), read fresh through the `contentOf` the daemon gives `FolderStore`;
+  fails, an entry is neither a file nor a folder (a link to a folder) or the walk's bounds are passed), read fresh through the `contentOf` the daemon gives `FolderStore`;
   `FolderStore.checkpointView` resolves each source as `refs` are, with `revision: 'current'` and `sinceCheckpoint`
   (`unchanged` / `changed` / `unknown`), never the recorded fingerprints; never sent to a site; `folder checkpoint` / `handoff` and `folderHandoffText`). `FolderStore.view` adds the
   rule-derived fields (`shared`, `sharedBy`, `home` through `folderHomeOf`, `refs` through `FolderStore.refViews`), and `FolderShares.extendView` (wired as
