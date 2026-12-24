@@ -49,7 +49,7 @@ Windows CLI model execution also requires the installed .NET Framework 4 compile
 The Check workflow (`.github/workflows/ci.yml`) runs `npm ci`, `npm run build` and `npm run check` on Node 24 (the
 release workflows' version), on Ubuntu, for every pull request and every push to
 `main`; it does not run `npm run e2e`. Check (Windows) (`ci-windows.yml`) runs the same steps on Windows, as a
-workflow of its own. The Linux Check workflow can run `visual-audit` on manual opt-in only. Tests must pass on both: see "Tests that also run on Windows" in
+workflow of its own. Linux Check also validates a hosted bundle from the same workspace output (audit, Cloudflare dry-run and exact-SHA manifest; no upload or deployment). The Linux Check workflow can run `visual-audit` on manual opt-in only. Tests must pass on both: see "Tests that also run on Windows" in
 `docs/references/build-test-release.md`.
 
 ## Issues, branches and pull requests (mandatory)
