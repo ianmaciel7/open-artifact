@@ -11,6 +11,7 @@ import { after, before, test } from 'node:test';
 import { artifactIdOf, type DaemonState, type SessionRef } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
+import { sessionKeyOf } from '../src/store.ts';
 
 type Answer = Record<string, any>;
 let daemon: Daemon;
@@ -71,11 +72,24 @@ test('a session gets what waits in its artifacts, oldest first, and nothing chan
   assert.equal((await tool(one, { action: 'read', url: plain.url })).waiting_for_you, undefined);
 });
 
+test('what is in the inbox is shown and stays, until a call takes it', async () => {
+  const { url } = await page(one, 'Asked');
+  const key = sessionKeyOf(one)!;
+  daemon.inbox.append(key, { artifactId: artifactIdOf(url)!, text: '[Artifact edit request sent to agent] Shorter' } as never);
+  assert.deepEqual((await waiting(one)).messages, ['[Artifact edit request sent to agent] Shorter']);
+  assert.deepEqual((await waiting(one)).messages, ['[Artifact edit request sent to agent] Shorter']);
+  assert.equal(daemon.inbox.count(key), 1);
+  assert.equal((await waiting(two)).messages, undefined);
+  assert.equal((await tool(one, { action: 'read', url })).messages.length, 1, 'the next call takes it');
+  assert.equal(daemon.inbox.count(key), 0);
+});
+
 test('what waits for another session is not given, until that session is gone', async () => {
   const theirs = await page(one, 'Of one');
   put(theirs.root, 'comments.json', comments(thread('t_theirs', '2026-01-01T00:00:00Z', 'pending')));
   const all = await waiting(two);
   assert.deepEqual([all.waiting, all.more, all.checked], [[], false, { artifacts: 0, of: 0 }]);
+  assert.match(all.not_included, /another session/, 'it is told that there are others, not what waits there');
   const named = await waiting(two, { url: theirs.url });
   assert.deepEqual(named.waiting, []);
   assert.match(named.not_included, /another session/);

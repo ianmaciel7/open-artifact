@@ -707,6 +707,12 @@ export class Tools {
       const { current, ...body } = errorBody(error);
       result = { error: body, ...(current !== undefined ? { current } : {}) };
     }
+    // Asking what waits takes nothing: what is in the inbox is shown and stays for the next call.
+    if (name === 'Artifact' && input.action === 'waiting') {
+      const key = sessionKeyOf(who);
+      const messages = !key ? [] : this.o.inbox.peek(key).filter((m) => options.feedback !== false || !isFeedback(m)).map((m) => m.text);
+      return messages.length ? { ...result, messages } : result;
+    }
     if (this.o.ownership) result = this.o.ownership.afterTool(name, input, who, result);
     const worked = artifactIdOf(String(result.url ?? input.url ?? ''));
     if (worked && this.o.touched && this.o.store.get(worked)) this.o.touched(who, worked);
@@ -812,7 +818,9 @@ export class Tools {
       if (given) instructions.set(given.folder.id, given);
     }
     const published = mine.length - own.length;
-    const others = scoped ? records.length - mine.length : 0;
+    // The ones `list` shows this session too: unasked, those of its project.
+    const inProject = this.projectScope(workspace);
+    const others = (scoped ? records : records.filter(inProject)).length - (scoped ? mine : mine.filter(inProject)).length;
     const left = [
       ...(published ? [`${published} published to a site: comments and notes are there, and what is sent to you there comes as messages.`] : []),
       ...(others ? [`${others} of another session: what waits there waits for that session.`] : []),

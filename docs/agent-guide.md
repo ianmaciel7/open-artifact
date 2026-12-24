@@ -202,7 +202,7 @@ A library folder can hold instructions: its owner's text for every artifact in i
 | `kind` | What it is | Where |
 | --- | --- | --- |
 | `chat` | a chat message addressed to you that you have not acknowledged | sites |
-| `request` | something asked on the Ask pane that no agent has taken yet | sites (on this computer it comes in `messages`) |
+| `request` | something asked on the Ask pane that no agent has taken yet | sites (on this computer it comes in `messages`, and stays there until your next other call) |
 | `comment` | a comment thread sent to the agent and not answered since | both |
 | `note` | a Dev panel note nobody has picked up | both |
 | `question` | a Dev panel question with no answer: it waits for your user, not for you | both |
