@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { findChrome } from '../src/snapshot.ts';
 
@@ -72,7 +73,7 @@ test('real draft shell selection and denied contexts (six named E2E tests)', {
       E2E_CHROME: chrome, E2E_BROWSER: '1', E2E_KEEP: '0',
     });
     const child = spawnSync(process.execPath, [
-      '--import', join(root, 'scripts/test-env.mjs'), '--test', '--test-concurrency=1',
+      '--import', pathToFileURL(join(root, 'scripts/test-env.mjs')).href, '--test', '--test-concurrency=1',
       '--test-reporter=tap', '--test-name-pattern=' + pattern,
       join(root, 'e2e/page-dev-panel.test.mjs'), join(root, 'e2e/beside-dev-panel.test.mjs'),
     ], { cwd: root, env, encoding: 'utf8', timeout: 240_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true });
