@@ -463,7 +463,8 @@ at a file that exists in this repository.
   (`HostFeedbackEvents`: one agent token with `comments`, wakes on artifacts in its `mcp_seen` (the manifest each token
   last read or wrote, which is also the implicit `if_match` of a hosted publish: a file left out of `if_match` is
   written only over the etag the token last saw, and the write is all or nothing, `ArtifactFiles.write` with
-  `atomic`, checked in the artifact's write queue); a claim marks outbox
+  `atomic`, checked in the artifact's write queue; a guard on a file the publish does not write is compared with the
+  manifest just before that write, outside the queue; there are no leases or locks, #136); a claim marks outbox
   rows delivered and acked with `events_token`/`events_seq`, migration 16, and those rows are the replay log; cursor
   `<seq>.<id>`, `eventId` `fb_<outbox id>`), `core/mcp/webhooks.ts` (`McpWebhooks`: subscriptions and deliveries in
   `mcp_event_subscriptions`/`mcp_event_deliveries` and `outbox.events_pending`, migration 17; reserve, then a 2xx

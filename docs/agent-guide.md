@@ -146,6 +146,8 @@ Users actively edit artifacts in the live browser page between turns. Always gua
 - **Pass `if_match`**:
   - On `Artifact {action: "publish", url, files, if_match}`: pass each file's `sha256` from your last read. Give each file once: two spellings of one path (`a.txt` and `./a.txt`) are refused and nothing is written.
   - On a hosted server (a site's MCP), a file you leave out of `if_match` is written only over the version your connection last read or wrote there; a file it never saw must not exist yet. Several agents can work on one artifact this way without overwriting each other. `"*"` replaces a file whatever it holds, on purpose only. One refused file means nothing in the batch was written.
+  - A file named in `if_match` that the publish does not write is checked too: an old sha256 there refuses the whole publish.
+  - Nothing is locked or reserved, and there are no leases: `if_match` is the only guard when several agents and people write at once. A write over an old base is refused with `conflict`, however long ago it was read.
   - On `ArtifactData` `set` / `delete` of an existing doc: pass `if_match: "<sha256>"`.
   - On `sheets` / `docs` `update`: pass the current revision (`base` / `ifRev`).
   - If a write returns a conflict, re-read the current state, merge your change, and retry. `executionStatus: "not_executed"` on it means nothing was written.

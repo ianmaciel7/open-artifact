@@ -1390,12 +1390,13 @@ export class Tools {
       }
       const conflicts: string[] = [];
       for (const [rel, expected] of Object.entries(args.if_match)) {
+        // "*" skips the check, never the path's: every guard names a file of this artifact, as the host's do.
+        const clean = checkedPath(rel);
+        const requested = inside(record.root, clean);
         if (expected === '*') continue;
         if (expected !== null && (typeof expected !== 'string' || !/^[0-9a-f]{64}$/i.test(expected))) {
           throw new OpenArtifactsError('invalid_argument', `if_match ${rel}: the sha256 read returned, null (the file must not exist) or "*".`);
         }
-        const clean = checkedPath(rel);
-        const requested = inside(record.root, clean);
         const current = this.hashOf(directory?.resolve(requested) ?? requested);
         if (expected === null ? current !== null : current !== expected.toLowerCase()) conflicts.push(clean);
       }
