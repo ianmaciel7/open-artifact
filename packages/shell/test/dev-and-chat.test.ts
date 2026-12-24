@@ -66,6 +66,43 @@ describe('the Dev panel and the Chat pane: one at a time', () => {
     assert.deepEqual(devCommands(), [true], 'the panel’s own report closes nothing');
   });
 
+  it('a panel in its own window leaves the Chat pane open, whichever is pressed first, and keeps the focus there', () => {
+    let focused = 0;
+    bridge.attachFrame({ contentWindow: page, focus: () => void focused++ } as unknown as HTMLIFrameElement, ORIGIN);
+    const name = `dev-${'a'.repeat(20)}`;
+    const opened: string[][] = [];
+    let closed = 0;
+    // The panel's window is of the page's origin, which this one may not read; one made just now, for want of it, it may.
+    let there = true;
+    Object.assign(win, {
+      open: (...asked: string[]) => {
+        opened.push(asked);
+        return { get document() { if (there) throw new Error('SecurityError'); return { getElementById: () => null }; }, close: () => void closed++ };
+      },
+    });
+    useShell.getState().setReport({ dev: { open: false, window: name } });
+    useShell.getState().setAskOpen(true, { byPerson: true });
+    assert.deepEqual(devCommands(), []);
+    bridge.showDev(true);
+    assert.equal(useShell.getState().askOpen, true);
+    assert.deepEqual(opened, [['', name]], 'the window comes to the front, with nothing loaded in it');
+    assert.equal(closed, 0);
+    assert.deepEqual(devCommands(), [true]);
+    assert.equal(focused, 0);
+    there = false;
+    bridge.showDev(true);
+    assert.equal(closed, 1, 'an empty window is not left there');
+    assert.deepEqual(devCommands(), [true, true], 'and the page is asked for its panel');
+  });
+
+  it('a panel that comes back from its own window has the room: the Chat pane opened meanwhile closes, not the panel', () => {
+    useShell.getState().setReport({ dev: { open: false, window: `dev-${'a'.repeat(20)}` } });
+    useShell.getState().setAskOpen(true, { byPerson: true });
+    report(true);
+    assert.equal(useShell.getState().askOpen, false);
+    assert.deepEqual(devCommands(), []);
+  });
+
   it('the Chat pane opening closes an open panel, once, and leaves a closed one alone', () => {
     report(false);
     useShell.getState().setAskOpen(true, { byPerson: true });
