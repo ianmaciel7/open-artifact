@@ -2185,6 +2185,8 @@ type Any = any;
     /** Where the one being written is; null: no box is open. */
     at: null as DevNotePlace | null,
     views: null as FrameCommentsUi | null,
+    /** What the panel put last in a note's card on the page: its times go on being true too. */
+    card: null as HTMLElement | null,
     /** As last read ({@link takeNotes}): how many reads were begun, and which of them it is from. */
     last: null as DevNotes | null,
     read: 0,
@@ -3174,10 +3176,12 @@ type Any = any;
 
   /** The times shown are said again, once a minute while the panel is open. */
   function tickDev(): void {
-    dev.body?.querySelectorAll<HTMLElement>('time[data-at]').forEach((el) => {
-      const said = devWhen(Number(el.dataset.at));
-      if (el.textContent !== said) el.textContent = said;
-    });
+    for (const shown of [dev.body, notes.card]) {
+      shown?.querySelectorAll<HTMLElement>('time[data-at]').forEach((el) => {
+        const said = devWhen(Number(el.dataset.at));
+        if (el.textContent !== said) el.textContent = said;
+      });
+    }
   }
 
   /** A line of small facts, a dot between them; those there are none of are left out. */
@@ -3209,7 +3213,7 @@ type Any = any;
     // Apart from the line that is read out when it changes: the time in it changes by itself.
     const read = devEl('p', 'dev-meta dev-read');
     if (out.read && typeof out.read.at === 'number') read.append(`${out.read.by || 'O agente'} leu `, devTime(out.read.at));
-    else read.textContent = 'O agente ainda não leu.';
+    else read.textContent = 'Sem registro de leitura do agente.';
     const parts: HTMLElement[] = [devState(`${count}${cut}`), read];
     for (const [status, label] of DEV_GROUPS) {
       const cards = items.filter((card) => card.status === status);
@@ -3685,6 +3689,7 @@ type Any = any;
     const status = devEl('p', 'dev-meta');
     status.append(devEl('b', 'dev-status', DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new), ...(note.statusAt ? [' · ', devTime(note.statusAt)] : []));
     box.append(status, ...devNoteMade(note));
+    notes.card = box;
     return box;
   }
 
