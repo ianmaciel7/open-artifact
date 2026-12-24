@@ -42,7 +42,33 @@ jobs:
 
       - run: npm run build
 
+      # Install the separate host tooling before the suite, as production does.
+      - name: Install Cloudflare dependencies
+        working-directory: deploy/cloudflare
+        run: npm ci --no-audit
+
       - run: npm run check
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+
+      # Reuse the workspace output already built and tested above.
+      # Shadow gate only: no deploy credentials, persistent artifact upload or publication.
+      - name: Audit release dependencies
+        run: |
+          npm audit --audit-level=low
+          npm --prefix deploy/cloudflare audit --audit-level=low
+
+      - name: Bundle hosted release
+        working-directory: deploy/cloudflare
+        run: npm run build
+
+      - name: Fingerprint and dry-run the same hosted bundle
+        shell: bash
+        run: |
+          manifest="$RUNNER_TEMP/oa-release-manifest.json"
+          node deploy/cloudflare/release-manifest.mjs create "$manifest"
+          (cd deploy/cloudflare && node node_modules/wrangler/bin/wrangler.js deploy --dry-run)
+          node deploy/cloudflare/release-manifest.mjs verify "$manifest"
 
       - name: Run visual audit (manual opt-in)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.visual_audit }}

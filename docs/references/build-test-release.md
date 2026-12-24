@@ -154,6 +154,8 @@ daemon under test does not look for the command lines of Paseo and Orca, apps th
 offers or starts a session in one running on the machine (`hostProgram` in `packages/daemon/src/host-starters.ts`), nor does it fetch release notes from the web. A
 test that needs one gives the daemon a stand-in (`DaemonOptions.hostStarters`, or the variable pointed at a script).
 
+The Linux job also reuses its built workspace output for a shadow hosted-release gate: install the locked Cloudflare tooling, audit both dependency trees, bundle the Worker, fingerprint the deployment inputs and exact checkout SHA, run Wrangler dry-run, and verify the same files. This step does not upload an artifact, create resources, or deploy. The production Workers Builds trigger and release-check gate remain unchanged.
+
 The Check workflow (`.github/workflows/ci.yml`) runs `npm ci`, `npm run build` and `npm run check` on Node 24 (the
 release workflows' version), on Ubuntu, for every pull request and every push to
 `main`. Check (Windows) (`.github/workflows/ci-windows.yml`) runs the same steps on Windows. It is a workflow of its
