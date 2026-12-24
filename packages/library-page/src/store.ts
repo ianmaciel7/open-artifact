@@ -23,7 +23,7 @@ import {
   type FolderShareStatus,
 } from '@openartifactsai/protocol';
 import { artifactActs, folderActs } from './access.ts';
-import type { PageApi, PendingWindow } from './api.ts';
+import type { FolderApi, PageApi, PendingWindow } from './api.ts';
 import { availableFilters, isFiltered, NO_FILTERS, projectName, siteLabel, type Filters } from './filters.ts';
 import { readFilters, readLayout, rememberFilters, rememberLayout, validFilters } from './view-preferences.ts';
 import { deleteBlocked, newerProgress } from './folder-sharing.ts';
@@ -205,7 +205,13 @@ export interface PageState {
 
 /** What the store does. */
 export interface PageActions {
+  /** Reads the list. While it is being read already, waits for that read: after a change made elsewhere, {@link changed}. */
   reload(): Promise<void>;
+  /**
+   * Reads the list after the page changed the library past this store (the host's own copy, restore or sharing): an
+   * answer asked for before this is never shown.
+   */
+  changed(): Promise<void>;
   setFilters(patch: Partial<Filters>): void;
   clearFilters(): void;
   setQuery(query: string): void;
@@ -397,16 +403,50 @@ function withParam(url: string, name: string, value: string): string {
   }
 }
 
+/**
+ * The routes, saying `done` as soon as the library made a change, before the caller hears of it. Every route that
+ * changes what the list says belongs here. Not `saveThumbnail`: the page saves many in a row by itself, and each would
+ * have the list read again. Not `open`, which its caller follows with a reload.
+ */
+function tellingWrites(api: PageApi, done: () => void): PageApi {
+  const told = async <T>(answer: Promise<T>): Promise<T> => {
+    const value = await answer;
+    done();
+    return value;
+  };
+  const folders = api.folders;
+  // What is not named here is the host's own, looked up when it is called.
+  const over = <T extends object>(base: T, writes: Partial<T>): T => Object.create(base, Object.getOwnPropertyDescriptors(writes)) as T;
+  return over<PageApi>(api, {
+    update: (...args) => told(api.update(...args)),
+    remove: (...args) => told(api.remove(...args)),
+    restore: (...args) => told(api.restore(...args)),
+    ...(api.importLink ? { importLink: (link) => told(api.importLink!(link)) } : {}),
+    ...(api.duplicate ? { duplicate: (...args) => told(api.duplicate!(...args)) } : {}),
+    ...(folders
+      ? {
+          folders: over<FolderApi>(folders, {
+            create: (...args) => told(folders.create(...args)),
+            update: (...args) => told(folders.update(...args)),
+            remove: (...args) => told(folders.remove(...args)),
+            move: (...args) => told(folders.move(...args)),
+          }),
+        }
+      : {}),
+  });
+}
+
 /** The page's store. */
-export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreOptions): StoreApi<PageStore> {
+export function createPageStore({ api: routes, host, t, eventDelayMs = 300 }: PageStoreOptions): StoreApi<PageStore> {
   let toastId = 0;
   let loading: Promise<void> | null = null;
-  /** Renames and moves this page made while the list was being read: that answer may hold the old name or place, and is never shown. */
+  /** Changes this page made. A list asked for before one of them may not hold it, and is never shown. */
   let localChanges = 0;
+  const api = tellingWrites(routes, () => { localChanges++; });
   /** Library events heard. A list they overtook is read again once, then shown all the same: they may never stop. */
   let heard = 0;
-  /** Reloads the list some time after a library event; null while nobody listens to them. */
-  let reloadSoon: (() => void) | null = null;
+  /** One for each listener to the library's events: reloads the list some time after one. */
+  const reloadSoon = new Set<() => void>();
   /** Thumbnails tried in this run of the app, whether they worked or not: a page that gives no picture is not tried again and again. */
   const tried = new Set<string>();
   let watching: AbortController | null = null;
@@ -513,8 +553,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       }
       // The move is made: a read taken before it holds the old place. One still on its way reads again; one shown
       // while the move was on its way is read again now.
-      if (loading) localChanges++;
-      else if (snapshots !== seen) void get().reload();
+      if (!loading && snapshots !== seen) void get().reload();
       set({ moveConfirm: null });
       say(to === null ? t('folder.saidOut', { what: title, from: name(from) }) : t('folder.saidTo', { what: title, to: name(to) }));
       if (!quiet) get().showToast(to === null ? t('folder.movedOut', { from: name(from) }) : t('folder.movedTo', { to: name(to) }));
@@ -767,10 +806,14 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           } finally {
             loading = null;
             // Events overtook the list shown: it is read again, but later.
-            if (events !== heard) reloadSoon?.();
+            if (events !== heard) for (const soon of reloadSoon) soon();
           }
         })();
         return loading;
+      },
+      changed() {
+        localChanges++;
+        return get().reload();
       },
 
       setFilters(change) {
@@ -841,9 +884,12 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
 
       async pin(artifact, pinned) {
         if (!openable(artifact)) return;
+        const seen = snapshots;
         patch(artifact.id, { pinned });
         try {
           await api.update(artifact.id, { pinned });
+          // A list shown while the pin was on its way may have put the old one back.
+          if (snapshots !== seen) patch(artifact.id, { pinned });
         } catch (error) {
           patch(artifact.id, { pinned: artifact.pinned });
           failed(error);
@@ -856,7 +902,6 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         patch(artifact.id, { title: next });
         try {
           const saved = await api.update(artifact.id, { title: next });
-          if (loading) localChanges++;
           if (saved && typeof saved.id === 'string' && saved.id) patch(artifact.id, saved);
         } catch (error) {
           patch(artifact.id, { title: artifact.title });
@@ -957,7 +1002,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         let timer: ReturnType<typeof setTimeout> | undefined;
         let last = -Infinity;
         // An event does not restart the wait of one before it: events that keep coming would put the reload off for ever.
-        reloadSoon = () => {
+        const soon = () => {
           if (timer !== undefined) return;
           const gap = eventDelayMs * EVENT_GAP;
           // At most the gap, also when the clock was set back.
@@ -968,6 +1013,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
             void get().reload();
           }, wait);
         };
+        reloadSoon.add(soon);
         const stop = api.events(
           (event) => {
             // A send of a folder moved on: its progress, not a reload (the folder changes come as `folders/changed`).
@@ -979,13 +1025,13 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
             }
             set({ changes: get().changes + 1, ...(get().live ? {} : { live: true }) });
             heard++;
-            if (!loading) reloadSoon?.();
+            if (!loading) soon();
           },
           () => set({ live: false }),
         );
         return () => {
           clearTimeout(timer);
-          reloadSoon = null;
+          reloadSoon.delete(soon);
           stop?.();
           set({ live: false });
         };
@@ -1101,7 +1147,6 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         }
         try {
           const saved = await folders.update(folder.id, { name: checked.name }, folder.etag);
-          if (loading) localChanges++;
           patchFolder(folder.id, saved && saved.id ? saved : { name: checked.name });
         } catch (error) {
           if (errorCode(error) === 'folder_stale') void get().reload();
@@ -1117,7 +1162,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         patchFolder(folder.id, { pinned });
         try {
           const saved = await api.folders.update(folder.id, { pinned });
-          if (saved && saved.id) patchFolder(folder.id, saved);
+          patchFolder(folder.id, saved && saved.id ? saved : { pinned });
         } catch (error) {
           patchFolder(folder.id, { pinned: folder.pinned });
           failed(error);
@@ -1217,6 +1262,8 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       takeShareStatus(status) {
         const folder = status?.folder;
         if (!folder || typeof folder.id !== 'string') return;
+        // Newer than a list asked for before it: the sharing dialog changes the folder past this store.
+        localChanges++;
         patchFolder(folder.id, folder);
         const before = get().shareProgress[folder.id] ?? {};
         const merged: Record<string, FolderShareProgress> = { ...before };
