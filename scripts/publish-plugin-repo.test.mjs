@@ -122,10 +122,11 @@ test('the whole staged publication refuses a stale runtime or manifest before an
       calls.push(args);
       const [command, path] = args;
       if (command === 'show') {
-        const file = path.slice(1);
+        const file = path.slice(path.indexOf(':') + 1);
         if (!Object.hasOwn(versions, file)) throw new Error('missing staged file');
         return { stdout: versions[file] };
       }
+      if (command === 'rev-parse') return { stdout: 'a'.repeat(40) };
       if (command === 'ls-files') return { stdout: 'plugin.json\0' };
       if (command === 'status') return { stdout: 'M  plugin.json' };
       return { stdout: '' };
@@ -151,7 +152,7 @@ test('the whole staged publication refuses a stale runtime or manifest before an
   const current = simulate({ [runtime]: good, 'plugin.json': good });
   current.execute();
   assert.deepEqual(current.calls.slice(0, 4), [['ls-files', '-z'], ['add', '-A'], ['add', '--renormalize', '.'], ['add', '-A']]);
-  assert.deepEqual(current.calls.filter(([verb]) => verb === 'push'), [['push', 'origin', 'main'], ['push', 'origin', 'v1.3.0']]);
+  assert.deepEqual(current.calls.filter(([verb]) => verb === 'push'), [['push', 'origin', `${'a'.repeat(40)}:refs/heads/main`], ['push', 'origin', 'v1.3.0']]);
   const dry = simulate({ [runtime]: good, 'plugin.json': good }, { dryRun: true });
   dry.execute();
   assert.ok(!dry.calls.some(([verb]) => ['commit', 'push', 'tag'].includes(verb)));
@@ -307,4 +308,47 @@ test('an unknown app, or neither an app nor --all, is refused', () => {
   assert.match(publish('nope').stderr, /no plugin repository for "nope"/);
   assert.match(publish().stderr, /name one app/);
   assert.match(publish('--all', '--remote', 'x').stderr, /not with --all/);
+});
+
+test('a local commit hook that changes the checked version cannot publish it; an unchanged checked commit can still be tagged', () => {
+  const isolation = join(root, 'post-commit-guard');
+  mkdirSync(isolation);
+  const home = join(isolation, 'home');
+  mkdirSync(home);
+  const env = { ...process.env, ...identity, ...noCredentials, HOME: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(home, 'empty.gitconfig'), GIT_ALLOW_PROTOCOL: 'file' };
+  const localGit = (args, cwd, { allowFailure = false } = {}) => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', env });
+    if (!allowFailure) assert.equal(r.status, 0, r.stderr);
+    return r;
+  };
+  const make = (name) => {
+    const bare = join(isolation, name + '.git'), work = join(isolation, name);
+    mkdirSync(work);
+    localGit(['init', '-q', '--bare', '-b', 'main', bare], isolation);
+    localGit(['init', '-q', '-b', 'main'], work);
+    localGit(['remote', 'add', 'origin', pathToFileURL(bare).href], work);
+    const runtime = 'vendor/runtime.json';
+    mkdirSync(join(work, 'vendor'));
+    writeFileSync(join(work, runtime), '{"version":"1.3.0"}\n');
+    writeFileSync(join(work, 'plugin.json'), '{"version":"1.3.0"}\n');
+    return { bare, work, cfg: { app: 'fixture', runtime, manifest: 'plugin.json', version: '1.3.0', tag: 'v1.3.0', branch: 'main', dryRun: false, log() {} } };
+  };
+  const bad = make('bad');
+  const hooks = join(bad.work, 'fixture-hooks');
+  mkdirSync(hooks);
+  writeFileSync(join(hooks, 'pre-commit'), '#!/bin/sh\nprintf "%s\\n" \'{"version":"1.2.3"}\' > vendor/runtime.json\ngit add vendor/runtime.json\n', { mode: 0o755 });
+  localGit(['config', 'core.hooksPath', hooks], bad.work);
+  writeFileSync(join(bad.work, '.git', 'info', 'exclude'), 'fixture-hooks/\n');
+  assert.throws(() => publishStagedPlugin(localGit, bad.work, bad.cfg), /committed vendor\/runtime.json/);
+  assert.equal(JSON.parse(localGit(['show', 'HEAD:vendor/runtime.json'], bad.work).stdout).version, '1.2.3');
+  assert.equal(localGit(['show-ref'], bad.bare, { allowFailure: true }).stdout.trim(), '');
+  const good = make('good');
+  publishStagedPlugin(localGit, good.work, good.cfg);
+  const head = localGit(['rev-parse', 'HEAD'], good.work).stdout.trim();
+  assert.equal(localGit(['rev-parse', 'main'], good.bare).stdout.trim(), head);
+  assert.equal(localGit(['rev-parse', 'v1.3.0^{}'], good.bare).stdout.trim(), head);
+  for (const file of ['vendor/runtime.json', 'plugin.json']) assert.equal(JSON.parse(localGit(['show', 'v1.3.0:' + file], good.bare).stdout).version, '1.3.0');
+  publishStagedPlugin(localGit, good.work, good.cfg);
+  assert.equal(localGit(['rev-parse', 'main'], good.bare).stdout.trim(), head);
+  assert.equal(localGit(['rev-parse', 'v1.3.0^{}'], good.bare).stdout.trim(), head);
 });

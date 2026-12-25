@@ -139,10 +139,13 @@ export function publishStagedPlugin(git, work, { app, runtime, manifest, version
     git(['add', '--renormalize', '.'], work);
     git(['add', '-A'], work);
   }
-  for (const file of [runtime, manifest]) {
-    const staged = pluginVersion(file, git(['show', ':' + file], work).stdout);
-    if (staged !== version) throw new Error(`${app}'s staged ${file} does not declare ${version}: refusing to publish ${tag}`);
-  }
+  const assertVersionAt = (ref, kind) => {
+    for (const file of [runtime, manifest]) {
+      const declared = pluginVersion(file, git(['show', ref + ':' + file], work).stdout);
+      if (declared !== version) throw new Error(`${app}'s ${kind} ${file} does not declare ${version}: refusing to publish ${tag}`);
+    }
+  };
+  assertVersionAt('', 'staged');
   const status = git(['status', '--porcelain'], work).stdout.trim();
   const changed = status ? status.split(/\r?\n/).length : 0;
   if (dryRun) {
@@ -153,9 +156,12 @@ export function publishStagedPlugin(git, work, { app, runtime, manifest, version
     git(['config', 'user.name', 'github-actions[bot]'], work);
     git(['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com'], work);
   }
+  if (changed > 0) git(['commit', '-q', '-m', `Release ${tag}`], work);
+  const head = git(['rev-parse', '--verify', 'HEAD'], work).stdout.trim();
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head)) throw new Error(`${app}: cannot identify the release commit`);
+  assertVersionAt(head, 'committed');
   if (changed > 0) {
-    git(['commit', '-q', '-m', `Release ${tag}`], work);
-    git(['push', 'origin', branch], work);
+    git(['push', 'origin', `${head}:refs/heads/${branch}`], work);
     log(`${app}: pushed Release ${tag} (${changed} path(s)) to ${branch}`);
   } else {
     log(`${app}: no file changes for ${tag}`);
@@ -163,7 +169,7 @@ export function publishStagedPlugin(git, work, { app, runtime, manifest, version
   if (git(['ls-remote', '--tags', 'origin', `refs/tags/${tag}`], work, { allowFailure: true }).stdout.trim()) {
     log(`${app}: tag ${tag} is already there`);
   } else {
-    git(['tag', '-a', tag, '-m', `Release ${tag}`], work);
+    git(['tag', '-a', tag, head, '-m', `Release ${tag}`], work);
     git(['push', 'origin', tag], work);
     log(`${app}: pushed tag ${tag}`);
   }
