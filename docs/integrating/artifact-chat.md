@@ -75,11 +75,11 @@ Two people have to say yes, and an agent can say neither:
    be `https://api.anthropic.com/v1/claude_code/routines/<id>/fire`, so the
    token can go nowhere else. `OA_CHAT_WAKE_CLAUDE_PER_HOUR` (default 20, at
    most 30) caps the wakes the site sends in any hour.
-2. **The artifact's owner** ticks "Avisar na hora" for a participant under
-   "Participantes do chat" (`set_wake` on the owner's chat route). The choice
-   is per artifact and per participant, shown only on a site that has the
-   trigger, and gone when the participant is removed. Enrolling again starts
-   unticked.
+2. **The artifact's owner** chooses "Pela tarefa do Claude na nuvem" under
+   "Avisar na hora" for a participant in "Participantes do chat" (`set_wake`
+   with `wake: "claude-routine"` on the owner's chat route). The choice is per
+   artifact and per participant, shown only on a site that has the trigger, and
+   gone when the participant is removed. Enrolling again starts with no wake.
 
 The task's saved prompt should say what to do with the wake, for example:
 
@@ -113,8 +113,53 @@ What the site guarantees:
   way.
 
 Each wake starts a session that uses the owner's Claude plan, and the trigger
-is a research preview whose limits can change. Waking ChatGPT or Dot is a
-separate piece (an MCP event by webhook) and is not part of this.
+is a research preview whose limits can change.
+
+## Waking another connected app: the `artifact.chat_message` event
+
+ChatGPT, Dot and any other client that takes MCP events by webhook are woken
+by a second route over the same queue, with the same guarantees as above. It
+is on where the site offers webhook delivery (`OA_MCP_EVENTS` contains
+`webhook`; see [Feedback as MCP events](mcp-events.md#webhooks-a-site-only)).
+Again two sides have to act, and neither can act for the other:
+
+1. **The app's connection subscribes.** `events/list` shows
+   `artifact.chat_message` with `delivery: ["webhook"]`. The client calls
+   `events/subscribe` with that name, no arguments, and
+   `delivery: {mode: "webhook", url, secret}`. The connection needs the
+   `comments` scope. The address is checked as for feedback (HTTPS, no private
+   network) and confirmed by a signed challenge before anything is kept. One
+   connection has one address; subscribing again with it renews the
+   subscription, `events/unsubscribe` ends it, and it ends by itself when not
+   renewed before `refreshBefore`. The event cannot be polled or streamed.
+2. **The artifact's owner** chooses "Pelo app conectado" for that participant
+   (`set_wake` with `wake: "webhook"`). A subscription alone wakes nobody.
+
+Each POST is signed as a Standard Webhook with the subscription's secret and
+carries no text and no sender:
+
+```json
+{
+  "eventId": "chat_evt_5c0e…",
+  "name": "artifact.chat_message",
+  "timestamp": "2026-12-25T18:02:11.000Z",
+  "data": { "url": "open-artifacts://artifact/<id>", "message_id": "chatmsg_…" },
+  "cursor": null
+}
+```
+
+`webhook-id` equals `eventId`, which is the same on every retry of the same
+message for the same connection, so a receiver can drop a repeat. The receiver
+then reads the message with `ArtifactChat {action: "pending"}` on its own
+connection. A participant chosen for this route whose connection has no live
+subscription is not woken (`no_subscription`); the message stays pending. An
+answer of `410` ends the subscription. The site sends at most 120 of these an
+hour.
+
+What each app accepts today: Claude is woken by the scheduled task above;
+ChatGPT and Dot by this event; an agent that only runs as a program on
+someone's computer (a local Codex or Antigravity CLI) has no address a site can
+reach, so it reads its pending messages when it next runs.
 
 ## Existing client connections
 

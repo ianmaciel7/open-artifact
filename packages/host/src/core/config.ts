@@ -127,6 +127,8 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
     ...(ownerKey !== undefined ? { ownerKey } : {}),
     ...(ownerName !== undefined ? { ownerName } : {}),
     ...(chatWake ? { chatWake } : {}),
+    // Only whether the word is there: `parseMcpConfig` refuses a list it does not know.
+    ...((value('OA_MCP_EVENTS') ?? '').toLowerCase().split(',').some((mode) => mode.trim() === 'webhook') ? { chatWakeWebhook: true } : {}),
     ...(contentSameSite ? { contentSameSite: true } : {}),
     ...(pageCdnOrigins.length ? { pageCdnOrigins } : {}),
   };

@@ -56,6 +56,7 @@ import type { McpServices } from './services.ts';
 import { McpStore } from './store.ts';
 import { HostTools } from './tools.ts';
 import { McpWebhooks } from './webhooks.ts';
+import { CHAT_WAKE_EVENT, CHAT_WAKE_EVENT_TYPE, ChatWakeSubscriptions } from './chat-wake.ts';
 
 /** The largest `/mcp` request body (a publish carries files). */
 export const MCP_MAX_BODY_BYTES = 32 * 1024 * 1024;
@@ -109,7 +110,7 @@ function originAllowed(origin: string | null, config: McpConfig): boolean {
  * with `webhooks`, its subscriptions), and a tool call of a client that declares the extension leaves feedback out of
  * its result.
  */
-function endpointOf(tools: HostTools, version: string, feedback?: HostFeedbackEvents, webhooks?: { agent: AgentPrincipal; webhooks: McpWebhooks }): McpEndpoint {
+function endpointOf(tools: HostTools, version: string, feedback?: HostFeedbackEvents, webhooks?: { agent: AgentPrincipal; webhooks: McpWebhooks; chat: ChatWakeSubscriptions }): McpEndpoint {
   return {
     version,
     apps: () => true,
@@ -126,10 +127,14 @@ function endpointOf(tools: HostTools, version: string, feedback?: HostFeedbackEv
       ? {
           modern: true,
           events: {
-            list: () => feedback.types(),
+            // With webhook delivery, the chat's own event too: `artifact.chat_message` (`chat-wake.ts`).
+            list: () => (webhooks ? [...feedback.types(), CHAT_WAKE_EVENT_TYPE] : feedback.types()),
             poll: (request) => feedback.poll(request),
             ...(webhooks
-              ? { subscribe: (request) => webhooks.webhooks.subscribe(webhooks.agent, request), unsubscribe: (request) => webhooks.webhooks.unsubscribe(webhooks.agent, request) }
+              ? {
+                  subscribe: (request) => (request.name === CHAT_WAKE_EVENT ? webhooks.chat.subscribe(webhooks.agent, request) : webhooks.webhooks.subscribe(webhooks.agent, request)),
+                  unsubscribe: (request) => (request.name === CHAT_WAKE_EVENT ? webhooks.chat.unsubscribe(webhooks.agent, request) : webhooks.webhooks.unsubscribe(webhooks.agent, request)),
+                }
               : {}),
           },
         }
@@ -339,6 +344,11 @@ export function mcpHandler(deps: McpRouteDeps): Handler<BaseCtx> {
                 deps: deps.services.webhooks ?? deps.services.cimd,
                 now: ctx.now,
                 log: ctx.log,
+              }),
+              chat: new ChatWakeSubscriptions({
+                catalog: ctx.catalog,
+                webhook: { signingKeys: ctx.config.signingKeys, local: config.local, deps: deps.services.webhooks ?? deps.services.cimd },
+                now: ctx.now,
               }),
             }
           : undefined,

@@ -471,8 +471,11 @@ at a file that exists in this repository.
   (`serveModernPost`, `mcpEventStreamHandler`). On Cloudflare the Worker hands an `events/stream` (by its `Mcp-Method`
   header) to the site hub, which serves it from the `outbox` events it hears; the hub also runs webhook delivery from
   its alarm (`oa_webhook_users`, `oa_hub_due`, at most 10 POSTs an alarm) and the hourly cron's sweep.
-- **Chat wakes** (`packages/host/src/core/mcp/chat-wake.ts`, #503; off without `OA_CHAT_WAKE_CLAUDE_URL` and
-  `OA_CHAT_WAKE_CLAUDE_TOKEN`, `HostConfig.chatWake`): `ArtifactChat send` (`chat.ts`) queues one row per message and
+- **Chat wakes** (`packages/host/src/core/mcp/chat-wake.ts`, #503). Two routes over one queue, each a value of the
+  roster row's `wake`: `claude-routine` (off without `OA_CHAT_WAKE_CLAUDE_URL` and `OA_CHAT_WAKE_CLAUDE_TOKEN`,
+  `HostConfig.chatWake`) and `webhook` (the `artifact.chat_message` MCP event, on with webhook delivery,
+  `HostConfig.chatWakeWebhook`; `ChatWakeSubscriptions` keeps one verified address per connection in
+  `artifact_chat_wake_subscriptions` and the POST is signed with a stable `chat_evt_…` id). `ArtifactChat send` (`chat.ts`) queues one row per message and
   recipient in `artifact_chat_wakes` (migration 29) in the batch that stores the message, only for a roster row whose
   owner set `wake` (`set_wake`, `app/chat-roster.ts`), and emits `chat-wake`. `ChatWakes.run` reads each due row again
   (acknowledged, choice or grant gone, artifact trashed, six agent messages in a row, the hourly limit) and POSTs the

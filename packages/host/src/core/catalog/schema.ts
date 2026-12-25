@@ -585,6 +585,8 @@ export const MIGRATIONS: readonly Migration[] = [
       )`,
       'CREATE INDEX artifact_chat_wakes_due ON artifact_chat_wakes (state, due_at)',
       'CREATE INDEX artifact_chat_wakes_fired ON artifact_chat_wakes (fired_at) WHERE fired_at IS NOT NULL',
+      // Where a connection (an agent token) takes its wakes as MCP events by webhook: one per token, its secret sealed.
+      'CREATE TABLE artifact_chat_wake_subscriptions (id TEXT PRIMARY KEY, token_id TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL, url TEXT NOT NULL, secret_enc TEXT NOT NULL, expires_at TEXT NOT NULL, verified_at TEXT NOT NULL)',
     ],
   },
 ];

@@ -2,7 +2,12 @@ import { randomId } from '../crypto.ts';
 import { httpError } from '../http.ts';
 import type { SqlDriver } from '../types.ts';
 import { ACTIVE_CHAT_MEMBER } from '../mcp/chat.ts';
-import { CHAT_WAKE_CLAUDE } from '../mcp/chat-wake.ts';
+import { CHAT_WAKE_CLAUDE, CHAT_WAKE_WEBHOOK } from '../mcp/chat-wake.ts';
+
+/** The routes this site can wake a chat participant by, in the order they are offered. */
+export function chatWakeRoutes(config: { chatWake?: unknown; chatWakeWebhook?: boolean }): string[] {
+  return [...(config.chatWakeWebhook ? [CHAT_WAKE_WEBHOOK] : []), ...(config.chatWake ? [CHAT_WAKE_CLAUDE] : [])];
+}
 
 const aliasPattern = /^[a-z][a-z0-9_-]{0,31}$/i;
 const invalid = (message: string) => httpError('invalid_argument', message, { status: 400 });
@@ -22,20 +27,23 @@ async function reference(artifactId: string, grantId: string): Promise<string> {
 /** Only after authenticating the artifact owner via same-origin browser session. Never exposes credentials or grant identifiers. */
 export async function manageChatRoster(
   driver: SqlDriver, artifactId: string, ownerId: string, ownerName: string, resource: string, now: string, body: Record<string, unknown>,
-  /** The site can wake agents (`HostConfig.chatWake`): only then is the choice offered or taken. */
-  wakeAvailable = false,
+  /** The routes by which this site can wake agents (`chatWakeRoutes`): only one of them is offered or taken. */
+  wakeRoutes: readonly string[] = [],
 ): Promise<Record<string, unknown>> {
+  const wakeAvailable = wakeRoutes.length > 0;
   if (body.action === 'set_wake') {
     // The owner's choice, for one agent participant of this artifact: woken when a message addresses it, or not.
     // Switching it off always works; switching it on needs a site that can send the wake.
-    if (typeof body.member_id !== 'string' || typeof body.wake !== 'boolean') throw invalid('Choose a participant and whether to wake it.');
-    if (body.wake && !wakeAvailable) throw invalid('This site is not set up to wake agents.');
+    // `wake`: a route's name, `false` for none, or `true` for the route when the site has exactly one.
+    const route = body.wake === true && wakeRoutes.length === 1 ? wakeRoutes[0]! : body.wake;
+    if (typeof body.member_id !== 'string' || (route !== false && typeof route !== 'string')) throw invalid('Choose a participant and how to wake it.');
+    if (route !== false && !wakeRoutes.includes(route)) throw invalid('This site is not set up to wake agents that way.');
     const { changes } = await driver.run(
       "UPDATE artifact_chat_members AS m SET wake = ? WHERE m.artifact_id = ? AND m.participant_id = ? AND m.client_id <> '' AND " + ACTIVE_CHAT_MEMBER,
-      [body.wake ? CHAT_WAKE_CLAUDE : null, artifactId, body.member_id],
+      [route === false ? null : route, artifactId, body.member_id],
     );
     if (!changes) throw httpError('not_found', 'No such participant.', { status: 404 });
-    return { wake: body.wake };
+    return { wake: route };
   }
   if (body.action === 'disable_member') {
     if (typeof body.member_id !== 'string') throw invalid('Choose a participant.');
@@ -67,8 +75,8 @@ export async function manageChatRoster(
   if (body.action === 'roster_options') {
     const existing = await driver.all<{ grant_id: string }>('SELECT grant_id FROM artifact_chat_members WHERE artifact_id = ?', [artifactId]);
     return { enabled: members.some(m => !m.client_id),
-      members: members.filter(m => m.client_id).map(({ id, alias, label, wake }) => ({ id, alias, label, ...(wakeAvailable ? { wake: wake !== null } : {}) })),
-      ...(wakeAvailable ? { wake_available: true } : {}),
+      members: members.filter(m => m.client_id).map(({ id, alias, label, wake }) => ({ id, alias, label, ...(wakeAvailable ? { wake: wake !== null && wakeRoutes.includes(wake) ? wake : false } : {}) })),
+      ...(wakeAvailable ? { wake_routes: [...wakeRoutes] } : {}),
       candidates: candidates.filter(g => !existing.some(r => r.grant_id === g.grant_id))
         .map(({ ref, label, created_at }) => ({ ref, label, created_at })) };
   }

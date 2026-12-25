@@ -403,7 +403,11 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     ? startMcpWebhooks({ catalog, config: mcpConfig, signingKeys: config.signingKeys, events, deps: mcp.webhooks ?? mcp.cimd, log })
     : null;
   // Chat wakes (`OA_CHAT_WAKE_CLAUDE_URL` and its token): woken by this process's `chat-wake` events, and by its own timer.
-  const chatWakes = config.chatWake ? startChatWakes({ catalog, config: config.chatWake, events, log }) : null;
+  const chatWebhook = mcpConfig.events?.delivery.includes('webhook') ? { signingKeys: config.signingKeys, local: mcpConfig.local, deps: mcp.webhooks ?? mcp.cimd } : undefined;
+  const chatWakes =
+    config.chatWake || chatWebhook
+      ? startChatWakes({ catalog, ...(config.chatWake ? { config: config.chatWake } : {}), ...(chatWebhook ? { webhook: chatWebhook } : {}), events, log })
+      : null;
   const handler: Handler<AppCtx> = (request, ctx) => (isMcpPath(new URL(request.url).pathname) ? handleMcp(request, ctx) : appHandler(request, ctx));
   const ctx: AppCtx = { config, catalog, now: () => new Date(), log, ...services, ...(link.siteTypes ? { siteTypes: link.siteTypes } : {}), ...(plugins ? { plugins } : {}) };
   const appOrigin = new URL(config.appOrigin);

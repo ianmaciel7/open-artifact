@@ -584,7 +584,7 @@ export class HostTools {
         return await directedChat(this.#ctx.catalog.driver,
           { kind: 'agent', agent: this.#agent, store: this.#store, resource: this.#config.resource },
           artifact.id, input, this.#ctx.now,
-          this.#ctx.config.chatWake ? { queued: () => this.#s.events.emit('chat-wake', { id: artifact.id }) } : undefined);
+          this.#ctx.config.chatWake || this.#ctx.config.chatWakeWebhook ? { queued: () => this.#s.events.emit('chat-wake', { id: artifact.id }) } : undefined);
       }
       else if (name === 'ShowArtifact') result = await this.#show(input as unknown as ArtifactArgs);
       else if (name === 'ArtifactFolders') result = await this.#folders(input);

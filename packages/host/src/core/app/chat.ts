@@ -3,7 +3,7 @@ import { authenticate } from '../auth/session.ts';
 import { assertSameOrigin, httpError, json, readJson, type BaseCtx, type Router } from '../http.ts';
 import type { AccessCache } from '../authz/access.ts';
 import type { HostEvents } from '../events.ts';
-import { manageChatRoster } from './chat-roster.ts';
+import { chatWakeRoutes, manageChatRoster } from './chat-roster.ts';
 import { MCP_PATH } from '../mcp/config.ts';
 import { directedChat } from '../mcp/chat.ts';
 
@@ -29,10 +29,10 @@ export function artifactChatRoutes<C extends ChatAppCtx>(router: Router<C>): voi
     }
     if (['roster_options', 'enable_chat', 'enroll_member', 'disable_member', 'set_wake'].includes(String(body.action))) {
       return json(await manageChatRoster(ctx.catalog.driver, access.artifact.id, userId, auth.principal.name,
-        ctx.config.appOrigin + MCP_PATH, ctx.now().toISOString(), body, !!ctx.config.chatWake));
+        ctx.config.appOrigin + MCP_PATH, ctx.now().toISOString(), body, chatWakeRoutes(ctx.config)));
     }
     const artifactId = access.artifact.id;
     return json(await directedChat(ctx.catalog.driver, { kind: 'owner', userId }, artifactId, body, ctx.now,
-      ctx.config.chatWake ? { queued: () => ctx.events?.emit('chat-wake', { id: artifactId }) } : undefined));
+      chatWakeRoutes(ctx.config).length ? { queued: () => ctx.events?.emit('chat-wake', { id: artifactId }) } : undefined));
   });
 }

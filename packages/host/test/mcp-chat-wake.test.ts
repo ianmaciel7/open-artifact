@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { MCP_EVENTS_EXTENSION, MCP_META, modernRequestHeaders, verifyWebhook, type McpMessage } from '@openartifactsai/protocol';
 import { parseConfig } from '../src/core/config.ts';
-import { CHAT_WAKE_AGENT_STREAK, CHAT_WAKE_RETRY_MS, ChatWakes } from '../src/core/mcp/chat-wake.ts';
+import { CHAT_WAKE_AGENT_STREAK, CHAT_WAKE_RETRY_MS, ChatWakes, chatWakeEventId } from '../src/core/mcp/chat-wake.ts';
 import { McpStore } from '../src/core/mcp/store.ts';
 import { APP, CIMD_ID, CONFIG_CLIENT, CONFIG_REDIRECT, makeMcpHost, type McpHost } from './mcp-fixture.ts';
 
@@ -58,7 +59,7 @@ test('chat wake: nothing is offered, queued or settable while the site has no tr
   const s = await setup({ on: false });
   await closing(s.host, async () => {
     const options = (await s.owner({ action: 'roster_options' })).body;
-    assert.equal('wake_available' in options, false);
+    assert.equal('wake_routes' in options, false);
     assert.deepEqual((options.members as unknown[]).map((m) => Object.keys(m as object).sort()), [['alias', 'id', 'label'], ['alias', 'id', 'label']]);
     assert.equal((await s.owner({ action: 'set_wake', member_id: 'claude', wake: true })).status, 400);
     // Even a row that somehow carries the choice queues nothing while the site is off.
@@ -80,10 +81,11 @@ test('chat wake: the owner chooses who is woken; one POST per message, with no t
     assert.ok((await s.host.tool(s.claude.access, 'ArtifactChat', { url: 'open-artifacts://artifact/' + s.art.id, action: 'set_wake', member_id: 'claude', wake: true })).error);
     assert.equal((await s.host.fetch(CHAT, { token: s.claude.access, origin: APP, body: { id: s.art.id, action: 'set_wake', member_id: 'claude', wake: true } })).status, 401);
     assert.equal((await s.owner({ action: 'set_wake', member_id: 'owner', wake: true })).status, 404);
-    assert.deepEqual((await s.owner({ action: 'set_wake', member_id: 'claude', wake: true })).body, { wake: true });
+    assert.deepEqual((await s.owner({ action: 'set_wake', member_id: 'claude', wake: true })).body, { wake: 'claude-routine' });
+    assert.equal((await s.owner({ action: 'set_wake', member_id: 'claude', wake: 'webhook' })).status, 400);
     const options = (await s.owner({ action: 'roster_options' })).body;
-    assert.equal(options.wake_available, true);
-    assert.deepEqual((options.members as Array<{ alias: string; wake: boolean }>).map((m) => [m.alias, m.wake]), [['Claude', true], ['Dot', false]]);
+    assert.deepEqual(options.wake_routes, ['claude-routine']);
+    assert.deepEqual((options.members as Array<{ alias: string; wake: string | false }>).map((m) => [m.alias, m.wake]), [['Claude', 'claude-routine'], ['Dot', false]]);
 
     const sent = await s.send(s.dot, '@Claude');
     assert.deepEqual(events, [s.art.id]);
@@ -257,4 +259,114 @@ test('chat wake: the settings are both or neither, and the token can only go to 
     bad({ OA_CHAT_WAKE_CLAUDE_URL: url, OA_CHAT_WAKE_CLAUDE_TOKEN: TOKEN }, 'OA_CHAT_WAKE_CLAUDE_URL');
   }
   bad({ OA_CHAT_WAKE_CLAUDE_URL: FIRE, OA_CHAT_WAKE_CLAUDE_TOKEN: TOKEN, OA_CHAT_WAKE_CLAUDE_PER_HOUR: '31' }, 'OA_CHAT_WAKE_CLAUDE_PER_HOUR');
+});
+
+test('chat wake by webhook: a connection subscribes, the owner chooses it, and the signed event carries no text', async () => {
+  const host = await makeMcpHost({ env: { OA_MCP_EVENTS: 'poll,push,webhook' } });
+  await closing(host, async () => {
+    host.config.chatWakeWebhook = true;
+    const HOOK = 'https://hooks.example/chat';
+    const SECRET = `whsec_${Buffer.alloc(32, 7).toString('base64')}`;
+    const got: Array<{ url: string; headers: Record<string, string>; text: string; body: Record<string, any> }> = [];
+    const answers: Array<() => Response> = [];
+    const deps = {
+      async fetch(url: string, init: RequestInit) {
+        assert.equal(init.redirect, 'manual');
+        const text = String(init.body);
+        const r = { url, headers: Object.fromEntries(new Headers(init.headers).entries()), text, body: JSON.parse(text) as Record<string, any> };
+        got.push(r);
+        const answer = answers.shift();
+        if (answer) return answer();
+        return r.body.type === 'verification' ? Response.json({ challenge: r.body.challenge }) : new Response(null, { status: 204 });
+      },
+      async lookup(hostname: string) {
+        return hostname === 'internal.example' ? ['10.0.0.7'] : ['93.184.216.34'];
+      },
+    };
+    host.services.webhooks = deps;
+    const { user, cookie } = await host.person('OwnerFixture');
+    const art = await host.artifact(user);
+    const url = 'open-artifacts://artifact/' + art.id;
+    const codex = (await host.connect(cookie)).access_token;
+    const dot = (await host.connect(cookie, { clientId: CONFIG_CLIENT, redirectUri: CONFIG_REDIRECT })).access_token;
+    const connected = await new McpStore(host.catalog, host.ctx.now).connectedApps(user.id);
+    const grant = (clientId: string) => connected.find((app) => app.clientId === clientId)!.tokenId;
+    await host.catalog.driver.run("INSERT INTO artifact_chat_members (artifact_id, participant_id, alias, label, user_id, client_id, grant_id) VALUES (?, 'owner', 'Owner', 'Owner', ?, '', '')", [art.id, user.id]);
+    for (const [id, clientId] of [['codex', CIMD_ID], ['dot', CONFIG_CLIENT]] as const) {
+      await host.catalog.driver.run('INSERT INTO artifact_chat_members (artifact_id, participant_id, alias, label, user_id, client_id, grant_id) VALUES (?, ?, ?, ?, ?, ?, ?)', [art.id, id, id, id, user.id, clientId, grant(clientId)]);
+    }
+    let n = 0;
+    const modern = (method: string, params: Record<string, unknown> = {}): McpMessage => ({
+      jsonrpc: '2.0', id: ++n, method,
+      params: { ...params, _meta: { [MCP_META.protocolVersion]: '2026-07-28', [MCP_META.clientCapabilities]: { extensions: { [MCP_EVENTS_EXTENSION]: {} } }, [MCP_META.clientInfo]: { name: 'test', version: '1' } } },
+    }) as McpMessage;
+    const post = async (token: string, message: McpMessage) => {
+      const response = await host.fetch('/mcp', { token, headers: modernRequestHeaders(message), body: message });
+      return (await response.json()) as Record<string, any>;
+    };
+    const owner = async (body: Record<string, unknown>) => {
+      const response = await host.fetch(CHAT, { cookie, origin: APP, body: { id: art.id, ...body } });
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+    const send = (token: string, to: string) => host.tool(token, 'ArtifactChat', { url, action: 'send', to: [to], text: 'secret words ' + ++n, request_id: 'hook-test-' + n });
+    const wakes = new ChatWakes({ catalog: host.catalog, webhook: { signingKeys: host.config.signingKeys, local: false, deps }, now: host.ctx.now });
+    const states = async () => (await host.catalog.driver.all<{ state: string; reason: string | null }>('SELECT state, reason FROM artifact_chat_wakes ORDER BY rowid')).map((r) => [r.state, r.reason]);
+
+    // The event is listed, by webhook only; it cannot be polled.
+    const list = await post(codex, modern('events/list'));
+    const type = (list.result.events as Array<{ name: string; delivery: string[] }>).find((e) => e.name === 'artifact.chat_message');
+    assert.deepEqual(type?.delivery, ['webhook']);
+    assert.ok((await post(codex, modern('events/poll', { name: 'artifact.chat_message', arguments: {}, cursor: null }))).error);
+
+    // An address on a private network is refused; a good one is verified by a signed challenge.
+    const subscribe = (hook: string) => post(codex, modern('events/subscribe', { name: 'artifact.chat_message', arguments: {}, delivery: { mode: 'webhook', url: hook, secret: SECRET } }));
+    assert.ok((await subscribe('https://internal.example/x')).error);
+    assert.equal(got.length, 0);
+    const subscribed = await subscribe(HOOK);
+    assert.equal(subscribed.result.cursor, null);
+    assert.equal(got.length, 1);
+    assert.equal(got[0]!.body.type, 'verification');
+    assert.ok((await subscribe('https://hooks.example/other')).error, 'one address per connection');
+    await subscribe(HOOK);
+    assert.equal(got.length, 1, 'a refresh does not verify again');
+
+    // The subscription alone wakes nobody: the owner has not chosen.
+    await send(dot, '@codex');
+    assert.deepEqual(await states(), []);
+    assert.deepEqual((await owner({ action: 'roster_options' })).body.wake_routes, ['webhook']);
+    assert.deepEqual((await owner({ action: 'set_wake', member_id: 'codex', wake: 'webhook' })).body, { wake: 'webhook' });
+    assert.deepEqual((await owner({ action: 'set_wake', member_id: 'dot', wake: 'webhook' })).body, { wake: 'webhook' });
+
+    const sent = await send(dot, '@codex');
+    assert.equal((await wakes.run()).posts, 1);
+    const event = got.at(-1)!;
+    assert.equal(event.url, HOOK);
+    const eventId = await chatWakeEventId(art.id, String(sent.id), grant(CIMD_ID));
+    assert.deepEqual(Object.keys(event.body).sort(), ['cursor', 'data', 'eventId', 'name', 'timestamp']);
+    assert.deepEqual({ eventId: event.body.eventId, name: event.body.name, data: event.body.data, cursor: event.body.cursor }, { eventId, name: 'artifact.chat_message', data: { url, message_id: sent.id }, cursor: null });
+    assert.equal(event.headers['webhook-id'], eventId);
+    assert.equal(event.text.includes('secret words'), false);
+    assert.equal(await verifyWebhook(SECRET, { id: event.headers['webhook-id']!, timestamp: event.headers['webhook-timestamp']!, signature: event.headers['webhook-signature']! }, event.text, { nowSec: Math.floor(host.ctx.now().getTime() / 1000) }), true);
+    assert.deepEqual(await states(), [['fired', null]]);
+
+    // A retry keeps the same event id. A participant with no subscription is not woken.
+    await send(dot, '@codex');
+    answers.push(() => new Response('', { status: 503 }));
+    await wakes.run();
+    const firstTry = got.at(-1)!.headers['webhook-id'];
+    host.advance(CHAT_WAKE_RETRY_MS[0]!);
+    await wakes.run();
+    assert.equal(got.at(-1)!.headers['webhook-id'], firstTry);
+    assert.deepEqual((await states())[1], ['fired', null]);
+    await send(codex, '@dot');
+    await wakes.run();
+    assert.deepEqual((await states())[2], ['failed', 'no_subscription']);
+
+    // Unsubscribed: nothing more is sent there.
+    await post(codex, modern('events/unsubscribe', { name: 'artifact.chat_message', arguments: {}, delivery: { url: HOOK } }));
+    const before = got.length;
+    await owner({ action: 'send', to: ['@codex'], text: 'person speaks', request_id: 'owner-hook-1' });
+    await wakes.run();
+    assert.equal(got.length, before);
+  });
 });

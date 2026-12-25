@@ -275,11 +275,23 @@ export class SiteHub {
     this.#webhooks?.catch(() => undefined);
     if (this.#webhooks) this.events.on('outbox', ({ userId }) => this.#wantWebhooks(userId));
     const chatWake = options.config.chatWake;
-    this.#chatWakes = chatWake
-      ? options.catalog().then(
-          (catalog) => new ChatWakes({ catalog, config: chatWake, ...(options.chatWakeFetch ? { deps: options.chatWakeFetch } : {}), now: options.now ?? (() => new Date(this.#now())), log }),
-        )
-      : null;
+    const chatWebhook = options.mcp?.events?.delivery.includes('webhook')
+      ? { signingKeys: options.config.signingKeys, local: options.mcp.local, deps: options.webhookFetch ?? { fetch: (url: string, init: RequestInit) => fetch(url, init) } }
+      : undefined;
+    this.#chatWakes =
+      chatWake || chatWebhook
+        ? options.catalog().then(
+            (catalog) =>
+              new ChatWakes({
+                catalog,
+                ...(chatWake ? { config: chatWake } : {}),
+                ...(chatWebhook ? { webhook: chatWebhook } : {}),
+                ...(options.chatWakeFetch ? { deps: options.chatWakeFetch } : {}),
+                now: options.now ?? (() => new Date(this.#now())),
+                log,
+              }),
+          )
+        : null;
     this.#chatWakes?.catch(() => undefined);
     if (this.#chatWakes) this.events.on('chat-wake', () => this.#wantChatWakes());
   }

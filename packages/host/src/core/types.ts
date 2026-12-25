@@ -150,6 +150,11 @@ export interface HostConfig {
    * is offered, queued or sent. The token is a secret: it is sent to that URL only and never logged.
    */
   chatWake?: ChatWakeConfig;
+  /**
+   * `OA_MCP_EVENTS` names `webhook`: a connection can subscribe to `artifact.chat_message`, so the owner may choose
+   * the `webhook` route for a chat participant (`mcp/chat-wake.ts`). Set by `parseConfig`.
+   */
+  chatWakeWebhook?: boolean;
   /** The owner-key sign-in secret (`OA_OWNER_KEY`); without it the host generates one and keeps only its hash. */
   ownerKey?: string;
   /** The name the owner-key user is created with (`OA_OWNER_NAME`, default `Owner`). */

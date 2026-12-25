@@ -3,7 +3,6 @@ import { askRequestText, resolveChatRecipients, type ChatParticipant } from '@op
 import { randomId } from '../crypto.ts';
 import { httpError } from '../http.ts';
 import type { AgentPrincipal, SqlDriver } from '../types.ts';
-import { queueChatWakes } from './chat-wake.ts';
 import type { McpStore } from './store.ts';
 
 type Binding = ChatParticipant & { clientId: string; userId: string; grantId: string; wake: string | null };
@@ -190,4 +189,18 @@ export async function directedChat(
   if (row.payload !== fingerprint) throw httpError('conflict', 'That request_id was already used for different content.', { status: 409 });
   if (wakes && row.id === id) wake.queued();
   return { id: row.id, thread_id: row.thread_id, status: 'stored', replayed: row.id !== id };
+}
+
+/**
+ * Lives here, not in chat-wake.ts, so this module does not import the sender (and the webhook code behind it).
+ * The statement `send` adds to its batch: a wake for each recipient of message `id` that the owner lets be woken.
+ */
+export function queueChatWakes(artifactId: string, messageId: string, at: number): { sql: string; params: Array<string | number> } {
+  return {
+    sql: 'INSERT INTO artifact_chat_wakes (message_id, recipient_id, artifact_id, provider, state, attempts, due_at, queued_at) ' +
+      "SELECT d.message_id, d.recipient_id, ?, m.wake, 'queued', 0, ?, ? FROM artifact_chat_deliveries d " +
+      'JOIN artifact_chat_members m ON m.artifact_id = ? AND m.participant_id = d.recipient_id ' +
+      "WHERE d.message_id = ? AND m.wake IS NOT NULL AND m.client_id <> '' ON CONFLICT (message_id, recipient_id) DO NOTHING",
+    params: [artifactId, at, at, artifactId, messageId],
+  };
 }
