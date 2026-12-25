@@ -5,6 +5,8 @@
 export const FIDELITY_FILE = 'fidelity-contract.json';
 const STAGES = ['Blockframe', 'LoFi', 'MidFi', 'HiFi'] as const;
 const LIMIT = 1024 * 1024;
+const utf8Encoder = new TextEncoder();
+const utf8Bytes = (text: string): number => utf8Encoder.encode(text).byteLength;
 type RecordValue = Record<string, unknown>;
 type Stage = typeof STAGES[number];
 type Rule = { id: string; scope: string; anchors: Partial<Record<Stage, string[]>>; kind?: string; kindByStage?: Partial<Record<Stage, string>> };
@@ -18,7 +20,7 @@ const scopes = new Set(['main', 'dialog', 'variant', 'empty']);
 const fail = (message: string): never => { throw new Error(message); };
 
 export function parseFidelityContract(text: string): Contract {
-  if (text.length > LIMIT) fail('Fidelity contract exceeds 1 MiB of text.');
+  if (utf8Bytes(text) > LIMIT) fail('Fidelity contract exceeds 1 MiB of text.');
   const raw: unknown = JSON.parse(text);
   if (!record(raw) || raw.id !== 'FID-003' || ![1, 2, 3].includes(Number(raw.version))) return fail('Expected a supported FID-003 contract.');
   if (!Array.isArray(raw.stages) || raw.stages.join(',') !== STAGES.join(',')) return fail('Expected Blockframe, LoFi, MidFi, HiFi stages.');
@@ -89,15 +91,16 @@ export function checkFidelityContract(files: ReadonlyMap<string, string>): Fidel
   try { canvas = JSON.parse(files.get('canvas.json') ?? 'null'); } catch { canvas = null; }
   if (!record(canvas) || !record(canvas.boards)) { add('canvas.json', 'Missing or invalid board index.'); return findings; }
   const boards = canvas.boards;
-  let total = 0;
+  let total = utf8Bytes(text);
   for (const [name, spec] of Object.entries(contract.screens)) {
     const dims = new Set<string>();
     for (const stage of STAGES) {
       const file = name + '-' + stage + '.dc.html';
       const raw = files.get(file);
       if (raw === undefined) { add(file, 'Required artboard missing.'); continue; }
-      total += raw.length;
-      if (raw.length > LIMIT || total > 16 * LIMIT) { add(file, 'Fidelity input exceeds bounded size limits.'); return findings; }
+      const size = utf8Bytes(raw);
+      total += size;
+      if (size > LIMIT || total > 16 * LIMIT) { add(file, 'Fidelity input exceeds bounded size limits.'); return findings; }
       const board = boards[file];
       const preview = raw.match(/"\$preview"\s*:\s*\{\s*"width"\s*:\s*(\d+)\s*,\s*"height"\s*:\s*(\d+)/);
       if (!record(board) || !preview || Number(preview[1]) !== board.w || Number(preview[2]) !== board.h) add(file, 'Preview and canvas dimensions differ or are missing.');
