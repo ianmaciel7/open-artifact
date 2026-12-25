@@ -137,6 +137,7 @@ test('existing Ask pane sends, receives and marks as received through the real S
     const next = (await call(claude, { action: 'pending' })).deliveries.find(m => m.reply_to === reply.id);
     assert.equal(next.thread_id, root.thread_id);
     await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }));
+    await page.waitForTimeout(300); // The read that follows the send above has been asked for by now.
     const readsWhileHidden = historyReads;
     const queued = await call(claude, { action: 'send', to: ['Ian'], text: 'Recebida com painel aberto', request_id: 'reply-poll-clause', reply_to: root.id });
     assert.equal(queued.thread_id, root.thread_id);
@@ -166,6 +167,29 @@ test('existing Ask pane sends, receives and marks as received through the real S
     await picture.click();
     await page.getByRole('dialog', { name: 'Imagem' }).getByRole('button', { name: 'Fechar' }).click();
     await page.getByRole('dialog', { name: 'Imagem' }).waitFor({ state: 'hidden' });
+    // Own message: a reaction from the menu, then edited, then deleted after a yes.
+    const mine = page.getByTestId('directed-message').filter({ hasText: 'Recebido na mesma conversa' }).last();
+    await mine.click({ button: 'right' });
+    await page.getByRole('button', { name: 'Reagir com 👍' }).click();
+    const chip = mine.getByRole('button', { name: /^👍 1: Você/ });
+    await chip.waitFor();
+    assert.equal(await chip.getAttribute('aria-pressed'), 'true');
+    assert.equal((await call(claude, { action: 'history' })).items.find((m) => m.text.includes('Recebido na mesma conversa')).reactions[0].emoji, '👍');
+    await chip.click();
+    await chip.waitFor({ state: 'hidden' });
+    await mine.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Editar' }).click();
+    assert.equal(await input.inputValue(), '@Claude Recebido na mesma conversa');
+    await input.fill('@Claude Recebido e corrigido');
+    await input.press('Enter');
+    const edited = page.getByTestId('directed-message').filter({ hasText: 'Recebido e corrigido' }).last();
+    await edited.getByText('(editada)').waitFor();
+    assert.equal(await input.inputValue(), '');
+    await edited.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Apagar' }).click();
+    await page.getByRole('alertdialog', { name: 'Apagar mensagem' }).getByRole('button', { name: 'Apagar' }).click();
+    await page.getByText('Recebido e corrigido').waitFor({ state: 'hidden' });
+    await page.getByText('Mensagem apagada', { exact: true }).first().waitFor();
     await input.fill('Pedido sem destinatário');
     await page.getByRole('button', { name: /send/i }).last().click();
     assert.equal(fallback, 1);

@@ -156,3 +156,10 @@ test('a picture is drawn no larger than it is, and keeps its shape when it shrin
   assert.deepEqual(fitWithin(10, 4000, 1600), { width: 4, height: 1600 });
   assert.deepEqual(fitWithin(0, 0, 1600), { width: 1, height: 1 });
 });
+
+test('a reaction names who chose it, the reader first as "Você"', async () => {
+  const { reactionNames, QUICK_REACTIONS } = await import('../src/shell/directed-chat.ts');
+  const roster = { self: 'me', participants: [{ id: 'me', alias: 'Ian', label: 'Ian' }, { id: 'c', alias: 'Claude', label: 'Claude' }] } as never;
+  assert.equal(reactionNames(['me', 'c', 'gone'], roster), 'Você, Claude, Alguém');
+  assert.equal(QUICK_REACTIONS.length, 6);
+});

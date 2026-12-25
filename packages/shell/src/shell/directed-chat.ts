@@ -6,6 +6,9 @@ export type ChatMessage = {
   id: string; thread_id: string; reply_to: string | null; sender_id: string; sender_label?: string | null; text: string; sent_at: string;
   receipts: Array<{ recipient_id: string; ack_at: string | null }>;
   images?: Array<{ id: string; type: string; bytes: number; width: number | null; height: number | null }>;
+  reactions?: Array<{ emoji: string; by: string[] }>;
+  edited_at?: string;
+  deleted_at?: string;
 };
 export class DirectedChatError extends Error {
   readonly status: number;
@@ -163,4 +166,12 @@ export function continuesRun(before: ChatMessage | undefined, message: ChatMessa
   if (!before || before.sender_id !== message.sender_id || message.reply_to) return false;
   const gap = new Date(message.sent_at).getTime() - new Date(before.sent_at).getTime();
   return gap >= 0 && gap < 5 * 60_000 && dayKey(before.sent_at) === dayKey(message.sent_at);
+}
+
+/** The reactions offered first, as in the chat apps people know. */
+export const QUICK_REACTIONS = ['👍', '❤️', '😂', '🎉', '👀', '✅'] as const;
+
+/** Who reacted with one emoji, for its label: "Você, Claude". */
+export function reactionNames(by: readonly string[], roster: ChatRoster): string {
+  return by.map((id) => (id === roster.self ? 'Você' : roster.participants.find((p) => p.id === id)?.label ?? 'Alguém')).join(', ');
 }

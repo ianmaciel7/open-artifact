@@ -19,7 +19,7 @@
  * artifact there with what is in the box (`move`). So a request is never stuck with a session that is gone.
  */
 
-import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, ImagePlus, MoreHorizontal, Send, Users, X } from 'lucide-react';
+import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, ImagePlus, MoreHorizontal, Pencil, Send, SmilePlus, Trash2, Users, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
@@ -31,6 +31,7 @@ import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
 import { clearDraft, leaveDraft, moveDraft, requestKey, takeDraft } from '../ask-draft.ts';
 import { DirectedChatError, applyChatMention, chatRequest, chatTimeline, clockTime, continuesRun, dayKey, dayLabel, defaultAlias, directedRoute, excerpt, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, receiptLine, showsDirectedChat, unreceivedIds, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
+import { QUICK_REACTIONS, reactionNames } from '../directed-chat.ts';
 import { CHAT_IMAGES_PER_MESSAGE, chatImageSource, uploadChatImage, type ChatImage } from '../chat-image.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
@@ -462,6 +463,26 @@ export function AskPane() {
     setPictures((prev) => prev.filter((p) => p.id !== id));
     void chatRequest(boot.id, 'drop_image', { image_id: id }).catch(() => undefined);
   };
+  /** The own message whose words are in the box to be changed, and the one waiting for a yes to be deleted. */
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const [deleting, setDeleting] = useState<ChatMessage | null>(null);
+  const react = (message: ChatMessage, emoji: string): void => {
+    const mine = !!roster && !!message.reactions?.some((r) => r.emoji === emoji && r.by.includes(roster.self));
+    chatRequest(boot.id, 'react', { message_id: message.id, emoji, ...(mine ? { remove: true } : {}) })
+      .then(() => setReload((n) => n + 1), () => setChatStatus('Não foi possível reagir. Tente de novo.'));
+  };
+  const startEdit = (message: ChatMessage): void => {
+    setEditing(message); setDeleting(null); setText(message.text);
+    requestAnimationFrame(() => input.current?.focus());
+  };
+  const stopEdit = (): void => { setEditing(null); setText(''); };
+  const confirmDelete = (): void => {
+    if (!deleting) return;
+    const id = deleting.id;
+    setDeleting(null);
+    chatRequest(boot.id, 'delete', { message_id: id })
+      .then(() => { setChatStatus('Mensagem apagada.'); setReload((n) => n + 1); }, () => setChatStatus('Não foi possível apagar. Tente de novo.'));
+  };
   const [rowMenu, setRowMenu] = useState<{ message: ChatMessage; x: number; y: number } | null>(null);
   const aliasOf = (id: string): string | undefined => roster?.participants.find((p) => p.id === id)?.alias;
   /** Starts (or adds) a mention of one participant in the box. */
@@ -482,7 +503,8 @@ export function AskPane() {
   const tooLong = utf8Bytes(trimmed) > MAX_ASK_BYTES;
   const { directed, destinations } = directedRoute(trimmed, roster, { available: directedAvailable, held, replying: replyTo !== null });
   // A directed message may be pictures alone; nothing is sent while one is still uploading.
-  const canSend = !busy && !uploading && (trimmed !== '' || (directed && pictures.length > 0)) && !tooLong && (!directed || !!destinations?.length);
+  const canSend = editing ? !busy && trimmed !== '' && !tooLong && trimmed !== editing.text.trim()
+    : !busy && !uploading && (trimmed !== '' || (directed && pictures.length > 0)) && !tooLong && (!directed || !!destinations?.length);
   const prefix = directedAvailable && menu ? mentionPrefix(text, cursor) : null;
   const suggestions = prefix === null || !roster ? [] : roster.participants
     .filter((p) => p.id !== roster.self && (p.alias.toLowerCase().startsWith(prefix.toLowerCase()) || p.label.toLowerCase().startsWith(prefix.toLowerCase())))
@@ -516,7 +538,11 @@ export function AskPane() {
     if (!canSend || draft.getState().busy) return;
     draft.setState({ busy: true });
     try {
-      if (directed && destinations?.length) {
+      if (editing) {
+        await chatRequest(boot.id, 'edit', { message_id: editing.id, text: trimmed });
+        setChatStatus('Mensagem editada.');
+        setEditing(null); setText(''); setReload((n) => n + 1);
+      } else if (directed && destinations?.length) {
         const signature = JSON.stringify([boot.id, trimmed, destinations, replyTo?.id, pictures.map((p) => p.id)]);
         const out = await chatRequest<{ status: string }>(boot.id, 'send', {
           to: destinations, text: trimmed, request_id: requestKey(draft, signature), ...(replyTo ? { reply_to: replyTo.id } : {}),
@@ -527,7 +553,7 @@ export function AskPane() {
         clearDraft(draft); setPictures([]); setReload((n) => n + 1);
       } else if (await ask(text, agent)) setText('');
     } catch {
-      setChatStatus('Envio não confirmado. Tente novamente sem mudar o texto para evitar duplicação.');
+      setChatStatus(editing ? 'Não foi possível editar. Tente de novo.' : 'Envio não confirmado. Tente novamente sem mudar o texto para evitar duplicação.');
     } finally {
       draft.setState({ busy: false });
     }
@@ -602,7 +628,8 @@ export function AskPane() {
             const firstNew = message.id === firstNewId;
             const run = !newDay && !firstNew && continuesRun(before, message);
             const name = self ? 'Você' : nameOf(message);
-            const receipts = self ? receiptLine(message, roster) : '';
+            const gone = !!message.deleted_at;
+            const receipts = self && !gone ? receiptLine(message, roster) : '';
             return (
               <Fragment key={message.id}>
                 {newDay ? <li role="separator" className="mb-1 mt-3 flex items-center gap-2 text-[11px] text-fg-subtle first:mt-0">
@@ -611,7 +638,7 @@ export function AskPane() {
                 {firstNew ? <li role="separator" className="my-1 flex items-center gap-2 text-[11px] font-medium text-accent">
                   <span className="h-px flex-1 bg-accent opacity-40" />Novas
                 </li> : null}
-                <li data-testid="directed-message" onContextMenu={(event) => { event.preventDefault(); setRowMenu({ message, x: event.clientX, y: event.clientY }); }}
+                <li data-testid="directed-message" onContextMenu={(event) => { if (gone) return; event.preventDefault(); setRowMenu({ message, x: event.clientX, y: event.clientY }); }}
                   className={cn('group relative -mx-2 flex gap-2.5 rounded-lg px-2 text-[13px] transition-colors duration-100 hover:bg-hover focus-within:bg-hover motion-safe:animate-[oa-rise_180ms_ease-out]', rowMenu?.message.id === message.id && 'bg-hover', run ? 'py-0.5' : 'mt-2 py-1')}>
                   {run ? <span className="w-6 shrink-0" /> : <span className="pt-0.5"><ChatAvatar at={placeOf(message.sender_id)} name={self ? ownName || name : name} agent={!self} /></span>}
                   <div className="min-w-0 flex-1">
@@ -623,9 +650,23 @@ export function AskPane() {
                       <CornerUpLeft aria-hidden className="size-3 shrink-0" />
                       <span className="min-w-0 truncate">{parent ? `${nameOf(parent)}: ${excerpt(parent.text) || 'Imagem'}` : 'Resposta'}</span>
                     </div> : null}
-                    {message.text ? <div className="whitespace-pre-wrap break-words leading-relaxed text-fg">{message.text}</div> : null}
+                    {gone ? <div className="italic leading-relaxed text-fg-subtle">Mensagem apagada</div> : null}
+                    {message.text ? <div className="whitespace-pre-wrap break-words leading-relaxed text-fg">{message.text}
+                      {message.edited_at ? <span className="ml-1 text-[11px] text-fg-subtle" title={'Editada em ' + new Date(message.edited_at).toLocaleString('pt-BR')}>(editada)</span> : null}
+                    </div> : null}
                     {message.images?.length ? <div className="mt-1 flex flex-wrap gap-1.5">
                       {message.images.map((image) => <ChatPicture key={image.id} artifactId={boot.id} image={image} />)}
+                    </div> : null}
+                    {message.reactions?.length ? <div className="mt-1 flex flex-wrap gap-1">
+                      {message.reactions.map((r) => {
+                        const mine = r.by.includes(roster.self);
+                        const who = reactionNames(r.by, roster);
+                        return <button key={r.emoji} type="button" aria-pressed={mine} title={who} aria-label={`${r.emoji} ${r.by.length}: ${who}`} onClick={() => react(message, r.emoji)}
+                          className={cn('flex h-6 items-center gap-1 rounded-full border px-1.5 text-xs transition-[transform,background-color,border-color] duration-100 active:scale-95 motion-safe:animate-[oa-rise_160ms_ease-out] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
+                            mine ? 'border-accent bg-accent/10 text-fg' : 'border-line bg-surface text-fg-muted hover:bg-hover')}>
+                          <span aria-hidden>{r.emoji}</span><span className="tabular-nums">{r.by.length}</span>
+                        </button>;
+                      })}
                     </div> : null}
                     {receipts ? <div className="mt-0.5 flex items-center gap-1 text-fg-subtle" title={receipts}>
                       <span className="sr-only">{receipts}</span>
@@ -636,11 +677,13 @@ export function AskPane() {
                       })}
                     </div> : null}
                   </div>
-                  <div className="absolute right-1 top-1 flex rounded-control bg-surface opacity-0 shadow-sm transition-opacity duration-100 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+                  {gone ? null : <div className="absolute right-1 top-1 flex rounded-control bg-surface opacity-0 shadow-sm transition-opacity duration-100 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+                    <IconButton size="sm" label="Reagir" aria-haspopup="menu" icon={<SmilePlus className="size-3.5" />}
+                      onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setRowMenu({ message, x: box.left, y: box.bottom }); }} />
                     {!self && from ? <IconButton size="sm" label="Responder" icon={<CornerUpLeft className="size-3.5" />} disabled={busy} onClick={() => startReply(message)} /> : null}
                     <IconButton size="sm" label="Mais ações" aria-haspopup="menu" icon={<MoreHorizontal className="size-3.5" />}
                       onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setRowMenu({ message, x: box.left, y: box.bottom }); }} />
-                  </div>
+                  </div>}
                 </li>
               </Fragment>
             );
@@ -648,11 +691,21 @@ export function AskPane() {
         </ol>
         {/* One menu for the rows: a right-click on a message, or its "more" button, opens it there. */}
         <Menu open={!!rowMenu} onOpenChange={(open) => { if (!open) setRowMenu(null); }} trigger={<span aria-hidden className="pointer-events-none fixed size-0" />} {...(rowMenu ? { at: { x: rowMenu.x, y: rowMenu.y } } : {})}>
+          {rowMenu ? <div role="group" aria-label="Reagir" className="flex gap-0.5 px-1 pb-1">
+            {QUICK_REACTIONS.map((emoji) => <button key={emoji} type="button" aria-label={'Reagir com ' + emoji}
+              aria-pressed={!!rowMenu.message.reactions?.some((r) => r.emoji === emoji && r.by.includes(roster?.self ?? ''))}
+              onClick={() => { react(rowMenu.message, emoji); setRowMenu(null); }}
+              className="grid size-8 place-items-center rounded-control text-base transition-transform duration-100 hover:bg-hover hover:scale-110 active:scale-95 aria-pressed:bg-accent/10 focus-visible:outline-2 focus-visible:outline-accent">{emoji}</button>)}
+          </div> : null}
           {rowMenu && rowMenu.message.sender_id !== roster?.self && roster?.participants.some((p) => p.id === rowMenu.message.sender_id)
             ? <MenuItem icon={<CornerUpLeft className="size-4" />} disabled={busy} onSelect={() => startReply(rowMenu.message)}>Responder</MenuItem> : null}
           {rowMenu && rowMenu.message.sender_id !== roster?.self && aliasOf(rowMenu.message.sender_id)
             ? <MenuItem icon={<AtSign className="size-4" />} disabled={busy} onSelect={() => mention(aliasOf(rowMenu.message.sender_id)!)}>Mencionar @{aliasOf(rowMenu.message.sender_id)}</MenuItem> : null}
           <MenuItem icon={<Copy className="size-4" />} onSelect={() => { if (rowMenu) void copyText(rowMenu.message.text).then(() => setChatStatus('Texto copiado.')); }}>Copiar texto</MenuItem>
+          {rowMenu && rowMenu.message.sender_id === roster?.self && rowMenu.message.text
+            ? <MenuItem icon={<Pencil className="size-4" />} disabled={busy} onSelect={() => startEdit(rowMenu.message)}>Editar</MenuItem> : null}
+          {rowMenu && rowMenu.message.sender_id === roster?.self
+            ? <MenuItem icon={<Trash2 className="size-4" />} onSelect={() => { setDeleting(rowMenu.message); setEditing(null); }}>Apagar</MenuItem> : null}
         </Menu>
         <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
           {fresh.size > 0 ? (fresh.size === 1 ? '1 mensagem nova' : fresh.size + ' mensagens novas') : ''}
@@ -665,6 +718,16 @@ export function AskPane() {
             send();
           }}
         >
+          {deleting ? <div role="alertdialog" aria-label="Apagar mensagem" className="mb-1.5 flex items-center gap-1.5 rounded-lg bg-surface-2 py-1 pl-2.5 pr-1 text-xs text-fg motion-safe:animate-[oa-rise_160ms_ease-out]">
+            <span className="min-w-0 flex-1 truncate">Apagar "{excerpt(deleting.text, 36) || 'imagem'}"? Não dá para desfazer.</span>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setDeleting(null)}>Cancelar</Button>
+            <Button type="button" size="sm" variant="danger" autoFocus onClick={confirmDelete}>Apagar</Button>
+          </div> : null}
+          {editing ? <div className="mb-1.5 flex items-center gap-1 rounded-lg bg-surface-2 py-0.5 pl-2.5 pr-0.5 text-xs text-fg-muted motion-safe:animate-[oa-rise_160ms_ease-out]">
+            <Pencil aria-hidden className="size-3 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">Editando mensagem</span>
+            <IconButton size="sm" label="Cancelar edição" icon={<X className="size-3.5" />} onClick={stopEdit} />
+          </div> : null}
           {replyTo ? <div className="mb-1.5 flex items-center gap-1 rounded-lg bg-surface-2 py-0.5 pl-2.5 pr-0.5 text-xs text-fg-muted">
             <span className="min-w-0 flex-1 truncate">Respondendo a {nameOf(replyTo)}: {excerpt(replyTo.text) || 'Imagem'}</span>
             <IconButton size="sm" noTooltip label="Sair da resposta encadeada" icon={<X className="size-3.5" />} onClick={() => { setReplyTo(null); input.current?.focus(); }} />
