@@ -15,12 +15,12 @@ function spyAbortSignal(): {
   const realRemove = signal.removeEventListener.bind(signal);
   const added: Array<EventListenerOrEventListenerObject> = [];
   const removed: Array<EventListenerOrEventListenerObject> = [];
-  signal.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
-    if (type === 'abort' && listener) added.push(listener);
+  signal.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+    if (type === 'abort') added.push(listener);
     realAdd(type, listener, options);
   }) as typeof signal.addEventListener;
-  signal.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions) => {
-    if (type === 'abort' && listener) removed.push(listener);
+  signal.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+    if (type === 'abort') removed.push(listener);
     realRemove(type, listener, options);
   }) as typeof signal.removeEventListener;
   return { controller, added, removed };
