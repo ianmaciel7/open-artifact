@@ -130,7 +130,11 @@ export function createDraftPatch(root: HTMLElement, session: string, base: strin
       if (o.kind === 'color' && (!latest || view.getComputedStyle(node).getPropertyValue(o.property) !== latest)) {
         // An author stylesheet can still win (e.g. !important). Restore the exact source attribute,
         // including its absence, instead of leaving an empty or reserialized style on a rejected operation.
-        if (styleBefore === null) node.removeAttribute('style');
+        if (styleBefore === null) {
+          // Flush the pending CSSOM attribute serialization before removing the attribute.
+          node.getAttribute('style');
+          node.removeAttribute('style');
+        }
         else node.setAttribute('style', styleBefore);
         return 'conflict';
       }
