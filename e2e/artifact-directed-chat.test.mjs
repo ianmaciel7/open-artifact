@@ -55,7 +55,7 @@ test('existing Ask pane sends, receives and marks as received through the real S
       const body = r.request().postDataJSON();
       if (body.action === 'history') historyReads++;
       if (body.action === 'ack') acks++;
-      const response = await host.fetch(url.pathname, { cookie, origin: APP, body });
+      const response = await host.fetch(url.pathname + url.search, { cookie, origin: APP, body });
       if (body.action === 'send' && ++sendAttempts === 1) {
         assert.equal(response.status, 200);
         return r.abort('failed'); // Commit succeeded but the response was lost.
@@ -155,6 +155,17 @@ test('existing Ask pane sends, receives and marks as received through the real S
     assert.equal(await input.inputValue(), '@');
     await page.getByRole('list', { name: 'Sugestões de menção' }).getByRole('button', { name: /@Dot/ }).click();
     assert.match(await input.inputValue(), /^@Dot\s$/);
+    // A picture is attached, shown before sending, sent with the mention, and opens whole from the message.
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+    await page.locator('input[type=file]').setInputFiles({ name: 'tela.png', mimeType: 'image/png', buffer: png });
+    await page.getByRole('button', { name: 'Remover imagem' }).waitFor();
+    await page.getByRole('button', { name: 'Enviar para mencionados' }).click();
+    await page.getByRole('button', { name: 'Remover imagem' }).waitFor({ state: 'hidden' });
+    const picture = page.getByTestId('directed-message').last().getByRole('button', { name: 'Abrir imagem' });
+    await picture.locator('img').waitFor();
+    await picture.click();
+    await page.getByRole('dialog', { name: 'Imagem' }).getByRole('button', { name: 'Fechar' }).click();
+    await page.getByRole('dialog', { name: 'Imagem' }).waitFor({ state: 'hidden' });
     await input.fill('Pedido sem destinatário');
     await page.getByRole('button', { name: /send/i }).last().click();
     assert.equal(fallback, 1);

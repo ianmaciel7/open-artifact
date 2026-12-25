@@ -19,7 +19,7 @@
  * artifact there with what is in the box (`move`). So a request is never stuck with a session that is gone.
  */
 
-import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, MoreHorizontal, Send, Users, X } from 'lucide-react';
+import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, ImagePlus, MoreHorizontal, Send, Users, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
@@ -31,6 +31,7 @@ import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
 import { clearDraft, leaveDraft, moveDraft, requestKey, takeDraft } from '../ask-draft.ts';
 import { DirectedChatError, applyChatMention, chatRequest, chatTimeline, clockTime, continuesRun, dayKey, dayLabel, defaultAlias, directedRoute, excerpt, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, receiptLine, showsDirectedChat, unreceivedIds, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
+import { CHAT_IMAGES_PER_MESSAGE, chatImageSource, uploadChatImage, type ChatImage } from '../chat-image.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
 import { PEER_COLORS, inkOnColor, peerColorOf, peerInitials, takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
@@ -131,6 +132,37 @@ function ChatAvatar({ at, name, small, faded, agent }: { at: number; name: strin
     <span aria-hidden className={cn('inline-flex shrink-0 select-none items-center justify-center font-semibold', agent ? (small ? 'rounded-[3px]' : 'rounded-md') : 'rounded-full', small ? 'size-3.5 text-[8px]' : 'size-6 text-[10px]', faded && 'opacity-35')}
       style={{ background: color, color: inkOnColor(color) }}>
       {small ? peerInitials(name).slice(0, 1) : peerInitials(name)}
+    </span>
+  );
+}
+
+/** One image of a message: a thumbnail that opens the picture whole. */
+function ChatPicture({ artifactId, image, onRemove }: { artifactId: string; image: ChatImage; onRemove?: () => void }) {
+  const [source, setSource] = useState('');
+  const [failed, setFailed] = useState(false);
+  const whole = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    let live = true;
+    chatImageSource(artifactId, image.id).then((next) => { if (live) setSource(next); }, () => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [artifactId, image.id]);
+  const ratio = image.width && image.height ? image.width / image.height : 4 / 3;
+  const small = !!onRemove;
+  return (
+    <span className="relative inline-block">
+      <button type="button" disabled={!source} aria-label="Abrir imagem" onClick={() => whole.current?.showModal()}
+        className={cn('block overflow-hidden rounded-lg border border-line bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent', small ? 'size-14' : 'max-w-full')}
+        style={small ? undefined : { height: 132, aspectRatio: String(Math.min(2.2, Math.max(0.6, ratio))) }}>
+        {source ? <img src={source} alt="" className="size-full object-cover motion-safe:animate-[oa-rise_180ms_ease-out]" />
+          : <span className="grid size-full place-items-center text-[11px] text-fg-subtle">{failed ? 'Imagem indisponível' : ''}</span>}
+      </button>
+      {onRemove ? <IconButton size="sm" noTooltip label="Remover imagem" icon={<X className="size-3" />} onClick={onRemove}
+        className="absolute -right-1.5 -top-1.5 size-5 rounded-full border border-line bg-surface shadow-sm" /> : null}
+      <dialog ref={whole} aria-label="Imagem" onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
+        className="m-auto max-h-[92vh] max-w-[92vw] overflow-visible border-0 bg-transparent p-0 backdrop:bg-black/60">
+        {source ? <img src={source} alt="" className="block max-h-[88vh] max-w-[92vw] rounded-lg" /> : null}
+        <form method="dialog" className="absolute right-2 top-2"><Button type="submit" size="sm" variant="soft">Fechar</Button></form>
+      </dialog>
     </span>
   );
 }
@@ -409,6 +441,27 @@ export function AskPane() {
   const firstNewId = chat.find((m) => m.sender_id !== roster?.self && (fresh.has(m.id) || unreceived.includes(m.id)))?.id;
   const nameOf = (message: ChatMessage): string =>
     message.sender_id === roster?.self ? 'Você' : message.sender_label ?? roster?.participants.find((p) => p.id === message.sender_id)?.label ?? 'Participante';
+  /** Pictures uploaded for the message being written. */
+  const [pictures, setPictures] = useState<ChatImage[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const filePick = useRef<HTMLInputElement>(null);
+  const addPictures = (files: Iterable<File>): void => {
+    const artifactId = boot.id;
+    const room = CHAT_IMAGES_PER_MESSAGE - pictures.length - uploading;
+    const chosen = [...files].filter((file) => file.type.startsWith('image/'));
+    if (chosen.length > room) setChatStatus('Cada mensagem leva até ' + CHAT_IMAGES_PER_MESSAGE + ' imagens.');
+    for (const file of chosen.slice(0, Math.max(0, room))) {
+      setUploading((n) => n + 1);
+      uploadChatImage(artifactId, file).then(
+        (image) => { if (useShell.getState().boot?.id === artifactId) setPictures((prev) => [...prev, image]); },
+        () => setChatStatus('Não foi possível enviar a imagem. Use PNG, JPEG, WebP ou GIF.'),
+      ).finally(() => setUploading((n) => n - 1));
+    }
+  };
+  const removePicture = (id: string): void => {
+    setPictures((prev) => prev.filter((p) => p.id !== id));
+    void chatRequest(boot.id, 'drop_image', { image_id: id }).catch(() => undefined);
+  };
   const [rowMenu, setRowMenu] = useState<{ message: ChatMessage; x: number; y: number } | null>(null);
   const aliasOf = (id: string): string | undefined => roster?.participants.find((p) => p.id === id)?.alias;
   /** Starts (or adds) a mention of one participant in the box. */
@@ -428,7 +481,8 @@ export function AskPane() {
   const trimmed = text.trim();
   const tooLong = utf8Bytes(trimmed) > MAX_ASK_BYTES;
   const { directed, destinations } = directedRoute(trimmed, roster, { available: directedAvailable, held, replying: replyTo !== null });
-  const canSend = !busy && trimmed !== '' && !tooLong && (!directed || !!destinations?.length);
+  // A directed message may be pictures alone; nothing is sent while one is still uploading.
+  const canSend = !busy && !uploading && (trimmed !== '' || (directed && pictures.length > 0)) && !tooLong && (!directed || !!destinations?.length);
   const prefix = directedAvailable && menu ? mentionPrefix(text, cursor) : null;
   const suggestions = prefix === null || !roster ? [] : roster.participants
     .filter((p) => p.id !== roster.self && (p.alias.toLowerCase().startsWith(prefix.toLowerCase()) || p.label.toLowerCase().startsWith(prefix.toLowerCase())))
@@ -463,13 +517,14 @@ export function AskPane() {
     draft.setState({ busy: true });
     try {
       if (directed && destinations?.length) {
-        const signature = JSON.stringify([boot.id, trimmed, destinations, replyTo?.id]);
+        const signature = JSON.stringify([boot.id, trimmed, destinations, replyTo?.id, pictures.map((p) => p.id)]);
         const out = await chatRequest<{ status: string }>(boot.id, 'send', {
           to: destinations, text: trimmed, request_id: requestKey(draft, signature), ...(replyTo ? { reply_to: replyTo.id } : {}),
+          ...(pictures.length ? { images: pictures.map((p) => p.id) } : {}),
         });
         if (out.status !== 'stored') throw new Error('Unconfirmed send');
         setChatStatus('Mensagem gravada. Cada agente a recebe quando ler o chat.');
-        clearDraft(draft); setReload((n) => n + 1);
+        clearDraft(draft); setPictures([]); setReload((n) => n + 1);
       } else if (await ask(text, agent)) setText('');
     } catch {
       setChatStatus('Envio não confirmado. Tente novamente sem mudar o texto para evitar duplicação.');
@@ -566,9 +621,12 @@ export function AskPane() {
                     </div>}
                     {message.reply_to && message.reply_to !== before?.id ? <div className="flex items-center gap-1 truncate text-[11px] text-fg-muted">
                       <CornerUpLeft aria-hidden className="size-3 shrink-0" />
-                      <span className="min-w-0 truncate">{parent ? `${nameOf(parent)}: ${excerpt(parent.text)}` : 'Resposta'}</span>
+                      <span className="min-w-0 truncate">{parent ? `${nameOf(parent)}: ${excerpt(parent.text) || 'Imagem'}` : 'Resposta'}</span>
                     </div> : null}
-                    <div className="whitespace-pre-wrap break-words leading-relaxed text-fg">{message.text}</div>
+                    {message.text ? <div className="whitespace-pre-wrap break-words leading-relaxed text-fg">{message.text}</div> : null}
+                    {message.images?.length ? <div className="mt-1 flex flex-wrap gap-1.5">
+                      {message.images.map((image) => <ChatPicture key={image.id} artifactId={boot.id} image={image} />)}
+                    </div> : null}
                     {receipts ? <div className="mt-0.5 flex items-center gap-1 text-fg-subtle" title={receipts}>
                       <span className="sr-only">{receipts}</span>
                       {message.receipts.some((r) => r.ack_at) ? <Check aria-hidden className="size-3" /> : <Clock aria-hidden className="size-3" />}
@@ -608,10 +666,16 @@ export function AskPane() {
           }}
         >
           {replyTo ? <div className="mb-1.5 flex items-center gap-1 rounded-lg bg-surface-2 py-0.5 pl-2.5 pr-0.5 text-xs text-fg-muted">
-            <span className="min-w-0 flex-1 truncate">Respondendo a {nameOf(replyTo)}: {excerpt(replyTo.text)}</span>
+            <span className="min-w-0 flex-1 truncate">Respondendo a {nameOf(replyTo)}: {excerpt(replyTo.text) || 'Imagem'}</span>
             <IconButton size="sm" noTooltip label="Sair da resposta encadeada" icon={<X className="size-3.5" />} onClick={() => { setReplyTo(null); input.current?.focus(); }} />
           </div> : null}
-          <div className={chatEnabled ? 'rounded-xl border border-line bg-surface-2 focus-within:border-accent' : undefined}>
+          <div className={chatEnabled ? 'rounded-xl border border-line bg-surface-2 focus-within:border-accent' : undefined}
+            onDragOver={chatEnabled ? (event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); } : undefined}
+            onDrop={chatEnabled ? (event) => { if (event.dataTransfer.files.length) { event.preventDefault(); addPictures(event.dataTransfer.files); } } : undefined}>
+          {chatEnabled && (pictures.length || uploading) ? <div className="flex flex-wrap gap-2 px-3 pt-3">
+            {pictures.map((image) => <ChatPicture key={image.id} artifactId={boot.id} image={image} onRemove={() => removePicture(image.id)} />)}
+            {uploading ? <span role="status" className="grid h-14 place-items-center px-1 text-[11px] text-fg-muted">Enviando imagem…</span> : null}
+          </div> : null}
           <textarea
             ref={input}
             rows={chatEnabled ? 1 : 3}
@@ -624,6 +688,10 @@ export function AskPane() {
             readOnly={busy && (directed || keeps)}
             onChange={(event) => { setText(event.target.value); setCursor(event.target.selectionStart); setMenu(true); setChatStatus(''); }}
             onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
+            onPaste={chatEnabled ? (event) => {
+              const files = [...event.clipboardData.files].filter((file) => file.type.startsWith('image/'));
+              if (files.length) { event.preventDefault(); addPictures(files); }
+            } : undefined}
             onKeyDown={(event) => {
               if (event.key === 'Escape' && suggestions.length && !isComposingKey(event.nativeEvent)) { event.preventDefault(); setMenu(false); return; }
               if (event.key === 'ArrowDown' && suggestions.length && !isComposingKey(event.nativeEvent)) {
@@ -648,6 +716,10 @@ export function AskPane() {
               setText(next); setCursor(caret); setMenu(true); setChatStatus('');
               requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(caret, caret); });
             }} />
+            <IconButton size="md" label="Anexar imagem" icon={<ImagePlus className="size-4" />} disabled={busy || pictures.length + uploading >= CHAT_IMAGES_PER_MESSAGE}
+              onClick={() => filePick.current?.click()} />
+            <input ref={filePick} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden tabIndex={-1}
+              onChange={(event) => { if (event.target.files) addPictures(event.target.files); event.target.value = ''; }} />
             <span className="flex-1" />
             <IconButton type="submit" size="md" label={directed ? 'Enviar para mencionados' : sendLabel} icon={<ArrowUp className="size-4" />} disabled={!canSend}
               className="rounded-full bg-accent text-white hover:bg-accent hover:text-white hover:opacity-90 disabled:bg-hover disabled:text-fg-subtle disabled:opacity-100" />

@@ -5,13 +5,15 @@ export type ChatRoster = { self: string; participants: ChatPerson[] };
 export type ChatMessage = {
   id: string; thread_id: string; reply_to: string | null; sender_id: string; sender_label?: string | null; text: string; sent_at: string;
   receipts: Array<{ recipient_id: string; ack_at: string | null }>;
+  images?: Array<{ id: string; type: string; bytes: number; width: number | null; height: number | null }>;
 };
 export class DirectedChatError extends Error {
   readonly status: number;
   constructor(status: number) { super('Directed chat request failed (' + status + ').'); this.status = status; }
 }
 export async function chatRequest<T>(id: string, action: string, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(directedChatPath, {
+  // An image upload is the one large body: the host takes it at its own address.
+  const response = await fetch(action === 'upload_image' ? directedChatPath + '?upload=image' : directedChatPath, {
     method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ...args, id, action }), ...(signal ? { signal } : {}),
   });

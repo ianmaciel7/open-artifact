@@ -148,3 +148,11 @@ test('the conversation groups a run of messages and names its days', async () =>
   assert.notEqual(dayKey(new Date(2026, 5, 1).getTime()), dayKey(now.getTime()));
   assert.match(clockTime(new Date(2026, 5, 1, 9, 5).getTime()), /^09:05$/);
 });
+
+test('a picture is drawn no larger than it is, and keeps its shape when it shrinks', async () => {
+  const { fitWithin } = await import('../src/shell/chat-image.ts');
+  assert.deepEqual(fitWithin(800, 600, 1600), { width: 800, height: 600 });
+  assert.deepEqual(fitWithin(3200, 1600, 1600), { width: 1600, height: 800 });
+  assert.deepEqual(fitWithin(10, 4000, 1600), { width: 4, height: 1600 });
+  assert.deepEqual(fitWithin(0, 0, 1600), { width: 1, height: 1 });
+});

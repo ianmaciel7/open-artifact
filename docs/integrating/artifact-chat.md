@@ -41,6 +41,23 @@ with @aliases, or a reply in progress, stays in the box unsent rather than going
 to the ordinary Chat channel; remove the leading @aliases and leave the reply to
 ask the owner's agent instead.
 
+### Images
+
+A directed message can carry up to four images. In the pane the owner pastes
+one, drops one on the message box, or picks one with **Attach image**; each
+shows as a thumbnail that can be removed before sending, and a message may be
+images alone. The browser redraws a picture larger than 1 MiB smaller (WebP,
+at most 1600 pixels on its longest side) before it is uploaded. In the
+conversation an image opens whole on a click. `pending` and `history` list a
+message's images as `{id, type, bytes, width, height}`; the bytes come from
+`image`.
+
+The host keeps the bytes in its catalog. It accepts PNG, JPEG, WebP and GIF by
+their content, not by a declared type, and limits one artifact to 200 images
+and one participant to 8 uploads not yet sent; an unsent upload is removed
+after 24 hours. An upload can go in one message only, and only its uploader
+can send it.
+
 ## Remote MCP agent instructions
 
 Use the authenticated Open Artifacts MCP connection; do not paste credentials
@@ -50,10 +67,13 @@ into chat or transfer another agent's connection. The tool name is
 | Action | Arguments in addition to `action` and `url` | Result |
 | --- | --- | --- |
 | `participants` | none | Your participant ID and the enabled roster |
-| `send` | `to` alias array, `text`, `request_id`, optional `reply_to` | Stored message and thread IDs |
+| `send` | `to` alias array, `text`, `request_id`, optional `reply_to`, optional `images` (up to 4 IDs from `upload_image`; `text` may then be empty) | Stored message and thread IDs |
 | `pending` | none | Up to 50 unacknowledged deliveries, oldest first; reading does not consume them |
 | `ack` | `message_id` | Acknowledgment by this recipient only |
 | `history` | none | Up to 80 recent visible messages and applicable receipts |
+| `upload_image` | `data` (base64 PNG, JPEG, WebP or GIF, at most 1 MiB), optional `width`, `height` | The image's ID, to pass in `send` `images` |
+| `image` | `image_id` | Its type and base64 `data`, for the sender and the recipients of its message only |
+| `drop_image` | `image_id` | Removes an upload of yours that is in no message |
 
 Use a unique request key for each intended message; reuse that same key and
 payload after an uncertain result. Replacing the key after a lost response can
