@@ -198,13 +198,16 @@ const stackKey = (value: string | undefined): string => (value ?? '').split(',')
 
 /**
  * The installed style whose declarations an element's inline style carries, if any. Where styles share their measures
- * (two systems with a 40 px heading), the one in the element's typeface and slant is meant, not the first installed.
+ * (two systems with a 40 px heading), the one in the element's typeface and slant is meant. Where that still leaves
+ * none or more than one, no style is named: the install order never decides.
  */
 export function matchSystemStyle(systems: readonly InstalledSystem[], inline: Readonly<Record<string, string>>): SystemTextStyle | undefined {
   const matches = systems.flatMap((system) => system.styles).filter((candidate) => MATCHED.every((key) => (inline[key] ?? undefined) === candidate.declarations[key]));
   const alike = (candidate: SystemTextStyle): boolean =>
     stackKey(inline['font-family']) === stackKey(candidate.declarations['font-family']) && (inline['font-style'] ?? 'normal') === (candidate.declarations['font-style'] ?? 'normal');
-  return matches.find(alike) ?? matches[0];
+  if (matches.length <= 1) return matches[0];
+  const settled = matches.filter(alike);
+  return settled.length === 1 ? settled[0] : undefined;
 }
 
 /** The style patch that applies a system text style (clearing what it does not set). */
