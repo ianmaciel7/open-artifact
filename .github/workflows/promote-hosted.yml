@@ -146,6 +146,7 @@ jobs:
         env:
           # Only this step receives the Cloudflare token, held in the protected environment.
           CLOUDFLARE_API_TOKEN: ${{ secrets.OA_PRODUCTION_WORKER_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           ACCOUNT_ID: ${{ vars.OA_PRODUCTION_ACCOUNT_ID }}
           D1_ID: ${{ vars.OA_PRODUCTION_D1_ID }}
           APP_ORIGIN: ${{ vars.OA_PRODUCTION_APP_ORIGIN }}
