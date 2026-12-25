@@ -9,7 +9,7 @@ import { APP, CONFIG_CLIENT, CONFIG_REDIRECT, makeMcpHost } from '../packages/ho
 
 const playwright = process.env.OA_PLAYWRIGHT_MODULE;
 const chromiumPath = process.env.OA_CHROMIUM_PATH;
-test('existing Ask pane sends, receives and acknowledges through the real SQLite host/MCP', { skip: !playwright || !chromiumPath, timeout: 45_000 }, async () => {
+test('existing Ask pane sends, receives and marks as received through the real SQLite host/MCP', { skip: !playwright || !chromiumPath, timeout: 45_000 }, async () => {
   const { chromium } = createRequire(import.meta.url)(playwright);
   const host = await makeMcpHost({ env: { OA_OAUTH_CLIENTS: JSON.stringify([
     { client_id: CONFIG_CLIENT, client_name: 'Desk App', redirect_uris: [CONFIG_REDIRECT] },
@@ -42,7 +42,7 @@ test('existing Ask pane sends, receives and acknowledges through the real SQLite
     const page = await browser.newPage();
     page.setDefaultTimeout(4_000);
     await page.clock.install();
-    let fallback = 0, sendAttempts = 0, historyReads = 0;
+    let fallback = 0, sendAttempts = 0, historyReads = 0, acks = 0;
     const browserErrors = [];
     page.on('pageerror', e => browserErrors.push(e.message));
     await page.route('**/*', async r => {
@@ -54,6 +54,7 @@ test('existing Ask pane sends, receives and acknowledges through the real SQLite
       if (url.pathname !== '/api/open-artifacts.artifacts.chat') return r.abort();
       const body = r.request().postDataJSON();
       if (body.action === 'history') historyReads++;
+      if (body.action === 'ack') acks++;
       const response = await host.fetch(url.pathname, { cookie, origin: APP, body });
       if (body.action === 'send' && ++sendAttempts === 1) {
         assert.equal(response.status, 200);
@@ -64,9 +65,12 @@ test('existing Ask pane sends, receives and acknowledges through the real SQLite
     await page.goto(APP + '/fixture');
     const input = page.locator('textarea');
     const send = page.getByRole('button', { name: 'Enviar para mencionados' });
-    const refresh = page.getByRole('button', { name: 'Atualizar mensagens dirigidas' });
-    await page.getByText('Participantes do chat', { exact: true }).click();
-    await page.getByLabel('Nome da menção').fill('Ian');
+    const refresh = page.getByRole('button', { name: 'Atualizar mensagens' });
+    const people = page.getByRole('button', { name: 'Participantes do chat' });
+    // Before the chat is on, the pane says how to turn it on, and the field proposes the person's own name.
+    await page.getByRole('button', { name: 'ative as menções' }).click();
+    assert.equal(await page.getByLabel('Seu nome nas menções').inputValue(), 'IanFixture');
+    await page.getByLabel('Seu nome nas menções').fill('Ian');
     await page.getByRole('button', { name: 'Ativar menções neste artefato' }).click();
     await refresh.waitFor();
     const connections = page.getByLabel('Conexão autorizada');
@@ -77,7 +81,7 @@ test('existing Ask pane sends, receives and acknowledges through the real SQLite
       await page.getByRole('button', { name: 'Adicionar conexão' }).click();
       await page.getByRole('button', { name: 'Remover @' + alias }).waitFor();
     }
-    await page.getByText('Participantes do chat', { exact: true }).click();
+    await people.click();
     await input.fill('@Missing Não mandar');
     assert(await send.isDisabled());
     await input.press('Enter');
@@ -88,7 +92,7 @@ test('existing Ask pane sends, receives and acknowledges through the real SQLite
     assert.equal(fallback, 0);
     await input.fill('@Cl');
     await input.press('ArrowDown');
-    await page.getByRole('button', { name: '@Claude · Claude' }).press('Enter');
+    await page.getByRole('button', { name: '@Claude', exact: true }).press('Enter');
     const group = '@Claude @ChatGPT @Gemini @Dot Teste de grupo';
     await input.fill(group);
     await send.click();
@@ -115,12 +119,16 @@ test('existing Ask pane sends, receives and acknowledges through the real SQLite
     assert.equal(reply.thread_id, root.thread_id);
     // Foregrounding the same artifact must show a real MCP reply without a manual refresh.
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await page.getByText('1/4 confirmaram').waitFor();
-    await page.getByText('1 mensagem aguardando confirmação', { exact: true }).waitFor();
-    const row = page.getByRole('listitem').filter({ hasText: 'Resposta pelo MCP' });
-    await row.getByRole('button', { name: 'Confirmar recebimento' }).click();
-    await row.getByRole('button', { name: 'Confirmar recebimento' }).waitFor({ state: 'hidden' });
-    await page.getByText('1 mensagem aguardando confirmação', { exact: true }).waitFor({ state: 'hidden' });
+    await page.getByText('Recebida por ChatGPT · Aguardando Claude, Gemini, Dot').waitFor();
+    // A message the person is shown is received: the pane says so to the host itself, once, with no button to press.
+    const row = page.getByTestId('directed-message').filter({ hasText: 'Resposta pelo MCP' });
+    await row.getByText('Nova', { exact: true }).waitFor();
+    await row.getByText('Em resposta a você: @Claude @ChatGPT @Gemini @Dot Teste de grupo').waitFor();
+    await page.getByText('1 mensagem nova', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Atualizar mensagens' }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    assert.equal(acks, 1);
+    assert.equal(await page.getByRole('button', { name: 'Confirmar recebimento' }).count(), 0);
     await row.getByRole('button', { name: 'Responder', exact: true }).click();
     await input.fill('@Claude Recebido na mesma conversa');
     await send.click();
@@ -137,11 +145,15 @@ test('existing Ask pane sends, receives and acknowledges through the real SQLite
     await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' }));
     await page.clock.fastForward(31_000);
     await page.getByText('Recebida com painel aberto', { exact: true }).waitFor();
-    await page.getByText('1 mensagem aguardando confirmação', { exact: true }).waitFor();
+    await page.getByText('2 mensagens novas', { exact: true }).waitFor();
+    assert.equal(acks, 2);
+    // With the box empty, each participant is one press away.
+    await page.getByRole('button', { name: 'Falar com @Dot' }).click();
+    assert.equal(await input.inputValue(), '@Dot ');
     await input.fill('Pedido sem destinatário');
     await page.getByRole('button', { name: /send/i }).last().click();
     assert.equal(fallback, 1);
-    await page.getByText('Participantes do chat', { exact: true }).click();
+    await people.click();
     await page.getByRole('button', { name: 'Remover @Claude' }).click();
     await page.getByRole('button', { name: 'Remover @Claude' }).waitFor({ state: 'hidden' });
     assert.ok((await call(claude, { action: 'pending' })).error);

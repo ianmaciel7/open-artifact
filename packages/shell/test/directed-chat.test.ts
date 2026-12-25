@@ -112,3 +112,23 @@ test('a mention pick refuses a stale caret, invalid alias or malformed adjacent 
     ['@Dot,ChatGPT oi', 3, 'Dot'],
   ] as const) assert.equal(applyChatMention(text, caret, alias), null, text);
 });
+test('one conversation: requests and directed messages by time, and the line under an own message names who has it', async () => {
+  const { chatTimeline, excerpt, receiptLine, receiptNames, unreceivedIds } = await import('../src/shell/directed-chat.ts');
+  const message = (id: string, sender_id: string, sent_at: string, receipts: Array<{ recipient_id: string; ack_at: string | null }>) =>
+    ({ id, thread_id: 'a', reply_to: null, sender_id, text: id, sent_at, receipts });
+  const mine = message('a', 'owner', '2026-01-01T10:02:00Z', [{ recipient_id: 'grant_a', ack_at: '2026-01-01T10:03:00Z' }, { recipient_id: 'grant_b', ack_at: null }, { recipient_id: 'gone', ack_at: null }]);
+  const theirs = message('b', 'grant_a', '2026-01-01T10:04:00Z', [{ recipient_id: 'owner', ack_at: null }]);
+  const seen = message('c', 'grant_b', '2026-01-01T10:00:00Z', [{ recipient_id: 'owner', ack_at: '2026-01-01T10:01:00Z' }]);
+  assert.deepEqual(receiptNames(mine, roster), { got: ['Dot'], waiting: ['ChatGPT', 'Participante'] });
+  assert.equal(receiptLine(mine, roster), 'Recebida por Dot · Aguardando ChatGPT, Participante');
+  assert.equal(receiptLine(message('d', 'owner', '', []), roster), '');
+  // Only what was sent to this participant and it has not marked: never its own message, never one already marked.
+  assert.deepEqual(unreceivedIds([mine, theirs, seen], 'owner'), ['b']);
+  const asks = [{ at: '2026-01-01T10:01:00Z', text: 'first' }, { at: 'not a time', text: 'undated' }, { at: '2026-01-01T10:05:00Z', text: 'last' }];
+  const order = chatTimeline(asks, [seen, mine, theirs]).map((entry) => entry.kind === 'ask' ? entry.ask.text : entry.message.id);
+  // An unreadable time stays right after the request before it.
+  assert.deepEqual(order, ['c', 'first', 'undated', 'a', 'b', 'last']);
+  assert.deepEqual(chatTimeline(asks, []).map((entry) => entry.kind === 'ask' && entry.index), [0, 1, 2]);
+  assert.equal(excerpt('  uma\n linha   só '), 'uma linha só');
+  assert.equal(excerpt('x'.repeat(80)).length, 60);
+});

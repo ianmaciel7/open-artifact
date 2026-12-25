@@ -2,8 +2,9 @@
 
 [中文](artifact-chat.zh-CN.md)
 
-On the hosted Open Artifacts Shell, the owner can enable directed messages under
-the existing chat's participant settings. The owner chooses an alias and enrolls
+On the hosted Open Artifacts Shell, the owner can enable directed messages from
+the Chat pane: the **participants** button in its head (or the "turn mentions
+on" link the pane shows while they are off). The owner chooses an alias and enrolls
 specific existing OAuth connections with access and the comments scope. A tool
 name, OAuth application name, or text starting with an @mention is not proof of
 identity. The server binds every action to the owner-approved grant.
@@ -13,9 +14,16 @@ not sent to the ordinary Chat channel. Replies stay in the original thread and
 cannot add recipients who did not receive the parent. The standard undirected
 Chat path is unchanged.
 
+The pane shows one conversation: what was sent to the owner's agent and the
+directed messages, oldest first. Under a message of their own the owner reads
+who has received it and who has not yet. A message from a participant is marked
+as received for the owner when the pane shows it in a visible tab, with no
+button to press; it keeps a "new" mark until the pane closes. With the box
+empty, each participant has a button that starts a message to them.
+
 If directed messages stop being available while the pane is open (the owner
 role is lost, or the host no longer offers them), the pane hides the directed
-history, its receipts and its Reply and Acknowledge buttons. A draft that starts
+history, its receipts and its Reply buttons. A draft that starts
 with @aliases, or a reply in progress, stays in the box unsent rather than going
 to the ordinary Chat channel; remove the leading @aliases and leave the reply to
 ask the owner's agent instead.

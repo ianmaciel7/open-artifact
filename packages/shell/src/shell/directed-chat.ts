@@ -97,3 +97,45 @@ export function holdsDirectedDrafts(offeredFor: string | null, artifactId: strin
 export function showsDirectedChat(available: boolean, roster: ChatRoster | null): roster is ChatRoster {
   return available && roster !== null;
 }
+/** Whose copy of a directed message is marked as received, and whose is not yet, by the name the roster shows. */
+export function receiptNames(message: ChatMessage, roster: ChatRoster): { got: string[]; waiting: string[] } {
+  const got: string[] = [];
+  const waiting: string[] = [];
+  for (const receipt of message.receipts) {
+    const person = roster.participants.find((p) => p.id === receipt.recipient_id);
+    // Someone taken off the chat since: still counted, under the word the list uses for a sender it cannot name.
+    (receipt.ack_at ? got : waiting).push(person ? person.alias : 'Participante');
+  }
+  return { got, waiting };
+}
+/** The line under one's own directed message: who has it and who has not yet. Empty for a message with no recipient. */
+export function receiptLine(message: ChatMessage, roster: ChatRoster): string {
+  const { got, waiting } = receiptNames(message, roster);
+  return [got.length ? 'Recebida por ' + got.join(', ') : '', waiting.length ? 'Aguardando ' + waiting.join(', ') : ''].filter(Boolean).join(' · ');
+}
+/** The directed messages sent to `self` that it has not marked as received. */
+export function unreceivedIds(chat: readonly ChatMessage[], self: string): string[] {
+  return chat.filter((m) => m.sender_id !== self && m.receipts.some((r) => r.recipient_id === self && !r.ack_at)).map((m) => m.id);
+}
+/** One entry of the pane's single conversation: a request to the owner's agent (with its place in `sent`), or a directed message. */
+export type ChatEntry<A> = { kind: 'ask'; ask: A; index: number } | { kind: 'directed'; message: ChatMessage };
+/**
+ * The requests sent to the agent and the directed messages as one conversation, oldest first. Entries with the same
+ * time, or a time that cannot be read, keep the order they came in (requests before directed messages).
+ */
+export function chatTimeline<A extends { at: string }>(sent: readonly A[], chat: readonly ChatMessage[]): ChatEntry<A>[] {
+  const entries: Array<{ entry: ChatEntry<A>; at: number; order: number }> = [];
+  sent.forEach((ask, index) => entries.push({ entry: { kind: 'ask', ask, index }, at: Date.parse(ask.at), order: entries.length }));
+  chat.forEach((message) => entries.push({ entry: { kind: 'directed', message }, at: Date.parse(message.sent_at), order: entries.length }));
+  // An unreadable time sorts where the entry before it stands, so it never jumps to an end of the list.
+  let last = -Infinity;
+  for (const item of entries.slice(0, sent.length)) { if (Number.isFinite(item.at)) last = item.at; else item.at = last; }
+  last = -Infinity;
+  for (const item of entries.slice(sent.length)) { if (Number.isFinite(item.at)) last = item.at; else item.at = last; }
+  return entries.sort((a, b) => a.at - b.at || a.order - b.order).map((item) => item.entry);
+}
+/** The start of a message, for the line that says what a reply answers. */
+export function excerpt(text: string, max = 60): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > max ? line.slice(0, max - 1).trimEnd() + '…' : line;
+}

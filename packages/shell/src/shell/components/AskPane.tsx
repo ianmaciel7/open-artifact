@@ -19,7 +19,7 @@
  * artifact there with what is in the box (`move`). So a request is never stuck with a session that is gone.
  */
 
-import { Copy, Send, X } from 'lucide-react';
+import { Copy, CornerUpLeft, RefreshCw, Send, Users, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
@@ -30,7 +30,7 @@ import { cloudAskLine } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
 import { clearDraft, leaveDraft, moveDraft, requestKey, takeDraft } from '../ask-draft.ts';
-import { DirectedChatError, applyChatMention, chatRequest, defaultAlias, directedRoute, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, showsDirectedChat, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
+import { DirectedChatError, applyChatMention, chatRequest, chatTimeline, defaultAlias, directedRoute, excerpt, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, receiptLine, showsDirectedChat, unreceivedIds, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
 import { takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
@@ -43,58 +43,82 @@ type RosterOptions = {
   candidates: Array<{ ref: string; label: string; created_at: string }>;
 };
 
-function ChatParticipants({ artifactId, onChanged }: { artifactId: string; onChanged: () => void }) {
+const ALIAS = /^[a-z][a-z0-9_-]{0,31}$/i;
+const FIELD = 'mt-1 block h-7 w-full min-w-0 rounded-control border border-line bg-surface px-2 text-xs text-fg outline-none focus:border-accent';
+
+/**
+ * Who takes part in the artifact's directed chat, under the pane's head: the agents already in it (each can be taken
+ * out) and the owner's other connections, to add. Before the chat is on, the one field that turns it on.
+ */
+function ChatParticipants({ artifactId, ownName, onChanged }: { artifactId: string; ownName: string; onChanged: () => void }) {
   const [options, setOptions] = useState<RosterOptions | null>(null);
   const [alias, setAlias] = useState('');
   const [aliasEdited, setAliasEdited] = useState(false);
   const [connection, setConnection] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
-  async function load() {
-    setOptions(await chatRequest<RosterOptions>(artifactId, 'roster_options'));
+  /** Reads the roster; with nothing typed, proposes a name: the owner's own before the chat is on, else the only connection's. */
+  async function load(): Promise<void> {
+    const next = await chatRequest<RosterOptions>(artifactId, 'roster_options');
+    setOptions(next);
+    const only = next.enabled && next.candidates.length === 1 ? next.candidates[0]! : null;
+    setConnection(only ? only.ref : '');
+    setAliasEdited(false);
+    setAlias(next.enabled ? (only ? defaultAlias(only.label) : '') : defaultAlias(ownName));
   }
-  async function change(action: string, payload: Record<string, unknown>) {
+  useEffect(() => {
+    void load().catch(() => setStatus('Não foi possível carregar os participantes.'));
+  }, [artifactId]);
+  async function change(action: string, payload: Record<string, unknown>, done: string) {
     if (busy) return;
     setBusy(true); setStatus('');
     try {
       await chatRequest(artifactId, action, payload);
       await load();
-      setAlias(''); setAliasEdited(false); setConnection(''); onChanged();
-      setStatus('Participantes atualizados.');
+      onChanged();
+      setStatus(done);
     } catch { setStatus('Não foi possível atualizar. Confira a conexão e use um nome ainda não reservado.'); }
     finally { setBusy(false); }
   }
-  return <details className="mt-2 text-xs" onToggle={(event) => {
-    if (event.currentTarget.open) void load().catch(() => setStatus('Não foi possível carregar os participantes.'));
-  }}>
-    <summary className="cursor-pointer py-2">Participantes do chat</summary>
-    {options ? <div className="space-y-2">
-      {options.enabled ? <p>Adicionar uma conexão permite ler e responder somente às mensagens que ela receber neste artefato.</p> : null}
-      {options.members.map((p) => <div key={p.id} className="flex items-center justify-between gap-2">
-        <span>@{p.alias}</span>
-        <Button size="sm" disabled={busy} onClick={() => void change('disable_member', { member_id: p.id })}>Remover @{p.alias}</Button>
-      </div>)}
-      {options.enabled ? <label className="block">Conexão autorizada
-        <select className="block max-w-full border border-line bg-surface p-1" value={connection} onChange={(e) => {
-          setConnection(e.target.value);
-          const picked = options.candidates.find((c) => c.ref === e.target.value);
-          if (picked && !aliasEdited) setAlias(defaultAlias(picked.label));
-        }}>
-          <option value="">Selecione uma conexão</option>
-          {options.candidates.map(c => <option key={c.ref} value={c.ref}>{c.label} · {c.created_at.slice(0, 16)} UTC · {c.ref.slice(0, 6)}</option>)}
-        </select>
-      </label> : null}
-      {(!options.enabled || options.candidates.length > 0) ? <label className="block">Nome da menção (sugerido pelo nome da conexão; você pode editar)
-        <input className="block max-w-full border border-line bg-surface p-1" value={alias} maxLength={32} onChange={(e) => { setAliasEdited(true); setAlias(e.target.value); }} />
-      </label> : null}
-      {options.enabled && !options.candidates.length ? <p>Nenhuma outra conexão elegível para adicionar.</p> : null}
-      {(!options.enabled || options.candidates.length > 0) ? <Button size="sm" disabled={busy || !/^[a-z][a-z0-9_-]{0,31}$/i.test(alias) || (options.enabled && !connection)}
-        onClick={() => void change(options.enabled ? 'enroll_member' : 'enable_chat', { connection, alias })}>
-        {options.enabled ? 'Adicionar conexão' : 'Ativar menções neste artefato'}
-      </Button> : null}
+  const valid = ALIAS.test(alias);
+  return <section aria-label="Participantes do chat" className="shrink-0 border-b border-line bg-surface-2 px-3.5 py-3 text-xs">
+    {options && !options.enabled ? <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); if (valid) void change('enable_chat', { connection: '', alias }, 'Menções ativadas.'); }}>
+      <p className="m-0 text-fg-muted">Ative as menções para conversar aqui com os agentes ligados à sua conta. Cada um lê e responde só às mensagens que receber neste artefato.</p>
+      <label className="block font-medium">Seu nome nas menções
+        <input className={FIELD} value={alias} maxLength={32} onChange={(e) => { setAliasEdited(true); setAlias(e.target.value); }} />
+      </label>
+      <Button type="submit" size="md" variant="primary" disabled={busy || !valid}>Ativar menções neste artefato</Button>
+    </form> : null}
+    {options?.enabled ? <div className="space-y-2.5">
+      <p className="m-0 font-medium">Participantes do chat</p>
+      {options.members.length ? <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+        {options.members.map((p) => <li key={p.id} className="inline-flex h-6 items-center gap-0.5 rounded-full border border-line bg-surface pl-2 pr-0.5">
+          <span>@{p.alias}</span>
+          <IconButton size="sm" noTooltip className="size-5 rounded-full" label={'Remover @' + p.alias} icon={<X className="size-3" />} disabled={busy}
+            onClick={() => void change('disable_member', { member_id: p.id }, '@' + p.alias + ' saiu do chat.')} />
+        </li>)}
+      </ul> : <p className="m-0 text-fg-muted">Nenhum agente participa ainda.</p>}
+      {options.candidates.length ? <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); if (valid && connection) void change('enroll_member', { connection, alias }, '@' + alias + ' entrou no chat.'); }}>
+        <label className="block font-medium">Conexão autorizada
+          <select className={FIELD} value={connection} onChange={(e) => {
+            setConnection(e.target.value);
+            const picked = options.candidates.find((c) => c.ref === e.target.value);
+            if (picked && !aliasEdited) setAlias(defaultAlias(picked.label));
+          }}>
+            <option value="">Selecione uma conexão</option>
+            {options.candidates.map(c => <option key={c.ref} value={c.ref}>{c.label} · {c.created_at.slice(0, 16)} UTC · {c.ref.slice(0, 6)}</option>)}
+          </select>
+        </label>
+        <div className="flex items-end gap-2">
+          <label className="block min-w-0 flex-1 font-medium">Nome da menção
+            <input className={FIELD} value={alias} maxLength={32} placeholder="Claude" onChange={(e) => { setAliasEdited(true); setAlias(e.target.value); }} />
+          </label>
+          <Button type="submit" size="md" disabled={busy || !valid || !connection}>Adicionar conexão</Button>
+        </div>
+      </form> : <p className="m-0 text-fg-muted">Nenhuma outra conexão elegível para adicionar.</p>}
     </div> : null}
-    <span role="status">{status}</span>
-  </details>;
+    <span role="status" className="block text-fg-muted not-empty:mt-2">{options || status ? status : 'Carregando…'}</span>
+  </section>;
 }
 
 const DELIVERY: Record<Delivery, MessageKey> = { delivered: 'viaDelivered', drafted: 'viaDrafted', inbox: 'viaInbox', failed: 'viaFailed' };
@@ -281,29 +305,36 @@ export function AskPane() {
   const [cursor, setCursor] = useState(0);
   const [menu, setMenu] = useState(true);
   const [reload, setReload] = useState(0);
+  /** The participants section under the head is open. */
+  const [people, setPeople] = useState(false);
+  /** The host answered that the owner is no participant yet: the artifact has no directed chat (not: still loading, or the read failed). */
+  const [chatOff, setChatOff] = useState(false);
+  /** Directed messages first shown in this pane: they keep their "new" mark after they are marked as received. */
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set());
+  const marking = useRef(new Set<string>());
   // `offeredFor` is recorded when directed chat is offered rather than when the roster answers: an addressed draft
   // stays directed if directed chat goes away, also while the roster is loading or was refused.
   const held = holdsDirectedDrafts(offeredFor, boot.id, directedAvailable);
   const readingChat = useRef<AbortController | null>(null);
   useEffect(() => {
-    setRoster(null); setChat([]); moveDraft(draft, boot.id);
+    setRoster(null); setChat([]); setChatOff(false); setPeople(false); setFresh(new Set()); marking.current.clear(); moveDraft(draft, boot.id);
   }, [boot.id]);
   useEffect(() => {
     if (directedAvailable) draft.setState({ offeredFor: boot.id });
   }, [boot.id, directedAvailable]);
   useEffect(() => {
     // Losing the owner's role (or the host) while the pane is open takes the directed history and its actions away.
-    if (!directedAvailable) { setRoster(null); setChat([]); return; }
+    if (!directedAvailable) { setRoster(null); setChat([]); setChatOff(false); setPeople(false); return; }
     const controller = new AbortController();
     readingChat.current = controller;
     void chatRequest<ChatRoster>(boot.id, 'participants', {}, controller.signal).then(async (next) => {
       if (controller.signal.aborted) return;
-      setRoster(next);
+      setRoster(next); setChatOff(false);
       const history = await chatRequest<{ items: ChatMessage[] }>(boot.id, 'history', {}, controller.signal);
       if (!controller.signal.aborted) setChat(history.items);
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
-      if (error instanceof DirectedChatError && [401, 403, 404].includes(error.status)) { setRoster(null); setChat([]); return; }
+      if (error instanceof DirectedChatError && [401, 403, 404].includes(error.status)) { setRoster(null); setChat([]); setChatOff(error.status === 403); return; }
       setChatStatus('Não foi possível consultar as mensagens dirigidas.');
     }).finally(() => {
       if (readingChat.current === controller) readingChat.current = null;
@@ -316,7 +347,7 @@ export function AskPane() {
   const chatEnabled = showsDirectedChat(directedAvailable, roster);
   useEffect(() => {
     // AskPane is unmounted when closed. Never poll for an unenrolled artifact
-    // or an invisible/offline tab; polling never delivers or acknowledges a message.
+    // or an invisible/offline tab; a tab nobody looks at never marks a message as received.
     if (!chatEnabled) return;
     let lastRefresh = -Infinity;
     const refreshIfVisible = () => {
@@ -337,8 +368,34 @@ export function AskPane() {
       window.removeEventListener('online', refreshIfVisible);
     };
   }, [boot.id, chatEnabled]);
-  const pendingCount = chatEnabled ? chat.filter((message) =>
-    message.receipts.some((r) => r.recipient_id === roster.self && !r.ack_at)).length : 0;
+  // A message shown to the person is received: there is no button to press for it. Only a visible tab does it, once
+  // for each message; one the host refuses is tried again at the next read.
+  const unreceived = chatEnabled ? unreceivedIds(chat, roster.self) : [];
+  const unreceivedKey = unreceived.join(' ');
+  useEffect(() => {
+    if (!unreceivedKey) return;
+    const artifactId = boot.id;
+    const mark = (): void => {
+      if (document.visibilityState !== 'visible') return;
+      const ids = unreceivedKey.split(' ').filter((id) => !marking.current.has(id));
+      if (!ids.length) return;
+      for (const id of ids) marking.current.add(id);
+      setFresh((prev) => new Set([...prev, ...ids]));
+      void Promise.allSettled(ids.map((id) => chatRequest(artifactId, 'ack', { message_id: id }))).then((results) => {
+        if (useShell.getState().boot?.id !== artifactId) return;
+        results.forEach((result, i) => { if (result.status === 'rejected') marking.current.delete(ids[i]!); });
+        if (results.some((result) => result.status === 'rejected')) setChatStatus('Não foi possível marcar a mensagem como recebida. Uma nova tentativa será feita.');
+        if (results.some((result) => result.status === 'fulfilled')) setReload((n) => n + 1);
+      });
+    };
+    mark();
+    document.addEventListener('visibilitychange', mark);
+    return () => document.removeEventListener('visibilitychange', mark);
+  }, [boot.id, unreceivedKey, reload]);
+  const others = chatEnabled ? roster.participants.filter((p) => p.id !== roster.self) : [];
+  const entries = chatTimeline(sent, chatEnabled ? chat : []);
+  const nameOf = (message: ChatMessage): string =>
+    message.sender_id === roster?.self ? 'você' : message.sender_label ?? roster?.participants.find((p) => p.id === message.sender_id)?.label ?? 'Participante';
   const statusId = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   /** The picker's Hand over, for the Enter key in the box. */
@@ -376,7 +433,7 @@ export function AskPane() {
   const lastReply = sent.at(-1)?.reply ?? '';
   useEffect(() => {
     log.current?.lastElementChild?.scrollIntoView({ block: 'end' });
-  }, [sent.length, lastReply]);
+  }, [sent.length, lastReply, chat.length]);
 
   const submit = async (): Promise<void> => {
     if (!canSend || draft.getState().busy) return;
@@ -388,7 +445,7 @@ export function AskPane() {
           to: destinations, text: trimmed, request_id: requestKey(draft, signature), ...(replyTo ? { reply_to: replyTo.id } : {}),
         });
         if (out.status !== 'stored') throw new Error('Unconfirmed send');
-        setChatStatus('Mensagem gravada. A entrega depende da confirmação do destinatário.');
+        setChatStatus('Mensagem gravada. Cada agente a recebe quando ler o chat.');
         clearDraft(draft); setReload((n) => n + 1);
       } else if (await ask(text, agent)) setText('');
     } catch {
@@ -421,57 +478,71 @@ export function AskPane() {
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line pl-3.5 pr-1.5">
         <span className="min-w-0 flex-1 truncate font-medium">{agent}</span>
         <OwnerBadge state={ownerStatus} {...(badgeLabel ? { label: badgeLabel } : {})} />
+        {chatEnabled ? <IconButton label="Atualizar mensagens" icon={<RefreshCw className="size-4" />} size="lg" onClick={() => setReload((n) => n + 1)} /> : null}
+        {directedAvailable ? <IconButton label="Participantes do chat" active={people} icon={<Users className="size-4" />} size="lg" onClick={() => setPeople((open) => !open)} /> : null}
         <IconButton label={t('hideAsk')} icon={<X className="size-4" />} size="lg" onClick={() => showAsk(false)} />
       </div>
+      {directedAvailable && people ? <ChatParticipants key={boot.id} artifactId={boot.id} ownName={boot.cloud?.user?.name ?? ''} onChanged={() => setReload((n) => n + 1)} /> : null}
       <div className="min-h-0 flex-1 overflow-auto p-3.5">
         <p className="mb-1 mt-0 font-medium">{state}</p>
         {note ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">{note}</p> : <div className="mb-3.5" />}
         {assignable && choices && !handsOver && !boot.empty ? <TakeOverPrompt choices={choices} /> : null}
+        {chatOff && !people ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">
+          Para conversar aqui com outros agentes, <button type="button" className="rounded-sm text-accent underline underline-offset-2 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent" onClick={() => setPeople(true)}>ative as menções</button>.
+        </p> : null}
         <ol ref={log} className="m-0 flex list-none flex-col gap-2.5 p-0">
-          {sent.map((message, index) => (
-            <Fragment key={message.id ?? `${message.at}-${index}`}>
-              <li className="max-w-[92%] self-end whitespace-pre-wrap break-words rounded-2xl bg-surface-2 px-3 py-2 text-[13px]">
-                {message.text}
-                <span className="mt-0.5 block text-[11px] text-fg-muted">
-                  {ago(message.at)} · {t(deliveryKey(message, !!cloudAgent))}
+          {entries.map((entry) => {
+            if (entry.kind === 'ask') {
+              const message = entry.ask;
+              return (
+                <Fragment key={message.id ?? `${message.at}-${entry.index}`}>
+                  <li className="max-w-[92%] self-end whitespace-pre-wrap break-words rounded-2xl bg-surface-2 px-3 py-2 text-[13px]">
+                    {message.text}
+                    <span className="mt-0.5 block text-[11px] text-fg-muted">
+                      {ago(message.at)} · {t(deliveryKey(message, !!cloudAgent))}
+                    </span>
+                  </li>
+                  {message.reply ? (
+                    <li data-testid="ask-reply" className="max-w-[94%] self-start rounded-2xl border border-line bg-surface px-3 py-2.5 text-[13px] leading-relaxed text-fg">
+                      <AskReplyBody text={message.reply} artifactId={boot.id} />
+                      <span className="mt-1.5 block text-[11px] text-fg-muted">
+                        {agent}
+                        {message.repliedAt ? ` · ${ago(message.repliedAt)}` : ''}
+                      </span>
+                    </li>
+                  ) : null}
+                </Fragment>
+              );
+            }
+            if (!roster) return null;
+            const message = entry.message;
+            const self = message.sender_id === roster.self;
+            const from = roster.participants.find((p) => p.id === message.sender_id);
+            const parent = message.reply_to ? chat.find((m) => m.id === message.reply_to) : undefined;
+            const receipts = self ? receiptLine(message, roster) : '';
+            return (
+              <li key={message.id} data-testid="directed-message" className={self
+                ? 'max-w-[92%] self-end rounded-2xl bg-surface-2 px-3 py-2 text-[13px]'
+                : 'max-w-[94%] self-start rounded-2xl border border-line bg-surface px-3 py-2.5 text-[13px] leading-relaxed text-fg'}>
+                {self ? null : <span className="mb-0.5 flex items-center gap-1.5 text-[11px] text-fg-muted">
+                  <span className="min-w-0 truncate font-medium text-fg">{nameOf(message)}</span>
+                  {fresh.has(message.id) || unreceived.includes(message.id) ? <span className="rounded-full bg-accent-soft px-1.5 font-medium text-accent">Nova</span> : null}
+                </span>}
+                {message.reply_to ? <span className="mb-1 block truncate border-l-2 border-line pl-2 text-[11px] text-fg-muted">
+                  {parent ? `Em resposta a ${nameOf(parent)}: ${excerpt(parent.text)}` : 'Resposta'}
+                </span> : null}
+                <div className="whitespace-pre-wrap break-words">{message.text}</div>
+                <span className="mt-0.5 flex items-center gap-2 text-[11px] text-fg-muted">
+                  <span className="min-w-0 flex-1">{ago(message.sent_at)}{receipts ? ` · ${receipts}` : ''}</span>
+                  {!self && from ? <Button size="sm" variant="ghost" className="-mr-1.5" icon={<CornerUpLeft className="size-3" />} disabled={busy} onClick={() => startReply(message)}>Responder</Button> : null}
                 </span>
               </li>
-              {message.reply ? (
-                <li data-testid="ask-reply" className="max-w-[94%] self-start rounded-2xl border border-line bg-surface px-3 py-2.5 text-[13px] leading-relaxed text-fg">
-                  <AskReplyBody text={message.reply} artifactId={boot.id} />
-                  <span className="mt-1.5 block text-[11px] text-fg-muted">
-                    {agent}
-                    {message.repliedAt ? ` · ${ago(message.repliedAt)}` : ''}
-                  </span>
-                </li>
-              ) : null}
-            </Fragment>
-          ))}
+            );
+          })}
         </ol>
-        {directedAvailable ? <ChatParticipants key={boot.id} artifactId={boot.id} onChanged={() => setReload((n) => n + 1)} /> : null}
-        {showsDirectedChat(directedAvailable, roster) ? <div className="mt-3 border-t border-line pt-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={() => setReload((n) => n + 1)}>Atualizar mensagens dirigidas</Button>
-            <span role="status" aria-live="polite" aria-atomic="true" className="text-xs text-fg-muted">
-              {pendingCount > 0 ? (pendingCount === 1 ? '1 mensagem aguardando confirmação' : pendingCount + ' mensagens aguardando confirmação') : ''}
-            </span>
-          </div>
-          <ol aria-label="Mensagens dirigidas neste artefato" className="m-0 list-none space-y-2 p-0 pt-2">
-            {chat.map((message) => {
-              const self = message.sender_id === roster.self;
-              const from = roster.participants.find((p) => p.id === message.sender_id);
-              return <li key={message.id} className="rounded-lg bg-surface-2 p-2 text-[13px]">
-                <span className="text-xs text-fg-muted">{message.sender_label ?? from?.label ?? 'Participante'} · {ago(message.sent_at)}{message.reply_to ? ' · Resposta' : ''}</span>
-                <div className="whitespace-pre-wrap break-words">{message.text}</div>
-                {self ? <span className="text-xs text-fg-muted">{message.receipts.filter((r) => r.ack_at).length}/{message.receipts.length} confirmaram</span> : null}
-                {!self && from ? <Button size="sm" disabled={busy} onClick={() => startReply(message)}>Responder</Button> : null}
-                {!self && message.receipts.some((r) => r.recipient_id === roster.self && !r.ack_at) ?
-                  <Button size="sm" onClick={() => void chatRequest(boot.id, 'ack', { message_id: message.id })
-                    .then(() => setReload((n) => n + 1)).catch(() => setChatStatus('Não foi possível confirmar o recebimento.'))}>Confirmar recebimento</Button> : null}
-              </li>;
-            })}
-          </ol>
-        </div> : null}
+        <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+          {fresh.size > 0 ? (fresh.size === 1 ? '1 mensagem nova' : fresh.size + ' mensagens novas') : ''}
+        </span>
       </div>
       <div className="p-3">
         <form
@@ -480,7 +551,17 @@ export function AskPane() {
             send();
           }}
         >
-          {replyTo ? <div className="mb-1 text-xs">Respondendo a uma mensagem <Button size="sm" type="button" onClick={() => { setReplyTo(null); input.current?.focus(); }}>Sair da resposta encadeada</Button></div> : null}
+          {replyTo ? <div className="mb-1.5 flex items-center gap-1 rounded-lg bg-surface-2 py-0.5 pl-2.5 pr-0.5 text-xs text-fg-muted">
+            <span className="min-w-0 flex-1 truncate">Respondendo a {nameOf(replyTo)}: {excerpt(replyTo.text)}</span>
+            <IconButton size="sm" noTooltip label="Sair da resposta encadeada" icon={<X className="size-3.5" />} onClick={() => { setReplyTo(null); input.current?.focus(); }} />
+          </div> : null}
+          {others.length > 0 && !replyTo && trimmed === '' ? <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs text-fg-muted">
+            <span>Falar com</span>
+            {others.map((p) => <Button key={p.id} size="sm" variant="soft" className="rounded-full" aria-label={'Falar com @' + p.alias} disabled={busy}
+              onClick={() => { const next = '@' + p.alias + ' '; setText(next); setMenu(false); requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(next.length, next.length); }); }}>
+              @{p.alias}
+            </Button>)}
+          </div> : null}
           <textarea
             ref={input}
             rows={3}
@@ -507,8 +588,8 @@ export function AskPane() {
             }}
             className="block max-h-[40vh] min-h-[72px] w-full resize-y rounded-xl border border-line bg-surface-2 px-3 py-2.5 text-[13px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent"
           />
-          {suggestions.length ? <ul aria-label="Sugestões de menção" className="m-0 max-h-32 list-none overflow-y-auto p-1">
-            {suggestions.map((p, i) => <li key={p.id}><Button size="sm" type="button" id={statusId + '-mention-' + i}
+          {suggestions.length ? <ul aria-label="Sugestões de menção" className="m-0 mt-1.5 max-h-40 list-none overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-popup">
+            {suggestions.map((p, i) => <li key={p.id}><Button size="md" variant="ghost" className="w-full justify-start" type="button" id={statusId + '-mention-' + i}
               onClick={() => choosePerson(p)} onKeyDown={(event) => {
                 if (event.key === 'Escape') { event.preventDefault(); setMenu(false); input.current?.focus(); return; }
                 const next = nextMentionFocus(event.key, i, suggestions.length);
@@ -517,7 +598,8 @@ export function AskPane() {
                 if (next < 0) input.current?.focus();
                 else document.getElementById(statusId + '-mention-' + next)?.focus();
               }}>
-              @{p.alias} · {p.label}
+              <span className="font-medium">@{p.alias}</span>
+              {p.label.toLowerCase() === p.alias.toLowerCase() ? null : <span className="min-w-0 truncate text-fg-muted">{p.label}</span>}
             </Button></li>)}
           </ul> : null}
           {picks && !directed ? null : (
