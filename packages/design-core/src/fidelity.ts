@@ -87,11 +87,14 @@ export function checkFidelityContract(files: ReadonlyMap<string, string>): Fidel
     add(FIDELITY_FILE, error instanceof Error ? error.message : 'Invalid contract.');
     return findings;
   }
+  const canvasText = files.get('canvas.json');
+  const canvasSize = canvasText === undefined ? 0 : utf8Bytes(canvasText);
+  if (canvasSize > LIMIT) { add('canvas.json', 'Fidelity input exceeds bounded size limits.'); return findings; }
   let canvas: unknown;
-  try { canvas = JSON.parse(files.get('canvas.json') ?? 'null'); } catch { canvas = null; }
+  try { canvas = JSON.parse(canvasText ?? 'null'); } catch { canvas = null; }
   if (!record(canvas) || !record(canvas.boards)) { add('canvas.json', 'Missing or invalid board index.'); return findings; }
   const boards = canvas.boards;
-  let total = utf8Bytes(text);
+  let total = utf8Bytes(text) + canvasSize;
   for (const [name, spec] of Object.entries(contract.screens)) {
     const dims = new Set<string>();
     for (const stage of STAGES) {
