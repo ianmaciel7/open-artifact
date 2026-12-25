@@ -391,8 +391,8 @@ export class HistoryHost {
         if (!(path in version.changes)) throw new HttpError(404, 'not_found', `Version ${version.n} did not change ${path}.`);
         const beforeSha = this.history.stateBefore(version.n).get(path) ?? null;
         const afterSha = version.changes[path] ?? null;
-        const before = beforeSha === null ? null : this.history.read(beforeSha);
-        const after = afterSha === null ? null : this.history.read(afterSha);
+        const before = beforeSha === null ? null : this.readVerified(version.n, path, beforeSha).bytes;
+        const after = afterSha === null ? null : this.readVerified(version.n, path, afterSha).bytes;
         const op = afterSha === null ? 'deleted' : beforeSha === null ? 'added' : 'edited';
         const body: HistoryDiffResponse = { path, n: version.n, op, before: null, after: null };
         if ((before?.length ?? 0) > MAX_DIFF_BYTES || (after?.length ?? 0) > MAX_DIFF_BYTES) body.tooLarge = true;
