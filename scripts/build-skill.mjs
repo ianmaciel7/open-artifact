@@ -43,6 +43,7 @@ import { miniMaxPluginProblems } from '../packages/daemon/src/minimax-package.ts
 import { renderSkill, renderedSkillFile } from '../packages/protocol/src/skill.ts';
 import { PROTOCOL_MAX, PROTOCOL_MIN } from '../packages/protocol/src/harness.ts';
 import { writeLegacyBundle } from './legacy-runtime.mjs';
+import { assertBundledRuntimeVersion } from './runtime-version.mjs';
 import { writeAgentPlugins } from './plugin-wrappers.mjs';
 import { assertSkillVendorComplete, readBuiltinTypeIds, vendorTypes } from './vendor-types.mjs';
 
@@ -113,6 +114,7 @@ function main() {
   writeLegacyBundle(vendor);
   // What this runtime is, for choosing among the runtimes on a computer (packages/harness-kit/src/runtimes.ts).
   const daemonVersion = JSON.parse(readFileSync(join(repo, 'packages', 'daemon', 'package.json'), 'utf8')).version;
+  assertBundledRuntimeVersion(join(vendor, 'open-artifacts.mjs'), daemonVersion);
   writeFileSync(join(vendor, 'runtime.json'), `${JSON.stringify({ version: daemonVersion, protocols: { min: PROTOCOL_MIN, max: PROTOCOL_MAX } }, null, 2)}\n`);
   cpSync(join(repo, 'CHANGELOG.md'), join(vendor, 'CHANGELOG.md'));
   vendorCopy(join(repo, 'dist', 'daemon', 'shell'), join(vendor, 'shell'), 'the Shell');
