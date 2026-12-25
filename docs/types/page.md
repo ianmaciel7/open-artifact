@@ -202,3 +202,8 @@ TypeScript pages can import `at` and the default `use` from `@openartifactsai/se
 ```
 
 Check `ref.available` before using synchronous members such as `db.collection()`. The SDK types describe this host's page capabilities, including immutable database snapshots and the nullable sender identity in room events. Import `FramePageRuntime` from `@openartifactsai/server-sdk/frame/page-api` as a type when passing the injected runtime to a page component.
+
+
+### Experimental localized draft preview
+
+The development-only static draft host (#389) accepts an inert body fragment with explicit unique target IDs. It previews leaf text and hex colors in a separate script-disabled, network-denied iframe, without saving or reloading the live artifact. Unsupported markup and external dependencies are refused. The normal publish, snapshot, permission and revision contracts remain unchanged; no user-facing or MCP draft action is exposed yet.

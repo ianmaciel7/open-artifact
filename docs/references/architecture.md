@@ -1686,3 +1686,10 @@ The local type-server `design-sections` command reads the Design canvas index an
 ### CI test timing (development only)
 
 The Node 24 shard runner discovers current test globs from the root package script. Its optional reviewed, per-platform timing profile influences scheduling only; absent or invalid history uses native sharding. No production runtime or deployment authorization is changed. See [build-test-release](build-test-release.md).
+
+
+### Experimental static Page draft host
+
+The isolated static draft primitive in server-sdk does not use the live frame, capability broker, persistence or MCP. Its host constructs a separate script-disabled CSP-restricted iframe from a bounded inert HTML fragment with stable target identity. It is a testable foundation only; an authenticated draft-session transport, permission checks and revision-guarded commit are future integration work.
+
+An owner-local Page Dev selection can open an isolated rendered sample for explicit text/color changes only when a supported leaf has a stable `data-oa-edit-id`. The sample is not a live Page edit, does not save or publish, and is discarded on revision/session change. Hosted permission and agent transport remain disabled.

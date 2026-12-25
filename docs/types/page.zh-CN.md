@@ -189,3 +189,8 @@ TypeScript 页面可以从 `@openartifactsai/server-sdk/frame/imports` 导入 `a
 ```
 
 使用 `db.collection()` 等同步方法前先检查 `ref.available`。SDK 类型包含只读数据库快照，以及房间事件中可能为 `null` 的发送者身份。将注入的运行时传给页面组件时，可以从 `@openartifactsai/server-sdk/frame/page-api` 导入 `FramePageRuntime` 类型。
+
+
+### 实验性的局部草稿预览
+
+开发中的静态草稿宿主（#389）仅接受具有显式唯一目标 ID 的惰性 body 片段。它在禁用脚本和网络的独立 iframe 中预览叶子文本和十六进制颜色，不保存或重新加载正式作品。不支持的标记和外部依赖将被拒绝。正常发布、截图、权限及版本契约不变；目前尚未向用户或 MCP 开放草稿动作。

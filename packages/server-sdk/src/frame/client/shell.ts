@@ -85,6 +85,8 @@ type Any = any;
   let pageWin: Window | null = null;
   let contentOrigin = '';
   let ver = '';
+  let draftPick: { base: string; broker: number; frame: HTMLIFrameElement } | null = null;
+  let draftPreview: { dispose(): void } | null = null;
   /** The broker generation: a call stamped with another is refused. */
   let gen = 1;
   let ready = false;
@@ -201,6 +203,7 @@ type Any = any;
       toPage({ __frame_room_ev: true, kind: 'peers', peers });
     } else if (m.t === 'files') {
       if (m.from === client) {
+        if (m.ver !== ver) closeElementDraft();
         ver = m.ver;
         return;
       }
@@ -219,6 +222,7 @@ type Any = any;
    * on its own `files` event).
    */
   async function rewired(m: Extract<FrameEvent, { t: 'rewired' }>): Promise<void> {
+    closeElementDraft();
     gen = m.brokerGen;
     dropSamples();
     toPage({ __frame_cap_rewired: true, caps: m.caps.map((c) => (c === 'artifact' ? 'self' : c)).concat(m.caps.includes('artifact') ? ['artifact'] : []), brokerGen: gen });
@@ -331,6 +335,7 @@ type Any = any;
    * scrolled boxes, focus, selection; then the input that comes meanwhile), for at most {@link RELOAD_CAPTURE_MS}.
    */
   function reloadPage(nextVer: string): void {
+    closeElementDraft();
     if (!frame) return;
     ver = nextVer;
     const n = ++reloads;
@@ -2506,7 +2511,13 @@ type Any = any;
     comment.title = 'Clique no lugar da página e escreva ali';
     comment.addEventListener('click', () => (notes.on ? escapeNotes() : setNoting(true)));
     dev.comment = comment;
-    head.append(title, comment, away, close);
+    const draft = devEl('button', 'dev-comment', 'Prévia de edição') as HTMLButtonElement;
+    draft.id = 'devDraft';
+    draft.type = 'button';
+    draft.title = 'Selecione um elemento para experimentar texto e cor sem gravar a página';
+    draft.hidden = !localElementDraft();
+    draft.addEventListener('click', beginElementDraft);
+    head.append(title, comment, draft, away, close);
     const tabs = devEl('div', 'dev-tabs');
     tabs.setAttribute('role', 'tablist');
     tabs.setAttribute('aria-label', 'Partes do painel Dev');
@@ -2690,6 +2701,9 @@ type Any = any;
 
   /** Shows or hides the button as the session says; a panel left open closes when the session takes it away. */
   function syncDev(): void {
+    if (!localElementDraft()) closeElementDraft();
+    const draft = document.getElementById('devDraft') ?? dev.win?.document.getElementById('devDraft');
+    if (draft) draft.hidden = !localElementDraft();
     if (!devShown()) {
       for (const id of [...dev.waiting.keys()]) dropDevWait(id);
       dev.kept.clear();
@@ -2766,6 +2780,7 @@ type Any = any;
    * Shell is asked to take the focus (`dev_refocus`).
    */
   function closeDev(refocus: boolean): void {
+    closeElementDraft();
     if (!dev.open || !dev.panel || !dev.button) return;
     if (dev.tick !== null) clearInterval(dev.tick);
     dev.tick = null;
@@ -2856,6 +2871,7 @@ type Any = any;
    * beside the page. Closed by the person, the panel comes back where it was ({@link dockDev}).
    */
   function openDevWindow(pointer: boolean): void {
+    closeElementDraft();
     if (!dev.open || !dev.panel || !devShown()) return;
     if (dev.win) return frontDev();
     let win: Window | null = null;
@@ -3946,6 +3962,43 @@ type Any = any;
     });
   }
 
+  /** Local owner-only visual sample. No hosted ACL, no persist, no source read. */
+  function localElementDraft(): boolean {
+    return !!session?.dev && session.key === 'page' && session.me.id === 'local' &&
+      session.me.isOwner && !session.snapshot && !session.sandbox &&
+      LOCAL_ORIGIN.test(location.origin) && LOCAL_ORIGIN.test(session.shellOrigin);
+  }
+  function closeElementDraft(): void {
+    if (draftPick) { draftPick = null; setNoting(false); }
+    const open = draftPreview;
+    draftPreview = null;
+    open?.dispose();
+  }
+  function beginElementDraft(): void {
+    if (!localElementDraft() || !frame || !ready || !dev.open || dev.win)
+      return toast('A prévia está disponível no painel Dev local, junto da página.');
+    if (notes.on || notes.views?.open() || writingNote())
+      return toast('Termine o comentário atual antes de selecionar.');
+    closeElementDraft();
+    draftPick = { base: ver, broker: gen, frame };
+    setNoting(true);
+    if (!notes.on) draftPick = null;
+  }
+  function showElementDraft(raw: unknown, pick: NonNullable<typeof draftPick>): void {
+    const current = () => localElementDraft() && dev.open && !dev.win &&
+      frame === pick.frame && ver === pick.base && gen === pick.broker && ready;
+    const open = window.__openArtifactsFrameComments?.openElementDraft;
+    if (!open || !current()) return;
+    try {
+      draftPreview = open(raw, pick.base, randomId(20), current, () => {
+        draftPreview = null;
+        if (current()) document.getElementById('devDraft')?.focus();
+      });
+    } catch {
+      toast('Escolha um texto com identificador estável. Este elemento não tem uma prévia disponível.');
+    }
+  }
+
   /** The person puts a comment on the page: the next click there (or Enter on the focused element) says where. */
   function setNoting(on: boolean): void {
     if (on === notes.on) return;
@@ -3961,6 +4014,7 @@ type Any = any;
       notes.nonce = randomId(20);
     }
     notes.on = on;
+    if (!on) draftPick = null;
     if (!on && notes.views && notes.views.draftText() !== null) notes.views.close();
     dev.comment?.setAttribute('aria-pressed', String(on));
     // What to do next is said at the foot of the page, which may be on another screen.
@@ -3989,7 +4043,9 @@ type Any = any;
     }
     notes.bar.hidden = !asks;
     // Said once the bar is shown, so it is read out.
-    if (asks) (notes.bar.children[0] as HTMLElement).textContent = dev.keyboard ? 'Vá com Tab até onde está o problema e aperte Enter. Esc cancela.' : 'Clique onde está o problema.';
+    if (asks) (notes.bar.children[0] as HTMLElement).textContent = draftPick
+      ? 'Selecione um texto com identificador estável para a prévia. Esc cancela.'
+      : dev.keyboard ? 'Vá com Tab até onde está o problema e aperte Enter. Esc cancela.' : 'Clique onde está o problema.';
   }
 
   /** Esc, or Cancelar: the box, the card or the asking for a place ends, whichever is there. */
@@ -4011,6 +4067,13 @@ type Any = any;
    */
   function onNoteAt(m: Any): void {
     if (!notes.on || m.nonce !== notes.nonce) return;
+    if (draftPick) {
+      const pick = draftPick;
+      setNoting(false);
+      if (m.draft !== null && m.draft !== undefined) showElementDraft(m.draft, pick);
+      else { if (!m.cancelled) toast('Este elemento não tem uma prévia disponível. Escolha um texto com identificador estável.'); refocusNotes(); }
+      return;
+    }
     if (m.place === null) return escapeNotes();
     const raw = isObj(m.place) ? m.place : null;
     const label = typeof raw?.label === 'string' ? raw.label.trim().slice(0, DEV_PLACE_MAX.label) : '';
@@ -4070,7 +4133,7 @@ type Any = any;
     const pins = notePins();
     // Nothing to say to a page that was told nothing.
     if (!notes.told && !notes.on && !pins.length) return;
-    const message = { __open_artifacts_notes: true, on: notes.on, ...(notes.on ? { nonce: notes.nonce } : {}), pins };
+    const message = { __open_artifacts_notes: true, on: notes.on, ...(notes.on ? { nonce: notes.nonce, ...(draftPick ? { draft: true } : {}) } : {}), pins };
     const told = JSON.stringify(message);
     if (told === notes.told && !reveal) return;
     notes.told = told;
@@ -4706,7 +4769,7 @@ type Any = any;
   });
   hearDevHand(document);
   // The panel's own window is run from here: it does not outlive this document.
-  window.addEventListener('pagehide', () => dockDev(false));
+  window.addEventListener('pagehide', () => { closeElementDraft(); dockDev(false); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => toPage({ __frame_theme: { theme: theme() } }));
   window.addEventListener('resize', () => {
     layoutDev();
