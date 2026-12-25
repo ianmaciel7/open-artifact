@@ -161,6 +161,24 @@ const README_NAMES: Record<string, string> = {
   Data: 'data', Docs: 'docs', Motion: 'motion', Page: 'page',
 };
 
+const parseSources = (rows: readonly Record<string, string>[]): Map<string, Record<string, string>> => {
+  const sources = new Map<string, Record<string, string>>();
+  for (const row of rows) {
+    const id = row['ID'] ?? '';
+    assert.match(id, /^E\d+$/);
+    assert.ok(!sources.has(id), `${id}: duplicate source ID`);
+    sources.set(id, row);
+  }
+  for (const [id, row] of sources) {
+    const urls = links(row['Source'] ?? '');
+    assert.equal(urls.length, 1, `${id} cites exactly one source link`);
+    assert.ok(FIRST_PARTY.test(urls[0]!), `${id} is a first-party page`);
+    assert.match(row['Page updated'] ?? '', PAGE_UPDATED, `${id}: the page's dateModified`);
+    assert.match(row['Reviewed'] ?? '', ISO_DATE, `${id}: when it was read`);
+  }
+  return sources;
+};
+
 describe('export matrix', () => {
   it('every format an Export tab makes is declared in the type manifest agents read', () => {
     const tab = exportTab();
@@ -249,14 +267,7 @@ describe('export matrix', () => {
 
   it('backs every Claude claim with a listed first-party source, a status and, when present, an Export tab format', () => {
     const doc = read(FILE);
-    const sources = new Map(table(section(doc, 'Sources')).map((row) => [row['ID']!, row]));
-    for (const [id, row] of sources) {
-      assert.match(id, /^E\d+$/);
-      const [url] = links(row['Source']!);
-      assert.ok(url && FIRST_PARTY.test(url), `${id} is a first-party page`);
-      assert.match(row['Page updated']!, PAGE_UPDATED, `${id}: the page's dateModified`);
-      assert.match(row['Reviewed']!, ISO_DATE, `${id}: when it was read`);
-    }
+    const sources = parseSources(table(section(doc, 'Sources')));
     const tab = exportTab();
     const rows = table(section(doc, 'Claude comparison'));
     for (const row of rows) {
@@ -277,5 +288,36 @@ describe('export matrix', () => {
       if (status === 'not verified') assert.match(row['Source']!, /not stated/, `${type}: says what the source leaves out`);
     }
     for (const type of Object.keys(tab)) assert.ok(rows.some((r) => ids(r['Type']!)[0] === type), `${type} has a Claude row`);
+  });
+
+  it('rejects duplicate source IDs and multi-link or non-first-party source rows', () => {
+    const valid = {
+      ID: 'E1',
+      Source: '[Claude Help](https://support.claude.com/en/articles/1)',
+      'Page updated': '2026-01-01T00:00:00Z',
+      Reviewed: '2026-01-02',
+    };
+    assert.equal(parseSources([valid]).size, 1);
+    assert.ok(parseSources(table(section(read(FILE), 'Sources'))).size > 0);
+    assert.throws(() => parseSources([valid, { ...valid }]), /duplicate source ID/);
+    assert.throws(
+      () => parseSources([{ ...valid, Source: '[External](https://example.com/a)' }, valid]),
+      /duplicate source ID/,
+    );
+    assert.throws(() => parseSources([{ ...valid, Source: 'plain text' }]), /exactly one source link/);
+    assert.throws(
+      () => parseSources([{ ...valid, Source: `${valid.Source}, [Docs](https://docs.claude.com/en/a)` }]),
+      /exactly one source link/,
+    );
+    assert.throws(
+      () => parseSources([{ ...valid, Source: `${valid.Source}, [External](https://example.com/a)` }]),
+      /exactly one source link/,
+    );
+    assert.throws(
+      () => parseSources([{ ...valid, Source: '[External](https://example.com/a)' }]),
+      /first-party page/,
+    );
+    assert.throws(() => parseSources([{ ...valid, 'Page updated': '2026-01-01' }]), /dateModified/);
+    assert.throws(() => parseSources([{ ...valid, Reviewed: '01/02/2026' }]), /when it was read/);
   });
 });
