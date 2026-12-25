@@ -33,6 +33,7 @@ import {
   FOLDER_ERRORS,
   FOLDER_ID,
   LIBRARY_ROUTES,
+  artifactIdOf,
   folderHandoffText,
   folderInstructionsField,
   folderInstructionsOf,
@@ -92,7 +93,7 @@ const valuesOf = (args: string[], name: string): string[] | undefined => {
 
 const usage = (line: string): OpenArtifactsError => new OpenArtifactsError('invalid_argument', `Usage: open-artifacts ${line}`);
 
-const looksLikeArtifact = (value: string): boolean => /^art_|^open-artifacts:\/\//.test(value);
+const looksLikeArtifact = (value: string): boolean => artifactIdOf(value) !== null || /^art_|^open-artifacts?:\/\//.test(value);
 const looksLikeFolder = (value: string): boolean => /^fld_/.test(value);
 
 const USAGE =
@@ -123,7 +124,7 @@ export { folderHandoffText };
 /** A folder's references as `folders.update` takes them back. */
 const refsBody = (refs: readonly FolderRefView[] | undefined) => (refs ?? []).map((ref) => ({ artifact: ref.artifact, role: ref.role }));
 
-const artifactId = (value: string): string => value.replace(/^open-artifacts:\/\/artifact\//, '');
+const artifactId = (value: string): string => artifactIdOf(value) ?? value.replace(/^open-artifacts:\/\/artifact\//, '');
 
 /** The instructions that apply in a folder as text, saying whose they are and which folder they were written on. */
 export function folderInstructionsText(applied: AppliedFolderInstructions): string {
@@ -393,7 +394,7 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
     case 'home': {
       const [id, artifact] = args;
       if (!id || !artifact || args.length > 2) throw usage('folder home <id> <artifact>|none');
-      const home = artifact === 'none' ? null : artifact.replace(/^open-artifacts:\/\/artifact\//, '');
+      const home = artifact === 'none' ? null : artifactId(artifact);
       return update({ id, home }, home ? `${home} is its home page.` : 'No home page.');
     }
     case 'ref': {
@@ -546,7 +547,7 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
     if (exclude || include) {
       io.personOnly('folder-share', `open-artifacts folder share ${id} ${exclude ? `--exclude ${exclude.join(' ')}` : `--include ${include!.join(' ')}`}${at}`);
       if (!sharedOn) throw usage(`folder share ${id} --exclude|--include <item>… --site <site>`);
-      const strip = (list: string[]): string[] => list.map((a) => a.replace(/^open-artifacts:\/\/artifact\//, ''));
+      const strip = (list: string[]): string[] => list.map(artifactId);
       const view = await io.call<FolderShareStatus>(R.foldersShareExclude, { id, site: sharedOn, ...(exclude ? { exclude: strip(exclude) } : {}), ...(include ? { include: strip(include) } : {}) });
       return shown(view, json ? undefined : exclude ? 'Left out of the share from the next send.' : 'In the share again from the next send.');
     }
