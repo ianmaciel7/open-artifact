@@ -44,7 +44,9 @@ function provedNotConnected(node: unknown, active: Set<object>): boolean {
     if (hasErrors) {
       const list = rec.errors as unknown[];
       if (!list.length) return false;
-      if (!list.every((child) => provedNotConnected(child, active))) return false;
+      for (let i = 0; i < list.length; i++) {
+        if (!(i in list) || !provedNotConnected(list[i], active)) return false;
+      }
       return hasCause ? provedNotConnected(rec.cause, active) : true;
     }
 
