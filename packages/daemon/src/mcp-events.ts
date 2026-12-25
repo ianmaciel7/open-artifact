@@ -284,10 +284,34 @@ export class McpEventsHub {
     const streams = this.streams.get(key);
     if (!streams?.size || !isFeedback(message)) return false;
     const first = streams.values().next().value!;
-    for (const entry of this.log.append(key, [this.entryOf(message, first.subscriber.ref)])) {
+    let entries: EventLogEntry[];
+    try {
+      entries = this.log.append(key, [this.entryOf(message, first.subscriber.ref)]);
+    } catch {
+      this.failStreams(key, 'Event log write failed; reconnect from your last cursor.');
+      return false;
+    }
+    for (const entry of entries) {
       for (const stream of [...streams]) this.deliver(stream, entry);
     }
     return true;
+  }
+
+  private failStreams(key: string, reason: string): void {
+    const streams = [...(this.streams.get(key) ?? [])];
+    for (const stream of streams) {
+      try {
+        stream.sink.send(mcpEventsStream.terminated(stream.id, -32603, reason));
+      } catch {
+        /* ignore sink errors while terminating the stream */
+      }
+      this.close(stream);
+      try {
+        stream.sink.end();
+      } catch {
+        /* ignore sink errors while closing the stream */
+      }
+    }
   }
 
   private attach(stream: Stream): void {
