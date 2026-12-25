@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { prepareOwnerPageTextPreview } from '../src/core/app/page-text-preview.ts';
+import { prepareOwnerPageTextPreview } from '../src/node/page-text-preview.ts';
 import { makeApp } from './app-fixture.ts';
 import { parseCookies, sessionCookie } from '../src/core/http.ts';
 const source=Buffer.from('<!doctype html><html><head></head><body><p data-oa-edit-id="alvo">antigo</p></body></html>');
@@ -11,7 +11,7 @@ async function scenario(t: import('node:test').TestContext){
  const owner=await app.person('Owner'),other=await app.person('Other'),admin=await app.person('Admin',undefined,{siteRole:'admin'});
  const row=await app.artifact(owner.user,{type:'page'});
  let reads=0;
- const reader={async read(id:string,path:string){reads++;assert.equal(id,row.id);assert.equal(path,'index.html');return {bytes:source,etag:sha(source)}}};
+ const reader={async readPageSource(id:string){reads++;assert.equal(id,row.id);return {bytes:source,etag:sha(source)}}};
  const req=(cookie=owner.cookie,extra:Record<string,string>={},method='POST')=>new Request(app.config.appOrigin+'/prototype-only',{method,headers:{origin:app.config.appOrigin,cookie,...extra}});
  const input={artifactId:row.id,target:'alvo',replacement:'novo <x>',expectedBase:sha(source)};
  return {app,owner,other,admin,row,reader,req,input,readCount:()=>reads};
@@ -48,25 +48,27 @@ test('stale exact base rejects',async t=>{
  const s=await scenario(t);await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,s.reader,{...s.input,expectedBase:'0'.repeat(64)}),/changed/);
 });
 test('mismatched returned ETag rejects',async t=>{
- const s=await scenario(t);await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,{read:async()=>({bytes:source,etag:'0'.repeat(64)})},s.input),/changed/);
+ const s=await scenario(t);await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,{readPageSource:async()=>({bytes:source,etag:'0'.repeat(64)})},s.input),/changed/);
 });
 test('revoked session during read rejects even if owner remains',async t=>{
  const s=await scenario(t);const token=parseCookies(s.owner.cookie)[sessionCookie(s.app.config).name];
  const session=(await s.app.catalog.findSession(token!))!;
- await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,{read:async()=>{await s.app.catalog.revokeSession(session.idHash);return {bytes:source,etag:sha(source)}}},s.input));
+ await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,{readPageSource:async()=>{await s.app.catalog.revokeSession(session.idHash);return {bytes:source,etag:sha(source)}}},s.input));
 });
 test('trash during read rejects',async t=>{
  const s=await scenario(t);
- await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,{read:async()=>{await s.app.catalog.trashArtifact(s.row.id);return {bytes:source,etag:sha(source)}}},s.input));
+ await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,{readPageSource:async()=>{await s.app.catalog.trashArtifact(s.row.id);return {bytes:source,etag:sha(source)}}},s.input));
 });
 test('grant changes during read reject',async t=>{
  const s=await scenario(t);
- await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,{read:async()=>{await s.app.catalog.upsertGrant({artifactId:s.row.id,subjectKind:'user',subject:s.other.user.id,role:'viewer',createdBy:s.owner.user.id});return {bytes:source,etag:sha(source)}}},s.input),/changed/);
+ await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,{readPageSource:async()=>{await s.app.catalog.upsertGrant({artifactId:s.row.id,subjectKind:'user',subject:s.other.user.id,role:'viewer',createdBy:s.owner.user.id});return {bytes:source,etag:sha(source)}}},s.input),/changed/);
 });
 test('empty or oversized read rejects',async t=>{
  const s=await scenario(t);
- for(const bytes of [new Uint8Array(0),new Uint8Array(262145)])await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,{read:async()=>({bytes,etag:sha(bytes)})},s.input));
+ for(const bytes of [new Uint8Array(0),new Uint8Array(262145)])await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,{readPageSource:async()=>({bytes,etag:sha(bytes)})},s.input));
 });
 test('read transport failure rejects without a proposal',async t=>{
- const s=await scenario(t);await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,{read:async()=>{throw Error('transport')}},s.input),/transport/);
+ const s=await scenario(t);await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,{readPageSource:async()=>{throw Error('transport')}},s.input),/transport/);
 });
+
+test('missing bounded capability refuses without falling back',async t=>{const s=await scenario(t);await assert.rejects(()=>prepareOwnerPageTextPreview(s.req(),s.app.ctx,{},s.input));assert.equal(s.readCount(),0);});

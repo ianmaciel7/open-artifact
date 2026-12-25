@@ -25,7 +25,7 @@ export const artifactChatTool = {
     properties: {
       action: { type: 'string', enum: ['participants', 'send', 'pending', 'ack', 'history'] },
       url: { type: 'string' },
-      to: { type: 'array', items: { type: 'string' }, maxItems: 16 },
+      to: { type: 'array', items: { type: 'string' }, maxItems: 16, description: 'Recipient aliases from participants (e.g. Claude or @Claude), not participant IDs. Use only the owner-approved roster.' },
       text: { type: 'string' },
       request_id: { type: 'string', description: 'Stable key reused when the same send is retried.' },
       reply_to: { type: 'string' },
@@ -61,32 +61,63 @@ export async function directedChat(
   // Messages stored in one millisecond keep the order they were written in (rowid), not that of their random ids, in
   // both 'history' and 'pending'.
   if (args.action === 'history') {
-    const items = await driver.all<ChatRow>(
-      'SELECT m.id, m.thread_id, m.reply_to, m.sender_id, p.label AS sender_label, m.text, m.sent_at ' +
+    // Use one statement for the exact binding, message bodies and receipts. A
+    // separate receipt read can lose receipts if a binding is briefly disabled
+    // and re-enabled. A bound but empty history returns a sentinel row.
+    const binding = roster.find((p) => p.id === actor);
+    const notGranted = () => httpError('not_granted', 'This connection is not an approved chat participant.', { status: 403 });
+    if (!binding) throw notGranted();
+    const active = 'SELECT 1 FROM artifact_chat_members m WHERE m.artifact_id = ? AND m.participant_id = ? ' +
+      'AND m.user_id = ? AND m.client_id = ? AND m.grant_id = ? AND ' + ACTIVE_CHAT_MEMBER;
+    const bindingParams = [artifactId, actor, binding.userId, binding.clientId, binding.grantId];
+    const rows = await driver.all<(ChatRow & { receipts_json: string }) | { id: null }>(
+      'WITH bound AS (' + active + '), recent AS (' +
+      'SELECT m.id, m.thread_id, m.reply_to, m.sender_id, p.label AS sender_label, m.text, m.sent_at, m.rowid AS position ' +
       'FROM artifact_chat_messages m LEFT JOIN artifact_chat_members p ' +
-      'ON p.artifact_id = m.artifact_id AND p.participant_id = m.sender_id WHERE m.artifact_id = ? AND ' +
+      'ON p.artifact_id = m.artifact_id AND p.participant_id = m.sender_id WHERE m.artifact_id = ? AND EXISTS (SELECT 1 FROM bound) AND ' +
       '(m.sender_id = ? OR EXISTS (SELECT 1 FROM artifact_chat_deliveries d WHERE d.message_id = m.id AND d.recipient_id = ?)) ' +
-      'ORDER BY m.sent_at DESC, m.rowid DESC LIMIT 80', [artifactId, actor, actor]);
-    if (!items.length) return { items: [] };
-    const ids = items.map((item) => item.id);
-    const receipts = await driver.all<{ message_id: string; recipient_id: string; ack_at: string | null }>(
-      'SELECT d.message_id, d.recipient_id, d.ack_at FROM artifact_chat_deliveries d ' +
-      'JOIN artifact_chat_messages m ON m.id = d.message_id WHERE m.artifact_id = ? ' +
-      'AND (m.sender_id = ? OR d.recipient_id = ?) AND d.message_id IN (' + ids.map(() => '?').join(', ') + ')',
-      [artifactId, actor, actor, ...ids],
+      'ORDER BY m.sent_at DESC, m.rowid DESC LIMIT 80) ' +
+      'SELECT recent.id, recent.thread_id, recent.reply_to, recent.sender_id, recent.sender_label, recent.text, recent.sent_at, ' +
+      '(SELECT json_group_array(json_object(\'recipient_id\', recipient_id, \'ack_at\', ack_at)) FROM (' +
+      'SELECT d.recipient_id, d.ack_at FROM artifact_chat_deliveries d WHERE d.message_id = recent.id ' +
+      'AND (recent.sender_id = ? OR d.recipient_id = ?) ORDER BY d.recipient_id)) AS receipts_json ' +
+      'FROM bound LEFT JOIN recent ON 1 = 1 ORDER BY recent.sent_at, recent.position',
+      [...bindingParams, artifactId, actor, actor, actor, actor],
     );
-    return { items: items.reverse().map((item) => ({ ...item, receipts: receipts.filter((r) => r.message_id === item.id)
-      .map(({ recipient_id, ack_at }) => ({ recipient_id, ack_at })) })) };
+    if (!rows.length) throw notGranted();
+    // This final read fences changes observed before returning, not changes
+    // occurring after it; nothing can retract a response already delivered.
+    if (!await driver.get<{ ok: number }>('SELECT 1 AS ok WHERE EXISTS (' + active + ')', bindingParams)) throw notGranted();
+    return { items: rows.flatMap((row) => {
+      if (row.id === null) return [];
+      const { receipts_json, ...item } = row;
+      return [{ ...item, receipts: JSON.parse(receipts_json) as { recipient_id: string; ack_at: string | null }[] }];
+    }) };
   }
   if (args.action === 'pending') {
-    const messages = await driver.all<ChatRow>(
-      'SELECT m.id, m.thread_id, m.reply_to, m.sender_id, p.label AS sender_label, m.text, m.sent_at ' +
+    // Distinguish an active empty inbox from a binding that is no longer
+    // authorized. The selected binding and deliveries share one read snapshot.
+    const binding = roster.find((p) => p.id === actor);
+    const notGranted = () => httpError('not_granted', 'This connection is not an approved chat participant.', { status: 403 });
+    if (!binding) throw notGranted();
+    const active = 'SELECT 1 FROM artifact_chat_members m WHERE m.artifact_id = ? AND m.participant_id = ? ' +
+      'AND m.user_id = ? AND m.client_id = ? AND m.grant_id = ? AND ' + ACTIVE_CHAT_MEMBER;
+    const bindingParams = [artifactId, actor, binding.userId, binding.clientId, binding.grantId];
+    const rows = await driver.all<ChatRow | { id: null }>(
+      'WITH bound AS (' + active + '), pending AS (' +
+      'SELECT m.id, m.thread_id, m.reply_to, m.sender_id, p.label AS sender_label, m.text, m.sent_at, m.rowid AS position ' +
       'FROM artifact_chat_deliveries d JOIN artifact_chat_messages m ON m.id = d.message_id ' +
       'LEFT JOIN artifact_chat_members p ON p.artifact_id = m.artifact_id AND p.participant_id = m.sender_id ' +
-      'WHERE m.artifact_id = ? AND d.recipient_id = ? AND d.ack_at IS NULL ORDER BY m.sent_at, m.rowid LIMIT 50',
-      [artifactId, actor],
+      'WHERE m.artifact_id = ? AND d.recipient_id = ? AND d.ack_at IS NULL AND EXISTS (SELECT 1 FROM bound) ' +
+      'ORDER BY m.sent_at, m.rowid LIMIT 50) ' +
+      'SELECT pending.id, pending.thread_id, pending.reply_to, pending.sender_id, pending.sender_label, pending.text, pending.sent_at ' +
+      'FROM bound LEFT JOIN pending ON 1 = 1 ORDER BY pending.sent_at, pending.position',
+      [...bindingParams, artifactId, actor],
     );
-    return { deliveries: messages };
+    if (!rows.length) throw notGranted();
+    // A final binding check fences changes up to this query, not after it.
+    if (!await driver.get<{ ok: number }>('SELECT 1 AS ok WHERE EXISTS (' + active + ')', bindingParams)) throw notGranted();
+    return { deliveries: rows.filter((row): row is ChatRow => row.id !== null) };
   }
   if (args.action === 'ack') {
     if (typeof args.message_id !== 'string' || args.message_id.length > 96) throw invalid('Choose a valid message ID.');

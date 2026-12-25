@@ -61,7 +61,7 @@ export function installSkillFile(options: SkillCliOptions & { dir: string; force
   const file = join(folder, 'SKILL.md');
   if (existsSync(file)) {
     const text = readFileSync(file, 'utf8');
-    if (!options.force && !skillFileKey(text, SKILL_GENERATED_BY)) {
+    if (!options.force && !/^open-artifacts \d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)*$/.test(skillFileKey(text, SKILL_GENERATED_BY) ?? '')) {
       throw new OpenArtifactsError('conflict', `${file} was not written by Open Artifacts: it stays.`, { fix: 'Pass --force to replace it, or choose another --dir or --command.' });
     }
     if (skillFileKey(text, 'etag') === skill.etag) return { file, written: false, etag: skill.etag, reason: 'unchanged' };

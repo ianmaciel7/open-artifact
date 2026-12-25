@@ -128,8 +128,13 @@ export async function serveChatGpt(options: ChatGptOptions): Promise<Server> {
     const { body } = await daemonCall({ jsonrpc: '2.0', id: 'show', method: 'tools/call', params: { name, arguments: args } });
     const reply = JSON.parse(body) as { result?: { content?: Array<{ text?: string }>; isError?: boolean }; error?: { message: string } };
     if (reply.error) throw new Error(reply.error.message);
+    if (reply.result?.isError) throw new Error(`The ${name} tool returned an error.`);
     const [first, ...rest] = reply.result?.content ?? [];
-    const result = JSON.parse(first?.text ?? '{}') as Record<string, unknown>;
+    if (typeof first?.text !== 'string') throw new Error(`The ${name} tool returned no result.`);
+    const value: unknown = JSON.parse(first.text);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`The ${name} tool returned an invalid result.`);
+    const result = value as Record<string, unknown>;
+    if (result.error !== undefined && result.error !== null) throw new Error(`The ${name} tool returned an error.`);
     if (rest.length) result.messages = rest.map((c) => c.text ?? '');
     return result;
   };
@@ -168,10 +173,13 @@ export async function serveChatGpt(options: ChatGptOptions): Promise<Server> {
         const url = String((params.arguments as { url?: unknown } | undefined)?.url ?? '');
         try {
           const opened = await toolResult('Artifact', { action: 'open', url });
+          const viewUrl = opened.view_url;
+          if (typeof viewUrl !== 'string' || !viewUrl.trim()) throw new Error('The artifact did not return a view URL.');
           const listed = await toolResult('Artifact', { action: 'list', scope: 'all', limit: 200 });
-          const found = ((listed.artifacts as Array<{ url: string; title?: string; type?: string }> | undefined) ?? []).find((a) => a.url === url);
+          if (!Array.isArray(listed.artifacts)) throw new Error('The artifact list did not return an array.');
+          const found = (listed.artifacts as Array<{ url: string; title?: string; type?: string }>).find((a) => a.url === url);
           const messages = [...((opened.messages as string[] | undefined) ?? []), ...((listed.messages as string[] | undefined) ?? [])];
-          const card = { url, title: found?.title ?? opened.title ?? '', type: found?.type ?? opened.type ?? '', view_url: opened.view_url ?? '' };
+          const card = { url, title: found?.title ?? opened.title ?? '', type: found?.type ?? opened.type ?? '', view_url: viewUrl };
           return reply({
             content: [
               { type: 'text', text: JSON.stringify({ ...card, note: 'The card is shown. Give the person view_url too.' }, null, 2) },

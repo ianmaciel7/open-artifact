@@ -1016,14 +1016,13 @@ export class Tools {
   }
 
   /**
-   * Whether an artifact is one of the project's that a session in `workspace` works on: the record says so
-   * (`project`, wherever its folder is), or its folder is in the workspace (records made before `project` was kept,
-   * and folders the session made itself there).
+   * Whether an artifact belongs to the project a session in `workspace` works on: an explicit project is
+   * authoritative, wherever the files are. Only records without a project use the legacy workspace-folder fallback.
    */
   private projectScope(workspace: string | null): (record: ArtifactRecord) => boolean {
     if (!workspace) return () => false;
     const sameProject = projectMatcher(this.projectIn(workspace));
-    return (record) => sameProject(record.project) || inFolder(record.root, workspace);
+    return (record) => record.project == null ? inFolder(record.root, workspace) : sameProject(record.project);
   }
 
   /** The project a session's new or adopted artifact is kept under (`ArtifactRecord.project`): none without a working folder. */

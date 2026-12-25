@@ -162,6 +162,33 @@ describe('homeProjectDir', () => {
     });
   }
 
+  test('keeps the existing project folder when an earlier name becomes available', () => {
+    const base = tempDir('oa-home-ws-');
+    const one = join(tempDir('oa-a-'), 'api');
+    const two = join(tempDir('oa-b-'), 'api');
+    mkdirSync(one);
+    mkdirSync(two);
+    const first = homeProjectDir(base, one);
+    const second = homeProjectDir(base, two);
+    assert.notEqual(first, second);
+    writeFileSync(join(second, 'kept.txt'), 'existing artifact');
+    rmSync(first, { recursive: true });
+    assert.equal(homeProjectDir(base, two), second);
+    assert.equal(existsSync(first), false, 'no second folder for the same project');
+    assert.equal(readFileSync(join(second, 'kept.txt'), 'utf8'), 'existing artifact');
+    assert.equal(homeProjectDir(base, one), first, 'the vacant name remains available to another project');
+  });
+
+  test('keeps a marked hashed folder after its original name is no longer reserved', () => {
+    const base = tempDir('oa-home-ws-');
+    const project = join(tempDir('oa-c-'), 'artifacts');
+    mkdirSync(project);
+    const dir = homeProjectDir(base, project, ['artifacts']);
+    assert.match(basename(dir), /^artifacts-[0-9a-f]{4}$/);
+    assert.equal(homeProjectDir(base, project), dir);
+    assert.equal(existsSync(join(base, 'artifacts')), false);
+  });
+
   test('a reserved name, and a folder that is not empty and says nothing, are not taken', () => {
     const base = tempDir('oa-home-ws-');
     const artifacts = join(tempDir('oa-c-'), 'artifacts');
