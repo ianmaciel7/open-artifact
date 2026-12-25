@@ -143,8 +143,9 @@ export function findTarget(doc: Document, anchor: string): Element | null {
   if (root === null) return null;
   if (anchor === `#${ROOT_ID}`) return root;
   try {
-    const el = doc.querySelector(anchor);
-    return el !== null && root.contains(el) ? el : null;
+    const matches = doc.querySelectorAll(anchor);
+    const el = matches.length === 1 ? matches[0] : null;
+    return el !== null && inPage(el, root) ? el : null;
   } catch {
     return null;
   }
