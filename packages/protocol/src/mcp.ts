@@ -151,6 +151,14 @@ export interface McpEndpoint {
   };
 }
 
+/** The wire shape of a tool call, before a tool's own argument validation. */
+function toolCallParams(params: McpMessage['params']): { name: string; args: Record<string, unknown> } | null {
+  if (!params || typeof params !== 'object' || Array.isArray(params) || typeof params.name !== 'string' || !params.name) return null;
+  const args = params.arguments;
+  if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args))) return null;
+  return { name: params.name, args: args ?? {} };
+}
+
 /** One JSON-RPC message → its answer (`null` for a notification). */
 export async function serveMcp(message: McpMessage, endpoint: McpEndpoint): Promise<McpReply | null> {
   const { id, method, params } = message ?? {};
@@ -196,9 +204,10 @@ export async function serveMcp(message: McpMessage, endpoint: McpEndpoint): Prom
       return reply({ contents: [{ ...contents, uri: params!.uri }] });
     }
     case 'tools/call': {
-      const name = String(params?.name ?? '');
-      const result = await endpoint.call(name, params?.arguments ?? {}, params?._meta ?? {});
-      return reply(toolCallContent(result, !!endpoint.structured?.(name)));
+      const call = toolCallParams(params);
+      if (!call) return fail(RPC_ERRORS.invalidParams, 'tools/call requires a non-empty string name and optional object arguments.');
+      const result = await endpoint.call(call.name, call.args, params?._meta ?? {});
+      return reply(toolCallContent(result, !!endpoint.structured?.(call.name)));
     }
     default:
       if (id === undefined) return null;
@@ -263,9 +272,10 @@ async function serveModern(message: McpMessage, endpoint: McpEndpoint, era: { ve
       return complete({ contents: [{ ...contents, uri: params!.uri }] }, true);
     }
     case 'tools/call': {
-      const name = String(params?.name ?? '');
-      const result = await endpoint.call(name, params?.arguments ?? {}, meta);
-      return complete(toolCallContent(result, !!endpoint.structured?.(name)));
+      const call = toolCallParams(params);
+      if (!call) return fail(RPC_ERRORS.invalidParams, 'tools/call requires a non-empty string name and optional object arguments.');
+      const result = await endpoint.call(call.name, call.args, meta);
+      return complete(toolCallContent(result, !!endpoint.structured?.(call.name)));
     }
     case 'events/list':
       if (!endpoint.events) break;
