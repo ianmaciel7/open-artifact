@@ -2088,13 +2088,17 @@ type Any = any;
   ];
   /** How a point of the plan stands: its mark and its word. */
   const DEV_PLAN: Record<DevPlanState, { word: string; icon: string }> = {
-    confirmado: { word: 'Confirmado', icon: DEV_ICONS.ok },
+    confirmado: { word: 'Feito', icon: DEV_ICONS.ok },
     execucao: { word: 'Em execução', icon: DEV_ICONS.doing },
     duvida: { word: 'Dúvida', icon: DEV_ICONS.doubt },
     planejado: { word: 'Planejado', icon: DEV_ICONS.planned },
   };
   /** The point of the plan that holds the questions (the server's name for it, dev.ts). */
   const DEV_PLAN_ASKS = 'perguntas';
+  /** Work marked done is not a verification or approval; an empty question queue is only that. */
+  function devPlanWord(node: DevPlanNode): string {
+    return node.key === DEV_PLAN_ASKS && node.state === 'confirmado' ? 'Sem perguntas pendentes' : DEV_PLAN[node.state].word;
+  }
   /** The agent's work by status: in the order it is stacked, and that of the board's columns; and how many cards of each show before "Ver mais". */
   const DEV_GROUPS: readonly (readonly [DevCardStatus, string])[] = [
     ['voce', 'Esperando você'],
@@ -3617,7 +3621,7 @@ type Any = any;
         if (node !== folded[0]) continue;
         const more = devKeep(devEl('button', 'dev-more', `Ver mais (${folded.length})`) as HTMLButtonElement, 'more:feito');
         more.type = 'button';
-        more.setAttribute('aria-label', `Ver mais de Confirmado: ${folded.length}`);
+        more.setAttribute('aria-label', `Ver mais de Feito: ${folded.length}`);
         more.addEventListener('click', () => {
           dev.more.add('feito');
           drawDevPlan();
@@ -3631,7 +3635,7 @@ type Any = any;
       const button = devKeep(devEl('button', 'dev-node') as HTMLButtonElement, `node:${node.key}`);
       button.type = 'button';
       const text = devEl('span', 'dev-node-text');
-      text.append(devEl('span', '', node.title), ' ', devEl('small', '', DEV_PLAN[node.state].word));
+      text.append(devEl('span', '', node.title), ' ', devEl('small', '', devPlanWord(node)));
       button.append(devMark(node.state), text);
       button.addEventListener('click', () => goDevPoint(node.key));
       const row = devEl('li', '');
@@ -3657,7 +3661,7 @@ type Any = any;
     const title = devKeep(devEl('h3', ''), 'point');
     // Focusable from here only: going in puts the focus on what one went into.
     title.tabIndex = -1;
-    title.append(node.title, ' ', devEl('small', '', DEV_PLAN[node.state].word));
+    title.append(node.title, ' ', devEl('small', '', devPlanWord(node)));
     const head = devEl('div', 'dev-inside-head');
     head.append(devMark(node.state), title);
     out.append(bar, head);
@@ -3679,8 +3683,8 @@ type Any = any;
         list.append(row);
       }
       const cut = node.answered - node.decided.length;
-      part('Já decidido', list, ...(cut > 0 ? [none(`Mostrando as últimas ${node.decided.length} de ${node.answered}.`)] : []));
-    } else part('Já decidido', none('Nenhuma decisão ligada a este ponto.'));
+      part('Respostas registradas', list, ...(cut > 0 ? [none(`Mostrando as últimas ${node.decided.length} de ${node.answered}.`)] : []));
+    } else part('Respostas registradas', none('Nenhuma resposta ligada a este ponto.'));
     part('Rascunho do que o agente entendeu', node.draft ? devEl('p', 'dev-detail', node.draft) : none('Ainda sem rascunho.'));
     return out;
   }
