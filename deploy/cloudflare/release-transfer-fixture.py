@@ -1,9 +1,11 @@
 # Standard-library fixture, invoked from node:test.
 import io, json, zipfile, hashlib, pathlib, runpy, tempfile
 ns=runpy.run_path(str(pathlib.Path(__file__).with_name('release-transfer.py')))
-sha='a'*40; md='b'*64; paths=sorted(ns["REQUIRED"] | {"deploy/cloudflare/dist/assets/_open-artifacts/main.js"})
+sha='a'*40; paths=sorted(ns["REQUIRED"] | {"deploy/cloudflare/dist/assets/_open-artifacts/main.js"})
 files={p:p.encode() for p in paths}
-doc={"schema":1,"commit":sha,"sha256":md,"entries":[{"path":p,"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest()} for p,b in files.items()]}
+body={"schema":1,"commit":sha,"entries":[{"path":p,"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest()} for p,b in files.items()]}
+md=hashlib.sha256(json.dumps(body,ensure_ascii=False,separators=(",",":")).encode("utf-8")).hexdigest()
+doc={**body,"sha256":md}
 def make(mod=None, extra=None, changed=None, duplicate=False):
   out=io.BytesIO()
   d=json.loads(json.dumps(doc))
@@ -25,6 +27,10 @@ reject("wrong SHA",make(),commit='c'*40)
 reject("wrong manifest digest",make(),expected='c'*64)
 reject("mutated bytes",make(changed=b"wrong"))
 reject("unexpected extra path",make(extra='other.html'))
+forged=b"changed and rehashed"
+reject("changed manifest entries with copied digest",make(mod=lambda d:d["entries"][0].update({"bytes":len(forged),"sha256":hashlib.sha256(forged).hexdigest()}),changed=forged))
+reject("reordered manifest entries",make(mod=lambda d:d["entries"].reverse()))
+reject("extra manifest entry field",make(mod=lambda d:d["entries"][0].update({"untrusted":True})))
 reject("traversal manifest",make(mod=lambda d: d['entries'].append({"path":"../file","bytes":0,"sha256":'0'*64})))
 reject("duplicate archive entry",make(duplicate=True))
 reject("duplicate manifest entry",make(mod=lambda d:d['entries'].append(d['entries'][0])))
@@ -52,5 +58,12 @@ with tempfile.TemporaryDirectory(prefix='oa-transfer-test-') as temp:
   try: ns['unpack'](rejected,wrapper,root/'refused.json',sha,md,'0'*64)
   except ValueError: checks.append(('wrong outer digest leaves no files',not list(rejected.iterdir()) and not (root/'refused.json').exists()))
   else: checks.append(('wrong outer digest leaves no files',False))
+  forged_wrapper=root/'forged-wrapper.zip'
+  with zipfile.ZipFile(forged_wrapper,'w') as z:
+    z.writestr('release.zip',make(mod=lambda d:d["entries"][0].update({"bytes":len(forged),"sha256":hashlib.sha256(forged).hexdigest()}),changed=forged))
+  untouched=root/'untouched'; untouched.mkdir()
+  try: ns['unpack'](untouched,forged_wrapper,root/'forged.json',sha,md,hashlib.sha256(forged_wrapper.read_bytes()).hexdigest())
+  except ValueError: checks.append(('forged manifest digest leaves no files',not list(untouched.iterdir()) and not (root/'forged.json').exists()))
+  else: checks.append(('forged manifest digest leaves no files',False))
 print(json.dumps(checks))
 assert all(v for _,v in checks)

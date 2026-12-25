@@ -16,7 +16,7 @@ test('release transfer standard library fixtures and real temp package round-tri
   const run=spawnSync(cmd,[...args,'-B',fixture],{encoding:'utf8',timeout:30000,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
   assert.equal(run.status,0,run.stderr||run.error?.message);
   const cases=JSON.parse(run.stdout.trim());
-  assert.equal(cases.length,14);
+  assert.equal(cases.length,18);
   for(const [name,ok] of cases) assert.equal(ok,true,name);
 });
 const workflow=readFileSync(new URL('../../.github/workflows/promote-hosted.yml',import.meta.url),'utf8');

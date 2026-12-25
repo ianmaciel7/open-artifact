@@ -35,13 +35,16 @@ def safe_target(root, path):
 
 def read_manifest(raw, sha, expected):
     doc = json.loads(raw)
-    require(doc.get("schema") == 1 and doc.get("commit") == sha and doc.get("sha256") == expected,
+    require(isinstance(doc, dict) and list(doc) == ["schema", "commit", "entries", "sha256"],
+            "wrong manifest shape")
+    require(type(doc.get("schema")) is int and doc["schema"] == 1 and doc.get("commit") == sha and doc.get("sha256") == expected,
             "wrong manifest identity")
     require(re.fullmatch(r"[0-9a-f]{40}", sha) is not None and re.fullmatch(r"[0-9a-f]{64}", expected) is not None, "bad SHA")
     entries = doc.get("entries")
     require(isinstance(entries, list) and 0 < len(entries) <= MAX_ENTRIES, "manifest count")
     files = {}
     for item in entries:
+        require(isinstance(item, dict) and list(item) == ["path", "bytes", "sha256"], "wrong manifest entry shape")
         path = item.get("path")
         require(allowed(path) and path not in files, "unsafe/duplicate manifest entry")
         require(type(item.get("bytes")) is int and item["bytes"] >= 0 and isinstance(item.get("sha256"), str)
@@ -50,6 +53,12 @@ def read_manifest(raw, sha, expected):
     require(REQUIRED <= files.keys() and any(x.startswith("deploy/cloudflare/dist/assets/_open-artifacts/") for x in files),
             "missing required files")
     require(sum(x["bytes"] for x in files.values()) <= MAX_FILES_BYTES, "bundle exceeds byte cap")
+    require(list(files) == sorted(files), "manifest paths out of order")
+    # release-manifest.mjs hashes JSON.stringify({schema, commit, entries}). The validated
+    # path alphabet and integer byte cap make this serialization identical to Node's.
+    body = {"schema": 1, "commit": sha, "entries": entries}
+    canonical = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    require(digest(canonical) == expected, "manifest content digest mismatch")
     return files
 
 def zip_entries(archive):
