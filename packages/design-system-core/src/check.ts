@@ -16,6 +16,7 @@ import {
   hasMarker,
   indexVersionProblem,
   isAssetGroupName,
+  isAssetTileSize,
   listSections,
   normalizeSystemIndex,
   parseBundleHeader,
@@ -134,7 +135,7 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
         }
         const name = index.assetGroups[key]!.name;
         if (!isAssetGroupName(group.name ?? name)) issue(`assetGroups.${key} needs a valid group folder name.`);
-        if (group.tile !== undefined && !['xs', 's', 'm', 'l', 'xl'].includes(String(group.tile))) add('design-system.json', 'error', `Invalid tile size in ${name}.`);
+        if (group.tile !== undefined && !isAssetTileSize(group.tile)) add('design-system.json', 'error', `Invalid tile size in ${name}.`);
         if (group.order !== undefined && (!Array.isArray(group.order) || group.order.some((item) => typeof item !== 'string'))) add('design-system.json', 'error', `Expected a list of file names in ${name}.order.`);
         records(group.files, `assetGroups.${key}.files`, `assets/${name}/`);
       }
