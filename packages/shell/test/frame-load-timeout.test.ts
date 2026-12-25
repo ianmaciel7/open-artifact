@@ -207,4 +207,68 @@ describe('a page frame that has not loaded', () => {
     assert.notEqual(shownProblem(), null);
     assert.equal(pageListeners.size, 0);
   });
+
+  const reloadFrame = () => {
+    let reloads = 0;
+    const frame = { contentWindow: { postMessage() {}, location: { reload() { reloads++; } } } } as unknown as HTMLIFrameElement;
+    return { frame, reloads: () => reloads };
+  };
+
+  it('reloads the same frame after an unacknowledged files_changed', () => {
+    const first = reloadFrame();
+    bridge.attachFrame(first.frame, ORIGIN);
+    bridge.filesChanged(['old.txt']);
+    pass(999);
+    assert.equal(first.reloads(), 0);
+    pass(1);
+    assert.equal(first.reloads(), 1);
+  });
+
+  it('does not reload a replacement frame for the old frame’s files_changed', () => {
+    const first = reloadFrame();
+    const second = reloadFrame();
+    bridge.attachFrame(first.frame, ORIGIN);
+    bridge.filesChanged(['old.txt']);
+    pass(500);
+    bridge.attachFrame(second.frame, ORIGIN);
+    pass(500);
+    assert.equal(first.reloads(), 0);
+    assert.equal(second.reloads(), 0);
+  });
+
+  it('does not reload a remounted frame for a notification before unmount', () => {
+    const first = reloadFrame();
+    const second = reloadFrame();
+    bridge.attachFrame(first.frame, ORIGIN);
+    bridge.filesChanged(['old.txt']);
+    bridge.attachFrame(null, ORIGIN);
+    bridge.attachFrame(second.frame, ORIGIN);
+    pass(1000);
+    assert.equal(first.reloads(), 0);
+    assert.equal(second.reloads(), 0);
+  });
+
+  it('keeps the fallback when attaching the same frame and origin again', () => {
+    const first = reloadFrame();
+    bridge.attachFrame(first.frame, ORIGIN);
+    bridge.filesChanged(['old.txt']);
+    bridge.attachFrame(first.frame, ORIGIN);
+    pass(1000);
+    assert.equal(first.reloads(), 1);
+  });
+
+  it('gives a replacement frame its own files_changed fallback', () => {
+    const first = reloadFrame();
+    const second = reloadFrame();
+    bridge.attachFrame(first.frame, ORIGIN);
+    bridge.filesChanged(['old.txt']);
+    pass(500);
+    bridge.attachFrame(second.frame, ORIGIN);
+    bridge.filesChanged(['new.txt']);
+    pass(500);
+    assert.equal(second.reloads(), 0);
+    pass(500);
+    assert.equal(first.reloads(), 0);
+    assert.equal(second.reloads(), 1);
+  });
 });
