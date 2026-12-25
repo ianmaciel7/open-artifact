@@ -560,6 +560,57 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE TABLE folder_notes (id TEXT PRIMARY KEY, folder_id TEXT NOT NULL, seq INTEGER NOT NULL, text TEXT, author_user TEXT NOT NULL, agent TEXT, via TEXT NOT NULL, written_at TEXT NOT NULL, UNIQUE (folder_id, seq))',
     ],
   },
+  {
+    version: 29,
+    name: 'site-tasks',
+    // A person's tasks and each one's history (`tasks/tasks.ts`, #510). Two new tables: an earlier release does not
+    // know them and leaves them alone. `write_id` is the mark of the last write, which the history entry of that write
+    // is conditioned on. 27 and 28 are left to the account conversations already proposed with those numbers:
+    // `migrate` applies whatever is missing, in order, so a gap costs nothing.
+    statements: [
+      `CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        owner_user TEXT NOT NULL,
+        folder_id TEXT,
+        title TEXT NOT NULL,
+        detail TEXT,
+        status TEXT NOT NULL,
+        reason TEXT,
+        outcome TEXT,
+        opened_kind TEXT NOT NULL,
+        opened_label TEXT NOT NULL,
+        opened_says TEXT,
+        request_key TEXT,
+        holder_token TEXT,
+        holder_label TEXT,
+        holder_says TEXT,
+        result TEXT,
+        where_to_see TEXT,
+        not_checked TEXT,
+        etag INTEGER NOT NULL DEFAULT 1,
+        write_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        closed_at TEXT
+      )`,
+      'CREATE INDEX tasks_owner ON tasks (owner_user, status, updated_at)',
+      'CREATE UNIQUE INDEX tasks_request_key ON tasks (owner_user, request_key) WHERE request_key IS NOT NULL',
+      `CREATE TABLE task_events (
+        task_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        at TEXT NOT NULL,
+        actor_kind TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        actor_label TEXT NOT NULL,
+        says TEXT,
+        type TEXT NOT NULL,
+        text TEXT,
+        from_status TEXT,
+        to_status TEXT,
+        PRIMARY KEY (task_id, seq)
+      )`,
+    ],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */
