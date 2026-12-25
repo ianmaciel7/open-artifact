@@ -11,10 +11,16 @@ import type { HostEvents } from '../events.ts';
 import type { SiteTypeCandidate, SiteTypeRow } from '../catalog/site-types.ts';
 import type { PrincipalRef } from '../authz/access.ts';
 
+/** Fixed upper bound for the private Page source witness. No configurable path or size. */
+export const PAGE_SOURCE_MAX_BYTES = 256 * 1024;
+export interface PageSourceRead { bytes: Uint8Array; etag: string }
+
 /** The files of an artifact by archive path (the paths `archiveKeeps` allows), with sha256 etags. */
 export interface ArtifactFiles {
   /** Every file an export zip would hold, path → etag and size. `not_found` when the artifact has no folder. */
   manifest(artifactId: string): Promise<Record<string, LinkFile>>;
+  /** Optional internal capability: only index.html, bounded before read, fresh byte etag. */
+  readPageSource?(artifactId: string): Promise<PageSourceRead | null>;
   /** One file's bytes and etag, or null when there is no such file (or the path is not an archive path). */
   read(artifactId: string, path: string): Promise<{ bytes: Uint8Array; etag: string } | null>;
   /**

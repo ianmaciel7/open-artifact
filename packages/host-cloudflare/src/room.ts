@@ -70,6 +70,7 @@ import {
   type TypeServerHosting,
 } from '@openartifactsai/type-server';
 import { createArtifactFiles } from '@openartifactsai/host/files';
+import { readBoundedPageSource } from '@openartifactsai/host/page-source';
 import { bridgeRequest, HEARTBEAT_MS } from './bridge/http.ts';
 import { deferredSocket, type WebSocketPairFactory, type WorkersWebSocket } from './bridge/ws.ts';
 import { mount, mountAssets, type Unmount } from './fs/mounts.ts';
@@ -537,6 +538,12 @@ export class ArtifactRoom {
   async manifest(): Promise<Record<string, LinkFile>> {
     await this.boot();
     return this.artifactFiles().manifest(this.requireId());
+  }
+
+  /** Internal bounded source read; no arbitrary path or write. */
+  async readPageSource() {
+    await this.boot();
+    return readBoundedPageSource(this.rootOf(this.requireId()));
   }
 
   /** One file's bytes and etag, or null. */

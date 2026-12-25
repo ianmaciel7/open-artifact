@@ -22,7 +22,8 @@
  */
 
 import { ARTIFACT_ID, OpenArtifactsError, type LinkFile, type LinkWrite, type LinkWriteResult, type OpenArtifactsErrorCode } from '@openartifactsai/protocol';
-import type { PrincipalRef } from '@openartifactsai/host';
+import { PAGE_SOURCE_MAX_BYTES, type PageSourceRead, type PrincipalRef } from '@openartifactsai/host';
+import { createHash } from 'node:crypto';
 import type { ImportLimits } from '@openartifactsai/type-server';
 import type { ArtifactRoom, RoomStats } from './room.ts';
 
@@ -94,6 +95,16 @@ export async function handleRoomCall(room: ArtifactRoom, host: RoomCallHost, req
         const file = await room.readFile(url.searchParams.get('path') ?? '');
         if (!file) return Response.json({ code: 'not_found', message: 'No such file.' }, { status: 404 });
         return new Response(file.bytes as BodyInit, { headers: { etag: file.etag } });
+      }
+      // Internal fixed-path transport only; site strips the room-call header from external requests.
+      case 'page-source': {
+        if (request.method !== 'GET' || !ARTIFACT_ID.test(id) || [...url.searchParams.keys()].some(k=>k!=='id')) {
+          return Response.json({code:'invalid_argument',message:'Invalid source read.'},{status:400});
+        }
+        await room.ready(id);
+        const source=await room.readPageSource();
+        if (!source) return Response.json({code:'not_found',message:'No Page source.'},{status:404});
+        return new Response(source.bytes as BodyInit,{headers:{etag:source.etag,'content-length':String(source.bytes.length),'cache-control':'no-store'}});
       }
       case 'files': {
         await room.ready(id);
@@ -229,6 +240,34 @@ export class RoomClient {
       if (error instanceof OpenArtifactsError && error.status === 404) return null;
       throw error;
     }
+  }
+
+  /** A fixed-path bounded source read; revalidate both length and hash at transport. */
+  async readPageSource(): Promise<PageSourceRead|null> {
+    let response: Response;
+    try { response=await this.call('page-source'); }
+    catch(error) { if(error instanceof OpenArtifactsError&&error.status===404)return null; throw error; }
+    const reject=()=>new OpenArtifactsError('server_failed','Invalid bounded source response.',{status:502});
+    const raw=response.headers.get('content-length'),etag=response.headers.get('etag');
+    if(!raw||!/^\d+$/.test(raw)||Number(raw)>PAGE_SOURCE_MAX_BYTES||!etag||!/^[0-9a-f]{64}$/.test(etag)){
+      await response.body?.cancel(); throw reject();
+    }
+    const bytes=new Uint8Array(Number(raw));
+    const reader=response.body?.getReader();
+    let read=0;
+    if(reader){
+      try {
+        for (;;) {
+          const step=await reader.read();
+          if(step.done)break;
+          if(step.value.length>bytes.length-read){await reader.cancel();throw reject();}
+          bytes.set(step.value,read);
+          read+=step.value.length;
+        }
+      } finally {reader.releaseLock();}
+    }
+    if(read!==bytes.length||createHash('sha256').update(bytes).digest('hex')!==etag)throw reject();
+    return {bytes,etag};
   }
 
   async writeFiles(writes: LinkWrite[], author: string, options?: { atomic?: boolean }): Promise<LinkWriteResult[]> {
