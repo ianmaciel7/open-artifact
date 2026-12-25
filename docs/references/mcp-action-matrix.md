@@ -21,11 +21,12 @@ is stale.
 | `ArtifactFolders` | no | yes |
 | `ArtifactUploadFile` | no | yes |
 | `ArtifactChat` | no | yes |
+| `ArtifactTasks` | no | yes |
 | `ArtifactImportFile` | no | yes, when the server takes archive attachments |
 
 ## Tool actions
 
-The three tools every server has. The others (`ShowArtifact`, `ArtifactFolders`, `ArtifactUploadFile`, `ArtifactChat`, `ArtifactImportFile`) are not
+The three tools every server has. The others (`ShowArtifact`, `ArtifactFolders`, `ArtifactUploadFile`, `ArtifactChat`, `ArtifactTasks`, `ArtifactImportFile`) are not
 broken down here; their own descriptions list what they take.
 
 | Tool | Action | Local | Hosted | What differs on hosted |

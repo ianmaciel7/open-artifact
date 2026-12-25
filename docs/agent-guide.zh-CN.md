@@ -48,6 +48,8 @@ Windows 上的 CLI 模型调用需要已安装的 .NET Framework 4 编译器。�
 
 托管 MCP 提供 `ArtifactFolders`：`list`、`read`、`create`、`rename`、`move`、`delete`、`pin`、`unpin`、`set_instructions`（`folder_id`、`instructions`、`etag`，空文字清除）、`set_note`（`folder_id`、`text`、`follows`）、`list_notes`（`folder_id`），见[交接便笺](#站点文件夹的交接便笺)。重命名、移动、删除和 `set_instructions` 必须传入当前 `etag`，移动还须指定 `from_folder` 与 `parent_id`（顶层使用 `top`）。文件夹结构变更仅限自己拥有的私有文件夹（`set_note` 也可用于自己拥有的共享文件夹）；非空文件夹（含回收站作品）和已链接文件夹不可删除。共享变更仍通过库界面处理。
 
+托管 MCP 提供 `ArtifactTasks`，即用户在站点上保存的任务（每人一份清单，由站点保存，不在作品里）：`list`（`status`、`folder_id`）、`read`（`task`）、`start`（`title`、`detail`、`folder_id`、`request_key`）、`take`（`task`）、`comment`（`task`、`text`）、`finish`（`task`、`result`、`where_to_see`、`not_checked`）和 `release`（`task`、`reason`）。任务有四种状态：`voce`（等待用户）、`fazendo`（某个 agent 正在处理）、`fila`（排队中，可领取）、`feito`（已关闭）。agent 发起的任务要先等用户同意；只有用户本人能在已登录的站点上批准、拒绝、停止、确认或退回任务，不能通过 MCP。`take` 是原子操作：多个 agent 同时领取时只有一个成功，其余得到 `conflict`。只有持有任务的 agent 能完成或放回它，`finish` 把任务交回用户确认。每一步都连同执行者记入任务历史。`list` 和 `read` 需要 `artifacts.read`，其余动作需要 `artifacts.write`。展示这些任务的页面尚未完成。
+
 托管 MCP 还提供 `ArtifactUploadFile`，用于将 ChatGPT 附件上传到登录用户自己拥有的受限 Design 作品。请通过工具的文件输入传入实际附件，不要传入本地路径；客户端未传递文件时，调用会在下载前返回 `unsupported`，其 `fix` 建议私密上传。此工具只向 Design 作品添加文件，不会发布或更改作品类型。
 
 对于无法内联发送的大型生成作品（数百个文件、数 MB 的构建库），作品所有者的 Agent 可以把文件打包为 `.tar.gz`（仅普通文件和文件夹，路径相对于作品根目录），附加到公开 GitHub 仓库的 Release 上，然后调用 the `Artifact` tool's `publish` with `url` and `package: {url, sha256}`，传入 Release 下载链接（`https://github.com/<owner>/<repo>/releases/download/<tag>/<name>.tar.gz`）和该文件的 SHA-256。站点只下载一次，仅跟随 GitHub 到其资源主机的重定向；SHA-256 不符、包含链接或其他条目、超过 1000 个文件、压缩后超过 32 MiB 或解压后超过 64 MiB 都会被拒绝；文件与同一调用中的内联 `files`（`null` 表示删除）和 `if_match` 一起作为一个批次写入。只有作品所有者可以这样做。

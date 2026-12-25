@@ -1672,6 +1672,10 @@ cloud host the page path carries a page token that changes on every load, so per
 storage is keyed by that id (the whiteboard keeps its camera, saved copy, load marker and agent status this way).
 
 
+### Hosted MCP tasks
+
+`ArtifactTasks` (list, read, start, take, comment, finish, release) works on the tasks a person keeps on a site: catalog tables `tasks` and `task_events` (migration 29), rules in `packages/host/src/core/tasks/tasks.ts`, the wire contract in `packages/protocol/src/site-tasks.ts`. The owner's side (create, approve, refuse, stop, check, send back, reopen, comment) is the app routes `/api/open-artifacts.tasks*` (`packages/host/src/core/app/tasks.ts`), browser session only. Every move is one conditional write on the task's state and etag plus its history entry, so two agents cannot both take a task.
+
 ### Hosted MCP folder operations
 
 Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders, set_instructions, set_note, list_notes) only when requested. A folder's instructions (its owner's text for every artifact in it) come with folder and artifact reads and creates as `folder_instructions`, labelled with who wrote them (`packages/protocol/src/folder-instructions.ts`); `set_instructions` writes those of a private folder. The hand-off note of a site's folder comes with a folder read as `folder_note` and with an artifact's answers as `folder_note_pointer` (`packages/protocol/src/folder-notes.ts`); `set_note` writes it over the note it names (`follows`). Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
