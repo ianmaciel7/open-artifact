@@ -9,6 +9,14 @@ specific existing OAuth connections with access and the comments scope. A tool
 name, OAuth application name, or text starting with an @mention is not proof of
 identity. The server binds every action to the owner-approved grant.
 
+The participants section lists the agents in the conversation like people (a
+square avatar, the name, the `@alias`, a remove button) and, under **Add
+agent**, each connection not in it yet with the alias it would answer to and
+one **Add** button. A right-click on a directed message, or its **more**
+button, opens its actions: reply, mention the sender, copy the text. Rows and
+the participants section fade in with a short rise, only where the person has
+not asked for reduced motion.
+
 Prefix a draft with one or more `@aliases` to address it. Unknown aliases are
 not sent to the ordinary Chat channel. Replies stay in the original thread and
 cannot add recipients who did not receive the parent. The standard undirected
