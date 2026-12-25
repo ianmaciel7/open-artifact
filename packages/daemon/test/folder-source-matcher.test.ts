@@ -63,6 +63,19 @@ test('sourceMatcher: legacy records without project fall back to physical folder
   assert.equal(matchA(insideNull), true);
 });
 
+test('sourceMatcher: allows child directories starting with two dots while rejecting parent escapes', () => {
+  const projA = tempDir('oa-fsm-dotdot-a-');
+  const matchA = sourceMatcher({ kind: 'project', project: projA });
+
+  const dotdotChild = makeRecord({ id: 'art_dotdot_child', root: join(projA, '..foo', 'art'), project: undefined });
+  const parentItself = makeRecord({ id: 'art_parent', root: join(projA, '..'), project: undefined });
+  const siblingEscape = makeRecord({ id: 'art_sibling', root: join(projA, '..', 'other'), project: undefined });
+
+  assert.equal(matchA(dotdotChild), true);
+  assert.equal(matchA(parentItself), false);
+  assert.equal(matchA(siblingEscape), false);
+});
+
 test('sourceMatcher: session source matches createdBy or owner and rejects others', () => {
   const matchSession = sourceMatcher({ kind: 'session', harness: 'claude-code', session: 'sess-1' });
 
