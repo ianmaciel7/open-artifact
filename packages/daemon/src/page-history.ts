@@ -159,8 +159,9 @@ export function restorePage(
   const exists = (file: string): nodeFs.Stats | null => {
     try {
       return fs.lstatSync(file);
-    } catch {
-      return null;
+    } catch (error) {
+      if (absent(error)) return null;
+      throw error;
     }
   };
 
@@ -212,9 +213,9 @@ export function restorePage(
     // 2. What is removed or replaced, moved aside: removals first, then what a write replaces. A folder is left.
     let aside = 0;
     for (const { path, file } of [...removals, ...writes]) {
+      step = path;
       const info = exists(file);
       if (!info || info.isDirectory()) continue;
-      step = path;
       const backup = join(stage, `${aside++}.aside`);
       fs.renameSync(file, backup);
       undo.push(() => {
