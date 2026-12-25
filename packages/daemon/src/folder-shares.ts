@@ -180,7 +180,7 @@ export function sourceMatcher(source: FolderSource): (record: ArtifactRecord) =>
     const same = projectMatcher(source.project);
     const inside = (root: string): boolean => {
       const rel = relative(resolve(source.project), resolve(root));
-      return rel === '' || (!!rel && !rel.startsWith('..') && !isAbsolute(rel));
+      return rel === '' || (!!rel && !/^\.\.(?:[/\\]|$)/.test(rel) && !isAbsolute(rel));
     };
     return (record) => (record.project == null ? inside(record.root) : same(record.project));
   }
