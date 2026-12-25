@@ -162,10 +162,13 @@ function plain(path: string, want: 'file' | 'dir'): boolean {
 /** Every file under `dir`, as `/`-separated paths below it. */
 function walk(dir: string, prefix = '', out: string[] = []): string[] {
   for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
-    if (out.length >= MAX_FILES) break;
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) walk(dir, rel, out);
-    else if (entry.isFile()) out.push(rel);
+    else if (entry.isFile()) {
+      // A partial listing is not a comparison: it could erase source provenance or miss invalid JSON.
+      if (out.length >= MAX_FILES) throw new Error(`Design system copy has more than ${MAX_FILES} files; sync stopped before copying or stamping anything.`);
+      out.push(rel);
+    }
   }
   return out;
 }

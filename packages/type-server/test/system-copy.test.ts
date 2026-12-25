@@ -179,6 +179,34 @@ describe('design system copy (Theme tab Sync)', () => {
     assert.equal(await copied('tokens.css'), ':root{--color:old}');
   });
 
+
+  it('refuses an incomplete comparison without changing files or their provenance', async () => {
+    // Both the copy and its source are local fictitious folders. Test a nested directory
+    // so the traversal must carry the same limit through recursive calls.
+    const copy = join(root, 'project', 'ds', 'acme');
+    const extra = join(copy, 'fixtures');
+    await mkdir(extra, { recursive: true });
+    try {
+      for (let n = 0; n < 1998; n++) await writeFile(join(extra, `note-${n}.txt`), 'kept');
+      const exact = syncSystems(root, 'design', { namespace: 'acme', check: true });
+      assert.equal(exact[0]?.unrecorded.length, 1998, 'exactly 2000 files is allowed');
+      await writeFile(join(extra, 'retired.txt'), 'original note');
+      const record = await canvasJson();
+      const index = JSON.parse(record);
+      index.designSystems[0].files = ['tokens.json', 'fixtures/retired.txt'];
+      await writeFile(join(root, 'project', 'canvas.json'), JSON.stringify(index));
+      const before = await canvasJson();
+      for (const check of [true, false]) {
+        assert.throws(() => syncSystems(root, 'design', { namespace: 'acme', check }), /more than 2000 files/);
+        assert.equal(await canvasJson(), before, 'the source provenance is not rewritten');
+        assert.equal(await copied(), '{"color":"old"}', 'changed source must not overwrite the copy');
+        assert.equal(await readFile(join(extra, 'retired.txt'), 'utf8'), 'original note');
+      }
+    } finally {
+      await rm(extra, { recursive: true, force: true });
+    }
+  });
+
   it('takes the token over the bytes a sync compared and would write, when it is given them', async () => {
     const [diff] = syncSystems(root, 'design', { namespace: 'acme', check: true });
     const confirmed = syncToken(diff!);
