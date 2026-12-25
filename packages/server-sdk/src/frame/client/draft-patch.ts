@@ -96,6 +96,14 @@ export function createDraftPatch(root: HTMLElement, session: string, base: strin
       if (applied.size >= MAX_OPERATIONS) return 'invalid';
       const node = locate(o.target);
       if (!node) return 'conflict';
+      const view = node.ownerDocument?.defaultView;
+      if (!view) return 'conflict';
+      const computed = view.getComputedStyle(node);
+      // The indicator must not replace author animation. A prior operation's own indicator is safe;
+      // conservatively refuse any positive transition duration for color (even an unrelated property).
+      if (computed.animationName.split(',').some(name => name.trim() !== 'none' &&
+          !(name.trim() === 'oa-draft-highlight' && originalMarkers.has(node))) ||
+          (o.kind === 'color' && computed.transitionDuration.split(',').some(duration => parseFloat(duration) > 0))) return 'conflict';
       let get: () => string, set: (value: string) => void, valid: () => boolean;
       const property = o.kind === 'text' ? 'text' : o.property;
       if (o.kind === 'text') {
@@ -115,9 +123,17 @@ export function createDraftPatch(root: HTMLElement, session: string, base: strin
       const previous = changes.get(key);
       if (previous && (previous.node !== node || !previous.valid() || get() !== previous.latest)) return 'conflict';
       const before = get();
-      // The browser may canonicalize color syntax, so compare to the observed value.
+      // The browser may canonicalize color syntax, so compare to its observed inline and rendered values.
+      const styleBefore = o.kind === 'color' ? node.getAttribute('style') : null;
       set(o.value);
       const latest = get();
+      if (o.kind === 'color' && (!latest || view.getComputedStyle(node).getPropertyValue(o.property) !== latest)) {
+        // An author stylesheet can still win (e.g. !important). Restore the exact source attribute,
+        // including its absence, instead of leaving an empty or reserialized style on a rejected operation.
+        if (styleBefore === null) node.removeAttribute('style');
+        else node.setAttribute('style', styleBefore);
+        return 'conflict';
+      }
       changes.set(key, { node, valid, get, set, before: previous?.before ?? before, latest });
       applied.set(p.opId, signature);
       seq = p.seq!;

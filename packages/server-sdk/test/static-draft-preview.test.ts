@@ -56,6 +56,44 @@ const scenario=`(async()=>{
   check('closed',apply(4,'d',{kind:'text',target:'title',value:'later'})==='closed');
   draft.dispose();
   check('dispose',!frame.isConnected && document.getElementById('sentinel').textContent==='Host untouched' && !window.pwned);
+  // The actual CSS cascade can refuse an inline color, and the indicator must not replace author motion.
+  const guard=await openStaticDraftPreview(host,{...base,source:
+    '<style>.force{color:#111111!important;background-color:#222222!important;border-color:#333333!important} @keyframes author-motion{from{opacity:.6}to{opacity:1}} .animated{animation:author-motion 2s infinite} .transitioning{transition:color 2s}</style>'+
+    '<p class="force" data-oa-edit-id="force-color">Color</p><p class="force" style="  font-weight:600; " data-oa-edit-id="force-bg">Background</p><p class="force" style="border-style:solid" data-oa-edit-id="force-border">Border</p>'+
+    '<p class="animated" data-oa-edit-id="animated">Animated</p><p class="transitioning" data-oa-edit-id="transition">Transition</p><p data-oa-edit-id="normal">Normal</p>'});
+  const gd=guard.frame.contentDocument, gw=guard.frame.contentWindow, gr=gd.querySelector('[data-oa-draft-root]');
+  const find=id=>gd.querySelector('[data-oa-edit-id="'+id+'"]');
+  const attempt=(seq,opId,operation)=>guard.apply({session:'draft1',base:'rev1',seq,opId,operation});
+  const initial=gr.innerHTML;
+  const colorCases=[['force-color','color'],['force-bg','background-color'],['force-border','border-color']];
+  for(const [id,property] of colorCases){
+    const n=find(id), before=n.getAttribute('style'), rendered=gw.getComputedStyle(n).getPropertyValue(property);
+    check('important refused '+property,attempt(1,id,{kind:'color',target:id,property,value:'#abcdef'})==='conflict');
+    check('important intact '+property,n.getAttribute('style')===before && gw.getComputedStyle(n).getPropertyValue(property)===rendered && !n.hasAttribute('data-oa-draft-changed'));
+  }
+  const animated=find('animated'), transition=find('transition');
+  const motionChanges=new gw.MutationObserver(()=>{});
+  motionChanges.observe(animated,{attributes:true,childList:true,characterData:true,subtree:true});
+  motionChanges.observe(transition,{attributes:true,childList:true,characterData:true,subtree:true});
+  check('author animation present',gw.getComputedStyle(animated).animationName==='author-motion');
+  check('author animation text refused',attempt(1,'animated-text',{kind:'text',target:'animated',value:'Changed'})==='conflict');
+  check('author animation color refused',attempt(1,'animated-color',{kind:'color',target:'animated',property:'color',value:'#abcdef'})==='conflict');
+  check('author animation preserved',animated.textContent==='Animated' && gw.getComputedStyle(animated).animationName==='author-motion' && !animated.hasAttribute('data-oa-draft-changed'));
+  check('author transition present',parseFloat(gw.getComputedStyle(transition).transitionDuration)>0);
+  check('author transition color refused',attempt(1,'transition-color',{kind:'color',target:'transition',property:'color',value:'#abcdef'})==='conflict');
+  check('motion targets refused before mutation',motionChanges.takeRecords().length===0);
+  motionChanges.disconnect();
+  check('refused source intact',gr.innerHTML===initial && !transition.hasAttribute('data-oa-draft-changed'));
+
+  const normal=find('normal');
+  // Reuse the same seq and opId as a refused attempt: refusals must not commit controller state.
+  check('refusal leaves seq and opId available',attempt(1,'force-color',{kind:'text',target:'normal',value:'Changed'})==='applied' && normal.textContent==='Changed');
+  check('own indicator does not block a color',attempt(2,'normal-color1',{kind:'color',target:'normal',property:'color',value:'#123456'})==='applied' && gw.getComputedStyle(normal).color==='rgb(18, 52, 86)');
+  check('second color on the marked target',attempt(3,'normal-color2',{kind:'color',target:'normal',property:'color',value:'#abcdef'})==='applied' && gw.getComputedStyle(normal).color==='rgb(171, 205, 239)');
+  check('own indicator remains active',normal.getAttribute('data-oa-draft-changed')==='true');
+  check('guarded cancel restores normal text and color',guard.cancel()==='applied' && normal.textContent==='Normal' && normal.style.color==='' && !normal.hasAttribute('data-oa-draft-changed'));
+  guard.dispose();
+  check('guarded dispose',!host.querySelector('iframe') && document.getElementById('sentinel').textContent==='Host untouched');
   return result;
 })().catch(e=>({error:String(e)}))`;
 
@@ -77,7 +115,7 @@ test('the static draft preview patches its own DOM without reloading or granting
       const result=await snapshotPageAndRead(chrome,{url:'http://127.0.0.1:'+ (server.address() as AddressInfo).port+'/',width,height:900,settleMs:0,read:scenario});
       const checks=result.read as Record<string,unknown>;
       assert.equal(checks.error,undefined,JSON.stringify(checks));
-      assert.equal(Object.keys(checks).length,20);
+      assert.equal(Object.keys(checks).length,40);
       assert.ok(Object.values(checks).every(v=>v===true));
     }
     assert.equal(externalRequests,0,'unsupported content must not cause an outbound request');

@@ -10,6 +10,7 @@ function node(id: string, text: string) {
   const n = {
     tagName: 'P', dataset: { oaEditId: id }, childNodes: [t], firstChild: t,
     closest: () => null,
+    ownerDocument: { defaultView: { getComputedStyle: () => ({ animationName: 'none', transitionDuration: '0s', getPropertyValue: (p: string) => values.get(p) ?? '' }) } },
     style: { getPropertyPriority: () => '', getPropertyValue: (p: string) => values.get(p) ?? '',
       setProperty: (p: string, v: string) => { values.set(p,v); }, removeProperty: (p: string) => { values.delete(p); } },
     getAttribute: (p: string) => attrs.get(p) ?? null, setAttribute: (p: string, v: string) => { attrs.set(p,v); },
