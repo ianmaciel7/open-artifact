@@ -560,6 +560,16 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE TABLE folder_notes (id TEXT PRIMARY KEY, folder_id TEXT NOT NULL, seq INTEGER NOT NULL, text TEXT, author_user TEXT NOT NULL, agent TEXT, via TEXT NOT NULL, written_at TEXT NOT NULL, UNIQUE (folder_id, seq))',
     ],
   },
+  {
+    version: 31,
+    name: 'artifact-chat-images',
+    // The images of the chat's directed messages (`mcp/chat-images.ts`): `message_id` null until a `send` names the
+    // upload, `data` the bytes as base64 text. A new table: an earlier release does not know it and leaves it alone.
+    statements: [
+      'CREATE TABLE artifact_chat_images (id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, sender_id TEXT NOT NULL, message_id TEXT, type TEXT NOT NULL, bytes INTEGER NOT NULL, width INTEGER, height INTEGER, data TEXT NOT NULL, created_at TEXT NOT NULL)',
+      'CREATE INDEX artifact_chat_images_message ON artifact_chat_images (artifact_id, message_id)',
+    ],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

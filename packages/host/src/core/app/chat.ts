@@ -5,6 +5,10 @@ import type { AccessCache } from '../authz/access.ts';
 import { manageChatRoster } from './chat-roster.ts';
 import { MCP_PATH } from '../mcp/config.ts';
 import { directedChat } from '../mcp/chat.ts';
+import { CHAT_IMAGE_MAX_BYTES } from '../mcp/chat-images.ts';
+
+/** One image as base64 inside its JSON. */
+const CHAT_IMAGE_BODY_BYTES = Math.ceil(CHAT_IMAGE_MAX_BYTES / 3) * 4 + 4096;
 
 type ChatAppCtx = BaseCtx & { access: AccessCache };
 
@@ -18,7 +22,10 @@ export function artifactChatRoutes<C extends ChatAppCtx>(router: Router<C>): voi
       throw httpError('unauthorized', 'Sign in to use chat in the browser.', { status: 401 });
     }
     const userId = auth.principal.id;
-    const body = await readJson<Record<string, unknown>>(request, 16 * 1024);
+    // An image upload is the one body that is large: it says so in the address, before anything is read.
+    const upload = new URL(request.url).searchParams.get('upload') === 'image';
+    const body = await readJson<Record<string, unknown>>(request, upload ? CHAT_IMAGE_BODY_BYTES : 16 * 1024);
+    if (body && upload !== (body.action === 'upload_image')) throw httpError('invalid_argument', 'Upload an image at ?upload=image only.', { status: 400 });
     if (!body || typeof body.id !== 'string') {
       throw httpError('invalid_argument', 'Choose an artifact.', { status: 400 });
     }
