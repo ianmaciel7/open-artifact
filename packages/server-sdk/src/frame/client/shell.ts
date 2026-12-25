@@ -87,6 +87,7 @@ type Any = any;
   let ver = '';
   let draftPick: { base: string; broker: number; frame: HTMLIFrameElement } | null = null;
   let draftPreview: { dispose(): void } | null = null;
+  let draftPending: { nonce: string; dispose(): void } | null = null;
   /** The broker generation: a call stamped with another is refused. */
   let gen = 1;
   let ready = false;
@@ -3970,8 +3971,11 @@ type Any = any;
   }
   function closeElementDraft(): void {
     if (draftPick) { draftPick = null; setNoting(false); }
+    const pending = draftPending;
+    pending?.dispose();
     const open = draftPreview;
     draftPreview = null;
+    if (pending || open) tellNotes('', true);
     open?.dispose();
   }
   function beginElementDraft(): void {
@@ -3984,19 +3988,44 @@ type Any = any;
     setNoting(true);
     if (!notes.on) draftPick = null;
   }
-  function showElementDraft(raw: unknown, pick: NonNullable<typeof draftPick>): void {
+  function showElementDraft(raw: unknown, pick: NonNullable<typeof draftPick>, nonce: string): void {
     const current = () => localElementDraft() && dev.open && !dev.win &&
       frame === pick.frame && ver === pick.base && gen === pick.broker && ready;
     const open = window.__openArtifactsFrameComments?.openElementDraft;
     if (!open || !current()) return;
-    try {
-      draftPreview = open(raw, pick.base, randomId(20), current, () => {
-        draftPreview = null;
-        if (current()) document.getElementById('devDraft')?.focus();
-      });
-    } catch {
-      toast('Escolha um texto com identificador estável. Este elemento não tem uma prévia disponível.');
-    }
+    const show = (): void => {
+      if (!current() || notes.on) return;
+      try {
+        draftPreview = open(raw, pick.base, randomId(20), current, () => {
+          const wasOpen = draftPreview !== null;
+          draftPreview = null;
+          if (current()) { if (wasOpen) tellNotes('', true); document.getElementById('devDraft')?.focus(); }
+        });
+      } catch {
+        if (current()) tellNotes('', true);
+        toast('Escolha um texto com identificador estável. Este elemento não tem uma prévia disponível.');
+      }
+    };
+    // Give the selected original element a brief paint before the centered modal can cover it.
+    // Reduced-motion users go straight to the sample; no extra interaction is required.
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { show(); return; }
+    const dispose = (): void => {
+      if (draftPending?.dispose !== dispose) return;
+      draftPending = null;
+      clearTimeout(timer);
+      document.removeEventListener('pointerdown', interrupt, true);
+      document.removeEventListener('keydown', interrupt, true);
+    };
+    const interrupt = (ev: Event): void => { if (ev.isTrusted) closeElementDraft(); };
+    const timer = setTimeout(() => {
+      if (draftPending?.dispose !== dispose) return;
+      dispose();
+      if (current() && !notes.on && document.visibilityState !== 'hidden') show();
+      else if (current()) tellNotes('', true);
+    }, 160);
+    draftPending = { nonce, dispose };
+    document.addEventListener('pointerdown', interrupt, true);
+    document.addEventListener('keydown', interrupt, true);
   }
 
   /** The person puts a comment on the page: the next click there (or Enter on the focused element) says where. */
@@ -4066,11 +4095,14 @@ type Any = any;
    * only for the asking under way, is cut to the server's limits, and does no more than open an empty box there.
    */
   function onNoteAt(m: Any): void {
+    if (draftPending && m.nonce === draftPending.nonce && m.cancelled === true && m.draft === null) {
+      closeElementDraft(); return;
+    }
     if (!notes.on || m.nonce !== notes.nonce) return;
     if (draftPick) {
       const pick = draftPick;
       setNoting(false);
-      if (m.draft !== null && m.draft !== undefined) showElementDraft(m.draft, pick);
+      if (m.draft !== null && m.draft !== undefined) showElementDraft(m.draft, pick, notes.nonce);
       else { if (!m.cancelled) toast('Este elemento não tem uma prévia disponível. Escolha um texto com identificador estável.'); refocusNotes(); }
       return;
     }
@@ -4129,15 +4161,15 @@ type Any = any;
   }
 
   /** Tells the page the notes it places, and whether one is being placed; `reveal`: one to bring into view. */
-  function tellNotes(reveal = ''): void {
+  function tellNotes(reveal = '', clearDraftHighlight = false): void {
     const pins = notePins();
     // Nothing to say to a page that was told nothing.
-    if (!notes.told && !notes.on && !pins.length) return;
+    if (!notes.told && !notes.on && !pins.length && !clearDraftHighlight) return;
     const message = { __open_artifacts_notes: true, on: notes.on, ...(notes.on ? { nonce: notes.nonce, ...(draftPick ? { draft: true } : {}) } : {}), pins };
     const told = JSON.stringify(message);
-    if (told === notes.told && !reveal) return;
+    if (told === notes.told && !reveal && !clearDraftHighlight) return;
     notes.told = told;
-    toPage(reveal ? { ...message, reveal } : message);
+    toPage({ ...message, ...(reveal ? { reveal } : {}), ...(clearDraftHighlight ? { clearDraftHighlight: true } : {}) });
   }
 
   /** The notes were read: their pins, the button, and the forms' pictures follow. */
