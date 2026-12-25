@@ -110,6 +110,29 @@ const table = (body: string): Record<string, string>[] => {
 const ids = (cell: string): string[] => [...cell.matchAll(/`([a-z0-9-]+)`/g)].map((m) => m[1]!);
 const links = (cell: string): string[] => [...cell.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]!);
 
+/** Source paths that establish each type's export list (both files for Sheets). */
+const CODE_EVIDENCE: Record<string, readonly string[]> = {
+  slides: ['packages/slides-editor/src/services/shell.ts'],
+  design: ['packages/design-editor/src/lib/export-formats.ts'],
+  'design-system': ['artifact-types/design-system/artifact-type.json'],
+  whiteboard: ['packages/whiteboard-editor/src/services/export-formats.ts'],
+  sheets: ['packages/sheets-editor/src/export/file-export.ts', 'packages/sheets-editor/src/export/xlsx-download.ts'],
+  data: ['packages/data-editor/src/export/formats.ts'],
+  docs: ['packages/docs-editor/src/app/shell.ts'],
+  motion: ['packages/motion-editor/src/export/options.ts'],
+  page: ['artifact-types/page/artifact-type.json'],
+};
+
+const assertCodeReferences = (id: string, cell: string): void => {
+  const expected = CODE_EVIDENCE[id];
+  assert.ok(expected, `${id}: the test knows its export evidence paths`);
+  const referenced = new Set(links(cell).map((link) => resolve(repo, dirname(FILE), link)));
+  for (const path of expected) {
+    assert.ok(referenced.has(resolve(repo, path)), `${id}: Code cites ${path}`);
+  }
+  for (const path of referenced) assert.ok(existsSync(path), `${id}: ${path} exists`);
+};
+
 /** A summary table's Exports cell for each type, keyed by the type id or name in its first cell. */
 const summaryExports = (path: string, column: number, keyOf: (cell: string) => string | null): Record<string, string> => {
   const out: Record<string, string> = {};
@@ -183,8 +206,22 @@ describe('export matrix', () => {
       const id = ids(row['Type']!)[0]!;
       assert.deepEqual(ids(row['Export tab']!), tab[id], `${id}: the Export tab column`);
       assert.deepEqual(ids(row['Declared to agents']!), types[id]!.exports, `${id}: the declared column`);
-      for (const link of links(row['Code']!)) assert.ok(existsSync(resolve(repo, dirname(FILE), link)), `${id}: ${link} exists`);
+      assertCodeReferences(id, row['Code']!);
     }
+  });
+
+  it('requires the real export source in every Code cell, not just an existing link', () => {
+    const rows = table(section(read(FILE), 'Formats by type'));
+    for (const row of rows) assertCodeReferences(ids(row['Type']!)[0]!, row['Code']!);
+    const sheet = rows.find((r) => ids(r['Type']!)[0] === 'sheets')!;
+    const whiteboard = rows.find((r) => ids(r['Type']!)[0] === 'whiteboard')!;
+    const sheetLinks = links(sheet['Code']!);
+    assert.equal(sheetLinks.length, 2);
+    assert.throws(() => assertCodeReferences('whiteboard', '—'), /Code cites/);
+    assert.throws(() => assertCodeReferences('whiteboard', sheet['Code']!), /Code cites/);
+    assert.throws(() => assertCodeReferences('sheets', `[CSV](${sheetLinks[0]})`), /xlsx-download/);
+    assert.throws(() => assertCodeReferences('sheets', `[CSV](${sheetLinks[0]}), [CSV again](${sheetLinks[0]})`), /xlsx-download/);
+    assert.throws(() => assertCodeReferences('whiteboard', whiteboard['Code']! + ', [missing](../../no-such-export-evidence.ts)'), /exists/);
   });
 
   it('backs every Claude claim with a listed first-party source, a status and, when present, an Export tab format', () => {
