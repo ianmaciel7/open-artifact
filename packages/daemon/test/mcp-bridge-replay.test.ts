@@ -132,6 +132,23 @@ test('neverSent: requires every branch to prove pre-connect failure and rejects 
   assert.equal(neverSent(new AggregateError([])), false);
   assert.equal(neverSent(Object.assign(new AggregateError([]), { code: 'ECONNREFUSED' })), false);
 
+  // Sparse errors arrays: holes must not be skipped as Array.prototype.every does.
+  const sparse = (errors: unknown[]) => Object.assign(new AggregateError([]), { errors });
+  const allHoles = sparse(new Array(2));
+  const leadingHole = sparse([, refused]);
+  const middleHole = sparse([refused, , refused]);
+  assert.equal(0 in allHoles.errors, false);
+  assert.equal(0 in leadingHole.errors, false);
+  assert.equal(1 in middleHole.errors, false);
+  assert.equal(neverSent(allHoles), false);
+  assert.equal(neverSent(leadingHole), false);
+  assert.equal(neverSent(middleHole), false);
+  assert.equal(neverSent(Object.assign(sparse([refused, , refused]), { code: 'ECONNREFUSED' })), false);
+  assert.equal(neverSent(new TypeError('fetch failed', { cause: allHoles })), false);
+  assert.equal(neverSent(new TypeError('fetch failed', { cause: leadingHole })), false);
+  assert.equal(neverSent(new TypeError('fetch failed', { cause: middleHole })), false);
+  assert.equal(neverSent(sparse([refused, new TypeError('fetch failed', { cause: middleHole })])), false);
+
   // Conflicting outer/cause codes and non-string code.
   assert.equal(neverSent({ code: 'ECONNRESET', cause: { code: 'ECONNREFUSED' } }), false);
   assert.equal(neverSent({ code: 'ECONNREFUSED', cause: { code: 'ECONNRESET' } }), false);
