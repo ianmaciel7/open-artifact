@@ -184,6 +184,9 @@ export function frameSize(): { width: number; height: number } | null {
 export function attachFrame(element: HTMLIFrameElement | null, origin: string): void {
   if (frame === element && origin === pageOrigin) return;
   clearReadyTimers();
+  // The pending fallback belongs to the departing frame, never its replacement.
+  if (filesTimer) clearTimeout(filesTimer);
+  filesTimer = null;
   stopLoadWatch();
   leaving = false;
   frame = element;

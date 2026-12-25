@@ -4,8 +4,9 @@
  */
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { PROJECT_SETTINGS_FILE, artifactIdOf, type ArtifactRecord, type ArtifactView, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
@@ -136,6 +137,30 @@ describe('homeProjectDir', () => {
     assert.equal(homeProjectDir(base, two), second);
     assert.equal(homeProjectDir(base, one), join(base, 'api'));
   });
+
+  for (const marked of [true, false]) {
+    test(`refuses when every candidate is ${marked ? 'marked for another project' : 'nonempty and unmarked'}`, () => {
+      const base = tempDir('oa-home-ws-');
+      const project = join(tempDir('oa-project-'), 'api');
+      mkdirSync(project);
+      const hash = createHash('sha256').update(resolve(project)).digest('hex');
+      const names = ['api', `api-${hash.slice(0, 4)}`, `api-${hash.slice(0, 8)}`, `api-${hash.slice(0, 16)}`, `api-${hash}`];
+      const other = tempDir('oa-other-project-');
+      for (const name of names) {
+        const dir = join(base, name);
+        mkdirSync(dir);
+        if (marked) writeFileSync(join(dir, HOME_PROJECT_MARKER), JSON.stringify({ project: other }));
+        writeFileSync(join(dir, 'kept.txt'), name);
+      }
+      assert.throws(() => homeProjectDir(base, project), /No available folder for this project/);
+      for (const name of names) {
+        const marker = join(base, name, HOME_PROJECT_MARKER);
+        if (marked) assert.equal(readFileSync(marker, 'utf8'), JSON.stringify({ project: other }));
+        else assert.equal(existsSync(marker), false);
+        assert.equal(readFileSync(join(base, name, 'kept.txt'), 'utf8'), name);
+      }
+    });
+  }
 
   test('keeps the existing project folder when an earlier name becomes available', () => {
     const base = tempDir('oa-home-ws-');

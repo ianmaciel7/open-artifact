@@ -13,7 +13,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { Columns2, History, Loader2, RotateCcw, X } from 'lucide-react';
-import { Button, cn, ConfirmDialog, HistoryPanel, isComposingKey, SelectInput, versionLabel } from '@openartifactsai/ui';
+import { Button, cn, ConfirmDialog, HistoryPanel, inVersionNameEditor, isComposingKey, SelectInput, versionLabel } from '@openartifactsai/ui';
 import type { HistoryController } from './history.ts';
 import type { Box, Camera } from './pins.ts';
 
@@ -132,7 +132,7 @@ export function VersionPreview<P>({ history, readOnly, bounds, renderWorld, rend
   useEffect(() => {
     if (previewing === null) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !confirm && !isComposingKey(event)) {
+      if (event.key === 'Escape' && !confirm && !isComposingKey(event) && !inVersionNameEditor(event.target)) {
         event.stopPropagation();
         void history.preview(null);
       }
@@ -288,7 +288,7 @@ function CompareView<P>({ history, viewerId, bounds, renderWorld, renderOverlay,
   // Esc goes back to the current version; in an open list of versions it only closes the list.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || isComposingKey(event)) return;
+      if (event.key !== 'Escape' || isComposingKey(event) || inVersionNameEditor(event.target)) return;
       // A list that was closed stays in the page, hidden: only one that shows takes the key. A dialog takes it while the
       // focus is in it: one on the canvas under the comparison does not.
       const lists = [...document.querySelectorAll('[role="listbox"]')];

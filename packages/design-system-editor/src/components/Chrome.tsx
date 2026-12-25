@@ -13,7 +13,7 @@ import { REQUESTS, sendPrepared, sendToAgent, useAgent } from '../services/agent
 import { canEditNow, keepMine, saveMineAsCopy, takeTheirs } from '../services/sync.ts';
 import { canKeepMine } from '../lib/conflict-choices.ts';
 import { FINISH_SETUP_NOTICE } from '../lib/requests.ts';
-import { finishSetupAllowed, finishSetupConfirmation, type ConfirmationState, type FinishSetupConfirmation } from '../lib/finish-setup.ts';
+import { finishSetupAllowed, finishSetupConfirmation, finishSetupLabel, type ConfirmationState, type FinishSetupConfirmation } from '../lib/finish-setup.ts';
 import { redo, undo } from '../services/edit.ts';
 import { maybeSession } from '../services/session.ts';
 import { systemComments, useComments } from '../services/comments.ts';
@@ -154,7 +154,7 @@ export function ReadOnlyBar() {
           disabled={setup.sent || setup.pending}
           onClick={openFinishSetup}
         >
-          {setup.sent ? 'Sent to the agent' : setup.pending ? 'Sending…' : 'Finish setting up'}
+          {finishSetupLabel(setup)}
         </Button>
       ) : null}
       {diffOpen ? <SyncDiffDialog onClose={() => setDiffOpen(false)} /> : null}

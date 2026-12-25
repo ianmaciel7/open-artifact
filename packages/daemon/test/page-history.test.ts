@@ -246,6 +246,88 @@ test('a restore that cannot finish reports it and leaves the page, and its histo
 /** An error as the disk gives it (`EACCES`, `EIO`, `ENOENT`). */
 const ioError = (code: string, call: string, path: string): Error => Object.assign(new Error(`${code}: ${call} '${path}'`), { code });
 
+// These failures occur during restoration, after a successful catch-up, not while reading the page.
+for (const code of ['EACCES', 'EIO']) {
+  test(`a restore does not treat a file it cannot stat as deleted (${code})`, () => {
+    const root = tempDir('open-artifacts-page-restore-stat-delete-');
+    const history = pageHistory(root);
+    version(root, { 'index.html': 'one' }, history);
+    version(root, { 'current.js': 'new' }, history);
+    const before = onDisk(root);
+    const head = [...history.head()];
+    const count = history.versions().length;
+    const failed: RestoreFs = {
+      ...fs,
+      lstatSync: ((path: string, options?: never) => {
+        if (path === join(root, 'current.js')) throw ioError(code, 'lstat', path);
+        return fs.lstatSync(path, options);
+      }) as RestoreFs['lstatSync'],
+    };
+    assert.throws(() => restorePage(history, root, 1, undefined, undefined, failed), new RegExp(code));
+    assert.deepEqual(onDisk(root), before);
+    assert.equal(pageHistory(root).versions().length, count);
+    assert.deepEqual([...pageHistory(root).head()], head);
+    assert.deepEqual(readdirSync(root).filter((name) => name.startsWith('.history-restore-')), []);
+  });
+
+  test(`a restore that cannot stat a replacement stops before overwriting it (${code})`, () => {
+    const root = tempDir('open-artifacts-page-restore-stat-write-');
+    const history = pageHistory(root);
+    version(root, { 'index.html': 'old' }, history);
+    version(root, { 'index.html': 'new' }, history);
+    const before = onDisk(root);
+    const head = [...history.head()];
+    const count = history.versions().length;
+    let installed = false;
+    let recorded = false;
+    // A later record failure is a second line of defense: no new file should ever be installed here.
+    history.record = () => {
+      recorded = true;
+      throw ioError('ENOSPC', 'record', root);
+    };
+    const failed: RestoreFs = {
+      ...fs,
+      lstatSync: ((path: string, options?: never) => {
+        if (path === join(root, 'index.html')) throw ioError(code, 'lstat', path);
+        return fs.lstatSync(path, options);
+      }) as RestoreFs['lstatSync'],
+      renameSync: (from, to) => {
+        if (String(from).endsWith('.tmp')) installed = true;
+        fs.renameSync(from, to);
+      },
+    };
+    assert.throws(() => restorePage(history, root, 1, undefined, undefined, failed), new RegExp(code));
+    assert.equal(installed, false, 'no replacement reached the page');
+    assert.equal(recorded, false, 'history did not need rollback');
+    assert.deepEqual(onDisk(root), before);
+    assert.equal(pageHistory(root).versions().length, count);
+    assert.deepEqual([...pageHistory(root).head()], head);
+    assert.deepEqual(readdirSync(root).filter((name) => name.startsWith('.history-restore-')), []);
+  });
+}
+
+test('a restore refuses an unreadable parent before staging or changing any file', () => {
+  const root = tempDir('open-artifacts-page-restore-stat-parent-');
+  const history = pageHistory(root);
+  version(root, { 'index.html': 'one', 'kit/x.js': 'old' }, history);
+  version(root, { 'kit/x.js': 'new' }, history);
+  const before = onDisk(root);
+  const head = [...history.head()];
+  const count = history.versions().length;
+  const failed: RestoreFs = {
+    ...fs,
+    lstatSync: ((path: string, options?: never) => {
+      if (path === join(root, 'kit')) throw ioError('EIO', 'lstat', path);
+      return fs.lstatSync(path, options);
+    }) as RestoreFs['lstatSync'],
+  };
+  assert.throws(() => restorePage(history, root, 1, undefined, undefined, failed), /EIO/);
+  assert.deepEqual(onDisk(root), before);
+  assert.equal(pageHistory(root).versions().length, count);
+  assert.deepEqual([...pageHistory(root).head()], head);
+  assert.deepEqual(readdirSync(root).filter((name) => name.startsWith('.history-restore-')), []);
+});
+
 test('a file that cannot be read is not recorded as removed: the capture stops, and the history stays as it was', () => {
   const root = tempDir('open-artifacts-page-unreadable-');
   const history = pageHistory(root);

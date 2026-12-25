@@ -67,7 +67,7 @@ export function ItemLink({ href, className, title, busy = false, disabled, onOpe
       onKeyDown: (event: ReactKeyboardEvent<HTMLAnchorElement>) => {
         if (event.key !== ' ' || event.ctrlKey || event.metaKey || event.altKey) return;
         event.preventDefault();
-        if (!disabled) onOpen();
+        if (!disabled && !event.repeat) onOpen();
       },
       // The browser's own drag of a link carries its address: marked as the page's own, so this page does not offer to
       // import it. Where the card moves into folders, the item's own drag (on its `li`, after this) replaces the data.
