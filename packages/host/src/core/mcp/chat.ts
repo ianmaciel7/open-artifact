@@ -25,7 +25,7 @@ export const artifactChatTool = {
     properties: {
       action: { type: 'string', enum: ['participants', 'send', 'pending', 'ack', 'history'] },
       url: { type: 'string' },
-      to: { type: 'array', items: { type: 'string' }, maxItems: 16 },
+      to: { type: 'array', items: { type: 'string' }, maxItems: 16, description: 'Recipient aliases from participants (e.g. Claude or @Claude), not participant IDs. Use only the owner-approved roster.' },
       text: { type: 'string' },
       request_id: { type: 'string', description: 'Stable key reused when the same send is retried.' },
       reply_to: { type: 'string' },
