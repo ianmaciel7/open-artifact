@@ -165,6 +165,23 @@ export interface CloudMember {
   pending?: boolean;
 }
 
+/**
+ * An agent app connected to the owner's account on a cloud host (Claude, a ChatGPT app…): it reaches the artifact as
+ * the owner does, through that connection, so it is shared with nobody yet has access. Only the owner is told.
+ */
+export interface CloudAgentAccess {
+  /** Stable for the app on this host; names no credential. */
+  id: string;
+  /** The app's name, as it gave it when it connected. */
+  label: string;
+  /** ISO time of its oldest connection still in use. */
+  since: string;
+  /** How many connections of this app are in use (an app connected from two places has two). */
+  connections: number;
+  /** Its `@names` in this artifact's directed chat, when the owner added it there. */
+  aliases?: string[];
+}
+
 /** {@link ShareView.cloud}: sharing on a cloud host. */
 export interface ShareCloudView {
   /** The artifact's address on the host. */
@@ -172,6 +189,8 @@ export interface ShareCloudView {
   access: GeneralAccess;
   owner: { id: string; name: string; email?: string; avatar?: string };
   members: CloudMember[];
+  /** The agent apps that reach it as the owner ({@link CloudAgentAccess}). Only in the owner's own view. */
+  agents?: CloudAgentAccess[];
   /** Whether this viewer may change sharing. */
   canManage: boolean;
   settings: {
