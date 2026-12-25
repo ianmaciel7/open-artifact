@@ -170,7 +170,11 @@ const notGranted = (what: string): OpenArtifactsError =>
 
 const notFolder = (id: unknown): OpenArtifactsError => new OpenArtifactsError(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`, { status: 404, fix: 'open-artifacts folder list shows the folders.' });
 
-/** Whether an artifact belongs to a source: a project's (made for it, or kept inside its folder) or one session's. */
+/**
+ * Whether an artifact belongs to a source: a project's or one session's. For a project source, an explicit
+ * `record.project` is authoritative, wherever the files are (matching `Tools.projectScope`); only records without
+ * one fall back to physical folder location.
+ */
 export function sourceMatcher(source: FolderSource): (record: ArtifactRecord) => boolean {
   if (source.kind === 'project') {
     const same = projectMatcher(source.project);
@@ -178,7 +182,7 @@ export function sourceMatcher(source: FolderSource): (record: ArtifactRecord) =>
       const rel = relative(resolve(source.project), resolve(root));
       return rel === '' || (!!rel && !rel.startsWith('..') && !isAbsolute(rel));
     };
-    return (record) => same(record.project) || inside(record.root);
+    return (record) => (record.project == null ? inside(record.root) : same(record.project));
   }
   const is = (ref: { harness?: string; session?: string | null } | null | undefined): boolean => !!ref && ref.harness === source.harness && ref.session === source.session;
   return (record) => is(record.createdBy) || is(record.owner);
