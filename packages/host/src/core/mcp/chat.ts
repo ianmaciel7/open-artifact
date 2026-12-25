@@ -4,6 +4,7 @@ import { randomId } from '../crypto.ts';
 import { httpError } from '../http.ts';
 import type { AgentPrincipal, SqlDriver } from '../types.ts';
 import type { McpStore } from './store.ts';
+import { chatMarksOf, deleteChatMessage, editChatMessage, reactToChatMessage } from './chat-marks.ts';
 import { assertSendableChatImages, attachChatImages, chatImageIds, chatImagesOf, dropChatImage, readChatImage, uploadChatImage } from './chat-images.ts';
 
 type Binding = ChatParticipant & { clientId: string; userId: string; grantId: string };
@@ -19,12 +20,12 @@ const notVisible = () => httpError('not_found', 'No directed chat message is vis
 
 export const artifactChatTool = {
   name: 'ArtifactChat',
-  description: 'Directed messages in an existing artifact chat. Requires an explicit owner-approved roster. A stored message is not yet delivered; pending reads are non-destructive. A message may carry up to 4 images: upload_image {data: base64 PNG, JPEG, WebP or GIF of at most 1 MiB} gives an image id, send {images: [ids]} attaches your own unsent uploads, history and pending list each message\'s images, and image {image_id} returns one as base64.',
+  description: 'Directed messages in an existing artifact chat. Requires an explicit owner-approved roster. A stored message is not yet delivered; pending reads are non-destructive. A message may carry up to 4 images: upload_image {data: base64 PNG, JPEG, WebP or GIF of at most 1 MiB} gives an image id, send {images: [ids]} attaches your own unsent uploads, history and pending list each message\'s images, and image {image_id} returns one as base64. After sending: react {message_id, emoji, remove?} adds or removes your reaction on a message you can see; edit {message_id, text} and delete {message_id} act on your own message only. history and pending carry reactions, edited_at and deleted_at.',
   inputSchema: {
     type: 'object',
     required: ['action', 'url'],
     properties: {
-      action: { type: 'string', enum: ['participants', 'send', 'pending', 'ack', 'history', 'upload_image', 'image', 'drop_image'] },
+      action: { type: 'string', enum: ['participants', 'send', 'pending', 'ack', 'history', 'upload_image', 'image', 'drop_image', 'react', 'edit', 'delete'] },
       url: { type: 'string' },
       to: { type: 'array', items: { type: 'string' }, maxItems: 16, description: 'Recipient aliases from participants (e.g. Claude or @Claude), not participant IDs. Use only the owner-approved roster.' },
       text: { type: 'string' },
@@ -33,13 +34,15 @@ export const artifactChatTool = {
       message_id: { type: 'string' },
       images: { type: 'array', items: { type: 'string' }, maxItems: 4, description: 'send: ids of your own unsent uploads.' },
       image_id: { type: 'string' },
+      emoji: { type: 'string', description: 'react: one emoji.' },
+      remove: { type: 'boolean', description: 'react: take your reaction away.' },
       data: { type: 'string', description: 'upload_image: the image bytes as base64.' },
       width: { type: 'integer' },
       height: { type: 'integer' },
     },
     additionalProperties: false,
   },
-  actions: { participants: 'read', history: 'read', pending: 'read', send: 'write', ack: 'write', upload_image: 'write', image: 'read', drop_image: 'write' },
+  actions: { participants: 'read', history: 'read', pending: 'read', send: 'write', ack: 'write', upload_image: 'write', image: 'read', drop_image: 'write', react: 'write', edit: 'write', delete: 'write' },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 };
 
@@ -94,12 +97,14 @@ export async function directedChat(
     // This final read fences changes observed before returning, not changes
     // occurring after it; nothing can retract a response already delivered.
     if (!await driver.get<{ ok: number }>('SELECT 1 AS ok WHERE EXISTS (' + active + ')', bindingParams)) throw notGranted();
-    const images = await chatImagesOf(driver, artifactId, rows.flatMap((row) => (row.id === null ? [] : [row.id])));
+    const shown = rows.flatMap((row) => (row.id === null ? [] : [row.id]));
+    const images = await chatImagesOf(driver, artifactId, shown);
+    const marks = await chatMarksOf(driver, shown);
     return { items: rows.flatMap((row) => {
       if (row.id === null) return [];
       const { receipts_json, ...item } = row;
       const carried = images.get(row.id);
-      return [{ ...item, receipts: JSON.parse(receipts_json) as { recipient_id: string; ack_at: string | null }[], ...(carried ? { images: carried } : {}) }];
+      return [{ ...item, receipts: JSON.parse(receipts_json) as { recipient_id: string; ack_at: string | null }[], ...(carried ? { images: carried } : {}), ...marks.get(row.id) }];
     }) };
   }
   if (args.action === 'pending') {
@@ -127,7 +132,8 @@ export async function directedChat(
     if (!await driver.get<{ ok: number }>('SELECT 1 AS ok WHERE EXISTS (' + active + ')', bindingParams)) throw notGranted();
     const deliveries = rows.filter((row): row is ChatRow => row.id !== null);
     const images = await chatImagesOf(driver, artifactId, deliveries.map((row) => row.id));
-    return { deliveries: deliveries.map((row) => (images.has(row.id) ? { ...row, images: images.get(row.id) } : row)) };
+    const marks = await chatMarksOf(driver, deliveries.map((row) => row.id));
+    return { deliveries: deliveries.map((row) => ({ ...row, ...(images.has(row.id) ? { images: images.get(row.id) } : {}), ...marks.get(row.id) })) };
   }
   if (args.action === 'ack') {
     if (typeof args.message_id !== 'string' || args.message_id.length > 96) throw invalid('Choose a valid message ID.');
@@ -143,7 +149,10 @@ export async function directedChat(
   if (args.action === 'upload_image') return { image: await uploadChatImage(driver, artifactId, actor, args, now) };
   if (args.action === 'image') return { image: await readChatImage(driver, artifactId, actor, args.image_id) };
   if (args.action === 'drop_image') { await dropChatImage(driver, artifactId, actor, args.image_id); return { dropped: args.image_id }; }
-  if (args.action !== 'send') throw invalid('Choose participants, send, pending, ack, history, upload_image, image or drop_image.');
+  if (args.action === 'react') return reactToChatMessage(driver, artifactId, actor, args, now);
+  if (args.action === 'edit') return editChatMessage(driver, artifactId, actor, args, now);
+  if (args.action === 'delete') return deleteChatMessage(driver, artifactId, actor, args, now);
+  if (args.action !== 'send') throw invalid('Choose participants, send, pending, ack, history, upload_image, image, drop_image, react, edit or delete.');
   if (typeof args.request_id !== 'string' || !/^[a-z0-9_-]{8,96}$/i.test(args.request_id)) throw invalid('Supply a stable request_id.');
   if (!Array.isArray(args.to) || args.to.some((v) => typeof v !== 'string')) throw invalid('Select one or more recipients.');
   const selected = resolveChatRecipients(roster, actor, args.to as string[]);
