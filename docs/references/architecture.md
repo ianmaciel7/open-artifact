@@ -1426,6 +1426,9 @@ compared with the store and each artifact missing here is fetched with `link.exp
 and back on the site is restored in its folder; one gone from the site goes to the trash here, or, with edits not yet
 sent, becomes local only (the owner is told). An artifact nobody changed is asked on the site at most every
 `OPEN_ARTIFACTS_LINK_HOST_CHECK_MS` (1 h: the event stream says what changed); the 30 s rescan reads only the folder.
+While the remote's event stream is down that interval is `OPEN_ARTIFACTS_LINK_STREAM_DOWN_CHECK_MS` (10 min), and the
+stream coming back asks every artifact once. The rescan timer skips an artifact whose failed pass waits for its retry
+(back-off, or the host's `Retry-After`).
 A Link's list (`link.artifacts`) reads the owner's artifacts by the owner index, and a stream's outbox queries read
 the partial index `outbox_pending` (messages not yet acknowledged), not every message ever sent; the hourly upkeep's
 list of trash past its time (`listTrashedBefore`) reads the partial index `artifacts_trashed`, not every artifact.

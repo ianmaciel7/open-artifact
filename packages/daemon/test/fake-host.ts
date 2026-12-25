@@ -150,6 +150,10 @@ export class FakeHost {
   interval = 0.05;
   /** Unreachable: every connection is dropped at once. */
   offline = false;
+  /** The id of every `link.manifest` asked for, in order. */
+  readonly manifests: string[] = [];
+  /** `link.events` answers 500: the site is up, but its event stream is not. */
+  failStreams = false;
   /** `link.ack` answers 500. */
   failAck = false;
   /** Acknowledgements refused while {@link failAck} was set. */
@@ -733,6 +737,7 @@ export class FakeHost {
         return json(201, { id, url: `${this.url}/a/${id}`, type: artifact.type, title: artifact.title, files: this.manifestFiles(artifact) } satisfies LinkArtifact);
       }
       case 'manifest': {
+        this.manifests.push(url.searchParams.get('id') ?? '');
         const artifact = this.artifacts.get(url.searchParams.get('id') ?? '');
         if (!artifact) return fail(404, 'not_found', 'No such artifact.');
         return json(200, { id: artifact.id, title: artifact.title, files: this.manifestFiles(artifact) });
@@ -780,6 +785,7 @@ export class FakeHost {
         return json(200, { results });
       }
       case 'events': {
+        if (this.failStreams) return fail(500, 'server_failed', 'The event stream failed.');
         const after = url.searchParams.get('after');
         this.connects.push(after);
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
