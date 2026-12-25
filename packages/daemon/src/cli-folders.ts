@@ -93,7 +93,10 @@ const valuesOf = (args: string[], name: string): string[] | undefined => {
 
 const usage = (line: string): OpenArtifactsError => new OpenArtifactsError('invalid_argument', `Usage: open-artifacts ${line}`);
 
-const looksLikeArtifact = (value: string): boolean => artifactIdOf(value) !== null || /^art_|^open-artifacts?:\/\//.test(value);
+const looksLikeArtifact = (value: string): boolean => {
+  const trimmed = value.trim();
+  return artifactIdOf(trimmed) !== null || /^art_|^open-artifacts?:\/\//.test(trimmed);
+};
 const looksLikeFolder = (value: string): boolean => /^fld_/.test(value);
 
 const USAGE =
@@ -124,7 +127,7 @@ export { folderHandoffText };
 /** A folder's references as `folders.update` takes them back. */
 const refsBody = (refs: readonly FolderRefView[] | undefined) => (refs ?? []).map((ref) => ({ artifact: ref.artifact, role: ref.role }));
 
-const artifactId = (value: string): string => artifactIdOf(value) ?? value.replace(/^open-artifacts:\/\/artifact\//, '');
+const artifactId = (value: string): string => artifactIdOf(value) ?? value.trim().replace(/^open-artifacts?:\/\/artifact\//, '');
 
 /** The instructions that apply in a folder as text, saying whose they are and which folder they were written on. */
 export function folderInstructionsText(applied: AppliedFolderInstructions): string {
