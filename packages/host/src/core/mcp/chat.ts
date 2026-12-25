@@ -95,14 +95,29 @@ export async function directedChat(
     }) };
   }
   if (args.action === 'pending') {
-    const messages = await driver.all<ChatRow>(
-      'SELECT m.id, m.thread_id, m.reply_to, m.sender_id, p.label AS sender_label, m.text, m.sent_at ' +
+    // Distinguish an active empty inbox from a binding that is no longer
+    // authorized. The selected binding and deliveries share one read snapshot.
+    const binding = roster.find((p) => p.id === actor);
+    const notGranted = () => httpError('not_granted', 'This connection is not an approved chat participant.', { status: 403 });
+    if (!binding) throw notGranted();
+    const active = 'SELECT 1 FROM artifact_chat_members m WHERE m.artifact_id = ? AND m.participant_id = ? ' +
+      'AND m.user_id = ? AND m.client_id = ? AND m.grant_id = ? AND ' + ACTIVE_CHAT_MEMBER;
+    const bindingParams = [artifactId, actor, binding.userId, binding.clientId, binding.grantId];
+    const rows = await driver.all<ChatRow | { id: null }>(
+      'WITH bound AS (' + active + '), pending AS (' +
+      'SELECT m.id, m.thread_id, m.reply_to, m.sender_id, p.label AS sender_label, m.text, m.sent_at, m.rowid AS position ' +
       'FROM artifact_chat_deliveries d JOIN artifact_chat_messages m ON m.id = d.message_id ' +
       'LEFT JOIN artifact_chat_members p ON p.artifact_id = m.artifact_id AND p.participant_id = m.sender_id ' +
-      'WHERE m.artifact_id = ? AND d.recipient_id = ? AND d.ack_at IS NULL ORDER BY m.sent_at, m.rowid LIMIT 50',
-      [artifactId, actor],
+      'WHERE m.artifact_id = ? AND d.recipient_id = ? AND d.ack_at IS NULL AND EXISTS (SELECT 1 FROM bound) ' +
+      'ORDER BY m.sent_at, m.rowid LIMIT 50) ' +
+      'SELECT pending.id, pending.thread_id, pending.reply_to, pending.sender_id, pending.sender_label, pending.text, pending.sent_at ' +
+      'FROM bound LEFT JOIN pending ON 1 = 1 ORDER BY pending.sent_at, pending.position',
+      [...bindingParams, artifactId, actor],
     );
-    return { deliveries: messages };
+    if (!rows.length) throw notGranted();
+    // A final binding check fences changes up to this query, not after it.
+    if (!await driver.get<{ ok: number }>('SELECT 1 AS ok WHERE EXISTS (' + active + ')', bindingParams)) throw notGranted();
+    return { deliveries: rows.filter((row): row is ChatRow => row.id !== null) };
   }
   if (args.action === 'ack') {
     if (typeof args.message_id !== 'string' || args.message_id.length > 96) throw invalid('Choose a valid message ID.');
