@@ -15,11 +15,16 @@ cannot add recipients who did not receive the parent. The standard undirected
 Chat path is unchanged.
 
 The pane shows one conversation: what was sent to the owner's agent and the
-directed messages, oldest first. Under a message of their own the owner reads
-who has received it and who has not yet. A message from a participant is marked
+directed messages, oldest first. Each directed message is a row with its
+sender's coloured initial, name and hour; a line names each day, messages a
+sender wrote within five minutes share one header, and an answer that is not
+right under its message quotes it in one line. Under a message of their own
+the owner sees the recipients' initials, faded for those who have not received
+it yet (the tooltip says it in words). A message from a participant is marked
 as received for the owner when the pane shows it in a visible tab, with no
-button to press; it keeps a "new" mark until the pane closes. With the box
-empty, each participant has a button that starts a message to them.
+button to press; a "new" line stays over the first unseen message until the
+pane closes. The reply button shows when a row is pointed at or focused. The
+**@** button in the box starts a mention and opens the list of participants.
 
 If directed messages stop being available while the pane is open (the owner
 role is lost, or the host no longer offers them), the pane hides the directed

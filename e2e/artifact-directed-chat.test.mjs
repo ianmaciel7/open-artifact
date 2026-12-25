@@ -65,14 +65,13 @@ test('existing Ask pane sends, receives and marks as received through the real S
     await page.goto(APP + '/fixture');
     const input = page.locator('textarea');
     const send = page.getByRole('button', { name: 'Enviar para mencionados' });
-    const refresh = page.getByRole('button', { name: 'Atualizar mensagens' });
     const people = page.getByRole('button', { name: 'Participantes do chat' });
     // Before the chat is on, the pane says how to turn it on, and the field proposes the person's own name.
     await page.getByRole('button', { name: 'ative as menções' }).click();
     assert.equal(await page.getByLabel('Seu nome nas menções').inputValue(), 'IanFixture');
     await page.getByLabel('Seu nome nas menções').fill('Ian');
     await page.getByRole('button', { name: 'Ativar menções neste artefato' }).click();
-    await refresh.waitFor();
+    await page.getByText('Conversa', { exact: true }).waitFor();
     const connections = page.getByLabel('Conexão autorizada');
     for (const [alias, label] of [['Claude', 'Client <b>Example</b>'], ['ChatGPT', 'Desk App'], ['Gemini', 'Gemini fixture'], ['Dot', 'Dot fixture']]) {
       const choices = await connections.locator('option').allTextContents();
@@ -119,13 +118,13 @@ test('existing Ask pane sends, receives and marks as received through the real S
     assert.equal(reply.thread_id, root.thread_id);
     // Foregrounding the same artifact must show a real MCP reply without a manual refresh.
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await page.getByText('Recebida por ChatGPT · Aguardando Claude, Gemini, Dot').waitFor();
+    await page.getByTitle(/^Recebida por ChatGPT · Aguardando (?=.*Claude)(?=.*Gemini)(?=.*Dot)/).waitFor();
     // A message the person is shown is received: the pane says so to the host itself, once, with no button to press.
     const row = page.getByTestId('directed-message').filter({ hasText: 'Resposta pelo MCP' });
-    await row.getByText('Nova', { exact: true }).waitFor();
-    await row.getByText('Em resposta a você: @Claude @ChatGPT @Gemini @Dot Teste de grupo').waitFor();
+    // One line over the first unseen message. An answer right under its message does not quote it again.
+    await page.getByRole('separator').filter({ hasText: 'Novas' }).waitFor();
+    assert.equal(await row.getByText('Você: @Claude', { exact: false }).count(), 0);
     await page.getByText('1 mensagem nova', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Atualizar mensagens' }).click();
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     assert.equal(acks, 1);
     assert.equal(await page.getByRole('button', { name: 'Confirmar recebimento' }).count(), 0);
@@ -145,11 +144,15 @@ test('existing Ask pane sends, receives and marks as received through the real S
     await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' }));
     await page.clock.fastForward(31_000);
     await page.getByText('Recebida com painel aberto', { exact: true }).waitFor();
+    // An answer further down quotes the message it answers, in one line.
+    await page.getByTestId('directed-message').filter({ hasText: 'Recebida com painel aberto' }).getByText('Você: @Claude @ChatGPT @Gemini @Dot Teste de grupo').waitFor();
     await page.getByText('2 mensagens novas', { exact: true }).waitFor();
     assert.equal(acks, 2);
-    // With the box empty, each participant is one press away.
-    await page.getByRole('button', { name: 'Falar com @Dot' }).click();
-    assert.equal(await input.inputValue(), '@Dot ');
+    // The @ button starts a mention and opens the list of participants.
+    await page.getByRole('button', { name: 'Mencionar alguém' }).click();
+    assert.equal(await input.inputValue(), '@');
+    await page.getByRole('list', { name: 'Sugestões de menção' }).getByRole('button', { name: /@Dot/ }).click();
+    assert.match(await input.inputValue(), /^@Dot\s$/);
     await input.fill('Pedido sem destinatário');
     await page.getByRole('button', { name: /send/i }).last().click();
     assert.equal(fallback, 1);

@@ -132,3 +132,19 @@ test('one conversation: requests and directed messages by time, and the line und
   assert.equal(excerpt('  uma\n linha   só '), 'uma linha só');
   assert.equal(excerpt('x'.repeat(80)).length, 60);
 });
+
+test('the conversation groups a run of messages and names its days', async () => {
+  const { clockTime, continuesRun, dayKey, dayLabel } = await import('../src/shell/directed-chat.ts');
+  const at = (minute: number, sender = 'a', reply: string | null = null) =>
+    ({ id: 'm' + minute, thread_id: 't', reply_to: reply, sender_id: sender, text: 'x', sent_at: new Date(2026, 5, 1, 10, minute).toISOString(), receipts: [] });
+  assert.equal(continuesRun(at(0), at(3)), true);
+  assert.equal(continuesRun(at(0), at(6)), false, 'five minutes apart starts again');
+  assert.equal(continuesRun(at(0), at(1, 'b')), false, 'another sender starts again');
+  assert.equal(continuesRun(at(0), at(1, 'a', 'm0')), false, 'an answer keeps its header');
+  assert.equal(continuesRun(undefined, at(1)), false);
+  const now = new Date(2026, 5, 2, 9, 0);
+  assert.equal(dayLabel(now.getTime(), now), 'Hoje');
+  assert.equal(dayLabel(new Date(2026, 5, 1, 23, 0).getTime(), now), 'Ontem');
+  assert.notEqual(dayKey(new Date(2026, 5, 1).getTime()), dayKey(now.getTime()));
+  assert.match(clockTime(new Date(2026, 5, 1, 9, 5).getTime()), /^09:05$/);
+});

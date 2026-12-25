@@ -19,21 +19,21 @@
  * artifact there with what is in the box (`move`). So a request is never stuck with a session that is gone.
  */
 
-import { Copy, CornerUpLeft, RefreshCw, Send, Users, X } from 'lucide-react';
+import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, Send, Users, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
-import { Button, IconButton, isComposingKey } from '@openartifactsai/ui';
+import { Button, IconButton, cn, isComposingKey } from '@openartifactsai/ui';
 import { OwnerBadge } from '../../components/OwnerBadge.tsx';
 import { ago, copyText } from '../../lib/format.ts';
 import { cloudAskLine } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
 import { clearDraft, leaveDraft, moveDraft, requestKey, takeDraft } from '../ask-draft.ts';
-import { DirectedChatError, applyChatMention, chatRequest, chatTimeline, defaultAlias, directedRoute, excerpt, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, receiptLine, showsDirectedChat, unreceivedIds, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
+import { DirectedChatError, applyChatMention, chatRequest, chatTimeline, clockTime, continuesRun, dayKey, dayLabel, defaultAlias, directedRoute, excerpt, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, receiptLine, showsDirectedChat, unreceivedIds, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
-import { takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
+import { PEER_COLORS, inkOnColor, peerColorOf, peerInitials, takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
 import { useBoot, useShell } from '../store.ts';
 import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices } from './HandOver.tsx';
 
@@ -122,6 +122,18 @@ function ChatParticipants({ artifactId, ownName, onChanged }: { artifactId: stri
 }
 
 const DELIVERY: Record<Delivery, MessageKey> = { delivered: 'viaDelivered', drafted: 'viaDrafted', inbox: 'viaInbox', failed: 'viaFailed' };
+
+/** A participant's mark in the conversation: the initials on the colour the app gives that key everywhere. */
+function ChatAvatar({ at, name, small, faded }: { at: number; name: string; small?: boolean; faded?: boolean }) {
+  // By place in the list, so two participants never share a colour while the palette lasts.
+  const color = at < 0 ? peerColorOf({ key: name }) : PEER_COLORS[at % PEER_COLORS.length]!;
+  return (
+    <span aria-hidden className={cn('inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold', small ? 'size-3.5 text-[8px]' : 'size-6 text-[10px]', faded && 'opacity-35')}
+      style={{ background: color, color: inkOnColor(color) }}>
+      {small ? peerInitials(name).slice(0, 1) : peerInitials(name)}
+    </span>
+  );
+}
 
 function deliveryKey(message: SentMessage, cloud: boolean): MessageKey {
   if (cloud && message.delivery === 'inbox') return 'viaWaitingAgent';
@@ -392,10 +404,13 @@ export function AskPane() {
     document.addEventListener('visibilitychange', mark);
     return () => document.removeEventListener('visibilitychange', mark);
   }, [boot.id, unreceivedKey, reload]);
-  const others = chatEnabled ? roster.participants.filter((p) => p.id !== roster.self) : [];
   const entries = chatTimeline(sent, chatEnabled ? chat : []);
+  // The first message the person has not seen yet: the "Novas" line goes over it.
+  const firstNewId = chat.find((m) => m.sender_id !== roster?.self && (fresh.has(m.id) || unreceived.includes(m.id)))?.id;
   const nameOf = (message: ChatMessage): string =>
-    message.sender_id === roster?.self ? 'você' : message.sender_label ?? roster?.participants.find((p) => p.id === message.sender_id)?.label ?? 'Participante';
+    message.sender_id === roster?.self ? 'Você' : message.sender_label ?? roster?.participants.find((p) => p.id === message.sender_id)?.label ?? 'Participante';
+  const placeOf = (id: string): number => roster?.participants.findIndex((p) => p.id === id) ?? -1;
+  const ownName = boot.cloud?.user?.name ?? '';
   const statusId = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   /** The picker's Hand over, for the Enter key in the box. */
@@ -476,22 +491,21 @@ export function AskPane() {
       className="flex w-[360px] max-w-full shrink-0 flex-col border-l border-line bg-surface max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-10 max-md:shadow-popup"
     >
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line pl-3.5 pr-1.5">
-        <span className="min-w-0 flex-1 truncate font-medium">{agent}</span>
-        <OwnerBadge state={ownerStatus} {...(badgeLabel ? { label: badgeLabel } : {})} />
-        {chatEnabled ? <IconButton label="Atualizar mensagens" icon={<RefreshCw className="size-4" />} size="lg" onClick={() => setReload((n) => n + 1)} /> : null}
+        <span className="min-w-0 flex-1 truncate font-medium">{chatEnabled ? 'Conversa' : agent}</span>
+        {chatEnabled ? null : <OwnerBadge state={ownerStatus} {...(badgeLabel ? { label: badgeLabel } : {})} />}
         {directedAvailable ? <IconButton label="Participantes do chat" active={people} icon={<Users className="size-4" />} size="lg" onClick={() => setPeople((open) => !open)} /> : null}
         <IconButton label={t('hideAsk')} icon={<X className="size-4" />} size="lg" onClick={() => showAsk(false)} />
       </div>
       {directedAvailable && people ? <ChatParticipants key={boot.id} artifactId={boot.id} ownName={boot.cloud?.user?.name ?? ''} onChanged={() => setReload((n) => n + 1)} /> : null}
       <div className="min-h-0 flex-1 overflow-auto p-3.5">
-        <p className="mb-1 mt-0 font-medium">{state}</p>
-        {note ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">{note}</p> : <div className="mb-3.5" />}
+        {chatEnabled ? null : <p className="mb-1 mt-0 font-medium">{state}</p>}
+        {chatEnabled ? null : note ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">{note}</p> : <div className="mb-3.5" />}
         {assignable && choices && !handsOver && !boot.empty ? <TakeOverPrompt choices={choices} /> : null}
         {chatOff && !people ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">
           Para conversar aqui com outros agentes, <button type="button" className="rounded-sm text-accent underline underline-offset-2 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent" onClick={() => setPeople(true)}>ative as menções</button>.
         </p> : null}
-        <ol ref={log} className="m-0 flex list-none flex-col gap-2.5 p-0">
-          {entries.map((entry) => {
+        <ol ref={log} className={cn('m-0 flex list-none flex-col p-0', chatEnabled ? 'gap-0' : 'gap-2.5')}>
+          {entries.map((entry, at) => {
             if (entry.kind === 'ask') {
               const message = entry.ask;
               return (
@@ -519,24 +533,46 @@ export function AskPane() {
             const self = message.sender_id === roster.self;
             const from = roster.participants.find((p) => p.id === message.sender_id);
             const parent = message.reply_to ? chat.find((m) => m.id === message.reply_to) : undefined;
+            const earlier = entries[at - 1];
+            const before = earlier && earlier.kind !== 'ask' ? earlier.message : undefined;
+            const newDay = !earlier || dayKey(earlier.kind === 'ask' ? earlier.ask.at : earlier.message.sent_at) !== dayKey(message.sent_at);
+            const firstNew = message.id === firstNewId;
+            const run = !newDay && !firstNew && continuesRun(before, message);
+            const name = self ? 'Você' : nameOf(message);
             const receipts = self ? receiptLine(message, roster) : '';
             return (
-              <li key={message.id} data-testid="directed-message" className={self
-                ? 'max-w-[92%] self-end rounded-2xl bg-surface-2 px-3 py-2 text-[13px]'
-                : 'max-w-[94%] self-start rounded-2xl border border-line bg-surface px-3 py-2.5 text-[13px] leading-relaxed text-fg'}>
-                {self ? null : <span className="mb-0.5 flex items-center gap-1.5 text-[11px] text-fg-muted">
-                  <span className="min-w-0 truncate font-medium text-fg">{nameOf(message)}</span>
-                  {fresh.has(message.id) || unreceived.includes(message.id) ? <span className="rounded-full bg-accent-soft px-1.5 font-medium text-accent">Nova</span> : null}
-                </span>}
-                {message.reply_to ? <span className="mb-1 block truncate border-l-2 border-line pl-2 text-[11px] text-fg-muted">
-                  {parent ? `Em resposta a ${nameOf(parent)}: ${excerpt(parent.text)}` : 'Resposta'}
-                </span> : null}
-                <div className="whitespace-pre-wrap break-words">{message.text}</div>
-                <span className="mt-0.5 flex items-center gap-2 text-[11px] text-fg-muted">
-                  <span className="min-w-0 flex-1">{ago(message.sent_at)}{receipts ? ` · ${receipts}` : ''}</span>
-                  {!self && from ? <Button size="sm" variant="ghost" className="-mr-1.5" icon={<CornerUpLeft className="size-3" />} disabled={busy} onClick={() => startReply(message)}>Responder</Button> : null}
-                </span>
-              </li>
+              <Fragment key={message.id}>
+                {newDay ? <li role="separator" className="mb-1 mt-3 flex items-center gap-2 text-[11px] text-fg-subtle first:mt-0">
+                  <span className="h-px flex-1 bg-line" />{dayLabel(message.sent_at)}<span className="h-px flex-1 bg-line" />
+                </li> : null}
+                {firstNew ? <li role="separator" className="my-1 flex items-center gap-2 text-[11px] font-medium text-accent">
+                  <span className="h-px flex-1 bg-accent opacity-40" />Novas
+                </li> : null}
+                <li data-testid="directed-message" className={cn('group relative -mx-2 flex gap-2.5 rounded-lg px-2 text-[13px] hover:bg-hover focus-within:bg-hover', run ? 'py-0.5' : 'mt-2 py-1')}>
+                  {run ? <span className="w-6 shrink-0" /> : <span className="pt-0.5"><ChatAvatar at={placeOf(message.sender_id)} name={self ? ownName || name : name} /></span>}
+                  <div className="min-w-0 flex-1">
+                    {run ? null : <div className="flex items-baseline gap-1.5">
+                      <span className="min-w-0 truncate font-medium text-fg">{name}</span>
+                      <time dateTime={message.sent_at} title={new Date(message.sent_at).toLocaleString('pt-BR')} className="shrink-0 text-[11px] text-fg-subtle">{clockTime(message.sent_at)}</time>
+                    </div>}
+                    {message.reply_to && message.reply_to !== before?.id ? <div className="flex items-center gap-1 truncate text-[11px] text-fg-muted">
+                      <CornerUpLeft aria-hidden className="size-3 shrink-0" />
+                      <span className="min-w-0 truncate">{parent ? `${nameOf(parent)}: ${excerpt(parent.text)}` : 'Resposta'}</span>
+                    </div> : null}
+                    <div className="whitespace-pre-wrap break-words leading-relaxed text-fg">{message.text}</div>
+                    {receipts ? <div className="mt-0.5 flex items-center gap-1 text-fg-subtle" title={receipts}>
+                      <span className="sr-only">{receipts}</span>
+                      {message.receipts.some((r) => r.ack_at) ? <Check aria-hidden className="size-3" /> : <Clock aria-hidden className="size-3" />}
+                      {message.receipts.map((r) => {
+                        const person = roster.participants.find((p) => p.id === r.recipient_id);
+                        return <ChatAvatar key={r.recipient_id} at={placeOf(r.recipient_id)} name={person?.alias ?? '?'} small faded={!r.ack_at} />;
+                      })}
+                    </div> : null}
+                  </div>
+                  {!self && from ? <IconButton size="sm" label="Responder" icon={<CornerUpLeft className="size-3.5" />} disabled={busy} onClick={() => startReply(message)}
+                    className="absolute right-1 top-1 bg-surface opacity-0 shadow-sm focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100" /> : null}
+                </li>
+              </Fragment>
             );
           })}
         </ol>
@@ -555,19 +591,13 @@ export function AskPane() {
             <span className="min-w-0 flex-1 truncate">Respondendo a {nameOf(replyTo)}: {excerpt(replyTo.text)}</span>
             <IconButton size="sm" noTooltip label="Sair da resposta encadeada" icon={<X className="size-3.5" />} onClick={() => { setReplyTo(null); input.current?.focus(); }} />
           </div> : null}
-          {others.length > 0 && !replyTo && trimmed === '' ? <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs text-fg-muted">
-            <span>Falar com</span>
-            {others.map((p) => <Button key={p.id} size="sm" variant="soft" className="rounded-full" aria-label={'Falar com @' + p.alias} disabled={busy}
-              onClick={() => { const next = '@' + p.alias + ' '; setText(next); setMenu(false); requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(next.length, next.length); }); }}>
-              @{p.alias}
-            </Button>)}
-          </div> : null}
+          <div className={chatEnabled ? 'rounded-xl border border-line bg-surface-2 focus-within:border-accent' : undefined}>
           <textarea
             ref={input}
-            rows={3}
+            rows={chatEnabled ? 1 : 3}
             value={text}
-            placeholder={placeholder}
-            aria-label={placeholder}
+            placeholder={chatEnabled ? 'Mensagem… use @ para mencionar' : placeholder}
+            aria-label={chatEnabled ? 'Mensagem' : placeholder}
             aria-invalid={tooLong || undefined}
             aria-describedby={tooLong ? statusId : undefined}
             // A draft that outlives the pane is not added to on its way: it goes whole once it is sent.
@@ -586,8 +616,23 @@ export function AskPane() {
                 send();
               }
             }}
-            className="block max-h-[40vh] min-h-[72px] w-full resize-y rounded-xl border border-line bg-surface-2 px-3 py-2.5 text-[13px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent"
+            className={chatEnabled
+              ? 'block max-h-[40vh] min-h-9 w-full resize-none border-0 bg-transparent px-3 pb-1 pt-2.5 text-[13px] text-fg outline-none [field-sizing:content] placeholder:text-fg-subtle'
+              : 'block max-h-[40vh] min-h-[72px] w-full resize-y rounded-xl border border-line bg-surface-2 px-3 py-2.5 text-[13px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent'}
           />
+          {chatEnabled ? <div className="flex items-center gap-1 px-1.5 pb-1.5">
+            <IconButton size="md" label="Mencionar alguém" icon={<AtSign className="size-4" />} disabled={busy} onClick={() => {
+              const el = input.current; const start = el?.selectionStart ?? text.length;
+              const next = text.slice(0, start) + (start > 0 && !/\s$/.test(text.slice(0, start)) ? ' @' : '@') + text.slice(start);
+              const caret = next.length - (text.length - start);
+              setText(next); setCursor(caret); setMenu(true); setChatStatus('');
+              requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(caret, caret); });
+            }} />
+            <span className="flex-1" />
+            <IconButton type="submit" size="md" label={directed ? 'Enviar para mencionados' : sendLabel} icon={<ArrowUp className="size-4" />} disabled={!canSend}
+              className="rounded-full bg-accent text-white hover:bg-accent hover:text-white hover:opacity-90 disabled:bg-hover disabled:text-fg-subtle disabled:opacity-100" />
+          </div> : null}
+          </div>
           {suggestions.length ? <ul aria-label="Sugestões de menção" className="m-0 mt-1.5 max-h-40 list-none overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-popup">
             {suggestions.map((p, i) => <li key={p.id}><Button size="md" variant="ghost" className="w-full justify-start" type="button" id={statusId + '-mention-' + i}
               onClick={() => choosePerson(p)} onKeyDown={(event) => {
@@ -603,13 +648,13 @@ export function AskPane() {
             </Button></li>)}
           </ul> : null}
           {picks && !directed ? null : (
-            <div className="mt-2 flex items-center gap-2">
+            <div className={chatEnabled ? 'mt-1 flex min-h-4 items-center gap-2' : 'mt-2 flex items-center gap-2'}>
               <span role="status" className={`min-w-0 flex-1 text-xs ${tooLong ? 'text-danger' : 'text-fg-muted'}`}>
                 {tooLong ? <span id={statusId}>{t('askTooLong')}</span> : chatStatus || (directed && !destinations?.length ? (directedAvailable ? 'Escolha uma @menção autorizada.' : 'Mensagens dirigidas indisponíveis. O rascunho foi mantido; tire a @menção para perguntar ao agente.') : status)}
               </span>
-              <Button type="submit" size="lg" variant="primary" disabled={!canSend} icon={<Send className="size-3.5" />}>
+              {chatEnabled ? null : <Button type="submit" size="lg" variant="primary" disabled={!canSend} icon={<Send className="size-3.5" />}>
                 {directed ? 'Enviar para mencionados' : sendLabel}
-              </Button>
+              </Button>}
             </div>
           )}
           {/* Someone to pick: who gets it is chosen beside the button. Nobody owns it: sending is handing it over. */}

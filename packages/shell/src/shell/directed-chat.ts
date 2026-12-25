@@ -139,3 +139,26 @@ export function excerpt(text: string, max = 60): string {
   const line = text.replace(/\s+/g, ' ').trim();
   return line.length > max ? line.slice(0, max - 1).trimEnd() + '…' : line;
 }
+
+/** The local day a message belongs to, for the dividers of the conversation. */
+export function dayKey(at: string | number): string {
+  const d = new Date(at);
+  return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+}
+/** The divider over a day's first message: "Hoje", "Ontem", or the date. */
+export function dayLabel(at: string | number, now: Date = new Date()): string {
+  const key = dayKey(at);
+  if (key === dayKey(now.getTime())) return 'Hoje';
+  if (key === dayKey(now.getTime() - 864e5)) return 'Ontem';
+  return new Date(at).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', ...(new Date(at).getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+}
+/** The hour beside a sender's name. */
+export function clockTime(at: string | number): string {
+  return new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+/** Whether a message continues the one before it (same sender, same day, within five minutes), so it needs no second header. */
+export function continuesRun(before: ChatMessage | undefined, message: ChatMessage): boolean {
+  if (!before || before.sender_id !== message.sender_id || message.reply_to) return false;
+  const gap = new Date(message.sent_at).getTime() - new Date(before.sent_at).getTime();
+  return gap >= 0 && gap < 5 * 60_000 && dayKey(before.sent_at) === dayKey(message.sent_at);
+}
