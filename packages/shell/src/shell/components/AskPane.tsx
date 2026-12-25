@@ -30,7 +30,7 @@ import { cloudAskLine } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
 import { clearDraft, leaveDraft, moveDraft, requestKey, takeDraft } from '../ask-draft.ts';
-import { DirectedChatError, chatRequest, defaultAlias, directedRoute, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, showsDirectedChat, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
+import { DirectedChatError, applyChatMention, chatRequest, defaultAlias, directedRoute, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, showsDirectedChat, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
 import { takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
@@ -356,10 +356,11 @@ export function AskPane() {
     .sort((a, b) => Number(b.alias.toLowerCase() === prefix.toLowerCase()) - Number(a.alias.toLowerCase() === prefix.toLowerCase()))
     .slice(0, 8);
   function choosePerson(person: ChatPerson) {
-    const from = cursor - (prefix?.length ?? 0) - 1;
-    const next = text.slice(0, from) + '@' + person.alias + ' ' + text.slice(cursor);
-    setText(next); setMenu(false);
-    requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(from + person.alias.length + 2, from + person.alias.length + 2); });
+    if (prefix === null || draft.getState().text !== text) return;
+    const next = applyChatMention(text, cursor, person.alias);
+    if (!next) return;
+    setText(next.text); setMenu(false);
+    requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(next.caret, next.caret); });
   }
   function startReply(message: ChatMessage) {
     const person = roster?.participants.find((p) => p.id === message.sender_id);
