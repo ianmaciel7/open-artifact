@@ -826,7 +826,7 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await inShell("document.getElementById('devTab-plano').click()");
     const nodes = "[...document.querySelectorAll('#devPanel .dev-node')]";
     await waitShell(`${nodes}.length === 4`);
-    assert.deepEqual(await inShell(`${nodes}.map(n => n.querySelector('small').textContent)`), ['Confirmado', 'Dúvida', 'Em execução', 'Planejado']);
+    assert.deepEqual(await inShell(`${nodes}.map(n => n.querySelector('small').textContent)`), ['Feito', 'Dúvida', 'Em execução', 'Planejado']);
     assert.equal(await inShell("document.querySelector('#devPanel .dev-state').textContent"), 'Atenção · 1 ponto em aberto');
     const inside = "(() => { const b = document.getElementById('devBody'); return b.scrollWidth <= b.clientWidth; })()";
     for (const key of ['End', 'Home']) {
