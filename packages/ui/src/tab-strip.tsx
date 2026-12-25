@@ -32,7 +32,7 @@ import {
   type ReactNode,
 } from 'react';
 import { cn } from './cn.ts';
-import { createDragSettle } from './drag-settle.ts';
+import { createDragSettle, isDragCancellation } from './drag-settle.ts';
 import { MENU_ITEM_CLASS, MenuLabel, MenuSeparator, POPUP_CLASS } from './menu.tsx';
 import { closeGroups, dragLeft, dragOrder, fitTabs, moveTo, pickedPlace, sameFit, type Fit } from './tab-strip-layout.ts';
 
@@ -420,7 +420,10 @@ export function TabStrip(props: TabStripProps) {
   const onUp = useRef((event: PointerEvent) => {
     if (drag.current && event.pointerId === drag.current.pointer) endRef.current(true);
   }).current;
-  const onCancel = useRef(() => endRef.current(false)).current;
+  const onCancel = useRef((event: Event) => {
+    const current = drag.current;
+    if (current && isDragCancellation(current.pointer, event)) endRef.current(false);
+  }).current;
   // While a tab is dragged, the other buttons open no menu.
   const onAside = useRef((event: MouseEvent) => {
     if (!drag.current?.started) return;

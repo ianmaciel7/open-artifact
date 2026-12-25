@@ -24,3 +24,8 @@ export function createDragSettle() {
     cancel,
   };
 }
+
+/** Only the pointer that owns the drag may cancel it; leaving the window cancels any active drag. */
+export function isDragCancellation(pointer: number, event: { type: string; pointerId?: number }): boolean {
+  return event.type === 'blur' || (event.type === 'pointercancel' && event.pointerId === pointer);
+}
