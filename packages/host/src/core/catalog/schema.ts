@@ -560,6 +560,33 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE TABLE folder_notes (id TEXT PRIMARY KEY, folder_id TEXT NOT NULL, seq INTEGER NOT NULL, text TEXT, author_user TEXT NOT NULL, agent TEXT, via TEXT NOT NULL, written_at TEXT NOT NULL, UNIQUE (folder_id, seq))',
     ],
   },
+  {
+    // 27 and 28 are taken by changes under review (account conversations); the versions are a set, not a sequence.
+    version: 29,
+    name: 'chat-wakes',
+    // Waking an agent that a directed chat message addresses (`mcp/chat-wake.ts`). `wake` on a roster row is the
+    // owner's choice for that participant in that artifact (null: never woken). A wake is queued in the statement
+    // batch that stores the message, one per message and recipient, and holds no message text. Times are ms.
+    // An earlier release ignores both: the column is null for every row there is, and nothing reads the table.
+    statements: [
+      'ALTER TABLE artifact_chat_members ADD COLUMN wake TEXT',
+      `CREATE TABLE artifact_chat_wakes (
+        message_id TEXT NOT NULL,
+        recipient_id TEXT NOT NULL,
+        artifact_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        state TEXT NOT NULL,
+        reason TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        due_at INTEGER NOT NULL,
+        queued_at INTEGER NOT NULL,
+        fired_at INTEGER,
+        PRIMARY KEY (message_id, recipient_id)
+      )`,
+      'CREATE INDEX artifact_chat_wakes_due ON artifact_chat_wakes (state, due_at)',
+      'CREATE INDEX artifact_chat_wakes_fired ON artifact_chat_wakes (fired_at) WHERE fired_at IS NOT NULL',
+    ],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

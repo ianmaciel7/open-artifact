@@ -325,6 +325,7 @@ made with it is still needed.
 | `OA_MCP_ORIGINS` | none | Comma-separated browser origins, besides the app origin, that can call `/mcp`. |
 | `OA_OAUTH_CLIENTS` | none | Pre-registered OAuth clients: `[{"client_id":"…","client_name":"…","redirect_uris":["https://…"]}]`. |
 | `OA_MCP_EVENTS` | off | Feedback as MCP events (Beta): `/mcp` also serves MCP revision `2026-07-28` with the Events extension. `1` offers `poll` and `push`; a comma-separated list offers exactly those of `poll`, `push`, `webhook`. `webhook` (the host POSTs events to URLs clients subscribe) is on only when named. Another word stops the host with a configuration error. |
+| `OA_CHAT_WAKE_CLAUDE_URL`, `OA_CHAT_WAKE_CLAUDE_TOKEN` | none | Waking Claude from the artifact chat (off without both): the Fire URL (`https://api.anthropic.com/v1/claude_code/routines/<id>/fire`) and token (a secret) of a scheduled task in Claude's cloud. With them, a directed chat message starts a session for each participant the artifact's owner chose to have woken. `OA_CHAT_WAKE_CLAUDE_PER_HOUR` (default 20, at most 30) caps the wakes sent in an hour. See `docs/integrating/artifact-chat.md`. |
 
 ## Sign-in
 

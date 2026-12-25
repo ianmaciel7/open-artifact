@@ -103,6 +103,16 @@ export type AccountLinking = 'email' | 'off';
 export type SignupPolicy = 'owners-only' | 'invite' | `domain:${string}` | 'open';
 
 /** A deployment's configuration (see `parseConfig`). */
+/** The site's setting for waking Claude from the artifact chat (see {@link HostConfig.chatWake}). */
+export interface ChatWakeConfig {
+  /** The `/fire` address of the owner's scheduled task in Claude's cloud. */
+  url: string;
+  /** That task's bearer token. */
+  token: string;
+  /** Most wakes sent in any hour, over the whole site (`OA_CHAT_WAKE_CLAUDE_PER_HOUR`, default 20). */
+  perHour: number;
+}
+
 export interface HostConfig {
   /** Origin of the Shell, home, auth, Library API, Link API and `/mcp`, e.g. `https://artifacts.example.com`. */
   appOrigin: string;
@@ -134,6 +144,12 @@ export interface HostConfig {
   siteName?: string;
   /** `OA_SITE_ICON`: an `https` address of a picture for it. Absent: none. */
   siteIcon?: string;
+  /**
+   * `OA_CHAT_WAKE_CLAUDE_URL` with `OA_CHAT_WAKE_CLAUDE_TOKEN`: where the site wakes Claude when a directed chat
+   * message addresses a participant its artifact's owner chose to have woken (`mcp/chat-wake.ts`). Absent: no wake
+   * is offered, queued or sent. The token is a secret: it is sent to that URL only and never logged.
+   */
+  chatWake?: ChatWakeConfig;
   /** The owner-key sign-in secret (`OA_OWNER_KEY`); without it the host generates one and keeps only its hash. */
   ownerKey?: string;
   /** The name the owner-key user is created with (`OA_OWNER_NAME`, default `Owner`). */

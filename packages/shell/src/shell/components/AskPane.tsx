@@ -39,7 +39,9 @@ import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices } from './
 
 type RosterOptions = {
   enabled: boolean;
-  members: ChatPerson[];
+  members: Array<ChatPerson & { wake?: boolean }>;
+  /** The site can wake agents: only then is the choice shown. */
+  wake_available?: boolean;
   candidates: Array<{ ref: string; label: string; created_at: string }>;
 };
 
@@ -72,6 +74,10 @@ function ChatParticipants({ artifactId, onChanged }: { artifactId: string; onCha
       {options.enabled ? <p>Adicionar uma conexão permite ler e responder somente às mensagens que ela receber neste artefato.</p> : null}
       {options.members.map((p) => <div key={p.id} className="flex items-center justify-between gap-2">
         <span>@{p.alias}</span>
+        {options.wake_available ? <label className="flex items-center gap-1">
+          <input type="checkbox" checked={p.wake === true} disabled={busy} onChange={(e) => void change('set_wake', { member_id: p.id, wake: e.target.checked })} />
+          Avisar na hora
+        </label> : null}
         <Button size="sm" disabled={busy} onClick={() => void change('disable_member', { member_id: p.id })}>Remover @{p.alias}</Button>
       </div>)}
       {options.enabled ? <label className="block">Conexão autorizada
