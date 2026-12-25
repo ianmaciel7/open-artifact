@@ -170,7 +170,10 @@ const parseSources = (rows: readonly Record<string, string>[]): Map<string, Reco
     sources.set(id, row);
   }
   for (const [id, row] of sources) {
-    const urls = links(row['Source'] ?? '');
+    const source = row['Source'] ?? '';
+    const stripped = source.replace(/\[[^\]]*\]\([^)]*\)/g, '');
+    assert.doesNotMatch(stripped, /https?:\/\//i, `${id} contains no bare URL`);
+    const urls = links(source);
     assert.equal(urls.length, 1, `${id} cites exactly one source link`);
     assert.ok(FIRST_PARTY.test(urls[0]!), `${id} is a first-party page`);
     assert.match(row['Page updated'] ?? '', PAGE_UPDATED, `${id}: the page's dateModified`);
@@ -305,6 +308,14 @@ describe('export matrix', () => {
       /duplicate source ID/,
     );
     assert.throws(() => parseSources([{ ...valid, Source: 'plain text' }]), /exactly one source link/);
+    assert.throws(
+      () => parseSources([{ ...valid, Source: `${valid.Source} https://example.com/extra` }]),
+      /bare URL/,
+    );
+    assert.throws(
+      () => parseSources([{ ...valid, Source: 'https://support.claude.com/en/articles/1' }]),
+      /bare URL/,
+    );
     assert.throws(
       () => parseSources([{ ...valid, Source: `${valid.Source}, [Docs](https://docs.claude.com/en/a)` }]),
       /exactly one source link/,
