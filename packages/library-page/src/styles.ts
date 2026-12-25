@@ -264,6 +264,7 @@ a.oa-card,a.oa-row{box-sizing:border-box;text-decoration:none}
 .oa-crumb{flex:none;min-width:0;border-radius:8px}
 .oa-crumb[data-current]{flex:0 1 auto;min-width:56px}
 .oa-crumb-link{display:inline-flex;align-items:center;gap:4px;max-width:100%;height:28px;padding:0 8px;border:0;border-radius:8px;background:none;color:var(--oa-page-text-secondary);font:inherit;font-size:14px;cursor:pointer}
+a.oa-crumb-link{box-sizing:border-box;text-decoration:none}
 .oa-crumb-link:hover,.oa-crumb-link[aria-expanded=true]{background:var(--oa-page-hover-bg);color:var(--oa-page-text-primary)}
 .oa-crumb-link:focus-visible{outline:var(--oa-page-focus-ring-width,2px) solid var(--oa-page-focus-ring-color,var(--oa-page-accent));outline-offset:-2px}
 .oa-crumb[data-current] .oa-crumb-link{color:var(--oa-page-text-primary)}
