@@ -36,15 +36,24 @@ function comment(text: string, where = 'Slide 1 of 3'): InboxMessage {
   };
 }
 
-function setup() {
+function setup(options: { logLine?: (line: string) => void } = {}) {
   const inbox = new Inbox();
   const dir = tempDir('open-artifacts-mcp-events-write-fail-');
   const log = new EventLog({ dir: () => dir });
-  const hub = new McpEventsHub({ inbox, log, ownerOf: () => null });
+  const hub = new McpEventsHub({
+    inbox,
+    log,
+    ownerOf: () => null,
+    ...(options.logLine ? { logLine: options.logLine } : {}),
+  });
   return { inbox, log, hub };
 }
 
-function sink(options: { throwOnSend?: (frame: Record<string, unknown>) => boolean; throwOnEnd?: boolean } = {}): EventSink & {
+function sink(options: {
+  throwOnSend?: (frame: Record<string, unknown>) => boolean;
+  onSend?: (frame: Record<string, unknown>) => void;
+  throwOnEnd?: boolean;
+} = {}): EventSink & {
   frames: Array<Record<string, any>>;
   ended: boolean;
   endCalls: number;
@@ -54,6 +63,7 @@ function sink(options: { throwOnSend?: (frame: Record<string, unknown>) => boole
     ended: false,
     endCalls: 0,
     send(frame: Record<string, unknown>) {
+      options.onSend?.(frame);
       if (options.throwOnSend?.(frame)) throw new Error('sink send failure');
       out.frames.push(frame);
       return true;
@@ -239,6 +249,109 @@ test('multiple streams on the same session key all terminate cleanly even if one
 
     assert.equal(hub.open(otherKey), 1);
     assert.equal(otherSink.ended, false);
+  } finally {
+    log.append = originalAppend;
+    hub.closeAll();
+  }
+});
+
+test('synchronous reentrancy inside sink.send during termination does not re-enter hear on dying streams', () => {
+  const { inbox, log, hub } = setup();
+  const me = session('reentrant');
+  const key = sessionKeyOf(me)!;
+
+  const reentrantMsg = comment('Sent synchronously during termination');
+  let reentrantAttempted = false;
+  let reentrantResult: { taken: boolean; by?: 'listener' } | undefined;
+  let openDuringTerminate: number | undefined;
+
+  const s1 = sink({
+    onSend(frame) {
+      if (frame.method === 'notifications/events/terminated' && !reentrantAttempted) {
+        reentrantAttempted = true;
+        openDuringTerminate = hub.open(key);
+        reentrantResult = inbox.append(key, reentrantMsg);
+      }
+    },
+  });
+  const s2 = sink();
+  hub.stream({ ref: me }, 41, request(), s1);
+  hub.stream({ ref: me }, 42, request(), s2);
+  const lastCursor = s1.frames[0]!.params.cursor as string;
+
+  let appendCalls = 0;
+  const originalAppend = log.append.bind(log);
+  log.append = (targetKey, entries) => {
+    if (targetKey === key) {
+      appendCalls++;
+      throw new Error('EIO disk full');
+    }
+    return originalAppend(targetKey, entries);
+  };
+
+  const firstMsg = comment('Triggered write failure');
+  try {
+    assert.deepEqual(inbox.append(key, firstMsg), { taken: false });
+    assert.equal(reentrantAttempted, true);
+    assert.equal(openDuringTerminate, 0, 'all streams for the key must be closed before sink.send runs');
+    assert.deepEqual(reentrantResult, { taken: false });
+    assert.equal(appendCalls, 1, 'hear must not be re-entered on dying streams');
+    assert.equal(hub.open(key), 0);
+    assert.deepEqual(
+      inbox.peek(key).map(feedbackEventId),
+      [feedbackEventId(reentrantMsg), feedbackEventId(firstMsg)],
+    );
+
+    for (const [id, s] of [[41, s1], [42, s2]] as const) {
+      const term = terminations(s.frames);
+      assert.equal(term.length, 1, `stream ${id} should receive exactly one terminated frame`);
+      assert.equal(term[0]!.error.code, -32603);
+      assert.equal(term[0]!.error.message, 'Event log write failed; reconnect from your last cursor.');
+      assert.equal(events(s.frames).length, 0);
+      assert.equal(s.ended, true);
+      assert.equal(s.endCalls, 1);
+    }
+
+    log.append = originalAppend;
+    const reconnected = sink();
+    hub.stream({ ref: me }, 43, request(lastCursor), reconnected);
+    assert.deepEqual(
+      events(reconnected.frames).map((e) => e.eventId),
+      [feedbackEventId(reentrantMsg), feedbackEventId(firstMsg)],
+    );
+    assert.equal(inbox.count(key), 0);
+  } finally {
+    log.append = originalAppend;
+    hub.closeAll();
+  }
+});
+
+test('logs a diagnostic line via logLine when EventLog.append throws without leaking it to the client', () => {
+  const logLines: string[] = [];
+  const { inbox, log, hub } = setup({ logLine: (line) => logLines.push(line) });
+  const me = session('logged');
+  const key = sessionKeyOf(me)!;
+
+  const s = sink();
+  hub.stream({ ref: me }, 51, request(), s);
+
+  const originalAppend = log.append.bind(log);
+  const rawDetail = 'EIO /private/disk/path';
+  log.append = (targetKey, entries) => {
+    if (targetKey === key) throw Object.assign(new Error(rawDetail), { code: 'EIO' });
+    return originalAppend(targetKey, entries);
+  };
+
+  try {
+    assert.deepEqual(inbox.append(key, comment('Trigger logged failure')), { taken: false });
+
+    const failureLines = logLines.filter((line) => line.includes('event log write failed'));
+    assert.deepEqual(failureLines, [`mcp events: event log write failed for ${key}: ${rawDetail}`]);
+
+    const [terminated] = terminations(s.frames);
+    assert.ok(terminated);
+    assert.equal(terminated.error.message, 'Event log write failed; reconnect from your last cursor.');
+    assert.ok(!JSON.stringify(terminated).includes(rawDetail));
   } finally {
     log.append = originalAppend;
     hub.closeAll();

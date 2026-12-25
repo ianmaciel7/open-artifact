@@ -287,7 +287,9 @@ export class McpEventsHub {
     let entries: EventLogEntry[];
     try {
       entries = this.log.append(key, [this.entryOf(message, first.subscriber.ref)]);
-    } catch {
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.options.logLine?.(`mcp events: event log write failed for ${key}: ${detail}`);
       this.failStreams(key, 'Event log write failed; reconnect from your last cursor.');
       return false;
     }
@@ -299,13 +301,13 @@ export class McpEventsHub {
 
   private failStreams(key: string, reason: string): void {
     const streams = [...(this.streams.get(key) ?? [])];
+    for (const stream of streams) this.close(stream);
     for (const stream of streams) {
       try {
         stream.sink.send(mcpEventsStream.terminated(stream.id, -32603, reason));
       } catch {
         /* ignore sink errors while terminating the stream */
       }
-      this.close(stream);
       try {
         stream.sink.end();
       } catch {
