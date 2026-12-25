@@ -44,6 +44,11 @@ export function cdnLibraryUrl(library: Pick<Library, 'name' | 'version'>): strin
 /** Tile sizes of an asset group. */
 export type TileSize = 'xl' | 'l' | 'm' | 's' | 'xs';
 
+/** A tile size the editor and exported manifest can represent. */
+export function isAssetTileSize(value: unknown): value is TileSize {
+  return value === 'xs' || value === 's' || value === 'm' || value === 'l' || value === 'xl';
+}
+
 /** An uploaded asset named by the index. */
 export interface AssetRecord {
   /** Path below the group folder. */
@@ -896,7 +901,7 @@ export function listAssets(index: SystemIndex, paths: Iterable<string>): { name:
       const ib = tileOrder.indexOf(b.name);
       return (ia === -1 ? Infinity : ia) - (ib === -1 ? Infinity : ib) || a.name.localeCompare(b.name);
     });
-    return { name, tile: metadata?.tile ?? 'm', items };
+    return { name, tile: isAssetTileSize(metadata?.tile) ? metadata.tile : 'm', items };
   });
 }
 
@@ -947,7 +952,7 @@ export function buildManifest(index: SystemIndex, files: ReadonlyMap<string, str
       const uploads = group.items.filter((item) => item.blob).map((item) => ({ path: `assets/${group.name}/${item.name}`, id: item.blob! }));
       return {
         name: group.name,
-        ...(record?.tile ? { tile: record.tile } : {}),
+        ...(isAssetTileSize(record?.tile) ? { tile: record.tile } : {}),
         ...(record?.order?.length ? { order: record.order } : {}),
         ...(uploads.length ? { files: uploads } : {}),
       };
