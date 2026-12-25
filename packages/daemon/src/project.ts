@@ -169,6 +169,7 @@ export function homeProjectDir(homeWorkspace: string, project: string, reserved:
     writeJson(marker, { project: resolve(project) });
     return dir;
   }
-  // Every candidate is another project's (a full hash collision): not reachable in practice.
-  return join(base, candidates[candidates.length - 1]!);
+  // Every candidate may already be occupied, even without a hash collision (for example, by unmarked folders).
+  // Do not hand a folder belonging to another project back as the requested one's.
+  throw new Error('No available folder for this project. Existing folders were left unchanged.');
 }
