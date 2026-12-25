@@ -174,7 +174,7 @@ export function createHub({ source = github, launch = launchPreview, kill = kill
   let listedAt = null;
   let listError = null;
   let listing = null;
-  /** `{ number, title, how, state, url, failure, log }`; `state` is starting…ready, failed or stopping. */
+  /** `{ number, title, commit, how, state, url, failure, log }`; `state` is starting…ready, failed or stopping. */
   let current = null;
   /** The process of `current`, while it runs. */
   let running = null;
@@ -219,7 +219,7 @@ export function createHub({ source = github, launch = launchPreview, kill = kill
   }
 
   function run(change) {
-    const preview = { number: change.number, title: change.title, how: change.how, state: 'preparing', url: null, failure: null, log: [], since: Date.now() };
+    const preview = { number: change.number, title: change.title, commit: change.commit, how: change.how, state: 'preparing', url: null, failure: null, log: [], since: Date.now() };
     const child = launch({ number: change.number, commit: change.commit, fork: change.distrust === 'fork' });
     current = preview;
     let reason = '';
