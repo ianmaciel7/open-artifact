@@ -878,12 +878,13 @@ export function listAssets(index: SystemIndex, paths: Iterable<string>): { name:
     if (name.toLowerCase() === 'readme.md') groups.set(group, groups.get(group) ?? []);
     else add({ group, name, path });
   }
-  const keys = [...new Set([...index.groups, ...Object.keys(index.assetGroups)])];
+  const explicitKeys = new Set(index.groups);
+  const keys = [...new Set([...explicitKeys, ...Object.keys(index.assetGroups)])];
   const orderedNames = new Set<string>();
   for (const key of keys) {
     const group = index.assetGroups[key];
     const name = group?.name ?? decodeAssetKey(key);
-    orderedNames.add(name);
+    if (explicitKeys.has(key)) orderedNames.add(name);
     groups.set(name, groups.get(name) ?? []);
     for (const record of Object.values(group?.files ?? {})) {
       if (typeof record?.name === 'string' && typeof record.blob === 'string') {
