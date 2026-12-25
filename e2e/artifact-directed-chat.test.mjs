@@ -72,12 +72,11 @@ test('existing Ask pane sends, receives and marks as received through the real S
     await page.getByLabel('Seu nome nas menções').fill('Ian');
     await page.getByRole('button', { name: 'Ativar menções neste artefato' }).click();
     await page.getByText('Conversa', { exact: true }).waitFor();
-    const connections = page.getByLabel('Conexão autorizada');
+    // Agents are added like people: one row each, with the name they answer to and one button.
     for (const [alias, label] of [['Claude', 'Client <b>Example</b>'], ['ChatGPT', 'Desk App'], ['Gemini', 'Gemini fixture'], ['Dot', 'Dot fixture']]) {
-      const choices = await connections.locator('option').allTextContents();
-      await connections.selectOption({ label: choices.find(x => x.startsWith(label)) });
-      await page.getByLabel('Nome da menção').fill(alias);
-      await page.getByRole('button', { name: 'Adicionar conexão' }).click();
+      const row = page.getByRole('listitem').filter({ hasText: label }).first();
+      await row.getByRole('textbox').fill(alias);
+      await row.getByRole('button', { name: /^Adicionar / }).click();
       await page.getByRole('button', { name: 'Remover @' + alias }).waitFor();
     }
     await people.click();
@@ -128,7 +127,10 @@ test('existing Ask pane sends, receives and marks as received through the real S
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     assert.equal(acks, 1);
     assert.equal(await page.getByRole('button', { name: 'Confirmar recebimento' }).count(), 0);
-    await row.getByRole('button', { name: 'Responder', exact: true }).click();
+    // A right-click on a message opens its actions, as its "more" button does.
+    await row.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Copiar texto' }).waitFor();
+    await page.getByRole('menuitem', { name: 'Responder' }).click();
     await input.fill('@Claude Recebido na mesma conversa');
     await send.click();
     await page.getByText('Recebido na mesma conversa', { exact: false }).waitFor();

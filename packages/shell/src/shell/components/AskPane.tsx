@@ -19,11 +19,11 @@
  * artifact there with what is in the box (`move`). So a request is never stuck with a session that is gone.
  */
 
-import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, Send, Users, X } from 'lucide-react';
+import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, MoreHorizontal, Send, Users, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
-import { Button, IconButton, cn, isComposingKey } from '@openartifactsai/ui';
+import { Button, IconButton, Menu, MenuItem, cn, isComposingKey } from '@openartifactsai/ui';
 import { OwnerBadge } from '../../components/OwnerBadge.tsx';
 import { ago, copyText } from '../../lib/format.ts';
 import { cloudAskLine } from '../../lib/cloud.ts';
@@ -54,17 +54,15 @@ function ChatParticipants({ artifactId, ownName, onChanged }: { artifactId: stri
   const [options, setOptions] = useState<RosterOptions | null>(null);
   const [alias, setAlias] = useState('');
   const [aliasEdited, setAliasEdited] = useState(false);
-  const [connection, setConnection] = useState('');
+  const [names, setNames] = useState<Record<string, string>>({});
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   /** Reads the roster; with nothing typed, proposes a name: the owner's own before the chat is on, else the only connection's. */
   async function load(): Promise<void> {
     const next = await chatRequest<RosterOptions>(artifactId, 'roster_options');
     setOptions(next);
-    const only = next.enabled && next.candidates.length === 1 ? next.candidates[0]! : null;
-    setConnection(only ? only.ref : '');
     setAliasEdited(false);
-    setAlias(next.enabled ? (only ? defaultAlias(only.label) : '') : defaultAlias(ownName));
+    setAlias(next.enabled ? '' : defaultAlias(ownName));
   }
   useEffect(() => {
     void load().catch(() => setStatus('Não foi possível carregar os participantes.'));
@@ -81,41 +79,43 @@ function ChatParticipants({ artifactId, ownName, onChanged }: { artifactId: stri
     finally { setBusy(false); }
   }
   const valid = ALIAS.test(alias);
-  return <section aria-label="Participantes do chat" className="shrink-0 border-b border-line bg-surface-2 px-3.5 py-3 text-xs">
+  return <section aria-label="Participantes do chat" className="shrink-0 border-b border-line bg-surface-2 px-3.5 py-3 text-xs motion-safe:animate-[oa-rise_160ms_ease-out]">
     {options && !options.enabled ? <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); if (valid) void change('enable_chat', { connection: '', alias }, 'Menções ativadas.'); }}>
-      <p className="m-0 text-fg-muted">Ative as menções para conversar aqui com os agentes ligados à sua conta. Cada um lê e responde só às mensagens que receber neste artefato.</p>
+      <p className="m-0 text-fg-muted">Ative as menções para conversar aqui com os seus agentes. Cada um lê e responde só às mensagens que receber neste artefato.</p>
       <label className="block font-medium">Seu nome nas menções
         <input className={FIELD} value={alias} maxLength={32} onChange={(e) => { setAliasEdited(true); setAlias(e.target.value); }} />
       </label>
       <Button type="submit" size="md" variant="primary" disabled={busy || !valid}>Ativar menções neste artefato</Button>
     </form> : null}
-    {options?.enabled ? <div className="space-y-2.5">
-      <p className="m-0 font-medium">Participantes do chat</p>
-      {options.members.length ? <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-        {options.members.map((p) => <li key={p.id} className="inline-flex h-6 items-center gap-0.5 rounded-full border border-line bg-surface pl-2 pr-0.5">
-          <span>@{p.alias}</span>
-          <IconButton size="sm" noTooltip className="size-5 rounded-full" label={'Remover @' + p.alias} icon={<X className="size-3" />} disabled={busy}
-            onClick={() => void change('disable_member', { member_id: p.id }, '@' + p.alias + ' saiu do chat.')} />
-        </li>)}
-      </ul> : <p className="m-0 text-fg-muted">Nenhum agente participa ainda.</p>}
-      {options.candidates.length ? <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); if (valid && connection) void change('enroll_member', { connection, alias }, '@' + alias + ' entrou no chat.'); }}>
-        <label className="block font-medium">Conexão autorizada
-          <select className={FIELD} value={connection} onChange={(e) => {
-            setConnection(e.target.value);
-            const picked = options.candidates.find((c) => c.ref === e.target.value);
-            if (picked && !aliasEdited) setAlias(defaultAlias(picked.label));
-          }}>
-            <option value="">Selecione uma conexão</option>
-            {options.candidates.map(c => <option key={c.ref} value={c.ref}>{c.label} · {c.created_at.slice(0, 16)} UTC · {c.ref.slice(0, 6)}</option>)}
-          </select>
-        </label>
-        <div className="flex items-end gap-2">
-          <label className="block min-w-0 flex-1 font-medium">Nome da menção
-            <input className={FIELD} value={alias} maxLength={32} placeholder="Claude" onChange={(e) => { setAliasEdited(true); setAlias(e.target.value); }} />
-          </label>
-          <Button type="submit" size="md" disabled={busy || !valid || !connection}>Adicionar conexão</Button>
-        </div>
-      </form> : <p className="m-0 text-fg-muted">Nenhuma outra conexão elegível para adicionar.</p>}
+    {options?.enabled ? <div className="space-y-3">
+      <div>
+        <p className="mb-1 mt-0 font-medium">Nesta conversa</p>
+        {options.members.length ? <ul className="m-0 list-none p-0">
+          {options.members.map((p, i) => <li key={p.id} className="flex h-9 items-center gap-2.5">
+            <ChatAvatar at={i + 1} name={p.alias} agent />
+            <span className="min-w-0 flex-1 truncate"><span className="font-medium text-fg">{p.label || p.alias}</span> <span className="text-fg-muted">@{p.alias}</span></span>
+            <IconButton size="sm" label={'Remover @' + p.alias} icon={<X className="size-3.5" />} disabled={busy}
+              onClick={() => void change('disable_member', { member_id: p.id }, '@' + p.alias + ' saiu da conversa.')} />
+          </li>)}
+        </ul> : <p className="m-0 text-fg-muted">Nenhum agente participa ainda.</p>}
+      </div>
+      <div>
+        <p className="mb-1 mt-0 font-medium">Adicionar agente</p>
+        {options.candidates.length ? <ul className="m-0 list-none p-0">
+          {options.candidates.map((c, i) => {
+            const name = names[c.ref] ?? defaultAlias(c.label);
+            const ok = ALIAS.test(name);
+            return <li key={c.ref} className="flex h-9 items-center gap-2.5" title={c.label + ' · conectado em ' + new Date(c.created_at).toLocaleString('pt-BR')}>
+              <ChatAvatar at={options.members.length + i + 1} name={name || c.label} agent />
+              <span className="min-w-0 flex-1 truncate text-fg">{c.label}</span>
+              <span className="text-fg-muted">@</span>
+              <input className="h-7 w-24 rounded-control border border-line bg-surface px-1.5 text-xs text-fg outline-none focus:border-accent" value={name} maxLength={32}
+                aria-label={'Nome de ' + c.label + ' na conversa'} aria-invalid={!ok || undefined} onChange={(e) => setNames((prev) => ({ ...prev, [c.ref]: e.target.value }))} />
+              <Button size="sm" disabled={busy || !ok} aria-label={'Adicionar ' + c.label} onClick={() => void change('enroll_member', { connection: c.ref, alias: name }, '@' + name + ' entrou na conversa.')}>Adicionar</Button>
+            </li>;
+          })}
+        </ul> : <p className="m-0 text-fg-muted">Todos os agentes ligados à sua conta já estão aqui. Para trazer outro, conecte o app dele a este artefato.</p>}
+      </div>
     </div> : null}
     <span role="status" className="block text-fg-muted not-empty:mt-2">{options || status ? status : 'Carregando…'}</span>
   </section>;
@@ -124,11 +124,11 @@ function ChatParticipants({ artifactId, ownName, onChanged }: { artifactId: stri
 const DELIVERY: Record<Delivery, MessageKey> = { delivered: 'viaDelivered', drafted: 'viaDrafted', inbox: 'viaInbox', failed: 'viaFailed' };
 
 /** A participant's mark in the conversation: the initials on the colour the app gives that key everywhere. */
-function ChatAvatar({ at, name, small, faded }: { at: number; name: string; small?: boolean; faded?: boolean }) {
+function ChatAvatar({ at, name, small, faded, agent }: { at: number; name: string; small?: boolean; faded?: boolean; agent?: boolean }) {
   // By place in the list, so two participants never share a colour while the palette lasts.
   const color = at < 0 ? peerColorOf({ key: name }) : PEER_COLORS[at % PEER_COLORS.length]!;
   return (
-    <span aria-hidden className={cn('inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold', small ? 'size-3.5 text-[8px]' : 'size-6 text-[10px]', faded && 'opacity-35')}
+    <span aria-hidden className={cn('inline-flex shrink-0 select-none items-center justify-center font-semibold', agent ? (small ? 'rounded-[3px]' : 'rounded-md') : 'rounded-full', small ? 'size-3.5 text-[8px]' : 'size-6 text-[10px]', faded && 'opacity-35')}
       style={{ background: color, color: inkOnColor(color) }}>
       {small ? peerInitials(name).slice(0, 1) : peerInitials(name)}
     </span>
@@ -409,6 +409,14 @@ export function AskPane() {
   const firstNewId = chat.find((m) => m.sender_id !== roster?.self && (fresh.has(m.id) || unreceived.includes(m.id)))?.id;
   const nameOf = (message: ChatMessage): string =>
     message.sender_id === roster?.self ? 'Você' : message.sender_label ?? roster?.participants.find((p) => p.id === message.sender_id)?.label ?? 'Participante';
+  const [rowMenu, setRowMenu] = useState<{ message: ChatMessage; x: number; y: number } | null>(null);
+  const aliasOf = (id: string): string | undefined => roster?.participants.find((p) => p.id === id)?.alias;
+  /** Starts (or adds) a mention of one participant in the box. */
+  const mention = (alias: string): void => {
+    const next = (text && !/\s$/.test(text) ? text + ' ' : text) + '@' + alias + ' ';
+    setText(next); setMenu(false); setChatStatus('');
+    requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(next.length, next.length); });
+  };
   const placeOf = (id: string): number => roster?.participants.findIndex((p) => p.id === id) ?? -1;
   const ownName = boot.cloud?.user?.name ?? '';
   const statusId = useId();
@@ -548,8 +556,9 @@ export function AskPane() {
                 {firstNew ? <li role="separator" className="my-1 flex items-center gap-2 text-[11px] font-medium text-accent">
                   <span className="h-px flex-1 bg-accent opacity-40" />Novas
                 </li> : null}
-                <li data-testid="directed-message" className={cn('group relative -mx-2 flex gap-2.5 rounded-lg px-2 text-[13px] hover:bg-hover focus-within:bg-hover', run ? 'py-0.5' : 'mt-2 py-1')}>
-                  {run ? <span className="w-6 shrink-0" /> : <span className="pt-0.5"><ChatAvatar at={placeOf(message.sender_id)} name={self ? ownName || name : name} /></span>}
+                <li data-testid="directed-message" onContextMenu={(event) => { event.preventDefault(); setRowMenu({ message, x: event.clientX, y: event.clientY }); }}
+                  className={cn('group relative -mx-2 flex gap-2.5 rounded-lg px-2 text-[13px] transition-colors duration-100 hover:bg-hover focus-within:bg-hover motion-safe:animate-[oa-rise_180ms_ease-out]', rowMenu?.message.id === message.id && 'bg-hover', run ? 'py-0.5' : 'mt-2 py-1')}>
+                  {run ? <span className="w-6 shrink-0" /> : <span className="pt-0.5"><ChatAvatar at={placeOf(message.sender_id)} name={self ? ownName || name : name} agent={!self} /></span>}
                   <div className="min-w-0 flex-1">
                     {run ? null : <div className="flex items-baseline gap-1.5">
                       <span className="min-w-0 truncate font-medium text-fg">{name}</span>
@@ -565,17 +574,28 @@ export function AskPane() {
                       {message.receipts.some((r) => r.ack_at) ? <Check aria-hidden className="size-3" /> : <Clock aria-hidden className="size-3" />}
                       {message.receipts.map((r) => {
                         const person = roster.participants.find((p) => p.id === r.recipient_id);
-                        return <ChatAvatar key={r.recipient_id} at={placeOf(r.recipient_id)} name={person?.alias ?? '?'} small faded={!r.ack_at} />;
+                        return <ChatAvatar key={r.recipient_id} at={placeOf(r.recipient_id)} name={person?.alias ?? '?'} small faded={!r.ack_at} agent={r.recipient_id !== roster.self} />;
                       })}
                     </div> : null}
                   </div>
-                  {!self && from ? <IconButton size="sm" label="Responder" icon={<CornerUpLeft className="size-3.5" />} disabled={busy} onClick={() => startReply(message)}
-                    className="absolute right-1 top-1 bg-surface opacity-0 shadow-sm focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100" /> : null}
+                  <div className="absolute right-1 top-1 flex rounded-control bg-surface opacity-0 shadow-sm transition-opacity duration-100 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+                    {!self && from ? <IconButton size="sm" label="Responder" icon={<CornerUpLeft className="size-3.5" />} disabled={busy} onClick={() => startReply(message)} /> : null}
+                    <IconButton size="sm" label="Mais ações" aria-haspopup="menu" icon={<MoreHorizontal className="size-3.5" />}
+                      onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setRowMenu({ message, x: box.left, y: box.bottom }); }} />
+                  </div>
                 </li>
               </Fragment>
             );
           })}
         </ol>
+        {/* One menu for the rows: a right-click on a message, or its "more" button, opens it there. */}
+        <Menu open={!!rowMenu} onOpenChange={(open) => { if (!open) setRowMenu(null); }} trigger={<span aria-hidden className="pointer-events-none fixed size-0" />} {...(rowMenu ? { at: { x: rowMenu.x, y: rowMenu.y } } : {})}>
+          {rowMenu && rowMenu.message.sender_id !== roster?.self && roster?.participants.some((p) => p.id === rowMenu.message.sender_id)
+            ? <MenuItem icon={<CornerUpLeft className="size-4" />} disabled={busy} onSelect={() => startReply(rowMenu.message)}>Responder</MenuItem> : null}
+          {rowMenu && rowMenu.message.sender_id !== roster?.self && aliasOf(rowMenu.message.sender_id)
+            ? <MenuItem icon={<AtSign className="size-4" />} disabled={busy} onSelect={() => mention(aliasOf(rowMenu.message.sender_id)!)}>Mencionar @{aliasOf(rowMenu.message.sender_id)}</MenuItem> : null}
+          <MenuItem icon={<Copy className="size-4" />} onSelect={() => { if (rowMenu) void copyText(rowMenu.message.text).then(() => setChatStatus('Texto copiado.')); }}>Copiar texto</MenuItem>
+        </Menu>
         <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
           {fresh.size > 0 ? (fresh.size === 1 ? '1 mensagem nova' : fresh.size + ' mensagens novas') : ''}
         </span>
