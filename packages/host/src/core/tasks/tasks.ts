@@ -1,5 +1,5 @@
 /**
- * Tasks kept by the site (#510, `site-tasks.ts` in the protocol; migration 29): the rows, and every rule of who may
+ * Tasks kept by the site (#510, `site-tasks.ts` in the protocol; migration 30): the rows, and every rule of who may
  * do what to a task, the same for the owner's page (`app/tasks.ts`) and the agents' tool (`ArtifactTasks`,
  * `mcp/tools.ts`).
  *

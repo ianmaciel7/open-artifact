@@ -561,7 +561,7 @@ export const MIGRATIONS: readonly Migration[] = [
     ],
   },
   {
-    version: 29,
+    version: 30,
     name: 'site-tasks',
     // A person's tasks and each one's history (`tasks/tasks.ts`, #510). Two new tables: an earlier release does not
     // know them and leaves them alone. `write_id` is the mark of the last write, which the history entry of that write
