@@ -100,7 +100,9 @@ export function normalizeFontName(name: string): string {
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
+    // Letters, digits and marks of every script stay, so a CJK, Cyrillic or
+    // Devanagari name is searchable and never reduces to an empty key.
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
     .trim();
 }
 
