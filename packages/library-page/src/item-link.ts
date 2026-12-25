@@ -37,6 +37,7 @@ export interface ItemLinkProps {
   title?: string;
   'aria-label'?: string;
   'data-type'?: string;
+  'data-move-to'?: string;
   /** This one is opening. */
   busy?: boolean;
   /** One is opening: a click does nothing in the page. */
@@ -55,7 +56,7 @@ export function ItemLink({ href, className, title, busy = false, disabled, onOpe
     if (act === 'select') onSelect!(event);
     else if (act === 'open') onOpen();
   };
-  const common = { className, title, 'aria-label': rest['aria-label'], 'aria-busy': busy, 'data-type': rest['data-type'], onClick };
+  const common = { className, title, 'aria-label': rest['aria-label'], 'aria-busy': busy, 'data-type': rest['data-type'], 'data-move-to': rest['data-move-to'], onClick };
   if (!href) return createElement('button', { ...common, type: 'button', disabled }, children);
   return createElement(
     'a',
