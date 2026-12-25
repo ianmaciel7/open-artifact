@@ -145,6 +145,17 @@ const summaryExports = (path: string, column: number, keyOf: (cell: string) => s
   return out;
 };
 
+/** README summaries contain only declared formats, unlike the longer guides which also describe ZIP archives. */
+const assertReadmeExports = (cell: string, formats: readonly string[], where: string): void => {
+  const listed = cell === '—' ? [] : cell.split(/[,、]/).map((format) => format.trim());
+  const expected = formats.map((format) => {
+    const label = SHOWN_AS[format];
+    assert.ok(label, `${where}: the test knows the display name of ${format}`);
+    return label;
+  });
+  assert.deepEqual([...listed].sort(), [...expected].sort(), `${where}: README exports match the manifest`);
+};
+
 const README_NAMES: Record<string, string> = {
   Slides: 'slides', Design: 'design', 'Design System': 'design-system', Whiteboard: 'whiteboard', Sheets: 'sheets',
   Data: 'data', Docs: 'docs', Motion: 'motion', Page: 'page',
@@ -181,9 +192,21 @@ describe('export matrix', () => {
       for (const [id, type] of Object.entries(types)) {
         const cell = rows[id];
         assert.ok(cell !== undefined, `${path} has a row for ${id}`);
-        for (const format of type.exports) assert.ok(cell.includes(SHOWN_AS[format]!), `${path}: ${id} lists ${SHOWN_AS[format]} (${cell})`);
+        if (path.startsWith('README')) assertReadmeExports(cell, type.exports, `${path}: ${id}`);
+        else for (const format of type.exports) assert.ok(cell.includes(SHOWN_AS[format]!), `${path}: ${id} lists ${SHOWN_AS[format]} (${cell})`);
       }
     }
+  });
+
+  it('rejects stale, partial-token, duplicate and invented README export labels', () => {
+    assert.doesNotThrow(() => assertReadmeExports('PNG, JPEG', ['png', 'jpeg'], 'design'));
+    assert.doesNotThrow(() => assertReadmeExports('JPEG、PNG', ['png', 'jpeg'], 'design'));
+    assert.doesNotThrow(() => assertReadmeExports('—', [], 'page'));
+    assert.throws(() => assertReadmeExports('APNG, JPEG', ['png', 'jpeg'], 'design'), /README exports match/);
+    assert.throws(() => assertReadmeExports('PNG, JPEG, PDF', ['png', 'jpeg'], 'design'), /README exports match/);
+    assert.throws(() => assertReadmeExports('PNG, JPEG, PNG', ['png', 'jpeg'], 'design'), /README exports match/);
+    assert.throws(() => assertReadmeExports('PNG, JPEG,', ['png', 'jpeg'], 'design'), /README exports match/);
+    assert.throws(() => assertReadmeExports('PDF', [], 'page'), /README exports match/);
   });
 
   it('names its version, review date, revision and the audits it serves', () => {
