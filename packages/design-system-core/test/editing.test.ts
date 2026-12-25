@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   addEntry,
   buildApiCards,
+  checkDesignSystem,
   contrastPairs,
   contrastRatio,
   emptySystemIndex,
@@ -15,8 +16,11 @@ import {
   renameEntry,
   setThemedValue,
   stripUsageBlock,
+  unclosedCodeFence,
+  unclosedUsageMarkers,
   updateStyle,
   withUsageBlock,
+  USAGE_END,
   USAGE_START,
 } from '../src/index.ts';
 
@@ -133,6 +137,95 @@ describe('generated files', () => {
     assert.ok(next.includes('New block'));
   });
 
+  it('keeps the author\'s text after an opening marker that has no closing marker, byte for byte', () => {
+    const legacyStart = '<!-- open-artifact:usage (generated, do not edit) -->';
+    for (const eol of ['\n', '\r\n']) {
+      for (const start of [USAGE_START, legacyStart]) {
+        const readme = ['# Acme', '', 'Rules.', '', start, 'Half a block', '', '## Voice', '', 'Short sentences.', ''].join(eol);
+        assert.equal(stripUsageBlock(readme), readme, 'nothing is cut when the block never closes');
+        const once = withUsageBlock(readme, 'Block one');
+        assert.ok(once.includes('Short sentences.') && once.includes('Block one'));
+        const twice = withUsageBlock(once, 'Block one');
+        assert.equal(twice, once, 'a second generate writes the same bytes');
+        // The block is written with the README's own line ending, so taking it out gives back the README byte for byte.
+        assert.equal(stripUsageBlock(twice), readme, 'and the notes survive every later generate');
+      }
+    }
+  });
+
+  it('warns about an opening marker that never closes, and only then', () => {
+    const index = JSON.stringify({ ...emptySystemIndex('Acme'), createdOnFiles: true });
+    const warned = (readme: string): boolean => checkDesignSystem(new Map([['design-system.json', index], ['README.md', readme]]))
+      .some((finding) => finding.file === 'README.md' && finding.level === 'warning' && /closing marker/.test(finding.message));
+    assert.equal(warned(`# Acme\n\n${USAGE_START}\nNotes.\n`), true);
+    assert.equal(warned(withUsageBlock(`# Acme\n\n${USAGE_START}\nNotes.\n`, 'Block')), true, 'the block written after it does not close it');
+    assert.equal(warned(withUsageBlock('# Acme\n\nNotes.\n', 'Block')), false);
+    assert.equal(warned(`# Acme\n\n\`\`\`\n${USAGE_START}\n\`\`\`\n`), false, 'a fenced example is not a marker');
+  });
+
+  it('leaves a usage block quoted inside a code fence to the author', () => {
+    const readme = `# Acme\n\nThe page writes this block:\n\n\`\`\`md\n${USAGE_START}\nExample\n${USAGE_END}\n\`\`\`\n\nKeep it.\n`;
+    assert.equal(stripUsageBlock(readme), readme);
+    const once = withUsageBlock(readme, 'Real block');
+    assert.equal(stripUsageBlock(once), readme);
+    assert.equal(withUsageBlock(once, 'Real block'), once);
+  });
+
+  it('leaves a marker written inside a line of prose to the author', () => {
+    const readme = `# Acme\n\nNever edit below \`${USAGE_START}\` by hand.\n`;
+    assert.equal(stripUsageBlock(readme), readme);
+  });
+
+  it('removes every generated block, current and legacy, and keeps the notes between them', () => {
+    const legacy = '<!-- open-artifact:usage (generated, do not edit) -->\nOld\n<!-- /open-artifact:usage -->';
+    const current = `${USAGE_START}\nStale\n${USAGE_END}`;
+    const readme = `# Acme\n\nRules.\n\n${legacy}\n\nMiddle note.\n\n${current}\n\nLast note.\n\n${current}\n`;
+    assert.equal(stripUsageBlock(readme), '# Acme\n\nRules.\n\nMiddle note.\n\nLast note.\n');
+    const next = withUsageBlock(readme, 'Fresh');
+    assert.equal(next.split(USAGE_START).length, 2);
+    assert.ok(!next.includes('Stale') && !next.includes('Old') && next.includes('Middle note.') && next.includes('Last note.'));
+    assert.equal(withUsageBlock(next, 'Fresh'), next);
+  });
+
+  it('leaves a README whose code fence never closes as written, every time, and check says why', () => {
+    const readme = '# Acme\n\n```md\nexample\n';
+    assert.equal(stripUsageBlock(readme), readme);
+    const once = withUsageBlock(readme, 'Block');
+    assert.equal(once, readme, 'the fence is not closed for the author, and no block lands inside it');
+    assert.equal(withUsageBlock(once, 'Block'), once);
+    assert.equal(unclosedCodeFence(readme), true);
+    assert.equal(unclosedCodeFence('# Acme\n\n```md\nexample\n```\n'), false);
+    const index = JSON.stringify({ ...emptySystemIndex('Acme'), createdOnFiles: true });
+    const findings = checkDesignSystem(new Map([['design-system.json', index], ['README.md', readme]]));
+    assert.ok(findings.some((finding) => finding.file === 'README.md' && finding.level === 'warning' && /code fence/.test(finding.message)));
+    const closed = checkDesignSystem(new Map([['design-system.json', index], ['README.md', withUsageBlock('# Acme\n\n```md\nexample\n```\n', 'Block')]]));
+    assert.ok(!closed.some((finding) => /code fence/.test(finding.message)));
+  });
+
+  it('leaves complete markers in an indented code block to the author', () => {
+    const readme = `# Acme\n\nNotes before.\n\n    ${USAGE_START}\n    Example\n    ${USAGE_END}\n\nNotes after.\n`;
+    assert.equal(stripUsageBlock(readme), readme);
+    assert.equal(unclosedUsageMarkers(readme), 0);
+    const once = withUsageBlock(readme, 'Real block');
+    assert.ok(once.includes('    Example') && once.includes('Notes before.') && once.includes('Notes after.') && once.includes('Real block'));
+    assert.equal(stripUsageBlock(once), readme);
+    assert.equal(withUsageBlock(once, 'Real block'), once);
+  });
+
+  it('applies the fence boundary to the legacy tail, and keeps everything when it has no reliable end', () => {
+    const fenced = '# Acme\n\n```md\n---\n## Consuming this system (generated — do not edit)\nExample.\n```\n\nKeep this note.\n';
+    assert.equal(stripUsageBlock(fenced), fenced);
+    const once = withUsageBlock(fenced, 'Block');
+    assert.ok(once.startsWith(fenced.trimEnd()) && once.includes('Block'));
+    assert.equal(withUsageBlock(once, 'Block'), once);
+    const open = '# Acme\n\n---\n## Consuming this system (generated — do not edit)\n\n```html\nexample\n';
+    assert.equal(stripUsageBlock(open), open, 'a tail that ends inside an open fence is not cut');
+    const indented = '# Acme\n\n    ---\n    ## Consuming this system (generated — do not edit)\n    Example.\n\nKeep this note.\n';
+    assert.equal(stripUsageBlock(indented), indented);
+    const published = '# Acme\n\nRules.\n\n---\n\n## Consuming this system (generated — do not edit)\n\n```html\n<link rel="stylesheet" href="tokens.css">\n```\n';
+    assert.equal(stripUsageBlock(published), '# Acme\n\nRules.\n', 'a published tail outside fences is still removed');
+  });
+
   it('writes token and component cards', () => {
     const files = new Map([
       ['components/bundle.js', '/* @ds-bundle: {"format":1,"namespace":"Acme","components":[{"name":"Button"}]} */\nwindow.Acme={};'],
@@ -144,5 +237,40 @@ describe('generated files', () => {
     assert.match(cards['api/components/Button.md']!, /window\.Acme/);
     assert.match(cards['api/components/Button.md']!, /\| `size\?` \| `"s" \\\| "m"` \|  \| Size\. \|/);
     assert.match(cards['api/tokens.md']!, /`--link`/);
+  });
+});
+
+describe('the README around its generated block (#67)', () => {
+  const TAIL = '---\n\n## Consuming this system (generated — do not edit)\n\nLoad tokens.css.\n\n### Fonts\n\n- Inter\n\n## Index (generated — do not edit)\n\n- `api/tokens.md` — Tokens\n';
+
+  it('ends a published tail at the first heading that is not generated, and keeps the notes after it', () => {
+    const readme = `# Acme\n\nRules.\n\n${TAIL}\n## Changelog\n\nWritten by a person after the tail.\n`;
+    assert.equal(stripUsageBlock(readme), '# Acme\n\nRules.\n\n## Changelog\n\nWritten by a person after the tail.\n');
+    const once = withUsageBlock(readme, 'Block');
+    assert.ok(once.includes('Written by a person after the tail.') && !once.includes('Load tokens.css.'));
+    assert.equal(withUsageBlock(once, 'Block'), once);
+  });
+
+  it('keeps a level-one heading after the tail, and ignores headings inside a fence in it', () => {
+    const readme = `# Acme\n\n${TAIL}\n\`\`\`md\n## Not a heading\n\`\`\`\n\n# Appendix\n\nKeep.\n`;
+    assert.equal(stripUsageBlock(readme), '# Acme\n\n# Appendix\n\nKeep.\n');
+  });
+
+  it('still removes a published tail that runs to the end', () => {
+    assert.equal(stripUsageBlock(`# Acme\n\nRules.\n\n${TAIL}`), '# Acme\n\nRules.\n');
+  });
+
+  it('writes the block with the line endings of a CRLF README, and stays idempotent', () => {
+    const readme = '# Acme\r\n\r\nWritten by a person.\r\nSecond line.\r\n';
+    const once = withUsageBlock(readme, 'Block\nline two');
+    assert.ok(!/(^|[^\r])\n/.test(once), `no bare LF: ${JSON.stringify(once)}`);
+    assert.ok(once.startsWith('# Acme\r\n\r\nWritten by a person.\r\nSecond line.\r\n\r\n'));
+    assert.equal(withUsageBlock(once, 'Block\nline two'), once);
+    assert.equal(stripUsageBlock(once), readme);
+  });
+
+  it('keeps LF READMEs as they were', () => {
+    const once = withUsageBlock('# Acme\n\nText.\n', 'Block');
+    assert.ok(!once.includes('\r'));
   });
 });

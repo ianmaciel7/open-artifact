@@ -6,7 +6,7 @@
 
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import {
@@ -284,3 +284,97 @@ test('artifacts.duplicate honors custom name and optional target folderId', asyn
   assert.equal(daemon.store.list().length, beforeCount);
 });
 
+
+test('folders.update pins references by role; the list resolves them by id after a rename and a move, and a removal changes no artifact', async () => {
+  const overview = await folder('Overview');
+  const away = await folder('Away');
+  const spec = await artifact('Spec', overview.id);
+  const plan = await artifact('Plan');
+  let pinned!: { status: number; body: FolderResponse };
+  const said = await eventsOf(async () => {
+    pinned = await post<FolderResponse>('folders.update', { id: overview.id, etag: overview.etag, refs: [{ artifact: plan.id, role: 'validation' }, { artifact: spec.url, role: 'specification' }] });
+  });
+  assert.equal(pinned.status, 200, JSON.stringify(pinned.body));
+  assert.deepEqual(said, ['folders/changed']);
+  assert.deepEqual(pinned.body.folder.refs?.map((r) => [r.artifact, r.role, r.state, r.title]), [
+    [plan.id, 'validation', 'available', 'Plan'],
+    [spec.id, 'specification', 'available', 'Spec'],
+  ]);
+
+  assert.equal((await post('artifacts.update', { id: spec.id, title: 'Spec v2' })).status, 200);
+  assert.equal((await post('folders.move', { kind: 'artifact', id: spec.id, to: away.id })).status, 200);
+  const listedNow = (await get<FoldersResponse>('folders')).folders.find((f) => f.id === overview.id)!;
+  assert.deepEqual(listedNow.refs?.[1], { artifact: spec.id, role: 'specification', addedAt: pinned.body.folder.refs![1]!.addedAt, state: 'available', title: 'Spec v2', folderId: away.id });
+
+  const refused = await post<{ code: string }>('folders.update', { id: overview.id, refs: [{ artifact: plan.id, role: 'boss' }] });
+  assert.deepEqual([refused.status, refused.body.code], [400, 'folder_refs_invalid']);
+
+  const record = daemon.store.get(spec.id)!;
+  const removed = await post<FolderResponse>('folders.update', { id: overview.id, refs: [{ artifact: plan.id, role: 'validation' }] });
+  assert.deepEqual(removed.body.folder.refs?.map((r) => r.artifact), [plan.id]);
+  assert.deepEqual(daemon.store.get(spec.id), record, 'the unpinned artifact is untouched');
+  assert.equal((await listed(spec.id))?.folderId, away.id);
+});
+
+test('folders.update records a checkpoint over HTTP, answers its sources as they are now, and refuses one that is not a reference', async () => {
+  const overview = (await post<FolderResponse>('folders.create', { name: 'Checkpoint overview' })).body.folder;
+  const spec = await artifact('Checkpoint spec');
+  const other = await artifact('Not referenced');
+  const pinned = await post<FolderResponse>('folders.update', { id: overview.id, etag: overview.etag, refs: [{ artifact: spec.id, role: 'specification' }] });
+  assert.equal(pinned.status, 200, JSON.stringify(pinned.body));
+  const recorded = await post<FolderResponse>('folders.update', { id: overview.id, etag: pinned.body.folder.etag, checkpoint: { next: 'Open the spec.', decisions: ['Keep it small'], sources: [spec.url] } });
+  assert.equal(recorded.status, 200, JSON.stringify(recorded.body));
+  assert.deepEqual(recorded.body.folder.checkpoint?.sources, [{ artifact: spec.id, role: 'specification', state: 'available', title: 'Checkpoint spec', folderId: null, revision: 'current', sinceCheckpoint: 'unchanged' }]);
+  const listedNow = (await get<FoldersResponse>('folders')).folders.find((f) => f.id === overview.id)!;
+  assert.equal(listedNow.checkpoint?.next, 'Open the spec.');
+  assert.equal(JSON.stringify(listedNow).includes('contentPrint'), false, 'the view gives no fingerprint');
+  const refused = await post<{ code: string }>('folders.update', { id: overview.id, checkpoint: { next: 'x', sources: [other.id] } });
+  assert.deepEqual([refused.status, refused.body.code], [400, 'folder_checkpoint_invalid']);
+});
+
+test('folders.update checkpoint: a source is changed when a file that is not its newest goes or comes back older, and unknown when it cannot be read', async () => {
+  const overview = (await post<FolderResponse>('folders.create', { name: 'Drift overview' })).body.folder;
+  const spec = await artifact('Drift spec');
+  const root = daemon.store.get(spec.id)!.root;
+  // A (older) and B (newer), with a modification time the newest of the folder.
+  writeFileSync(join(root, 'a-notes.md'), 'A');
+  writeFileSync(join(root, 'b-notes.md'), 'B');
+  utimesSync(join(root, 'a-notes.md'), new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+  utimesSync(join(root, 'b-notes.md'), new Date('2099-01-01T00:00:00Z'), new Date('2099-01-01T00:00:00Z'));
+  const pinned = await post<FolderResponse>('folders.update', { id: overview.id, refs: [{ artifact: spec.id, role: 'specification' }] });
+  const recorded = await post<FolderResponse>('folders.update', { id: overview.id, etag: pinned.body.folder.etag, checkpoint: { next: 'Open the spec.', sources: [spec.id] } });
+  assert.equal(recorded.status, 200, JSON.stringify(recorded.body));
+  // What a view reads is kept a few seconds; each step below reads afresh, as a view does once that has passed.
+  const since = async (): Promise<string | undefined> => {
+    (daemon as unknown as { contentPrints: Map<string, unknown> }).contentPrints.clear();
+    return (await get<FoldersResponse>('folders')).folders.find((f) => f.id === overview.id)!.checkpoint?.sources[0]?.sinceCheckpoint;
+  };
+  assert.equal(await since(), 'unchanged');
+
+  rmSync(join(root, 'a-notes.md'));
+  assert.equal(await since(), 'changed', 'removing a file that is not the newest is a change');
+  writeFileSync(join(root, 'a-notes.md'), 'A');
+  utimesSync(join(root, 'a-notes.md'), new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+  assert.equal(await since(), 'unchanged', 'the same files again');
+  writeFileSync(join(root, 'c-notes.md'), 'C');
+  utimesSync(join(root, 'c-notes.md'), new Date('2019-01-01T00:00:00Z'), new Date('2019-01-01T00:00:00Z'));
+  assert.equal(await since(), 'changed', 'a new file with an older preserved time is a change');
+  rmSync(join(root, 'c-notes.md'));
+  renameSync(join(root, 'a-notes.md'), join(root, 'a-renamed.md'));
+  assert.equal(await since(), 'changed', 'renaming a file that is not the newest is a change');
+  renameSync(join(root, 'a-renamed.md'), join(root, 'a-notes.md'));
+  assert.equal(await since(), 'unchanged');
+
+  // Its folder cannot be read (here, gone): not known, though the artifact is still in the library.
+  renameSync(root, `${root}-away`);
+  assert.equal(await since(), 'unknown');
+  renameSync(`${root}-away`, root);
+  assert.equal(await since(), 'unchanged');
+
+  // A checkpoint recorded while the folder cannot be read keeps no fingerprint: unknown once it can be read again.
+  renameSync(root, `${root}-away`);
+  const unread = await post<FolderResponse>('folders.update', { id: overview.id, checkpoint: { next: 'Open it later.', sources: [spec.id] } });
+  assert.equal(unread.status, 200, JSON.stringify(unread.body));
+  renameSync(`${root}-away`, root);
+  assert.equal(await since(), 'unknown');
+});

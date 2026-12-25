@@ -732,6 +732,8 @@ export function readyOnLoad(pageKind: ShellBoot['pageKind']): boolean {
 
 /** The longest the cover stays after the frame's `load` when its page has not said it is ready. */
 export const FRAME_READY_FALLBACK_MS = 1_500;
+/** How long a new page frame may go without `load` or a report, counting only time the tab is visible. */
+export const FRAME_LOAD_TIMEOUT_MS = 30_000;
 /** How long the cover takes to fade. */
 export const COVER_FADE_MS = 150;
 
@@ -862,6 +864,12 @@ export function normalizeReport(raw: unknown): ChromeReport {
     out.shareNotice = { text: raw.shareNotice.text.slice(0, 2000), tone: 'warning' };
   }
   if (Array.isArray(raw.peers)) out.peers = peersOf(raw.peers);
+  if (isRecord(raw.dev) && typeof raw.dev.open === 'boolean') {
+    out.dev = { open: raw.dev.open };
+    if (typeof raw.dev.window === 'string' && /^dev-\w{20}$/.test(raw.dev.window)) out.dev.window = raw.dev.window;
+    const waiting = raw.dev.waiting;
+    if (typeof waiting === 'number' && Number.isSafeInteger(waiting) && waiting > 0) out.dev.waiting = waiting;
+  }
   if (raw.following === null) out.following = null;
   else if (typeof raw.following === 'string' && CHROME_PEER_KEY.test(raw.following)) out.following = raw.following;
   return out;

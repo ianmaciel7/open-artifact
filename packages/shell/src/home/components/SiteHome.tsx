@@ -40,7 +40,7 @@ import { canDuplicateSiteArtifact, siteApi, siteCopySupport, siteCopyPage, type 
 import { useHome } from '../store.ts';
 import { archiveAccept, dragHasFiles, uploadBusy, uploadPercent } from '../upload.ts';
 import { FolderShareDialog } from './FolderShareDialog.tsx';
-import { PurgeDialog, siteSettingsSections } from './SiteSettings.tsx';
+import { EmptyTrashDialog, PurgeDialog, siteSettingsSections } from './SiteSettings.tsx';
 
 const cloud = homeBoot.cloud;
 const signedIn = !!cloud?.user;
@@ -80,6 +80,7 @@ export const siteStore = createPageStore({
         .catch((error: unknown) => siteStore.getState().showToast(error instanceof Error ? error.message : String(error), 'error'))
         .finally(() => { creating = false; });
     } } : {}),
+    framed: window.parent !== window,
     app: () => useHome.getState().host,
     toApp: toHost,
     navigate: (url) => location.assign(url),
@@ -334,7 +335,7 @@ function DuplicateDialog({ artifact, returnFocus, onClose }: { artifact: PageArt
     setError('');
     try {
       const copy = await siteCopyPage({ id: artifact.id, title: title.trim(), folderId: folderId || null, copyKey });
-      await siteStore.getState().reload();
+      await siteStore.getState().changed();
       siteStore.getState().showToast(`${copyWords.done}: ${copy.title}`);
       onClose();
     } catch (reason) {
@@ -397,6 +398,7 @@ export function SiteHome() {
           <UploadStatus />
           <SiteLinks />
           {signedIn && <PurgeDialog />}
+          {signedIn && <EmptyTrashDialog />}
           {duplicate && <DuplicateDialog key={duplicate.artifact.id} artifact={duplicate.artifact} returnFocus={duplicate.anchor} onClose={() => setDuplicate(null)} />}
         </StoreProvider>
       </EnvProvider>

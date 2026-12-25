@@ -45,12 +45,12 @@ import {
   deleteArtifact,
   duplicate,
   loadGivenLink,
-  loadLibrary,
   openSession,
   refreshArtifact,
   rename,
   togglePin,
 } from '../actions.ts';
+import { loadLibrary } from '../library-list.ts';
 import { mayEdit } from '../../lib/cloud.ts';
 import { useAgentName, useCanOpenSession, useCloud, useOwner, useRole, useTitle } from '../hooks.ts';
 import { actionLabel, whyText } from '../labels.ts';
@@ -134,12 +134,13 @@ function RenameField() {
 function SwitchItems() {
   const boot = useBoot();
   const library = useShell((state) => state.library);
+  const failed = useShell((state) => state.libraryFailed);
   const owner = useOwner();
   const { inSession, list } = switchPool(library ?? [], owner);
   return (
     <>
       <MenuLabel>{inSession ? t('inThisSession') : t('recent')}</MenuLabel>
-      {library === null ? <MenuLabel>{t('loading')}</MenuLabel> : null}
+      {library === null ? <MenuLabel>{failed ? t('switchLoadFailed') : t('loading')}</MenuLabel> : null}
       {list.slice(0, 12).map((a) => (
         <MenuItem
           key={a.id}

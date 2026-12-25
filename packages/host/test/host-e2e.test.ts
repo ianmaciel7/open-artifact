@@ -16,7 +16,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer, request, type IncomingHttpHeaders, type IncomingMessage } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, it } from 'node:test';
 import { tarGz } from '../../server-sdk/test/tar-fixture.ts';
@@ -283,6 +283,27 @@ describe('host end to end (P1)', () => {
     assert.deepEqual(await abilities(bobBoot.pageUrl!), { role: 'editor', comment: true, edit: true });
     assert.equal(json<{ artifacts: ArtifactView[] }>(await at('GET', '/api/open-artifacts.artifacts', bob)).artifacts.find((a) => a.id === id)?.role, 'editor');
 
+    // His zip has none of the owner's Dev panel notes, nor the picture only they use; the owner's own has all of it.
+    const [noted, shared2] = ['c0ffee00'.repeat(4), 'c0ffee01'.repeat(4)] as const;
+    const root = host.rooms.rootOf(id);
+    for (const [path, text] of Object.entries({
+      'db/dev_notes/n1.json': JSON.stringify({ text: 'Private words', photos: [noted, shared2], status: 'new' }),
+      'db/shared/a.json': JSON.stringify({ picture: shared2 }),
+      [`_blobs/${noted}.png`]: 'noted',
+      [`_blobs/${shared2}.png`]: 'shared',
+    })) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), text);
+    }
+    // Names stand in a zip as they are.
+    const zipFor = async (cookie: string): Promise<string> => (await at('GET', `/api/open-artifacts.artifact.archive?id=${id}`, cookie)).body;
+    const [whole, his] = [await zipFor(owner), await zipFor(bob)];
+    for (const name of ['db/dev_notes/n1.json', `_blobs/${noted}.png`]) {
+      assert.ok(whole.includes(name), name);
+      assert.ok(!his.includes(name), `an editor's zip: ${name}`);
+    }
+    for (const name of ['db/shared/a.json', `_blobs/${shared2}.png`, 'db/board/meta.json']) assert.ok(his.includes(name), name);
+
     // 7. A link guest joins as a commenter: may comment, may not edit.
     const linkPath = new URL(linkUrl).pathname;
     assert.equal((await at('GET', linkPath)).status, 200);
@@ -337,5 +358,37 @@ describe('host end to end (P1)', () => {
     // The owner can bring it back.
     assert.equal((await at('POST', '/api/open-artifacts.artifacts.restore', owner, { id })).status, 200);
     assert.equal((await at('GET', `/a/${id}`, owner)).status, 200);
+  });
+  it('refuses with 409 an export whose names would land on one file, before it starts the zip', { skip: process.platform === 'linux' ? false : 'only a case-sensitive disk holds both names' }, async () => {
+    const signIn = await at('POST', '/auth/owner-key', undefined, new URLSearchParams({ key: OWNER_KEY, return_to: '/' }).toString(), { 'content-type': 'application/x-www-form-urlencoded' });
+    assert.equal(signIn.status, 303, signIn.body);
+    const owner = cookieOf(signIn);
+    const chunks: Buffer[] = [];
+    await writeZip(await archiveEntries(SAMPLE), async (chunk) => {
+      chunks.push(chunk);
+    });
+    const archive = new Uint8Array(Buffer.concat(chunks));
+    const imported = await at('POST', '/api/open-artifacts.artifacts.import', owner, archive, {
+      'content-type': 'application/zip', 'x-open-artifacts-sha256': createHash('sha256').update(archive).digest('hex'),
+    });
+    assert.equal(imported.status, 201, imported.body);
+    const { id } = json<ArtifactView>(imported);
+    assert.equal((await at('GET', `/api/open-artifacts.artifact.archive?id=${id}`, owner)).status, 200);
+    // Someone (or a sync from a Linux disk) leaves two names that differ only in case: the import would refuse the zip.
+    const root = host.rooms.rootOf(id);
+    await mkdir(join(root, 'project'), { recursive: true });
+    await writeFile(join(root, 'project', 'Logo.svg'), '<svg/>');
+    await writeFile(join(root, 'project', 'logo.svg'), '<svg></svg>');
+    for (const method of ['HEAD', 'GET']) {
+      const answer = await at(method, `/api/open-artifacts.artifact.archive?id=${id}`, owner);
+      assert.equal(answer.status, 409, `${method}: ${answer.body}`);
+      assert.notEqual(answer.headers['content-type'], 'application/zip', method);
+      if (method === 'GET') {
+        const body = json<{ code: string; message: string }>(answer);
+        assert.equal(body.code, 'conflict');
+        assert.match(body.message, /Logo\.svg/);
+        assert.match(body.message, /logo\.svg/);
+      }
+    }
   });
 });

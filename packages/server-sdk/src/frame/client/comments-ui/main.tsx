@@ -15,14 +15,18 @@
  * comments controller (`createComments`) over a capability made of the
  * shell's calls, whose threads the shell pushes in ({@link FrameCommentsUi.setThreads}).
  *
+ * The Dev panel's comments (the owner's notes) are drawn by a second mount of the same views, over their own element
+ * and with their own bridge ({@link FrameNoteViews}): the notes are kept elsewhere, and cannot be answered or resolved here.
+ *
  * Comment text, labels and author names are untrusted: rendered as text.
  */
 
 import './styles.css';
-import { StrictMode, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { openElementDraft } from '../draft-element-preview.ts';
+import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { COMMENT_TEXT_BYTES, COMMENT_TOO_LONG, commentTextBytes, createComments, type CommentsController, type PinPlace } from '@openartifactsai/editor-kit';
-import { AllComments, CommentPins, CommentPopover, CommentsButton, CommentsLayer, ThreadCard, type AgentBadge } from '@openartifactsai/editor-kit/react';
+import { AllComments, CommentPins, CommentPopover, CommentsButton, CommentsLayer, ThreadCard, type AgentBadge, type CommentSlots } from '@openartifactsai/editor-kit/react';
 import type { CommentsCapability, CommentThread } from '@openartifactsai/runtime';
 
 /** A thread as the shell holds it (the page's shape). */
@@ -59,11 +63,28 @@ export interface FrameCommentsBridge {
   reveal(id: string): void;
   /** A pin was dragged to a viewport point: the page says what is there and the thread moves. */
   move?(id: string, at: { x: number; y: number }): void;
+  /** Whether the card of a comment just written opens (default: yes): the person may have gone on to something else. */
+  opensCreated?(): boolean;
   toast(text: string): void;
+}
+
+/** The Dev panel's own parts and words, inside the same pins, cards and composer. */
+export interface FrameNoteViews {
+  /** What a card says under the comment's words: made by the shell, as text. */
+  card(id: string): HTMLElement;
+  /** What the composer has under its field (the pictures): one element, the same each time. */
+  composer(): HTMLElement;
+  /** Pictures pasted or dropped on the composer. */
+  files(files: File[]): void;
+  /** How a time is said. */
+  time(iso: string): string;
+  words: { prompt: string; send: string; close: string; draft: string; pin: string; missing: string; edge: { more: string; jump(count: number, side: 'above' | 'below' | 'left' | 'right'): string } };
 }
 
 /** How the views are mounted. */
 export interface FrameCommentsOptions {
+  /** The Dev panel's comments: written and read here, never answered, resolved or removed. */
+  notes?: FrameNoteViews;
   
   launcher?: boolean;
 }
@@ -79,6 +100,8 @@ export interface FrameCommentsUi {
   openThread(id: string, at: Point): boolean;
   /** Reveals a thread (list rows, `?comment=`): comment mode on, the page shows it, its card opens. */
   show(id: string): boolean;
+  /** Asks the page for a thread and opens its card, in comment mode or not; returns whether it exists. */
+  reveal(id: string): boolean;
   /** Closes the card or composer. */
   close(): void;
   /** A press outside the views (in the page, outside comment mode): the card closes, and an empty composer. */
@@ -112,18 +135,17 @@ interface FrameAnchor {
 /** What a comment on the whole page is on: the empty anchor, as the shell stores it. */
 const WHOLE_PAGE: FrameAnchor = { value: '', label: 'Whole artifact' };
 
-/** The shell's pixels are the page's viewport pixels: no camera. */
+/** The views' pixels are the page's viewport pixels (they lie exactly over its frame): no camera. */
 const CAMERA = { x: 0, y: 0, zoom: 1 };
 
-/** The window's size, kept current. */
-function useWindowSize(): { width: number; height: number } {
-  const read = () => ({ width: window.innerWidth, height: window.innerHeight });
-  const [size, setSize] = useState(read);
+/** The size of the views' element, which is the page's viewport, kept current: less than the window beside a Dev panel. */
+function useSizeOf(host: HTMLElement): { width: number; height: number } {
+  const [size, setSize] = useState(() => ({ width: host.clientWidth, height: host.clientHeight }));
   useEffect(() => {
-    const update = (): void => setSize(read());
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
-  }, []);
+    const watch = new ResizeObserver(() => setSize({ width: host.clientWidth, height: host.clientHeight }));
+    watch.observe(host);
+    return () => watch.disconnect();
+  }, [host]);
   return size;
 }
 
@@ -158,6 +180,60 @@ function parseFrameAnchor(text: string): FrameAnchor {
 
 const finite = (p: Point): p is { x: number; y: number } => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
 
+/**
+ * An element of the shell's inside the views' shadow root, with the shell's own stylesheet (which does not reach in
+ * there by itself), kept apart in a root of its own so neither side's rules meet the other's.
+ */
+function ShellPart({ node }: { node: HTMLElement }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const root = box.current!.shadowRoot ?? box.current!.attachShadow({ mode: 'open' });
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = 'shell.css';
+    root.replaceChildren(sheet, node);
+  }, [node]);
+  return <div ref={box} data-shell-part="" />;
+}
+
+/** A card's own part, made again when its thread is. */
+function NoteCardPart({ thread, notes }: { thread: CommentThread; notes: FrameNoteViews }) {
+  const node = useMemo(() => notes.card(thread.id), [thread, notes]);
+  return <ShellPart node={node} />;
+}
+
+/** The parts and words the Dev panel's comments have in the views. */
+function noteSlots(notes: FrameNoteViews): CommentSlots {
+  const pictures = (data: DataTransfer | null): File[] => [...(data?.files ?? [])];
+  return {
+    card: (thread) => <NoteCardPart thread={thread} notes={notes} />,
+    composer: <ShellPart node={notes.composer()} />,
+    wrapComposer: (box) => (
+      <div
+        onPasteCapture={(ev) => {
+          // Text pastes as ever, also when it comes with a picture of itself (copied from a document or a sheet).
+          const files = pictures(ev.clipboardData);
+          if (!files.length || [...ev.clipboardData.types].includes('text/plain')) return;
+          ev.preventDefault();
+          notes.files(files);
+        }}
+        onDragOver={(ev) => {
+          if ([...ev.dataTransfer.types].includes('Files')) ev.preventDefault();
+        }}
+        onDrop={(ev) => {
+          if (![...ev.dataTransfer.types].includes('Files')) return;
+          ev.preventDefault();
+          notes.files(pictures(ev.dataTransfer));
+        }}
+      >
+        {box}
+      </div>
+    ),
+    time: notes.time,
+    words: { prompt: notes.words.prompt, send: notes.words.send, close: notes.words.close, draft: notes.words.draft, pin: (thread) => `${notes.words.pin}: ${thread.messages[0]?.text ?? ''}`, edge: notes.words.edge },
+  };
+}
+
 /** Mounts the views in `host` (an empty element over the page). */
 export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: FrameCommentsOptions = {}): FrameCommentsUi {
   let threads: CommentThread[] = [];
@@ -175,7 +251,22 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     async create(input) {
       const anchor = parseFrameAnchor(input.anchor);
       const out = await bridge.cap('create', { anchor: anchor.value, text: input.text, label: input.label, ...(input.detail ? { detail: input.detail } : {}) });
-      return latest(String(out.threadId));
+      // Closed with Esc while it was on its way: it went, so the next box opens empty.
+      dropped = '';
+      const id = String(out.threadId);
+      await bridge.refresh();
+      // …or closed while the list was read again after it.
+      dropped = '';
+      // It is written whatever became of that read (failed, or overtaken by another): a box left open would send it twice.
+      return threads.find((t) => t.id === id) ?? toThread({
+        id,
+        anchor: anchor.value,
+        label: input.label,
+        ...(input.detail ? { detail: input.detail } : {}),
+        resolved: false,
+        agent: null,
+        messages: [{ id, author: { kind: 'person', name: '' }, text: input.text, at: new Date().toISOString() }],
+      });
     },
     async reply(id, text) {
       await bridge.cap('reply', { threadId: id, text });
@@ -205,6 +296,8 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     },
   };
 
+  const { notes } = options;
+  const slots = notes && noteSlots(notes);
   /** Mode changes the shell made: not echoed back to it. */
   let quiet = false;
   const base = createComments<FrameAnchor>({
@@ -213,7 +306,9 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     serialize: (anchor) => JSON.stringify({ v: anchor.value ?? null, l: anchor.label, ...(anchor.detail ? { d: anchor.detail } : {}) }),
     label: (anchor) => anchor.label || 'Comment',
     detail: (anchor) => anchor.detail,
-    canComment: () => true,
+    canComment: () => !notes,
+    // A note's length is the server's to refuse (4,000 characters, not the threads' bytes): the box says so and keeps the words.
+    ...(notes ? { maxThreads: Infinity, viewerName: () => 'Você', checkText: (text: string) => text.trim() || undefined } : {}),
     canSendToAgent: () => bridge.agent().available,
     agentName: () => bridge.agent().name,
     agentWakesIdle: () => bridge.agent().wakesIdle,
@@ -224,16 +319,22 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     onModeChange: (on) => {
       if (!quiet) bridge.modeChanged(on);
     },
+    opensCreated: () => bridge.opensCreated?.() ?? true,
     noun: 'page',
     // The whole page: no pin; written from the "All comments" panel.
     wholeArtifact: () => WHOLE_PAGE,
-    parksDrafts: true,
+    parksDrafts: !notes,
   });
   const comments: CommentsController<FrameAnchor> = {
     ...base,
     // "Send to agent" on a new comment is one call, which a page may take itself.
     async create(anchor, text, options) {
-      if (!options?.send || !base.canSendToAgent()) return base.create(anchor, text, options);
+      if (!options?.send || !base.canSendToAgent()) {
+        const sent = await base.create(anchor, text, options);
+        // It went, and whatever box closed with it (one opened meanwhile holds the same words) had nothing more to keep.
+        if (sent) dropped = '';
+        return sent;
+      }
       const body = text.trim();
       if (!body) return false;
       // The controller's own check, which this path goes around: refused past the limit, the draft kept.
@@ -254,7 +355,7 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
         else if (out?.threadId) {
           
           cardPoints.set(out.threadId, point);
-          base.store.getState().setActive(out.threadId);
+          if (bridge.opensCreated?.() ?? true) base.store.getState().setActive(out.threadId);
         } else bridge.toast(`Sent to ${bridge.agent().name}.`);
         return true;
       } catch (error) {
@@ -282,6 +383,8 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     for (const l of viewListeners) l();
   };
 
+  /** The words of a note's composer closed without sending: the next one opens with them. */
+  let dropped = '';
   let lastActive: string | null = null;
   base.store.subscribe((state, prev) => {
     if (state.parked && !prev.parked) parkedAt = placed.composer ?? draftAt;
@@ -291,6 +394,8 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
       lastActive = state.active;
       bridge.activeChanged(state.active);
     }
+    // Closed, or its place taken by the card of a pin that was pressed (one just sent opens its card with no text left).
+    if (notes && prev.draft && !state.draft && (state.active ? state.draftText : !state.draftText)) dropped = prev.draftText;
     if ((prev.draft === null) !== (state.draft === null)) {
       if (state.draft === null) draftAt = null;
       bridge.composingChanged(state.draft !== null);
@@ -314,7 +419,7 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     const all = store((s) => s.threads);
     const agentNow = bridge.agent();
     const agent = useMemo((): AgentBadge => ({ available: agentNow.available, name: agentNow.name, wakesIdle: agentNow.wakesIdle }), [agentNow.available, agentNow.name, agentNow.wakesIdle]);
-    const viewport = useWindowSize();
+    const viewport = useSizeOf(host);
     const place = useCallback(
       (anchor: FrameAnchor): PinPlace | null => {
         // A thread's pin is where the page put it; the open one, until then, where its card was opened.
@@ -342,15 +447,15 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     };
     return (
       <>
-        <CommentPins comments={comments} camera={CAMERA} viewport={viewport} place={place} agent={agent} revision={version} movable={movable} onMove={bridge.move} />
+        <CommentPins comments={comments} camera={CAMERA} viewport={viewport} place={place} agent={agent} revision={version} movable={movable} onMove={bridge.move} slots={slots} />
         {unplaced ? (
           <CommentsLayer mark="data-comment-layer" onEscape={() => (close(), true)}>
             <CommentPopover key={unplaced.id} corner={{ x: viewport.width / 2 - 165, y: 80 }} viewport={viewport} onEscape={close}>
-              {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={unplaced} maxHeight={maxHeight} />}
+              {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={unplaced} maxHeight={maxHeight} slots={slots && { ...slots, card: (thread) => (<>{slots.card!(thread)}<p role="status" className="pt-sm text-muted">{notes!.words.missing}</p></>) }} />}
             </CommentPopover>
           </CommentsLayer>
         ) : null}
-        <AllComments comments={comments} agent={agent} top={12} hint="Turn on commenting and click the page." />
+        {notes ? null : <AllComments comments={comments} agent={agent} top={12} viewport={viewport} hint="Turn on commenting and click the page." />}
         {options.launcher && !pageButton ? (
           <div className="frame-comments-launcher">
             <CommentsButton comments={comments} side="top" />
@@ -387,6 +492,8 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     compose(anchor, at, label, detail) {
       draftAt = at;
       comments.store.getState().setDraft({ value: anchor, label: label || '', ...(detail ? { detail } : {}) });
+      if (dropped) comments.store.getState().setDraftText(dropped);
+      dropped = '';
       bump();
     },
     openThread(id, at) {
@@ -400,6 +507,12 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
       const thread = comments.store.getState().threads.find((t) => t.id === id) ?? threads.find((t) => t.id === id);
       if (!thread) return false;
       comments.show(thread);
+      return true;
+    },
+    reveal(id) {
+      const thread = comments.store.getState().threads.find((t) => t.id === id) ?? threads.find((t) => t.id === id);
+      if (!thread) return false;
+      comments.reveal(thread);
       return true;
     },
     close() {
@@ -445,8 +558,8 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
 
 declare global {
   interface Window {
-    __openArtifactsFrameComments?: { mount: typeof mount };
+    __openArtifactsFrameComments?: { mount: typeof mount; openElementDraft: typeof openElementDraft };
   }
 }
 
-window.__openArtifactsFrameComments = { mount };
+window.__openArtifactsFrameComments = { mount, openElementDraft };

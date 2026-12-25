@@ -20,7 +20,8 @@ import type { GrantSubjectQuery } from '../catalog/catalog.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { userInfo } from '../plugins/registry.ts';
 import { IMPORT_MAX_BYTES, type AppCtx } from './services.ts';
-import { artifactView, artifactViewFor, cloudAgent, noArtifact, personOf, reach, shellBoot, signedIn, visit } from './views.ts';
+import { emptyTrash, previewTrashEmpty, type TrashEmptyDeps } from './trash-empty.ts';
+import { allInOrder, artifactView, artifactViewFor, cloudAgent, noArtifact, personOf, reach, shellBoot, signedIn, visit } from './views.ts';
 
 /** Cap on a Library write's JSON body. */
 export const LIBRARY_BODY_BYTES = 64 * 1024;
@@ -30,6 +31,23 @@ export const MAX_TITLE = 200;
 const invalid = (message: string): Error => httpError('invalid_argument', message, { status: 400 });
 const refused = (message: string): Error => httpError('not_granted', message, { status: 403 });
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
+/** What Empty trash needs of the app (`trash-empty.ts`). */
+export function trashEmptyDeps(ctx: AppCtx): TrashEmptyDeps {
+  return {
+    catalog: ctx.catalog,
+    now: () => ctx.now(),
+    log: (line) => ctx.log(line),
+    ...(ctx.plugins ? { plugins: ctx.plugins } : {}),
+    ...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
+    ...(ctx.removeArtifact ? { removeArtifact: (id: string) => ctx.removeArtifact!(id) } : {}),
+    gone: (id) => {
+      ctx.access.invalidate(id);
+      ctx.events.emit('artifact-changed', { id });
+      ctx.events.emit('access-changed', { id });
+    },
+  };
+}
 
 /** The `id` of a JSON write body. */
 async function bodyWithId<T extends { id: string }>(request: Request): Promise<T> {
@@ -200,11 +218,15 @@ export function libraryRoutes(router: Router<AppCtx>): void {
   router.get('/api/open-artifacts.artifact', async (request, ctx) => {
     const id = new URL(request.url).searchParams.get('id') ?? '';
     const { access, principal } = await reach(request, ctx, id);
-    const view = await artifactViewFor(ctx, access.artifact, access.role, personOf(principal));
+    // Independent reads, asked for together. Where what its pages sent to the owner's agent stands: the Ask pane
+    // follows its own requests by id.
+    const [view, requests, agent] = await allInOrder([
+      artifactViewFor(ctx, access.artifact, access.role, personOf(principal)),
+      mayAsk(access.role, access.artifact) ? ctx.catalog.requestsOf(id) : Promise.resolve([]),
+      cloudAgent(ctx, access.artifact.ownerUser),
+    ] as const);
     // The folder's size is the platform's; the catalog does not keep it.
-    // Where what its pages sent to the owner's agent stands: the Ask pane follows its own requests by id.
-    const requests = mayAsk(access.role, access.artifact) ? await ctx.catalog.requestsOf(id) : [];
-    const detail: ArtifactDetail = { ...view, bytes: 0, agent: await cloudAgent(ctx, access.artifact.ownerUser), ...(requests.length ? { requests } : {}) };
+    const detail: ArtifactDetail = { ...view, bytes: 0, agent, ...(requests.length ? { requests } : {}) };
     return json(detail);
   });
 
@@ -258,7 +280,8 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     const seen = await visit(request, ctx, body.id);
     // The owner still has a trashed artifact (and nobody else does).
     if (!seen.access || seen.access.role !== 'owner' || seen.principal.kind !== 'user') throw noArtifact(seen.principal);
-    await ctx.catalog.restoreArtifact(seen.access.artifact.id);
+    // Refused (409) while a permanent deletion holds it; false when it is not in the trash (any more): nothing changed.
+    if (!(await ctx.catalog.restoreArtifact(seen.access.artifact.id))) throw httpError('conflict', 'The artifact is not in the trash.', { status: 409 });
     await ctx.catalog.appendAudit({ actorKind: 'user', actorId: seen.principal.id, artifactId: seen.access.artifact.id, action: 'artifact.restore' });
     await ctx.refreshAccess(seen.access.artifact.id);
     ctx.events.emit('artifact-changed', { id: seen.access.artifact.id });
@@ -277,7 +300,16 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     if (!ctx.removeArtifact) throw httpError('unsupported', 'This host cannot delete artifacts for good.', { status: 501 });
     const id = seen.access.artifact.id;
     await guards.delete(ctx, seen.principal, seen.access.artifact, { permanent: true });
-    await purgeArtifact(ctx.catalog, (artifactId) => ctx.removeArtifact!(artifactId), { id, actor: { kind: 'user', id: seen.principal.id }, reason: 'owner' });
+    // Claimed with what was checked above: a restore since then keeps it (409), and a restore from now on is refused.
+    const seenRow = seen.access.artifact;
+    const outcome = await purgeArtifact(ctx.catalog, (artifactId) => ctx.removeArtifact!(artifactId), {
+      id,
+      actor: { kind: 'user', id: seen.principal.id },
+      reason: 'owner',
+      expect: { owner: seenRow.ownerUser, trashedAt: seenRow.trashedAt ?? undefined, grantsVersion: seenRow.grantsVersion },
+    });
+    if (outcome.status === 'gone') throw httpError('not_found', 'The artifact is not there any more.', { status: 404 });
+    if (outcome.status === 'conflict') throw httpError('conflict', 'The artifact was restored or is being deleted already.', { status: 409 });
     // The object or folder is gone: forget cached answers rather than asking it to refresh.
     ctx.access.invalidate(id);
     ctx.events.emit('artifact-changed', { id });
@@ -286,12 +318,21 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     return json({ purged: id });
   });
 
+  router.post('/api/open-artifacts.trash.empty', async (request, ctx) => {
+    const { person } = await signedIn(request, ctx);
+    const body = await readJson<unknown>(request, LIBRARY_BODY_BYTES);
+    if (!isRecord(body)) throw invalid('The body is {plan?, confirm?}.');
+    const trash = trashEmptyDeps(ctx);
+    if (body.plan === undefined) return json(await previewTrashEmpty(trash, person.id));
+    return json(await emptyTrash(trash, person, { plan: body.plan, confirm: body.confirm }));
+  });
+
   router.get('/api/open-artifacts.artifact.archive', async (request, ctx) => {
     const id = new URL(request.url).searchParams.get('id') ?? '';
     const { access, principal } = await reach(request, ctx, id);
     if (!mayExport(access.role, access.artifact)) throw refused('The owner does not let viewers download this artifact.');
     await guards.export(ctx, principal, access.artifact, { format: 'zip' });
-    return ctx.archive(access.artifact.id, request.method === 'HEAD' ? 'HEAD' : 'GET');
+    return ctx.archive(access.artifact.id, request.method === 'HEAD' ? 'HEAD' : 'GET', { forOthers: access.role !== 'owner' });
   });
 
   router.post('/api/open-artifacts.artifacts.import', async (request, ctx) => {

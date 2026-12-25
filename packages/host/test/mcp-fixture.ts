@@ -1,3 +1,4 @@
+import { artifactChatRoutes } from '../src/core/app/chat.ts';
 /**
  * A host for the remote MCP tests: a fresh catalog (node:sqlite in a temp folder) on a movable clock, the MCP handler
  * (`/mcp`, discovery, `/oauth/*`) with real artifact files over a temp data folder, fake types and a fake action
@@ -33,6 +34,18 @@ export const CONFIG_REDIRECT = 'http://127.0.0.1:7777/callback';
 export function pkce(): { verifier: string; challenge: string } {
   const verifier = randomBytes(32).toString('base64url');
   return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
+}
+
+/**
+ * Where the consent form's answer sends the browser: a loopback client's redirect (`Location`), an https client's page
+ * that goes on by itself (`Refresh`). Never both.
+ */
+export function sentBackTo(answer: Response): URL {
+  const location = answer.headers.get('location');
+  const refresh = /^0;url=(.+)$/.exec(answer.headers.get('refresh') ?? '')?.[1];
+  if (answer.status === 303 && location && !refresh) return new URL(location);
+  if (answer.status === 200 && refresh && !location) return new URL(refresh);
+  throw new Error(`not sent back to the client: ${answer.status}, location ${location}, refresh ${refresh}`);
 }
 
 const TYPES: McpTypeInfo[] = [
@@ -233,7 +246,8 @@ export async function makeMcpHost(
     ...(options.registrationRate ? { registrationRate: options.registrationRate } : {}),
     ...(options.eventHeartbeat ? { eventHeartbeat: options.eventHeartbeat } : {}),
   });
-  const apps = connectedAppRoutes(new Router());
+  const apps = connectedAppRoutes(new Router<BaseCtx & { access: AccessCache }>());
+  artifactChatRoutes(apps);
   const session = sessionCookie(config).name;
 
   const host: McpHost = {
@@ -267,7 +281,7 @@ export async function makeMcpHost(
       }
       const method = init.method ?? (body === undefined ? 'GET' : 'POST');
       const request = new Request(path.startsWith('http') ? path : `${APP}${path}`, { method, headers, ...(body === undefined ? {} : { body }), ...(init.signal ? { signal: init.signal } : {}) });
-      return path.startsWith('/api/') ? apps.handle(request, ctx) : handler(request, ctx);
+      return path.startsWith('/api/') ? apps.handle(request, { ...ctx, access: services.access }) : handler(request, ctx);
     },
     async person(name) {
       const user = await catalog.createUser({ name, email: `${name.toLowerCase()}@example.com`, emailVerified: true });
@@ -291,7 +305,7 @@ export async function makeMcpHost(
       const page = await host.fetch(`/oauth/authorize?${new URLSearchParams(params)}`, { cookie });
       if (page.status !== 200) throw new Error(`consent page: ${page.status} ${await page.text()}`);
       const approved = await host.fetch('/oauth/authorize', { cookie, origin: APP, form: { ...params, decision: 'approve' } });
-      const location = new URL(approved.headers.get('location') ?? '');
+      const location = sentBackTo(approved);
       const code = location.searchParams.get('code');
       if (!code) throw new Error(`no code: ${location.href}`);
       const token = await host.fetch('/oauth/token', { form: { grant_type: 'authorization_code', code, client_id: clientId, redirect_uri: redirectUri, code_verifier: verifier, resource: mcp.resource } });

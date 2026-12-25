@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { AGENT_REFRESH_REPLAY_MS } from '../src/core/catalog/catalog.ts';
 import { fetchClientMetadata } from '../src/core/mcp/cimd.ts';
-import { APP, CIMD_ID, CIMD_REDIRECT, CONFIG_CLIENT, CONFIG_REDIRECT, makeMcpHost, pkce, type McpHost } from './mcp-fixture.ts';
+import { APP, CIMD_ID, CIMD_REDIRECT, CONFIG_CLIENT, CONFIG_REDIRECT, makeMcpHost, pkce, sentBackTo, type McpHost } from './mcp-fixture.ts';
 
 describe('MCP OAuth', () => {
   let host: McpHost;
@@ -24,9 +24,10 @@ describe('MCP OAuth', () => {
   /** A checked authorization request up to the code. */
   async function codeFor(params: Record<string, string>, decision = 'approve'): Promise<URL> {
     const response = await host.fetch('/oauth/authorize', { cookie, origin: APP, form: { ...params, decision } });
-    assert.ok(response.status === 302 || response.status === 303, await response.clone().text());
-    return new URL(response.headers.get('location')!);
+    return sentBackTo(response);
   }
+  const directive = (response: Response, name: string): string | undefined =>
+    (response.headers.get('content-security-policy') ?? '').split(';').map((d) => d.trim()).find((d) => d.startsWith(`${name} `));
   const base = (challenge: string, extra: Record<string, string> = {}): Record<string, string> => ({
     response_type: 'code',
     client_id: CIMD_ID,
@@ -87,7 +88,7 @@ describe('MCP OAuth', () => {
     assert.match(String(result.instructions), /Open Artifacts runs on a server/);
     const list = await host.rpc(tokens.access_token, 'tools/list', {}, { 'mcp-protocol-version': '2025-06-18' });
     const names = ((list.body.result as { tools: Array<{ name: string }> }).tools).map((t) => t.name);
-    assert.deepEqual(names.sort(), ['Artifact', 'ArtifactComments', 'ArtifactData', 'ArtifactFolders', 'ArtifactUploadFile', 'ShowArtifact']);
+    assert.deepEqual(names.sort(), ['Artifact', 'ArtifactChat', 'ArtifactComments', 'ArtifactData', 'ArtifactFolders', 'ArtifactUploadFile', 'ShowArtifact']);
     const quick = await host.tool(tokens.access_token, 'Artifact', { action: 'quickstart', intent: 'whiteboard' });
     assert.equal((quick.recommended as { id: string }).id, 'whiteboard');
   });
@@ -152,7 +153,7 @@ describe('MCP OAuth', () => {
     assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
     assert.match(html, /client\.example/);
     assert.match(html, /ada@example\.com/);
-    assert.match(page.headers.get('content-security-policy') ?? '', /form-action 'self' https:\/\/client\.example/);
+    assert.equal(directive(page, 'form-action'), "form-action 'self'");
     const zh = await host.fetch(`/oauth/authorize?${query}`, { cookie, headers: { 'accept-language': 'zh-CN' } });
     assert.match(await zh.text(), /连接应用/);
   });
@@ -169,6 +170,72 @@ describe('MCP OAuth', () => {
     assert.equal(approved.origin + approved.pathname, CIMD_REDIRECT);
     assert.equal(approved.searchParams.get('state'), 'xyz');
     assert.ok(approved.searchParams.get('code'));
+  });
+
+  it('reaches an https client from a page of its own, which form-action does not hold to an address (#107)', async () => {
+    const hostile = `"><script>alert(1)</script>'&;url=https://evil.example/`;
+    for (const decision of ['approve', 'deny']) {
+      const answer = await host.fetch('/oauth/authorize', { cookie, origin: APP, form: { ...base(pkce().challenge, { state: hostile }), decision } });
+      assert.equal(answer.status, 200);
+      assert.equal(answer.headers.get('location'), null);
+      assert.equal(answer.headers.get('cache-control'), 'no-store');
+      assert.equal(answer.headers.get('referrer-policy'), 'same-origin');
+      assert.equal(directive(answer, 'form-action'), "form-action 'self'");
+      assert.equal(directive(answer, 'script-src'), "script-src 'none'");
+      assert.equal(directive(answer, 'frame-ancestors'), "frame-ancestors 'none'");
+      const target = sentBackTo(answer);
+      assert.equal(target.origin + target.pathname, CIMD_REDIRECT);
+      assert.equal(target.searchParams.get('state'), hostile);
+      assert.equal(target.searchParams.get('iss'), APP);
+      assert.equal(target.searchParams.has('code'), decision === 'approve');
+      assert.equal(target.searchParams.get('error'), decision === 'approve' ? null : 'access_denied');
+      const html = await answer.text();
+      assert.ok(!html.includes('<script'), 'no script, and none from the state');
+      // The link is the same address as the header's, and the only one.
+      const links = [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]!.replaceAll('&#39;', "'").replaceAll('&amp;', '&'));
+      assert.deepEqual(links, [target.href]);
+    }
+    const zh = await host.fetch('/oauth/authorize', { cookie, origin: APP, headers: { 'accept-language': 'zh-CN' }, form: { ...base(pkce().challenge), decision: 'deny' } });
+    assert.match(await zh.text(), /正在带你回到 client\.example/);
+  });
+
+  it('answers a loopback client with the redirect, as before', async () => {
+    const own = { client_id: CONFIG_CLIENT, redirect_uri: CONFIG_REDIRECT };
+    for (const decision of ['approve', 'deny']) {
+      const answer = await host.fetch('/oauth/authorize', { cookie, origin: APP, form: { ...base(pkce().challenge, own), decision } });
+      assert.equal(answer.status, 303);
+      assert.equal(answer.headers.get('refresh'), null);
+      const target = new URL(answer.headers.get('location')!);
+      assert.equal(target.origin + target.pathname, CONFIG_REDIRECT);
+      assert.equal(target.searchParams.get('state'), 'xyz');
+      assert.equal(target.searchParams.get('iss'), APP);
+    }
+  });
+
+  it('checks the posted form as the page was: errors go back with state and iss, an unregistered address gets nothing', async () => {
+    const post = (extra: Record<string, string>): Promise<Response> => host.fetch('/oauth/authorize', { cookie, origin: APP, form: { ...base(pkce().challenge, extra), decision: 'approve' } });
+    for (const [extra, error] of [
+      [{ resource: 'https://other.example/mcp' }, 'invalid_target'],
+      [{ response_type: 'token' }, 'unsupported_response_type'],
+      [{ code_challenge_method: 'plain' }, 'invalid_request'],
+      [{ code_challenge: '' }, 'invalid_request'],
+    ] as Array<[Record<string, string>, string]>) {
+      const target = sentBackTo(await post(extra));
+      assert.equal(target.origin + target.pathname, CIMD_REDIRECT);
+      assert.equal(target.searchParams.get('error'), error);
+      assert.equal(target.searchParams.get('state'), 'xyz');
+      assert.equal(target.searchParams.get('iss'), APP);
+      assert.equal(target.searchParams.get('code'), null);
+    }
+    const unregistered = await post({ redirect_uri: 'https://evil.example/cb' });
+    assert.equal(unregistered.status, 400);
+    assert.equal(unregistered.headers.get('location'), null);
+    assert.equal(unregistered.headers.get('refresh'), null);
+    assert.ok(!(await unregistered.text()).includes('evil.example'));
+    // No session, no code: the form alone approves nothing.
+    const signedOut = await host.fetch('/oauth/authorize', { origin: APP, form: { ...base(pkce().challenge), decision: 'approve' } });
+    assert.equal(signedOut.status, 401);
+    assert.equal(signedOut.headers.get('refresh'), null);
   });
 
   it('refuses a wrong verifier, a reused code, a redirect mismatch and a wrong resource', async () => {
@@ -282,7 +349,7 @@ describe('MCP OAuth', () => {
     const consent = await host.fetch(`/oauth/authorize?${new URLSearchParams(base(pkce().challenge, { client_id: cimdLoopback, redirect_uri: dynamicV4 }))}`, { cookie });
     assert.equal(consent.status, 200);
     assert.match(await consent.text(), /127\.0\.0\.1:54321/);
-    assert.match(consent.headers.get('content-security-policy') ?? '', /form-action 'self' http:\/\/127\.0\.0\.1:54321/);
+    assert.equal(directive(consent, 'form-action'), "form-action 'self' http://127.0.0.1:54321");
 
     for (const redirectUri of [dynamicV4, 'http://[::1]:54322/callback', 'http://localhost:54323/callback', 'http://127.0.0.1:54324/fixed']) {
       const tokens = await host.connect(cookie, { clientId: cimdLoopback, redirectUri });

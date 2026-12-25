@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import {
   assetKey,
@@ -8,8 +9,11 @@ import {
   emptySystemIndex,
   listComponents,
   normalizeTokens,
+  tokensCssDeclarations,
   parseCardMarker,
 } from '../src/index.ts';
+
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 const TOKENS = {
   name: 'Acme',
@@ -98,6 +102,24 @@ describe('tokens', () => {
     assert.doesNotMatch(css, /body \{/);
   });
 
+  it('reports a type style value it drops, and compiles the same CSS', () => {
+    const tokens = (style: object) => ({ type: { groups: [{ name: 'Text', styles: [{ name: 'body', fontSize: '15px', ...style }] }] } });
+    const bad = tokens({ lineHeight: 'normal', fontWeight: 1001, letterSpacing: 'nope' });
+    assert.equal(compileTokensCss(normalizeTokens(bad).tokens), compileTokensCss(normalizeTokens(tokens({})).tokens));
+    const index = JSON.stringify({ v: 2, title: 'Acme' });
+    const errors = checkDesignSystem(new Map([['design-system.json', index], ['tokens.json', JSON.stringify(bad)]]))
+      .filter((d) => d.file === 'tokens.json' && d.level === 'error')
+      .map((d) => d.message);
+    assert.equal(errors.length, 3, errors.join('\n'));
+    assert.match(errors[0]!, /style body: lineHeight "normal".*ignored/);
+    assert.match(errors[1]!, /style body: fontWeight 1001.*ignored/);
+    assert.match(errors[2]!, /style body: letterSpacing "nope".*ignored/);
+    // Values that are read, and letterSpacing "normal" (the same as the default 0), say nothing.
+    for (const style of [{}, { lineHeight: 1.4, fontWeight: 'bold', letterSpacing: '-0.01em' }, { lineHeight: '22px', fontWeight: '300 800', letterSpacing: 'normal' }, { lineHeight: null, fontWeight: '', letterSpacing: null }]) {
+      assert.deepEqual(normalizeTokens(tokens(style)).notes, [], JSON.stringify(style));
+    }
+  });
+
   it('reports a bad font descriptor in check', () => {
     const files = new Map<string, string>([
       ['design-system.json', JSON.stringify(emptySystemIndex('Acme UI', new Date('2026-01-01T00:00:00Z')))],
@@ -146,6 +168,19 @@ describe('system', () => {
     assert.ok(findings.filter((f) => f.level === 'error').every((f) => f.file === 'tokens.json'));
     assert.ok(findings.some((f) => f.file === 'components/Badge/preview.html' && f.message.includes('marker')));
   });
+
+  it('reports a font the tokens name but the system has no file for, until the file is there', () => {
+    const typed = (extra: [string, string][] = []) => new Map<string, string>([
+      ['design-system.json', JSON.stringify(emptySystemIndex('Acme UI'))],
+      ['tokens.json', JSON.stringify({ type: { fonts: [{ family: 'Acme Sans', file: 'AcmeSans.woff2', weight: '400' }] } })],
+      ['README.md', '# Acme UI\n'],
+      ...extra,
+    ]);
+    const missing = (findings: ReturnType<typeof checkDesignSystem>) =>
+      findings.filter((f) => f.level === 'error' && f.file === 'tokens.json' && f.message.includes('fonts/AcmeSans.woff2'));
+    assert.equal(missing(checkDesignSystem(typed())).length, 1);
+    assert.deepEqual(missing(checkDesignSystem(typed([['fonts/AcmeSans.woff2', 'wOF2']]))), []);
+  });
 });
 
 describe('generateSystemFiles', () => {
@@ -158,6 +193,8 @@ describe('generateSystemFiles', () => {
       ['components/bundle.js', '/* @ds-bundle: {"format":1,"namespace":"Acme","components":[{"name":"Button"}]} */\nwindow.Acme = {};\n'],
       ['components/Button/preview.html', '<!-- @dsCard height=120 group="Actions" -->\n<div></div>\n'],
       ['api/components/Gone.md', 'stale'],
+      // The last generate wrote Gone.md (it records the card with the SHA-256 of its text).
+      ['manifest.json', JSON.stringify({ manifestVersion: 3, components: [{ name: 'Gone' }], cards: { 'api/components/Gone.md': sha256('stale') } })],
     ]);
     const out = generateSystemFiles({ files });
     assert.match(out['tokens.css'] ?? '', /--accent: #c2410c;/);
@@ -166,6 +203,37 @@ describe('generateSystemFiles', () => {
     assert.ok(Object.keys(out).some((path) => path.startsWith('api/components/Button')));
     assert.ok((out['README.md'] ?? '').startsWith('# Acme UI\n\nRules.'));
     assert.ok((out['README.md'] ?? '').includes(USAGE_START));
+  });
+
+  it('keeps the token card and the README block while tokens.json does not parse', async () => {
+    const { emptySystemIndex, generateSystemFiles } = await import('../src/index.ts');
+    const good = JSON.stringify({ color: { themes: [{ id: 'light', name: 'Light' }], tokens: [{ name: 'accent', value: '#c2410c', usage: 'Links' }] } });
+    const base: [string, string][] = [
+      ['design-system.json', JSON.stringify({ ...emptySystemIndex('Acme UI'), namespace: 'Acme' })],
+      ['README.md', '# Acme UI\n\nRules.\n'],
+      ['components/bundle.js', '/* @ds-bundle: {"format":1,"namespace":"Acme","components":[{"name":"Button"},{"name":"Card"}]} */\nwindow.Acme = {};\n'],
+      ['components/Button/preview.html', '<!-- @dsCard height=120 group="Actions" -->\n<div></div>\n'],
+    ];
+    const first = generateSystemFiles({ files: new Map([...base, ['tokens.json', good]]) });
+    assert.match(first['api/tokens.md']!, /--accent/);
+    assert.match(first['README.md']!, /var\(--accent\)/);
+
+    // Mid-edit: a trailing comma. A component is added meanwhile.
+    const files = new Map<string, string>([...base, ['tokens.json', `${good.slice(0, -1)},`],
+      ['components/Card/preview.html', '<!-- @dsCard height=120 group="Layout" -->\n<div></div>\n']]);
+    for (const path of ['tokens.css', 'api/tokens.md', 'api/README.md', 'README.md', 'api/components/Button.md']) files.set(path, first[path]!);
+    const out = generateSystemFiles({ files });
+    // The last good tokens stay documented, like the last good tokens.css: no card that lists no tokens.
+    for (const path of ['tokens.css', 'api/tokens.md', 'README.md']) assert.ok(!(path in out), `${path} rewritten: ${out[path]}`);
+    // The rest is generated as usual.
+    assert.match(out['api/components/Card.md'] ?? '', /# Card/);
+    assert.match(out['api/README.md'] ?? '', /api\/tokens\.md/);
+    // Listed cards whose text was not read: the token card is kept, a gone component's card removed.
+    const manifest = JSON.stringify({ manifestVersion: 3, cards: { 'api/components/Gone.md': sha256('gone') } });
+    const listed = generateSystemFiles({ files: new Map([...base, ['tokens.json', '{'], ['manifest.json', manifest]]),
+      listed: ['api/tokens.md', 'api/components/Gone.md'], hashes: { 'api/components/Gone.md': sha256('gone') } });
+    assert.ok(!('api/tokens.md' in listed));
+    assert.equal(listed['api/components/Gone.md'], null);
   });
 
   it('generates nothing without a readable index', async () => {
@@ -212,5 +280,28 @@ describe('published design systems', () => {
   it('rejects unreadable token maps even when the document is valid JSON', () => {
     const files = new Map([['design-system.json', JSON.stringify(emptySystemIndex('Acme'))], ['tokens.json', '{"color":{"accent":{"$value":"#123"}}}']]);
     assert.ok(checkDesignSystem(files).some((f) => f.file === 'tokens.json' && f.level === 'error'));
+  });
+});
+
+describe('tokensCssDeclarations', () => {
+  const source = {
+    color: { themes: [{ id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }], tokens: [{ name: 'brand', value: { light: '#112233', dark: '#ffffff' } }, { name: 'link', value: '{brand}' }] },
+    spacing: { tokens: [{ name: 'space-2', value: '8px' }] },
+    radius: { tokens: [{ name: 'radius-sm', value: '4px' }] },
+    type: { families: { body: 'Inter, sans-serif' }, groups: [{ name: 'Body', family: 'body', styles: [{ name: 'body', fontSize: '16px' }] }] },
+  };
+  it('names every variable and class the compiled tokens.css declares', () => {
+    const tokens = normalizeTokens(source).tokens;
+    const css = compileTokensCss(tokens);
+    const compiled = new Set([...css.matchAll(/^\s*(--[A-Za-z0-9_\\.-]+):/gm)].map((m) => m[1]!));
+    for (const m of css.matchAll(/^\.([A-Za-z0-9_\\.-]+) \{/gm)) compiled.add('.' + m[1]!);
+    assert.deepEqual(new Set(tokensCssDeclarations(tokens).keys()), compiled);
+  });
+  it('tells two systems apart exactly where a declaration differs', () => {
+    const a = tokensCssDeclarations(normalizeTokens(source).tokens);
+    const other = structuredClone(source);
+    other.color.tokens[0]!.value = { light: '#112233', dark: '#eeeeee' };
+    const b = tokensCssDeclarations(normalizeTokens(other).tokens);
+    assert.deepEqual([...a.keys()].filter((name) => a.get(name) !== b.get(name)), ['--brand']);
   });
 });

@@ -111,6 +111,12 @@ test('capabilities are refused for another type and for a bad shape', async () =
   assert.throws(() => capabilitiesOf({ db: true }, { id: 'slides', openArtifacts: {} } as never), /page artifacts only/);
   assert.deepEqual(capabilitiesOf({ db: true, comments: false }, { id: 'page', openArtifacts: { style: 'page' } } as never), { db: true, comments: false });
   assert.deepEqual(capabilityNotes({ db: true, comments: false, tts: true }), ['tts: declared, but on this computer it answers only with an error (tts: capability_disabled); the page should handle that.']);
+  // `dev` is the frame's own switch, not a name nobody knows: its note says what it turns on and where.
+  const devNotes = capabilityNotes({ db: true, dev: true, holo: true });
+  assert.equal(devNotes.length, 2);
+  assert.equal(devNotes[0], 'holo: no such capability here; use() gives the page null for it.');
+  assert.match(devNotes[1]!, /^dev: no capability of the page .*Dev panel: this computer's own view \(its owner's\) shows it.*owner alone.*no link or public access reaches the artifact\.$/);
+  assert.deepEqual(capabilityNotes({ db: true, dev: false }), [], 'dev: false declares nothing');
 });
 
 test("the page's <title> becomes the artifact's title when the agent writes index.html", async () => {
@@ -172,4 +178,27 @@ test('Artifact share to a cloud remote: a page asks the site like any other type
   const { url } = await createPage('Share me');
   const shared = await tool('Artifact', { action: 'share', url, cloud: 'somewhere' });
   assert.equal((shared.error as { code: string }).code, 'not_granted');
+});
+
+test("a page's write names what its HTML loads from other sites and which versions float; a page with its files beside it gets no such note", async () => {
+  const cdn = '<!doctype html><title>Kitchen sink</title><script src="https://unpkg.com/alpinejs"></script><script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>';
+  const { url } = await createPage('Kitchen sink');
+  const made = await tool('Artifact', { action: 'publish', url, files: { 'index.html': cdn } });
+  assert.equal(made.error, undefined, JSON.stringify(made.error));
+  const notes = ((made.notes as string[] | undefined) ?? []).join('\n');
+  assert.match(notes, /index\.html loads 2 file\(s\) from other sites \(https:\/\/unpkg\.com, https:\/\/cdn\.jsdelivr\.net\)/);
+  assert.match(notes, /index\.html: no exact version: https:\/\/unpkg\.com\/alpinejs\./);
+
+  const local = '<!doctype html><title>Kitchen sink</title><link rel="stylesheet" href="vendor/pico-2.0.6.min.css"><script src="vendor/alpine-3.14.1.min.js"></script>';
+  const rewritten = await tool('Artifact', { action: 'publish', url, files: { 'index.html': local, 'demos/chart.html': '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>' } });
+  assert.equal(rewritten.error, undefined, JSON.stringify(rewritten.error));
+  const after = ((rewritten.notes as string[] | undefined) ?? []).join('\n');
+  assert.doesNotMatch(after, /index\.html loads/);
+  assert.match(after, /demos\/chart\.html loads 1 file\(s\) from other sites \(https:\/\/cdn\.jsdelivr\.net\)/, 'any HTML file of the page is read');
+  assert.doesNotMatch(after, /no exact version/);
+
+  const docs = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/docs', title: 'Not a page' });
+  assert.equal(docs.error, undefined, JSON.stringify(docs.error));
+  const notPage = await tool('Artifact', { action: 'publish', url: docs.url, files: { 'notes.html': cdn } });
+  assert.doesNotMatch(JSON.stringify(notPage.notes ?? []), /from other sites/, 'only a page type is read');
 });

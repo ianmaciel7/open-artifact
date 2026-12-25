@@ -513,6 +513,53 @@ export const MIGRATIONS: readonly Migration[] = [
       )`,
     ],
   },
+  {
+    version: 22,
+    name: 'artifact-chat',
+    statements: [
+      'CREATE TABLE artifact_chat_members (artifact_id TEXT NOT NULL, participant_id TEXT NOT NULL, alias TEXT NOT NULL, label TEXT NOT NULL, user_id TEXT NOT NULL, client_id TEXT NOT NULL, grant_id TEXT NOT NULL, disabled_at TEXT, PRIMARY KEY (artifact_id, participant_id), UNIQUE (artifact_id, user_id, grant_id))',
+      'CREATE UNIQUE INDEX artifact_chat_alias ON artifact_chat_members (artifact_id, alias COLLATE NOCASE) WHERE disabled_at IS NULL',
+      'CREATE TABLE artifact_chat_messages (id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, thread_id TEXT NOT NULL, reply_to TEXT, sender_id TEXT NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL, text TEXT NOT NULL, sent_at TEXT NOT NULL, UNIQUE (artifact_id, sender_id, request_id))',
+      'CREATE TABLE artifact_chat_deliveries (message_id TEXT NOT NULL, recipient_id TEXT NOT NULL, ack_at TEXT, PRIMARY KEY (message_id, recipient_id))',
+      'CREATE INDEX artifact_chat_pending ON artifact_chat_deliveries (recipient_id, message_id) WHERE ack_at IS NULL',
+    ],
+  },
+  {
+    version: 23,
+    name: 'trash-purge-claims',
+    // A permanent deletion claims the trashed artifact first (`Catalog.claimPurge`): while `purge_claim` is set a
+    // restore is refused (409), so a restore during a purge, the trash's timer or Empty trash never loses an
+    // artifact that was put back. `purge_claimed_at` lets a later deletion take over a claim that failed or stalled.
+    statements: ['ALTER TABLE artifacts ADD COLUMN purge_claim TEXT', 'ALTER TABLE artifacts ADD COLUMN purge_claimed_at TEXT'],
+  },
+  {
+    version: 24,
+    name: 'archive-import-ttl',
+    // When a private archive import was claimed (a pending claim older than its TTL may be taken over by a retry with
+    // the same key) and when its artifact was committed (a durable receipt: the key never makes a second artifact,
+    // even after the first is deleted). Claims from before this migration read as expired pending or as committed by
+    // their artifact row.
+    statements: [
+      'ALTER TABLE archive_import_requests ADD COLUMN claimed_at TEXT',
+      'ALTER TABLE archive_import_requests ADD COLUMN committed_at TEXT',
+    ],
+  },
+  {
+    version: 25,
+    name: 'folder-instructions',
+    // The folder owner's text for every artifact in a folder. A new column, null for every folder there is: an earlier
+    // release reads and writes folders as before and leaves it alone, so going back needs no change here.
+    statements: ['ALTER TABLE folders ADD COLUMN instructions TEXT'],
+  },
+  {
+    version: 26,
+    name: 'folder-notes',
+    // The hand-off notes of a folder, the newest (highest `seq`) being the current one; `text` null: cleared then. A new
+    // table: an earlier release does not know it, and only leaves a deleted folder's rows behind (no id is used twice).
+    statements: [
+      'CREATE TABLE folder_notes (id TEXT PRIMARY KEY, folder_id TEXT NOT NULL, seq INTEGER NOT NULL, text TEXT, author_user TEXT NOT NULL, agent TEXT, via TEXT NOT NULL, written_at TEXT NOT NULL, UNIQUE (folder_id, seq))',
+    ],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

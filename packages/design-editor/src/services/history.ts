@@ -1,23 +1,29 @@
 /**
  * Version history of the design: the Design adapter of the shared history
  * controller (`@openartifactsai/editor-kit`, history.ts). A preview of a version is its
- * canvas.json and its artboards' files (drawn by `HistoryPreview`). One
+ * canvas.json and its artboards' files (drawn by `HistoryPreview`, alone or
+ * beside another version). One
  * artboard can be restored on its own, with its place on the canvas when
  * it is no longer there.
  */
 
 import { normalizeCanvas, type Canvas } from '@openartifactsai/design-core';
-import { useCapability } from '@openartifactsai/runtime';
+import { useCapability, type FileListing, type HistoryCapability } from '@openartifactsai/runtime';
 import { toast } from '@openartifactsai/ui';
 import { createHistory } from '@openartifactsai/editor-kit';
 import { useDocument } from '../state/document.ts';
-import { artifactPath, session } from './session.ts';
+import { artifactPath } from './session.ts';
 import { settle } from './sync.ts';
 
 /** A version loaded for preview. */
 export interface VersionPreview {
   n: number;
   canvas: Canvas;
+  /** Every file it had, as one text: another one when the newest version grew. */
+  state: string;
+  /** The same of what its artboards draw with: styles, fonts, pictures (`parts`: and one another). */
+  assets: string;
+  parts: string;
   /** Artboard sources by project path. */
   boards: Record<string, string>;
 }
@@ -29,19 +35,31 @@ export const designHistory = createHistory<VersionPreview>({
   // Edits not written yet go out first: a restore must not be overwritten by them.
   settle,
   async loadPreview(history, n) {
-    const files = await history.files(n);
-    const canvasText = files['project/canvas.json'] ? await history.read(n, 'project/canvas.json') : null;
-    const canvas = normalizeCanvas(canvasText ? JSON.parse(canvasText) : {});
-    // Artboards on the canvas of that version (their sources load in parallel).
-    const paths = Object.keys(canvas.boards).filter((path) => files[artifactPath(path)]);
-    const texts = await Promise.all(paths.map((path) => history.read(n, artifactPath(path)).catch(() => null)));
-    const boards: Record<string, string> = {};
-    paths.forEach((path, i) => {
-      if (texts[i] != null) boards[path] = texts[i]!;
-    });
-    return { n, canvas, boards };
+    // The newest version can grow while it is read: then it is read again, so its parts belong together.
+    // One still growing, or with a file that cannot be read, on the third try is not shown.
+    for (let tries = 1; ; tries++) {
+      const files = await history.files(n);
+      const preview = await readVersion(history, n, files).catch((error: unknown) => (tries < 3 ? null : Promise.reject(error)));
+      const state = JSON.stringify(await history.files(n));
+      if (preview && state === preview.state) return preview;
+      if (tries >= 3) throw new Error('it kept changing while it was read');
+    }
   },
 });
+
+async function readVersion(history: HistoryCapability, n: number, files: FileListing): Promise<VersionPreview> {
+  const canvasText = files['project/canvas.json'] ? await history.read(n, 'project/canvas.json') : null;
+  const canvas = normalizeCanvas(canvasText ? JSON.parse(canvasText) : {});
+  // Artboards on the canvas of that version (their sources load in parallel).
+  const paths = Object.keys(canvas.boards).filter((path) => files[artifactPath(path)]);
+  const texts = await Promise.all(paths.map((path) => history.read(n, artifactPath(path))));
+  const boards: Record<string, string> = {};
+  paths.forEach((path, i) => {
+    boards[path] = texts[i]!;
+  });
+  const drawn = Object.entries(files).filter(([path]) => path.startsWith('project/') && path !== 'project/canvas.json');
+  return { n, state: JSON.stringify(files), assets: JSON.stringify(drawn.filter(([path]) => !path.endsWith('.dc.html'))), parts: JSON.stringify(drawn), canvas, boards };
+}
 
 /** The history store. */
 export const useHistory = designHistory.store;
@@ -59,19 +77,14 @@ export async function startHistory(): Promise<void> {
   designHistory.start(await useCapability('history'));
 }
 
-/** Reads another artboard of the previewed version (`<dc-import>`), else the current one. */
-export async function previewSource(path: string): Promise<string> {
-  const preview = useHistory.getState().preview;
+/**
+ * Reads an artboard's source as version `n` left it (`<dc-import>`). One that version did not have is an error, as it
+ * was then: the current file never stands in for it.
+ */
+export async function versionSource(n: number, path: string): Promise<string> {
   const history = historyCapability();
-  if (preview?.boards[path] != null) return preview.boards[path]!;
-  if (preview && history) {
-    try {
-      return await history.read(preview.n, artifactPath(path));
-    } catch {
-      // Not in that version: the current file, if any.
-    }
-  }
-  return session().artifact.readText(artifactPath(path));
+  if (!history) throw new Error('The version history is not available.');
+  return history.read(n, artifactPath(path));
 }
 
 /**

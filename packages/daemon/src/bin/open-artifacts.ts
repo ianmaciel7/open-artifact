@@ -28,7 +28,9 @@
  *   open-artifacts publish <id|folder> [--remote <name>]  publish an artifact (a folder not added yet is added first); unpublish <id> takes it off
  *   open-artifacts site list | status | add <url> | remove | default | login | logout | enable | disable   the sites (cli-share.ts)
  *   open-artifacts share <id> --site <site> [...] | --update | --status | --stop [--site <site>]   shares on any site (cli-share.ts)
- *   open-artifacts folder list | show | create | rename | describe | home | follow | move | delete | share   library folders (cli-folders.ts)
+ *   open-artifacts folder list | show | create | rename | describe | home | follow | note | move | delete | share   library folders (cli-folders.ts)
+ *   open-artifacts trash empty [--site <site>] [--dry-run | --confirm] [--json]   Empty trash on a site (cli-trash.ts)
+ *   open-artifacts history <page folder> [--all] [--json] | show <n> <path> | restore <n> [path…]   a page's versions (cli-history.ts)
  *   open-artifacts --version | -v                         print this runtime's version (as the single-file executable does)
  */
 
@@ -47,6 +49,7 @@ import { addUserProfile, listProfiles, removeProfile } from '../harness-profiles
 import { hookDialectOf } from '../hook-dialects.ts';
 import { extractHookReply } from '../hook-reply.ts';
 import { clientShowsApps } from '../mcp-app.ts';
+import { mayResend, neverSent, unknownResult } from '../mcp-resend.ts';
 import { relaySamplingStream, samplingOf } from '../models/mcp-sampling.ts';
 import { files, openArtifactsHome } from '../paths.ts';
 import { remoteRemovedText, remoteStatusText } from '../remote-status.ts';
@@ -62,6 +65,8 @@ import { runtimeCommand } from '../cli-runtime.ts';
 import { agentsCommand } from '../agent-apps/cli.ts';
 import { accountCommand, shareCommand, siteCommand, type ShareCommandIo } from '../cli-share.ts';
 import { folderCommand } from '../cli-folders.ts';
+import { trashCommand } from '../cli-trash.ts';
+import { historyCommand } from '../cli-history.ts';
 import { doctorText, runDoctor } from '../doctor.ts';
 import { DOCTOR_CHECKS } from '../doctor-checks.ts';
 import { runStdioBridge } from '../stdio-bridge.ts';
@@ -198,16 +203,28 @@ open-artifacts share <id|url> --stop --keep-in-folders | --own-link on|off [--si
 open-artifacts folder list | show <id> | create <name> [--in <folder>] [--description <text>] [--project [<dir>]]
                      [--session <id> --harness <app>] [--follow off|suggest|auto] [<artifact>…]   library folders
 open-artifacts folder rename <id> <name> | describe <id> <text> | home <id> <artifact>|none | follow <id> off|suggest|auto
+open-artifacts folder ref <id> <artifact> [--role <role>] [--at <n>] | unref <id> <artifact>…   artifacts it points to
+open-artifacts folder checkpoint <id> --next <text> [--decision <text>]… [--question <text>]… [--source <artifact>]… | --clear
+open-artifacts folder handoff <id>   the checkpoint as a summary for whoever picks the work up next
+open-artifacts folder note <folder> [--all] [--site <site>]   the hand-off note of a folder on a site (its id or address
+                                                     there), with who wrote it; the checkpoint above stays on this computer
+open-artifacts folder note <folder> <text>|--file <path>|--clear --follows <note id>|none [--site <site>]   write it over
+                                                     the one you read; refused, showing it, when another is there by now
 open-artifacts folder move <folder|artifact> <folder>|top [--yes] [--publish] | delete <id> [--up]
 open-artifacts folder suggestions <id> | dismiss <id> <artifact>…   its source's artifacts suggested for it
 open-artifacts folder share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes]
                      | --status | --stop | --exclude|--include <item>… [--site <site>]   share a folder on a site: one link
+open-artifacts trash empty [--site <site>] [--dry-run | --confirm] [--json]   Empty trash on a site: --dry-run lists what
+                                                     would go; --confirm deletes exactly that for good (cannot be undone)
+open-artifacts history <page folder> [--all] [--json]   a page's versions, newest first (each publish keeps one)
+open-artifacts history <page folder> show <n> <path> | restore <n> [path…]   a file as version n left it; bring it back
+                                                     (a version of its own; the page's data under db/ stays as it is)
 open-artifacts --version | -v                         print this runtime's version
 publish, unpublish and remote add / remove / default / auto are the person's decisions: run inside an agent's session,
 they are refused, and the agent asks the person instead (so are harness add / remove, runtime update / pin / policy,
 types enable / disable / trust / untrust / install / update / uninstall, agents, except list, guide and skill list,
 account login, site add / remove / default / login / logout / enable / disable, share, except --status, --refresh and
-share list, folder share, except --status, and folder follow auto). Inside an agent's session, what is filed in a
+share list, folder share, except --status, folder follow auto, and trash empty, except --dry-run). Inside an agent's session, what is filed in a
 shared folder waits there, not sent, for the person.`;
 
 /** Takes `--name <value>` out of the arguments. */
@@ -324,7 +341,7 @@ function toolJson(command: string, sub: string | undefined): string | undefined 
 async function tool(name: string, json: string | undefined): Promise<void> {
   let args: Record<string, unknown>;
   try {
-    args = json ? (JSON.parse(json) as Record<string, unknown>) : {};
+    args = json === undefined ? {} : (JSON.parse(json) as Record<string, unknown>);
   } catch {
     // `{action:list,scope:types}`: what Windows PowerShell 5.1 and cmd pass on of '{"action":"list","scope":"types"}'.
     if (json && /^\s*[{[]/.test(json) && !json.includes('"')) {
@@ -332,6 +349,7 @@ async function tool(name: string, json: string | undefined): Promise<void> {
     }
     die(`${name}: the argument is JSON, like '{"action": "list", "scope": "types"}' (or --file <path>, or - for stdin)`);
   }
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) die(`${name}: the argument is a JSON object, like '{"action": "list", "scope": "types"}'`);
   const who = caller();
   const state = await ensureDaemon();
   const result = await api<ToolCallResult>(state, 'tools.call', { name, arguments: args, caller: who });
@@ -536,14 +554,29 @@ async function mcpBridge(): Promise<void> {
     // A request of revision 2026-07-28 carries its revision, method and name in headers too, which the daemon checks.
     const asMcp = message as McpMessage;
     const modern = requestEra(asMcp, MCP_PROTOCOL_VERSIONS).era === 'modern' ? { ...modernRequestHeaders(asMcp), Accept: 'application/json, text/event-stream' } : {};
+    // A request whose answer was lost is sent once more, but a tool call only when it never reached the daemon: once
+    // it did, it may have run, and a second one would run it twice (mcp-resend.ts).
+    const resend = mayResend(message);
+    const unknown = (): void => {
+      if (message.id !== undefined) write(JSON.stringify(unknownResult(message.id)));
+    };
     for (let attempt = 0; attempt < 2; attempt++) {
+      let response: Response;
       try {
-        const response = await fetch(`${state.url}/mcp`, { method: 'POST', headers: { ...headers(), ...modern }, body: JSON.stringify(message) });
-        if (response.status === 401 && attempt === 0) {
-          // The daemon restarted with a new token (e.g. after idle exit); refresh once and retry.
-          state = await ensureDaemon();
-          continue;
-        }
+        response = await fetch(`${state.url}/mcp`, { method: 'POST', headers: { ...headers(), ...modern }, body: JSON.stringify(message) });
+      } catch (error) {
+        if (!resend && !neverSent(error)) return unknown();
+        state = await ensureDaemon();
+        continue;
+      }
+      if (response.status === 401 && attempt === 0) {
+        // The daemon restarted with a new token (e.g. after idle exit): it refused the request before running it.
+        // Refresh once and retry.
+        await response.body?.cancel().catch(() => undefined);
+        state = await ensureDaemon();
+        continue;
+      }
+      try {
         if (response.status === 202) return;
         if (message.method === 'initialize' && initialize) startSampling(response.headers.get('mcp-session-id'));
         let text = await response.text();
@@ -565,6 +598,8 @@ async function mcpBridge(): Promise<void> {
         if (text) write(text.replace(/\n/g, ' '));
         return;
       } catch {
+        // The daemon answered, and the answer broke off.
+        if (!resend) return unknown();
         state = await ensureDaemon();
       }
     }
@@ -943,6 +978,8 @@ function shareIo(): ShareCommandIo {
           ...(typeof answer.fix === 'string' ? { fix: answer.fix } : {}),
           // A move into or out of a shared folder: what it changes, for the person to confirm.
           ...((answer as { preview?: unknown }).preview !== undefined ? { preview: (answer as { preview?: unknown }).preview } : {}),
+          // A hand-off note written over another one: the one there now.
+          ...((answer as { current?: unknown }).current !== undefined ? { current: (answer as { current?: unknown }).current } : {}),
         });
       }
       return answer;
@@ -1450,6 +1487,15 @@ async function main(): Promise<void> {
     case 'folder':
     case 'folders':
       return folderCommand(sub, { ...shareIo(), agent: AGENT ? { harness: AGENT.harness, session: AGENT.session } : null, cwd: process.cwd() }).catch(shareFailed);
+    case 'trash':
+      return trashCommand(sub, shareIo()).catch(shareFailed);
+    case 'history': {
+      const result = historyCommand(sub === undefined ? argv : [sub, ...argv]);
+      if (result.code) die(result.out);
+      // A warning is not a failure (a restore that happened, whose staging folder is left): stderr, exit 0.
+      if (result.warning) process.stderr.write(`Warning: ${result.warning}\n`);
+      return out(result.out);
+    }
     case 'publish':
       return publish(sub);
     case 'import':

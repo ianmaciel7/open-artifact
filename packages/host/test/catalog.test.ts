@@ -422,7 +422,7 @@ test('migration 11 starts outbox ids after the largest one there', async () => {
   try {
     await migrate(old, MIGRATIONS.filter((m) => m.version < 11));
     for (const id of [3, 7]) await old.run("INSERT INTO outbox (id, artifact_id, to_user, kind, payload_json, created_at) VALUES (?, 'art_x', 'usr_x', 'files', 'null', '2026-01-01T00:00:00.000Z')", [id]);
-    assert.deepEqual(await migrate(old), [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    assert.deepEqual(await migrate(old), [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
     const next = await new Catalog(old, { signingKeys: KEYS }).appendOutbox({ artifactId: 'art_x', toUser: 'usr_x', kind: 'files', payload: null });
     assert.equal(next.id, 8);
   } finally {
@@ -518,6 +518,46 @@ test('requests: a computer that does not report leaves no row behind; one that d
   assert.deepEqual(await catalog.requestsOf(art), []);
 });
 
+// 2026-12-23 (#134): a project's overview counts what its artifacts sent to the owner's agent. `requestsOf` deletes the
+// rows past their time as it reads; the count is a read only, and counts what `requestsOf` would list.
+test('requests: counted for many artifacts in one read, as requestsOf lists them, without writing', async () => {
+  const me = await owner('Counted');
+  const busy = (await catalog.createArtifact({ type: 'whiteboard', title: 'Busy', ownerUser: me })).id;
+  const quiet = (await catalog.createArtifact({ type: 'whiteboard', title: 'Quiet', ownerUser: me })).id;
+  const first = await catalog.appendOutbox({ artifactId: busy, toUser: me, kind: 'wake', payload: { requests: [{ id: 'c1', text: 'One' }, { id: 'c2', text: 'Two' }], threads: [{ id: 'ct' }] } });
+  await catalog.appendOutbox({ artifactId: busy, toUser: me, kind: 'wake', payload: { requests: [{ id: 'c3', text: 'Three' }] } });
+  await catalog.claimOutbox(first.id, me, 'mcp');
+  const zeros = { waiting: 0, drafted: 0, taken: 0, done: 0, stopped: 0, failed: 0 };
+  const rows = async (): Promise<number> => (await driver.all('SELECT 1 FROM request_states WHERE artifact_id = ?', [busy])).length;
+
+  // No write of any kind while counting.
+  const writes: string[] = [];
+  const { run, batch } = driver;
+  driver.run = async (sql, params) => (writes.push(sql), run.call(driver, sql, params));
+  driver.batch = async (statements) => (writes.push(...statements.map((s) => s.sql)), batch.call(driver, statements));
+  try {
+    const counted = await catalog.requestCountsOf([busy, quiet, busy, 'art_0000000000nothere0000']);
+    assert.deepEqual([...counted.keys()], [busy, quiet, 'art_0000000000nothere0000'], 'each artifact once, in the order asked');
+    assert.deepEqual(counted.get(busy), { ...zeros, taken: 3, waiting: 1 });
+    assert.deepEqual(counted.get(quiet), zeros);
+    assert.deepEqual(counted.get('art_0000000000nothere0000'), zeros);
+    assert.deepEqual(await catalog.requestCountsOf([]), new Map());
+
+    // Past its time a row is no longer counted, and the count leaves it where it is.
+    advance(2 * HOUR + 1);
+    assert.deepEqual((await catalog.requestCountsOf([busy])).get(busy), { ...zeros, waiting: 1 });
+    assert.deepEqual(writes, []);
+  } finally {
+    driver.run = run;
+    driver.batch = batch;
+  }
+  assert.equal(await rows(), 4, 'the count deleted nothing');
+  // requestsOf lists the same, and drops what is past its time.
+  assert.deepEqual((await catalog.requestsOf(busy)).map((r) => `${r.id} ${r.state}`), ['c3 waiting']);
+  assert.equal(await rows(), 1);
+  await assert.rejects(catalog.requestCountsOf(Array.from({ length: 51 }, (_, i) => `art_${String(i).padStart(22, '0')}`)), /at most 50/);
+});
+
 test('outbox: wakes an MCP connection takes as events, in one claim, are its log in the order it took them', async () => {
   const me = await owner('Events');
   const store = new McpStore(catalog, () => clock);
@@ -554,6 +594,36 @@ test('outbox: wakes an MCP connection takes as events, in one claim, are its log
   assert.equal(await store.olderWakesAfter('tok_a', { seq, id: mine.id }, new Date(clock.getTime() - 500).toISOString()), true);
   assert.equal(await store.olderWakesAfter('tok_a', { seq: seq2, id: early.id }, clock.toISOString()), false);
   assert.equal(await store.eventsSeqNow(), seq2);
+});
+
+test('mcp_seen: a read confirms its file list only over the record it started from', async () => {
+  const me = await owner('Seen');
+  const store = new McpStore(catalog, () => clock);
+  const art = (await catalog.createArtifact({ type: 'whiteboard', title: 'Seen once', ownerUser: me })).id;
+  const none = await store.seenRecord('tok_s', art);
+  assert.deepEqual(none, { raw: null, files: null });
+  assert.equal(await store.sawForRead('tok_s', art, { a: '1' }, none), 'tracked');
+  // Another call recorded first: a read that started with no record, or with an older one, leaves it.
+  assert.equal(await store.sawForRead('tok_s', art, { a: '0' }, none), 'superseded');
+  const first = await store.seenRecord('tok_s', art);
+  await store.saw('tok_s', art, { a: '3' });
+  assert.equal(await store.sawForRead('tok_s', art, { a: '2' }, first), 'superseded');
+  assert.deepEqual(await store.seen('tok_s', art), { a: '3' });
+  // From the current record it is written; another token's record is its own.
+  await store.saw('tok_t', art, { a: '3' });
+  const current = await store.seenRecord('tok_s', art);
+  assert.equal(await store.sawForRead('tok_s', art, { a: '4', b: '1' }, current), 'tracked');
+  assert.deepEqual(await store.seen('tok_s', art), { a: '4', b: '1' });
+  assert.deepEqual(await store.seen('tok_t', art), { a: '3' });
+  // A record that cannot be read is replaced, and one deleted meanwhile does not come back.
+  await catalog.driver.run('UPDATE mcp_seen SET files_json = ? WHERE token_id = ?', ['not json', 'tok_s']);
+  const broken = await store.seenRecord('tok_s', art);
+  assert.deepEqual(broken, { raw: 'not json', files: null });
+  assert.equal(await store.sawForRead('tok_s', art, { a: '5' }, broken), 'tracked');
+  const last = await store.seenRecord('tok_s', art);
+  await catalog.driver.run('DELETE FROM mcp_seen WHERE token_id = ?', ['tok_s']);
+  assert.equal(await store.sawForRead('tok_s', art, { a: '6' }, last), 'superseded');
+  assert.equal(await store.seen('tok_s', art), null);
 });
 
 test('outbox: a webhook subscription reserves wakes, confirms, declines and gives them back; one delivery at a time', async () => {

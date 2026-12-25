@@ -90,7 +90,7 @@ Set `clip-path: polygon(...)` on a `<div>`, `<img>` or `<x-shape>` in inline sty
 | Inspect selection | `Artifact {action: "call", url, name: "context"}` | `open-artifacts context <root>` |
 
 ### Key rules for agents
-1. Check for an existing `design-system` before picking fonts/colors; if installing one, copy its `tokens.json` and referenced assets/fonts into `project/ds/<folder>/` and declare tokens in `project/deck.css`.
+1. Check for an existing `design-system` before picking fonts/colors; if installing one, copy its `tokens.json` and referenced assets/fonts into `project/ds/<folder>/` and declare tokens in `project/deck.css`. `check` warns when a `designSystems` record has no `project/ds/<folder>/tokens.json`, or a `project/ds/<folder>/` copy has no record: the editor's colour menus, text styles and Theme panel offer a system only when both are there.
 2. Write `project/deck.json`, `project/deck.css`, and the cover slide first, then stream remaining slides (at most 3 slides per turn) so the user watches them arrive live.
 3. Never use external `http(s)` image URLs or `data:` URIs—upload images/videos/fonts via `upload` and reference `/_blob/<id>` (or `project/ds/<folder>/...`).
 4. Always run `check` after writing and fix all errors, warnings, layout findings, and dropped styles.

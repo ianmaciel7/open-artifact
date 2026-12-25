@@ -40,8 +40,11 @@ export interface AppServices {
   refreshAccessMany?(artifactIds: string[]): Promise<void>;
   /** A known type's title, or null when the type is not installed. */
   typeInfo(type: string): { title: string } | null;
-  /** The artifact's folder as a zip; `HEAD` answers the same headers (or 413 for a folder too big to zip) without zipping. */
-  archive(artifactId: string, method: 'GET' | 'HEAD'): Promise<Response>;
+  /**
+   * The artifact's folder as a zip; `HEAD` answers the same headers (or 413 for a folder too big to zip) without zipping.
+   * `forOthers`: it goes to someone who is not the owner, so the owner's Dev panel notes stay out (`withoutDevNotes`).
+   */
+  archive(artifactId: string, method: 'GET' | 'HEAD', options?: { forOthers?: boolean }): Promise<Response>;
   /**
    * Unpacks an uploaded archive into the new artifact's folder; answers its type and a title. Refuses (with an
    * `OpenArtifactsError` or the type server's `HttpError`) anything that is not an artifact archive.

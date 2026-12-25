@@ -36,6 +36,7 @@ import { installVitals, mark, takePrefetch, type Phase } from './preboot.ts';
 import { filesChanged, openExternal, renameInPage, toHost } from './bridge.ts';
 import { hostPickThumbnail, hostRename } from './details-host.ts';
 import { useShell, type WebShareState } from './store.ts';
+import { forgetLibrary } from './library-list.ts';
 import { onSampleUsed } from './usage-actions.ts';
 import { selectionLink, shareFragment } from './place.ts';
 import { refreshShares, showSnapshotProgress } from './share-actions.ts';
@@ -193,24 +194,21 @@ export function frameShown(): void {
   markPhase('oa:frame-ready');
 }
 
+let artifactRefreshGeneration = 0;
+
 /** Reloads the artifact's library record. */
 export async function refreshArtifact(): Promise<void> {
   try {
-    const artifact = await api.artifact(bootOf().id);
+    const id = bootOf().id;
+    const generation = ++artifactRefreshGeneration;
+    const artifact = await api.artifact(id);
+    // An event may start a newer read before an older response reaches this tab.
+    if (generation !== artifactRefreshGeneration || useShell.getState().boot?.id !== id) return;
     useShell.getState().setArtifact(artifact);
     // Where the host says this tab's requests stand, read whole: what an event missed (a reload, a reconnect) is here.
     followSent(artifact.requests);
   } catch {
     // Keep what we had: the bar still works on the boot.
-  }
-}
-
-/** Loads every artifact for Switch artifact. */
-export async function loadLibrary(): Promise<void> {
-  try {
-    useShell.getState().setLibrary(await api.artifacts());
-  } catch {
-    if (!useShell.getState().library) useShell.getState().setLibrary([]);
   }
 }
 
@@ -1052,7 +1050,8 @@ function logHandOver(shown: string, delivery: SentMessage['delivery'], id?: stri
  * request and take-over prompt): for a session it is sent first, so it waits for the artifact and is delivered as the
  * session gets it; a new session starts with it. `shown` is what the pane's log says was sent. `move`: the artifact has
  * an owner session and leaves it; it moves first, so what is written goes to the session picked, not the one it
- * leaves. The pane then shows the new owner, beside the page where there is room. Resolves an error to show, or `null`.
+ * leaves. The pane then shows the new owner, beside the page where there is room (a Dev panel the person opened
+ * meanwhile has it, and stays). Resolves an error to show, or `null`.
  */
 export async function handOver(to: HandOverTo, text: string | null, shown?: string, move = false): Promise<string | null> {
   const store = useShell.getState();
@@ -1091,7 +1090,8 @@ export async function handOver(to: HandOverTo, text: string | null, shown?: stri
   } catch (error) {
     return t('adapter' in to ? 'couldNotStart' : 'couldNotAssign', { app: to.label, error: errorText(error) });
   }
-  if (!useShell.getState().barHidden && window.innerWidth >= ASK_BESIDE_MIN) useShell.getState().setAskOpen(true);
+  const now = useShell.getState();
+  if (!now.barHidden && !now.report.dev?.open && window.innerWidth >= ASK_BESIDE_MIN) now.setAskOpen(true);
   return null;
 }
 
@@ -1158,7 +1158,7 @@ export function startEvents(): () => void {
     if (!boot) return;
     switch (event.type) {
       case 'artifacts/changed':
-        useShell.getState().setLibrary(null);
+        forgetLibrary();
         if (event.id !== boot.id) return;
         void refreshArtifact();
         // Handed to a session and written since: the page takes the empty state's place.

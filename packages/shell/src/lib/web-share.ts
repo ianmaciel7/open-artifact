@@ -77,11 +77,12 @@ export function progressText(progress: WebShareProgress): Said {
   }
 }
 
-/** What a first share leaves out, one sentence per kind (history, comments, the agent's session, hidden files, names). */
+/** What a first share leaves out, one sentence per kind (history, comments, the Dev panel's notes, the agent's session, hidden files, names). */
 export function leftOutLines(left: WebShareLeftOut): Said[] {
   const lines: Said[] = [];
   if (left.history) lines.push({ key: left.history === 1 ? 'wsLeftHistoryOne' : 'wsLeftHistory', vars: { count: left.history } });
   if (left.comments) lines.push({ key: 'wsLeftComments' });
+  if (left.notes) lines.push({ key: 'wsLeftNotes' });
   if (left.agent) lines.push({ key: 'wsLeftAgent' });
   if (left.hidden) lines.push({ key: left.hidden === 1 ? 'wsLeftHiddenOne' : 'wsLeftHidden', vars: { count: left.hidden } });
   if (left.unservable.length) {

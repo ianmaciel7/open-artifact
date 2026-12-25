@@ -289,6 +289,16 @@ describe('the page report (chrome protocol)', async () => {
     assert.equal(normalizeReport({ saved: 'lost' }).saved, undefined);
   });
 
+  it('keeps the Dev panel’s report only as `{open, window, waiting}`: the bar’s Dev button is drawn from it and from nothing else', () => {
+    assert.deepEqual(normalizeReport({ dev: { open: false } }), { dev: { open: false } });
+    assert.deepEqual(normalizeReport({ dev: { open: false, waiting: 3 } }), { dev: { open: false, waiting: 3 } });
+    for (const waiting of [0, -1, 1.5, '3', NaN]) assert.deepEqual(normalizeReport({ dev: { open: false, waiting } }), { dev: { open: false } });
+    assert.deepEqual(normalizeReport({ dev: { open: false, window: `dev-${'a1'.repeat(10)}` } }), { dev: { open: false, window: `dev-${'a1'.repeat(10)}` } });
+    for (const window of [true, 1, '', '_top', 'dev-short', `dev-${'a'.repeat(21)}`, null]) assert.deepEqual(normalizeReport({ dev: { open: true, window } }), { dev: { open: true } });
+    assert.deepEqual(normalizeReport({ dev: { open: true, questions: ['never kept'], owner: true } }), { dev: { open: true } });
+    for (const dev of [true, 'open', 1, null, {}, { open: 'yes' }, []]) assert.equal('dev' in normalizeReport({ dev }), false, JSON.stringify(dev));
+  });
+
   it('shows save state: read-only always, saving only with save_now, a retry when save_now runs', () => {
     assert.equal(saveIndicator({ saved: 'readonly' }), 'readonly');
     assert.deepEqual(normalizeReport({ ready: false, saved: 'saved' }), { ready: false, saved: 'saved' });

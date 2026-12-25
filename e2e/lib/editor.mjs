@@ -673,7 +673,7 @@ function shellCase(ctx) {
       if (ctx.spec.type === 'design') {
         // The page declares its exports; the Shell draws them in its Export tab and sends export_format back.
         const last = await page.evaluate(`${reports}.at(-1).report`);
-        assert.deepEqual(last.formats?.map(f => f.format), ['png', 'jpeg', 'pdf', 'html'], JSON.stringify(last));
+        assert.deepEqual(last.formats?.map(f => f.format), ['png', 'jpeg', 'pdf', 'svg', 'html'], JSON.stringify(last));
         assert.deepEqual(last.formats.find(f => f.format === 'pdf').variants.map(v => v.id), ['current', 'all'], JSON.stringify(last));
         // Nothing is selected, so "Selected artboard" is not offered now; an unknown format never is.
         for (const [request, format, variant] of [['e2eSelectedArtboard01', 'pdf', 'current'], ['e2eUnknownFormat0001', 'pptx', undefined]]) {

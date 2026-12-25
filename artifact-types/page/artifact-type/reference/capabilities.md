@@ -292,4 +292,103 @@ On a site (a page published to a self-hosted Open Artifacts), `sample` runs with
 same dialog and kept in their browser. A viewer may have none, and a site may turn it off, where every call rejects
 `tools_unavailable`: treat `not_granted` and `tools_unavailable` as outcomes the page shows, not as bugs.
 
+## `dev`: the frame's Dev panel, not a capability of the page
+
+`{"dev": true}` in `capabilities` gives the page nothing: `use('dev')` resolves to `null`. It turns on the Dev panel of
+the page's frame for this artifact. The artifact's owner then gets a Dev button in the top bar; it lists the open
+questions of the `duvidas` collection (documents with a question `q` and no `answer`, by `order`, a number: without
+one it counts as 0). The other fields of a question:
+
+| Field | Format |
+| --- | --- |
+| `q` | the question, text that is not blank |
+| `why` | text: why you ask |
+| `options` | a list of texts, the ready answers |
+| `rec` | the recommended option as a **number, its place in `options` starting at 0** (`0` is the first). A text, a number out of range, or an `options` list holding anything but text shows no recommendation, with no error |
+| `conf` | `certo` (sure), `provavel` (likely) or `chute` (a guess), written exactly so, without accents. Any other word shows nothing |
+
+An `answer` is text that is not blank, `true` or `false`, or a
+number (`0` included); a missing, `null`, blank, object or list `answer` leaves the question open. With `db` declared too, and where its rules
+let the owner write the document, the owner answers in the panel: a ready answer or their own words (up to 4000
+characters) are written as `answer`, with `answeredAt` (the server's clock, milliseconds), and nothing else changes; a
+question that changed since it was read is not written over. For something the owner only has to acknowledge, write the
+same document with `kind: "recado"` (`q` what you have to say, `why` its details, no `options`): the panel shows it as a
+message with three quick answers, and `answer` becomes `Pode seguir`, `Não` or `Depois`. Use it only when there is
+nothing to choose: `q` is one whole sentence that stands on its own, `why` what they may want to know first; read
+`answer` when you come back, and take `Não` and `Depois` as not to go on. Either closes the message, so keep what
+was answered `Depois` as a card in `fila`. On this computer the
+owner is whoever opens it. On a site only the owner gets it, and only while the artifact is private: not an editor, a
+viewer or a guest, and not the owner either while the artifact is public or shared by a link. A snapshot never shows
+it. Taking `dev` out of the declaration turns it off again.
+
+In the panel's Comentários tab, or right on the page, the owner writes what is wrong with it. Each note is one document of `dev_notes`; read
+them with `ArtifactData`, and say what became of each by updating the same document (the open panel shows it at once):
+
+| Field | Written by | Meaning |
+| --- | --- | --- |
+| `text`, `createdAt` | the panel | the owner's words, and when (milliseconds) |
+| `photos` | the panel | ids of the note's pictures, among the artifact's assets (the file is `_blobs/<id>`); only with `assets` declared |
+| `place` | the panel | only when it was written on the page: `{path, x, y, label, detail}`, the element's CSS selector (empty when it has none), the point in it (0 to 1), its name and its size |
+| `status` | the panel: `"new"`; then you | `"seen"` once you read it, `"fixing"` while you work on it, `"fixed"` when it is done (it moves to the history) |
+| `understood` | you | one line: how you read the note |
+| `done` | you | what you did, how to check it and whether it is live |
+| `statusAt` | you | when you last changed the status (milliseconds) |
+
+A note is the owner's: never change `text`, and never delete one. The tab needs `db`; without it, or where the rules do
+not let the owner write `dev_notes`, it shows no field. Whatever the rules say, only the owner's level reads or writes
+`dev_notes` through the page's `db`; the page's own script still acts as the owner while the owner has it open, so never
+make the page write there.
+
+### Andamento: your work, and when you last read
+
+The Andamento tab shows what you are doing. It only reads: you keep it, with `ArtifactData`. One piece of work is one
+document of `andamento`:
+
+| Field | Format |
+| --- | --- |
+| `title` | text, not blank; past 300 characters it is cut |
+| `status` | `voce` (waits for the owner), `fazendo` (being done), `fila` (queued) or `feito` (done). A card without a title or with another word is not shown |
+| `detail` | text; past 2000 characters it is cut; line breaks are kept |
+| `who` | text, the agent that has it; past 100 characters it is cut |
+| `updatedAt` | a number, milliseconds since 1970 (a date written as text counts as none) |
+| `order` | a number; without one, 0 |
+
+The groups show in that order of `status`, each by `order` then id, five cards before "Ver mais", 200 at most in all, so `feito` cards are the first left out.
+The Plano tab draws these same cards and the questions as one path, and shows a card's `detail` as your draft of what
+you understood. There is nothing more to write for it.
+`meta/leitura` says when an agent last read what the owner wrote: `{"at": <milliseconds>, "by": "<agent>"}`, `at` a
+number. To write it, whether or not it is there yet:
+
+```json
+ArtifactData {"action": "set", "url": "<url>", "path": "meta/leitura", "data": {"at": 1798000000000, "by": "Agent"}, "if_match": "*"}
+```
+
+### How to work with the owner in the panel
+
+- **Ask only at a real fork**, where the owner alone can decide. Never ask what you can read yourself. In `why`, say
+  the reason and whether it holds up the work; give `conf`, and `rec` when the question has `options`. `q` is a
+  whole sentence with no acronym or issue number, and `why` starts with what the choice changes for them. For a choice that can be undone, `why`
+  also says "if you do not answer, I will do X"; deleting, sharing or spending always needs a fresh yes.
+- **When you come back,** read the new answers and notes and the cards in `fazendo`, check that what they say still
+  holds, write `meta/leitura`, and say in 2 or 3 lines the last thing you verified and the next step.
+- **A fix says how to check it.** A note's `done`, and the `detail` of its card, say what changed, where to see it
+  ("open X, press Y, Z should happen") and whether it is live, or not yet and what is missing. They also say one of
+  three things: tested (how), only read the code, or not tested.
+- **Theirs to accept.** A note still goes to `fixed`, its `done` saying how to check it; the card of a fix they can
+  try waits in `voce` until they have checked it, and only then moves to `feito`.
+- **Several requests in one message or note:** one card each in `andamento`, with their words in `detail`, then a
+  numbered list of what you heard; small, clear changes that fit in one go are all done now. A note that is an idea
+  and not a fault gets a `fila` card, and its `understood` says so.
+- **One card in `fazendo` for each agent.** Its title starts with a verb, and the first line of its `detail` is the
+  next step. Work that waits for the owner moves to `voce`.
+- **Three failed tries at the same fix:** stop, say what you know, and ask with options.
+- **A side idea is not lost:** make it a card in `fila` titled "Later (P2): …" (`P1`, `P2` or `P3`), and mention it
+  once, at the end. A `P1` comes next, and asks before it goes ahead of the card in `fazendo`; `P2` and `P3` wait
+  until the owner says. What they refused is not proposed again.
+- **Names.** A card's `title` says what changes for them, never only a number; `who` is a short name, the same every
+  time.
+- **"Where are we?"** Three lines: Now, Waiting for you, Changed since last time.
+- **No blame.** Never "overdue" or "you forgot"; after a mistake, say the cause (only one you know) and the fix. Give
+  a time as a range.
+
 Any other name is unknown here: `use()` resolves to `null`, and `publish` says so in its `notes`.

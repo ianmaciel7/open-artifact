@@ -19,15 +19,15 @@ Refused (`open-artifacts check` error): dot-prefixed segments (`.git`, `.env`…
 | `README.md` | the brand book | markdown: headings, lists, quotes, fences, pipe tables, images by relative path or `/_blob/<id>`. ≤200 KB. Any OTHER `*.md`/`*.mdx` outside `components/`, `archived/`, `api/` and `assets/` = a further SECTION in path order, titled by its first `#` heading or its name; ≤24 (more stay files, one `info` note). |
 | `tokens.json` | THE tokens | grammar below; ≤512 KB |
 | `manifest.json` | GENERATED catalogue | shape below; rewritten on every save and by `open-artifacts generate` |
-| `tokens.css`, `api/**` | GENERATED | `tokens.css` as compiled below; `api/` cards: Reading a design system |
-| `components/lib/*.js` | runtime libraries | listed in the index's `libraries[].file`. `libraries` names all previews load, React too: a listed `react`/`react-dom` 16–18 with no `file` loads from a version-pinned CDN build; any other must be here, listed `{"name","version","global","file"}`, else it never loads. Classic scripts, in order, before bundle.js; ≤2 MB each. |
-| `components/bundle.js` | ONE classic script | assigns `window.<namespace> = {…}`; reads `window.React`/`ReactDOM`; no `import`/`export` (error), no network; no literal `</script` / `<!--` (consumers inline it; warning). Line 1 may be `/* @ds-bundle: {"format":4,"namespace":"…","components":[{"name":"…"}]} */`: the component order; its `namespace` should match the index's (warning), and the index's wins. ≤6 MB. |
+| `tokens.css`, `api/**` | GENERATED | `tokens.css` as compiled below; `api/` cards: Reading a design system. Only card names are generated (`api/README.md`, `tokens.md`, `assets.md`, `icons.md`, `components/<Comp>.md`, `assets/<group>.md`): a stale fixed card is removed; a stale `components/<Comp>.md` or `assets/<group>.md` only when the previous `manifest.json` records it in `cards` and its SHA-256 is still that record's. Any other file under `api/` is kept as it is, and so is one at a card's name that no manifest records (an import's notes, a `-N` suffix never produced, a card a person edited, one from before `cards`) |
+| `components/lib/*.js` | runtime libraries | listed in the index's `libraries[].file`. `libraries` names all previews load, React too: a listed `react`/`react-dom` 16–18 with no `file` and an exact `version` loads from a version-pinned CDN build; any other must be here, listed `{"name","version","global","file"}`, else it never loads. Classic scripts, in order, before bundle.js; ≤2 MB each. |
+| `components/bundle.js` | ONE classic script | assigns `window.<namespace> = {…}`; reads `window.React`/`ReactDOM`; no static `import`/`export` (error; a dynamic `import()` is fine), no network; no literal `</script` / `<!--` (consumers inline it; warning). Line 1 may be `/* @ds-bundle: {"format":4,"namespace":"…","components":[{"name":"…"}]} */`: the component order; its `namespace` should match the index's (warning), and the index's wins. Must parse as JavaScript (error with its line; parsed, never run; when the parser fails for another reason, a warning that it could not be validated). ≤6 MB. |
 | `components/bundle.css` | optional stylesheet | loaded after tokens.css (`craft.md`: One source); ≤2 MB |
 | `components/index.d.ts` | types | documentation, not type-checked, not read by the page |
 | `components/<Comp>/<Comp>.d.ts` | its props | the Props tab and the `api/` card read `interface <Comp>Props` (else the first exported interface, else the function's parameter type literal); JSDoc on each prop is its description, `@default` its default. Not found: the declaration is shown as written. |
 | `components/<Comp>/preview.html` | live preview | see below; ≤256 KB |
 | `components/Cover/preview.html` | the COVER | a preview like any other, shown above the brand book on Overview, never listed as a component or given an `api/` card; brief: `cover.md` beside it |
-| `components/<Comp>/README.md` | guidelines | markdown in its Description (a leading `# <Comp>` is not repeated; first sentence, ≤280 chars = the manifest `summary`). Only this path — no `.mdx`, no nesting. ≤64 KB. |
+| `components/<Comp>/README.md` | guidelines | markdown in its Description (a leading `# <Comp>` is not repeated; the first sentence of its first paragraph of prose, ≤280 chars = the manifest `summary`: headings, front matter, comments, code blocks (fenced or indented), tables (outer pipes optional), image-only lines and link reference definitions are skipped, a link (inline, also with balanced parentheses in its address, or by reference) keeps its text, an image goes, code in backticks keeps its text as written, and a sentence does not end at `e.g.` or `i.e.`). Only this path — no `.mdx`, no nesting. ≤64 KB. |
 | `components/src/**` | sources | what the bundle was built from; ≤512 KB each |
 | `fonts/<file>` | font binaries — NOT assets | woff2/woff/ttf/otf/ttc (another extension: warning); listed in tokens.json `type.fonts[].file` (unlisted: kept, no `@font-face` in tokens.css; not flagged). |
 | `assets/<Group>/<file>` (deeper nesting fine) | anything | group = first folder (directly under assets/ ⇒ "Other"); images and SVG show as tiles, videos play in the details pane, and other files show as a file tile. `assets/<Group>/README.md` is the group's note. Pictures show only via `<img>` (no scripts; no `currentColor` — name a single-ink mark's ink in the group's README.md). |
@@ -59,7 +59,7 @@ the same with bytes outside `[A-Za-z0-9_./-]` written `~` + two hex; `<id>` from
 returned; `size` in bytes; `type` its media type (`open-artifacts upload --group` prints the record, its key and next
 steps). Prefer files: they travel with `project/` when a design installs the system; an upload lives in
 `<root>/_blobs/`. The page stores dropped media as uploads and keeps supporting documents at their project paths. A group's `order` lists names in tile
-order; `groups` orders the group keys. Encode group keys with the same UTF-8 byte rule as file keys and keep the display name in `name`. Leave `sections`, `blobs` and `docs` to the page (new index: `{}`, `{}`,
+order; `groups` orders the group keys. Encode group keys with the same UTF-8 byte rule as file keys and keep the display name in `name`. One path, one upload: records naming one path with different ids are a `check` error. Leave `sections`, `blobs` and `docs` to the page (new index: `{}`, `{}`,
 `{"readme":"project/README.md","sections":[]}`).
 
 An upload: `open-artifacts upload <root> <file> --group <Group>` (images, SVG, video, PDF, fonts; ≤20 MiB, SVG ≤2 MiB)
@@ -77,7 +77,7 @@ so. (`readme.md` in any case is read as the README.)
 
 ## Index fields (design-system.json)
 
-- `v` 3; `layout` `"files"` (else error); the marker `createdOnFiles` `{v, at}` or `convertedFrom` (none: error).
+- `v` 3; `layout` `"files"` (else error; a later `v` is a newer Open Artifacts' system: an error, the page opens it read-only and `generate` writes nothing, so leave it as it is and say so); the marker `createdOnFiles` `{v, at}` or `convertedFrom` (none: error).
 - `title`: the system's name. `namespace`: the bundle's global, a JS identifier (else error); missing, the title
   without other characters (`"Acme UI"` → `AcmeUI`).
 - `libraries`: `[{"name","version","global"?,"file"?}]`, in load order.
@@ -116,7 +116,7 @@ so. (`readme.md` in any case is read as the README.)
   none|uppercase|lowercase|capitalize. opticalSize: a
   number (→ `'opsz' N`). A style may carry its own `family` (a `families` key, else a stack of its own; else the
   group's), `sample`, `usage`; a bad name, a duplicate or a bad fontSize drops the style; any other bad field
-  is left out.
+  is left out (`check` reports a lineHeight, fontWeight or letterSpacing left out that way).
 - `type.families` values: CSS font-family stacks ≤200 chars, no
   `; { } < > \ ( )` (no functions), balanced quotes. `type.fonts[]`: `family` a bare name (no
   quotes), `file` a path under `project/` (a bare name means `fonts/<file>`; no spaces, quotes or parentheses),
@@ -154,7 +154,8 @@ preview rule.
   page's origin with tokens.css, the fonts, bundle.css, the libraries and the bundle preloaded; by URL it loads only
   Google Fonts and the system's files (a file: `../../<path>`; an upload: `/_blob/<id>`; a script: `./x.js`)),
   nothing else from a CDN. Listed `react`, `react-dom` 16–18 with no `file` load from a version-pinned CDN build
-  (`cdn.jsdelivr.net/npm/<name>@<version>/umd/…`), so give an exact `version`; to carry them, put both in
+  (`cdn.jsdelivr.net/npm/<name>@<version>/umd/…`), so give an exact `version` (`18.3.1`): a range (`^18.2.0`), a
+  tag (`latest`) or another major loads nothing, and `check` reports it as an error; to carry them, put both in
   `components/lib/` with a `file` (both or neither). Any other library must be a file there, entry per
   the table above, else it never loads and the previews that need it fail.
   A library built for another React (React 19 ships no UMD build): bundle `react` → `window.React` and `react-dom`
@@ -192,7 +193,7 @@ Nothing is rendered by `open-artifacts check`.
 
 ## manifest.json (generated, v3)
 
-`{"manifestVersion":3,"name","namespace","files":[…],"libraries":[{"name","version","global","file"}],"components":[{"name","group"?,"summary"?,"page"?}],"lastChange"?:{…},"assetGroups":[{"name","tile"?,"order"?,"files"?:[{"path","id"}]}],"storage"?:{…},"sections"?:{"<card>":"<title>"}}`
+`{"manifestVersion":3,"name","namespace","files":[…],"libraries":[{"name","version","global","file"}],"components":[{"name","group"?,"summary"?,"page"?}],"lastChange"?:{…},"assetGroups":[{"name","tile"?,"order"?,"files"?:[{"path","id"}]}],"storage"?:{…},"sections"?:{"<card>":"<title>"},"cards":{"api/components/<Comp>.md":"<sha256>","api/assets/<group>.md":"<sha256>"}}` (`cards`: the component and asset-group cards that generate wrote, with the SHA-256 of their text)
 — the component CATALOGUE (display order; `Cover` included) and a copy of what the index says. Built from the index every time: `name` = `title`, `namespace` and `libraries` and
 `lastChange` from it, `sections` from it (else the previous manifest's), `storage` carried from the previous
 manifest. Never edit it: change the index.

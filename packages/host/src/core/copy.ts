@@ -2,11 +2,11 @@
  * Shared pure artifact copy and sanitization logic for hosted backends (Cloudflare Durable Objects and Node host).
  *
  * Platform-neutral (no Node built-ins): streams verified files from a {@link CopySource} to a {@link CopyTarget},
- * rewriting `.artifact.json`, `doc/doc.json`, and `sheet/sheet.json` while stripping comments, history, sharing grants,
- * runtime permissions, and ephemeral/per-user state.
+ * rewriting `.artifact.json`, `doc/doc.json`, `sheet/sheet.json` and asset records (`_blobs/<id>.json`) while stripping
+ * comments, history, the Dev panel's notes with the pictures only they use, sharing grants, asset uploader claims, runtime permissions, and ephemeral/per-user state.
  */
 
-import { archiveIncludes, isHostedFileCopyType, type LinkFile } from '@openartifactsai/protocol';
+import { archiveIncludes, devNotePhotoIds, isDevNotesPath, isHostedFileCopyType, uploadIdOfPath, type LinkFile } from '@openartifactsai/protocol';
 import { sha256Hex } from './crypto.ts';
 import { httpError } from './http.ts';
 
@@ -54,7 +54,7 @@ export function copyPathSafetyError(path: string): string | null {
 
 /**
  * Whether a syntactically safe path is runtime/metadata/ephemeral state excluded from copies.
- * Comments, history, local agent channels, sharing grants, and ephemeral/per-user db/doc files are never copied.
+ * Comments, history, the owner's Dev panel notes, local agent channels, sharing grants, and ephemeral/per-user db/doc files are never copied.
  */
 export function isSkippedCopyPath(path: string): boolean {
   const lower = folded(path);
@@ -62,6 +62,7 @@ export function isSkippedCopyPath(path: string): boolean {
   if (lower === 'history' || lower.startsWith('history/')) return true;
   if (lower === '_agent' || lower.startsWith('_agent/')) return true;
   if (lower === 'db/board/timer.json' || lower.startsWith('db/board/claim-')) return true;
+  if (isDevNotesPath(lower)) return true;
   if (lower === 'db/data' || lower.startsWith('db/data/')) return true;
   if (lower === 'doc/history' || lower.startsWith('doc/history/')) return true;
   if (lower === 'doc/tabs/.deleted' || lower.startsWith('doc/tabs/.deleted/')) return true;
@@ -139,17 +140,60 @@ export function rewriteSheetManifestBytes(bytes: Uint8Array, title: string, now:
   return encoder.encode(`${JSON.stringify(rewritten, null, 2)}\n`);
 }
 
-function portableEntries(manifest: Record<string, LinkFile>): Array<[string, LinkFile]> {
+/** An asset record beside its content-addressed bytes (`_blobs/<32 hex>.json`, the assets capability's sidecar). */
+const BLOB_RECORD = /^_blobs\/[0-9a-f]{32}\.json$/;
+
+/**
+ * Rewrites an asset record without its uploader claims (`uploaders`, and the older single `uploader`): a claim names a
+ * person of the source artifact and lets them list and delete that asset as their own, an authorization identity a copy
+ * never carries. A record with no claim is the owner's, so the copy's owner holds every asset. Everything else (media
+ * type, size, creation time) is kept, and so are the asset's id and bytes, which its content addresses. A record with no
+ * claim, or one that is not a JSON object (the assets capability reads it as no asset), is copied byte for byte.
+ */
+export function rewriteBlobRecordBytes(bytes: Uint8Array): Uint8Array {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoder.decode(bytes));
+  } catch {
+    return bytes;
+  }
+  if (!isRecord(parsed) || (!('uploaders' in parsed) && !('uploader' in parsed))) return bytes;
+  const { uploaders: _uploaders, uploader: _uploader, ...rest } = parsed;
+  return encoder.encode(`${JSON.stringify(rest)}\n`);
+}
+
+/** What a copy carries of `manifest`, without the uploads in `left` ({@link noteOnlyUploads}). */
+function portableEntries(manifest: Record<string, LinkFile>, left: ReadonlySet<string> = new Set()): Array<[string, LinkFile]> {
   const entries: Array<[string, LinkFile]> = [];
   for (const [path, file] of Object.entries(manifest)) {
     const syntax = copyPathSafetyError(path);
     if (syntax) throw httpError('invalid_argument', `${path} ${syntax}.`, { status: 400 });
-    if (isSkippedCopyPath(path)) continue;
+    if (isSkippedCopyPath(path) || left.has(uploadIdOfPath(path) ?? '')) continue;
     const problem = copyPathRefusal(path);
     if (problem) throw httpError('invalid_argument', `${path} ${problem}.`, { status: 400 });
     entries.push([path, file]);
   }
   return entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * The uploads that only the Dev panel's notes use: those the notes of `manifest` name, minus any whose id a file that
+ * is copied holds too (the page shows that picture itself). Reads the copied files only when a note has a picture.
+ */
+async function noteOnlyUploads(source: CopySource, manifest: Record<string, LinkFile>, maxFileBytes: number): Promise<Set<string>> {
+  const ids = new Set<string>();
+  const textOf = async (path: string): Promise<string> => {
+    const file = manifest[path]!.size > maxFileBytes ? null : await source.readFile(path);
+    return file ? decoder.decode(file.bytes) : '';
+  };
+  for (const path of Object.keys(manifest)) if (isDevNotesPath(path)) for (const id of devNotePhotoIds(await textOf(path))) ids.add(id);
+  for (const [path] of ids.size ? portableEntries(manifest) : []) {
+    if (!ids.size) break;
+    if (uploadIdOfPath(path)) continue;
+    const text = await textOf(path);
+    for (const id of ids) if (text.includes(id)) ids.delete(id);
+  }
+  return ids;
 }
 
 function manifestSignature(entries: ReadonlyArray<readonly [string, { etag: string; size: number }]>): string {
@@ -169,7 +213,8 @@ export async function copyArtifactFiles(input: CopyArtifactInput): Promise<{ fil
   const maxFileBytes = input.maxFileBytes ?? HOSTED_COPY_MAX_FILE_BYTES;
 
   const before = await source.manifest();
-  const entries = portableEntries(before);
+  const left = await noteOnlyUploads(source, before, maxFileBytes);
+  const entries = portableEntries(before, left);
   const marker = await source.readFile('.artifact.json');
   let parsedMarker: unknown = null;
   if (marker) {
@@ -222,6 +267,11 @@ export async function copyArtifactFiles(input: CopyArtifactInput): Promise<{ fil
           expectedDest.push([path, { etag: await sha256Hex(out), size: out.byteLength }]);
           copiedBytes += out.byteLength;
           yield [path, out];
+        } else if (BLOB_RECORD.test(path)) {
+          const out = rewriteBlobRecordBytes(file.bytes);
+          expectedDest.push([path, { etag: out === file.bytes ? expected.etag : await sha256Hex(out), size: out.byteLength }]);
+          copiedBytes += out.byteLength;
+          yield [path, out];
         } else {
           expectedDest.push([path, { etag: expected.etag, size: expected.size }]);
           copiedBytes += file.bytes.byteLength;
@@ -229,7 +279,7 @@ export async function copyArtifactFiles(input: CopyArtifactInput): Promise<{ fil
         }
       }
       const after = await source.manifest();
-      if (manifestSignature(portableEntries(after)) !== manifestSignature(entries) || after['.artifact.json']?.etag !== before['.artifact.json']?.etag) {
+      if (manifestSignature(portableEntries(after, left)) !== manifestSignature(entries) || after['.artifact.json']?.etag !== before['.artifact.json']?.etag) {
         throw httpError('conflict', 'The source changed during copy. No copy was published.', { status: 409 });
       }
     };

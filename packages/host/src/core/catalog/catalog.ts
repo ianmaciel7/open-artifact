@@ -17,10 +17,13 @@ import {
   ARTIFACT_ID,
   FOLDER_ERRORS,
   FOLDER_LIMITS,
+  FOLDER_NOTES_KEPT,
+  NO_FOLDER_NOTE,
   MOVE_REFUSAL_ERRORS,
   folderLevel,
   folderName,
   isRequestSettled,
+  REQUEST_STATES,
   moveRefusal,
   wakeItemsOf,
   type ArtifactRequest,
@@ -65,11 +68,13 @@ import {
   folderGrantMatch,
   guestsAndLinks,
   newFolderId,
+  newFolderNoteId,
   reachCte,
   toFolder,
   toFolderGrant,
   toFolderGuest,
   toFolderLink,
+  toFolderNote,
   type FolderAccess,
   type FolderAccessChange,
   type FolderDbRow,
@@ -80,6 +85,8 @@ import {
   type FolderGuestRecord,
   type FolderLinkRecord,
   type FolderLinkRow,
+  type FolderNoteRecord,
+  type FolderNoteRow,
   type FolderRow,
   type ListedFolder,
 } from './folders.ts';
@@ -115,6 +122,8 @@ const REQUEST_SAID_MS = 10 * 60_000;
 const REQUEST_GONE_MS = 2 * 60 * 60_000;
 /** Most requests and threads of one wake the site follows. */
 const REQUEST_MAX_PER_WAKE = 50;
+/** Most artifacts {@link Catalog.requestCountsOf} counts in one read (its parameters stay under D1's 100). */
+export const REQUEST_COUNTS_MAX = 50;
 
 interface RequestStateRow {
   kind: string;
@@ -383,6 +392,9 @@ export function newArtifactId(now: Date = new Date()): string {
   return `art_${time}${hex}`;
 }
 
+/** Revoking an agent grant ends its artifact chat memberships too, keeping their messages (owner rows have no client). */
+const DISABLE_CHAT_GRANT = "UPDATE artifact_chat_members SET disabled_at = ? WHERE grant_id = ? AND client_id <> '' AND disabled_at IS NULL";
+const DISABLE_CHAT_USER_GRANTS = "UPDATE artifact_chat_members SET disabled_at = ? WHERE user_id = ? AND client_id <> '' AND disabled_at IS NULL";
 const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ';
 
 /** A device sign-in code a person types, `XXXX-XXXX` (consonants only, so no words and no 0/O, 1/I). */
@@ -416,6 +428,17 @@ function normalizeSubject(kind: GrantSubjectKind, subject: string): string {
 
 /** The statement that invalidates an artifact's page tokens. */
 export { isD1WriteQuotaError };
+
+/** How long a permanent deletion's claim holds before a later deletion may take it over (`Catalog.claimPurge`). */
+export const PURGE_CLAIM_STALE_MS = 10 * 60_000;
+
+/** A restore refused because a permanent deletion has claimed the artifact. */
+function purgeInProgress(): Error {
+  return httpError('conflict', 'This artifact is being deleted for good, so it can no longer be restored.', {
+    status: 409,
+    fix: 'Delete it forever (or empty the trash) again to finish deleting it.',
+  });
+}
 
 function bump(artifactId: string): SqlStatement {
   return { sql: 'UPDATE artifacts SET grants_version = grants_version + 1 WHERE id = ?', params: [artifactId] };
@@ -612,6 +635,7 @@ export class Catalog {
       { sql: 'UPDATE users SET disabled_at = ? WHERE id = ? AND disabled_at IS NULL', params: [now, id] },
       { sql: 'DELETE FROM sessions WHERE user_id = ?', params: [id] },
       { sql: 'UPDATE agent_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', params: [now, id] },
+      { sql: DISABLE_CHAT_USER_GRANTS, params: [now, id] },
     ]);
   }
 
@@ -702,7 +726,9 @@ export class Catalog {
   /** Ends every session and agent token of a user (the account stays): how many of each ended. */
   async endUserSessions(userId: string): Promise<{ sessions: number; tokens: number }> {
     // Tokens first: a token cannot mint a session, so nothing comes back between the two.
-    const tokens = (await this.driver.run('UPDATE agent_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', [this.#iso(), userId])).changes;
+    const now = this.#iso();
+    const tokens = (await this.driver.run('UPDATE agent_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', [now, userId])).changes;
+    await this.driver.run(DISABLE_CHAT_USER_GRANTS, [now, userId]);
     const sessions = (await this.driver.run('DELETE FROM sessions WHERE user_id = ?', [userId])).changes;
     return { sessions, tokens };
   }
@@ -728,6 +754,11 @@ export class Catalog {
     folderId?: string | null;
     generalAccess?: GeneralAccess;
     settings?: Partial<ArtifactSettings>;
+    /**
+     * A private archive import's claim (`archive-imports.ts`): the row is published only while that claim still names
+     * this id, so an attempt whose expired claim a retry took over can never publish a second artifact for the key.
+     */
+    importClaim?: { userId: string; key: string };
   }): Promise<ArtifactRow> {
     const id = input.id ?? newArtifactId(this.#now());
     if (!ARTIFACT_ID.test(id)) throw httpError('invalid_argument', `Not an artifact id: ${id}`);
@@ -740,14 +771,15 @@ export class Catalog {
       `WITH RECURSIVE ${chainCte('SELECT ?, 0')}
        INSERT INTO artifacts (id, type, type_release, title, owner_user, workspace_id, general_access, settings_json, grants_version, created_at, updated_at, folder_id)
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?
-       WHERE ? IS NULL OR (
+       WHERE (? IS NULL OR (
          EXISTS (SELECT 1 FROM folders WHERE id = ?)
          AND (? = 0 OR NOT EXISTS (
            SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id
            WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted'
              OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id)
          ))
-       )`,
+       ))
+       AND (? IS NULL OR EXISTS (SELECT 1 FROM archive_import_requests WHERE user_id = ? AND request_key = ? AND artifact_id = ?))`,
       [
         folderId,
         id,
@@ -765,9 +797,17 @@ export class Catalog {
         folderId,
         input.privateFolderId !== undefined ? 1 : 0,
         input.ownerUser,
+        input.importClaim ? 1 : null,
+        input.importClaim?.userId ?? null,
+        input.importClaim?.key ?? null,
+        id,
       ],
     );
     if (inserted.changes !== 1) {
+      if (input.importClaim) {
+        const claim = await this.driver.get('SELECT 1 AS held FROM archive_import_requests WHERE user_id = ? AND request_key = ? AND artifact_id = ?', [input.importClaim.userId, input.importClaim.key, id]);
+        if (!claim) throw httpError('conflict', 'A newer attempt with the same import key took over this import. No second artifact was created.', { status: 409 });
+      }
       if (input.privateFolderId !== undefined) throw httpError('conflict', 'The destination folder is no longer private, owned by you, and present.', { status: 409 });
       throw httpError('not_found', 'The destination folder no longer exists.');
     }
@@ -933,7 +973,8 @@ export class Catalog {
    * Takes an artifact out of the trash, back into the folder it was in; false when missing or not trashed. With
    * `privateOwner`, only when that owner owns it and its folder chain is still theirs, restricted and granted to no one,
    * checked in the same statement that restores it: a folder shared while the artifact sat in the trash would otherwise
-   * show it to new people.
+   * show it to new people. Refused (409 `conflict`) while a permanent deletion has claimed it ({@link claimPurge}): the
+   * deletion may already have removed its files, and it would delete the restored artifact anyway.
    */
   async restoreArtifact(id: string, options: { privateOwner?: string } = {}): Promise<boolean> {
     const artifact = await this.getArtifact(id);
@@ -942,21 +983,60 @@ export class Catalog {
       const updated = await this.driver.run(
         `WITH RECURSIVE ${chainCte('SELECT folder_id, 0 FROM artifacts WHERE id = ? AND folder_id IS NOT NULL')}
          UPDATE artifacts SET trashed_at = NULL, grants_version = grants_version + 1
-         WHERE id = ? AND owner_user = ? AND trashed_at IS NOT NULL
+         WHERE id = ? AND owner_user = ? AND trashed_at IS NOT NULL AND purge_claim IS NULL
            AND NOT EXISTS (SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id
              WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted'
                OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id))`,
         [id, id, options.privateOwner, options.privateOwner],
       );
       if (updated.changes === 1) return true;
-      if ((await this.getArtifact(id))?.trashedAt === null) return false;
+      const now = await this.getArtifact(id);
+      if (!now || now.trashedAt === null) return false;
+      if (await this.purgeClaimOf(id)) throw purgeInProgress();
       throw httpError('not_granted', 'Its folder is no longer private, so restoring it would show it to more people.', {
         status: 403,
         fix: 'Restore it from the Library, where the owner sees who will get access.',
       });
     }
-    await this.driver.batch([{ sql: 'UPDATE artifacts SET trashed_at = NULL WHERE id = ?', params: [id] }, bump(id)]);
-    return true;
+    // One conditional statement (it raises `grants_version` as `bump` does): a deletion that claimed it in between wins.
+    const updated = await this.driver.run('UPDATE artifacts SET trashed_at = NULL, grants_version = grants_version + 1 WHERE id = ? AND trashed_at IS NOT NULL AND purge_claim IS NULL', [id]);
+    if (updated.changes === 1) return true;
+    const now = await this.getArtifact(id);
+    if (!now || now.trashedAt === null) return false;
+    throw purgeInProgress();
+  }
+
+  /**
+   * Claims a trashed artifact for permanent deletion: answers the claim's token, or null when it is not (or no longer)
+   * that artifact in the trash. `expect` binds the claim to what the caller saw: its owner, the `trashedAt` and
+   * `grantsVersion` of the trashed artifact it planned to delete (a restore and a new trip to the trash change both,
+   * so a plan made before them deletes nothing). One claim at a time; a claim older than {@link PURGE_CLAIM_STALE_MS},
+   * or one given back with {@link retryPurge} after a failure, may be taken over by a later deletion. While claimed,
+   * {@link restoreArtifact} is refused.
+   */
+  async claimPurge(id: string, expect: { owner?: string; trashedAt?: string; grantsVersion?: number } = {}): Promise<string | null> {
+    const token = randomId('pc', 16);
+    const where = ['id = ?', 'trashed_at IS NOT NULL', '(purge_claim IS NULL OR purge_claimed_at < ?)'];
+    const params: SqlValue[] = [token, this.#iso(), id, this.#iso(-PURGE_CLAIM_STALE_MS)];
+    if (expect.owner !== undefined) where.push('owner_user = ?'), params.push(expect.owner);
+    if (expect.trashedAt !== undefined) where.push('trashed_at = ?'), params.push(expect.trashedAt);
+    if (expect.grantsVersion !== undefined) where.push('grants_version = ?'), params.push(expect.grantsVersion);
+    const claimed = await this.driver.run(`UPDATE artifacts SET purge_claim = ?, purge_claimed_at = ? WHERE ${where.join(' AND ')}`, params);
+    return claimed.changes === 1 ? token : null;
+  }
+
+  /**
+   * After a deletion failed: the claim stays (its files may be partly gone, so it is not restored), but the next
+   * deletion may take it over at once.
+   */
+  async retryPurge(id: string, token: string): Promise<void> {
+    await this.driver.run("UPDATE artifacts SET purge_claimed_at = '' WHERE id = ? AND purge_claim = ?", [id, token]);
+  }
+
+  /** The permanent deletion claiming an artifact now (its token and when), or null. */
+  async purgeClaimOf(id: string): Promise<{ token: string; claimedAt: string } | null> {
+    const row = await this.driver.get<{ purge_claim: string | null; purge_claimed_at: string | null }>('SELECT purge_claim, purge_claimed_at FROM artifacts WHERE id = ?', [id]);
+    return row?.purge_claim ? { token: row.purge_claim, claimedAt: row.purge_claimed_at ?? '' } : null;
   }
 
   /** Trashed artifacts whose `trashed_at` is before `cutoff` (ISO), oldest first, at most `limit`. */
@@ -967,10 +1047,12 @@ export class Catalog {
 
   /**
    * Deletes an artifact's record with its grants, links, guests, pins, outbox entries (and the webhook deliveries of
-   * them still to make) and what MCP agents saw of it (its files are the caller's).
+   * them still to make) and what MCP agents saw of it (its files are the caller's). With `claim`, only while that
+   * permanent deletion still holds it ({@link claimPurge}), every statement checked in the same transaction; answers
+   * whether the record went.
    */
-  async deleteArtifact(id: string): Promise<void> {
-    await this.driver.batch([
+  async deleteArtifact(id: string, options: { claim?: string } = {}): Promise<boolean> {
+    const statements: SqlStatement[] = [
       { sql: 'DELETE FROM guests WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM links WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM grants WHERE artifact_id = ?', params: [id] },
@@ -980,8 +1062,18 @@ export class Catalog {
       { sql: 'DELETE FROM pins WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM mcp_seen WHERE artifact_id = ?', params: [id] },
       { sql: 'UPDATE folders SET home_artifact = NULL, etag = etag + 1 WHERE home_artifact = ?', params: [id] },
+      { sql: 'DELETE FROM artifact_chat_deliveries WHERE message_id IN (SELECT id FROM artifact_chat_messages WHERE artifact_id = ?)', params: [id] },
+      { sql: 'DELETE FROM artifact_chat_messages WHERE artifact_id = ?', params: [id] },
+      { sql: 'DELETE FROM artifact_chat_members WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM artifacts WHERE id = ?', params: [id] },
-    ]);
+    ];
+    const claim = options.claim;
+    await this.driver.batch(
+      claim === undefined
+        ? statements
+        : statements.map((st) => ({ sql: `${st.sql} AND EXISTS (SELECT 1 FROM artifacts oa_c WHERE oa_c.id = ? AND oa_c.purge_claim = ?)`, params: [...(st.params ?? []), id, claim] })),
+    );
+    return (await this.getArtifact(id)) === undefined;
   }
 
   async setGeneralAccess(id: string, access: GeneralAccess): Promise<ArtifactRow | undefined> {
@@ -1388,12 +1480,12 @@ export class Catalog {
   }
 
   /**
-   * Renames a folder or changes its description or home page: `etag` one more, `updated_at` now. With `etag`, refused
+   * Renames a folder or changes its description, instructions or home page: `etag` one more, `updated_at` now. With `etag`, refused
    * (`folder_stale`) when the folder changed since; nothing to change answers the folder as it is, unwritten. Whether
    * `home` may be its home (an artifact directly in it, outside the trash, that the person may open) is the caller's
    * to check.
    */
-  async updateFolder(id: string, change: { name?: unknown; description?: string | null; home?: string | null }, options: { etag?: unknown } = {}): Promise<FolderRow> {
+  async updateFolder(id: string, change: { name?: unknown; description?: string | null; instructions?: string | null; home?: string | null }, options: { etag?: unknown } = {}): Promise<FolderRow> {
     const folder = await this.getFolder(id);
     if (!folder) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
     let name = folder.name;
@@ -1404,12 +1496,14 @@ export class Catalog {
     }
     if (staleEtag(folder, options.etag)) throw folderStale(folder);
     const description = change.description === undefined ? folder.description : change.description;
+    const instructions = change.instructions === undefined ? folder.instructions : change.instructions;
     const home = change.home === undefined ? folder.homeArtifact : change.home;
-    if (name === folder.name && description === folder.description && home === folder.homeArtifact) return folder;
+    if (name === folder.name && description === folder.description && instructions === folder.instructions && home === folder.homeArtifact) return folder;
     // `AND etag = ?`: a write that came in since the read above makes this one stale rather than lost.
-    const { changes } = await this.driver.run('UPDATE folders SET name = ?, description = ?, home_artifact = ?, etag = etag + 1, updated_at = ? WHERE id = ? AND etag = ?', [
+    const { changes } = await this.driver.run('UPDATE folders SET name = ?, description = ?, instructions = ?, home_artifact = ?, etag = etag + 1, updated_at = ? WHERE id = ? AND etag = ?', [
       name,
       description,
+      instructions,
       home,
       this.#iso(),
       id,
@@ -1419,6 +1513,48 @@ export class Catalog {
     if (!now) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
     if (changes === 0) throw folderStale(now);
     return now;
+  }
+
+  /** A folder's hand-off note now; undefined when it has none (never one, or it was cleared). Who may read it is the caller's to check. */
+  async getFolderNote(folderId: string): Promise<(FolderNoteRecord & { text: string }) | undefined> {
+    const [latest] = await this.listFolderNotes(folderId, 1);
+    return latest && latest.text !== null ? { ...latest, text: latest.text } : undefined;
+  }
+
+  /** The hand-off notes of a folder that are kept, newest first, clearings included. */
+  async listFolderNotes(folderId: string, limit: number = FOLDER_NOTES_KEPT): Promise<FolderNoteRecord[]> {
+    return (await this.driver.all<FolderNoteRow>('SELECT * FROM folder_notes WHERE folder_id = ? ORDER BY seq DESC LIMIT ?', [folderId, limit])).map(toFolderNote);
+  }
+
+  /**
+   * Writes a folder's hand-off note (`text` null clears it) when `follows` is the note there now (`NO_FOLDER_NOTE`:
+   * none is), and only as the folder's owner. Both are conditions of the one INSERT, so of two writes that follow the
+   * same note, on whatever server, one is made and the other answers `null`. Clearing where there is none is
+   * the caller's to pass over. The oldest notes beyond `FOLDER_NOTES_KEPT` go.
+   */
+  async writeFolderNote(input: { folderId: string; follows: string; text: string | null; authorUser: string; agent?: string | null; via: 'mcp' | 'link' }): Promise<FolderNoteRecord | null> {
+    const note: FolderNoteRecord = {
+      id: newFolderNoteId(this.#now()),
+      folderId: input.folderId,
+      text: input.text,
+      authorUser: input.authorUser,
+      agent: input.agent ?? null,
+      via: input.via,
+      writtenAt: this.#iso(),
+    };
+    const { changes } = await this.driver.run(
+      `INSERT INTO folder_notes (id, folder_id, seq, text, author_user, agent, via, written_at)
+       SELECT ?, f.id, COALESCE((SELECT MAX(n.seq) FROM folder_notes n WHERE n.folder_id = f.id), 0) + 1, ?, ?, ?, ?, ?
+       FROM folders f WHERE f.id = ? AND f.owner_user = ?
+       AND COALESCE((SELECT CASE WHEN n.text IS NULL THEN ? ELSE n.id END FROM folder_notes n WHERE n.folder_id = f.id ORDER BY n.seq DESC LIMIT 1), ?) = ?`,
+      [note.id, note.text, note.authorUser, note.agent, note.via, note.writtenAt, note.folderId, note.authorUser, NO_FOLDER_NOTE, NO_FOLDER_NOTE, input.follows],
+    );
+    if (changes !== 1) return null;
+    // The note is written: one more kept than wanted, should this fail, goes with the next write.
+    await this.driver
+      .run('DELETE FROM folder_notes WHERE folder_id = ? AND seq <= (SELECT MAX(seq) FROM folder_notes WHERE folder_id = ?) - ?', [note.folderId, note.folderId, FOLDER_NOTES_KEPT])
+      .catch(() => undefined);
+    return note;
   }
 
   /** The folder of a person's tree a computer put there under `key` (`link.folders`). */
@@ -1451,7 +1587,7 @@ export class Catalog {
   }
 
   /**
-   * Deletes a folder with its shares, links, link members and pins. Without `contents`, only one that holds no folder
+   * Deletes a folder with its shares, links, link members, pins and hand-off notes. Without `contents`, only one that holds no folder
    * and no artifact outside the trash (`folder_not_empty`); with `'up'`, its folders and artifacts go to its parent
    * first (at the top level, artifacts go back to their owners' own top level). Trashed artifacts in it go up too, so
    * none names a folder that is gone. No artifact is deleted either way.
@@ -1487,6 +1623,7 @@ export class Catalog {
       { sql: 'DELETE FROM folder_links WHERE folder_id = ?', params: [id] },
       { sql: 'DELETE FROM folder_grants WHERE folder_id = ?', params: [id] },
       { sql: 'DELETE FROM folder_pins WHERE folder_id = ?', params: [id] },
+      { sql: 'DELETE FROM folder_notes WHERE folder_id = ?', params: [id] },
       { sql: 'DELETE FROM folders WHERE id = ?', params: [id] },
     ]);
     return { moved: { artifacts: filed, folders: children.length }, affected };
@@ -1502,7 +1639,7 @@ export class Catalog {
       AND NOT EXISTS (SELECT 1 FROM folder_guests WHERE folder_id = ?)
       AND NOT EXISTS (SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted' OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id))`, [id, id, owner, etag, id, id, id, id, owner]);
     if (deleted.changes !== 1) throw httpError('conflict', 'The folder is not empty, is linked/shared, or changed. Nothing was deleted.', { status: 409 });
-    await this.driver.run('DELETE FROM folder_pins WHERE folder_id = ?', [id]);
+    await this.driver.batch(['folder_pins', 'folder_notes'].map((table) => ({ sql: `DELETE FROM ${table} WHERE folder_id = ?`, params: [id] })));
   }
 
   /**
@@ -1885,8 +2022,15 @@ export class Catalog {
     }
   }
 
+  /**
+   * Revokes a token, then takes its grant out of every artifact chat it was enrolled in (history stays). The token is
+   * revoked first: chat reads check it anyway, so a failure between the two never leaves a revoked grant usable.
+   */
   async revokeAgentToken(id: string): Promise<boolean> {
-    return (await this.driver.run('UPDATE agent_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', [this.#iso(), id])).changes === 1;
+    const now = this.#iso();
+    const revoked = (await this.driver.run('UPDATE agent_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', [now, id])).changes === 1;
+    if (revoked) await this.driver.run(DISABLE_CHAT_GRANT, [now, id]);
+    return revoked;
   }
 
   /** A user's agent tokens, revoked ones included, newest first. */
@@ -2083,6 +2227,31 @@ export class Catalog {
       ]);
     }
     return kept;
+  }
+
+  /**
+   * How many of each artifact's requests and comment threads stand in each state, counted as {@link requestsOf} lists
+   * them (what waits; what was taken or drafted in the last two hours; what settled in the last ten minutes), for at
+   * most {@link REQUEST_COUNTS_MAX} artifacts. Only reads: a row past its time is not counted, and is left for
+   * `requestsOf` to drop. Every artifact asked about has an entry, all zeros when nothing of it is listed.
+   */
+  async requestCountsOf(artifactIds: readonly string[]): Promise<Map<string, Record<RequestState, number>>> {
+    const ids = [...new Set(artifactIds)];
+    if (ids.length > REQUEST_COUNTS_MAX) throw new Error(`requestCountsOf: at most ${REQUEST_COUNTS_MAX} artifacts at a time.`);
+    const counts = new Map(ids.map((id) => [id, Object.fromEntries(REQUEST_STATES.map((state) => [state, 0])) as Record<RequestState, number>]));
+    if (ids.length === 0) return counts;
+    const rows = await this.driver.all<{ artifact_id: string; state: string; n: number }>(
+      `SELECT artifact_id, state, COUNT(*) AS n FROM request_states
+       WHERE artifact_id IN (${ids.map(() => '?').join(', ')})
+         AND (state = 'waiting' OR (state IN ('taken', 'drafted') AND state_at >= ?) OR (state IN ('done', 'stopped', 'failed') AND state_at >= ?))
+       GROUP BY artifact_id, state`,
+      [...ids, this.#iso(-REQUEST_GONE_MS), this.#iso(-REQUEST_SAID_MS)],
+    );
+    for (const row of rows) {
+      const entry = counts.get(row.artifact_id);
+      if (entry && (REQUEST_STATES as readonly string[]).includes(row.state)) entry[row.state as RequestState] += Number(row.n);
+    }
+    return counts;
   }
 
   /**

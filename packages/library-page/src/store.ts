@@ -13,6 +13,8 @@ import {
   FOLDER_DESCRIPTION_MAX,
   FOLDER_LIMITS,
   folderDescription,
+  folderInstructions,
+  FOLDER_INSTRUCTIONS_MAX,
   folderName,
   type FolderFollow,
   type FolderLimits,
@@ -21,7 +23,7 @@ import {
   type FolderShareStatus,
 } from '@openartifactsai/protocol';
 import { artifactActs, folderActs } from './access.ts';
-import type { PageApi, PendingWindow } from './api.ts';
+import type { FolderApi, PageApi, PendingWindow } from './api.ts';
 import { availableFilters, isFiltered, NO_FILTERS, projectName, siteLabel, type Filters } from './filters.ts';
 import { readFilters, readLayout, rememberFilters, rememberLayout, validFilters } from './view-preferences.ts';
 import { deleteBlocked, newerProgress } from './folder-sharing.ts';
@@ -29,7 +31,7 @@ import { createFailure, deleteFailure, folderHolds, folderIndex, folderLabel, mo
 import type { Translate } from './i18n.ts';
 import { importFailure, sharedLinkIn } from './import-link.ts';
 import { errorCode, errorPreview, type ImportedArtifact, type OpenAnswer, type PageArtifact, type PageFolder, type TypeTile } from './library/routes.ts';
-import { pruneSelection, rangeSelection, selectionKey, toggleSelection, type SelectionSubject } from './selection.ts';
+import { outermostSubjects, pruneSelection, rangeSelection, selectionKey, toggleSelection, type SelectionSubject } from './selection.ts';
 
 /** Where the list stands. */
 export type LoadStatus = 'loading' | 'ready' | 'error';
@@ -79,7 +81,9 @@ export type FolderDialogState =
   /** This computer's library: the folder's sharing, one card per site. */
   | { kind: 'share'; id: string }
   /** This computer's library: the folder's description. */
-  | { kind: 'describe'; id: string };
+  | { kind: 'describe'; id: string }
+  /** The folder's instructions, for agents. */
+  | { kind: 'instruct'; id: string };
 
 /** A folder's share progress event (`folders/progress`), read with care: null for any other event. */
 export function folderProgressOf(event: unknown): { id: string; site: string; progress: FolderShareProgress } | null {
@@ -172,6 +176,8 @@ export interface PageState {
   said: string;
   /** The host has a link to a folder ({@link PageHost.folderLink}): its menu offers Copy link. */
   folderLinks: boolean;
+  /** The address a new browser tab opens for this ({@link PageHost.newTabLink}); none: its menu does not offer it. */
+  newTabLink(what: MoveSubject): string | null;
   /** The host shares folders ({@link PageHost.shareFolder}): a folder that can be shared offers Share. */
   folderShare: boolean;
   /** The move waiting for the person to agree to what it changes, while its dialog is open. */
@@ -199,7 +205,13 @@ export interface PageState {
 
 /** What the store does. */
 export interface PageActions {
+  /** Reads the list. While it is being read already, waits for that read: after a change made elsewhere, {@link changed}. */
   reload(): Promise<void>;
+  /**
+   * Reads the list after the page changed the library past this store (the host's own copy, restore or sharing): an
+   * answer asked for before this is never shown.
+   */
+  changed(): Promise<void>;
   setFilters(patch: Partial<Filters>): void;
   clearFilters(): void;
   setQuery(query: string): void;
@@ -217,6 +229,12 @@ export interface PageActions {
   share(artifact: PageArtifact): Promise<void>;
   /** A new session: empty, or one to make an artifact of a type (the host's {@link PageHost.create}). */
   create(typeId?: string): void;
+  /**
+   * The same as {@link create}, but only into folder `folderId`, the one a folder's background menu opened on: it does
+   * nothing (and says `false`) when that folder is no longer on screen, is gone, or no longer takes artifacts. It never
+   * falls back to the top level, as {@link create} does for a folder that takes none.
+   */
+  createIn(typeId: string | undefined, folderId: string): boolean;
   pin(artifact: PageArtifact, pinned: boolean): Promise<void>;
   rename(artifact: PageArtifact, title: string): Promise<void>;
   copyLink(artifact: PageArtifact): Promise<void>;
@@ -289,6 +307,11 @@ export interface PageActions {
   takeShareStatus(status: FolderShareStatus): void;
   /** Sets a folder's description ('' clears it); answers what went wrong, or null when it is saved. */
   describeFolder(folder: PageFolder, text: string): Promise<string | null>;
+  /**
+   * Sets a folder's instructions ('' clears them); answers what went wrong, or null when they are saved. `folder` is the
+   * folder as the person read it: refused when it changed since, so a newer text is never replaced unseen.
+   */
+  instructFolder(folder: PageFolder, text: string): Promise<string | null>;
   /** Makes an artifact directly in the folder its home page, or (null) leaves it without one. */
   setFolderHome(folder: PageFolder, artifact: PageArtifact | null): Promise<void>;
   /** What the folder does with its source's new artifacts. */
@@ -335,6 +358,8 @@ export interface PageHost {
   create(type?: { id: string; title: string }, into?: string | null): void;
   /** A folder's link, for its Copy link; none (or null) where the host has none. */
   folderLink?(id: string): string | null;
+  /** The address of an artifact or folder for a new browser tab; absent or null where there are no browser tabs. */
+  newTabLink?(what: MoveSubject): string | null;
   /**
    * Shows the host's own dialog that shares a folder (a site's library). With it, a folder the person may share (its
    * `can` has `share`) or one already shared offers Share in its menu and on its page; without it, neither shows.
@@ -364,6 +389,9 @@ export interface PageStoreOptions {
   eventDelayMs?: number;
 }
 
+/** While library events keep coming, the reloads for them start at least this many `eventDelayMs` apart. */
+const EVENT_GAP = 10;
+
 /** A URL with one search parameter set; the URL as it is when it does not parse. */
 function withParam(url: string, name: string, value: string): string {
   try {
@@ -375,12 +403,50 @@ function withParam(url: string, name: string, value: string): string {
   }
 }
 
+/**
+ * The routes, saying `done` as soon as the library made a change, before the caller hears of it. Every route that
+ * changes what the list says belongs here. Not `saveThumbnail`: the page saves many in a row by itself, and each would
+ * have the list read again. Not `open`, which its caller follows with a reload.
+ */
+function tellingWrites(api: PageApi, done: () => void): PageApi {
+  const told = async <T>(answer: Promise<T>): Promise<T> => {
+    const value = await answer;
+    done();
+    return value;
+  };
+  const folders = api.folders;
+  // What is not named here is the host's own, looked up when it is called.
+  const over = <T extends object>(base: T, writes: Partial<T>): T => Object.create(base, Object.getOwnPropertyDescriptors(writes)) as T;
+  return over<PageApi>(api, {
+    update: (...args) => told(api.update(...args)),
+    remove: (...args) => told(api.remove(...args)),
+    restore: (...args) => told(api.restore(...args)),
+    ...(api.importLink ? { importLink: (link) => told(api.importLink!(link)) } : {}),
+    ...(api.duplicate ? { duplicate: (...args) => told(api.duplicate!(...args)) } : {}),
+    ...(folders
+      ? {
+          folders: over<FolderApi>(folders, {
+            create: (...args) => told(folders.create(...args)),
+            update: (...args) => told(folders.update(...args)),
+            remove: (...args) => told(folders.remove(...args)),
+            move: (...args) => told(folders.move(...args)),
+          }),
+        }
+      : {}),
+  });
+}
+
 /** The page's store. */
-export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreOptions): StoreApi<PageStore> {
+export function createPageStore({ api: routes, host, t, eventDelayMs = 300 }: PageStoreOptions): StoreApi<PageStore> {
   let toastId = 0;
   let loading: Promise<void> | null = null;
-  // A library change can supersede an in-flight snapshot before its response arrives.
-  let snapshotVersion = 0;
+  /** Changes this page made. A list asked for before one of them may not hold it, and is never shown. */
+  let localChanges = 0;
+  const api = tellingWrites(routes, () => { localChanges++; });
+  /** Library events heard. A list they overtook is read again once, then shown all the same: they may never stop. */
+  let heard = 0;
+  /** One for each listener to the library's events: reloads the list some time after one. */
+  const reloadSoon = new Set<() => void>();
   /** Thumbnails tried in this run of the app, whether they worked or not: a page that gives no picture is not tried again and again. */
   const tried = new Set<string>();
   let watching: AbortController | null = null;
@@ -393,7 +459,21 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
   /** The filters came from storage and nobody has changed them yet: the first list drops the choices it lacks. */
   let checkSavedFilters = isFiltered(savedFilters);
   let sayTimer: ReturnType<typeof setTimeout> | undefined;
-  let pendingBulkMove: { remaining: SelectionSubject[]; to: string | null; moved: number } | null = null;
+  /** Snapshots the page has shown: a move that saw one land while it was on its way reads again once it is made. */
+  let snapshots = 0;
+  /** Folders opened: a bulk move that ends after the person went elsewhere leaves that folder's selection alone. */
+  let views = 0;
+  /** A bulk move is waiting for its current item's move to answer (not for the person to confirm one). */
+  let bulkSending = false;
+  /** Where a bulk move is: how many of how many moved (and which), for the person's words and a retry of the rest. */
+  interface BulkProgress {
+    to: string | null;
+    moved: number;
+    total: number;
+    done: string[];
+    view: number;
+  }
+  let pendingBulkMove: (BulkProgress & { remaining: SelectionSubject[] }) | null = null;
 
   return createStore<PageStore>()((set, get) => {
     const patch = (id: string, change: Partial<PageArtifact>) =>
@@ -441,12 +521,18 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
      * Sends a move, the page showing it done at once and back where it was when it fails. A site's library that wants
      * the person to agree first (or again, the preview having changed) opens the dialog that asks (`moveConfirm`).
      */
-    const send = async (move: Pick<MoveConfirmState, 'what' | 'to' | 'from' | 'title' | 'quiet'>, confirm?: string, publish?: boolean): Promise<'ok' | 'confirm' | 'error'> => {
+    const send = async (
+      move: Pick<MoveConfirmState, 'what' | 'to' | 'from' | 'title' | 'quiet'>,
+      confirm?: string,
+      publish?: boolean,
+      batch?: Pick<BulkProgress, 'moved' | 'total'>,
+    ): Promise<'ok' | 'confirm' | 'error'> => {
       const folders = api.folders;
       if (!folders) return 'error';
       const { what, to, from, title, quiet } = move;
       const { limits } = get();
       const name = (id: string | null) => folderLabel(get().folders.find((f) => f.id === id), t);
+      const seen = snapshots;
       placeAt(what, to);
       try {
         if (confirm === undefined) await folders.move(what, to, from);
@@ -460,63 +546,96 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           return 'confirm';
         }
         set({ moveConfirm: null });
-        get().showToast(moveFailure(error, t, title, limits), 'error');
+        const why = moveFailure(error, t, title, limits);
+        get().showToast(batch !== undefined && batch.moved > 0 ? movedSome(batch, to, why) : why, 'error');
         if (code === 'moved_elsewhere' || code === 'not_found') void get().reload();
         return 'error';
       }
+      // The move is made: a read taken before it holds the old place. One still on its way reads again; one shown
+      // while the move was on its way is read again now.
+      if (!loading && snapshots !== seen) void get().reload();
       set({ moveConfirm: null });
       say(to === null ? t('folder.saidOut', { what: title, from: name(from) }) : t('folder.saidTo', { what: title, to: name(to) }));
       if (!quiet) get().showToast(to === null ? t('folder.movedOut', { from: name(from) }) : t('folder.movedTo', { to: name(to) }));
       return 'ok';
     };
 
-    const runBulkMove = async (subjects: readonly SelectionSubject[], to: string | null, initialMoved = 0): Promise<void> => {
-      const foldersApi = api.folders;
-      if (!foldersApi) return;
-      let moved = initialMoved;
+    /** How many of a bulk move's items moved before one did not, and why that one did not. */
+    const movedSome = ({ moved, total }: Pick<BulkProgress, 'moved' | 'total'>, to: string | null, why: string) =>
+      to === null
+        ? t('bulk.movedSomeOut', { count: String(moved), total: String(total), why })
+        : t('bulk.movedSome', { count: String(moved), total: String(total), to: folderLabel(get().folders.find((f) => f.id === to), t), why });
+    const movedAll = (moved: number, to: string | null) =>
+      to === null
+        ? t(moved === 1 ? 'bulk.movedOutOne' : 'bulk.movedOut', { count: String(moved) })
+        : t(moved === 1 ? 'bulk.movedToOne' : 'bulk.movedTo', { count: String(moved), to: folderLabel(get().folders.find((f) => f.id === to), t) });
+    /**
+     * A bulk move ends. What did not move (`left`: the item that failed or was declined, and those not tried) stays
+     * selected, so trying again sends only those; what moved leaves the selection. Another folder opened meanwhile keeps
+     * its own selection, less what moved.
+     */
+    const endBulkMove = (progress: BulkProgress, left: readonly SelectionSubject[]) => {
+      pendingBulkMove = null;
+      bulkSending = false;
+      const done = new Set(progress.done);
+      let selected: string[];
+      if (progress.view !== views) selected = get().selected.filter((key) => !done.has(key));
+      else {
+        const there = new Set([...get().artifacts.map((a) => selectionKey({ kind: 'artifact', id: a.id })), ...get().folders.map((f) => selectionKey({ kind: 'folder', id: f.id }))]);
+        selected = pruneSelection(left.map(selectionKey).filter((key) => !done.has(key)), there);
+      }
+      const anchor = get().selectionAnchor;
+      set({ bulkBusy: false, selected, selectionAnchor: anchor !== null && selected.includes(anchor) ? anchor : (selected[0] ?? null) });
+      if (progress.moved > 0 || left.length > 0) void get().reload();
+    };
+
+    const runBulkMove = async (subjects: readonly SelectionSubject[], progress: BulkProgress): Promise<void> => {
+      if (!api.folders) return;
+      const { to } = progress;
       set({ bulkBusy: true });
-      for (let i = 0; i < subjects.length; i++) {
-        const what = subjects[i]!;
+      /** Why `what` cannot go to `to` now; 'skip' when it is not there, may not be moved, or is there already. */
+      const check = (what: SelectionSubject): 'skip' | Exclude<ReturnType<typeof refusalOf>, 'here' | null> | null => {
         const { artifacts, folders, limits } = get();
         const artifact = what.kind === 'artifact' ? artifacts.find((a) => a.id === what.id) : undefined;
         const folder = what.kind === 'folder' ? folders.find((f) => f.id === what.id) : undefined;
-        if (!artifact && !folder) continue;
-        if ((artifact && !artifactActs(artifact).move) || (folder && !folder.can.includes('move'))) continue;
-        const from = placeOf(what, folders, artifacts);
+        if (!artifact && !folder) return 'skip';
+        if ((artifact && !artifactActs(artifact).move) || (folder && !folder.can.includes('move'))) return 'skip';
         const refusal = refusalOf(what, to, folders, artifacts, limits);
-        if (refusal === 'here') continue;
-        if (refusal !== null) {
-          pendingBulkMove = null;
-          set({ bulkBusy: false });
-          get().showToast(refusalWords(refusal, t, limits, to === null), 'error');
-          void get().reload();
-          return;
-        }
-        const title = what.kind === 'artifact' ? (artifact?.title ?? '') : folderLabel(folder, t);
-        const outcome = await send({ what, to, from, title, quiet: true });
+        return refusal === 'here' ? 'skip' : refusal;
+      };
+      const refuse = (refusal: Exclude<ReturnType<typeof check>, 'skip' | null>, left: readonly SelectionSubject[]) => {
+        const why = refusalWords(refusal, t, get().limits, to === null);
+        get().showToast(progress.moved > 0 ? movedSome(progress, to, why) : why, 'error');
+        endBulkMove(progress, left);
+      };
+      // Every item is checked before any moves: a destination one of them cannot go to (one of the selected folders,
+      // or inside one) moves none of them, rather than those before it.
+      for (const what of subjects) {
+        const refusal = check(what);
+        if (refusal !== null && refusal !== 'skip') return refuse(refusal, subjects);
+      }
+      for (let i = 0; i < subjects.length; i++) {
+        const what = subjects[i]!;
+        const refusal = check(what);
+        if (refusal === 'skip') continue;
+        // Something changed while the items before it moved (the destination went, say).
+        if (refusal !== null) return refuse(refusal, subjects.slice(i));
+        const { artifacts, folders } = get();
+        const from = placeOf(what, folders, artifacts);
+        const title = what.kind === 'artifact' ? (artifacts.find((a) => a.id === what.id)?.title ?? '') : folderLabel(folders.find((f) => f.id === what.id), t);
+        bulkSending = true;
+        const outcome = await send({ what, to, from, title, quiet: true }, undefined, undefined, progress);
+        bulkSending = false;
         if (outcome === 'confirm') {
-          pendingBulkMove = { remaining: subjects.slice(i + 1), to, moved };
+          pendingBulkMove = { ...progress, remaining: subjects.slice(i + 1) };
           return;
         }
-        if (outcome === 'error') {
-          pendingBulkMove = null;
-          set({ bulkBusy: false });
-          void get().reload();
-          return;
-        }
-        moved++;
+        // The failure says how many moved before it (send's notice).
+        if (outcome === 'error') return endBulkMove(progress, subjects.slice(i));
+        progress = { ...progress, moved: progress.moved + 1, done: [...progress.done, selectionKey(what)] };
       }
-      pendingBulkMove = null;
-      set({ selected: [], selectionAnchor: null, bulkBusy: false });
-      if (moved > 0) {
-        const targetName = to === null ? '' : folderLabel(get().folders.find((f) => f.id === to), t);
-        get().showToast(
-          to === null
-            ? t(moved === 1 ? 'bulk.movedOutOne' : 'bulk.movedOut', { count: String(moved) })
-            : t(moved === 1 ? 'bulk.movedToOne' : 'bulk.movedTo', { count: String(moved), to: targetName }),
-        );
-        void get().reload();
-      }
+      if (progress.moved > 0) get().showToast(movedAll(progress.moved, to));
+      endBulkMove(progress, []);
     };
 
     /** One of the folder routes of this computer's library (`FolderApi.call`). */
@@ -549,19 +668,36 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
             if (signal.aborted || !host.visible()) return;
             const next = get().artifacts.find((a) => !a.picked && a.thumbnail !== a.updatedAt && a.openable && !tried.has(`${a.id}\u0000${a.updatedAt}`));
             if (next === undefined) return;
-            tried.add(`${next.id}\u0000${next.updatedAt}`);
+            const key = `${next.id}\u0000${next.updatedAt}`;
+            tried.add(key);
+            let saved = false;
             try {
               const url = await api.preview(next.id);
               if (typeof url !== 'string') throw new Error('no address');
               const jpeg = await capture(url, next.type, signal);
-              const saved = await api.saveThumbnail(next.id, next.updatedAt, jpeg);
-              patch(next.id, { thumbnail: saved ?? next.updatedAt });
+              // Still the page that was pictured: listed, the same revision, its picture not chosen since.
+              const listed = () => {
+                const now = get().artifacts.find((a) => a.id === next.id);
+                return now !== undefined && !now.picked && now.updatedAt === next.updatedAt;
+              };
+              // Otherwise, or once the page stopped watching, the picture is not saved (a changed revision is taken
+              // again on the next turn).
+              if (signal.aborted || !listed()) continue;
+              const thumbnail = await api.saveThumbnail(next.id, next.updatedAt, jpeg);
+              saved = true;
+              // Saved: the list shows it, even if the page stopped watching meanwhile, unless it changed since.
+              if (listed()) patch(next.id, { thumbnail: thumbnail ?? next.updatedAt });
             } catch (error) {
               if (!signal.aborted) console.warn(`Open Artifacts page: no thumbnail for ${next.root}:`, error);
+            } finally {
+              // Cancelled before it was saved: not an attempt, so the next watch takes this revision again.
+              if (signal.aborted && !saved) tried.delete(key);
             }
           }
         } finally {
           taking = false;
+          // The page stopped and watched again while this turn was still running: the new watch's turn runs now.
+          if (watching !== null && watching.signal !== signal) pump();
         }
       })();
     };
@@ -591,6 +727,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       folderDialog: null,
       said: '',
       folderLinks: typeof host.folderLink === 'function',
+      newTabLink: (what) => host.newTabLink?.(what) ?? null,
       folderShare: typeof host.shareFolder === 'function' || typeof api.folders?.call === 'function',
       moveConfirm: null,
       localFolders: typeof api.folders?.call === 'function',
@@ -608,17 +745,23 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         loading = (async () => {
           // Assign the shared promise before invoking the API; clear it in the draining task itself.
           await Promise.resolve();
+          let changes = localChanges;
+          let events = heard;
+          let reads = 0;
+          const outdated = () => changes !== localChanges || (events !== heard && reads < 2);
           try {
-            let version: number;
             do {
-              version = snapshotVersion;
+              changes = localChanges;
+              events = heard;
+              reads++;
               try {
                 // The folders fail alone: the artifacts are listed without them, and a notice says so.
                 const [{ artifacts, types }, folders] = await Promise.all([
                   api.list(),
                   api.folders ? api.folders.list().catch((error: unknown) => error as Error) : null,
                 ]);
-                if (version !== snapshotVersion) continue;
+                if (outdated()) continue;
+                snapshots++;
                 if (folders instanceof Error) {
                   if (!foldersFailed) get().showToast(t('folder.loadFailed'), 'error');
                   foldersFailed = true;
@@ -657,14 +800,20 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
                 }
                 pump();
               } catch (error) {
-                if (version === snapshotVersion) set({ status: 'error', error: (error as Error).message });
+                if (!outdated()) set({ status: 'error', error: (error as Error).message });
               }
-            } while (version !== snapshotVersion);
+            } while (outdated());
           } finally {
             loading = null;
+            // Events overtook the list shown: it is read again, but later.
+            if (events !== heard) for (const soon of reloadSoon) soon();
           }
         })();
         return loading;
+      },
+      changed() {
+        localChanges++;
+        return get().reload();
       },
 
       setFilters(change) {
@@ -724,11 +873,23 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         else host.create(type, into);
       },
 
+      createIn(typeId, folderId) {
+        if (!host.canCreate() || !api.folders || get().folder !== folderId) return false;
+        const here = get().folders.find((f) => f.id === folderId);
+        if (here === undefined || !here.can.includes('add_artifact')) return false;
+        if (typeId === undefined) host.create(undefined, folderId);
+        else host.create({ id: typeId, title: get().types.find((tile) => tile.id === typeId)?.title || typeId }, folderId);
+        return true;
+      },
+
       async pin(artifact, pinned) {
         if (!openable(artifact)) return;
+        const seen = snapshots;
         patch(artifact.id, { pinned });
         try {
           await api.update(artifact.id, { pinned });
+          // A list shown while the pin was on its way may have put the old one back.
+          if (snapshots !== seen) patch(artifact.id, { pinned });
         } catch (error) {
           patch(artifact.id, { pinned: artifact.pinned });
           failed(error);
@@ -741,7 +902,6 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         patch(artifact.id, { title: next });
         try {
           const saved = await api.update(artifact.id, { title: next });
-          if (loading) snapshotVersion++;
           if (saved && typeof saved.id === 'string' && saved.id) patch(artifact.id, saved);
         } catch (error) {
           patch(artifact.id, { title: artifact.title });
@@ -840,6 +1000,20 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
 
       watchEvents() {
         let timer: ReturnType<typeof setTimeout> | undefined;
+        let last = -Infinity;
+        // An event does not restart the wait of one before it: events that keep coming would put the reload off for ever.
+        const soon = () => {
+          if (timer !== undefined) return;
+          const gap = eventDelayMs * EVENT_GAP;
+          // At most the gap, also when the clock was set back.
+          const wait = Math.min(gap, Math.max(eventDelayMs, last + gap - Date.now()));
+          timer = setTimeout(() => {
+            timer = undefined;
+            last = Date.now();
+            void get().reload();
+          }, wait);
+        };
+        reloadSoon.add(soon);
         const stop = api.events(
           (event) => {
             // A send of a folder moved on: its progress, not a reload (the folder changes come as `folders/changed`).
@@ -850,14 +1024,14 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
               return;
             }
             set({ changes: get().changes + 1, ...(get().live ? {} : { live: true }) });
-            clearTimeout(timer);
-            if (loading) snapshotVersion++;
-            else timer = setTimeout(() => void get().reload(), eventDelayMs);
+            heard++;
+            if (!loading) soon();
           },
           () => set({ live: false }),
         );
         return () => {
           clearTimeout(timer);
+          reloadSoon.delete(soon);
           stop?.();
           set({ live: false });
         };
@@ -930,8 +1104,11 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
 
       openFolder(id) {
         if (id === get().folder) return;
-        pendingBulkMove = null;
-        set({ folder: id, query: '', menuFor: null, dialog: null, folderDialog: null, bulkDialog: null, bulkBusy: false, selected: [], selectionAnchor: null });
+        views++;
+        if (!bulkSending) pendingBulkMove = null;
+        // A bulk move whose item is on its way goes on (and no other starts meanwhile); one waiting for the person to
+        // confirm an item ends here.
+        set({ folder: id, query: '', menuFor: null, dialog: null, folderDialog: null, bulkDialog: null, bulkBusy: bulkSending, selected: [], selectionAnchor: null });
       },
       openFolderDialog: (folderDialog) => set({ folderDialog, menuFor: null, dialog: null, bulkDialog: null }),
       closeFolderDialog: () => set({ folderDialog: null }),
@@ -970,7 +1147,6 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         }
         try {
           const saved = await folders.update(folder.id, { name: checked.name }, folder.etag);
-          if (loading) snapshotVersion++;
           patchFolder(folder.id, saved && saved.id ? saved : { name: checked.name });
         } catch (error) {
           if (errorCode(error) === 'folder_stale') void get().reload();
@@ -986,7 +1162,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         patchFolder(folder.id, { pinned });
         try {
           const saved = await api.folders.update(folder.id, { pinned });
-          if (saved && saved.id) patchFolder(folder.id, saved);
+          patchFolder(folder.id, saved && saved.id ? saved : { pinned });
         } catch (error) {
           patchFolder(folder.id, { pinned: folder.pinned });
           failed(error);
@@ -1052,31 +1228,28 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         const waiting = get().moveConfirm;
         if (waiting === null || waiting.busy) return;
         set({ moveConfirm: { ...waiting, busy: true } });
-        const outcome = await send(waiting, waiting.preview.digest, publish);
-        if (outcome === 'ok' && pendingBulkMove !== null) {
-          const pending = pendingBulkMove;
+        const pending = pendingBulkMove;
+        if (pending !== null) bulkSending = true;
+        const outcome = await send(waiting, waiting.preview.digest, publish, pending ?? undefined);
+        if (pending === null) return;
+        bulkSending = false;
+        if (pendingBulkMove !== pending) return;
+        const { remaining, ...progress } = pending;
+        if (outcome === 'ok') {
           pendingBulkMove = null;
-          await runBulkMove(pending.remaining, pending.to, pending.moved + 1);
-        } else if (outcome === 'error') {
-          pendingBulkMove = null;
-          set({ bulkBusy: false });
-        }
+          await runBulkMove(remaining, { ...progress, moved: progress.moved + 1, done: [...progress.done, selectionKey(waiting.what)] });
+        } else if (outcome === 'error') endBulkMove(progress, [waiting.what, ...remaining]);
       },
       cancelMove() {
+        const waiting = get().moveConfirm;
         const pending = pendingBulkMove;
         pendingBulkMove = null;
         set({ moveConfirm: null, bulkBusy: false });
-        if (pending && pending.moved > 0) {
-          set({ selected: [], selectionAnchor: null });
-          const to = pending.to;
-          const targetName = to === null ? '' : folderLabel(get().folders.find((f) => f.id === to), t);
-          get().showToast(
-            to === null
-              ? t(pending.moved === 1 ? 'bulk.movedOutOne' : 'bulk.movedOut', { count: String(pending.moved) })
-              : t(pending.moved === 1 ? 'bulk.movedToOne' : 'bulk.movedTo', { count: String(pending.moved), to: targetName }),
-          );
-          void get().reload();
-        }
+        if (pending === null) return;
+        // Declined part way: what moved stays moved (this is no undo), the rest stays where it was, and selected.
+        const { remaining, ...progress } = pending;
+        if (progress.moved > 0) get().showToast(movedAll(progress.moved, progress.to));
+        endBulkMove(progress, waiting !== null ? [waiting.what, ...remaining] : remaining);
       },
 
       shareFolder(folder) {
@@ -1089,6 +1262,8 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       takeShareStatus(status) {
         const folder = status?.folder;
         if (!folder || typeof folder.id !== 'string') return;
+        // Newer than a list asked for before it: the sharing dialog changes the folder past this store.
+        localChanges++;
         patchFolder(folder.id, folder);
         const before = get().shareProgress[folder.id] ?? {};
         const merged: Record<string, FolderShareProgress> = { ...before };
@@ -1115,6 +1290,34 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         }
         set({ folderDialog: null });
         get().showToast(t('fs.described'));
+        return null;
+      },
+
+      async instructFolder(folder, text) {
+        if (!api.folders) return null;
+        const checked = folderInstructions(text);
+        if ('problem' in checked) return checked.problem === 'too_long' ? t('fs.instructLong', { max: String(FOLDER_INSTRUCTIONS_MAX) }) : t('fs.instructChars');
+        if (checked.instructions !== (folder.instructions ?? '')) {
+          try {
+            const write = (etag: string) => api.folders!.update(folder.id, { instructions: checked.instructions }, etag);
+            const saved = await write(folder.etag).catch(async (error: unknown) => {
+              if (errorCode(error) !== 'folder_stale') throw error;
+              // The list is read again either way: opened again, the dialog has the current text. When something else of
+              // the folder changed, and not the text the person read, theirs is saved over that one.
+              await get().reload();
+              const now = get().folders.find((f) => f.id === folder.id);
+              if (!now || now.etag === folder.etag || (now.instructions ?? '') !== (folder.instructions ?? '')) throw error;
+              return write(now.etag);
+            });
+            // A cleared text is absent from the answer: set it either way.
+            patchFolder(folder.id, { ...(saved && saved.id ? saved : {}), instructions: checked.instructions || undefined });
+          } catch (error) {
+            if (errorCode(error) === 'folder_stale') return t('fs.instructStale');
+            return t('action.failed', { message: (error as Error).message });
+          }
+          get().showToast(t('fs.instructed'));
+        }
+        set({ folderDialog: null });
         return null;
       },
 
@@ -1298,7 +1501,8 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       async bulkMove(subjects, to) {
         if (!api.folders || get().bulkBusy || subjects.length === 0) return;
         set({ bulkDialog: null });
-        await runBulkMove(subjects, to, 0);
+        const items = outermostSubjects(subjects, get().folders, get().artifacts);
+        await runBulkMove(items, { to, moved: 0, total: items.length, done: [], view: views });
       },
 
       async bulkRemove(subjects) {

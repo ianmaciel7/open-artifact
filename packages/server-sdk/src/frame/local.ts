@@ -24,7 +24,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import type { Site, SiteContext, StreamResponse } from '../serve.ts';
-import { FrameCore, colorOf, pageDeclaration, storedFile } from './core.ts';
+import { FrameCore, SNAPSHOT_REFUSED, colorOf, pageDeclaration, snapshotRefusal, storedFile } from './core.ts';
 import { readDeclaration, type Declaration } from './declaration.ts';
 import { FRAME_MCP_ROUTES, FRAME_SAMPLE_ROUTES } from '@openartifactsai/protocol';
 import type { FrameMcpService } from './mcp-relay.ts';
@@ -98,19 +98,10 @@ const SNAPSHOT_READS = new Set([
   'room.peers',
   'room.canSendToAgentSession',
 ]);
-const SNAPSHOT_REFUSED = 'This is a snapshot of the page: it only reads, and nothing is written.';
 
 /** Whether `viewer` is a snapshot visit's. */
 export function isSnapshotViewer(viewer: FrameViewer): boolean {
   return snapshotViewers.has(viewer);
-}
-
-/** The error a snapshot's viewer gets for `cap.method`: the one the contract gives a viewer who may not. */
-function snapshotRefusal(cap: string): FrameError {
-  if (cap === 'db') return new FrameError('invalid_argument', SNAPSHOT_REFUSED);
-  if (cap === 'artifact' || cap === 'assets') return new FrameError('not_writer', SNAPSHOT_REFUSED);
-  if (cap === 'comments') return new FrameError('forbidden', SNAPSHOT_REFUSED);
-  return new FrameError('not_permitted', SNAPSHOT_REFUSED);
 }
 
 /** A JSON answer of the inner shell's API. */
@@ -119,7 +110,11 @@ function jsonReply(status: number, body: unknown): FrameReply {
   return { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': text.length, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }, body: text };
 }
 
-/** The owner, as every request on this computer is. */
+/**
+ * The owner, as every request on this computer is. With `canDev`: nobody but the owner reaches this computer's own
+ * view (a site's links and public access open the site's copy, never this one), so an artifact that turns its Dev
+ * panel on shows it here to its owner. A snapshot's viewer, made from this one, is told otherwise.
+ */
 export function localUser(): FrameViewer {
   let name = 'You';
   try {
@@ -127,7 +122,7 @@ export function localUser(): FrameViewer {
   } catch {
     // no passwd entry
   }
-  return { id: 'local', name, avatarUrl: null, color: colorOf('local'), email: null, level: 'owner', guest: false, canComment: true };
+  return { id: 'local', name, avatarUrl: null, color: colorOf('local'), email: null, level: 'owner', guest: false, canComment: true, canDev: true };
 }
 
 function typeConfig(typeDir: string): Record<string, unknown> {
@@ -474,7 +469,8 @@ export class FrameSite extends FrameCore implements Site {
    */
   beginSnapshot(): { url: string; end(): void } {
     const credential = randomBytes(24).toString('base64url');
-    const viewer: FrameViewer = { ...localUser() };
+    // A snapshot's picture has nothing of the shell's own on it: no Dev panel either.
+    const viewer: FrameViewer = { ...localUser(), canDev: false };
     snapshotViewers.add(viewer);
     this.visits.set(credential, viewer);
     return { url: `${this.shellOrigin}/snapshot/${credential}/`, end: () => void this.visits.delete(credential) };
@@ -495,7 +491,9 @@ export class FrameSite extends FrameCore implements Site {
   override session(viewer: FrameViewer): FrameSession {
     const session = super.session(viewer);
     if (!isSnapshotViewer(viewer)) return session;
-    return { ...session, snapshot: true, comments: { available: false, count: 0 }, agent: { available: false, name: null } };
+    // …and no Dev panel: a snapshot's picture has nothing of the shell's own on it.
+    const { dev: _dev, ...rest } = session;
+    return { ...rest, snapshot: true, comments: { available: false, count: 0 }, agent: { available: false, name: null } };
   }
 
   /** A snapshot's viewer reads only: every other call is refused before the core runs it. */

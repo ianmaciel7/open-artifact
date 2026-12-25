@@ -11,7 +11,7 @@
  */
 
 import { Lock } from 'lucide-react';
-import { expandNotesToGroups, groupItems, isLockedObject, unionRect, type Canvas as CanvasDoc, type Rect } from '@openartifactsai/design-core';
+import { boardReviewState, expandNotesToGroups, groupItems, isLockedObject, unionRect, type Canvas as CanvasDoc, type Rect } from '@openartifactsai/design-core';
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { parseDcDocument, tweakEntries, type BoardRect } from '@openartifactsai/dc';
 import { cn, isComposingKey } from '@openartifactsai/ui';
@@ -24,6 +24,7 @@ import { updateBoard } from '../services/commands.ts';
 import { ErrorNotice, useBoardProblems, useCanAskAgent } from './BoardErrors.tsx';
 import { BoardActions } from './BoardActions.tsx';
 import { noticeClosed } from '../lib/board-errors.ts';
+import { reviewMark } from '../lib/board-review.ts';
 import { isPathNote, noteBounds } from '../lib/notes.ts';
 import { measureLines, rectWithin } from '../lib/measure.ts';
 import { noteRect } from '../lib/scene.ts';
@@ -166,14 +167,14 @@ function BoardChrome({ boards, renamingBoard, onRenameDone }: Omit<OverlayProps,
         element.style.transform = `translate3d(${box.left}px, ${box.top}px, 0)`;
         element.style.width = `${box.width}px`;
         element.style.height = `${box.height}px`;
-        if (entry.guides?.length) element.style.setProperty('--board-zoom', String(camera.zoom));
+        if (entry.guides?.length || useView.getState().grids) element.style.setProperty('--board-zoom', String(camera.zoom));
       }
     };
     place(cameraFrame());
     const stopCamera = onCameraFrame(place);
     const stopLayout = useView.subscribe((state, previous) => {
       // The canvas ticks the view store after it resizes.
-      if (state.layoutTick !== previous.layoutTick) place(cameraFrame());
+      if (state.layoutTick !== previous.layoutTick || state.grids !== previous.grids) place(cameraFrame());
     });
     return () => {
       stopCamera();
@@ -231,6 +232,8 @@ function BoardChrome({ boards, renamingBoard, onRenameDone }: Omit<OverlayProps,
               ) : (
                 <span className={cn('min-w-0 flex-1 truncate', selected ? 'text-accent' : 'text-fg-muted')}>{name}</span>
               )}
+              {/* Until its file has loaded, an approval can't be told from a change: no mark yet. */}
+              {(path === renamingBoard && !readOnly) || sources[path]?.source == null ? null : <ReviewMark state={boardReviewState(entry, sources[path]!.source)} />}
               {path === renamingBoard && !readOnly ? null : <BoardActions path={path} entry={entry} title={name} problem={problem && closed ? problem : null} tweakable={tweakable.has(path)} />}
             </div>
             {/* Under the artboard, and under its size label while it is the only thing selected. */}
@@ -247,6 +250,23 @@ function BoardChrome({ boards, renamingBoard, onRenameDone }: Omit<OverlayProps,
         );
       })}
     </div>
+  );
+}
+
+const REVIEW_TONES = {
+  pending: 'bg-accent-soft text-accent',
+  approved: 'bg-success/15 text-success',
+  changed: 'bg-warning/15 text-warning',
+} as const;
+
+/** The artboard's review status beside its title (nothing without one). */
+function ReviewMark({ state }: { state: Parameters<typeof reviewMark>[0] }): ReactNode {
+  const mark = reviewMark(state);
+  if (!mark) return null;
+  return (
+    <span data-board-review={state} className={cn('min-w-0 shrink truncate rounded px-1 text-[10px] leading-4', REVIEW_TONES[mark.tone])} title={mark.label}>
+      {mark.label}
+    </span>
   );
 }
 

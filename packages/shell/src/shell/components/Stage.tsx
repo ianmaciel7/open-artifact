@@ -99,7 +99,22 @@ export function PageFrame() {
         className="absolute inset-0 size-full border-0 bg-surface"
       />
       {(!ready || covered) && <PageLoading hiding={ready} />}
+      {!ready && <SlowNotice />}
     </>
+  );
+}
+
+/** Over the cover of a frame that is taking long: it keeps loading, and Try again starts over only if asked. */
+function SlowNotice() {
+  const slow = useShell((state) => state.frameSlow);
+  if (!slow) return null;
+  return (
+    <div role="status" className="absolute inset-x-0 bottom-6 z-10 mx-auto flex w-fit max-w-[90%] flex-wrap items-center gap-3 rounded-lg border border-line bg-surface-2 px-4 py-2 text-xs text-fg shadow-lg">
+      <span>{t('frameSlow')}</span>
+      <Button size="lg" icon={<RotateCw className="size-3.5" />} onClick={() => void retryBoot()}>
+        {t('tryAgain')}
+      </Button>
+    </div>
   );
 }
 

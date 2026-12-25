@@ -5,11 +5,14 @@
  *
  * The first line is the log's header, `{epoch, floor}`: `epoch` is a random name the log gets when its file is made (a
  * new file, after one was removed, gets a new one, so a cursor into the old one is known to be stale), and `floor` the
- * highest `seq` pruned away. Each other line is one event, `{seq, eventId, name, timestamp, data}`. `seq` only grows:
- * the next is one past the last entry, or past `floor` when every entry was pruned, so neither pruning nor a restart
- * gives an earlier number again.
+ * highest `seq` pruned away. Each other line is one event, `{seq, eventId, name, timestamp, data}`; a line that is not
+ * a whole one is skipped. `seq` only grows: the next is one past the highest `seq` of any line, skipped ones too, or
+ * past `floor`. A rewrite that drops the line with that highest number keeps it as a line `{seq}`, so neither pruning
+ * nor a restart gives an earlier number again. A number too high to be real ({@link SEQ_BELIEVED}) is damage: the line is
+ * read as holding the number after the highest one before it, so it cannot use up the numbers left.
  *
- * An event is appended (synchronously) before anyone is sent it, and at most once per `eventId`. Pruning (more than
+ * An event is appended (synchronously) before anyone is sent it, and at most once per `eventId`; a `timestamp` that is
+ * no time is replaced by the time of the append, so what is written is always read back. Pruning (more than
  * {@link EVENT_LOG_LIMITS}`.entries` entries, or entries older than `.ageMs`) rewrites the whole file: a new file renamed
  * over it, as the inbox does, so a reader never sees half of one.
  */
@@ -36,7 +39,7 @@ export interface EventLogState {
   epoch: string;
   floor: number;
   entries: EventLogEntry[];
-  /** The last `seq` given: the last entry's, else `floor`. */
+  /** The last `seq` given: the highest of any line in the file, else `floor`. */
   head: number;
 }
 
@@ -50,6 +53,24 @@ export function parseEventCursor(cursor: string): { epoch: string; seq: number }
   const match = /^([0-9a-f]{12}):(\d{1,15})$/.exec(cursor);
   return match ? { epoch: match[1]!, seq: Number(match[2]) } : null;
 }
+
+/** The highest `seq` a cursor can carry ({@link parseEventCursor}). */
+const MAX_SEQ = 999_999_999_999_999;
+
+/** The highest `seq` believed as written: no log gets here by counting, and past it there is still room to count. */
+const SEQ_BELIEVED = 900_000_000_000_000;
+
+const isSeq = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MAX_SEQ;
+
+const isTime = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+
+const isEntry = (value: Record<string, unknown>): boolean =>
+  typeof value.eventId === 'string' &&
+  typeof value.name === 'string' &&
+  isTime(value.timestamp) &&
+  value.data !== null &&
+  typeof value.data === 'object' &&
+  !Array.isArray(value.data);
 
 const safe = (key: string): string => key.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 160);
 
@@ -90,8 +111,8 @@ export class EventLog {
   }
 
   /**
-   * Appends events not in the log yet (by `eventId`), each with the next `seq`; returns those appended, in order.
-   * Written before this returns.
+   * Appends events not in the log yet (by `eventId`), each with the next `seq`; returns those appended, in order, as
+   * written (a `timestamp` that is no time: now). Written before this returns.
    */
   append(key: string, events: Array<Omit<EventLogEntry, 'seq'>>): EventLogEntry[] {
     let state = this.state(key);
@@ -100,7 +121,8 @@ export class EventLog {
     for (const event of events) {
       if (known.has(event.eventId)) continue;
       known.add(event.eventId);
-      added.push({ seq: state.head + added.length + 1, eventId: event.eventId, name: event.name, timestamp: event.timestamp, data: event.data });
+      const timestamp = isTime(event.timestamp) ? event.timestamp : new Date(this.now()).toISOString();
+      added.push({ seq: state.head + added.length + 1, eventId: event.eventId, name: event.name, timestamp, data: event.data });
     }
     if (!added.length) return [];
     const file = this.fileOf(key);
@@ -128,6 +150,7 @@ export class EventLog {
     }
     let epoch: string | null = null;
     let floor = 0;
+    let highest = 0;
     const entries: EventLogEntry[] = [];
     for (const line of text.split('\n')) {
       if (!line) continue;
@@ -137,15 +160,18 @@ export class EventLog {
       } catch {
         continue; // a torn line
       }
+      if (value === null || typeof value !== 'object') continue; // JSON, but no header or entry
       if (typeof value.epoch === 'string' && epoch === null) {
         epoch = value.epoch;
-        floor = typeof value.floor === 'number' && Number.isInteger(value.floor) && value.floor >= 0 ? value.floor : 0;
-      } else if (typeof value.seq === 'number' && typeof value.eventId === 'string' && value.seq > floor) {
-        entries.push(value as unknown as EventLogEntry);
+        floor = isSeq(value.floor) && value.floor <= SEQ_BELIEVED ? value.floor : 0;
+      } else if (isSeq(value.seq)) {
+        const seq = value.seq <= SEQ_BELIEVED ? value.seq : Math.max(floor, highest) + 1;
+        highest = Math.max(highest, seq);
+        if (seq > floor && isEntry(value)) entries.push({ ...(value as unknown as EventLogEntry), seq });
       }
     }
     entries.sort((a, b) => a.seq - b.seq);
-    const head = Math.max(floor, entries.at(-1)?.seq ?? 0);
+    const head = Math.max(floor, highest);
     if (epoch === null || parseEventCursor(eventCursor(epoch, 0)) === null) {
       const fresh: EventLogState = { epoch: randomBytes(6).toString('hex'), floor: 0, entries, head };
       this.rewrite(key, fresh);
@@ -172,6 +198,8 @@ export class EventLog {
     const file = this.fileOf(key);
     const next = `${file}.${process.pid}.tmp`;
     const lines = [JSON.stringify({ epoch: state.epoch, floor: state.floor }), ...state.entries.map((entry) => JSON.stringify(entry))];
+    // The last position given is on no line that stays: kept on a line of its own.
+    if (state.head > Math.max(state.floor, state.entries.at(-1)?.seq ?? 0)) lines.push(JSON.stringify({ seq: state.head }));
     writeFileSync(next, `${lines.join('\n')}\n`);
     renameSync(next, file);
   }

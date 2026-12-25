@@ -16,7 +16,9 @@ type ChromeFormat = NonNullable<ChromeReport['formats']>[number];
 /** What the Export tab depends on. */
 export interface ExportScene {
   /** The selected artboard (`null`: none, or several), with whether each PNG size (1×, 2×) can be captured. */
-  artboard: { path: string; png: readonly [boolean, boolean]; preview?: { width: number; fits: readonly [boolean, boolean] } } | null;
+  artboard: { path: string; png: readonly [boolean, boolean]; preview?: { width: number; fits: readonly [boolean, boolean] };
+    /** Exactly one element of it is selected. */
+    element?: boolean } | null;
   /** The page whose artboards "All artboards" exports. */
   page: string | null;
   /** How many artboards that page has. */
@@ -31,6 +33,8 @@ export type ExportJob =
   | { kind: 'png'; path: string; scale: 1 | 2; width?: number }
   | { kind: 'pngAll'; page: string | null }
   | { kind: 'jpeg'; path: string; scale: 1 | 2 }
+  /** The drawing "Copy as SVG" makes, as a file: the artboard's, or the selected element's. */
+  | { kind: 'svg'; path: string; element: boolean }
   | { kind: 'pdf'; path: string }
   | { kind: 'pdfAll'; page: string | null }
   | { kind: 'html'; path: string }
@@ -107,6 +111,15 @@ export function exportFormats(scene: ExportScene): ChromeFormat[] {
       ],
     },
     {
+      format: 'svg',
+      label: 'SVG',
+      description: 'The selected artboard or element as a vector drawing',
+      variants: [
+        { id: 'current', label: 'Selected artboard', ...off(none) },
+        ...(one?.element ? [{ id: 'element', label: 'Selected element' }] : []),
+      ],
+    },
+    {
       format: 'html',
       label: 'HTML',
       description: 'Artboards as web pages',
@@ -144,6 +157,10 @@ export function exportJob(scene: ExportScene, format: string, variant: string | 
       return path ? { kind: 'jpeg', path, scale: 1 } : null;
     case 'jpeg:current2x':
       return path ? { kind: 'jpeg', path, scale: 2 } : null;
+    case 'svg:current':
+      return path ? { kind: 'svg', path, element: false } : null;
+    case 'svg:element':
+      return path ? { kind: 'svg', path, element: true } : null;
     case 'pdf:current':
       return path ? { kind: 'pdf', path } : null;
     case 'pdf:all':

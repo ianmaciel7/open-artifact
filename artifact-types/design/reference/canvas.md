@@ -60,10 +60,17 @@ The key is the artboard path under `project/`. Fields:
 | `frameless` | Drawn without a frame, name or white page: a piece (below). Set by the page; leave it. |
 | `locked` | `true`: the person locked the frame in the editor, so it can't be moved, resized or deleted there until they unlock it (that removes the key). Leave it. |
 | `radius` | Corner radius of the frame, px: a phone or tablet screen (about 40 for a phone). Leave it off a PAGE, print or poster. |
+| `review` | Review status, shown beside the title: `{"status": "ready", "at": "…"}` (ready for review) or `{"status": "approved", "at": "…", "fingerprint": "…"}`. People set and clear it from the artboard's menu; an agent may set `{"status": "ready"}` when it finishes an artboard, never `"approved"`. |
 | `guides` | Up to 6 layout guides: `{ "kind": "columns" \| "rows" \| "grid", "count": 12, "gutter": 24, "margin": 32 }`. |
 
 Keep boards on one page apart: lay them out on a grid with 80–120 px
 gaps; leave at least 223 px above a row that has a title note.
+
+An approval records the artboard file it approved (`fingerprint`). When the file changes after that, the
+title shows **Changed since approved** instead of **Approved**, and `check` warns: `Board "<path>" changed
+since it was approved`. An `"approved"` without the editor's `fingerprint` shows as changed too. Moving or
+renaming the frame is no change; copies start without a status. Read `review` before you change an
+artboard, and say in your reply when you changed one that was approved.
 
 A **piece** is an element someone dragged out of an artboard onto bare
 canvas (or a copy of one, Alt-dragged there): the editor writes it as a small artboard file of its own
@@ -167,7 +174,9 @@ its components: `design-systems.md`.
 bad page or note ids, boards whose file is missing, sizes out of range,
 unknown pages, boards missing from `order` (or listed twice), artboard files
 not on the canvas, a `launch` that names nothing, a
-`locked` on a board or note that is not `true` or `false`, and installed
+`locked` on a board or note that is not `true` or `false`, a board `review`
+that is not `ready` or `approved` (and, as warnings, an approval that no longer
+matches its artboard or has no `fingerprint`), and installed
 systems without `tokens.json`. A note's `css` that is not an object, or a key
 in it a note drops, is a warning: `Note "<id>" css "<key>" is ignored: …`.
 
@@ -179,4 +188,4 @@ On an empty canvas, open the context menu and select **Add HTML embed**. This is
 
 `sections` is optional: `{"v":1,"items":{"id":{"title":"Section","x":0,"y":0,"w":960,"h":640,"page":"optional-page-id"}}}`. Membership is a single optional `section` id on each board. Membership must resolve on the same page, including the usual first-page default. A `section` that names no section on the board's page (for example after a concurrent removal) counts as no membership: the check warns, and the next section edit drops it. Pasted artboards leave their section; a duplicate keeps it only while that section is on its page. Bounds are finite; sizes are 48–100,000 canvas pixels. Up to 256 sections, each with a nonblank title up to 200 characters. Removing a section removes its membership metadata, not the artboards. A group move is one atomic edit and refuses a locked member. Omitted or unrecognized formats are not rewritten. The Design editor offers creation, adding artboards to existing sections, detachment and **Manage sections…** (rename, position, resize and remove) in the canvas context menu. Dragging a visible title moves the group in one undo step; click the title to open settings. Drag the lower-right corner to resize the frame without moving or scaling its artboards. Changes saved together are one undo step. Reordering pages preserves the effective page of sections without an explicit page ID. Deleting a page removes that page’s section frames together with its artboards and notes in one undo step. Do not use `notes.kind="section"`.
 
-The local type-server command `design-sections <dir>` lists section IDs, bounds, page IDs and artboard paths as JSON without writing files.
+The local type-server command `design-sections <dir>` lists section IDs, bounds, page IDs and artboard paths as JSON without writing files, with the canvas `sha256`. In a Design open in the local type server, pass that revision to `design-section-create <dir> <id> <title> <x> <y> <w> <h> [--page <page>] <sha256>` (an empty frame on that page, or the first; artboards inside it are not adopted), `design-section-rename <dir> <id> <title> <sha256>`, `design-section-resize <dir> <id> <w> <h> <sha256>`, `design-section-move <dir> <id> <x> <y> <sha256>` (moves the frame and its artboards together, keeping their offsets; refused when a member is locked), `design-section-add <dir> <id> <artboard> <sha256>`, `design-section-detach <dir> <artboard> <sha256>` (membership only; nothing moves) or `design-section-remove <dir> <id> <sha256>` (the frame only; its artboards stay). Each prints the new `sha256`; after a `Canvas changed` conflict, list again. Prefer these to hand-editing members' `x`/`y`.

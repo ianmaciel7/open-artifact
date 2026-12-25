@@ -100,6 +100,8 @@ export interface ViewState {
   pen: PenStyle;
   /** The find bar is open. */
   findOpen: boolean;
+  /** The grid of every artboard shows at once (⇧G). Of this visit only: never kept, never in the design. */
+  grids: boolean;
   /** The canvas tools sit at the top of the window instead of the bottom. */
   toolbarTop: boolean;
   /**
@@ -165,6 +167,7 @@ export interface ViewActions {
   setSpacePan(on: boolean): void;
   setPen(patch: Partial<PenStyle>): void;
   setFindOpen(open: boolean): void;
+  toggleGrids(): void;
   setToolbarTop(top: boolean): void;
   /** Shows a screen in Prototype view, or leaves it (null). Use services/prototype.ts, which also moves the camera. */
   setScreen(screen: ScreenView | null): void;
@@ -215,6 +218,7 @@ export const useView = create<ViewState & ViewActions>()((set, get) => ({
   spacePan: false,
   pen: { stroke: 3, dash: 'solid' },
   findOpen: false,
+  grids: false,
   toolbarTop: storedToolbarTop(),
   screen: null,
   canvasPanelOpen: false,
@@ -357,6 +361,9 @@ export const useView = create<ViewState & ViewActions>()((set, get) => ({
   },
   setFindOpen(findOpen) {
     if (get().findOpen !== findOpen) set({ findOpen });
+  },
+  toggleGrids() {
+    set({ grids: !get().grids });
   },
   setToolbarTop(toolbarTop) {
     try {

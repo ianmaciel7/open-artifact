@@ -3,13 +3,13 @@
  * with a visual of its value, the value and usage editable in place.
  */
 
-import { clearThemeOverride, familyEntries, setFamilyNote, setThemedValue, updateEntry, type PlainToken } from '@openartifactsai/design-system-core';
+import { clearThemeOverride, familyEntries, setFamilyNote, updateEntry, type PlainToken } from '@openartifactsai/design-system-core';
 import { CommitInput, Popover, ShadowEditor, type ColorSwatch } from '@openartifactsai/ui';
 import { useMemo, type ReactNode } from 'react';
 import { useModel } from '../state/model.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { anchorId } from '../state/view.ts';
-import { editTokens } from '../services/edit.ts';
+import { editPlainValue, editThemedValue, editTokens } from '../services/edit.ts';
 import { AddTokenButton, InlineText, PageHeader, TokenMenu, TokenNotes, useEditable, useFocusProps } from './common.tsx';
 import { titleWhenCut } from '../lib/cut-title.ts';
 
@@ -33,18 +33,17 @@ function Picture({ visual, value }: { visual: Visual; value: string }): ReactNod
   }
 }
 
-/** The system's colors (first theme), offered by the shadow editor's color pickers. */
-function useColorSwatches(): ColorSwatch[] {
+/** The system's colors in `theme`, offered by the shadow editor's color pickers. */
+function useColorSwatches(theme: string): ColorSwatch[] {
   const { tokens } = useModel();
-  const first = tokens.themes[0]?.id ?? '';
-  return useMemo(() => tokens.colors.filter((color) => color.resolved[first]).map((color) => ({ name: color.name, value: color.resolved[first]! })), [tokens.colors, first]);
+  return useMemo(() => tokens.colors.filter((color) => color.resolved[theme]).map((color) => ({ name: color.name, value: color.resolved[theme]! })), [tokens.colors, theme]);
 }
 
 /** A shadow's picture that opens the structured editor. */
 function ShadowPicture({ name, value, theme }: { name: string; value: string; theme: string }): ReactNode {
-  const swatches = useColorSwatches();
+  const swatches = useColorSwatches(theme);
   const write = (css: string): void => {
-    if (css.trim()) editTokens((raw) => setThemedValue(raw, 'shadow', name, css.trim(), theme), `shadow:${name}:${theme}`);
+    if (css.trim()) editThemedValue('shadow', name, css.trim(), theme, `shadow:${name}:${theme}`);
   };
   return (
     <Popover
@@ -70,11 +69,8 @@ interface Row extends PlainToken {
 function TokenRow({ family, visual, token, editable }: { family: string; visual: Visual; token: Row; editable: boolean }) {
   const focus = useFocusProps({ kind: 'token', family, name: token.name });
   const themes = useModel().tokens.themes;
-  const commitValue = (value: string): void => {
-    const trimmed = value.trim();
-    if (!trimmed) return;
-    editTokens((raw) => updateEntry(raw, family, token.name, { value: /^-?\d+(\.\d+)?$/.test(trimmed) ? Number(trimmed) : trimmed }));
-  };
+  // `false` (refused or ignored) has CommitInput show the stored value again.
+  const commitValue = (value: string): boolean => editPlainValue(family, token.name, value);
   return (
     <div
       id={anchorId('token', token.name)}
@@ -99,7 +95,7 @@ function TokenRow({ family, visual, token, editable }: { family: string; visual:
               {editable ? <ShadowPicture name={token.name} value={value} theme={id} /> : <Picture visual="shadow" value={value} />}
               <label className="min-w-0 flex-1 text-xs">{name}
                 {editable ? <CommitInput value={value} aria-label={`${token.name} value in ${id}`}
-                  onCommit={(css) => editTokens((raw) => css.trim() ? setThemedValue(raw, 'shadow', token.name, css.trim(), id) : clearThemeOverride(raw, 'shadow', token.name, id))} /> : <span>{value}</span>}
+                  onCommit={(css) => css.trim() ? editThemedValue('shadow', token.name, css.trim(), id) : editTokens((raw) => clearThemeOverride(raw, 'shadow', token.name, id))} /> : <span>{value}</span>}
               </label>
             </div>;
           })}

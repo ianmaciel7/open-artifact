@@ -239,7 +239,7 @@ function sharesOn(tree: Tree, self: string, chain: readonly string[]): FolderSha
 export type FolderDescriptionProblem = 'characters' | 'too_long';
 
 /** Control characters but tab and line feed, lone surrogates and noncharacters: what plain text cannot hold. */
-const NOT_PLAIN_TEXT = /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Cs}\p{Noncharacter_Code_Point}]/u;
+export const NOT_PLAIN_TEXT = /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Cs}\p{Noncharacter_Code_Point}]/u;
 
 /**
  * The description as it is kept, or what is wrong with it: plain text, line breaks as `\n`, trimmed (empty clears it),

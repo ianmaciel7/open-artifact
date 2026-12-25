@@ -27,9 +27,10 @@
  *   the current values as known.
  * - `live` tells the hub once per instance that the room has event connections (dropped by `idle`).
  * - `pages` (when the site runs page artifacts): who a page artifact's request is, as the Node site's frame engine
- *   decides it (`node/frames.ts`): a page token on the content host (`placeShell`, the live role, the epoch, never a
- *   snapshot), or a page host's opaque part (`placeReader`: the principal it was made for, from the object's index or
- *   worked out for the owner and the user grants, with their live role and the live epoch).
+ *   decides it (`node/frames.ts`): a page token on the content host (`placeShell`, the live role, the epoch), or a page
+ *   host's opaque part (`placeReader`: the principal it was made for, from the object's index or worked out for the
+ *   owner and the user grants, with their live role and the live epoch). A snapshot token is nobody at `view`, on a page
+ *   host of its own that ends with it, and only while who asked for it may edit the page.
  */
 
 import type { TypeApiPresence, TypeApiWakeResult } from '@openartifactsai/protocol';
@@ -44,6 +45,10 @@ import {
   pageHostOpaque,
   pageHostSource,
   pageOriginOf,
+  maySnapshotPage,
+  snapshotHostMatches,
+  snapshotHostOpaque,
+  privateOwnerLookup,
   httpError,
   MCP_HARNESS,
   MCP_PRESENT_MS,
@@ -70,6 +75,7 @@ import { isTypeName, readArtifactTitle, type TypeApiLike } from '@openartifactsa
 import { shellPath } from '@openartifactsai/protocol';
 import type { RoomHost } from './room.ts';
 import { colorOf, frameLevelOf, PAGE_TYPE, pageNetworkPolicy, pageTitleOf, type PageNetwork, type PlacedPage, type RoomFrameTypes, type RoomPages } from './frames.ts';
+import { snapshotViewer } from '@openartifactsai/server-sdk/frame/core';
 import type { FramePerson, FrameViewer } from '@openartifactsai/server-sdk/frame/env';
 
 /** Longest a role answer is kept in an object, ms. */
@@ -299,6 +305,7 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
   /** The page artifacts' side: see the module comment. */
   function pageHost(types: RoomFrameTypes, network: PageNetwork): RoomPages {
     const policy = pageNetworkPolicy(network, config.pageCdnOrigins);
+    const seconds = (): number => Math.floor(now().getTime() / 1000);
     /** A principal's current access to a page artifact, or null (no access, trashed, not a frame type here). */
     const accessOf = async (id: string, ref: PrincipalRef): Promise<CachedAccess | null> => {
       const found = await lookUp(id, ref);
@@ -306,6 +313,8 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
       tellAwake(id);
       return found;
     };
+    /** Whether an access is the artifact's own owner's with no link or public access to it (`FrameViewer.canDev`). */
+    const ownsPrivately = privateOwnerLookup(catalog);
     const placed = (found: CachedAccess, ref: PrincipalRef, opaque: string): PlacedPage => ({
       viewer: viewerOf(found, ref),
       ref,
@@ -313,6 +322,13 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
       opaque,
       artifact: { title: found.artifact.title, type: found.artifact.type },
     });
+    /** The live access of a snapshot's principal (as on Node): only to the built-in `page` type, and only while they may edit it. */
+    const snapshotAccess = async (id: string, ref: PrincipalRef): Promise<CachedAccess | null> => {
+      const found = await accessOf(id, ref);
+      return found && found.artifact.type === PAGE_TYPE && maySnapshotPage(found.role) ? found : null;
+    };
+    /** What a snapshot's request is: nobody, never the principal who asked for the address. */
+    const snapshotPlaced = (found: CachedAccess, ref: PrincipalRef, opaque: string): PlacedPage => ({ ...placed(found, ref, opaque), viewer: snapshotViewer(), role: 'viewer' });
     return {
       types,
       policy,
@@ -329,20 +345,36 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
       },
       async placeShell(id, token, use, index, placing) {
         const claims = await verifyPageToken(token, config.signingKeys);
-        // A snapshot token: no snapshot of a page here (as on Node).
-        if (!claims || claims.s === 1) return null;
+        if (!claims) return null;
         if (!checkPageToken(claims, { artifact: id, grantsVersion: claims.gv, epoch: claims.ep, now: placing?.at !== undefined ? new Date(placing.at) : now(), use }).ok) return null;
         if (!pageHostFits(id, config)) throw Object.assign(new Error(`The artifact id ${id} is too long for a page host name.`), { code: 'unsupported', status: 400 });
         const ref: PrincipalRef = { kind: claims.k, id: claims.p };
+        if (claims.s === 1) {
+          const found = await snapshotAccess(id, ref);
+          if (!found || found.epoch !== claims.ep) return null;
+          const opaque = await snapshotHostOpaque(config.signingKeys, id, ref, found.epoch, claims.exp);
+          index.setSnapshot(opaque, { ref, exp: claims.exp }, seconds());
+          return snapshotPlaced(found, ref, opaque);
+        }
         const found = await accessOf(id, ref);
         if (!found || found.epoch !== claims.ep) return null;
         const opaque = await pageHostOpaque(config.signingKeys, id, ref, found.epoch);
         index.set(opaque, ref);
-        return placed(found, ref, opaque);
+        const page = placed(found, ref, opaque);
+        // The Dev panel's word, for an API request alone: never on a connection, which outlives what it was said of.
+        if (use === 'api' && (await ownsPrivately(found))) page.viewer.canDev = true;
+        return page;
       },
       async placeReader(id, host, index) {
         const named = pageHostOf(config, host);
         if (!named || named.id !== id) return null;
+        const snapshot = index.getSnapshot(named.opaque);
+        if (snapshot) {
+          if (seconds() >= snapshot.exp) return null;
+          const found = await snapshotAccess(id, snapshot.ref);
+          if (!found || !(await snapshotHostMatches(config.signingKeys, named.opaque, id, snapshot.ref, found.epoch, snapshot.exp))) return null;
+          return snapshotPlaced(found, snapshot.ref, named.opaque);
+        }
         let ref = index.get(named.opaque);
         if (!ref) {
           // Not made in this object (a lost index): the owner's and the user grants' are worked out.

@@ -325,6 +325,34 @@ describe('the room in Node, on the SQLite file system', { skip: POSIX_ROOM }, ()
     for (const [path, file] of Object.entries(a)) assert.equal(b[path]!.etag, file.etag, path);
   });
 
+  test('an export whose names would land on one file is refused with 409 before a byte of zip', { skip: process.platform === 'linux' ? false : 'only a case-sensitive disk holds both names' }, async () => {
+    const made = makeRoom(undefined, 'slides6');
+    live.push(made);
+    const { room } = made;
+    await room.seed('slides6', { ...folderFiles(SLIDES), 'project/Logo.svg': Buffer.from('<svg/>'), 'project/logo.svg': Buffer.from('<svg></svg>') });
+    const refused = (error: { code?: string; status?: number; message: string }): boolean =>
+      error.code === 'conflict' && error.status === 409 && /Logo\.svg/.test(error.message) && /logo\.svg/.test(error.message);
+    // The Export tab's check (HEAD) and the download (GET) both answer it, so no 200 starts a stream that breaks.
+    await assert.rejects(room.archive({ head: true }), refused);
+    await assert.rejects(room.archive(), refused);
+    await assert.rejects(room.archive({ folder: 'Deck' }), refused);
+  });
+
+  test('the archive for someone who is not the owner has no Dev panel note', async () => {
+    const made = makeRoom(undefined, 'slides5');
+    live.push(made);
+    const { room } = made;
+    const note = Buffer.from(JSON.stringify({ text: 'Private', photos: ['1'.repeat(32)] }));
+    await room.seed('slides5', { ...folderFiles(SLIDES), 'db/dev_notes/n1.json': note, [`_blobs/${'1'.repeat(32)}.png`]: Buffer.from('png') });
+    const names = async (forOthers: boolean): Promise<string> => Buffer.from(await new Response(await room.archive({ forOthers })).arrayBuffer()).toString('latin1');
+    const [whole, theirs] = [await names(false), await names(true)];
+    for (const name of ['db/dev_notes/n1.json', `_blobs/${'1'.repeat(32)}.png`]) {
+      assert.ok(whole.includes(name), name);
+      assert.ok(!theirs.includes(name), name);
+    }
+    assert.ok(theirs.includes('project/'));
+  });
+
   test('create scaffolds a new artifact as the Node host does; its title is read back; destroy lets it be made again', async () => {
     for (const [type, title] of [['docs', 'Release notes'], ['whiteboard', 'Retro board']] as const) {
       const id = `new${type}`;

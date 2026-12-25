@@ -308,12 +308,25 @@ export function isFontAvailable(family: string): boolean {
  */
 export function detectInstalledFonts(candidates: readonly string[] = COMMON_SYSTEM_FONTS): string[] {
   const found = new Map<string, string>();
-  for (const family of candidates) if (isFontAvailable(family)) found.set(family.toLowerCase(), family);
+  for (const family of candidates) {
+    const key = family.trim().toLowerCase();
+    if (typeof document !== 'undefined') {
+      // While a preview is in, measuring sees its subset: only what was proven before it counts.
+      if (hasPreview(document, key)) {
+        if (localBeforePreview.get(document)?.has(key)) found.set(key, family);
+        continue;
+      }
+      // A preview that ended takes its proof and any measurement made under it along.
+      if (localBeforePreview.get(document)?.delete(key)) availability.delete(key);
+    }
+    if (isFontAvailable(family)) found.set(key, family);
+  }
   if (typeof document !== 'undefined' && document.fonts) {
     document.fonts.forEach((face) => {
       if (face.status !== 'loaded') return;
       const family = face.family.replace(/^["']|["']$/g, '');
-      if (previewFamilies.has(family.toLowerCase())) return;
+      const key = family.trim().toLowerCase();
+      if (hasPreview(document, key) && !wasThereBeforePreview(document, key, face)) return;
       if (!found.has(family.toLowerCase())) found.set(family.toLowerCase(), family);
     });
   }
@@ -322,29 +335,97 @@ export function detectInstalledFonts(candidates: readonly string[] = COMMON_SYST
 
 /* -------------------------------- previews -------------------------------- */
 
-const previewFamilies = new Set<string>();
-const stylesheetLinks = new WeakMap<Document, Set<string>>();
+const stylesheetLinks = new WeakMap<Document, Map<string, { link: HTMLLinkElement; preview?: string }>>();
+const nonPreviewFaces = new WeakMap<Document, WeakSet<FontFace>>();
+/** {@link faceSignature}s of the faces a family had loaded before its preview. */
+const signaturesBeforePreview = new WeakMap<Document, Map<string, Set<string>>>();
+/** Families a document rendered from this computer before their preview went in. */
+const localBeforePreview = new WeakMap<Document, Set<string>>();
 
-/** Deduplicate a pending or loaded preview per document, but let a failed request be retried. */
+function hasPreview(doc: Document, family: string): boolean {
+  return [...(stylesheetLinks.get(doc)?.values() ?? [])].some((record) =>
+    record.preview === family && record.link.isConnected !== false);
+}
+
+/**
+ * A face's descriptors, to know it again: browsers recreate the `FontFace`
+ * objects of CSS rules when a stylesheet with `@font-face` is removed. Null
+ * for a face a preview could be mistaken for (upright, one numeric weight,
+ * every character), which is then known only as the same object.
+ */
+function faceSignature(face: FontFace): string | null {
+  const { style, weight = '400', stretch, unicodeRange = 'U+0-10FFFF' } = face;
+  if ((style ?? 'normal') === 'normal' && /^\d+$/.test(weight) && unicodeRange.toUpperCase() === 'U+0-10FFFF') return null;
+  return JSON.stringify([style, weight, stretch, unicodeRange]);
+}
+
+function wasThereBeforePreview(doc: Document, family: string, face: FontFace): boolean {
+  if (nonPreviewFaces.get(doc)?.has(face)) return true;
+  const signature = faceSignature(face);
+  return signature !== null && Boolean(signaturesBeforePreview.get(doc)?.get(family)?.has(signature));
+}
+
+/** What `family` had before our first active preview, which is therefore not that subset. */
+function rememberBeforePreview(doc: Document, family: string): void {
+  if (hasPreview(doc, family)) return;
+  let faces = nonPreviewFaces.get(doc);
+  if (!faces) {
+    faces = new WeakSet();
+    nonPreviewFaces.set(doc, faces);
+  }
+  let families = signaturesBeforePreview.get(doc);
+  if (!families) signaturesBeforePreview.set(doc, (families = new Map()));
+  const signatures = new Set<string>();
+  families.set(family, signatures);
+  let loaded = false;
+  doc.fonts?.forEach((face) => {
+    if (face.status !== 'loaded' || face.family.replace(/^["']|["']$/g, '').trim().toLowerCase() !== family) return;
+    faces.add(face);
+    const signature = faceSignature(face);
+    if (signature !== null) signatures.add(signature);
+    loaded = true;
+  });
+  let local = localBeforePreview.get(doc);
+  if (!local) localBeforePreview.set(doc, (local = new Set()));
+  local.delete(family);
+  // A loaded face would answer the measurement itself, and it is tracked above.
+  if (loaded || typeof document === 'undefined' || doc !== document) return;
+  availability.delete(family);
+  if (isFontAvailable(family)) local.add(family);
+}
+
+/** Deduplicate a pending or loaded link per document, but retry failure or removal. */
 export function ensureFontStylesheet(doc: Document, href: string, previewFamily?: string): void {
   let links = stylesheetLinks.get(doc);
   if (!links) {
-    links = new Set();
+    links = new Map();
     stylesheetLinks.set(doc, links);
   }
   const key = JSON.stringify([href, previewFamily ?? null]);
-  if (links.has(key)) return;
+  const previous = links.get(key);
+  if (previous && previous.link.isConnected !== false) return;
 
+  const preview = previewFamily?.trim().toLowerCase();
+  if (preview !== undefined) rememberBeforePreview(doc, preview);
   const link = doc.createElement('link');
   link.rel = 'stylesheet';
   link.href = href;
   if (previewFamily !== undefined) link.dataset.fontPreview = previewFamily;
-  links.add(key);
+  const record = { link, preview };
+  links.set(key, record);
   link.addEventListener('error', () => {
+    if (links.get(key) !== record) return;
     links.delete(key);
     link.remove();
+    if (doc === measureDocument) invalidateAvailability();
   }, { once: true });
-  doc.head.appendChild(link);
+  try {
+    doc.head.appendChild(link);
+  } catch (error) {
+    if (links.get(key) === record) links.delete(key);
+    link.remove();
+    throw error;
+  }
 }
 
 /**
@@ -354,6 +435,5 @@ export function ensureFontStylesheet(doc: Document, href: string, previewFamily?
 export function ensureFontPreview(family: string, font?: GoogleFont): void {
   if (typeof document === 'undefined') return;
   const href = googleFontStylesheetUrl(family, { weights: font?.weights.includes(400) ? [400] : font ? [font.weights[0]!] : [400], text: family, display: 'block' }, font);
-  previewFamilies.add(family.toLowerCase());
   ensureFontStylesheet(document, href, family);
 }

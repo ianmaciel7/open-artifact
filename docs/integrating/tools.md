@@ -166,7 +166,7 @@ from the artifact and still waited for the earlier owner goes to the new one ([w
 An artifact with **no owner** (the person made it on the home page, or opened its folder) goes to the first session
 that writes it in one of the ways above; that write's `notes` say it is yours now. Only a caller with a session id
 counts: one known by its folder alone (a command line run by hand) does not. The person can also hand it to a session
-online now from the Ask pane, or to one seen lately of an app whose profile has a `nudge` (`artifacts.assign`, the
+online now from the Chat pane, or to one seen lately of an app whose profile has a `nudge` (`artifacts.assign`, the
 person's call only; with `move: true` also for an artifact a session has, which then leaves that session), or have an app that declares
 `caps.sessions.start`, or one whose profile has a `start` command, start a new session for it there (`artifacts.start`,
 [starting a new session](wake.md#starting-a-new-session)). Whichever way a session becomes the owner,

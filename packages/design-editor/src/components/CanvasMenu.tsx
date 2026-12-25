@@ -6,7 +6,8 @@
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { createContext, useContext, useMemo, useState, type ReactElement } from 'react';
 import { cn, toast } from '@openartifactsai/ui';
-import { boardsOnPage, notesOnPage, pageOf, readDesignSections, sectionOfBoard, unlockedObjects } from '@openartifactsai/design-core';
+import { boardReviewState, boardsOnPage, notesOnPage, pageOf, readDesignSections, sectionOfBoard, unlockedObjects } from '@openartifactsai/design-core';
+import { reviewMenu } from '../lib/board-review.ts';
 import { useDocument } from '../state/document.ts';
 import { useView, type Selection } from '../state/view.ts';
 import {
@@ -24,12 +25,15 @@ import {
   selectionIsPositioned,
   tryEdit,
   wrapSelection,
+  setArtboardReview,
 } from '../services/commands.ts';
 import { canPasteHere, copyToSystem, menuPasteRefusal, pasteFromSystem, pasteHere, pasteIntoLocked } from '../services/clipboard.ts';
 import { addCanvasSection, removeCanvasSectionMembership } from '../services/sections.ts';
 import { toggleSelectionLock, useDeleteLockedWhy, useSelectionLock } from '../services/locks.ts';
 import { LOCKED_REASON, UNLOCKABLE_REASON } from '../lib/locks.ts';
 import { canCaptureSelection, canCopyAs, copyAs } from '../services/capture.ts';
+import { exportSvg } from '../services/export.ts';
+import { mayExportHere } from '@openartifactsai/editor-kit';
 import { armScale } from '../services/scale.ts';
 import { swapSelectionPaint } from '../services/paint.ts';
 import { copyProperties, copyPropertiesRefusal, pasteProperties, pastePropertiesRefusal } from '../services/properties.ts';
@@ -226,6 +230,25 @@ function MenuItems({ openSections, addToSection }: SectionActions) {
     </>
   ) : null;
 
+  // The same drawing as "Copy as SVG", as a file. Downloading has its own permission: it needs no clipboard.
+  const mayDownload = mayExportHere(session().viewer.role, session().downloads);
+  const downloadSvgItem = (
+    <ChromeMenuItem
+      disabled={!mayDownload || !canCaptureSelection()}
+      title={mayDownload ? undefined : 'Downloads aren’t available to you'}
+      onSelect={() => {
+        const board = selection.kind === 'elements' ? selection.board : selection.kind === 'objects' ? selection.boards[0] : undefined;
+        if (!board) return;
+        void exportSvg(board, selection.kind === 'elements').then((outcome) => {
+          if (outcome.state === 'busy') toast.add({ title: 'Still exporting…' });
+          else if (outcome.state === 'failed') toast.add({ title: 'Couldn’t export', description: outcome.reason });
+        });
+      }}
+    >
+      Download as SVG
+    </ChromeMenuItem>
+  );
+
   const positioned = elements && selectionIsPositioned();
   const detachable = elements && detachSelectionRefusal() === null;
   // Canvas notes group among themselves; the menu offers only what applies.
@@ -352,8 +375,10 @@ function MenuItems({ openSections, addToSection }: SectionActions) {
           </ChromeMenuItem>
         </>
       ) : null}
-      {copyAsItems || elements ? <ChromeMenuSeparator /> : null}
+      {loneBoard && !loosePiece && !readOnly ? <ReviewItems path={loneBoard} /> : null}
+      <ChromeMenuSeparator />
       {copyAsItems}
+      {downloadSvgItem}
       {objects ? (
         <>
           <ChromeMenuSeparator />
@@ -426,6 +451,23 @@ function MenuItems({ openSections, addToSection }: SectionActions) {
       <ChromeMenuItem shortcut="⌫" danger disabled={readOnly || Boolean(deleteLocked)} title={deleteLocked} onSelect={deleteSelection}>
         Delete
       </ChromeMenuItem>
+    </>
+  );
+}
+
+/** An artboard's review status: mark it ready for review, approve it, or clear it. */
+function ReviewItems({ path }: { path: string }) {
+  const entry = useDocument((s) => s.canvas.boards[path]);
+  const source = useDocument((s) => s.boards[path]?.source);
+  if (!entry || source == null) return null;
+  return (
+    <>
+      <ChromeMenuSeparator />
+      {reviewMenu(boardReviewState(entry, source)).map((item) => (
+        <ChromeMenuItem key={item.label} onSelect={() => setArtboardReview(path, item.status)}>
+          {item.label}
+        </ChromeMenuItem>
+      ))}
     </>
   );
 }

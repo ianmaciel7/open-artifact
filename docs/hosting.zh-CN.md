@@ -50,7 +50,7 @@ Open Artifacts 在你自己的电脑上生成作品：幻灯片、文档、表�
 - 别人在站点上发给 Agent 的评论和请求，会送到你电脑上的 Open Artifacts，再交给你的 Agent。你的电脑关机时，它们在站点
   上等着。
 - **取消发布**把站点上那份移到站点的回收站。你电脑上的文件夹保留，并带上站点上的最新改动。回收站保留
-  `OA_TRASH_DAYS` 天（默认 30 天；`0` 表示一直保留，直到所有者永久删除），首页的**设置 → 回收站**会写明保留多久。首页顶上的
+  `OA_TRASH_DAYS` 天（默认 30 天；`0` 表示一直保留，直到所有者永久删除），首页的**设置 → 回收站**会写明保留多久。那里的**清空回收站**（或先 `open-artifacts trash empty [--site <站点>] --dry-run`，再 `--confirm`）只永久删除预览里列出的作品：预览之后恢复或新移入回收站的作品会被保留，作品正在被删除时的恢复会被拒绝，不会丢失。首页顶上的
   **上传**（或者把 `.zip` 拖到首页上）接收不超过站点上限的 `.zip`（Node 上 100 MiB，Cloudflare 上 32 MiB），更大的文件在发送前就会被拒绝。
 - 首页就是[作品库页面](library.zh-CN.md)，标题是站点的名字（插件给的品牌名，没有就是“Open Artifacts”），上传旁边是你的账号（没登录时是
   **登录**），站点的链接在窗口底部。它的**作品**标签以卡片（或列表：**网格视图** / **列表视图**）列出你的作品和别人分享给你的作品。搜索按钮按标题找作品，
@@ -198,6 +198,8 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
 - `--` 后面是 24 个字符，由站点签名密钥对作品、人和站点 epoch 算出。它不是页面令牌，也绝不会被当作页面令牌。只要这个人
   还有权限，它就不变，所以页面的源（以及浏览器为它存的东西）在刷新和重启后都还在；这个人失去权限，或者所有人被登出
   （新的 epoch）时，它就失效。
+- 远程 agent 对页面的 `snapshot` 用一个单独的页面主机，只为那一个地址生成，只读，5 分钟后和地址一起失效
+  （[它能做什么](types/page.zh-CN.md#在站点上给地址不给图片)）。设了 `OA_PAGE_HOST_ON_DEMAND_TLS=true` 时，每一个都会申请自己的证书。
 - **DNS** 不用改：内容源的通配符已经覆盖页面主机。
 - **证书：页面类作品需要内容域名的通配符证书**（`*.oa-content.example.net`）。公开证书机构签发的每张证书都会写进证书透明度
   （Certificate Transparency）日志，任何人都能查。为某个页面主机单独签的证书会公开这个主机名，也就公开了有人在什么时候打开
@@ -301,7 +303,7 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
   开着时，没有会话的人填一个名字加入，成为这个文件夹的访客（每个文件夹一个 cookie），对里面所有东西有这条链接的角色，但没有自己的
   作品库；设了 `OA_GUESTS=false` 时，他要先登录。文件夹不能公开。文件夹可以有简介和主页：有主页时 `/f/<id>` 在阅读视图里打开它
   （`/f/<id>/<作品 id>`：和 `/a/` 一样的作品，旁边是服务器写出的文件夹目录树，不需要脚本），`/f/<id>?list` 打开列表。已连接的电脑
-  可以通过 Link API（`link.folders`，需要 `share` 权限范围）把它作品库里的一个文件夹放到站点上。`OA_SHARE_PEOPLE` 对文件夹和对作品一样：关掉的那类人会被拒绝
+  可以通过 Link API（`link.folders`，需要 `share` 权限范围）把它作品库里的一个文件夹放到站点上。文件夹的所有者和替其工作的 agent 可以在上面留一条[交接便笺](library.zh-CN.md#交接便笺)。`OA_SHARE_PEOPLE` 对文件夹和对作品一样：关掉的那类人会被拒绝
   （"This site does not let folders be shared with …"），之前已经做出的这类文件夹分享仍列出，但不给任何权限，对文件夹本身和
   其中的任何东西都是。见[在站点上的文件夹](library.zh-CN.md#在站点上的文件夹)。
 - **怎么登录**（`OA_AUTH`）：默认是 owner key，还可以用 OIDC、GitHub、Cloudflare Access 和[插件](plugins.zh-CN.md)。
@@ -343,6 +345,10 @@ curl https://artifacts.example.com/.well-known/open-artifacts
 两点要知道。在私有网络里用明文 `http` 的站点（`http://nas.lan:4900`）没有这份文档，因为客户端在那里只接受 `https`；它按旧办法被读成"有所有选项的 Open Artifacts 主机"。设置改了之后，已经认识这个站点的电脑要过一阵才会看到，不是马上。
 
 想对不同账号说不同的话（只有付费套餐才有实时分享、给出升级页面），用插件的 [`capabilities` 钩子](plugins.zh-CN.md#已连接电脑的分享面板显示什么capabilities)；这份文档的完整参考是[站点发现](spec/site-discovery.zh-CN.md)。
+
+作品打开得慢时，它的页面（`/a/<id>`）会在 `Server-Timing` 响应头里说明时间花在哪里：`access`（让这个人登录并检查其角色）、`boot`（Shell 启动所需的数据）、`shell`（构建好的页面）和 `total`，单位是毫秒。`boot` 和 `shell` 同时进行。浏览器的网络面板会显示它们，页面上可以用 `performance.getEntriesByType('navigation')[0].serverTiming` 读取。只发出名称和时长，而且只在能打开的页面上发出，对任何能打开它的人都会发出（包括公开作品的未登录访客，以及通过链接加入的访客）：被拒绝、被重定向去登录、作品不存在或在回收站中时，都没有这个响应头，因此它不会透露作品是否存在。
+
+在 Cloudflare 站点上，**page** 作品自己的请求也在 `Server-Timing` 响应头里说明同样的事：内层 Shell 的文档和文件以及它的 `api/frame/session`（在内容主机上），还有页面的文件（`/_f/<ver>/…`，在它的页面主机上）。阶段是 `enter` 和 `boot`（作品的对象被唤醒并启动）、`place`（页面地址以及访问者是谁）、`open`（页面引擎，在对象的第一个请求时创建）、`answer`（引擎自己的回答）和 `total`，单位是毫秒，全部发生在作品的对象内部。浏览器在 `total` 之外等待的时间花在 Worker 和网络上。被拒绝、重定向、事件流和 socket 都没有这个响应头。在 Workers 上，时钟只在对象等待某样东西（存储、目录、另一个对象）时才走，所以计算花的时间显示为 0。
 
 ## 站点不做的事
 

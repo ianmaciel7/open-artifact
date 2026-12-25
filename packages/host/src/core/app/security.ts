@@ -214,15 +214,16 @@ export async function pageCsp(html: string, config: Pick<HostConfig, 'contentOri
 /**
  * What the app origin's pages (the Shell, the home page) may also connect to so the viewer's own key can reach a model
  * from the browser (`OA_SAMPLE=viewer-key`): the `OA_SAMPLE_ENDPOINTS` origins, else any https origin (and, so a model
- * on the viewer's own computer can be tried, loopback over http; on an http site, any http origin). Empty with
- * `OA_SAMPLE=off`. Never part of an artifact page's own CSP: its sandbox origin reaches no model.
+ * on the viewer's own computer can be tried, `localhost` and `127.0.0.1` over http; on an http site, any http origin).
+ * `http://[::1]:*` is not listed: a CSP source cannot be an IPv6 address, so browsers ignore it and warn in the console.
+ * Empty with `OA_SAMPLE=off`. Never part of an artifact page's own CSP: its sandbox origin reaches no model.
  */
 export function sampleConnectSrc(config: Partial<Pick<HostConfig, 'appOrigin' | 'sample'>>): string {
   const sample = config.sample ?? { mode: 'viewer-key' as const };
   if (sample.mode === 'off') return '';
   if (sample.endpoints?.length) return sample.endpoints.join(' ');
   const httpSite = !!config.appOrigin && config.appOrigin.startsWith('http:');
-  return httpSite ? 'https: http:' : 'https: http://localhost:* http://127.0.0.1:* http://[::1]:*';
+  return httpSite ? 'https: http:' : 'https: http://localhost:* http://127.0.0.1:*';
 }
 
 /** An HTML answer of a built page, never cached, under {@link pageCsp}, with {@link APP_OPENER_POLICY} where it works. */

@@ -105,7 +105,7 @@ export type LibraryClient = ReturnType<typeof libraryClient>;
  * routes of its table (`SETTINGS_ROUTES`) the same way, by name, never `runtime.update`.
  */
 import { artifactList, deleteAnswer, FOLDER_ROUTES, folderList, folderRouteOf, importedView, pageView, SETTINGS_ROUTES, settingsRouteOf, type FolderRoute, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
-import { FOLDER_ERRORS, FOLDER_ID, LIBRARY_ROUTES, builtinStartOf, importLinkKind, type FolderFollow, type FolderProgressEvent, type FolderSource } from '@openartifactsai/protocol';
+import { FOLDER_ERRORS, FOLDER_ID, FOLDER_INSTRUCTIONS_MAX, LIBRARY_ROUTES, builtinStartOf, importLinkKind, type FolderFollow, type FolderProgressEvent, type FolderSource } from '@openartifactsai/protocol';
 import { artifactIdOf } from './navigation.ts';
 
 /** The harness this app is to the daemon: an artifact a session of it owns would be its own (it attaches none). */
@@ -257,14 +257,21 @@ export function folderSourceArg(value: unknown): FolderSource {
   throw new LibraryError('not a folder source');
 }
 
-/** The fields a folder's `update` may change (name, pinned, description, home page, follow), checked; a throw for anything else. */
+/** A folder's instructions the page sent, as they are (the daemon checks them: `folderInstructions`), or a throw. */
+function folderInstructionsArg(value: unknown): string {
+  if (typeof value !== 'string' || value.length > FOLDER_INSTRUCTIONS_MAX * 2) throw new LibraryError('not instructions');
+  return value;
+}
+
+/** The fields a folder's `update` may change (name, pinned, description, instructions, home page, follow), checked; a throw for anything else. */
 export function folderPatchArg(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new LibraryError('not a change');
-  const out: { name?: string; pinned?: boolean; description?: string; home?: string | null; follow?: FolderFollow } = {};
+  const out: { name?: string; pinned?: boolean; description?: string; instructions?: string; home?: string | null; follow?: FolderFollow } = {};
   for (const [key, field] of Object.entries(objectOf(value))) {
     if (key === 'name') out.name = folderNameArg(field);
     else if (key === 'pinned' && typeof field === 'boolean') out.pinned = field;
     else if (key === 'description') out.description = folderDescriptionArg(field);
+    else if (key === 'instructions') out.instructions = folderInstructionsArg(field);
     else if (key === 'home') out.home = field === null ? null : idArg(field);
     else if (key === 'follow') out.follow = folderFollowArg(field);
     else throw new LibraryError(`cannot change ${key}`);
@@ -543,7 +550,7 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
       async create(name: string, parentId: string | null, options: { description?: string; source?: FolderSource; follow?: FolderFollow; artifacts?: string[] } = {}) {
         return folderOf(await call(LIBRARY_ROUTES.foldersCreate, { body: { name, parentId, ...options } }));
       },
-      async update(id: string, patch: { name?: string; pinned?: boolean; description?: string; home?: string | null; follow?: FolderFollow }, etag?: string) {
+      async update(id: string, patch: { name?: string; pinned?: boolean; description?: string; instructions?: string; home?: string | null; follow?: FolderFollow }, etag?: string) {
         return folderOf(await call(LIBRARY_ROUTES.foldersUpdate, { body: { id, ...patch, ...(etag ? { etag } : {}) } }));
       },
       async remove(id: string, { etag, contents }: { etag?: string; contents?: 'up' } = {}) {

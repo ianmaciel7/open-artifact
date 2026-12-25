@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 import { FOLDER_LIMITS } from '@openartifactsai/protocol';
 import type { FolderApi, PageApi } from '../src/api.ts';
 import { NO_FILTERS } from '../src/filters.ts';
-import { folderCells, folderTimes, listing, moveOptions, popupOn, refusalWords, type Entry, type FolderListQuery } from '../src/folders.ts';
+import { backgroundCreate, folderCells, folderTimes, listing, moveOptions, NOT_BACKGROUND, onBackground, popupOn, refusalWords, type Entry, type FolderListQuery } from '../src/folders.ts';
 import { en, fill, type Translate } from '../src/i18n.ts';
 import { dragOffersLink, PAGE_MOVE_TYPE } from '../src/import-link.ts';
 import { RouteError, type PageArtifact, type PageFolder } from '../src/library/routes.ts';
@@ -341,5 +341,80 @@ describe('a menu and the folder on screen', () => {
     assert.equal(popupOn({ popup: menu, at: 'fld_a' }, 'fld_b'), null);
     assert.equal(popupOn({ popup: menu, at: 'fld_a' }, null), null);
     assert.equal(popupOn(null, null), null);
+  });
+});
+
+describe("an empty folder's background menu (#105)", () => {
+  const VIEW: PageFolder['can'] = [];
+  /** A stand-in for the element a right click landed on: inside one of `inside` (selectors it is in), or plain. */
+  const at = (...inside: string[]) => ({
+    closest: (selector: string) => (selector.split(', ').some((one) => inside.includes(one)) ? {} : null),
+  });
+
+  it('opens on the blank background only: an item, a control or a field keeps its own menu', () => {
+    assert.equal(onBackground({ defaultPrevented: false, target: at() }), true);
+    assert.equal(onBackground({ defaultPrevented: true, target: at() }), false, "a card's or row's own menu took it");
+    for (const inside of ['.oa-item', 'button', 'a', 'input', 'textarea', '[contenteditable="true"]', '[role="menu"]', '[role="dialog"]', '.oa-tools', '.oa-path']) {
+      assert.ok(NOT_BACKGROUND.split(', ').includes(inside), inside);
+      assert.equal(onBackground({ defaultPrevented: false, target: at(inside) }), false, inside);
+    }
+    assert.equal(onBackground({ defaultPrevented: false, target: null }), false);
+    assert.equal(onBackground({ defaultPrevented: false, target: {} }), false, 'not an element (a text node has no closest)');
+  });
+
+  it('offers what the folder allows, and nothing (no menu) where it allows nothing or is not read yet', () => {
+    const on = { canCreate: true, hasFolders: true };
+    assert.deepEqual(backgroundCreate(fold('f1', 'A'), on), { artifacts: true, folders: true }, 'a writable folder');
+    assert.deepEqual(backgroundCreate(fold('f1', 'A', null, { can: ['add_artifact'] }), on), { artifacts: true, folders: false });
+    assert.deepEqual(backgroundCreate(fold('f1', 'A', null, { can: ['add_child'] }), on), { artifacts: false, folders: true });
+    assert.equal(backgroundCreate(fold('f1', 'A', null, { can: VIEW, role: 'viewer' }), on), null, "a viewer's folder");
+    assert.equal(backgroundCreate(fold('f1', 'A', null, { can: ['rename', 'move'] }), on), null);
+    assert.equal(backgroundCreate(undefined, on), null, 'the folder’s record is not read yet');
+    assert.deepEqual(backgroundCreate(fold('f1', 'A'), { canCreate: false, hasFolders: true }), { artifacts: false, folders: true }, 'the app cannot start a session');
+    assert.equal(backgroundCreate(fold('f1', 'A', null, { can: ['add_artifact'] }), { canCreate: false, hasFolders: true }), null);
+    assert.equal(backgroundCreate(fold('f1', 'A'), { canCreate: true, hasFolders: false }), null, 'no folders on the host');
+  });
+
+  it('makes an artifact (or a session) in the open folder, empty or not, and nowhere else', async () => {
+    const { store, created } = fakeStore({ artifacts: [art('a', { folderId: 'f2' })], list: [fold('f1', 'Empty'), fold('f2', 'Full')] });
+    await store.getState().reload();
+    store.getState().openFolder('f1');
+    assert.equal(store.getState().createIn('docs', 'f1'), true);
+    assert.equal(store.getState().createIn(undefined, 'f1'), true);
+    store.getState().openFolder('f2');
+    assert.equal(store.getState().createIn('docs', 'f2'), true, 'the blank part of a folder with artifacts');
+    assert.deepEqual(created, [[{ id: 'docs', title: 'Docs' }, 'f1'], [undefined, 'f1'], [{ id: 'docs', title: 'Docs' }, 'f2']]);
+  });
+
+  it('never falls back to the top level: a folder left, gone or no longer taking artifacts makes nothing', async () => {
+    const { store, created, setFolders } = fakeStore({ list: [fold('f1', 'A'), fold('f2', 'B')] });
+    await store.getState().reload();
+    store.getState().openFolder('f2');
+    assert.equal(store.getState().createIn('docs', 'f1'), false, 'the menu was of another folder');
+    store.getState().openFolder('f1');
+    setFolders([fold('f1', 'A', null, { can: ['add_child'] }), fold('f2', 'B')]);
+    await store.getState().reload();
+    assert.equal(store.getState().createIn('docs', 'f1'), false, 'add_artifact revoked while the menu was open');
+    setFolders([fold('f2', 'B')]);
+    await store.getState().reload();
+    assert.equal(store.getState().createIn('docs', 'f1'), false, 'the folder was removed');
+    assert.deepEqual(created, []);
+  });
+
+  it('leaves the New button as it was: on a folder that takes no artifacts it still makes one at the top level', async () => {
+    const { store, created } = fakeStore({ list: [fold('f1', 'A', null, { can: ['add_child'] })] });
+    await store.getState().reload();
+    store.getState().openFolder('f1');
+    assert.equal(store.getState().createIn('docs', 'f1'), false);
+    store.getState().create('docs');
+    assert.deepEqual(created, [[{ id: 'docs', title: 'Docs' }]]);
+  });
+
+  it('makes nothing without the host’s folders', async () => {
+    const { store, created } = fakeStore({ folders: null });
+    await store.getState().reload();
+    store.getState().openFolder('f1');
+    assert.equal(store.getState().createIn('docs', 'f1'), false);
+    assert.deepEqual(created, []);
   });
 });

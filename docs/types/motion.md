@@ -36,7 +36,7 @@
 - **Watch & scrub**: Play/pause, scrub the timeline, toggle captions/audio, and watch scenes arrive live starting from the rough cut.
 - **Tweak directly**: Click on-screen copy to retype it, swap colors or fonts, trim/extend scene durations, change a transition, add a title or a shape, or restyle single elements by hand.
 - **More versions & aspect ratios**: Use the strip above the player to ask for more versions, duplicate or rename one, or add another aspect ratio.
-- **Pin feedback in time & space**: Pause on any frame, pin a comment to that moment or a spot on screen (e.g. *"slow down the reveal here and make the headline punchier"*), and click **Send to agent**.
+- **Pin feedback in time & space**: Pause on any frame, pin a comment to that moment or a spot on screen (e.g. *"slow down the reveal here and make the headline punchier"*), and click **Send to agent**. A comment whose moment the film no longer plays (cut, hidden or shortened) has no pin or timeline mark; its thread stays in the comments list, and opening it from there shows its card, which says so. If such a comment is posted, the agent is given the moment in the film’s own seconds and told it is not in the film now.
 - **Export**: Open **Share → Export** to render MP4, GIF, MOV, standalone HTML player, or source ZIP.
 
 ### Import a film's source ZIP

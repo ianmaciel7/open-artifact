@@ -46,12 +46,14 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { dirname, join } from 'node:path';
-import { copyArtifactFiles, type PrincipalRef } from '@openartifactsai/host';
+import { copyArtifactFiles, serverTiming, type PrincipalRef } from '@openartifactsai/host';
 import type { LinkFile, LinkWrite, LinkWriteResult, OpenArtifactsErrorCode } from '@openartifactsai/protocol';
 import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import {
   archiveEntries,
+  ArchiveNameClash,
   ArchiveTooLarge,
+  checkArchiveNames,
   createTypeServer,
   importArchive as unpackArchive,
   readArtifactTitle,
@@ -59,6 +61,7 @@ import {
   detectType,
   TYPES,
   isTypeName,
+  withoutDevNotes,
   writeZip,
   type ImportedArchive,
   type ImportLimits,
@@ -75,7 +78,7 @@ import type { SqlBackend, SyncStorage } from './fs/sql.ts';
 import { openDescriptors } from './fs/sync.ts';
 import { watcherCount } from './fs/watch.ts';
 import { liveTimers, trackTimers, type LiveTimer } from './timers.ts';
-import { PAGE_HOSTS_TABLE, PAGE_TYPE, pageScaffold, pageTitleOf, RoomFrames, sqlPageHostIndex, type PageHostIndex, type RoomPages } from './frames.ts';
+import { PAGE_HOSTS_TABLE, PAGE_TYPE, pageScaffold, pageTitleOf, RoomFrames, SNAPSHOT_HOSTS_TABLE, sqlPageHostIndex, type PageHostIndex, type RoomPages } from './frames.ts';
 import { ATTACHMENT_VERSION, keptHeaders, urlFits, RESUME_FAILED_CODE, RoomSockets, type HibernationState, type RoomSocket, type SocketAttachment } from './sockets.ts';
 
 /** Where the editors are mounted (read-only, fetched from the assets binding). */
@@ -283,16 +286,18 @@ export class ArtifactRoom {
   async fetch(request: Request): Promise<Response> {
     try {
       this.claim(request.headers.get(ARTIFACT_HEADER));
-      await this.enter();
-      const server = await this.boot();
+      // A page artifact's answers say how long each phase took (#285); the type server's say nothing.
+      const timing = serverTiming();
+      await timing.time('enter', () => this.enter());
+      const server = await timing.time('boot', () => this.boot());
       const url = new URL(request.url);
       // An event connection (a socket or a stream): the hub counts this room among the live ones.
       if (/\/(_api\/events|api\/frame\/events)$/.test(url.pathname)) this.host.live?.(this.artifactId!);
       const pages = this.host.pages;
       if (pages) {
         // A page host is a page artifact's only: never the type server's.
-        if (pages.pageHostOf(url.host)) return await this.framesOf(pages).fetch(request);
-        if (url.pathname === `/${PAGE_TYPE}` || url.pathname.startsWith(`/${PAGE_TYPE}/`)) return await this.framesOf(pages).fetch(request);
+        if (pages.pageHostOf(url.host)) return await this.framesOf(pages).fetch(request, timing);
+        if (url.pathname === `/${PAGE_TYPE}` || url.pathname.startsWith(`/${PAGE_TYPE}/`)) return await this.framesOf(pages).fetch(request, timing);
       }
       const { req, res, response } = bridgeRequest(request, { heartbeatMs: this.sseHeartbeatMs });
       this.requests.set(req, request);
@@ -498,10 +503,10 @@ export class ArtifactRoom {
 
   /**
    * The folder as an export zip, streamed (what the Shell's Export tab downloads). `folder` names the zip's top folder
-   * (the Node host names it by the title; default the id). `head`: only check it can be zipped (413 when too big) and
-   * answer null.
+   * (the Node host names it by the title; default the id). `head`: only check it can be zipped (413 when too big, 409 when two names would land on one file) and
+   * answer null. `forOthers`: not for the owner, so without their Dev panel notes.
    */
-  async archive(options: { folder?: string; head?: boolean } = {}): Promise<ReadableStream<Uint8Array> | null> {
+  async archive(options: { folder?: string; head?: boolean; forOthers?: boolean } = {}): Promise<ReadableStream<Uint8Array> | null> {
     const id = this.requireId();
     await this.boot();
     const root = this.rootOf(id);
@@ -509,8 +514,12 @@ export class ArtifactRoom {
     let entries;
     try {
       entries = await archiveEntries(root);
+      if (options.forOthers) entries = await withoutDevNotes(entries);
+      // Before the stream: a clash found by `writeZip` would only abort a download that had already answered 200.
+      checkArchiveNames(entries);
     } catch (error) {
       if (error instanceof ArchiveTooLarge) throw roomError('too_large', error.message, 413);
+      if (error instanceof ArchiveNameClash) throw roomError('conflict', error.message, 409);
       throw error;
     }
     if (options.head) return null;
@@ -674,6 +683,7 @@ export class ArtifactRoom {
     this.folder = null;
     this.state.storage.sql.exec(`DROP TABLE IF EXISTS ${META_TABLE}`);
     this.state.storage.sql.exec(`DROP TABLE IF EXISTS ${PAGE_HOSTS_TABLE}`);
+    this.state.storage.sql.exec(`DROP TABLE IF EXISTS ${SNAPSHOT_HOSTS_TABLE}`);
     this.host.pages?.types.catalog?.drop();
     this.pageIndex = null;
     await this.state.storage.deleteAll?.();

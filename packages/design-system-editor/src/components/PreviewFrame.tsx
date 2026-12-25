@@ -15,8 +15,8 @@
  */
 
 import { AlertTriangle } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { compileTokensCss, parseCardMarker, type Library } from '@openartifactsai/design-system-core';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { cdnLibraryUrl, compileTokensCss, parseCardMarker, type Library } from '@openartifactsai/design-system-core';
 import { Button, cn } from '@openartifactsai/ui';
 import { useModel, type SystemModel } from '../state/model.ts';
 import { projectUrl } from '../lib/color.ts';
@@ -24,19 +24,15 @@ import { askToFixPreview } from '../services/agent.ts';
 import { useView } from '../state/view.ts';
 import { useFiles } from '../state/files.ts';
 import { useHostedFonts } from '../services/fonts.ts';
-import { liveScript } from '../lib/live-props.ts';
-import { previewErrorScript } from '../lib/preview-errors.ts';
+import { liveScript, LivePropsLink } from '../lib/live-props.ts';
+import { PreviewDocuments, PreviewErrorGate, previewErrorScript } from '../lib/preview-errors.ts';
 import { PREVIEW_FOCUS_HOLD } from '../lib/preview-focus.ts';
+import { previewFrameState, previewMarkup } from '../lib/preview-frame-state.ts';
 
-/** CDN builds (jsDelivr) for libraries a bundle expects as globals (UMD builds only exist up to React 18). */
+/** A library's script: its file, else the pinned CDN build of React 16–18 at an exact version, else none. */
 function libraryUrl(library: Library): string | null {
   if (library.file) return projectUrl(library.file);
-  const major = Number(/^\d+/.exec(library.version)?.[0] ?? NaN);
-  if ((library.name === 'react' || library.name === 'react-dom') && major >= 16 && major <= 18) {
-    const file = library.name === 'react' ? 'react.production.min.js' : 'react-dom.production.min.js';
-    return `https://cdn.jsdelivr.net/npm/${library.name}@${library.version}/umd/${file}`;
-  }
-  return null;
+  return cdnLibraryUrl(library);
 }
 
 /** Escapes text for an attribute. */
@@ -48,7 +44,7 @@ function previewDocument(component: string, preview: string, head: string, id: s
   const report = previewErrorScript(id);
   const reset = '<style>html,body{margin:0}</style>';
   const inject = `${base}${report}${PREVIEW_FOCUS_HOLD}${reset}${head}`;
-  const body = preview.replace(/^\s*<!--\s*@dsCard[\s\S]*?-->\s*/, '');
+  const body = previewMarkup(preview);
   const match = /<head(\s[^>]*)?>/i.exec(body);
   if (match) return `${body.slice(0, match.index + match[0].length)}${inject}${body.slice(match.index + match[0].length)}`;
   return `<!doctype html><html><head><meta charset="utf-8">${inject}</head><body>${body}</body></html>`;
@@ -117,7 +113,7 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
   const layoutWidth = designWidth ?? marker?.width;
   const minHeight = height ?? marker?.height ?? 120;
   const [contentHeight, setContentHeight] = useState(0);
-  const rowHeight = Math.max(minHeight, contentHeight);
+  const { hasPreview, shouldMount, rowHeight } = previewFrameState(preview, visible, minHeight, contentHeight);
   const observer = useRef<ResizeObserver | null>(null);
   useEffect(() => () => observer.current?.disconnect(), []);
   const fit = () => {
@@ -125,6 +121,8 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
     const body = frame.current?.contentDocument?.body;
     if (!body) return;
     const measure = () => {
+      // A body that is no longer the frame's (the markup was replaced or removed) says nothing.
+      if (frame.current?.contentDocument?.body !== body) return;
       const bottom = Math.ceil(body.getBoundingClientRect().height);
       setContentHeight(Math.min(4000, bottom));
     };
@@ -156,25 +154,40 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
     };
   }, [eager]);
 
-  useEffect(() => {
+  // Each document the frame loads has its own id, so an error the replaced one posted late is not shown.
+  // The frame is only in the page while the card has a width: at width 0 there is no document (nor error),
+  // and the frame mounted again loads a new one; a resize keeps the document.
+  const documents = useMemo(() => new PreviewDocuments(id, previewDocument), [id]);
+  const doc = documents.current({ preview: preview && shouldMount ? preview : null, width, component, head });
+  const srcDoc = doc?.srcDoc ?? null;
+  const errors = useMemo(() => new PreviewErrorGate(), []);
+  // At commit, before any message the old document left queued is handled.
+  useLayoutEffect(() => {
+    errors.load(doc?.id ?? null);
+    setError(null);
+  }, [errors, doc]);
+  useLayoutEffect(() => {
     const onMessage = (event: MessageEvent): void => {
-      const data = event.data as { openArtifactsPreviewError?: string; id?: string } | null;
-      if (event.source !== frame.current?.contentWindow || !data || data.id !== id || typeof data.openArtifactsPreviewError !== 'string') return;
-      setError(data.openArtifactsPreviewError);
+      if (event.source !== frame.current?.contentWindow) return;
+      const failure = errors.receive(event.data);
+      if (failure !== null) setError(failure);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [id]);
-
-  const srcDoc = useMemo(() => (preview && visible ? previewDocument(component, preview, head, id) : null), [preview, visible, component, head, id]);
-  useEffect(() => setError(null), [srcDoc]);
+  }, [errors]);
+  // Markup that is gone takes its measured height with it.
+  useEffect(() => {
+    if (hasPreview) return;
+    observer.current?.disconnect();
+    setContentHeight(0);
+  }, [hasPreview]);
 
   const scale = layoutWidth && width ? Math.min(1, width / layoutWidth) : 1;
   const frameWidth = layoutWidth && width ? layoutWidth : width;
 
   return (
     <div ref={box} className={cn('relative w-full overflow-hidden bg-surface', className)} style={{ height: rowHeight * scale }}>
-      {srcDoc && width ? (
+      {srcDoc ? (
         <iframe
           ref={frame}
           title={`${component} preview`}
@@ -185,7 +198,7 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
           style={{ width: frameWidth, height: rowHeight, transform: `scale(${scale})`, transformOrigin: '0 0' }}
         />
       ) : null}
-      {preview === undefined ? <div className="flex size-full items-center justify-center text-[12px] text-fg-subtle">No preview</div> : null}
+      {!hasPreview ? <div className="flex size-full items-center justify-center text-[12px] text-fg-subtle">No preview</div> : null}
       {error ? (
         <div className="absolute inset-x-2 bottom-2 flex items-center gap-2 rounded-lg bg-surface/95 px-2 py-1.5 text-[12px] text-fg shadow-popup">
           <AlertTriangle className="size-3.5 shrink-0 text-danger" />
@@ -204,7 +217,8 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
 /**
  * A component rendered from the bundle with the given props (the live
  * props popover): the frame loads once per system head and re-renders on
- * each props change by message, without a reload.
+ * each props change by message, without a reload. Props that change while
+ * a document loads are sent once it says it is ready (`LivePropsLink`).
  */
 export function LivePropsFrame({ component, props, height = 160, className }: { component: string; props: Record<string, unknown>; height?: number; className?: string }) {
   const head = useSystemHead();
@@ -214,24 +228,36 @@ export function LivePropsFrame({ component, props, height = 160, className }: { 
   const id = useMemo(() => `live-${++nextId}`, []);
   const latest = useRef(props);
   latest.current = props;
-  // The first props go in the document; later ones by message.
-  const srcDoc = useMemo(() => previewDocument(component, `<div id="root" style="padding:16px"></div>${liveScript(namespace, component, latest.current, id)}`, head, id), [component, namespace, head, id]);
+  // Each document the frame loads has its own id, so the page ignores what an older one says.
+  const generation = useRef(0);
+  // The first props go in the document; later ones by message, once the document listens.
+  const doc = useMemo(() => {
+    const docId = `${id}.${++generation.current}`;
+    const written = latest.current;
+    return { id: docId, props: written, srcDoc: previewDocument(component, `<div id="root" style="padding:16px"></div>${liveScript(namespace, component, written, docId)}`, head, docId) };
+  }, [component, namespace, head, id]);
+  const link = useMemo(() => new LivePropsLink((message) => frame.current?.contentWindow?.postMessage(message, '*')), []);
+  useLayoutEffect(() => {
+    link.load(doc.id, doc.props);
+    setError(null);
+  }, [link, doc]);
   useEffect(() => {
     setError(null);
-    frame.current?.contentWindow?.postMessage({ id, openArtifactsProps: props }, '*');
-  }, [props, id]);
-  useEffect(() => {
+    link.update(props);
+  }, [link, props]);
+  // Listening from the commit on, so a document that loads at once is still heard saying it is ready.
+  useLayoutEffect(() => {
     const onMessage = (event: MessageEvent): void => {
-      const data = event.data as { openArtifactsPreviewError?: string; id?: string } | null;
-      if (event.source !== frame.current?.contentWindow || !data || data.id !== id || typeof data.openArtifactsPreviewError !== 'string') return;
-      setError(data.openArtifactsPreviewError);
+      if (event.source !== frame.current?.contentWindow) return;
+      const failure = link.receive(event.data);
+      if (failure) setError(failure.error);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [id]);
+  }, [link]);
   return (
     <div className={cn('relative', className)}>
-      <iframe ref={frame} title={`${component} with live props`} sandbox="allow-scripts allow-same-origin" srcDoc={srcDoc} className="block w-full border-0 bg-surface" style={{ height }} />
+      <iframe ref={frame} title={`${component} with live props`} sandbox="allow-scripts allow-same-origin" srcDoc={doc.srcDoc} className="block w-full border-0 bg-surface" style={{ height }} />
       {error ? (
         <div className="absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-danger/10 px-2 py-1 text-[11px] text-danger">
           <AlertTriangle className="size-3 shrink-0" />

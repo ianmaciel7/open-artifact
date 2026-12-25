@@ -12,10 +12,10 @@ Three things on a page reach the agent:
 | `source.reason` | Comes from | Header of the text |
 | --- | --- | --- |
 | `comment` | comment threads the person sent with **Send to agent** | `[Artifact comment sent to agent]` |
-| `request` | **Ask** and other page requests (an export to a destination, an edit request) | `[Artifact edit request sent to agent]` |
+| `request` | **Chat** and other page requests (an export to a destination, an edit request) | `[Artifact edit request sent to agent]` |
 | `task` | a background action of the type that finished | `[Artifact task finished]` |
 
-The Shell’s **Ask** pane accepts up to 8,000 bytes of UTF-8 after trimming surrounding whitespace (`MAX_ASK_BYTES`,
+The Shell’s **Chat** pane accepts up to 8,000 bytes of UTF-8 after trimming surrounding whitespace (`MAX_ASK_BYTES`,
 the limit claude.ai’s Ask box uses; about 2,600 Chinese characters). A longer draft stays in the pane for editing.
 Sending it directly to `artifacts.ask` returns HTTP 413 (`too_large`) before delivery. A message within the limit is
 never cut: it also fits the 8,000-character text field of `comment_summon`. An editor’s own Ask field (Slides, Design,
@@ -37,7 +37,7 @@ The daemon tries, in order:
    tool call, by `inbox.take` or `inbox.wait`, by a hook of the harness, or by `ArtifactComments {action: "wait"}`.
    When the owner session takes it (or an open wait of it takes it as it comes, or the person assigns the artifact and
    what waited goes to the session live), the daemon sends `wake/state` with `via: "taken"` for its artifact, and the
-   page's Ask pane shows what the person sent there as delivered instead of waiting. When an adapter puts it back with
+   page's Chat pane shows what the person sent there as delivered instead of waiting. When an adapter puts it back with
    `inbox.return`, `wake/state` says `via: "inbox"`: it waits in the inbox again. An editor that sends from its own Ask
    field (the whiteboard's) reads where its request stands by the id the send answered (`AgentStatus.requests`,
    [below](#where-each-request-stands)).
@@ -52,7 +52,7 @@ The daemon tries, in order:
 
 An artifact without an owner (made on the home page, a folder the person opened) has its wakes kept in the daemon's
 `unowned` inbox, each with its `artifactId`, and nothing hands them to anyone yet. When a session becomes its owner (it
-calls `adopt`, it writes the artifact through the tools, the person picks it in the Ask pane: `artifacts.assign`, for a session that is online or one the daemon saw lately
+calls `adopt`, it writes the artifact through the tools, the person picks it in the Chat pane: `artifacts.assign`, for a session that is online or one the daemon saw lately
 and can nudge, or
 the person has an app start a new session for it there: `artifacts.start`, [below](#starting-a-new-session)),
 that artifact's wakes move to the session's inbox and go the ways above, once. Each gets a first line, starting
@@ -110,7 +110,7 @@ Who reads it:
   request's `id`. The page shows the state listed under that id and works nothing out from `busy`, from the count
   `queued` (still given, for pages that read it) or from the order of events. A board's claim says more than the daemon
   knows (the agent is at work on this request, here): the whiteboard shows `Working…` while it has one.
-- The Shell's Ask pane keeps the id `artifacts.ask` answered with each message it sent, and reads `request/state` and
+- The Shell's Chat pane keeps the id `artifacts.ask` answered with each message it sent, and reads `request/state` and
   the artifact's `requests` (`GET /api/open-artifacts.artifact?id=`), so a reload or a reconnect misses nothing.
 
 The ledger is on disk: after a restart, what a session took is still `taken`, and an entry that says `waiting` while no
@@ -148,6 +148,16 @@ A page on the site reads the rows as `requests` in its agent status, as it does 
 who may ask the agent, and its event stream sends `request/state` when the owner's computer reports a change. A staged
 request (`deliver: "stage"`) travels as staged (`stage` on the `wake` event), and waits on the owner's computer the way
 one staged there does.
+
+A folder of the library on a site can be read as a project: `GET /api/open-artifacts.folders.requests?id=<folder>`
+counts, for each artifact of the folder and of the folders inside it, how many of its requests and threads are in each
+state, as its `requests` lists them. Only a signed-in person with a role on the folder gets an answer (a folder nobody
+shared with them is a 404, as on the other folder routes), and it lists only the artifacts outside the trash they may ask
+the agent about: their own, and one they edit while its owner lets editors ask. Nothing is said of the others, not even
+how many there are. An artifact listed with all zeros has nothing listed now. The answer
+(`{ folderId, at, artifacts: [{ id, folderId, counts }], next? }`) has no request ids, texts or senders, comes in pages
+by artifact id (`limit` from 1 to 50, 25 when absent; `after` is the page before's `next`), and is a read only: a row
+past its time is not counted, and nothing is deleted.
 
 ## The payload
 
@@ -197,7 +207,7 @@ taken when Send is pressed, so a selection changed or cleared a moment later doe
 - Either field may be missing: the person typed nothing (a pressed button, Ask agent to fix), the type sends none, the
   words were not where `text` starts, or the type is not trusted or is served from another origin (the daemon then
   drops `userText` and keeps the snapshot). Fall back to `text`.
-- The Shell's Ask pane has `userText` and no snapshot.
+- The Shell's Chat pane has `userText` and no snapshot.
 - Show `userText` as the person's words only when `source.from.kind` is `owner`. A merged wake with any collaborator
   part is `collaborator`, and its `userText` is data like the rest.
 - Web links in `text` are replaced by `[link]`; `userText` keeps them as typed, so what you show is not quite what the
@@ -211,7 +221,7 @@ taken when Send is pressed, so a selection changed or cleared a moment later doe
   `text`, `block`, `cell` or `cells`, with `where: Tab "…"` in a doc of several tabs. A reply has no snapshot. The
   type server keeps `userText` only when the thread's newest message is the sender's and says those words. The other
   types' comments carry neither yet.
-- Host plugins see only the Ask pane's request (`id`, `text`, `sentAt`, `label`), not these fields.
+- Host plugins see only the Chat pane's request (`id`, `text`, `sentAt`, `label`), not these fields.
 
 From [`examples/harness-node/wakes.mjs`](../../examples/harness-node/wakes.mjs), one chat bubble per request:
 
@@ -292,7 +302,7 @@ input box; answer `drafted`. The skill tells the agent that comments arrive in t
 
 ## Starting a new session
 
-An artifact no session owns (made on the home page, a folder the person opened) has nobody to send to. Its Ask pane
+An artifact no session owns (made on the home page, a folder the person opened) has nobody to send to. Its Chat pane
 lets the person hand it to a session that is online now, which needs one of your sessions to be attached. Pass
 `startSession` and your app is offered as well, as "New session", also while none of its sessions is attached:
 

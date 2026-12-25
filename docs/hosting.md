@@ -56,7 +56,9 @@ The product and the code use different words for the same things. The guides use
   to your agent. If your computer is off, they wait on the site.
 - **Unpublish** moves the site's copy to the site's trash. The folder stays on your computer with the latest changes.
   The trash keeps it for `OA_TRASH_DAYS` days (30 by default; `0` keeps it until its owner deletes it forever), and
-  the home page's **Settings → Trash** says how long. **Upload**, at the top of the home page (or a `.zip` dropped on
+  the home page's **Settings → Trash** says how long. **Empty trash** there (or `open-artifacts trash empty [--site <site>]
+  --dry-run`, then `--confirm`) deletes for good exactly what its preview listed: an artifact restored or moved to the
+  trash after the preview is kept, and a restore while one is being deleted is refused instead of lost. **Upload**, at the top of the home page (or a `.zip` dropped on
   it), takes a `.zip` up to the site's limit (100 MiB on Node, 32 MiB on Cloudflare) and refuses a larger one before
   sending it.
 - The home page is the [library page](library.md), titled with the site's name (its plugins' brand, else "Open
@@ -232,6 +234,9 @@ Cloudflare) on one more host name per person, under the same wildcard as the con
   epoch. It is never a page token and is never taken as one. It stays the same while the person keeps access, so the
   page keeps its origin (and what the browser stores for it) across reloads and restarts. It stops working when they
   lose access, and when everyone is signed out (a new epoch).
+- A remote agent's `snapshot` of a page uses a page host of its own, made for that one address, which ends with it after
+  5 minutes and only reads ([what it can do](types/page.md#on-a-site-an-address-instead-of-a-picture)). With
+  `OA_PAGE_HOST_ON_DEMAND_TLS=true` each one asks for a certificate of its own.
 - **DNS** needs nothing new: the content origin's wildcard covers page hosts.
 - **Certificates: page artifacts need a wildcard certificate for the content domain** (`*.oa-content.example.net`).
   Every certificate a public authority issues is written to the Certificate Transparency logs, which anyone can
@@ -367,7 +372,8 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   with `OA_GUESTS=false` they sign in first. A folder cannot be public. A folder can have a description and a home
   page: `/f/<id>` then opens the home page in a reading view (`/f/<id>/<artifact id>`, the artifact as at `/a/` with the
   folder's tree beside it, written by the server, no scripts needed), and `/f/<id>?list` the list. A linked computer can
-  put one of its library's folders on the site through the Link API (`link.folders`, the `share` scope).
+  put one of its library's folders on the site through the Link API (`link.folders`, the `share` scope). The owner of a
+  folder, and agents working for them, can leave a [hand-off note](library.md#a-hand-off-note) on it.
   `OA_SHARE_PEOPLE` holds for folders as for artifacts: a kind that is off is
   refused ("This site does not let folders be shared with …"), and a folder's share of that kind made before stays
   listed but gives nothing, on the folder or on anything in it. See [Folders on a site](library.md#folders-on-a-site).
@@ -422,6 +428,22 @@ of settings reaches computers that already know the site after a while, not at o
 To tell an account something different (live sharing only on a paid plan, an upgrade page to show) use a plugin's
 [`capabilities` hook](plugins.md#what-a-linked-computers-share-panel-shows-capabilities); the full reference for the
 document is [Site discovery](spec/site-discovery.md).
+
+When an artifact opens slowly, its page (`/a/<id>`) says where the time went in a `Server-Timing` header: `access`
+(signing the person in and checking their role), `boot` (what the Shell starts with), `shell` (the built page) and
+`total`, in milliseconds. `boot` and `shell` run at the same time. The browser's network panel shows them, and
+`performance.getEntriesByType('navigation')[0].serverTiming` reads them on the page. Only the names and durations go
+out, and only on a page that opens, for anyone it opens for (someone signed out too, on a public artifact, and a
+guest who joined through a link): a refusal, a redirect to sign in, an artifact that does not exist or one in the trash
+has no such header, so the header says nothing about whether an artifact exists.
+
+On a Cloudflare site, a **page** artifact's own requests say the same in their `Server-Timing` header: the inner
+shell's document and files and its `api/frame/session` (on the content host), and the page's files (`/_f/<ver>/…`, on
+its page host). The phases are `enter` and `boot` (the artifact's object waking and starting), `place` (the page
+address and who it is), `open` (the page's engine, made on the object's first request), `answer` (the engine's own
+answer) and `total`, in milliseconds, all inside the artifact's object. What a browser waits on beyond `total` is the
+Worker and the network. A refusal, a redirect, an event stream or a socket has none. On Workers the clock moves only
+while the object waits on something (storage, the catalog, another object), so time spent computing reads as 0.
 
 ## What the site does not do
 

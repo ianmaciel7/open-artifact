@@ -5,12 +5,16 @@
 
 import { Bot, GitCompare, Loader2, Lock, Redo2, RefreshCw, Send, Undo2, Wrench, Workflow, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Button, Dialog, IconButton, ScrollBody, cn, diffLines, isComposingKey } from '@openartifactsai/ui';
+import { Button, ConfirmDialog, Dialog, IconButton, ScrollBody, cn, diffLines, isComposingKey, toast } from '@openartifactsai/ui';
 import { useFiles, type Conflict } from '../state/files.ts';
 import { useModel } from '../state/model.ts';
 import { useView } from '../state/view.ts';
 import { REQUESTS, sendPrepared, sendToAgent, useAgent } from '../services/agent.ts';
-import { keepMine, saveMineAsCopy, takeTheirs } from '../services/sync.ts';
+import { canEditNow, keepMine, saveMineAsCopy, takeTheirs } from '../services/sync.ts';
+import { canKeepMine } from '../lib/conflict-choices.ts';
+import { FINISH_SETUP_NOTICE } from '../lib/requests.ts';
+import { finishSetupAllowed, finishSetupConfirmation, finishSetupLabel, type ConfirmationState, type FinishSetupConfirmation } from '../lib/finish-setup.ts';
+import { redo, undo } from '../services/edit.ts';
 import { maybeSession } from '../services/session.ts';
 import { systemComments, useComments } from '../services/comments.ts';
 import { changesSinceSync, useHistory, type SyncChange } from '../services/history.ts';
@@ -58,8 +62,8 @@ export function TopBar() {
       {/* Outside a Shell the page offers its own Comments and History buttons. */}
       {commentsAvailable && !inShell ? <CommentsButton comments={systemComments} /> : null}
       {!inShell ? <HistoryButton /> : null}
-      <IconButton label="Undo" shortcut={`${MOD}Z`} icon={<Undo2 className="size-4" />} disabled={!canUndo} onClick={() => useFiles.getState().undoStep()} />
-      <IconButton label="Redo" shortcut={`${MOD}⇧Z`} icon={<Redo2 className="size-4" />} disabled={!canRedo} onClick={() => useFiles.getState().redoStep()} />
+      <IconButton label="Undo" shortcut={`${MOD}Z`} icon={<Undo2 className="size-4" />} disabled={!canUndo} onClick={undo} />
+      <IconButton label="Redo" shortcut={`${MOD}⇧Z`} icon={<Redo2 className="size-4" />} disabled={!canRedo} onClick={redo} />
       {inShell ? null : (
         <span
           title={status.available ? (status.busy ? `${status.name} is working` : `${status.name} is connected`) : 'No agent connected'}
@@ -75,6 +79,23 @@ export function TopBar() {
   );
 }
 
+/** Whether "Finish setting up" may be asked for now: read when the dialog opens and again when it is confirmed. */
+function mayFinishSetup(): boolean {
+  const files = useFiles.getState();
+  const s = maybeSession();
+  if (!s) return false;
+  return finishSetupAllowed({
+    readOnly: files.readOnly,
+    readOnlyReason: files.readOnlyReason,
+    previewing: files.preview !== null,
+    isOwner: s.isOwner,
+    hasAgent: Boolean(s.agent),
+    canEdit: canEditNow(),
+  });
+}
+
+const FINISH_SETUP_REFUSED = { title: 'Finish setting up was not sent', description: 'You can no longer ask for it on this design system.' };
+
 /** Notice for systems the page must not edit, with what the owner can do about it. */
 export function ReadOnlyBar() {
   const reason = useFiles((s) => s.readOnlyReason);
@@ -83,6 +104,14 @@ export function ReadOnlyBar() {
   const historyAvailable = useHistory((s) => s.available);
   const [sent, setSent] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
+  // One confirmation sends "Finish setting up" once: see lib/finish-setup.ts.
+  const [setup, setSetup] = useState<ConfirmationState>({ open: false, pending: false, sent: false });
+  const confirmation = useRef<FinishSetupConfirmation | null>(null);
+  confirmation.current ??= finishSetupConfirmation({ allowed: mayFinishSetup, send: () => sendPrepared(REQUESTS.finishSetup), onChange: setSetup });
+  const finishSetup = confirmation.current;
+  const openFinishSetup = (): void => {
+    if (!finishSetup.open() && !finishSetup.state.pending && !finishSetup.state.sent) toast.add(FINISH_SETUP_REFUSED);
+  };
   if (!readOnly || previewing) return null;
   const s = maybeSession();
   const role = s?.viewer.role;
@@ -90,6 +119,8 @@ export function ReadOnlyBar() {
   const text =
     reason === 'index'
       ? 'Editing is paused until design-system.json has a valid files index and creation or conversion marker.'
+      : reason === 'newer'
+      ? 'This design system was saved by a newer version of Open Artifacts. Update Open Artifacts to edit it.'
       : reason === 'code'
       ? 'This design system is synced from code. Change it in the code and sync again.'
       : reason === 'off'
@@ -116,11 +147,32 @@ export function ReadOnlyBar() {
         </Button>
       ) : null}
       {reason === 'off' && owner ? (
-        <Button size="sm" variant="primary" icon={<Wrench className="size-3.5" />} disabled={sent} onClick={() => void request(REQUESTS.finishSetup)}>
-          {sent ? 'Sent to the agent' : 'Finish setting up'}
+        <Button
+          size="sm"
+          variant="primary"
+          icon={setup.pending ? <Loader2 className="size-3.5 animate-spin" /> : <Wrench className="size-3.5" />}
+          disabled={setup.sent || setup.pending}
+          onClick={openFinishSetup}
+        >
+          {finishSetupLabel(setup)}
         </Button>
       ) : null}
       {diffOpen ? <SyncDiffDialog onClose={() => setDiffOpen(false)} /> : null}
+      {reason === 'off' && owner ? (
+        <ConfirmDialog
+          open={setup.open}
+          onOpenChange={(open) => (open ? openFinishSetup() : finishSetup.close())}
+          title={FINISH_SETUP_NOTICE.title}
+          description={FINISH_SETUP_NOTICE.description}
+          confirmLabel={FINISH_SETUP_NOTICE.confirmLabel}
+          initialFocus="cancel"
+          onConfirm={() =>
+            void finishSetup.confirm().then((outcome) => {
+              if (outcome === 'not-allowed') toast.add(FINISH_SETUP_REFUSED);
+            })
+          }
+        />
+      ) : null}
     </div>
   );
 }
@@ -245,6 +297,8 @@ function lineDiff(a: string, b: string): { kind: 'same' | 'mine' | 'theirs'; tex
 /** The conflict bar: one row per file both sides changed. */
 export function ConflictBar() {
   const conflicts = useFiles((s) => s.conflicts);
+  // Read-only (write access lost) or previewing: ours cannot be saved, so only Use theirs and See changes apply.
+  const canKeep = useFiles((s) => canKeepMine(s));
   const [diff, setDiff] = useState<Conflict | null>(null);
   if (!conflicts.length) return null;
   return (
@@ -254,6 +308,7 @@ export function ConflictBar() {
           <GitCompare className="size-3.5 shrink-0 text-warning" />
           <span className="min-w-0 flex-1">
             <span className="font-mono">{conflict.path}</span> {conflict.recovered ? 'has unsaved edits recovered from this tab.' : conflict.theirs === null ? 'was deleted elsewhere while you were editing it.' : 'was changed elsewhere while you were editing it.'}
+            {canKeep ? null : ' Your version is not saved and can no longer be saved here; copy what you need from See changes.'}
           </span>
           <Button size="sm" variant="ghost" onClick={() => setDiff(conflict)}>
             See changes
@@ -261,11 +316,11 @@ export function ConflictBar() {
           <Button size="sm" onClick={() => takeTheirs(conflict.path)}>
             Use theirs
           </Button>
-          <Button size="sm" onClick={() => keepMine(conflict.path)}>
+          <Button size="sm" disabled={!canKeep} onClick={() => keepMine(conflict.path)}>
             Keep mine
           </Button>
           {conflict.mine !== null ? (
-            <Button size="sm" onClick={() => saveMineAsCopy(conflict.path)}>
+            <Button size="sm" disabled={!canKeep} onClick={() => saveMineAsCopy(conflict.path)}>
               Keep as copy
             </Button>
           ) : null}

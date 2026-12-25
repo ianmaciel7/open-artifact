@@ -32,6 +32,7 @@ import {
   type ReactNode,
 } from 'react';
 import { cn } from './cn.ts';
+import { createDragSettle, isDragCancellation } from './drag-settle.ts';
 import { MENU_ITEM_CLASS, MenuLabel, MenuSeparator, POPUP_CLASS } from './menu.tsx';
 import { closeGroups, dragLeft, dragOrder, fitTabs, moveTo, pickedPlace, sameFit, type Fit } from './tab-strip-layout.ts';
 
@@ -207,6 +208,8 @@ export function TabStrip(props: TabStripProps) {
   };
   const [dragId, setDragId] = useState<string | null>(null);
   const drag = useRef<Drag | null>(null);
+  /** The pending end of a drag's lifted look. */
+  const settle = useRef(createDragSettle()).current;
   const moreWidth = useRef(28);
   /** The tab that takes the keyboard after the next render: after a move by key, or (FRONT) the one then in front after
    *  a close by key or a pick from the list. */
@@ -348,7 +351,7 @@ export function TabStrip(props: TabStripProps) {
       // The tab settles into its place.
       el.style.transition = '';
       el.style.transform = '';
-      setTimeout(() => setDragId((was) => (was === id ? null : was)), reducedMotion() ? 0 : 200);
+      settle.schedule(() => setDragId((was) => (was === id ? null : was)), reducedMotion() ? 0 : 200);
       const order = latest.current.shown.map((tab) => tab.id);
       if (!commit) {
         setOverride(sameSet(current.before, order) ? current.before : null);
@@ -381,7 +384,7 @@ export function TabStrip(props: TabStripProps) {
       if (strip.contains(document.activeElement)) document.getSelection()?.removeAllRanges();
       current.el.style.transition = 'none';
       setPopup(null);
-      setDragId(current.id);
+      settle.begin(() => setDragId(current.id));
     }
     event.preventDefault();
     const { shown } = latest.current;
@@ -417,7 +420,10 @@ export function TabStrip(props: TabStripProps) {
   const onUp = useRef((event: PointerEvent) => {
     if (drag.current && event.pointerId === drag.current.pointer) endRef.current(true);
   }).current;
-  const onCancel = useRef(() => endRef.current(false)).current;
+  const onCancel = useRef((event: Event) => {
+    const current = drag.current;
+    if (current && isDragCancellation(current.pointer, event)) endRef.current(false);
+  }).current;
   // While a tab is dragged, the other buttons open no menu.
   const onAside = useRef((event: MouseEvent) => {
     if (!drag.current?.started) return;
@@ -430,7 +436,14 @@ export function TabStrip(props: TabStripProps) {
     event.stopPropagation();
     endRef.current(false);
   }).current;
-  useEffect(() => () => endRef.current(false), []);
+  // In this order: ending a drag that is under way schedules a cleanup, which goes with the row.
+  useEffect(
+    () => () => {
+      endRef.current(false);
+      settle.cancel();
+    },
+    [settle],
+  );
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>, tab: TabStripTab) => {
     if (event.button !== 0 || tab.fixed || drag.current) return;

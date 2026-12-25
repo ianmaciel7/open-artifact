@@ -277,5 +277,7 @@ open-artifacts import ./trip-to-porto.zip --folder ~/trips/porto
 作品会记下做它的类型的 `uid`（`.artifact.json` 里的 `typeUid`，以及 `typeSource`：包的地址或文件名）。只有这个
 uid 的类型能打开它，所以碰巧同名的另一个类型不会打开它。这台电脑上没有这样的类型时，`import` 返回
 `type_missing`，写明类型的 id、uid 和来源：先安装那个类型，再导入一次。压缩包在写入任何东西之前会像类型包一样
-先检查，里面的东西都不会被运行。
+先检查，里面的东西都不会被运行。如果文件夹打出的压缩包无法被任何导入接受（两个文件名只在大小写或 Unicode 形式上
+不同，如 `Logo.svg` 与 `logo.svg`，或某个文件与某个文件夹同名），导出会拒绝：它会写明这两个文件（下载返回 409
+`conflict`，本机与自托管的 Node 或 Cloudflare 站点都是如此），且什么都不写；把其中一个改名后再导出即可。
 

@@ -1,7 +1,8 @@
 /**
  * Assets: logos, icons, imagery and other brand files in groups. Tiles can
  * be uploaded, dragged into a new order, renamed (double-click) and
- * removed; a group's README is its note.
+ * removed; a group's README is its note. Removing one names the files that
+ * still refer to it (`lib/asset-uses.ts`).
  */
 
 import { Copy, Download, FileIcon, Info, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
@@ -12,10 +13,11 @@ import { create } from 'zustand';
 import { useFiles } from '../state/files.ts';
 import { useModel } from '../state/model.ts';
 import { anchorId, useView } from '../state/view.ts';
-import { projectUrl } from '../lib/color.ts';
+import { previewUrl, projectUrl } from '../lib/color.ts';
 import { canSampleTone, sampleTone, toneFromName, type AssetTone } from '../lib/asset-tone.ts';
 import { addAssetGroup, editIndex, editText, relocateAssets, removeAsset, renameAsset, reorderAssets, uploadAssets } from '../services/edit.ts';
 import { droppedBrandFiles } from '../lib/drop-files.ts';
+import { assetUses } from '../lib/asset-uses.ts';
 import { copyText, downloadUrl } from '../services/downloads.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { ContextMenu, InlineText, PageHeader, formatSize, useFocusProps } from './common.tsx';
@@ -32,10 +34,22 @@ const TILE: Record<TileSize, number> = { xl: 320, l: 240, m: 176, s: 128, xs: 96
 const VIDEO = /\.(mp4|webm|mov|ogv)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp)$/i;
 
+/** What the listing says an asset kept as a file holds, read at the click (an upload has no listed hash). */
+function listedBytes(item: AssetItem): { sha256: string } | undefined {
+  const listed = item.path ? useFiles.getState().listing[item.path] : undefined;
+  return listed ? { sha256: listed.hash } : undefined;
+}
+
 /** Where an asset's bytes are served. */
 function assetUrl(item: AssetItem): string | null {
   if (item.blob) return new URL(`/_blob/${encodeURIComponent(item.blob)}`, location.href).href;
   return item.path ? projectUrl(item.path) : null;
+}
+
+/** Where a preview reads an asset: another URL once the file at its path changed. */
+function usePreviewUrl(item: AssetItem): string | null {
+  const hash = useFiles((s) => (item.path ? s.listing[item.path]?.hash : undefined));
+  return item.blob || !item.path ? assetUrl(item) : previewUrl(item.path, hash);
 }
 
 function isImage(item: AssetItem): boolean {
@@ -58,7 +72,7 @@ function checker(tone: AssetTone | null): string {
 function useAssetTone(item: AssetItem): { tone: AssetTone | null; onLoad(event: SyntheticEvent<HTMLImageElement>): void } {
   const named = toneFromName(item.name);
   const [sampled, setSampled] = useState<AssetTone | null>(null);
-  const url = assetUrl(item);
+  const url = usePreviewUrl(item);
   useEffect(() => setSampled(null), [url]);
   const sampleable = canSampleTone(item.name) && item.type !== 'image/jpeg';
   const vector = /\.svg$/i.test(item.name) || item.type === 'image/svg+xml';
@@ -93,7 +107,7 @@ function AssetActions({ item, editable }: { item: AssetItem; editable: boolean }
       </MenuItem>
       {url ? (
         <>
-          <MenuItem icon={<Download className="size-3.5" />} onSelect={() => void downloadUrl(url, item.name.split('/').pop() ?? item.name)}>
+          <MenuItem icon={<Download className="size-3.5" />} onSelect={() => void downloadUrl(url, item.name.split('/').pop() ?? item.name, listedBytes(item))}>
             Download
           </MenuItem>
           <MenuItem icon={<Copy className="size-3.5" />} onSelect={() => void copyText(url, 'the URL')}>
@@ -126,7 +140,7 @@ function Tile({ item, width, editable, dragging, selected, onSelect, onDragStart
   const renaming = useAssetUi((s) => s.renaming === itemKey(item));
   const setRenaming = (on: boolean): void => useAssetUi.setState({ renaming: on ? itemKey(item) : null });
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const url = assetUrl(item);
+  const url = usePreviewUrl(item);
   const size = item.size ?? useFiles.getState().listing[item.path ?? '']?.size;
   const { tone, onLoad } = useAssetTone(item);
   return (
@@ -408,9 +422,10 @@ function NewGroup() {
 /** The details of one asset: a larger preview, its facts and actions. */
 function AssetDetails({ item, editable }: { item: AssetItem; editable: boolean }) {
   const url = assetUrl(item);
+  const shown = usePreviewUrl(item);
   const [dimensions, setDimensions] = useState<{ w: number; h: number } | null>(null);
   const size = item.size ?? useFiles.getState().listing[item.path ?? '']?.size;
-  useEffect(() => setDimensions(null), [url]);
+  useEffect(() => setDimensions(null), [shown]);
   const { tone, onLoad } = useAssetTone(item);
   const fact = (label: string, value: string | null | undefined) =>
     value ? (
@@ -429,13 +444,13 @@ function AssetDetails({ item, editable }: { item: AssetItem; editable: boolean }
         <IconButton size="sm" label="Close details" icon={<X className="size-3.5" />} onClick={() => useAssetUi.setState({ details: null })} />
       </div>
       <div className="flex h-40 items-center justify-center rounded-md" data-tone={tone ?? undefined} style={{ background: checker(tone) }}>
-        {url && isImage(item) ? (
-          <img src={url} alt={item.name} className="max-h-full max-w-full object-contain p-2" onLoad={(event) => {
+        {shown && isImage(item) ? (
+          <img src={shown} alt={item.name} className="max-h-full max-w-full object-contain p-2" onLoad={(event) => {
               setDimensions({ w: event.currentTarget.naturalWidth, h: event.currentTarget.naturalHeight });
               onLoad(event);
             }} />
-        ) : url && VIDEO.test(item.name) ? (
-          <video src={url} controls preload="metadata" className="max-h-full max-w-full" />
+        ) : shown && VIDEO.test(item.name) ? (
+          <video src={shown} controls preload="metadata" className="max-h-full max-w-full" />
         ) : (
           <FileIcon className="size-10 text-fg-subtle" />
         )}
@@ -451,7 +466,7 @@ function AssetDetails({ item, editable }: { item: AssetItem; editable: boolean }
       <div className="flex flex-wrap gap-1.5">
         {url ? (
           <>
-            <Button size="sm" icon={<Download className="size-3.5" />} onClick={() => void downloadUrl(url, item.name.split('/').pop() ?? item.name)}>
+            <Button size="sm" icon={<Download className="size-3.5" />} onClick={() => void downloadUrl(url, item.name.split('/').pop() ?? item.name, listedBytes(item))}>
               Download
             </Button>
             <Button size="sm" icon={<Copy className="size-3.5" />} onClick={() => void copyText(url, 'the URL')}>
@@ -474,11 +489,21 @@ function AssetDetails({ item, editable }: { item: AssetItem; editable: boolean }
   );
 }
 
+/** What the Remove dialog says about files that still name the asset ('' when none does). */
+function usesNote(uses: readonly string[]): string {
+  if (!uses.length) return '';
+  const shown = uses.slice(0, 3).join(', ');
+  const more = uses.length > 3 ? ` and ${uses.length - 3} more` : '';
+  return ` Still named in ${shown}${more}: those references will break.`;
+}
+
 export function Assets() {
   const { assets } = useModel();
   const editable = !useFiles((s) => s.readOnly);
   const details = useAssetUi((s) => s.details);
   const removing = useAssetUi((s) => s.removing);
+  const texts = useFiles((s) => s.texts);
+  const removingUses = removing ? assetUses(texts, removing) : [];
   const focus = useView((s) => s.focus);
   const count = assets.reduce((n, group) => n + group.items.length, 0);
   // The details pane follows the focused tile once open.
@@ -499,7 +524,7 @@ export function Assets() {
         open={removing !== null}
         onOpenChange={(open) => !open && useAssetUi.setState({ removing: null })}
         title={`Remove ${removing?.name ?? ''}?`}
-        description={removing?.path ? 'The file moves to archived/ in the project.' : 'The upload leaves this design system.'}
+        description={`${removing?.path ? 'The file moves to archived/ in the project.' : 'The upload leaves this design system.'}${usesNote(removingUses)}`}
         confirmLabel="Remove"
         danger
         onConfirm={() => {

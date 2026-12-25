@@ -2,6 +2,7 @@ export const WHOLE_ANIMATION = 'The whole animation';
 export const YOU = 'You';
 export const COMMENTS_HINT = 'Click the picture to comment on that moment. R marks a stretch, Enter comments on it.';
 export const RANGE_TOO_SHORT = 'That stretch is too short to comment on, so the comment is on this moment.';
+export const NOT_IN_FILM = 'What this was on is not in the film as it plays now: it was cut, hidden or shortened.';
 export const rangeFrom = (time: string): string => `Stretch from ${time}: Enter to comment on it`;
 export const LEAVE_COMMENT_MODE = 'Leave comment mode';
 export const MARK_STRETCH = 'Mark the start of a stretch to comment on';

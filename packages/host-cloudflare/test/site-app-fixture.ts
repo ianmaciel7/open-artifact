@@ -6,7 +6,7 @@
  * - `HUB`: a stub over an in-process {@link SiteHub}, so the Library stream is served from the hub, and `events` is
  *   the hub's (what the tests emit reaches the streams; what the Worker emits is forwarded there);
  * - `ROOMS`: a stub per artifact answering the Worker's room calls as the core fixture's fake platform does (import
- *   reads `{type, title}` JSON, the archive is `PK-fake`, refresh is recorded, `connected` from {@link TestApp.online};
+ *   reads `{type, title}` JSON, the archive is `PK-fake` (`PK-fake-whole` for the owner), refresh is recorded, `connected` from {@link TestApp.online};
  *   `create` is recorded with its body, as `created`);
  * - `ASSETS`: the one Shell file the core fixture serves.
  *
@@ -76,6 +76,13 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
   const online = new Map<string, PrincipalRef[]>();
   const logs: string[] = [];
   const importArchive = options.importArchive ?? fakeImport;
+  /**
+   * The requests made with a test's signal, until `close`: under Node a Request follows the signal it was made with
+   * through a weak reference, so one nothing holds may be collected and the test's abort never reach the Worker (a
+   * Library stream then never ends, and its heartbeat keeps the process alive, #321). A browser's request lives as
+   * long as its connection.
+   */
+  const held = new Set<Request>();
 
   let hub: SiteHub | null = null;
   const pluginModules: Record<string, unknown> = {};
@@ -118,7 +125,7 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
               case 'import':
                 return Response.json(await importArchive(id, new Uint8Array(await request.arrayBuffer()), url.searchParams.get('format') === 'tar-gzip'));
               case 'archive':
-                return new Response(request.method === 'HEAD' ? null : 'PK-fake', { headers: { 'content-type': 'application/zip' } });
+                return new Response(request.method === 'HEAD' ? null : url.searchParams.get('for_others') === '1' ? 'PK-fake' : 'PK-fake-whole', { headers: { 'content-type': 'application/zip' } });
               case 'refresh':
                 refreshed.push(id);
                 return Response.json({ dropped: 0 });
@@ -202,7 +209,9 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
         if (!headers.has('content-type')) headers.set('content-type', 'application/json');
       }
       const url = path.startsWith('http') ? path : `${site.config.appOrigin}${path}`;
-      const response = await site.fetch(new Request(url, { method, headers, ...(body === undefined ? {} : { body }), ...(request.signal ? { signal: request.signal } : {}) }), exec);
+      const made = new Request(url, { method, headers, ...(body === undefined ? {} : { body }), ...(request.signal ? { signal: request.signal } : {}) });
+      if (request.signal) held.add(made);
+      const response = await site.fetch(made, exec);
       // What the Worker hands `waitUntil` (events forwarded to the hub) is done before the test looks.
       while (pending.length) await pending.shift();
       return response;
@@ -220,6 +229,7 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
       hub!.setOnline(userId, 'fixture', online);
     },
     async close() {
+      held.clear();
       db.sqlite.close();
       await rm(dir, { recursive: true, force: true });
     },

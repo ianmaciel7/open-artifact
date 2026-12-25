@@ -2,23 +2,26 @@
 
 [English](artifact-types.md)
 
-Open Artifacts 内置了 **9 种 Artifact 类型**。每种类型都包含一套清晰的本地文件格式、一个专属交互式网页编辑器、锚定评论、版本历史、导出能力，以及一份独立的 skill（`artifact-types/<type>/SKILL.md`），让任何 AI Agent 都能按规范创建和修改它。唯一的例外是 `page`：Agent 整张写好的自由 HTML 页面，没有自己的编辑器和导出。
+Open Artifacts 内置了 **9 种 Artifact 类型**。每种类型都包含一套清晰的本地文件格式、一个专属交互式网页编辑器、锚定评论、版本历史、导出能力，以及一份独立的 skill（`artifact-types/<type>/SKILL.md`），让任何 AI Agent 都能按规范创建和修改它。唯一的例外是 `page`：Agent 整张写好的自由 HTML 页面，没有自己的编辑器和导出；在本机上每次发布都会保存一份页面文件的版本，由 `open-artifacts history <root>` 列出和恢复（页面上没有历史视图，托管站点也不保存）。
 
 ## 9 种内置类型一览
 
 | 类型 ID | 详细指南 | 适用场景 | 存储方式与标识文件 | 支持导入 | 支持导出 | 支持设计系统 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `slides` | [Slides 幻灯片](types/slides.zh-CN.md) | 演示文稿、融资推介、分享讲稿、汇报 PPT | 项目文件（`project/deck.json`） | 图片、视频、字体；claude.ai 上分享的幻灯片（用它的链接） | 通过 **Download** 下载 PDF、PPTX、HTML、PNG | 支持 |
-| `design` | [Design 设计画布](types/design.zh-CN.md) | UI 界面、落地页、App 原型、可点击交互原型、海报、印刷品 | 项目文件（`project/canvas.json`） | 图片、视频、字体、CSS/JS；claude.ai 上分享的设计画布（用它的链接） | PNG、JPEG、PDF、HTML（含 Figma 采集页、Entire project (.zip)，项目太大时分成几个编号的 zip） | 支持 |
+| `design` | [Design 设计画布](types/design.zh-CN.md) | UI 界面、落地页、App 原型、可点击交互原型、海报、印刷品 | 项目文件（`project/canvas.json`） | 图片、视频、字体、CSS/JS；claude.ai 上分享的设计画布（用它的链接） | PNG、JPEG、PDF、SVG、HTML（含 Figma 采集页、Entire project (.zip)，项目太大时分成几个编号的 zip） | 支持 |
 | `design-system` | [Design System 设计系统](types/design-system.zh-CN.md) | 品牌手册、设计令牌（tokens）、字体规范、实时组件预览、品牌素材库 | 项目文件（`project/design-system.json`） | 代码仓库、设计稿文件、品牌素材；claude.ai 上分享的设计系统（用它的链接） | 供其他类型安装复用（自动生成 `tokens.css`、`manifest.json`、`api/`） | —（作为来源） |
-| `whiteboard` | [Whiteboard 白板](types/whiteboard.zh-CN.md) | 头脑风暴、复盘、流程图、架构图、思维导图、工作坊 | 实时文档库（`db/board/meta.json`） | 图片、SVG、交互网页嵌入 | PNG、流动箭头的 GIF 动图和 MP4 视频（及 `.zip` 归档） | 否 |
+| `whiteboard` | [Whiteboard 白板](types/whiteboard.zh-CN.md) | 头脑风暴、复盘、流程图、架构图、思维导图、工作坊 | 实时文档库（`db/board/meta.json`） | 图片、SVG、交互网页嵌入 | PNG、流动箭头的 GIF 动图和 MP4 视频、白板文件（JSON）（及 `.zip` 归档） | 否 |
 | `sheets` | [Sheets 电子表格](types/sheets.zh-CN.md) | 预算表、进度追踪、排期表、记录清单、带公式的财务模型 | 工作簿操作日志（`sheet/sheet.json`） | CSV | XLSX、CSV（及 `.zip` 归档） | 否 |
 | `data` | [Data 数据看板](types/data.zh-CN.md) | 实时看板、KPI 记分卡、交互图表、周期报表、滚动叙事报告 | 实时文档库（`db/dash/meta.json`） | CSV、TSV、JSON、文本、Excel（经 Agent 转换）、实时 MCP 连接器 | PDF、HTML、JSON（及 `.zip` 归档） | 支持 |
 | `docs` | [Docs 协作文档](types/docs.zh-CN.md) | 方案、规格说明、计划书、报告、手册、备忘录、会议纪要 | 多标签页块/字符库（`doc/doc.json`） | Markdown、纯文本、Word（`.docx`）、PDF | Markdown、Word（`.docx`）、PDF、HTML（及 `.zip` 归档） | 否 |
-| `motion` | [Motion 短动画](types/motion.zh-CN.md) | 产品宣传片、原理科普动画、发布短片、功能演示、片头片尾、动图 GIF | 实时文档库（`db/film/meta.json`） | 图片、字体、视频/音频素材；影片的源码 ZIP（自己导出的，或 claude.ai 上的 Motion 导出的） | MP4、GIF、独立 HTML 播放器、源码 ZIP | 支持 |
+| `motion` | [Motion 短动画](types/motion.zh-CN.md) | 产品宣传片、原理科普动画、发布短片、功能演示、片头片尾、动图 GIF | 实时文档库（`db/film/meta.json`） | 图片、字体、视频/音频素材；影片的源码 ZIP（自己导出的，或 claude.ai 上的 Motion 导出的） | MP4、GIF、带透明通道的 MOV、独立 HTML 播放器、源码 ZIP | 支持 |
 | `page` | [Page 自由页面](types/page.zh-CN.md) | 其他类型都不合适的小型交互页面：小部件、小工具、计算器、小游戏、解释页、投票和清单 | 文件夹本身（`index.html`，能力声明在 `.artifact.json`） | 页面要加载的任意文件；claude.ai 上分享的网页（用它的链接） | —（可发布到 Node 或 Cloudflare 站点） | 否 |
 
 Design 支持拖框评论。评论框随对应布局移动或缩放，Agent 可以读到留言时框内元素的摘要。
+它的版本历史还可以并排显示两个版本，每个版本都用自己的样式和设计令牌来画。
+
+Design 的画板可以在它的菜单里标为待评审或已通过，状态显示在标题旁边；通过后再改动，就显示为通过后已改动。Agent 能读到这个状态，也能把画板标为待评审，但从不标为通过。
 
 ### 不经 Agent 新建
 
@@ -58,7 +61,7 @@ Open Artifacts 内部有三种存储模式，外加自由页面，了解它们�
 
 在页面里写的评论或回复，按 UTF-8 最多 4,096 个字节（`COMMENT_TEXT_BYTES`，和 claude.ai 的评论框一样；中文约 1,300 字）。输入和粘贴到 4,096 个字符就停；按字节算超长的评论不会发出，页面提示 “That comment is too long.”，草稿保留。文档（docs）的评论按字符计，框下有计数（4,000），超过 4,096 个字节时同样不发。Docs 的 Ask Agent 发的是一条评论，所以限长和评论一样，`@Agent ` 也算在内。
 
-编辑器自己的 Ask 输入框（Slides、Design、Design System、Whiteboard、Sheets、Data）和 Shell 的 Ask 一样：去掉首尾空白后按 UTF-8 最多 8,000 个字节（中文约 2,600 字）。超长的请求不会发出，页面提示 “That’s too long to send.”，草稿保留；发送失败时草稿也保留。用户的字不会被截断，编辑器附在后面的内容（选区、当前页）也不会。白板的光标聊天是短气泡，到 500 个字符就停。
+编辑器自己的 Ask 输入框（Slides、Design、Design System、Whiteboard、Sheets、Data）和 Shell 的聊天一样：去掉首尾空白后按 UTF-8 最多 8,000 个字节（中文约 2,600 字）。超长的请求不会发出，页面提示 “That’s too long to send.”，草稿保留；发送失败时草稿也保留。用户的字不会被截断，编辑器附在后面的内容（选区、当前页）也不会。白板的光标聊天是短气泡，到 500 个字符就停。
 
 ### 用你自己 AI 模型的编辑器
 

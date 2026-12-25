@@ -78,6 +78,7 @@ import {
   type MoveToFolderResult,
   type UpdateFolderRequest,
   FOLDER_ERRORS,
+  FOLDER_ID,
   FOLDER_LIMITS,
   type RelocateArtifactRequest,
   type DaemonHealth,
@@ -133,6 +134,7 @@ import {
   webShareAccountUrl,
 } from '@openartifactsai/protocol';
 import { archiveEntries, sendArchive as sendFolderArchive, zipBytes } from '@openartifactsai/server-sdk/zip';
+import { contentPrint, isContentPath } from './content-print.ts';
 import { DATA_TYPE, DataRefresher } from './data-refresh.ts';
 import { HarnessHub, SESSION_MODEL_TEXT_MAX, systemBrowse, systemLaunchDesktop, type PollParams } from './harness.ts';
 import { embedOrigins, remoteOf, type ViewSink } from './harness-embed.ts';
@@ -257,12 +259,6 @@ interface StartedTask {
   caller: SessionRef;
   write: boolean;
   at: number;
-}
-
-/** Whether a file under an artifact's root is content (not a marker, agent state, a blob or the version history). */
-function isContentPath(rel: string): boolean {
-  const parts = rel.split('/');
-  return !!rel && !parts.some((part) => part.startsWith('.')) && parts[0] !== '_agent' && parts[0] !== '_blobs' && parts[0] !== 'history';
 }
 
 /** Whether the folder holds any content file (looks a few levels deep). */
@@ -431,6 +427,7 @@ function statusOf(error: unknown): number {
     case 'folder_closed':
     case 'folder_not_empty':
     case 'folder_stale':
+    case 'folder_note_stale':
     case 'moved_elsewhere':
       return 409;
     case 'too_large':
@@ -704,6 +701,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   private readonly shellOpens = new Map<string, ShellOpening>();
   private readonly watchers = new Map<string, { watcher: FSWatcher; stop: () => void }>();
   private readonly contentStamps = new Map<string, { at: number; value: string }>();
+  /** {@link contentPrint} by root, kept 5 s for views; `null` when the files could not all be read. */
+  private readonly contentPrints = new Map<string, { at: number; value: string | null }>();
   /** Long actions the agent started, by `<type>:<task>`. */
   private readonly tasks = new Map<string, StartedTask>();
   /** Ends that came before their start was known (a quick task), by `<type>:<task>`. */
@@ -733,7 +732,16 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     const log = (line: string): void => this.log(line);
     this.types = new TypeRegistry(() => this.settings, options.builtinTypesDir !== undefined ? { builtinDir: options.builtinTypesDir } : {});
     this.store = new ArtifactStore(options.workspaceFoldersOnly === true);
-    this.folders = new FolderStore(this.store);
+    // A checkpoint keeps a fingerprint of each source's files, so its view can say which changed since.
+    this.folders = new FolderStore(this.store, undefined, (id, fresh) => {
+      const record = this.store.get(id);
+      if (!record) return null;
+      const have = this.contentPrints.get(record.root);
+      if (!fresh && have && Date.now() - have.at < 5000) return have.value;
+      const value = contentPrint(record.root);
+      this.contentPrints.set(record.root, { at: Date.now(), value });
+      return value;
+    });
     this.harnessSources = new HarnessSources({
       // The hub is made below; it is there before any call asks.
       adapters: () =>
@@ -1003,6 +1011,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       workspaceFoldersOnly: options.workspaceFoldersOnly === true,
       viewUrl: (id) => this.viewUrl(id),
       libraryFolder: (id) => this.folders.get(id) !== null,
+      folderInstructionsOf: (id) => this.folders.instructionsFor(this.store.get(id)?.folderId),
       folderPathOf: (id) => this.folders.pathOf(this.store.get(id)?.folderId),
       created: (record) => this.folderShares.created(record),
       snapshotLink: (record) => this.shares.snapshotLink(record),
@@ -1984,6 +1993,12 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     }
   }
 
+  /** Drops what was read of a folder's content ({@link contentAt}, {@link contentPrint}), once it is known to change. */
+  private forgetContent(root: string): void {
+    this.contentStamps.delete(root);
+    this.contentPrints.delete(root);
+  }
+
   /** The newest change in the artifact's folder; a bounded walk, kept for 5 s. */
   private contentAt(record: ArtifactRecord): string {
     const now = Date.now();
@@ -2078,7 +2093,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       const title = this.typeOf(record)?.title ?? record.type;
       throw new OpenArtifactsError('unsupported', `${title} writes no starting files: an agent writes this artifact.`);
     }
-    this.contentStamps.delete(record.root);
+    this.forgetContent(record.root);
     this.broadcast({ type: 'artifacts/changed', id: record.id });
     return this.store.get(record.id) ?? record;
   }
@@ -2704,7 +2719,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         timer = setTimeout(() => {
           const paths = [...changed];
           changed.clear();
-          this.contentStamps.delete(record.root);
+          this.forgetContent(record.root);
           this.broadcast({ type: 'artifacts/changed', id: record.id, paths });
         }, 150);
       });
@@ -2999,7 +3014,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case TYPE_API_ROUTES.touch: {
         const record = theirs(body.id);
         const title = typeof body.title === 'string' ? body.title.trim().slice(0, 200) : '';
-        this.contentStamps.delete(record.root);
+        this.forgetContent(record.root);
         const author = String(body.author ?? '');
         const patch: Partial<ArtifactRecord> = {};
         if (title && title !== record.title) patch.title = title;
@@ -3936,7 +3951,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         // Its page, watcher and stamps were the old folder's.
         this.closePage(record);
         this.shellOpens.delete(record.id);
-        this.contentStamps.delete(record.root);
+        this.forgetContent(record.root);
         const next = this.store.update(record.id, { root, updatedAt: record.updatedAt });
         this.log(`audit: relocated ${record.id} from ${record.root} to ${root}, asked by ${this.askedBy(req, name)}`);
         this.broadcast({ type: 'artifacts/changed', id: record.id });
@@ -4162,11 +4177,40 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         if (body.follow !== undefined) this.folderShares.checkFollow(body.follow, caller);
         const record = this.folders.update(
           String(body.id ?? ''),
-          { name: body.name, pinned: body.pinned, description: body.description, home: body.home, follow: body.follow },
+          { name: body.name, pinned: body.pinned, description: body.description, instructions: body.instructions, home: body.home, refs: body.refs, checkpoint: body.checkpoint, follow: body.follow },
           body.etag,
         );
         this.folderShares.personChanged([record.id], caller);
         const answer: FolderResponse = { folder: this.folders.view(record) };
+        return sendJson(res, 200, answer);
+      }
+      case R.foldersNote: {
+        // A site's folder, not this library's. An agent's session may write it; a page may not, under any other origin.
+        const refusal = this.originRefusal(req, name);
+        if (refusal) throw new OpenArtifactsError('not_granted', refusal);
+        if (get) throw new OpenArtifactsError('invalid_argument', `${R.foldersNote} is a POST.`, { status: 405 });
+        const body = await readJsonBody<Record<string, unknown>>(req);
+        const named = typeof body.site === 'string' && body.site ? body.site : null;
+        // Given by its address, the folder is that site's: the text goes to no other one.
+        const at = typeof body.origin === 'string' && body.origin ? this.sites.siteAt(body.origin) : null;
+        if (body.origin && !at) throw new OpenArtifactsError('not_found', `No site of this computer is at ${String(body.origin)}.`, { fix: 'open-artifacts site list shows the sites here; open-artifacts site add <address> adds one.' });
+        const asked = named ?? at?.id ?? this.link.defaultRemote();
+        if (!asked) throw new OpenArtifactsError('invalid_argument', 'Which site?', { fix: 'Name one: --site <site> (open-artifacts site list shows them).' });
+        const site = this.sites.get(asked);
+        if (at && at.id !== site?.id) throw new OpenArtifactsError('invalid_argument', `${String(body.origin)} is the site ${at.id}, not ${asked}.`, { fix: 'Leave --site out: the address says which site it is.' });
+        if (typeof body.id !== 'string' || !FOLDER_ID.test(body.id)) throw new OpenArtifactsError('invalid_argument', "id is a folder's id (fld_…).");
+        const folder = this.folderShares.siteFolderId(body.id, site?.id ?? asked);
+        const writes = body.text !== undefined || body.follows !== undefined;
+        if (writes && body.text !== null && typeof body.text !== 'string') throw new OpenArtifactsError(FOLDER_ERRORS.noteInvalid, 'text is the whole note, plain text; empty or null clears it.');
+        // Text leaves this computer as a share does: not while sharing, or that site, is turned off. Reading and clearing go on.
+        const off = writes && body.text ? this.link.publishRefusal(site?.remote ?? asked) : null;
+        if (off) throw off;
+        const answer = await this.link.folderNote(site?.remote ?? asked, folder, {
+          all: body.all === true,
+          // Without `follows` the site says what is missing.
+          ...(writes ? { write: { text: body.text as string | null, follows: typeof body.follows === 'string' ? body.follows : '' } } : {}),
+        });
+        if (writes) this.log(`audit: ${answer.folder_note ? 'wrote' : 'cleared'} the hand-off note of the folder ${folder} on ${asked}, asked by ${this.askedBy(req, name)}`);
         return sendJson(res, 200, answer);
       }
       case R.foldersDelete: {
@@ -4453,6 +4497,23 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           await this.data.refresh(record.id, { reason: 'asked here' });
         }
         return sendJson(res, 200, this.data.status(record.id));
+      }
+      case R.trashEmpty: {
+        // Deleting for good is the person's to decide: from the command line or this daemon's own page, never from inside
+        // an agent's session (the header the CLI sends there) or another origin.
+        const refusal = this.originRefusal(req, name);
+        if (refusal) throw new OpenArtifactsError('not_granted', refusal);
+        const body = await readJsonBody<{ site?: unknown; plan?: unknown; confirm?: unknown }>(req);
+        const deleting = body.plan !== undefined;
+        if (deleting && req.headers['x-open-artifacts-agent']) {
+          throw new OpenArtifactsError('not_granted', 'Emptying the trash deletes artifacts for good: it is for the person to decide. They run open-artifacts trash empty --confirm in their own terminal, or use the site’s Settings → Trash.');
+        }
+        const site = typeof body.site === 'string' && body.site ? body.site : this.link.defaultRemote();
+        if (!site) throw new OpenArtifactsError('invalid_argument', 'Which site? Pass --site <name>.', { fix: 'open-artifacts remote list shows them.' });
+        if (body.plan !== undefined && typeof body.plan !== 'string') throw new OpenArtifactsError('invalid_argument', 'plan: the plan of a preview.');
+        const answer = await this.link.trashEmpty(site, { ...(typeof body.plan === 'string' ? { plan: body.plan } : {}), ...(body.confirm === true ? { confirm: true } : {}) });
+        if (!answer.dryRun) this.log(`audit: emptied the trash on ${site} (${answer.purged} deleted for good, ${answer.kept} kept), asked by ${this.askedBy(req, name)}`);
+        return sendJson(res, 200, answer);
       }
       case 'artifacts.unpublish': {
         const body = await readJsonBody<{ id: string; url: string }>(req);

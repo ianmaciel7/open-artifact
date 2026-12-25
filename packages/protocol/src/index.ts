@@ -5,6 +5,7 @@
  * - `manifest.ts`: `artifact-type.json`.
  * - `library.ts`: the daemon's records and the Library API (`/api/open-artifacts.*`).
  * - `folders.ts`: library folders: their records, the rules for names and moves, and the `folders.*` routes' bodies.
+ * - `folder-handoff.ts`: a folder's handoff checkpoint as the summary given to the next collaborator (CLI and page alike).
  * - `folder-shares.ts`: sharing a library folder to a site: the share's record, which shares take what, what a share sends.
  * - `harness.ts`: the Harness API (`/__harness`, JSON-RPC) and polling API.
  * - `type-server.ts`: `entry.start`, `/__open-artifacts/*` and the Type API.
@@ -41,10 +42,16 @@
 export * from './refs.ts';
 export * from './errors.ts';
 export * from './comment-threads.ts';
+export * from './chat-recipients.ts';
+export * from './chat-delivery.ts';
 export * from './manifest.ts';
 export * from './library.ts';
 export * from './folders.ts';
 export * from './folder-shares.ts';
+export * from './folder-handoff.ts';
+export * from './folder-instructions.ts';
+export * from './folder-notes.ts';
+export * from './credentials.ts';
 export * from './harness.ts';
 export * from './type-server.ts';
 export * from './wake.ts';
@@ -66,6 +73,7 @@ export * from './mcp-feedback.ts';
 export * from './network.ts';
 export * from './title-from.ts';
 export * from './page-capabilities.ts';
+export * from './dev-notes.ts';
 export * from './sample.ts';
 export * from './page-mcp.ts';
 export * from './declaration.ts';
@@ -75,3 +83,4 @@ export * from './stream.ts';
 export * from './pending.ts';
 export * from './legacy-wire.ts';
 export * from './hosted-copy.ts';
+export * from './page-dependencies.ts';

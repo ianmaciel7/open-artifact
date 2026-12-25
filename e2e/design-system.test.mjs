@@ -7,11 +7,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { it } from 'node:test';
 import { buttonNamed, clickOn, editorSuite, serverRecord, startWait, textIn } from './lib/editor.mjs';
+import { screenshots } from './lib/browser.mjs';
 import { png, until } from './lib/http.mjs';
 import { copyFixture, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 90000 };
 const README = 'project/README.md';
+const shots = screenshots();
 const indexOf = root => JSON.parse(fs.readFileSync(path.join(root, 'project', 'design-system.json'), 'utf8'));
 
 editorSuite({
@@ -243,6 +245,69 @@ editorSuite({
       }
     });
 
+    it('a comment whose place cannot be read opens its card in full view, beside or over the open All comments panel', T, async (t) => {
+      const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
+      const workspace = tmpDir('ds-unplaced');
+      const root = path.join(workspace, 'system');
+      copyFixture('design-system', root);
+      const at = '2026-12-23T12:00:00.000Z';
+      const thread = (id, anchor, text) => ({ id, anchor, label: 'Comment', location: {}, status: 'open', createdAt: at, updatedAt: at, messages: [{ id: `m_${id}`, author: { kind: 'person', name: 'Sam' }, text, at }] });
+      fs.writeFileSync(path.join(root, 'comments.json'), JSON.stringify({ version: 1, threads: [thread('c_0000000001', '{"kind":"hologram","name":"ink"}', 'Where was this?'), ...[2, 3, 4, 5].map((n) => thread(`c_000000000${n}`, '{}', `About the system ${n}`))] }));
+      const previous = process.env.OPEN_ARTIFACTS_HOME;
+      process.env.OPEN_ARTIFACTS_HOME = path.join(workspace, 'daemon');
+      t.after(() => {
+        if (previous === undefined) delete process.env.OPEN_ARTIFACTS_HOME;
+        else process.env.OPEN_ARTIFACTS_HOME = previous;
+      });
+      const daemon = await startDaemon({ port: 0, quiet: true, builtinTypesDir: ctx.work });
+      const browser = await ctx.browser();
+      let page;
+      try {
+        const artifact = await daemon.tools.call('Artifact', { action: 'adopt', folder: root, type_url: 'open-artifacts://type/design-system' }, { harness: 'cli', session: null, workspace });
+        page = await browser.load(artifact.view_url, { ready: "document.querySelector('[data-comments-button]')" });
+        const panel = "document.querySelector('[data-comments-panel-layer]')?.shadowRoot?.querySelector('[data-comments-panel]')";
+        const card = "document.querySelector('[data-comments-layer]')?.shadowRoot?.querySelector('[data-comment-card]')";
+        // The page draws the card on top at every corner of the card and of its note.
+        const seen = `(() => {
+          const card = ${card};
+          const note = card?.querySelector('[data-cds-part=footnote]');
+          if (!note?.textContent.includes('cannot be read')) return false;
+          const layer = document.querySelector('[data-comments-layer]');
+          return [card, note].every((el) => {
+            const r = el.getBoundingClientRect();
+            const inset = el === card ? 14 : 1;
+            return [r.left + inset, r.right - inset].every((x) => [r.top + inset, r.bottom - inset].every((y) => document.elementFromPoint(x, y) === layer));
+          });
+        })()`;
+        assert.ok(await page.waitFor("document.querySelector('.ds-pages')"));
+        await clickOn(page, buttonNamed('Comment options'));
+        await clickOn(page, "[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.includes('Show all comments'))");
+        assert.ok(await page.waitFor(`${panel}?.textContent.includes('Where was this?')`, 5000), 'the panel does not list the comment');
+        const row = `[...(${panel}?.querySelectorAll('[data-cds=CommentCard]') ?? [])].find((el) => el.textContent.includes('Where was this?'))`;
+        await page.evaluateAll(`${row}?.click()`);
+        assert.ok(await page.waitFor(card, 5000), 'the card did not open');
+        await shots(page, 'unplaced-wide.png');
+        assert.ok(await page.waitFor(seen, 5000), 'the open panel covers the card');
+        assert.ok(await page.waitFor(`${card} && ${panel} && ${card}.getBoundingClientRect().right <= ${panel}.getBoundingClientRect().left`, 5000), 'the card is not beside the panel');
+        // A comment on the whole system opened next: its own card shows, not the one before it.
+        const shown = `[...document.querySelectorAll('*')].flatMap((el) => [...(el.shadowRoot?.querySelectorAll('[data-comment-card]') ?? [])]).filter((el) => el.getClientRects().length).map((el) => el.textContent).join('|')`;
+        await page.evaluateAll(`[...(${panel}?.querySelectorAll('[data-cds=CommentCard]') ?? [])].find((el) => el.textContent.includes('About the system 2'))?.click()`);
+        assert.ok(await page.waitFor(`(${shown}).includes('About the system 2') && !(${shown}).includes('Where was this?')`, 5000), 'the card of the comment that was opened');
+        await page.evaluateAll(`${row}?.click()`);
+        assert.ok(await page.waitFor(seen, 5000));
+        // Too narrow for both side by side: the card is over the panel.
+        await page.cdp('Emulation.setDeviceMetricsOverride', { width: 480, height: 800, deviceScaleFactor: 1, mobile: false });
+        assert.ok(await page.waitFor(`window.innerWidth <= 480 && ${card}`, 5000));
+        await page.waitFor(seen, 5000);
+        await shots(page, 'unplaced-narrow.png');
+        assert.ok((await page.evaluateAll(seen)).includes(true), 'the open panel covers the card in a narrow window');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page?.close();
+        daemon.close();
+      }
+    });
+
     it('the overview shows the README, and opening the page writes the generated files', T, async () => {
       const page = ctx.page();
       assert.ok(page, 'the page did not open');
@@ -321,6 +386,158 @@ editorSuite({
           'the preview did not explain the missing dependency');
         assert.ok(await page.evaluate(`${preview}?.parentElement?.textContent.includes('Ask agent to fix')`));
         assert.equal(await page.evaluate(`${preview}?.parentElement?.textContent.includes('missing.js')`), false);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('collapses 120 components in 9 groups from the sidebar and the view, reveals a search hit and remembers it', T, async () => {
+      const { root, url } = await ctx.openNew('component-groups');
+      for (let i = 0; i < 120; i++) {
+        const name = `Item${String(i).padStart(3, '0')}`;
+        const dir = path.join(root, 'project', 'components', name);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'preview.html'), `<!-- @dsCard group="Group ${i % 8}" -->\n<p>${name}</p>\n`);
+      }
+      const browser = await ctx.browser();
+      let page = await browser.load(url, { ready: textIn('Warm paper surfaces') });
+      const card = name => `document.getElementById('ds-component-${name}')`;
+      // Collapsed cards keep their layout width, so hidden is by CSS visibility.
+      const shown = name => `${card(name)}?.checkVisibility({ visibilityProperty: true }) === true`;
+      const heading = `document.getElementById('ds-group-Group%200')`;
+      const row = `[...document.querySelectorAll('[data-ds-nav] button')].find(b => b.textContent === 'Group 015')`;
+      try {
+        await clickOn(page, `document.querySelector('[data-ds-tree-toggle]')`, 'Component groups');
+        // 8 marked groups and the default one, which holds the fixture's Button.
+        assert.ok(await page.waitFor(`document.querySelectorAll('[data-tree-group]').length === 9`, 8000));
+        await clickOn(page, `[...document.querySelectorAll('[data-ds-nav] button')].find(b => b.textContent === 'Collapse all')`, 'Collapse all');
+        assert.ok(await page.waitFor(`${card('Item000')} && !(${shown('Item000')}) && ${heading}.getAttribute('aria-expanded') === 'false'`, 8000));
+        // Keyboard: → opens, ← closes, Enter opens again; sidebar and view stay in step.
+        await page.evaluate(`${heading}.focus()`);
+        await page.press('ArrowRight');
+        assert.ok(await page.waitFor(shown('Item000'), 8000), '→ expands');
+        await page.press('ArrowLeft');
+        assert.ok(await page.waitFor(`!(${shown('Item000')})`, 8000), '← collapses');
+        await page.press('Enter');
+        assert.ok(await page.waitFor(`${shown('Item000')} && document.querySelector('[aria-label="Group 0 group"]').getAttribute('aria-expanded') === 'true'`, 8000), 'Enter expands');
+        // A component picked from the sidebar, in a group collapsed in between, opens the group.
+        await clickOn(page, row, 'Group 0 row');
+        await page.evaluate(`${heading}.click()`);
+        await page.evaluate(`(() => {
+          const input = document.querySelector('[data-search]');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Item009');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await clickOn(page, `[...document.querySelectorAll('[data-ds-nav] li button')].find(b => b.textContent.startsWith('Item009'))`, 'search hit');
+        assert.ok(await page.waitFor(shown('Item009'), 8000), 'the search hit opens its group');
+        assert.deepEqual(page.problems, []);
+        await page.close();
+        page = await browser.load(url, { ready: textIn('Warm paper surfaces') });
+        assert.ok(await page.waitFor(`${shown('Item009')} && ${card('Item002')} && !(${shown('Item002')})`, 8000), 'remembered after reload');
+        await page.evaluate(`[...document.querySelectorAll('[data-tree-item]')].find(b => b.textContent === 'Item009').focus()`);
+        await page.press('Enter');
+        assert.ok(await page.waitFor(`document.activeElement === ${card('Item009')}`, 8000), 'keyboard activation moves into the card');
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('keeps wide previews loaded in a collapsed group and lands a search inside one on screen', T, async () => {
+      const { root, url } = await ctx.openNew('wide-component-groups');
+      for (let i = 0; i < 30; i++) {
+        const name = `Wide${String(i).padStart(3, '0')}`;
+        const dir = path.join(root, 'project', 'components', name);
+        fs.mkdirSync(dir, { recursive: true });
+        // Wider than the column, so the card scales it to the width it measures.
+        fs.writeFileSync(path.join(dir, 'preview.html'), `<!-- @dsCard group="Group ${i % 3}" width="1600" height="700" -->\n<p>${name}</p>\n`);
+      }
+      const browser = await ctx.browser();
+      let page = await browser.load(url, { ready: textIn('Warm paper surfaces') });
+      const card = name => `document.getElementById('ds-component-${name}')`;
+      const heading = group => `document.getElementById('ds-group-Group%20${group}')`;
+      const frame = `document.querySelector('iframe[title="Wide000 preview"]')`;
+      try {
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Components'))`, 'Components');
+        await page.evaluate(`${heading(0)}.scrollIntoView()`);
+        assert.ok(await page.waitFor(`${frame}?.contentDocument?.body?.innerText.includes('Wide000')`, 10000), 'the preview loads');
+        await page.evaluate(`${frame}.contentWindow.kept = true`);
+        await page.evaluate(`${heading(0)}.click()`);
+        assert.ok(await page.waitFor(`${heading(0)}.getAttribute('aria-expanded') === 'false'`, 8000));
+        await new Promise(done => setTimeout(done, 500));
+        assert.equal(await page.evaluate(`${frame}?.contentWindow.kept === true`), true, 'collapsing keeps the preview loaded');
+        // Nothing collapsed takes focus: Tab goes from one heading to the next.
+        await page.evaluate(`${heading(0)}.focus()`);
+        await page.press('Tab');
+        assert.equal(await page.evaluate(`document.activeElement?.id`), 'ds-group-Group%201');
+        for (const group of [1, 2]) await page.evaluate(`${heading(group)}.click()`);
+        // A page that opens with the groups collapsed, then a search into the last one.
+        await page.close();
+        page = await browser.load(url, { ready: textIn('Warm paper surfaces') });
+        assert.ok(await page.waitFor(`${heading(2)}?.getAttribute('aria-expanded') === 'false'`, 8000));
+        await page.evaluate(`(() => {
+          const input = document.querySelector('[data-search]');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Wide029');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await clickOn(page, `[...document.querySelectorAll('[data-ds-nav] li button')].find(b => b.textContent.startsWith('Wide029'))`, 'search hit');
+        assert.ok(await page.waitFor(`document.querySelector('iframe[title="Wide029 preview"]')?.contentDocument?.body?.innerText.includes('Wide029')`, 10000));
+        await new Promise(done => setTimeout(done, 1500));
+        const at = await page.evaluate(`(() => {
+          const item = ${card('Wide029')}.getBoundingClientRect(), view = document.querySelector('[data-ds-content]').getBoundingClientRect();
+          return { top: item.top - view.top, bottom: item.bottom - view.top, height: view.height };
+        })()`);
+        assert.ok(at.top >= 0 && at.top < at.height / 2, `the card is on screen: ${JSON.stringify(at)}`);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('never collapses a single group, in the tree or the view, and keeps the stored choice for a second one', T, async () => {
+      const { root, url } = await ctx.openNew('one-component-group');
+      // The fixture's Button is in the Actions group; this adds a second one.
+      const extra = path.join(root, 'project', 'components', 'Extra');
+      const addExtra = () => {
+        fs.mkdirSync(extra, { recursive: true });
+        fs.writeFileSync(path.join(extra, 'preview.html'), '<!-- @dsCard group="Extra group" -->\n<p>Extra</p>\n');
+      };
+      addExtra();
+      const browser = await ctx.browser();
+      let page = await browser.load(url, { ready: textIn('Warm paper surfaces') });
+      const reload = async () => {
+        await page.close();
+        page = await browser.load(url, { ready: textIn('Warm paper surfaces') });
+      };
+      const shown = `document.getElementById('ds-component-Button')?.checkVisibility({ visibilityProperty: true }) === true`;
+      const listed = `!!document.querySelector('[data-tree-item]')`;
+      const treeButtons = `[...document.querySelectorAll('[data-ds-nav] button')].filter(b => b.textContent === 'Collapse all' || b.textContent === 'Expand all' || b.getAttribute('aria-label') === 'Actions group').length`;
+      // Earlier cases may leave their own entries in this browser: this artifact's is the one naming its group.
+      const stored = `Object.entries(localStorage).find(([key, value]) => key.startsWith('open-artifacts-design-system:groups:') && value.includes('Extra group'))?.[1] ?? ''`;
+      const components = `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Components'))`;
+      try {
+        await clickOn(page, `document.querySelector('[data-ds-tree-toggle]')`, 'Component groups');
+        await clickOn(page, `[...document.querySelectorAll('[data-ds-nav] button')].find(b => b.textContent === 'Collapse all')`, 'Collapse all');
+        await clickOn(page, components, 'Components');
+        assert.ok(await page.waitFor(`document.getElementById('ds-component-Button') && !(${shown}) && !(${listed})`, 8000));
+        fs.rmSync(extra, { recursive: true });
+        await reload();
+        await clickOn(page, components, 'Components');
+        assert.ok(await page.waitFor(`${shown} && ${listed}`, 8000), 'tree and view both show the only group');
+        assert.equal(await page.evaluate(treeButtons), 0, 'nothing to collapse it with');
+        // ← on a component goes to its group row; neither it nor picking the row touches the stored choice.
+        await page.evaluate(`document.querySelector('[data-tree-item]').focus()`);
+        await page.press('ArrowLeft');
+        assert.equal(await page.evaluate(`document.activeElement?.textContent`), 'Actions1');
+        await page.press('ArrowLeft');
+        await page.press('Enter');
+        await new Promise(done => setTimeout(done, 500));
+        assert.ok(await page.evaluate(`${shown} && ${listed}`));
+        assert.match(await page.evaluate(stored), /"Actions"/, 'the stored choice is not erased');
+        addExtra();
+        await reload();
+        await clickOn(page, components, 'Components');
+        assert.ok(await page.waitFor(`document.getElementById('ds-component-Button') && !(${shown}) && !(${listed})`, 8000), 'restored with two groups');
+        assert.deepEqual(page.problems, []);
       } finally {
         await page.close();
       }
@@ -714,6 +931,42 @@ editorSuite({
       }
     });
 
+    it('an asset changed in place shows its new picture, backdrop and pixel size, and Files the new picture', T, async () => {
+      const svg = (size, fill) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 40 40"><rect x="10" y="10" width="20" height="20" fill="${fill}"/></svg>`;
+      const { root, url } = await ctx.openNew('asset-changed', (c, dir) => {
+        copyFixture('design-system', dir);
+        const logos = path.join(dir, 'project/assets/Logos');
+        fs.mkdirSync(logos, { recursive: true });
+        fs.writeFileSync(path.join(logos, 'mark.svg'), svg(40, '#fdfdfd'));
+        fs.writeFileSync(path.join(logos, 'photo.png'), png([9, 8, 7], { width: 80, height: 80 }));
+      });
+      const mark = path.join(root, 'project/assets/Logos/mark.svg');
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      const tile = `[...document.querySelectorAll('figure')].find(tile => tile.innerText.startsWith('mark.svg'))`;
+      const details = `document.querySelector('aside[aria-label="Details of mark.svg"]')`;
+      // What each preview shows: its picture's own width, and the backdrop picked for it.
+      const shown = `[${tile}, ${details}].map(box => [box?.querySelector('img')?.naturalWidth, box?.querySelector('[data-tone]')?.dataset.tone].join()).join(' | ')`;
+      try {
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Assets'))`, 'Assets');
+        assert.ok(await page.waitFor(tile, 8000), 'no tile');
+        await page.evaluate(`${tile}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+        assert.ok(await page.waitFor(`${shown} === '40,dark | 40,dark'`, 8000), await page.evaluate(shown));
+        fs.writeFileSync(mark, svg(80, '#111111'));
+        assert.ok(await page.waitFor(`${shown} === '80,light | 80,light'`, 8000), `after the change: ${await page.evaluate(shown)}`);
+        assert.ok(await page.evaluate(`${details}.innerText.includes('80 × 80')`), 'the details give the old size in pixels');
+
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Files'))`, 'Files');
+        for (const name of ['assets', 'Logos', 'photo.png']) await clickOn(page, `[...document.querySelectorAll('nav[aria-label="Project files"] button')].find(b => b.textContent === '${name}')`, name);
+        const width = `document.querySelector('img[alt="assets/Logos/photo.png"]')?.naturalWidth`;
+        assert.ok(await page.waitFor(`${width} === 80`, 8000), 'Files shows no picture');
+        fs.writeFileSync(path.join(root, 'project/assets/Logos/photo.png'), png([9, 8, 7], { width: 60, height: 60 }));
+        assert.ok(await page.waitFor(`${width} === 60`, 8000), 'Files kept the old picture');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
     it('Command/Ctrl-S in a field saves what was typed without leaving the field, on any keyboard layout', T, async () => {
       const { root, url } = await ctx.openNew('save-typed');
       const tokens = path.join(root, 'project', 'tokens.json');
@@ -874,6 +1127,44 @@ editorSuite({
         assert.ok(await page.waitFor(`(${said}).includes('Nothing changed. Shadow 1 blur takes a number in px.')`, 3000), `said: ${await page.evaluate(said)}`);
         assert.equal(await page.evaluate(`${blur}.value`), '10');
         assert.match(saved(), /^0(?:px)? 1px 10px /);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('a shadow of one theme is offered that theme’s colors', T, async () => {
+      const { root, url } = await ctx.openNew('shadow-theme-colors', (c, dir) => {
+        copyFixture('design-system', dir);
+        const file = path.join(dir, 'project', 'tokens.json');
+        const tokens = JSON.parse(fs.readFileSync(file, 'utf8'));
+        tokens.color = {
+          themes: [{ id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }],
+          tokens: [{ name: 'glow', value: { light: '#cc2222', dark: '#22aa55' } }, { name: 'edge', value: '#123456' }, { name: 'halo', value: '{glow}' }],
+        };
+        tokens.shadow = { tokens: [{ name: 'shadow-sm', value: { light: '0 1px 2px #00000033', dark: '0 1px 2px #ffffff33' } }] };
+        fs.writeFileSync(file, JSON.stringify(tokens));
+      });
+      const file = path.join(root, 'project', 'tokens.json');
+      const saved = () => JSON.parse(fs.readFileSync(file, 'utf8')).shadow.tokens[0].value;
+      const page = await (await ctx.browser()).load(url, { ready: `document.querySelectorAll('button[aria-label="Edit shadow-sm"]').length === 2` });
+      const swatch = name => `[...document.querySelectorAll('button[data-swatch]')].find(el => el.title === ${JSON.stringify(name)})`;
+      const wanted = { light: { glow: 'rgb(204, 34, 34)', edge: 'rgb(18, 52, 86)', halo: 'rgb(204, 34, 34)' }, dark: { glow: 'rgb(34, 170, 85)', edge: 'rgb(18, 52, 86)', halo: 'rgb(34, 170, 85)' } };
+      try {
+        for (const [at, theme] of ['light', 'dark'].entries()) {
+          const edit = `document.querySelectorAll('button[aria-label="Edit shadow-sm"]')[${at}]`;
+          await page.evaluate(`${edit}.scrollIntoView({ block: 'center' })`);
+          await clickOn(page, edit, `the ${theme} shadow`);
+          await clickOn(page, `document.querySelector('button[aria-label^="Shadow 1 color"]')`, 'its color');
+          assert.ok(await page.waitFor(swatch('glow'), 5000), 'no swatches');
+          const offered = await page.evaluate(`Object.fromEntries(['glow', 'edge', 'halo'].map(name => [name, [...document.querySelectorAll('button[data-swatch]')].find(el => el.title === name)?.style.backgroundImage.match(/rgb\\([^)]*\\)/)?.[0]]))`);
+          assert.deepEqual(offered, wanted[theme], `the colors offered in ${theme}`);
+          await clickOn(page, swatch('glow'), 'glow');
+          const hex = { light: '#cc2222', dark: '#22aa55' }[theme];
+          assert.ok(await until(() => saved()[theme].includes(hex), 10000), `saved ${JSON.stringify(saved())}`);
+          for (let open = 2; open > 0; open--) await page.press('Escape');
+          assert.ok(await page.waitFor(`!document.querySelector('button[data-swatch], [aria-label="Layers of shadow-sm"]')`, 5000), 'the editor closed');
+        }
         assert.deepEqual(page.problems, []);
       } finally {
         await page.close();

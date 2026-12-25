@@ -133,7 +133,7 @@ export function buildViewContext(input: ViewContextInput): DesignViewContext {
   if (input.layout) {
     record.layout = input.layout.slice(0, VIEW_LIMITS.layout).flatMap(({ board, measurement }) => {
       const name = encodeBoardName(board);
-      return name && validMeasurement(measurement) ? [{ board: name, measurement }] : [];
+      return name && validMeasurement(measurement) ? [{ board: name, measurement: projectMeasurement(measurement) }] : [];
     });
   }
   return record;
@@ -152,6 +152,14 @@ function validMeasurement(value: unknown): value is ViewportEvidence | null {
     axes.add(f.axis);
   }
   return true;
+}
+
+/** Copy only measured layout fields; unknown browser-supplied data must not survive. */
+function projectMeasurement(measurement: ViewportEvidence | null): ViewportEvidence | null {
+  return measurement === null ? null : {
+    width: measurement.width,
+    findings: measurement.findings.map(({ axis, excess, behavior }) => ({ axis, excess, behavior })),
+  };
 }
 
 const KINDS = new Set<ElementKind>(['text', 'image', 'shape', 'line', 'other']);
@@ -194,7 +202,11 @@ export function validateViewContext(value: unknown): DesignViewContext | null {
         !validMeasurement(entry.measurement)) return null;
     }
   }
-  return record as unknown as DesignViewContext;
+  const context = record as unknown as DesignViewContext;
+  return context.layout === undefined ? context : {
+    ...context,
+    layout: context.layout.map(({ board, measurement }) => ({ board, measurement: projectMeasurement(measurement) })),
+  };
 }
 
 /**

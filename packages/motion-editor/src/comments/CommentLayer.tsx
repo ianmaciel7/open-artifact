@@ -1,5 +1,5 @@
 import { useCallback, useMemo, type ReactElement } from 'react';
-import { CommentCapture, CommentPins, CommentPopover, CommentsLayer, ThreadCard, type AgentBadge } from '@openartifactsai/editor-kit/react';
+import { ALL_COMMENTS_RIGHT, CommentCapture, CommentPins, CommentPopover, CommentsLayer, ThreadCard, type AgentBadge } from '@openartifactsai/editor-kit/react';
 import { toWorldPoint, type Box, type PinPlace, type Point } from '@openartifactsai/editor-kit';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { useFilmSize } from '../player/StageView.tsx';
@@ -7,7 +7,7 @@ import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useUi } from '../stores/ui.ts';
 import { useWorking } from '../stores/working.ts';
-import { anchorShowsAt, anchorWorldBox, boxAnchorAt, filmMomentOf, movedPointAnchor, pinWorldPoint, pointAnchorAt, stageCamera, type VideoAnchor } from './anchor-place.ts';
+import { anchorOnFilm, anchorShowsAt, anchorWorldBox, boxAnchorAt, filmMomentOf, movedPointAnchor, pinWorldPoint, pointAnchorAt, stageCamera, type VideoAnchor } from './anchor-place.ts';
 import { maybeSession } from '../host/session.ts';
 import { filmComments, useComments, useRangeMark } from './comments.ts';
 import { formatPlaybackTime } from '../transport/time-format.ts';
@@ -35,6 +35,7 @@ export function CommentLayer(): ReactElement | null {
   const viewport = useUi((s) => s.playerSize);
   const clock = useFilm((s) => s.clock);
   const time = usePlayback((s) => s.time);
+  const total = useFilm((s) => s.meta?.duration ?? null);
   const film = useFilmSize();
   const agent = useAgentBadge();
   const camera = useMemo(() => (box === null ? NO_CAMERA : stageCamera(box, film)), [box, film]);
@@ -46,10 +47,12 @@ export function CommentLayer(): ReactElement | null {
     (anchor: VideoAnchor): PinPlace | null => {
       const world = pinWorldPoint(anchor, film);
       if (world === null) return null;
+      // A thread whose moment the film no longer plays has no pin; a comment being written keeps its own.
+      if (anchor !== draft && anchor !== parked?.anchor && !anchorOnFilm(anchor, clock, total)) return null;
       const open = anchor === draft || anchor === parked?.anchor || anchor === activeAnchor || (activeAnchor !== null && sameAnchor(anchor, activeAnchor));
       return open || anchorShowsAt(anchor, time, clock) ? { world, state: 'ok' } : null;
     },
-    [film, draft, parked, activeAnchor, time, clock],
+    [film, draft, parked, activeAnchor, time, clock, total],
   );
   const highlight = useCallback((anchor: VideoAnchor): Box | null => anchorWorldBox(anchor, film), [film]);
   const anchorAt = useCallback((world: Point): VideoAnchor => pointAnchorAt(world, film, filmMomentOf(clock, usePlayback.getState().time)), [film, clock]);
@@ -66,29 +69,43 @@ export function CommentLayer(): ReactElement | null {
   );
   if (!available || box === null) return null;
   const found = active === null ? undefined : threads.find((t) => t.id === active);
-  // One on the whole animation opens by the list (`AllComments`).
-  const unplaced = found !== undefined && !filmComments.isWhole(found) && pinWorldPoint(filmComments.anchorOf(found), film) === null && !listOpen ? found : undefined;
+  // One on the whole animation opens by the list (`AllComments`). A thread with no pin opens in a card of its own, also
+  // from a row of the open list; while the list is open only in comment mode, when that row is the current one.
+  const unplaced = found !== undefined && !filmComments.isWhole(found) && (pinWorldPoint(filmComments.anchorOf(found), film) === null || !anchorOnFilm(filmComments.anchorOf(found), clock, total)) && (on || !listOpen) ? found : undefined;
   const close = (): void => {
     const state = useComments.getState();
     state.setDraft(null);
     state.setActive(null);
   };
-  return (
-    // Out of comment mode only the pins and an open thread take presses: the rest reach the words and the picture.
-    <div className="absolute inset-0 z-[5]" style={on ? undefined : { pointerEvents: 'none' }} data-uncommentable="">
-      <CommentCapture comments={filmComments} enabled camera={() => camera} anchorAt={anchorAt} areaAnchor={areaAnchor} highlight={highlight} revision={time} />
-      <CommentPins comments={filmComments} camera={camera} viewport={viewport} place={place} highlight={highlight} agent={agent} revision={time} movable={canMoveThread} onMove={move} piles={false} />
-      <RangeMarkNote />
-      {unplaced === undefined ? null : (
-        <CommentsLayer mark="data-comment-layer" onEscape={() => (close(), true)}>
-          <CommentPopover key={unplaced.id} corner={{ x: viewport.width / 2 - 165, y: 48 }} viewport={viewport} onEscape={close}>
+  // With the list open the card goes to the left of it, over the whole window: outside the overlay, which the list covers.
+  const room = listOpen ? { width: window.innerWidth, height: window.innerHeight } : viewport;
+  const corner = listOpen ? { x: room.width - ALL_COMMENTS_RIGHT - LOOSE_CARD_WIDTH, y: 8 } : { x: viewport.width / 2 - LOOSE_CARD_WIDTH / 2, y: 48 };
+  const card =
+    unplaced === undefined ? null : (
+      <CommentsLayer mark="data-comment-layer" onEscape={() => (close(), true)}>
+        <div style={listOpen ? { position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 } : undefined}>
+          <CommentPopover key={unplaced.id} corner={corner} width={LOOSE_CARD_WIDTH} viewport={room} onEscape={close}>
             {(maxHeight) => <ThreadCard comments={filmComments} agent={agent} thread={unplaced} maxHeight={maxHeight} />}
           </CommentPopover>
-        </CommentsLayer>
-      )}
-    </div>
+        </div>
+      </CommentsLayer>
+    );
+  return (
+    <>
+      {/* Out of comment mode only the pins and an open thread take presses: the rest reach the words and the picture. */}
+      <div className="absolute inset-0 z-[5]" style={on ? undefined : { pointerEvents: 'none' }} data-uncommentable="">
+        <CommentCapture comments={filmComments} enabled camera={() => camera} anchorAt={anchorAt} areaAnchor={areaAnchor} highlight={highlight} revision={time} />
+        <CommentPins comments={filmComments} camera={camera} viewport={viewport} place={place} highlight={highlight} agent={agent} revision={time} movable={canMoveThread} onMove={move} piles={false} />
+        <RangeMarkNote />
+        {listOpen ? null : card}
+      </div>
+      {listOpen && card ? <div data-uncommentable="">{card}</div> : null}
+    </>
   );
 }
+
+/** The width of the card of a thread with no pin (the comments card's own). */
+const LOOSE_CARD_WIDTH = 330;
 
 /** An open point comment moves by dragging its pin, for whoever started it or owns the animation (as the host checks). */
 function canMoveThread(thread: CommentThread): boolean {

@@ -21,6 +21,7 @@ import {
   REQUEST_HEADER,
   SHELL_PARAMS,
   actionKindOf,
+  localRefusalOf,
   agentPrompt,
   toolDefinitions,
   quickstartSteps,
@@ -31,6 +32,7 @@ import {
   capabilitiesProblem,
   declaredCapabilities,
   FRAME_BACKED_CAPABILITIES,
+  FRAME_DEV_CAPABILITY,
   FRAME_STUBBED_CAPABILITIES,
   typeIdOf,
   typeReferencePath,
@@ -61,6 +63,11 @@ import {
   restrictedTypeNotice,
   webShareAccountUrl,
   isReservedActionName,
+  pageDependencies,
+  pageDependencyNotes,
+  folderInstructionsField,
+  folderInstructionsPointer,
+  type AppliedFolderInstructions,
 } from '@openartifactsai/protocol';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import type { HarnessHub } from './harness.ts';
@@ -78,6 +85,7 @@ import { IMPORT_LINK_FIX, importLinkOf } from './import-link.ts';
 import { markerSourceOf, typeSourceOf } from './type-packages.ts';
 import { mcpPublishCheck } from './page-mcp.ts';
 import { isPageType, siteRefusal, skillBody, typeLocation, type ListedType, type TypeInfo, type TypeRegistry } from './types.ts';
+import { catchUpPage, pageHistory, recordPage } from './page-history.ts';
 
 /** Characters of one file a read returns. */
 const MAX_READ = 256 * 1024;
@@ -405,6 +413,8 @@ export interface ToolsOptions {
   libraryFolder?: (id: string) => boolean;
   /** The library folder an artifact is filed in, as its id and path of names (`Artifact list` says it), or `null`. */
   folderPathOf?: (id: string) => { id: string; path: string } | null;
+  /** The folder instructions that apply to an artifact (`folder-instructions.ts`), or `null`: read, create and adopt give them. */
+  folderInstructionsOf?: (id: string) => AppliedFolderInstructions | null;
   /** A new artifact was made (folders that follow its source file it or suggest it, `folder-shares.ts`). */
   created?: (record: ArtifactRecord) => void;
   /**
@@ -558,10 +568,13 @@ function markerCapabilities(files: WorkspaceDirectory): Record<string, unknown> 
 export function capabilityNotes(capabilities: Record<string, unknown> | null | undefined): string[] {
   const names = Object.keys(declaredCapabilities(capabilities));
   const stubbed = names.filter((n) => FRAME_STUBBED_CAPABILITIES[n]);
-  const unknown = names.filter((n) => !FRAME_STUBBED_CAPABILITIES[n] && !FRAME_BACKED_CAPABILITIES.includes(n));
+  const unknown = names.filter((n) => n !== FRAME_DEV_CAPABILITY && !FRAME_STUBBED_CAPABILITIES[n] && !FRAME_BACKED_CAPABILITIES.includes(n));
   return [
     ...(stubbed.length ? [`${stubbed.join(', ')}: declared, but on this computer ${stubbed.length === 1 ? 'it answers' : 'they answer'} only with an error (${stubbed.map((n) => `${n}: ${FRAME_STUBBED_CAPABILITIES[n]}`).join(', ')}); the page should handle that.`] : []),
     ...(unknown.length ? [`${unknown.join(', ')}: no such capability here; use() gives the page null for ${unknown.length === 1 ? 'it' : 'them'}.`] : []),
+    ...(names.includes(FRAME_DEV_CAPABILITY)
+      ? [`${FRAME_DEV_CAPABILITY}: no capability of the page (use() gives it null). It turns on this artifact's Dev panel: this computer's own view (its owner's) shows it, and a site shows it to the artifact's owner alone while no link or public access reaches the artifact.`]
+      : []),
     ...(names.includes('mcp') ? mcpPublishCheck(capabilities).notes : []),
   ];
 }
@@ -700,6 +713,9 @@ export class Tools {
   // ---- Artifact ----------------------------------------------------------------------------------------------------
 
   private async artifact(args: ArtifactArgs, caller: SessionRef): Promise<ToolCallResult> {
+    // What only a hosted server has: refused before anything runs, with the way on this computer (#121).
+    const hostedOnly = localRefusalOf('Artifact', args as Record<string, unknown>);
+    if (hostedOnly) throw new OpenArtifactsError(hostedOnly.code, hostedOnly.message, { fix: hostedOnly.fix });
     const action = args.action ?? 'publish';
     switch (action) {
       case 'quickstart':
@@ -1241,6 +1257,8 @@ export class Tools {
       ...(actions?.length ? { actions } : {}),
       ...this.rulesOf(caller),
       instructions: this.instructionsFor(type, record, actions, opening, caller),
+      // Read after `created`: a folder that follows the artifact's source may have just taken it.
+      ...folderInstructionsField(this.o.folderInstructionsOf?.(record.id) ?? null),
       ...this.noticeFields(type),
       source: typeSourceOf(type).source,
       next:
@@ -1283,6 +1301,16 @@ export class Tools {
   }
 
   /** A file's sha256, `null` when there is none. */
+  /** A page's version history is bookkeeping: a failure to keep a version never fails the publish that caused it. */
+  private keepPageVersion<T>(task: () => T): T | undefined {
+    try {
+      return task();
+    } catch (error) {
+      this.o.log(`page history: ${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    }
+  }
+
   private hashOf(file: string): string | null {
     try {
       return statSync(file).isFile() ? sha256(readFileSync(file)) : null;
@@ -1338,11 +1366,18 @@ export class Tools {
       entries = listed.entries;
     } else entries = Object.entries(given as Record<string, PublishFile>);
     // Everything is checked before anything is written.
+    const spelled = new Map<string, string>();
     const plan = entries.map(([rel, value]) => {
       const clean = checkedPath(rel);
       if (/(^|\/)(\.artifact[^/]*|\.sharing\.json|_blobs)(\/|$)/.test(clean)) throw new OpenArtifactsError('bad_path', `${rel} is the artifact's own bookkeeping.`);
       const requested = inside(record.root, clean);
       const file = directory?.resolve(requested, value !== null) ?? requested;
+      // Two spellings of one file (`a.txt`, `./a.txt`) would write it twice, the second time over what if_match checked.
+      const other = spelled.get(file);
+      if (other !== undefined) {
+        throw new OpenArtifactsError('invalid_argument', `${other === rel ? `${rel} is given twice` : `${other} and ${rel} are the same file`} in files.`, { fix: 'Give each file once.' });
+      }
+      spelled.set(file, rel);
       if (value === null) return { clean, file, bytes: null };
       const content = typeof value === 'string' ? value : value?.content;
       if (typeof content !== 'string') throw new OpenArtifactsError('invalid_argument', `${rel}: give text, or {content, encoding: "base64"}.`);
@@ -1377,6 +1412,10 @@ export class Tools {
         };
       }
     }
+    // A page keeps a version of its files per publish: what was there first (the agent's own edits too), then this one.
+    const pageRoot = record.type === 'page' ? this.keepPageVersion(() => directory?.resolve(record.root) ?? record.root) : undefined;
+    const history = pageRoot ? this.keepPageVersion(() => pageHistory(pageRoot)) : undefined;
+    if (pageRoot && history) this.keepPageVersion(() => catchUpPage(history, pageRoot));
     const written: Array<{ path: string; bytes?: number; sha256?: string; deleted?: boolean }> = [];
     for (const { clean, file, bytes } of plan) {
       if (bytes === null) {
@@ -1388,6 +1427,7 @@ export class Tools {
       writeFileSync(file, bytes);
       written.push({ path: clean, bytes: bytes.length, sha256: sha256(bytes) });
     }
+    if (pageRoot && history) this.keepPageVersion(() => recordPage(history, pageRoot, written.map((w) => w.path)));
     // Capabilities go after the files, so a page that reloads for them already finds its new index.html.
     if (capabilities !== undefined) record = this.o.store.setCapabilities(record.id, Object.keys(capabilities).length ? capabilities : null);
     const changed = changedFiles(record);
@@ -1397,7 +1437,11 @@ export class Tools {
     if (record.remote || record.autoPublish === 'pending') this.o.link?.wrote(record);
     const offline = this.o.link?.offlineNote(record) ?? null;
     const auto = this.o.link?.autoPending?.(record) === true ? autoNote(this.o.link?.autoTarget?.() ?? null) : null;
-    const notes = [...(changed.length ? [changedNote(changed.length)] : []), ...(offline ? [offline] : []), ...(auto ? [auto] : [])];
+    // A page runs with no build step: say what its HTML loads from other sites, and which of those versions float (#114).
+    const loads = isPageType(type)
+      ? plan.flatMap(({ clean, bytes }) => (bytes !== null && /\.html?$/i.test(clean) ? pageDependencyNotes(clean, pageDependencies(bytes.toString('utf8'))) : []))
+      : [];
+    const notes = [...(changed.length ? [changedNote(changed.length)] : []), ...(offline ? [offline] : []), ...(auto ? [auto] : []), ...loads];
     const result: ToolCallResult = {
       url: artifactUrl(record.id),
       written,
@@ -1442,6 +1486,8 @@ export class Tools {
     hashes = false,
     directory: WorkspaceDirectory | null = null,
     page: { offset: number; limit: number } = { offset: 0, limit: MAX_LIST },
+    /** A folder at the top left out (a page's `history`). */
+    skipTop?: string,
   ): { files: FileEntry[]; total_files: number; next_cursor?: string } {
     const found: Array<{ path: string; requested: string }> = [];
     const walk = (dir: string, rel: string): void => {
@@ -1453,6 +1499,7 @@ export class Tools {
       }
       for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+        if (!rel && e.isDirectory() && e.name === skipTop) continue;
         const r = rel ? `${rel}/${e.name}` : e.name;
         const requested = join(dir, e.name);
         if (e.isDirectory()) walk(requested, r);
@@ -1511,9 +1558,17 @@ export class Tools {
     }
     const record = this.o.store.require(args.url);
     const directory = this.artifactFiles(record, caller);
+    const lookedAt = now();
     const changed = changedFiles(record);
-    this.o.store.update(record.id, { agentSeenAt: now(), updatedAt: record.updatedAt });
-    const seen = changed.length ? { changed_files: changed, notes: [changedNote(changed.length)] } : {};
+    // Seen only once there is an answer to return: a read that fails must leave the change notice for the next one.
+    const seen = (): Record<string, unknown> => {
+      // Another call of the agent may have finished meanwhile: what it saw is newer than this read's.
+      const latest = this.o.store.get(record.id) ?? record;
+      if (!latest.agentSeenAt || latest.agentSeenAt < lookedAt) this.o.store.update(record.id, { agentSeenAt: lookedAt, updatedAt: latest.updatedAt });
+      return changed.length ? { changed_files: changed, notes: [changedNote(changed.length)] } : {};
+    };
+    const applied = this.o.folderInstructionsOf?.(record.id) ?? null;
+    const pointer = folderInstructionsPointer(applied, artifactUrl(record.id));
     if (args.paths !== undefined) {
       if (!Array.isArray(args.paths) || !args.paths.length || args.paths.some((p) => typeof p !== 'string' || !p)) {
         throw new OpenArtifactsError('invalid_argument', 'paths: a list of files under the root.');
@@ -1529,10 +1584,14 @@ export class Tools {
           return { path, error: errorBody(error) };
         }
       });
-      return { url: artifactUrl(record.id), files, ...seen, ...this.pageContentFields(record) };
+      const page = this.pageContentFields(record);
+      return { url: artifactUrl(record.id), files, ...(files.some((file) => !('error' in file)) ? seen() : {}), ...pointer, ...page };
     }
     const page = this.readPage(args);
-    if (args.path) return { ...this.readOne(record, args.path, MAX_READ, directory, page), ...seen, ...this.pageContentFields(record) };
+    if (args.path) {
+      const one = { ...this.readOne(record, args.path, MAX_READ, directory, page), ...pointer, ...this.pageContentFields(record) };
+      return { ...one, ...seen() };
+    }
     const { owner, userEdits: _edits, remote, workspaceDirectory: _workspace, ...shown } = record;
     const type = this.o.types.get(record.type, owner?.workspace ?? undefined);
     const actions = type ? await this.knownActions(type, false) : null;
@@ -1541,15 +1600,17 @@ export class Tools {
       url: artifactUrl(record.id),
       owner: owner ? sessionKeyOf(owner) : null,
       view_url: this.o.viewUrl(record.id),
+      ...folderInstructionsField(applied),
       ...(remote ? { cloud: { remote: remote.name, host: remote.host, view_url: remote.url, syncedAt: remote.syncedAt, ...offlineOf(this.o.link, record) } } : {}),
       type_url: typeUrl(record.type),
       // Where the type comes from; a restricted one's title is its publisher's, and so may be what its page wrote (the
       // notice: the type's, then the page content's, in the one field).
       ...(type ? { type_title: type.title, ...typeLocationFields(type), ...this.sourceFields(type) } : {}),
       ...(type && !type.trusted ? { third_party_notice: `${restrictedTypeNotice(type)} ${PAGE_CONTENT_NOTICE}` } : {}),
-      ...this.listFiles(record.root, true, directory, page),
+      // A page's versions (page-history.ts) are the folder's bookkeeping, not its files.
+      ...this.listFiles(record.root, true, directory, page, record.type === 'page' ? 'history' : undefined),
       ...(actions ? { actions } : {}),
-      ...seen,
+      ...seen(),
     };
   }
 
@@ -1880,6 +1941,7 @@ export class Tools {
       files: made.files,
       bytes: made.bytes,
       copied_from: made.copiedFrom,
+      ...folderInstructionsField(this.o.folderInstructionsOf?.(record.id) ?? null),
       ...(opened ? { open: 'now' } : {}),
       note: opened || wanted === 'never' ? copied : `${copied} ${this.o.harnesses().canShow(caller) ? `Nothing opened by itself here: ${SHOW_IT}.` : OPEN_NOT_AVAILABLE}`,
       next: opened
@@ -1913,6 +1975,7 @@ export class Tools {
         owner: sessionKeyOf(caller),
         view_url: this.o.viewUrl(next.id),
         ...(actions?.length ? { actions } : {}),
+        ...folderInstructionsField(this.o.folderInstructionsOf?.(record.id) ?? null),
         ...(type ? { instructions: this.instructionsFor(type, next, actions, undefined, caller), ...this.noticeFields(type) } : {}),
       };
     }

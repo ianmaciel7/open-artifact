@@ -22,9 +22,12 @@
  * Link token reaches it: MCP tokens never carry the `link` scope, and the app's own routes refuse every Bearer token.
  * The folder routes (`link.folders`, `link.folders.stop`, `link.folder.share`, `folders.ts`) come with it, under the
  * same scope, and `hello` says `features.folders`.
+ *
+ * `folder.note` (`features.folderNotes`) reads and writes the hand-off note of one of the token user's own folders
+ * (`app/folder-notes.ts`); the `link` scope is enough.
  */
 
-import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, currentActionName, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite } from '@openartifactsai/protocol';
+import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, FOLDER_ID, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, currentActionName, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite } from '@openartifactsai/protocol';
 import { invalidBearer, authenticate } from '../auth/session.ts';
 import { httpError, json, readBody, readJson, type BaseCtx, type Router } from '../http.ts';
 import type { AgentPrincipal, ArtifactRow, OutboxRecord } from '../types.ts';
@@ -34,7 +37,9 @@ import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { linkDeviceRoutes, linkUserOf, type DeviceRateLimit } from './device.ts';
 import { LINK_AUTHOR, linkEventOf } from './outbox.ts';
 import { linkFolderRoutes } from './folders.ts';
+import { readFolderNote, writeFolderNote } from '../app/folder-notes.ts';
 import { linkTypeRoutes } from './types-routes.ts';
+import { emptyTrash, previewTrashEmpty, type TrashEmptyDeps } from '../app/trash-empty.ts';
 import { LINK_JSON_BYTES, LINK_MAX_BODY_BYTES, LINK_MAX_FILE_BYTES, LINK_MAX_WRITES, LINK_SCOPE, LINK_SHARE_SCOPE, type LinkServices } from './services.ts';
 
 /** How often a comment keeps an event stream open through proxies, ms. */
@@ -122,6 +127,8 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     withAgent<C>(async (_request, ctx, agent) => {
       const features: NonNullable<LinkHello['features']> = {
         requests: 1,
+        trash: 1,
+        folderNotes: 1,
         ...(services.pages ? { pages: 1 as const } : {}),
         ...(services.siteTypes ? { types: 1 as const } : {}),
         ...(services.share ? { share: 1 as const, folders: 1 as const } : {}),
@@ -188,8 +195,17 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
       const askedType = existing && replaces ? (query.get('type') ?? '').trim() || existing.type : undefined;
       if (existing && replaces && askedType) await guards.linkPublish(ctx, agent, existing, { type: askedType, bytes: bytes.byteLength, replaces: true });
       if (existing && replaces) {
-        await services.removeArtifact(id);
-        await ctx.catalog.deleteArtifact(id);
+        // The same claim as any permanent deletion (`purgeArtifact`): a restore meanwhile is refused, and one made
+        // before it (or another deletion under way) keeps the old one and refuses the publish.
+        const claim = await ctx.catalog.claimPurge(id, { owner: agent.user.id, trashedAt: existing.trashedAt ?? undefined, grantsVersion: existing.grantsVersion });
+        if (!claim) throw httpError('conflict', `The id ${id} is in use on this host.`, { status: 409, fix: 'Mint another id and import again.' });
+        try {
+          await services.removeArtifact(id);
+        } catch (error) {
+          await ctx.catalog.retryPurge(id, claim).catch(() => undefined);
+          throw error;
+        }
+        if (!(await ctx.catalog.deleteArtifact(id, { claim }))) throw httpError('conflict', `The id ${id} is in use on this host.`, { status: 409, fix: 'Mint another id and import again.' });
         await ctx.catalog.appendAudit({ actorKind: 'agent', actorId: agent.id, artifactId: id, action: 'link.import_replaced', detail: { title: existing.title, trashedAt: existing.trashedAt, user: agent.user.id } });
         await services.refreshAccess(id);
       }
@@ -316,6 +332,50 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
       services.events.emit('access-changed', { id: artifact.id });
       emitEvent(ctx, 'artifact.trashed', eventBase(artifact, agent));
       return json({});
+    }),
+  );
+
+  router.post(
+    route(LINK_ROUTES.trashEmpty),
+    withAgent<C>(async (request, ctx, agent) => {
+      const body = await readJson<unknown>(request, LINK_JSON_BYTES);
+      if (!isRecord(body)) throw invalid('The body is {plan?, confirm?}.');
+      const deps: TrashEmptyDeps = {
+        catalog: ctx.catalog,
+        now: () => ctx.now(),
+        log: (line) => ctx.log(line),
+        ...(ctx.plugins ? { plugins: ctx.plugins } : {}),
+        ...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
+        removeArtifact: (id) => services.removeArtifact(id),
+        gone: (id) => {
+          void services.refreshAccess(id).catch(() => undefined);
+          services.events.emit('artifact-changed', { id, author: LINK_AUTHOR });
+          services.events.emit('access-changed', { id });
+        },
+      };
+      if (body.plan === undefined) return json(await previewTrashEmpty(deps, agent.user.id));
+      return json(await emptyTrash(deps, agent, { plan: body.plan, confirm: body.confirm }));
+    }),
+  );
+
+  // The hand-off note of one of the person's own folders: it changes nobody's access, so the `link` scope is enough.
+  const ownFolder = async (ctx: BaseCtx, agent: AgentPrincipal, id: unknown): Promise<string> => {
+    const folder = typeof id === 'string' && FOLDER_ID.test(id) ? await ctx.catalog.getFolder(id) : undefined;
+    if (!folder || folder.ownerUser !== agent.user.id) throw httpError('not_found', 'No such folder of yours on this site.', { status: 404 });
+    return folder.id;
+  };
+  router.get(
+    route(LINK_ROUTES.folderNote),
+    withAgent<C>(async (request, ctx, agent) => {
+      const query = new URL(request.url).searchParams;
+      return json(await readFolderNote(ctx, agent, await ownFolder(ctx, agent, query.get('id')), query.get('all') === '1'));
+    }),
+  );
+  router.post(
+    route(LINK_ROUTES.folderNote),
+    withAgent<C>(async (request, ctx, agent) => {
+      const body = await bodyWithId(request);
+      return json(await writeFolderNote(ctx, agent, await ownFolder(ctx, agent, body.id), { text: body.text, follows: body.follows }, 'link'));
     }),
   );
 

@@ -22,8 +22,32 @@ export interface Library {
   file?: string;
 }
 
+/** An exact package version (`18.3.1`, `18.3.0-canary.1`): no range, tag or path. */
+export const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/;
+
+/** The libraries the page can load from a CDN when a system carries no file for them. */
+const CDN_LIBRARIES: Record<string, string> = { react: 'react.production.min.js', 'react-dom': 'react-dom.production.min.js' };
+
+/**
+ * The pinned CDN build (jsDelivr) of a library listed with no `file`:
+ * `react` or `react-dom` 16–18 (UMD builds stop at 18) at an exact version.
+ * Anything else, a range or a tag included, loads nothing.
+ */
+export function cdnLibraryUrl(library: Pick<Library, 'name' | 'version'>): string | null {
+  const file = Object.hasOwn(CDN_LIBRARIES, library.name) ? CDN_LIBRARIES[library.name] : undefined;
+  if (!file || typeof library.version !== 'string' || !EXACT_VERSION.test(library.version)) return null;
+  const major = Number(library.version.split('.')[0]);
+  if (major < 16 || major > 18) return null;
+  return `https://cdn.jsdelivr.net/npm/${library.name}@${library.version}/umd/${file}`;
+}
+
 /** Tile sizes of an asset group. */
 export type TileSize = 'xl' | 'l' | 'm' | 's' | 'xs';
+
+/** A tile size the editor and exported manifest can represent. */
+export function isAssetTileSize(value: unknown): value is TileSize {
+  return value === 'xs' || value === 's' || value === 'm' || value === 'l' || value === 'xl';
+}
 
 /** An uploaded asset named by the index. */
 export interface AssetRecord {
@@ -107,6 +131,36 @@ export function hasMarker(index: unknown): boolean {
   return !!raw && [raw.createdOnFiles, raw.convertedFrom].some((marker) => marker !== null && typeof marker === 'object' && !Array.isArray(marker));
 }
 
+/**
+ * Why a parsed index is not one this version reads and writes, or `null`: `'format'` for an older version, a `v`
+ * that is not a number or a layout other than `"files"`; `'newer'` for a later version than {@link SYSTEM_VERSION},
+ * written by a newer Open Artifacts, which this one leaves as it is.
+ */
+export function indexVersionProblem(index: unknown): 'format' | 'newer' | null {
+  const raw = (index && typeof index === 'object' && !Array.isArray(index) ? index : {}) as Record<string, unknown>;
+  if (typeof raw.v !== 'number' || !Number.isFinite(raw.v) || raw.v < SYSTEM_VERSION || raw.layout !== 'files') return 'format';
+  return raw.v > SYSTEM_VERSION ? 'newer' : null;
+}
+
+/**
+ * Why the page may not edit a system, from its index text, or `null` when it may: `'index'` (no readable files index
+ * of this version, or no marker), `'newer'` (a later version: {@link indexVersionProblem}), `'off'` and `'code'` (its
+ * `editing`).
+ */
+export function editingModeOf(indexText: string | undefined): 'index' | 'newer' | 'off' | 'code' | null {
+  let index: unknown;
+  try {
+    index = JSON.parse(indexText ?? '{}');
+  } catch {
+    return 'index';
+  }
+  const problem = indexVersionProblem(index);
+  if (problem === 'newer') return 'newer';
+  if (problem || !hasMarker(index)) return 'index';
+  const editing = (index as Record<string, unknown>).editing;
+  return editing === 'off' || editing === 'code' ? editing : null;
+}
+
 /** Normalizes a parsed index, keeping unknown keys. */
 export function normalizeSystemIndex(input: unknown): SystemIndex {
   const raw = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
@@ -166,6 +220,94 @@ export function decodeAssetKey(key: string): string {
 /** Also recognizes older Open Artifacts indexes that used literal group keys. */
 export function assetGroupKey(groups: Record<string, AssetGroup>, name: string): string {
   return Object.keys(groups).find((key) => (groups[key]?.name ?? decodeAssetKey(key)) === name) ?? assetKey(name);
+}
+
+/** Why an asset record edit was refused (the index is left as it was). */
+export class AssetIndexError extends Error {
+  readonly code: 'AMBIGUOUS' | 'TAKEN';
+  constructor(code: 'AMBIGUOUS' | 'TAKEN', message: string) {
+    super(message);
+    this.name = 'AssetIndexError';
+    this.code = code;
+  }
+}
+
+/** Compares asset names the way people read them (`Café` typed or decomposed is one name). */
+export function sameAssetName(a: string, b: string): boolean {
+  return a === b || a.normalize('NFC') === b.normalize('NFC');
+}
+
+function recordName(files: Record<string, unknown>, key: string): string {
+  const record = files[key] as { name?: unknown } | null | undefined;
+  return record && typeof record.name === 'string' ? record.name : decodeAssetKey(key);
+}
+
+/**
+ * The key of the upload record named `name` in a group's `files`. Older
+ * indexes keep records under literal (`Café.svg`) or differently normalized
+ * keys, so the record is found by its name, not by {@link assetKey} alone.
+ * Returns `undefined` when no record has that name and throws
+ * {@link AssetIndexError} `AMBIGUOUS` when several do.
+ */
+export function findAssetRecordKey(files: Record<string, unknown>, name: string): string | undefined {
+  const keys = Object.keys(files);
+  const exact = keys.filter((key) => recordName(files, key) === name);
+  const found = exact.length ? exact : keys.filter((key) => sameAssetName(recordName(files, key), name));
+  if (found.length > 1) throw new AssetIndexError('AMBIGUOUS', `More than one upload in the index is named ${name}; fix design-system.json first.`);
+  return found[0];
+}
+
+function withoutName(order: readonly string[], name: string, exact: string): string[] {
+  return order.filter((entry) => entry !== name && entry !== exact);
+}
+
+/**
+ * Renames the upload `from` to `to` in a group, re-keying its record under
+ * the canonical {@link assetKey} and keeping its blob, size, type and any
+ * other fields. Never overwrites another record: a name or key already taken
+ * throws `TAKEN`, several records named `from` throw `AMBIGUOUS`. A group
+ * without such a record only has its order updated (a file-backed tile).
+ */
+export function renameAssetRecord(group: AssetGroup, from: string, to: string): AssetGroup {
+  const files = { ...group.files };
+  const key = findAssetRecordKey(files, from);
+  const oldName = key === undefined ? from : recordName(files, key);
+  for (const other of Object.keys(files)) {
+    if (other !== key && sameAssetName(recordName(files, other), to)) throw new AssetIndexError('TAKEN', `${to} already exists in ${group.name}.`);
+  }
+  const target = assetKey(to);
+  if (target !== key && Object.hasOwn(files, target)) throw new AssetIndexError('TAKEN', `The index already has a record at ${target}.`);
+  if (key !== undefined) {
+    const record = files[key]!;
+    delete files[key];
+    files[target] = { ...record, name: to };
+  }
+  const order: string[] = [];
+  for (const entry of group.order ?? []) {
+    const next = entry === from || entry === oldName ? to : entry;
+    if (!order.includes(next)) order.push(next);
+  }
+  return { ...group, files, order };
+}
+
+/** Removes the upload `name` (under whatever key it is stored) and its place in the order. */
+export function removeAssetRecord(group: AssetGroup, name: string): AssetGroup {
+  const files = { ...group.files };
+  const key = findAssetRecordKey(files, name);
+  const exact = key === undefined ? name : recordName(files, key);
+  if (key !== undefined) delete files[key];
+  return { ...group, files, order: withoutName(group.order ?? [], name, exact) };
+}
+
+/** Adds a new upload record under its canonical key, never replacing another record. */
+export function addAssetRecord(group: AssetGroup, record: AssetRecord): AssetGroup {
+  const files = { ...group.files };
+  const key = assetKey(record.name);
+  if (findAssetRecordKey(files, record.name) !== undefined || Object.hasOwn(files, key)) {
+    throw new AssetIndexError('TAKEN', `${record.name} already exists in ${group.name}.`);
+  }
+  files[key] = record;
+  return { ...group, files };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -319,7 +461,7 @@ export function parseBundleHeader(bundle: string): BundleHeader | null {
 export interface ComponentInfo {
   name: string;
   group?: string;
-  /** First sentence of its README. */
+  /** First sentence of its README's prose ({@link firstSentence}). */
   summary?: string;
   page?: boolean;
   hasPreview: boolean;
@@ -327,16 +469,290 @@ export interface ComponentInfo {
   marker: CardMarker | null;
 }
 
-/** First sentence of a markdown text (skipping a leading heading). */
+/**
+ * True when the lines between a note's opening and closing `---` are front matter as the type reads it elsewhere:
+ * `key: value` lines (at least one), with indented continuations, `- ` list items, `#` comments and blank lines.
+ * Anything else (a sentence) means the two `---` lines are rules around prose.
+ */
+function isFrontMatter(lines: readonly string[]): boolean {
+  let keys = 0;
+  for (const line of lines) {
+    if (/^[A-Za-z0-9_-]+:(?:[ \t]|$)/.test(line)) keys++;
+    else if (line.trim() && !/^[ \t]+\S/.test(line) && !/^-[ \t]/.test(line) && !/^#/.test(line)) return false;
+  }
+  return keys > 0;
+}
+
+// A code span's text is set aside as one private-use character while the line is read as markdown, and put back once
+// the sentence is found, so nothing in it is taken for markup, a comment, a tag or the end of a sentence.
+const CODE_BASE = 0xe000;
+const CODE_LIMIT = 0xf8ff - CODE_BASE;
+const CODE_MARK = /[\ue000-\uf8ff]/g;
+
+/**
+ * One line of prose with its code spans set aside (into `code`) and HTML comments taken out; `state.comment` carries a
+ * comment that is still open into the next line. Linear: each backtick run's closing run is looked up, not searched.
+ */
+function scanLine(line: string, state: { comment: boolean }, code: string[]): string {
+  const runs: Array<{ at: number; len: number }> = [];
+  for (const m of line.matchAll(/`+/g)) runs.push({ at: m.index, len: m[0].length });
+  const runAt = new Map<number, number>();
+  const closer: number[] = new Array(runs.length).fill(-1);
+  const lastOfLen = new Map<number, number>();
+  for (let k = runs.length - 1; k >= 0; k--) {
+    runAt.set(runs[k]!.at, k);
+    closer[k] = lastOfLen.get(runs[k]!.len) ?? -1;
+    lastOfLen.set(runs[k]!.len, k);
+  }
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (state.comment) {
+      const end = line.indexOf('-->', i);
+      if (end < 0) return out;
+      state.comment = false;
+      i = end + 3;
+      continue;
+    }
+    const k = runAt.get(i);
+    if (k !== undefined) {
+      const { len } = runs[k]!;
+      const c = closer[k]!;
+      if (c < 0) {
+        out += line.slice(i, i + len);
+        i += len;
+        continue;
+      }
+      let text = line.slice(i + len, runs[c]!.at);
+      if (/^ [\s\S]*[^ ][\s\S]* $/.test(text)) text = text.slice(1, -1);
+      if (code.length <= CODE_LIMIT) {
+        out += String.fromCharCode(CODE_BASE + code.length);
+        code.push(text);
+      } else {
+        out += text;
+      }
+      i = runs[c]!.at + len;
+      continue;
+    }
+    if (line.startsWith('<!--', i)) {
+      state.comment = true;
+      i += 4;
+      continue;
+    }
+    out += line[i];
+    i++;
+  }
+  return out;
+}
+
+/** A GFM table's delimiter row (`--- | :-:`, with or without outer pipes), checked without a regex over the line. */
+function delimiterCells(line: string): number {
+  if (!line.includes('|')) return 0;
+  let row = line.trim();
+  if (row.startsWith('|')) row = row.slice(1);
+  if (row.endsWith('|')) row = row.slice(0, -1);
+  const cells = row.split('|');
+  return cells.every((cell) => /^:?-+:?$/.test(cell.trim())) ? cells.length : 0;
+}
+
+/** The number of cells in a table row (outer pipes optional). */
+function rowCells(line: string): number {
+  let row = line.trim();
+  if (row.startsWith('|')) row = row.slice(1);
+  if (row.endsWith('|')) row = row.slice(0, -1);
+  return row.split('|').length;
+}
+
+/**
+ * The first paragraph of prose of a markdown text: no headings, front matter, comments, code, tables, rules, image-only
+ * lines or link reference definitions. Its code spans are set aside into `code` (see {@link scanLine}).
+ *
+ * This is not a full CommonMark/GFM parser (the package has no markdown dependency, and a summary needs only the first
+ * paragraph). It reads this limited grammar, one line at a time and in linear time:
+ * - front matter: `---` on the first line, `key: value` lines, then `---`;
+ * - blocks that are not prose: ATX (`#`) and setext (`===`/`---` under a line) headings, fenced code (``` or ~~~),
+ *   indented code (4 spaces or a tab, where it can start a block: not inside a paragraph), HTML comments, thematic
+ *   breaks, tables (a row with `|` above a delimiter row such as `--- | ---`, outer pipes optional, and the rows after
+ *   it up to a blank line; a line that starts with `|`), lines with only images or a tag, and link reference
+ *   definitions (`[label]: destination`, before any prose);
+ * - prose lines lose quote markers (`>`) and one list marker (`-`, `*`, `+`, `1.`, `1)`).
+ * Containers are not nested beyond that: a list item's own blocks, lazy quote continuations and HTML blocks other than
+ * a single-tag line are read as prose lines.
+ */
+function firstParagraph(markdown: string, code: string[]): string[] {
+  const text = markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(CODE_MARK, '');
+  let lines = text.split('\n');
+  if (lines[0] === '---' || /^---[ \t]+$/.test(lines[0]!)) {
+    const close = lines.findIndex((line, i) => i > 0 && /^---[ \t]*$/.test(line));
+    if (close > 0 && isFrontMatter(lines.slice(1, close))) lines = lines.slice(close + 1);
+  }
+  const out: string[] = [];
+  const state = { comment: false };
+  let fence: string | null = null;
+  let table = false;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
+    if (table) {
+      if (raw.trim()) continue;
+      table = false;
+    }
+    const opener = /^ {0,3}(`{3,}|~{3,})/.exec(raw);
+    if (fence !== null) {
+      if (opener && opener[1]![0] === fence[0] && opener[1]!.length >= fence.length && !raw.slice(opener[0].length).trim()) fence = null;
+      continue;
+    }
+    if (opener && !state.comment) {
+      if (out.length) break;
+      fence = opener[1]!;
+      continue;
+    }
+    // Indented code: 4 spaces or a tab, where a block can start (it cannot interrupt a paragraph).
+    if (out.length === 0 && !state.comment && /^(?: {4}| {0,3}\t)/.test(raw) && raw.trim()) continue;
+    const line = scanLine(raw, state, code);
+    const next = lines[i + 1] ?? '';
+    // A table: a row with a pipe over a delimiter row with as many cells.
+    if (line.includes('|') && delimiterCells(next) > 0 && delimiterCells(next) === rowCells(line)) {
+      if (out.length) break;
+      table = true;
+      i++;
+      continue;
+    }
+    // A link reference definition: `[label]: destination`, which cannot interrupt a paragraph either.
+    if (out.length === 0 && /^ {0,3}\[[^\][]+\]:/.test(line)) continue;
+    // A setext heading: its text, then a line of = or -.
+    const setext = out.length === 0 && line.trim() !== '' && /^ {0,3}(=+|-+)[ \t]*$/.test(next);
+    const skipped =
+      setext ||
+      /^ {0,3}#{1,6}(\s|$)/.test(line) ||
+      /^ {0,3}(?:[-*_][ \t]*){3,}$/.test(line) ||
+      /^ {0,3}(=+|-+)[ \t]*$/.test(line) ||
+      /^ {0,3}\|/.test(line) ||
+      (/^ {0,3}!\[/.test(line) && !plainText(line).trim()) ||
+      /^ {0,3}<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>\s*$/.test(line);
+    if (setext) i++;
+    if (skipped || !line.trim()) {
+      if (out.length) break;
+      continue;
+    }
+    out.push(line.replace(/^ {0,3}(?:>[ \t]?)+/, '').replace(/^\s*(?:[-*+]|\d{1,9}[.)])[ \t]+/, ''));
+  }
+  return out;
+}
+
+/** Paren nesting allowed in a link destination, as in cmark; it also keeps a failed destination scan short. */
+const MAX_LINK_PARENS = 32;
+
+/**
+ * Where an inline link's `(destination "title")` that opens at `open` ends (the index after its `)`), or -1. The
+ * destination is `<…>` or has no spaces and balanced parentheses (at most {@link MAX_LINK_PARENS} deep); the title is
+ * quoted with `"` or `'`.
+ */
+function inlineLinkEnd(line: string, open: number): number {
+  let i = open + 1;
+  while (line[i] === ' ' || line[i] === '\t') i++;
+  if (line[i] === '<') {
+    // Up to the `>`, stopping at the next `<` (a destination cannot hold one), so a missing `>` costs one scan.
+    let close = i + 1;
+    while (close < line.length && line[close] !== '>' && line[close] !== '<') close++;
+    if (line[close] !== '>') return -1;
+    i = close + 1;
+  } else {
+    let depth = 0;
+    for (; i < line.length; i++) {
+      const ch = line[i]!;
+      if (ch === '\\' && i + 1 < line.length) i++;
+      else if (ch === '(') {
+        if (++depth > MAX_LINK_PARENS) return -1;
+      } else if (ch === ')') {
+        if (depth === 0) break;
+        depth--;
+      } else if (ch === ' ' || ch === '\t') break;
+    }
+    if (depth !== 0) return -1;
+  }
+  const spaced = line[i] === ' ' || line[i] === '\t';
+  while (line[i] === ' ' || line[i] === '\t') i++;
+  const quote = line[i];
+  if (spaced && (quote === '"' || quote === "'")) {
+    const close = line.indexOf(quote, i + 1);
+    if (close < 0) return -1;
+    i = close + 1;
+    while (line[i] === ' ' || line[i] === '\t') i++;
+  }
+  return line[i] === ')' ? i + 1 : -1;
+}
+
+/**
+ * A line with its links read in one pass: an inline (`[text](…)`) or full/collapsed reference (`[text][ref]`) link
+ * keeps its text, an image of either kind goes. Link text has no brackets of its own. Each `[` looks ahead only to
+ * the next bracket, and a destination stops at a space or {@link MAX_LINK_PARENS} open parentheses, so the pass is
+ * linear.
+ */
+function readLinks(line: string): string {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    const image = line[i] === '!' && line[i + 1] === '[';
+    const at = image ? i + 1 : i;
+    if (line[at] !== '[') {
+      out += line[i];
+      i++;
+      continue;
+    }
+    const label = /[^\][]*\]/y;
+    label.lastIndex = at + 1;
+    const end = label.exec(line) ? label.lastIndex : -1;
+    let after = -1;
+    if (end > 0 && line[end] === '(') after = inlineLinkEnd(line, end);
+    else if (end > 0 && line[end] === '[') {
+      const ref = /[^\][]*\]/y;
+      ref.lastIndex = end + 1;
+      if (ref.exec(line)) after = ref.lastIndex;
+    }
+    if (after < 0) {
+      out += line.slice(i, at + 1);
+      i = at + 1;
+      continue;
+    }
+    if (!image) out += line.slice(at + 1, end - 1);
+    i = after;
+  }
+  return out;
+}
+
+/**
+ * A markdown line (its code spans set aside) as plain text: links keep their text, images, markup characters and
+ * tags go. Each pattern stops at the next delimiter of its kind, so unclosed markup costs linear time.
+ */
+function plainText(line: string): string {
+  return readLinks(line)
+    .replace(/<((?:https?|mailto):[^\s<>]*)>/g, '$1')
+    .replace(/(\*\*|__)(?=\S)((?:(?!\1)[^\n])*?\S)\1/g, '$2')
+    .replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, '$1$2')
+    .replace(/(^|[^\w])_(?=\S)([^_\n]*?\S)_(?!\w)/g, '$1$2')
+    .replace(/<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/g, '');
+}
+
+/**
+ * The first sentence of a markdown text's prose: the usage note's summary. The first paragraph of prose is read as
+ * plain text (headings, front matter, comments, code blocks, tables and rules are not prose; a link keeps its text; a
+ * code span keeps its text as written); it ends at the first `.`, `!` or `?` followed by a space (not the one of
+ * `e.g.` or `i.e.`, nor one inside a code span), or with the paragraph. At most 280 characters; undefined when there
+ * is no prose.
+ */
 export function firstSentence(markdown: string): string | undefined {
-  const body = markdown
-    .replace(/^\s*#[^\n]*\n/, '')
-    .replace(/```[\s\S]*?```/g, '')
-    .replace(/[*_`>#]/g, '')
-    .trim();
-  const match = /^([\s\S]*?[.!?])(\s|$)/.exec(body);
-  const sentence = (match ? match[1]! : body.split('\n')[0] ?? '').replace(/\s+/g, ' ').trim();
-  return sentence ? sentence.slice(0, 280) : undefined;
+  const code: string[] = [];
+  const body = firstParagraph(markdown, code).map(plainText).join(' ').replace(/\s+/g, ' ').trim();
+  if (!body) return undefined;
+  let sentence = body;
+  for (const match of body.matchAll(/[.!?](?=\s|$)/g)) {
+    const end = match.index + 1;
+    if (/(?:^|[^\w])(?:e\.g|i\.e)\.$/i.test(body.slice(Math.max(0, end - 5), end))) continue;
+    sentence = body.slice(0, end);
+    break;
+  }
+  const text = sentence.replace(CODE_MARK, (mark) => code[mark.charCodeAt(0) - CODE_BASE] ?? '');
+  return text.slice(0, 280).trim() || undefined;
 }
 
 /**
@@ -422,7 +838,13 @@ export function assetGroupOf(path: string): { group: string; name: string } {
   return slash === -1 ? { group: 'Other', name: rest } : { group: rest.slice(0, slash), name: rest.slice(slash + 1) };
 }
 
-/** Uploads restored to their logical paths when an exported system has no physical copy. */
+/**
+ * Uploads restored to their logical paths when an exported system has no
+ * physical copy. When several records name one path, the first one the Assets
+ * view lists wins (groups in index order, then top-level `blobs`), so the
+ * bytes served match the tile and `manifest.json`; `check` reports such
+ * conflicts.
+ */
 export function indexedUploads(index: SystemIndex): Map<string, AssetRecord> {
   const uploads = new Map<string, AssetRecord>();
   const collect = (entries: Record<string, unknown>, prefix: string) => {
@@ -430,11 +852,14 @@ export function indexedUploads(index: SystemIndex): Map<string, AssetRecord> {
       const record = value as AssetRecord | null;
       if (!record || typeof record.name !== 'string' || !/^[0-9a-f]{32}$/.test(record.blob)) continue;
       const path = prefix + record.name;
-      if (!pathProblem(path) && (path.startsWith('assets/') || path.startsWith('fonts/'))) uploads.set(path, record);
+      if (!pathProblem(path) && (path.startsWith('assets/') || path.startsWith('fonts/')) && !uploads.has(path)) uploads.set(path, record);
     }
   };
+  for (const key of new Set([...index.groups, ...Object.keys(index.assetGroups)])) {
+    const group = index.assetGroups[key];
+    if (group) collect(group.files, `assets/${group.name}/`);
+  }
   collect(index.blobs, '');
-  for (const group of Object.values(index.assetGroups)) collect(group.files, `assets/${group.name}/`);
   return uploads;
 }
 
@@ -476,7 +901,7 @@ export function listAssets(index: SystemIndex, paths: Iterable<string>): { name:
       const ib = tileOrder.indexOf(b.name);
       return (ia === -1 ? Infinity : ia) - (ib === -1 ? Infinity : ib) || a.name.localeCompare(b.name);
     });
-    return { name, tile: metadata?.tile ?? 'm', items };
+    return { name, tile: isAssetTileSize(metadata?.tile) ? metadata.tile : 'm', items };
   });
 }
 
@@ -495,6 +920,11 @@ export interface SystemManifest {
   lastChange?: LastChange;
   assetGroups: { name: string; tile?: TileSize; order?: string[]; files?: { path: string; id: string }[] }[];
   sections?: Record<string, string>;
+  /**
+   * The component and asset-group cards the generate that wrote this manifest wrote, each with the SHA-256 (hex) of
+   * its text: the only stale cards a later generate removes, and only while unchanged.
+   */
+  cards?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -522,7 +952,7 @@ export function buildManifest(index: SystemIndex, files: ReadonlyMap<string, str
       const uploads = group.items.filter((item) => item.blob).map((item) => ({ path: `assets/${group.name}/${item.name}`, id: item.blob! }));
       return {
         name: group.name,
-        ...(record?.tile ? { tile: record.tile } : {}),
+        ...(isAssetTileSize(record?.tile) ? { tile: record.tile } : {}),
         ...(record?.order?.length ? { order: record.order } : {}),
         ...(uploads.length ? { files: uploads } : {}),
       };

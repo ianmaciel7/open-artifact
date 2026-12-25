@@ -3,7 +3,7 @@
 [中文](mcp-events.zh-CN.md)
 
 After reading this your MCP client can receive what a person sends to the agent from an artifact's page ("Send to
-agent" on a comment, an edit request, the Ask pane) as soon as it is sent, instead of in the result of the agent's next
+agent" on a comment, an edit request, the Chat pane) as soon as it is sent, instead of in the result of the agent's next
 tool call.
 
 It uses the MCP Events extension (`io.modelcontextprotocol/events`) on MCP revision `2026-07-28`. Both are new, so this

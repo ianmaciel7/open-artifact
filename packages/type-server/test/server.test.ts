@@ -393,6 +393,161 @@ describe('type server', () => {
     await assert.rejects(cli('design-section-resize', folder, 'first', '220', '180', renamed.sha256), /Canvas changed/);
   });
 
+  it('moves, regroups and removes sections through the local CLI, keeping artboards and unknown fields', async () => {
+    const folder = join(dir, 'Section groups');
+    const opened = await server.open({ root: folder, type: 'design' });
+    const canvasPath = join(folder, 'project', 'canvas.json');
+    const seed = JSON.parse(await readFile(canvasPath, 'utf8'));
+    seed.extra = { retained: true };
+    seed.boards = {
+      'a.dc.html': { x: 10, y: 20, w: 100, h: 80, section: 'flow', future: 1 },
+      'b.dc.html': { x: 200, y: 40, w: 120, h: 90, section: 'flow' },
+      'c.dc.html': { x: 900, y: 900, w: 100, h: 100 },
+      'd.dc.html': { x: 2000, y: 0, w: 100, h: 100, section: 'held', locked: true },
+    };
+    seed.order = ['a.dc.html', 'b.dc.html', 'c.dc.html', 'd.dc.html'];
+    seed.sections = { v: 1, future: 'kept', items: {
+      flow: { title: 'Flow', x: 0, y: 0, w: 400, h: 200, future: 'kept' },
+      held: { title: 'Held', x: 1980, y: -20, w: 200, h: 200 },
+    } };
+    await writeFile(canvasPath, JSON.stringify(seed));
+    const state = join(dir, 'section-group-cli-state');
+    await mkdir(state);
+    await writeFile(join(state, 'server.json'), JSON.stringify({ pid: process.pid, url: new URL(opened.url).origin, secret, version: 1 }));
+    const cli = (...args: string[]) => promisify(execFile)(process.execPath, [fileURLToPath(new URL('../src/cli.ts', import.meta.url)), ...args], {
+      env: { ...process.env, OPEN_ARTIFACTS_TYPE_SERVER_HOME: state },
+    });
+    const list = async () => JSON.parse((await cli('design-sections', folder)).stdout) as { sha256: string; sections: { id: string; x: number; y: number; artboards: string[] }[] };
+    const onDisk = async () => JSON.parse(await readFile(canvasPath, 'utf8'));
+    const expected = structuredClone(seed);
+
+    // T23-1: the frame and its members move together; relative positions are kept.
+    let read = await list();
+    const moved = JSON.parse((await cli('design-section-move', folder, 'flow', '100', '50', read.sha256)).stdout) as { sha256: string };
+    assert.equal(moved.sha256, sha256(await readFile(canvasPath)));
+    Object.assign(expected.sections.items.flow, { x: 100, y: 50 });
+    Object.assign(expected.boards['a.dc.html'], { x: 110, y: 70 });
+    Object.assign(expected.boards['b.dc.html'], { x: 300, y: 90 });
+    assert.deepEqual(await onDisk(), expected, 'Only the frame and its members moved');
+    await assert.rejects(cli('design-section-move', folder, 'flow', '0', '0', read.sha256), /Canvas changed/);
+
+    // A locked member refuses the whole move; nothing is written.
+    read = await list();
+    await assert.rejects(cli('design-section-move', folder, 'held', '0', '0', read.sha256), /invalid canvas or values/);
+    assert.equal(sha256(await readFile(canvasPath)), read.sha256);
+
+    // Adding and detaching members changes membership only, never positions.
+    const added = JSON.parse((await cli('design-section-add', folder, 'flow', 'c.dc.html', read.sha256)).stdout) as { sha256: string };
+    expected.boards['c.dc.html'].section = 'flow';
+    assert.deepEqual(await onDisk(), expected);
+    await assert.rejects(cli('design-section-add', folder, 'missing', 'a.dc.html', added.sha256), /invalid canvas or values/);
+    const detached = JSON.parse((await cli('design-section-detach', folder, 'a.dc.html', added.sha256)).stdout) as { sha256: string };
+    delete expected.boards['a.dc.html'].section;
+    assert.deepEqual(await onDisk(), expected);
+    assert.deepEqual((await list()).sections.find(item => item.id === 'flow')?.artboards, ['b.dc.html', 'c.dc.html']);
+    await assert.rejects(cli('design-section-detach', folder, 'a.dc.html', detached.sha256), /invalid canvas or values/);
+
+    // T23-3: removing a section keeps its artboards where they are.
+    const removed = JSON.parse((await cli('design-section-remove', folder, 'flow', detached.sha256)).stdout) as { sha256: string };
+    assert.equal(removed.sha256, sha256(await readFile(canvasPath)));
+    delete expected.sections.items.flow;
+    delete expected.boards['b.dc.html'].section;
+    delete expected.boards['c.dc.html'].section;
+    assert.deepEqual(await onDisk(), expected, 'Artboards, order and unknown fields stay');
+    assert.deepEqual((await list()).sections.map(item => item.id), ['held']);
+    await assert.rejects(cli('design-section-move', folder, 'flow', '1', '1'), /design-section-move <dir> <id> <x> <y> <sha256>/);
+  });
+
+  it('changes section membership without materializing unchanged normalized coordinates', async () => {
+    const folder = join(dir, 'Section raw coordinates');
+    const opened = await server.open({ root: folder, type: 'design' });
+    const canvasPath = join(folder, 'project', 'canvas.json');
+    const seed = JSON.parse(await readFile(canvasPath, 'utf8'));
+    seed.boards = {
+      'a.dc.html': { w: 100, h: 80, y: null, extra: 'keep' },
+      'b.dc.html': { w: 100, h: 80, x: 'legacy', section: 'missing' },
+    };
+    seed.order = ['a.dc.html', 'b.dc.html'];
+    seed.sections = { v: 1, items: { flow: { title: 'Flow', x: 0, y: 0, w: 400, h: 200 } } };
+    await writeFile(canvasPath, JSON.stringify(seed));
+    const expected = structuredClone(seed);
+    const change = async (kind: string, args: Record<string, unknown>) => {
+      const response = await fetch(new URL('/__open-artifacts/actions/design-section-' + kind, opened.url), {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}` },
+        body: JSON.stringify({ id: opened.id, root: folder, args: { ...args, expectedSha: sha256(await readFile(canvasPath)) } }),
+      });
+      const message = await response.text();
+      assert.equal(response.status, 200, message);
+      assert.deepEqual(JSON.parse(await readFile(canvasPath, 'utf8')), expected);
+    };
+    expected.boards['a.dc.html'].section = 'flow';
+    delete expected.boards['b.dc.html'].section;
+    await change('add', { id: 'flow', artboard: 'a.dc.html' });
+    delete expected.boards['a.dc.html'].section;
+    await change('detach', { artboard: 'a.dc.html' });
+    expected.boards['a.dc.html'].section = 'flow';
+    await change('add', { id: 'flow', artboard: 'a.dc.html' });
+
+    // Horizontal and vertical movement change just the intended coordinate.
+    expected.sections.items.flow.x = 8;
+    expected.boards['a.dc.html'].x = 8;
+    await change('move', { id: 'flow', x: 8, y: 0 });
+    expected.sections.items.flow.y = 16;
+    expected.boards['a.dc.html'].y = 16;
+    await change('move', { id: 'flow', x: 8, y: 16 });
+  });
+
+  it('creates a section through the local CLI on a page, without moving or adopting artboards', async () => {
+    const folder = join(dir, 'Section create');
+    const opened = await server.open({ root: folder, type: 'design' });
+    const canvasPath = join(folder, 'project', 'canvas.json');
+    const seed = JSON.parse(await readFile(canvasPath, 'utf8'));
+    seed.extra = { retained: true };
+    seed.pages = [{ id: 'home', name: 'Home' }, { id: 'flows', name: 'Flows' }];
+    seed.boards = {
+      'a.dc.html': { x: 10, y: 20, w: 100, h: 80, page: 'flows', future: 1 },
+      'b.dc.html': { x: 200, y: 40, w: 120, h: 90 },
+    };
+    seed.order = ['a.dc.html', 'b.dc.html'];
+    delete seed.sections;
+    await writeFile(canvasPath, JSON.stringify(seed));
+    const state = join(dir, 'section-create-cli-state');
+    await mkdir(state);
+    await writeFile(join(state, 'server.json'), JSON.stringify({ pid: process.pid, url: new URL(opened.url).origin, secret, version: 1 }));
+    const cli = (...args: string[]) => promisify(execFile)(process.execPath, [fileURLToPath(new URL('../src/cli.ts', import.meta.url)), ...args], {
+      env: { ...process.env, OPEN_ARTIFACTS_TYPE_SERVER_HOME: state },
+    });
+    type Listed = { id: string; title: string; page: string | null; x: number; y: number; w: number; h: number; artboards: string[] };
+    const list = async () => JSON.parse((await cli('design-sections', folder)).stdout) as { sha256: string; sections: Listed[] };
+    const onDisk = async () => JSON.parse(await readFile(canvasPath, 'utf8'));
+    const expected = structuredClone(seed);
+
+    // A frame on a named page; artboards inside its bounds do not become members, and nothing moves.
+    let read = await list();
+    const created = JSON.parse((await cli('design-section-create', folder, 'flow', 'Checkout flow', '0', '0', '400', '200', '--page', 'flows', read.sha256)).stdout) as { id: string; sha256: string };
+    assert.deepEqual(created, { id: 'flow', sha256: sha256(await readFile(canvasPath)) });
+    expected.sections = { v: 1, items: { flow: { title: 'Checkout flow', x: 0, y: 0, w: 400, h: 200, page: 'flows' } } };
+    assert.deepEqual(await onDisk(), expected, 'Only the new frame was written');
+    assert.deepEqual((await list()).sections, [{ id: 'flow', title: 'Checkout flow', page: 'flows', x: 0, y: 0, w: 400, h: 200, artboards: [] }]);
+    await assert.rejects(cli('design-section-create', folder, 'other', 'Other', '0', '0', '100', '100', read.sha256), /Canvas changed/);
+
+    // Refused: an id in use, an unknown page, a frame below the minimum size. Nothing is written.
+    read = await list();
+    await assert.rejects(cli('design-section-create', folder, 'flow', 'Again', '0', '0', '100', '100', read.sha256), /invalid canvas or values/);
+    await assert.rejects(cli('design-section-create', folder, 'lost', 'Lost', '0', '0', '100', '100', '--page', 'missing', read.sha256), /invalid canvas or values/);
+    await assert.rejects(cli('design-section-create', folder, 'tiny', 'Tiny', '0', '0', '12', '100', read.sha256), /invalid canvas or values/);
+    assert.equal(sha256(await readFile(canvasPath)), read.sha256);
+
+    // Without --page the frame lands on the first page, and design-section-add then fills it.
+    const second = JSON.parse((await cli('design-section-create', folder, 'home-row', 'Home row', '180', '0', '300', '200', read.sha256)).stdout) as { sha256: string };
+    expected.sections.items['home-row'] = { title: 'Home row', x: 180, y: 0, w: 300, h: 200 };
+    assert.deepEqual(await onDisk(), expected);
+    await assert.rejects(cli('design-section-add', folder, 'home-row', 'a.dc.html', second.sha256), /invalid canvas or values/, 'A member stays on the section page');
+    await cli('design-section-add', folder, 'home-row', 'b.dc.html', second.sha256);
+    assert.deepEqual((await list()).sections.find(item => item.id === 'home-row'), { id: 'home-row', title: 'Home row', page: 'home', x: 180, y: 0, w: 300, h: 200, artboards: ['b.dc.html'] });
+    await assert.rejects(cli('design-section-create', folder, 'x', 'X', '0', '0', '100'), /design-section-create <dir> <id> <title> <x> <y> <width> <height> \[--page <page>\] <sha256>/);
+  });
+
   it('carries what the agent asks to show to the open pages, once per request', async () => {
     const call = (args: Record<string, unknown>): Promise<Response> =>
       fetch(new URL('/__open-artifacts/actions/show', page), {
@@ -432,7 +587,7 @@ describe('type server', () => {
     const list = (await (await call('/__open-artifacts/actions')).json()) as { actions: { name: string }[] };
     assert.deepEqual(
       list.actions.map((a) => a.name),
-      ['check', 'upload', 'context', 'asking', 'snapshot', 'show', 'read', 'update', 'refresh', 'batch', 'widget', 'info', 'export', 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import', 'upgrade'],
+      ['check', 'upload', 'context', 'asking', 'snapshot', 'versions', 'name-version', 'show', 'read', 'update', 'refresh', 'batch', 'widget', 'info', 'export', 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import', 'upgrade'],
     );
     // upgrade is a motion film's alone.
     assert.equal((await call('/__open-artifacts/actions/upgrade', { id: 'x', root, args: { dry_run: true } })).status, 404);
@@ -889,11 +1044,13 @@ describe('type server: top-level visits, stale frames and cached editor files', 
 });
 
 describe('actionsOfType', () => {
-  it('lists the server\'s actions for every type, and a design\'s, a Sheet\'s or a doc\'s own after them', async () => {
+  it('lists the server\'s actions for every type, the version history\'s, and a design\'s, a Sheet\'s or a doc\'s own after them', async () => {
     const { actionsOfType, SERVER_ACTIONS } = await import('../src/index.ts');
     const server = SERVER_ACTIONS.map((a) => a.name);
-    assert.deepEqual(actionsOfType('whiteboard').map((a) => a.name), server);
-    assert.deepEqual(actionsOfType('design').map((a) => a.name), [...server, 'show']);
+    // A Sheet and a doc keep versions of their own: no versions or name-version.
+    const history = ['versions', 'name-version'];
+    assert.deepEqual(actionsOfType('whiteboard').map((a) => a.name), [...server, ...history]);
+    assert.deepEqual(actionsOfType('design').map((a) => a.name), [...server, ...history, 'show']);
     assert.deepEqual(actionsOfType('sheets').map((a) => a.name), [...server, 'read', 'update', 'refresh', 'batch', 'widget', 'info', 'export']);
     // A doc's list starts with duplicate: nothing depends on where one list ends any more.
     assert.deepEqual(actionsOfType('docs').map((a) => a.name), [...server, 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import']);

@@ -2,7 +2,7 @@
  * What the Shell's bar shows, from the boot, the role and the host: one model for every way the Shell is served (the
  * local owner, a type server's own Shell and its guests, a cloud site's roles, a host with its own toolbar) and for
  * the snapshot view ({@link ShellBoot.snapshot}). The bar's controls that draw nothing without data (peers, the save
- * state, the AI mark, History) are "allowed" here and still hide themselves. Pure, for `node --test`.
+ * state, the AI mark, History, Dev) are "allowed" here and still hide themselves. Pure, for `node --test`.
  */
 
 import type { ShareCloudView, ShellBoot } from '@openartifactsai/protocol';
@@ -30,6 +30,11 @@ export interface BarSlots {
   /** The comments button, and whether it only shows them (a viewer). */
   comments: 'write' | 'read' | null;
   ask: boolean;
+  /**
+   * The Dev panel's button, beside Share and Ask: allowed here, and drawn only while the page reports a Dev panel for
+   * this viewer (`report.dev`: its server says so, for the artifact's owner alone).
+   */
+  dev: boolean;
   account: boolean;
   close: boolean;
   /** A snapshot view: its main action at the right (drawn when the embedding page set one). */
@@ -67,6 +72,7 @@ export function barSlots(boot: Pick<ShellBoot, 'type' | 'typeServer' | 'cloud' |
       share: false,
       comments: null,
       ask: false,
+      dev: false,
       account: false,
       close: false,
       snapshot: true,
@@ -88,6 +94,7 @@ export function barSlots(boot: Pick<ShellBoot, 'type' | 'typeServer' | 'cloud' |
     share: true,
     comments: mayComment(role) ? 'write' : 'read',
     ask: !standalone && mayAsk(role, context.settings ?? boot.cloud?.settings),
+    dev: true,
     account: !!boot.cloud,
     close: !(context.hostToolbar || standalone),
     snapshot: false,

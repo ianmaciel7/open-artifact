@@ -76,6 +76,84 @@ export type DataAction = (typeof DATA_ACTIONS)[number];
 export type CommentsAction = (typeof COMMENTS_ACTIONS)[number];
 
 /**
+ * Something the local daemon refuses because only a hosted server (`packages/host`, remote MCP) offers it: an
+ * `Artifact` action of a site's library, or a hosted argument the daemon would otherwise leave unread. A call written
+ * for a site then gets `unsupported` and the way to do it on this computer, never `Unknown action` or a result that
+ * quietly did less than asked (`list {trashed: true}` listing the artifacts that are not in the trash).
+ */
+export interface LocalRefusal {
+  tool: ToolName;
+  /** The action, or several, comma-separated. */
+  action: string;
+  /** The argument refused; absent: the whole action. */
+  arg?: string;
+  code: 'unsupported';
+  message: string;
+  fix: string;
+}
+
+const LIBRARY_PAGE_FIX = 'Tell the person: on this computer they do it themselves on the library page of Open Artifacts.';
+const hostedOnly = (action: string, what: string, fix = LIBRARY_PAGE_FIX): LocalRefusal => ({
+  tool: 'Artifact',
+  action,
+  code: 'unsupported',
+  message: `${action} is not available on this computer's Open Artifacts: only a hosted server's MCP has it. ${what}`,
+  fix,
+});
+
+/**
+ * What the daemon refuses with `unsupported` ({@link localRefusalOf}): the hosted-only `Artifact` actions, and the
+ * hosted-only arguments whose absence here would change what a call does. The action matrix lists them as "Refused
+ * locally"; the host's matrix test fails when a hosted-only `Artifact` action has no entry here.
+ */
+export const LOCAL_REFUSALS = {
+  move: hostedOnly('move', 'Here the person moves artifacts between library folders on the library page.'),
+  rename: hostedOnly('rename', 'Here an artifact\'s library title is the person\'s to change on the library page.'),
+  pin: hostedOnly('pin', 'Here the person pins artifacts on the library page.'),
+  unpin: hostedOnly('unpin', 'Here the person unpins artifacts on the library page.'),
+  restore: hostedOnly('restore', 'Here putting back a deleted artifact is the person\'s to do, with Undo on the library page.'),
+  empty_trash: hostedOnly(
+    'empty_trash',
+    'Deleting for good is the person\'s to decide.',
+    'For a site\'s trash, open-artifacts trash empty [--site <site>] --dry-run previews it (you may run it); --confirm is the person\'s to run.',
+  ),
+  copy: hostedOnly('copy', 'Here the person makes a copy with Duplicate on the library page.'),
+  listTrashed: {
+    tool: 'Artifact',
+    action: 'list',
+    arg: 'trashed',
+    code: 'unsupported',
+    message: 'trashed is not available on this computer\'s Open Artifacts: its list has no trash view, so nothing was listed.',
+    fix: 'Leave out trashed to list the artifacts that are not deleted.',
+  },
+  publishPackage: {
+    tool: 'Artifact',
+    action: 'publish',
+    arg: 'package',
+    code: 'unsupported',
+    message: 'package is not available on this computer\'s Open Artifacts: only a hosted server downloads a release archive. Nothing was written.',
+    fix: 'Write the files into the artifact\'s root with your own file tools, or pass them in files: {"<rel/path>": "<text>"}.',
+  },
+} as const satisfies Record<string, LocalRefusal>;
+
+/**
+ * The {@link LOCAL_REFUSALS} entry a local call meets, or `null`: a hosted-only action, or a hosted-only argument
+ * given (`trashed` counts unless it is `false`).
+ */
+export function localRefusalOf(tool: string, args: Record<string, unknown>): LocalRefusal | null {
+  const action = typeof args.action === 'string' ? args.action : tool === 'Artifact' ? 'publish' : '';
+  for (const refusal of Object.values(LOCAL_REFUSALS) as LocalRefusal[]) {
+    if (refusal.tool !== tool || !refusal.action.split(', ').includes(action)) continue;
+    if (refusal.arg === undefined) return refusal;
+    for (const arg of refusal.arg.split(', ')) {
+      const value = args[arg];
+      if (value !== undefined && !(arg === 'trashed' && value === false)) return refusal;
+    }
+  }
+  return null;
+}
+
+/**
  * The last sentence of a take-over prompt (the empty artifact's, the Shell's "Ask agent"). The prompt names an artifact
  * of the Open Artifacts home that made it; an agent whose daemon serves another home (a development app's own, another
  * `OPEN_ARTIFACTS_HOME`) has no such artifact. Adopting the folder there would make a second record on the same folder,
@@ -519,7 +597,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "- publish {type_url, title, folder?, open?}: create an artifact; the result carries its root folder and the type's instructions. publish {url, files, if_match?, check?}: write files when you have no file tools of your own. A page artifact also takes capabilities (on create or write): the runtime capabilities its page may use.",
     "- read {url, path? | paths?, limit?, cursor?}: the artifact's record, files and actions, or some of its files with their sha256 (file listings page with limit and cursor). read {type_url}: a type's instructions, before creating; with path (reference/<file>), one of the reference files those instructions name.",
     '- open {url, panel?}: show it to the person in the computer\'s browser (or the app, when it shows pages), once its content is written. When your app has a built-in browser, open view_url there instead. panel "share" or "export" opens its Share panel or Export tab for them.',
-    "- call {url, name, args?}: run one of the type's actions (check, upload, ...). A long one answers {task, pending: true}; its result comes later as a message.",
+    "- call {url, name, args?}: run one of the type's actions (check, upload, ...). A long one answers {task, pending: true}; its result comes later as a message. When the type has a check, run it again after your last change, unless its instructions say otherwise.",
     '- adopt {url | folder}: take over an artifact, or add an existing folder. Only when the person asks.',
     '- import {source}: make a local copy of an artifact shared to the web, from its copy link (https://…/a/<id>/copy) or its page link, or of a design canvas, a slide deck, a design system or a page shared on claude.ai (https://claude.ai/artifact/<id>), as an artifact of that type (design, slides, design-system or page).',
     "- share {url}: whether it is shared on the local network, and its links. Only the person changes that, in the page's Share panel.",
@@ -528,7 +606,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   ArtifactData:
     'Read and write the document store of an artifact whose type keeps one (its instructions say so). get, list and query read documents with their sha256; set, update, delete, str_replace and batch write them. update merges fields, and {"__delete__": true} removes one; str_replace changes one passage of a long text field. Replacing or deleting an existing document needs if_match: the sha256 you read, or "*". Your writes show live on open pages.',
   ArtifactComments:
-    'Comments and Ask-pane requests the person leaves on their artifact\'s page, kept on this computer (no outside service). read lists the threads; reply answers one (thread_id is after ";thread=" in the message, or a Request ID "ask_…" from the Ask pane), with resolve: true when a comment thread is done; resolve and reopen change a thread\'s state. A thread or request sent to you is the person asking for your answer in it, so replying there is what they asked for. Answer only threads or requests sent to you, in one or two lines. wait blocks until the next message for this session: use it only when nothing else can wake you.',
+    'Comments and Ask-pane requests the person leaves on their artifact\'s page, kept on this computer (no outside service). read lists the threads (read every open thread sent to you before changing anything); reply answers one (thread_id is after ";thread=" in the message, or a Request ID "ask_…" from the Ask pane), with resolve: true when a comment thread is done; resolve and reopen change a thread\'s state. A thread or request sent to you is the person asking for your answer in it, so replying there is what they asked for. Answer only threads or requests sent to you, in one or two lines. wait blocks until the next message for this session: use it only when nothing else can wake you.',
 };
 
 /**

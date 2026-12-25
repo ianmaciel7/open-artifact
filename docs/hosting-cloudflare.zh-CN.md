@@ -362,7 +362,7 @@ curl -s https://open-artifacts.<your-subdomain>.workers.dev/__open-artifacts/hea
 
 按 [connecting-agents.zh-CN.md](connecting-agents.zh-CN.md#把电脑连接到站点) 操作，地址填 `workers.dev` 那个。想不经过
 浏览器批准就配置好一台电脑，用下面的管理 API。2026-11-22 看到：通过浏览器批准完成 `remote add`、`publish`、页面外框来自
-`art-….example.com`、本地改动大约 4 秒后出现在打开的页面上、分享链接、访客加入，以及从页面的 Ask 面板发出的请求到达
+`art-….example.com`、本地改动大约 4 秒后出现在打开的页面上、分享链接、访客加入，以及从页面的 聊天面板发出的请求到达
 电脑。
 
 **发布由人来做。** Agent 不能替人完成这一步。在 Agent 的会话里（Claude Code、Codex、Antigravity，或任何设置了会话变量的
@@ -628,7 +628,7 @@ socket 带一个小附件（哪个页面、谁的会话、什么角色、在线�
   [调用模型的页面和编辑器](hosting.zh-CN.md#调用模型的页面和编辑器)。其他值会让站点报配置错误，并写出这个变量名。
 - **只有一个域名**（`OA_CONTENT_SAME_SITE=true`）：站点不运行页面。`link.hello` 不带 `features.pages`，发布页面会以
   `unsupported` 被拒绝，页面主机会像不认识的名字一样得到 421。
-- **不支持页面的快照地址**：站点会拒绝（403），和 Node 站点一样。请改为分享页面。
+- **页面的快照地址**（站点 MCP 的 `snapshot`）和 Node 站点一样：5 分钟有效，只给页面的所有者和编辑者，只读，用它自己的页面主机（[它能做什么](types/page.zh-CN.md#在站点上给地址不给图片)）。对象把这些页面主机记在单独的表（`oa_snapshot_hosts`）里，并删掉已失效的。
 - 框架自己的脚本作为 Worker 静态资源存在 `/_open-artifacts/frame/<hash>/`，每次构建都换新路径。对象在每个 isolate 里从那里
   读一次，再自己提供给页面，不缓存，和 Node 站点一样。
 - 打开的页面和它的对象之间有一条 WebSocket，对象用 `accept()` 接受它（不休眠），所以页面开着时对象一直在内存里，和作品的
@@ -711,7 +711,7 @@ socket 带一个小附件（哪个页面、谁的会话、什么角色、在线�
 - 在站点上生成图片和 PDF：和所有站点一样，在各人自己的电脑上生成。
 - 仪表盘的实时连接器：它的数字来自所有者的电脑，截至最后一次刷新（默认每 6 小时），并且要所有者确认数据可以发布之后才有。
 - `OA_ALLOW_HTTP`，以及除 `wrangler dev` 下的 `localhost` 之外的任何 http。
-- page 作品的快照地址；[只有一个域名](#只有一个域名)模式下的所有页面。
+- [只有一个域名](#只有一个域名)模式下的所有页面。
 
 ## 更新
 

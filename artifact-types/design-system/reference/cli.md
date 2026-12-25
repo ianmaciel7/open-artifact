@@ -14,7 +14,7 @@ removing a file is deleting it; a MOVE is `mv` (paths quoted). The rest goes thr
 |---|---|
 | `open-artifacts open <root> --type design-system [--title T] [--lan] [--json]` | Opens the folder in the page (writing `project/design-system.json` with its marker when there is none; `--title` names it) and prints its URL (`--json`: `{"url", …}`). Starts one local server in the background when none runs; every artifact open on this computer shares it, each at its own path, which stays the same from one start to the next. The page saves the person's edits (and the generated files) into the same folder, and shows yours as soon as you write them. |
 | `open-artifacts check <root> [--json]` | Checks every file against the format: `error`, `warning` and `info` lines, each with its file under `project/` (`--json`: `{type, findings: [{file, level, message}]}`). Exits 1 while any error remains. Whether previews render is not checked. |
-| `open-artifacts generate <root>` | Rewrites `tokens.css`, `manifest.json`, `api/` and the README's usage block from the sources, exactly as the page does on save. |
+| `open-artifacts generate <root>` | Rewrites `tokens.css`, `manifest.json`, the `api/` cards and the README's usage block from the sources, exactly as the page does on save; removes only cards that are stale, that the previous `manifest.json` records in `cards` as written, and that are unchanged since (same SHA-256), never another file under `api/`, and writes `manifest.json` last, so running it again after a stop finishes the removals. Writes nothing (exit 1) while the index has no marker, is not version 3 with layout `"files"`, or still holds a content envelope. While `tokens.json` does not parse, it keeps `tokens.css`, `api/tokens.md` and the README as they were, prints why and exits 1. |
 | `open-artifacts upload <root> <file>… --group <Group> [--name N]` | Stores each file as `<root>/_blobs/<id>.<ext>` and prints `{url: "/_blob/<id>", record, indexPath, shownAs, next}`. Write `record` into the index at `indexPath` (with the index, LAST). A design-system upload requires a group. Use `args.group` in the host action. `<root>` must exist. |
 | `open-artifacts delete-asset <root> <url>` | Removes an upload (`/_blob/<id>` or the id) once nothing names it: refused, printing `{"error":"IN_USE"}`, while the index or any file still does. Only when asked. |
 | `open-artifacts archive <root> [--out file.zip\|dir]` | The whole system (files, uploads, comments, history) as one zip beside the folder, leaving out `_agent/` and this machine's files; prints the zip's path. To back it up, move it or send it: unzipped anywhere, `open` carries on. |
@@ -92,6 +92,10 @@ The server keeps the system's versions in `<root>/history/` (leave it): who chan
   (`tokens.json`, `README.md`: under `project/`). A restore is a new version, so it can be undone too, and open pages
   update. Asked to undo or go back: list first, pick the version by its time and files, and restore only what was
   meant.
+- Under a host, `Artifact {action: "call", url, name: "versions"}` lists the same versions, each with the name
+  someone gave it (`note`), and `name-version` (`args: {note, n?}`: the current version unless `n` says which, `""`
+  removes the name) names one as the page's History does. Name the current version before a change you may want
+  to undo: a named version is kept longest.
 - Someone else's save reaches an open page without a reload: the files it changed update in place. Two people on one
   file: when the page has unsaved edits on a file someone else just saved, the two are merged first; only when both
   changed the same things does the page ask the person to pick Use theirs or Keep mine.

@@ -552,6 +552,10 @@ An agent that cannot run Open Artifacts on its computer (a hosted agent, a phone
    **Allow** sends the client back with a code it exchanges for a token (valid 3600 s, refreshed by the client).
    Each refresh gives a new refresh token. For a minute the one it replaced still gives the same new tokens, so two
    refreshes at once or a retry after a lost answer keep the app connected; used later, it disconnects the app.
+
+   A client on the web (an `https` address) is reached from a short "Taking you back to …" page of the site, after
+   **Allow** and after **Deny**. It goes on by itself; press **Continue** if it does not. A client on your own computer is
+   reached directly.
 3. The tools are `Artifact`, `ArtifactComments`, `ArtifactData` and `ShowArtifact`.
 
 **Check:** ask the agent to list your artifacts (`Artifact {action: "list"}`); it shows them with your role.
@@ -561,7 +565,8 @@ list, `list` and `snapshot`. Not run with a real agent app; how to add an MCP se
 example a "custom connector" or `mcp add --transport http`), see the app's documentation.
 
 What it can and cannot do: there is no picture made on the site. `Artifact {action: "call", name: "snapshot"}` answers
-with a read-only page address valid for 5 minutes (`page_url`, 1440×900) for a client that can open pages itself.
+with a read-only page address valid for 5 minutes (`page_url`, 1440×900) for a client that can open pages itself. A page artifact gives one only to its owner and editors
+([what it can do](types/page.md#on-a-site-an-address-instead-of-a-picture)); an artifact of a published type gives none.
 Exports and PDFs need a person's browser or a connected computer. A browser-based client must call from the app origin
 or an origin listed in `OA_MCP_ORIGINS`.
 

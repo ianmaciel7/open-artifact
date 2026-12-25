@@ -14,7 +14,8 @@
  *   request and carried on `FrameRequest.peer`; the core's synchronous `viewer`/`reader`/`pageOrigin` only read it.
  * - The page hosts' index (opaque part → principal) is this object's own SQLite table {@link PAGE_HOSTS_TABLE}: one
  *   artifact's, so it lives and is dropped with the object. It holds a share link's guests too, whose page hosts
- *   cannot be worked out again from the catalog (the owner's and user grants' are, as on Node).
+ *   cannot be worked out again from the catalog (the owner's and user grants' are, as on Node). A snapshot's page hosts,
+ *   which end with their token, are in a table of their own ({@link SNAPSHOT_HOSTS_TABLE}), and are never worked out.
  * - Storage: the object's folder on the SQLite file system; the stores use only the synchronous `node:fs` calls it
  *   implements. The guard is a plain one (that file system has no links).
  * - Event connections: WebSockets made with `WebSocketPair` and accepted on the hibernation API (`sockets.ts`): an
@@ -41,7 +42,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Buffer } from 'node:buffer';
 import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { ConfigError, type ArtifactRole, type HostConfig, type PrincipalRef } from '@openartifactsai/host';
+import { ConfigError, serverTiming, type ArtifactRole, type HostConfig, type PrincipalRef, type ServerTiming } from '@openartifactsai/host';
 import { installedTypeCsp, titleInHtml } from '@openartifactsai/protocol';
 import { FrameCore, frameActions, pageDeclaration, replyBytes } from '@openartifactsai/server-sdk/frame/core';
 import type { FrameClientFiles, FrameEnv, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameTypeSource, FrameViewer } from '@openartifactsai/server-sdk/frame/env';
@@ -56,6 +57,8 @@ export const PAGE_TYPE = 'page';
 export const PAGE_TITLE = 'Page';
 /** The object's table of page hosts it made: opaque part → principal. */
 export const PAGE_HOSTS_TABLE = 'oa_page_hosts';
+/** The object's table of snapshots' page hosts: opaque part → who asked for the address, and when it ends (Unix seconds). */
+export const SNAPSHOT_HOSTS_TABLE = 'oa_snapshot_hosts';
 /** The largest capabilities block taken (its JSON), bytes: a declaration, not data (as on Node). */
 export const MAX_CAPABILITIES_BYTES = 64 * 1024;
 /** How long comment writes are gathered before the daemon is told, ms (as on Node). */
@@ -278,6 +281,16 @@ export interface PlacedPage {
 export interface PageHostIndex {
   get(opaque: string): PrincipalRef | null;
   set(opaque: string, ref: PrincipalRef): void;
+  /** A snapshot's page host made here, ended or not: whoever asks checks `exp`. */
+  getSnapshot(opaque: string): IndexedSnapshot | null;
+  /** Keeps a snapshot's page host, and drops the ones that ended by `now` (Unix seconds). */
+  setSnapshot(opaque: string, snapshot: IndexedSnapshot, now: number): void;
+}
+
+/** A snapshot's page host as the index keeps it (`SnapshotHost`): who asked for the address, and the token's expiry. */
+export interface IndexedSnapshot {
+  ref: PrincipalRef;
+  exp: number;
 }
 
 /** The hosting decisions the object takes from the Worker for its page artifact (`room-host.ts` makes them over D1). */
@@ -349,7 +362,28 @@ export function sqlPageHostIndex(sql: IndexSql): PageHostIndex {
     for (const row of sql.exec<{ opaque: string; kind: string; id: string }>(`SELECT opaque, kind, id FROM ${PAGE_HOSTS_TABLE}`).toArray()) known.set(row.opaque, { kind: row.kind as PrincipalRef['kind'], id: row.id });
     return known;
   };
+  let snapshots: Map<string, IndexedSnapshot> | null = null;
+  const loadSnapshots = (): Map<string, IndexedSnapshot> => {
+    if (snapshots) return snapshots;
+    sql.exec(`CREATE TABLE IF NOT EXISTS ${SNAPSHOT_HOSTS_TABLE} (opaque TEXT PRIMARY KEY, kind TEXT NOT NULL, id TEXT NOT NULL, exp INTEGER NOT NULL) WITHOUT ROWID`);
+    snapshots = new Map();
+    for (const row of sql.exec<{ opaque: string; kind: string; id: string; exp: number }>(`SELECT opaque, kind, id, exp FROM ${SNAPSHOT_HOSTS_TABLE}`).toArray()) {
+      snapshots.set(row.opaque, { ref: { kind: row.kind as PrincipalRef['kind'], id: row.id }, exp: Number(row.exp) });
+    }
+    return snapshots;
+  };
   return {
+    getSnapshot: (opaque) => loadSnapshots().get(opaque) ?? null,
+    setSnapshot(opaque, { ref, exp }, now) {
+      const map = loadSnapshots();
+      if (map.has(opaque)) return;
+      if ([...map.values()].some((s) => s.exp <= now)) {
+        for (const [key, s] of map) if (s.exp <= now) map.delete(key);
+        sql.exec(`DELETE FROM ${SNAPSHOT_HOSTS_TABLE} WHERE exp <= ?`, now);
+      }
+      map.set(opaque, { ref: { kind: ref.kind, id: ref.id }, exp });
+      sql.exec(`INSERT OR REPLACE INTO ${SNAPSHOT_HOSTS_TABLE} (opaque, kind, id, exp) VALUES (?, ?, ?, ?)`, opaque, ref.kind, ref.id, exp);
+    },
     get: (opaque) => load().get(opaque) ?? null,
     set(opaque, ref) {
       const map = load();
@@ -502,13 +536,19 @@ export class RoomFrames {
   /**
    * A request for the page artifact: a page host's (read only), or the inner shell's (`/page/<token>/…` on the
    * content host). Anything else is not a page's: 404.
+   *
+   * `timing`: the room's, with the phases before this one. A plain answer the page gets (2xx, or 304) says in
+   * `Server-Timing` how long each phase took (#285): `place` (the page token and who it is), `open` (the core, made on
+   * the first request), `answer` (the core's own). A refusal, a redirect, an event stream or a socket says nothing.
    */
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, timing: ServerTiming = serverTiming()): Promise<Response> {
     this.#busy(+1);
     try {
       const url = new URL(request.url);
-      if (this.#o.pages.pageHostOf(url.host)) return await this.#content(request, url);
-      return await this.#shell(request, url);
+      const response = this.#o.pages.pageHostOf(url.host) ? await this.#content(request, url, timing) : await this.#shell(request, url, timing);
+      const plain = (response.status >= 200 && response.status < 300 && response.status !== 101) || response.status === 304;
+      if (plain && !response.headers.get('content-type')?.startsWith('text/event-stream')) response.headers.set('server-timing', timing.header());
+      return response;
     } catch (error) {
       const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : 500;
       return refuse(status, error instanceof Error ? error.message : 'The page cannot open.');
@@ -517,28 +557,28 @@ export class RoomFrames {
     }
   }
 
-  async #shell(request: Request, url: URL): Promise<Response> {
+  async #shell(request: Request, url: URL, timing: ServerTiming): Promise<Response> {
     const split = splitShellPath(url);
     if (!split) return refuse(404, 'Not found.');
     // `/page/<token>` → `/page/<token>/`: the inner shell's own addresses are relative to it.
     if (split.rest === '') return new Response(null, { status: 302, headers: { location: `${encodeURIComponent(split.token)}/${url.search}`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
     const socket = request.headers.get('upgrade')?.toLowerCase() === 'websocket';
-    const placed = await this.#place(() => this.#o.pages.placeShell(this.#o.id, split.token, socket ? 'socket' : useOf(split.rest), this.#o.index));
+    const placed = await timing.time('place', () => this.#place(() => this.#o.pages.placeShell(this.#o.id, split.token, socket ? 'socket' : useOf(split.rest), this.#o.index)));
     if (!placed) return refuse(403, 'This page address is not valid now: open the artifact again from the site.');
-    const core = await this.#open(placed);
+    const core = await timing.time('open', () => this.#open(placed));
     const frame = frameRequest(request, split.rest + url.search, placed);
     if (socket) return this.#socket(core, frame, split.rest, placed, `${url.origin}/page/${encodeURIComponent(split.token)}`);
-    const reply = await this.#current.run(placed.viewer as TaggedViewer, () => core.request(frame));
+    const reply = await timing.time('answer', () => this.#current.run(placed.viewer as TaggedViewer, () => core.request(frame)));
     if (!('events' in reply)) return fetchResponse(request, reply);
     return this.#events(request, core, frame, placed);
   }
 
-  async #content(request: Request, url: URL): Promise<Response> {
+  async #content(request: Request, url: URL, timing: ServerTiming): Promise<Response> {
     if (request.headers.get('upgrade')) return refuse(403, 'Not with this address.');
-    const placed = await this.#place(() => this.#o.pages.placeReader(this.#o.id, url.host, this.#o.index));
+    const placed = await timing.time('place', () => this.#place(() => this.#o.pages.placeReader(this.#o.id, url.host, this.#o.index)));
     if (!placed) return refuse(403, 'Not with this address.');
-    const core = await this.#open(placed);
-    return fetchResponse(request, await core.contentRequest(frameRequest(request, url.pathname + url.search, placed)));
+    const core = await timing.time('open', () => this.#open(placed));
+    return fetchResponse(request, await timing.time('answer', () => core.contentRequest(frameRequest(request, url.pathname + url.search, placed))));
   }
 
   /** Placed only while the artifact still has its folder here. */

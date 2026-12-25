@@ -1,4 +1,4 @@
-import { compileTokensCss, normalizeTokens } from '@openartifactsai/design-system-core';
+import { compileTokensCss, normalizeTokens, parseBundleHeader, tokensCssDeclarations } from '@openartifactsai/design-system-core';
 import type { CheckFinding } from './types.ts';
 
 const generatedHeader = /^\/\* [^\r\n]* — generated from tokens\.json \*\/\r?\n/;
@@ -13,6 +13,8 @@ export function installedTokenFindings(files: ReadonlyMap<string, string>): Chec
   } catch {
     return []; // The main design check reports a malformed canvas index.
   }
+  // No designSystems key at all means no installed systems; an artboard can still load a removed copy.
+  if (records === undefined) records = [];
   if (!Array.isArray(records)) return [];
   const findings: CheckFinding[] = [];
   const seen = new Set<string>();
@@ -32,6 +34,517 @@ export function installedTokenFindings(files: ReadonlyMap<string, string>): Chec
     } else if (payload(css) !== payload(compileTokensCss(normalizeTokens(raw).tokens))) {
       findings.push({ file: base + 'tokens.css', level: 'warning', message: 'Installed token drift: generated tokens.css does not match this copy’s tokens.json. Review the source and refresh the installed copy together; check did not change any files.' });
     }
+  }
+  findings.push(...tokenCollisionFindings(files, [...seen]));
+  findings.push(...bundleCollisionFindings(files, [...seen]));
+  findings.push(...unknownTokenFindings(files, [...seen]));
+  findings.push(...missingCopyFindings(files, [...seen]));
+  return findings;
+}
+
+/** Raw-text elements whose content is not markup. */
+const rawText = new Set(['script', 'style', 'textarea', 'title', 'noscript']);
+const openTag = /<([a-zA-Z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
+const attribute = /([^\s"'=<>/`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+/** `</template` closing a template (any case). */
+const templateClose = /<\/template[\s/>]/iy;
+/** Script types a browser runs (the HTML standard's JavaScript MIME type essence matches); `module` is the other one. */
+const javascriptTypes = new Set([
+  'application/ecmascript', 'application/javascript', 'application/x-ecmascript', 'application/x-javascript',
+  'text/ecmascript', 'text/javascript', 'text/javascript1.0', 'text/javascript1.1', 'text/javascript1.2',
+  'text/javascript1.3', 'text/javascript1.4', 'text/javascript1.5', 'text/jscript', 'text/livescript',
+  'text/x-ecmascript', 'text/x-javascript',
+]);
+
+/**
+ * Whether a `<script>` with these attributes runs, so loads its `src`: the HTML standard's script type (no or empty
+ * `type`, or `language` in its place; then trimmed and matched without case), a classic script without `nomodule`
+ * (which a browser with modules skips) or a module. Any other type (`application/json`, `importmap`,
+ * `text/javascript; charset=utf-8`, `text/babel` …) is a data block and loads nothing.
+ */
+function scriptLoads(attrs: ReadonlyMap<string, string>): boolean {
+  const type = attrs.get('type');
+  const language = attrs.get('language');
+  let value = type === '' || (type === undefined && !language) ? 'text/javascript' : (type ?? `text/${language}`);
+  value = value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').toLowerCase();
+  if (value === 'module') return true;
+  return javascriptTypes.has(value) && !attrs.has('nomodule');
+}
+
+const entities: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', '#39': "'", '#34': '"' };
+const decode = (value: string) => value.replace(/&(amp|quot|apos|lt|gt|#39|#34);/g, (_, name: string) => entities[name]!);
+
+interface Markup {
+  /** `href` of each `<link>` whose `rel` includes `stylesheet`. */
+  stylesheets: string[];
+  scripts: { src: string | null; text: string }[];
+  /** Contents of `<style>` elements and `style` attributes. */
+  css: string[];
+  /** Only active CSS <style> sheets may import more stylesheets; style attributes and inert templates cannot. */
+  styleSheets: { text: string; conditional: boolean }[];
+}
+
+/**
+ * The parts of an artboard a browser acts on: markup outside comments, real
+ * attributes (`data-href` is not `href`), and raw-text elements kept apart so
+ * a `<link>` written inside a script or text is not taken for one. What loads
+ * a file is only what a browser loads as the page is read: a `<link>` or
+ * `<script src>` inside a `<template>` (inert until a script clones it) is no
+ * stylesheet or source, nor is the `src` of a script of a type that does not
+ * run (a data block, see {@link scriptLoads}); their text and styles are still
+ * read for the token names they use.
+ */
+function parseMarkup(html: string): Markup {
+  const markup: Markup = { stylesheets: [], scripts: [], css: [], styleSheets: [] };
+  let templates = 0;
+  for (let at = html.indexOf('<'); at !== -1; at = html.indexOf('<', at)) {
+    if (html.startsWith('<!--', at)) {
+      const end = html.indexOf('-->', at + 4);
+      if (end === -1) break;
+      at = end + 3;
+      continue;
+    }
+    if (html[at + 1] === '/') {
+      templateClose.lastIndex = at;
+      if (templates > 0 && templateClose.test(html)) templates--;
+      at += 2;
+      continue;
+    }
+    openTag.lastIndex = at;
+    const tag = openTag.exec(html);
+    if (!tag) { at++; continue; }
+    at = openTag.lastIndex;
+    const name = tag[1]!.toLowerCase();
+    const attrs = new Map<string, string>();
+    for (const match of tag[2]!.matchAll(attribute)) {
+      const key = match[1]!.toLowerCase();
+      if (!attrs.has(key)) attrs.set(key, decode(match[2] ?? match[3] ?? match[4] ?? ''));
+    }
+    const style = attrs.get('style');
+    if (style) markup.css.push(style);
+    let text = '';
+    if (rawText.has(name)) {
+      const close = html.slice(at).search(new RegExp(`</${name}[\\s>/]`, 'i'));
+      text = close === -1 ? html.slice(at) : html.slice(at, at + close);
+      at = close === -1 ? html.length : at + close;
+    }
+    const rel = (attrs.get('rel') ?? '').toLowerCase().split(/\s+/);
+    const loads = templates === 0;
+    if (name === 'template') templates++;
+    else if (name === 'link') {
+      if (loads && attrs.has('href') && rel.includes('stylesheet')) markup.stylesheets.push(attrs.get('href')!);
+    } else if (name === 'script') markup.scripts.push({ src: loads && attrs.has('src') && scriptLoads(attrs) ? attrs.get('src')! : null, text });
+    else if (name === 'style') {
+      markup.css.push(text);
+      const type = attrs.get('type');
+      if (loads && (!type || type.toLowerCase() === 'text/css')) {
+        const media = attrs.get('media')?.trim().toLowerCase();
+        markup.styleSheets.push({ text, conditional: !!media && media !== 'all' });
+      }
+    }
+  }
+  return markup;
+}
+
+/**
+ * Resolves a reference from `from` to a path in the design, or `null` for one
+ * outside it (another origin, a root-relative or data URL). Extra `../` stop at
+ * the design's root, as copies written for a deeper artboard expect.
+ */
+function resolvePath(from: string, ref: string): string | null {
+  const trimmed = ref.trim().replace(/[?#][\s\S]*$/, '');
+  if (!trimmed || /^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith('/')) return null;
+  const parts = from.split('/').slice(0, -1);
+  for (const segment of trimmed.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') parts.pop();
+    else {
+      try { parts.push(decodeURIComponent(segment)); } catch { parts.push(segment); }
+    }
+  }
+  return parts.join('/');
+}
+
+/** `ds/<folder>/tokens.css`: the token sheet of an installed copy. */
+const tokensPath = /^ds\/([a-z0-9][a-z0-9_-]{0,63})\/tokens\.css$/i;
+
+/** Installed copies whose `tokens.css` the artboard really links, in link order. */
+function linkedSystems(file: string, markup: Markup): string[] {
+  const linked: string[] = [];
+  for (const href of markup.stylesheets) {
+    const namespace = tokensPath.exec(resolvePath(file, href) ?? '')?.[1]?.toLowerCase();
+    if (namespace && !linked.includes(namespace)) linked.push(namespace);
+  }
+  return linked;
+}
+
+/**
+ * Two installed copies whose `tokens.css` declare one variable or type style
+ * class differently, linked by the same artboard (#69): every name sits on
+ * `:root` (or a bare class) with no namespace, so the copy linked last wins
+ * and the other system's styles quietly change. Only reported where an
+ * artboard links both; nothing is renamed, merged or chosen.
+ */
+function tokenCollisionFindings(files: ReadonlyMap<string, string>, namespaces: readonly string[]): CheckFinding[] {
+  const recorded = new Set(namespaces);
+  const declarations = new Map<string, Map<string, string> | null>();
+  const declarationsOf = (namespace: string): Map<string, string> | null => {
+    if (!declarations.has(namespace)) {
+      let tokens: Map<string, string> | null = null;
+      try {
+        const raw = JSON.parse(files.get(`ds/${namespace}/tokens.json`) ?? 'null') as unknown;
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) tokens = tokensCssDeclarations(normalizeTokens(raw).tokens);
+      } catch { /* Reported as a malformed source above. */ }
+      declarations.set(namespace, tokens);
+    }
+    return declarations.get(namespace)!;
+  };
+  const findings: CheckFinding[] = [];
+  for (const [file, text] of files) {
+    if (!file.endsWith('.html') || file.startsWith('ds/')) continue;
+    const linked = linkedSystems(file, parseMarkup(text)).filter((namespace) => recorded.has(namespace));
+    if (linked.length < 2) continue;
+    const names: string[] = [];
+    const between = new Set<string>();
+    for (let i = 0; i < linked.length; i++) {
+      const mine = declarationsOf(linked[i]!);
+      if (!mine) continue;
+      for (let j = i + 1; j < linked.length; j++) {
+        const theirs = declarationsOf(linked[j]!);
+        if (!theirs) continue;
+        for (const [name, value] of mine) {
+          const other = theirs.get(name);
+          if (other === undefined || other === value) continue;
+          if (!names.includes(name)) names.push(name);
+          between.add(linked[i]!).add(linked[j]!);
+        }
+      }
+    }
+    if (!names.length) continue;
+    const shown = names.slice(0, 5).join(', ') + (names.length > 5 ? `, … (${names.length} in all)` : '');
+    const copies = linked.filter((namespace) => between.has(namespace)).map((namespace) => `ds/${namespace}/`).join(' and ');
+    findings.push({
+      file,
+      level: 'warning',
+      message: `Token collision: ${copies} declare ${shown} differently, and this artboard links both tokens.css; the one linked last wins, so the other system's styles change. Ask which system to follow there, or keep the systems on separate artboards; check did not change any files.`,
+    });
+  }
+  return findings;
+}
+
+/** `ds/<folder>/…`: a file of an installed copy. */
+const copyPath = /^ds\/([a-z0-9][a-z0-9_-]{0,63})\//i;
+
+/**
+ * Two installed copies, in different folders, whose bundles assign the same
+ * global (`window.<Ns>`), loaded by the same artboard (#69): the bundle loaded
+ * last replaces the other's components, whatever folder each came from. The
+ * global is read from each bundle's `@ds-bundle` header; a script without one
+ * is not guessed at. Only reported where an artboard loads both; nothing is
+ * renamed or chosen.
+ */
+function bundleCollisionFindings(files: ReadonlyMap<string, string>, namespaces: readonly string[]): CheckFinding[] {
+  const recorded = new Set(namespaces);
+  const findings: CheckFinding[] = [];
+  for (const [file, text] of files) {
+    if (!file.endsWith('.html') || file.startsWith('ds/')) continue;
+    const folders = new Map<string, Set<string>>();
+    for (const script of parseMarkup(text).scripts) {
+      if (script.src === null) continue;
+      const path = resolvePath(file, script.src);
+      const folder = copyPath.exec(path ?? '')?.[1]?.toLowerCase();
+      if (!path || !folder || !recorded.has(folder)) continue;
+      const global = parseBundleHeader(files.get(path) ?? '')?.namespace;
+      if (typeof global !== 'string' || !global) continue;
+      if (!folders.has(global)) folders.set(global, new Set());
+      folders.get(global)!.add(folder);
+    }
+    for (const [global, set] of folders) {
+      if (set.size < 2) continue;
+      const copies = [...set].sort().map((folder) => `ds/${folder}/`).join(' and ');
+      findings.push({
+        file,
+        level: 'warning',
+        message: `Bundle collision: ${copies} both assign window.${global}, and this artboard loads both bundles; the one loaded last replaces the other's components. Ask which system to use there, or keep the systems on separate artboards; check did not change any files.`,
+      });
+    }
+  }
+  return findings;
+}
+
+/**
+ * Files of an installed copy (`ds/<folder>/…`) that an artboard links or
+ * loads and the design does not have (#69): the system was taken off the
+ * canvas, or a file of its copy deleted, while the artboard still uses it, so
+ * its styles or components quietly stop loading. A copy with neither files
+ * nor a record is reported as removed; otherwise each missing file is named.
+ * Read from the artboards' real tags only; nothing is restored or removed.
+ *
+ * Paths are compared as written: the type server and the hosts read a file by
+ * its exact name (`readFile`/`stat` on the artifact folder, a hosted store's
+ * key), so `BUNDLE.js` loads `bundle.js` only on a disk that ignores case
+ * (macOS, Windows by default) and not on Linux or in a hosted or shared copy.
+ * A tag that names a file only in another case is reported on its own, with
+ * the name the copy has.
+ */
+function missingCopyFindings(files: ReadonlyMap<string, string>, namespaces: readonly string[]): CheckFinding[] {
+  const recorded = new Set(namespaces);
+  const folded = new Map<string, string>();
+  for (const path of files.keys()) if (!folded.has(path.toLowerCase())) folded.set(path.toLowerCase(), path);
+  const copies = new Set<string>();
+  for (const path of folded.keys()) {
+    const folder = copyPath.exec(path)?.[1];
+    if (folder) copies.add(folder);
+  }
+  const findings: CheckFinding[] = [];
+  for (const [file, text] of files) {
+    if (!file.endsWith('.html') || file.startsWith('ds/')) continue;
+    const markup = parseMarkup(text);
+    const missing = new Map<string, string[]>();
+    const cased: Array<[string, string]> = [];
+    for (const ref of [...markup.stylesheets, ...markup.scripts.flatMap((script) => (script.src === null ? [] : [script.src]))]) {
+      const path = resolvePath(file, ref);
+      const folder = copyPath.exec(path ?? '')?.[1]?.toLowerCase();
+      if (!path || !folder || files.has(path)) continue;
+      const near = folded.get(path.toLowerCase());
+      if (near !== undefined) {
+        if (!cased.some(([tag]) => tag === path)) cased.push([path, near]);
+        continue;
+      }
+      if (!missing.has(folder)) missing.set(folder, []);
+      if (!missing.get(folder)!.includes(path)) missing.get(folder)!.push(path);
+    }
+    for (const [folder, paths] of [...missing].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      const listed = paths.join(' and ');
+      const gone = !copies.has(folder) && !recorded.has(folder);
+      findings.push({
+        file,
+        level: 'warning',
+        message: gone
+          ? `Removed design system in use: this artboard loads ${listed}, but the design no longer has the ds/${folder}/ copy or its designSystems record, so its styles and components do not load. Install the system again, or ask the person before taking those tags out of this artboard; check did not change any files.`
+          : `Missing design system file: this artboard loads ${listed}, which the ds/${folder}/ copy does not have, so it does not load. Copy the file from the system's own folder into ds/${folder}/ again, install the system again, or change the tag to the file its README now names; check did not change any files.`,
+      });
+    }
+    for (const [tag, near] of cased) {
+      findings.push({
+        file,
+        level: 'warning',
+        message: `Missing design system file: this artboard loads ${tag}, but the design has it only as ${near}; the names differ only in case, so it loads on a disk that ignores case (macOS, Windows) but not on Linux or in a hosted or shared copy. Change the tag to ${near}; check did not change any files.`,
+      });
+    }
+  }
+  return findings;
+}
+
+/** Custom properties the artboard runtime sets itself (support.js, the canvas). */
+const runtimeVariable = /^--(?:dc|board)-/;
+/** A custom property declared in CSS (`--x:`) or named as a string (`setProperty("--x", …)`). */
+const declaredVariable = /(--[A-Za-z_][\w-]*)\s*:|["'`](--[A-Za-z_][\w-]*)["'`]/g;
+/** A use of a custom property. */
+const usedVariable = /\bvar\(\s*(--[A-Za-z_][\w-]*)/g;
+/** A script that names custom properties at run time: `setProperty(name, …)`, `` `--${…}` ``, `"--" + …`. */
+const computedVariable = /\.setProperty\(\s*(?!(?:"[^"\\]*"|'[^'\\]*'|`[^`$\\]*`)\s*[,)])|`--\$\{|["'`]--["'`]\s*\+/;
+/** `@import` in a stylesheet. */
+const importRule = /@import\s+(?:url\(\s*)?["']?([^"')\s;]+)/gi;
+/** Stylesheets that declare no custom properties (font faces only). */
+const fontsOnly = /^https:\/\/fonts\.googleapis\.com\//i;
+const withoutComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--[\s\S]*?-->/g, '');
+
+/** Unconditional literal imports in the leading rules of a stylesheet. A conditional or unsupported leading import
+ * cannot establish that its variables apply to this artboard. Late imports do not load a stylesheet. */
+function leadingImports(text: string): { refs: string[]; uncertain: boolean } {
+  const refs: string[] = [];
+  let rest = text;
+  const trivia = /^(?:[\t\n\f\r ]|\/\*[\s\S]*?\*\/)*/;
+  const skip = (value: string) => value.slice(trivia.exec(value)![0].length);
+  // Keep the literal path intact: comments and quotes inside a URL must not be interpreted as CSS trivia.
+  const quoted = /^"([^"\\\r\n\f]*)"|^'([^'\\\r\n\f]*)'/;
+  for (;;) {
+    rest = skip(rest);
+    // Empty layer order statements and @charset may precede imports. Support the simple forms only.
+    const before = /^@charset[\t\n\f\r ]+"[^"\\\r\n\f]+"[\t\n\f\r ]*;|^@layer[\t\n\f\r ]+[-\w.]+(?:[\t\n\f\r ]*,[\t\n\f\r ]*[-\w.]+)*[\t\n\f\r ]*;/i.exec(rest);
+    if (before) { rest = rest.slice(before[0].length); continue; }
+    const start = /^@import(?![\w-])/i.exec(rest);
+    if (!start) {
+      // Escaped at-keywords and other leading charset/layer statements are outside this simple reader.
+      const uncertain = /^@[^\t\n\f\r {;]*\\/.test(rest) ||
+        (/^@(?:charset|layer)\b[^{}]*;/i.test(rest) && /@import\b/i.test(rest));
+      return { refs, uncertain };
+    }
+    rest = skip(rest.slice(start[0].length));
+    let ref: string | undefined;
+    const url = /^url\(/i.exec(rest);
+    if (url) {
+      rest = skip(rest.slice(url[0].length));
+      const literal = quoted.exec(rest);
+      if (literal) {
+        ref = literal[1] ?? literal[2];
+        rest = skip(rest.slice(literal[0].length));
+      } else {
+        const bare = /^[^"'()\\\t\n\f\r ]+/.exec(rest);
+        if (bare && !bare[0].includes('/*')) { ref = bare[0]; rest = skip(rest.slice(bare[0].length)); }
+      }
+      if (ref === undefined || !rest.startsWith(')')) return { refs, uncertain: true };
+      rest = skip(rest.slice(1));
+    } else {
+      const literal = quoted.exec(rest);
+      if (!literal) return { refs, uncertain: true };
+      ref = literal[1] ?? literal[2];
+      rest = skip(rest.slice(literal[0].length));
+    }
+    if (!ref || !rest.startsWith(';')) return { refs, uncertain: true };
+    refs.push(ref);
+    rest = rest.slice(1);
+  }
+}
+
+function declaredIn(text: string, into: Set<string>): void {
+  for (const match of withoutComments(text).matchAll(declaredVariable)) into.add((match[1] ?? match[2])!);
+}
+
+/** Edit distance, capped: enough to suggest the token a typo meant. */
+function distance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]!;
+}
+
+/**
+ * Variables an artboard uses in CSS (`var(--x)` in its `<style>`, its `style`
+ * attributes and the stylesheets it links) that nothing applicable to it
+ * declares (#72): a typo or a token the system does not have renders as the
+ * fallback or not at all, so the result no longer follows the system.
+ * Applicable means the stylesheets of the systems it links, its own `<style>`,
+ * `style` attributes and scripts, the stylesheets and scripts it loads, and the
+ * runtime; never a README, a stylesheet it does not link, or text on the page.
+ * An artboard that links no system gets no verdict. One whose linked system,
+ * stylesheet or script cannot be read, or whose scripts name properties at run
+ * time, is reported as not verified rather than guessed at.
+ */
+function unknownTokenFindings(files: ReadonlyMap<string, string>, namespaces: readonly string[]): CheckFinding[] {
+  const recorded = new Set(namespaces);
+  const systems = new Map<string, Set<string> | null>();
+  const systemOf = (namespace: string): Set<string> | null => {
+    if (!systems.has(namespace)) {
+      const base = `ds/${namespace}/`;
+      const names = new Set<string>();
+      let readable = files.has(base + 'tokens.css');
+      try {
+        const raw = JSON.parse(files.get(base + 'tokens.json') ?? 'null') as unknown;
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          for (const name of tokensCssDeclarations(normalizeTokens(raw).tokens).keys()) if (name.startsWith('--')) names.add(name);
+          readable = true;
+        }
+      } catch { /* Reported as a malformed source by the design check. */ }
+      for (const [file, text] of files) if (file.startsWith(base) && /\.css$/i.test(file)) declaredIn(text, names);
+      systems.set(namespace, readable ? names : null);
+    }
+    return systems.get(namespace)!;
+  };
+  const findings: CheckFinding[] = [];
+  for (const [file, text] of files) {
+    if (!file.endsWith('.html') || file.startsWith('ds/')) continue;
+    const markup = parseMarkup(text);
+    const linked = linkedSystems(file, markup);
+    if (!linked.length) continue;
+    const copies = linked.map((namespace) => `ds/${namespace}/`).join(' and ');
+    const unreadable = linked.filter((namespace) => !recorded.has(namespace) || !systemOf(namespace));
+    if (unreadable.length) {
+      findings.push({
+        file,
+        level: 'info',
+        message: `Token references not verified: ${unreadable.map((namespace) => `ds/${namespace}/`).join(' and ')} has no readable tokens.css or tokens.json, or no record in canvas.json designSystems, so the variables this artboard uses could not be compared with the system.`,
+      });
+      continue;
+    }
+    const known = new Set<string>();
+    for (const namespace of linked) for (const name of systemOf(namespace)!) known.add(name);
+    const uses: string[] = [...markup.css];
+    const unverified: string[] = [];
+    const visited = new Set<string>();
+    const visitCss = (from: string, ref: string, inlineChain = false) => {
+      const path = resolvePath(from, ref);
+      if (path === null) {
+        if (!fontsOnly.test(ref.trim())) unverified.push(`loads ${ref.trim()}, outside this design`);
+        return;
+      }
+      if (tokensPath.test(path) || visited.has(path)) return;
+      visited.add(path);
+      const css = files.get(path);
+      if (css === undefined) { unverified.push(`links ${path}, which this design does not have`); return; }
+      declaredIn(css, known);
+      if (!path.startsWith('ds/')) uses.push(css);
+      if (inlineChain) {
+        const imports = leadingImports(css);
+        if (imports.uncertain) unverified.push(`has a conditional or unsupported @import in ${path}`);
+        for (const imported of imports.refs) visitCss(path, imported, true);
+      } else {
+        for (const match of withoutComments(css).matchAll(importRule)) visitCss(path, match[1]!);
+      }
+    };
+    for (const href of markup.stylesheets) visitCss(file, href);
+    for (const sheet of markup.styleSheets) {
+      const imports = leadingImports(sheet.text);
+      if (imports.uncertain || (sheet.conditional && imports.refs.length)) {
+        unverified.push('has a conditional or unsupported @import in an embedded stylesheet');
+      }
+      if (!sheet.conditional) for (const imported of imports.refs) visitCss(file, imported, true);
+    }
+    for (const css of markup.css) declaredIn(css, known);
+    let computed = false;
+    for (const script of markup.scripts) {
+      let source = script.text;
+      if (script.src !== null) {
+        const path = resolvePath(file, script.src);
+        if (path === null) { unverified.push(`loads ${script.src.trim()}, outside this design`); continue; }
+        const loaded = files.get(path);
+        if (loaded === undefined) {
+          // The page serves the artboard runtime itself; its variables are `--dc-…` and `--board-…`.
+          if (path.split('/').pop() !== 'support.js') unverified.push(`loads ${path}, which this design does not have`);
+          continue;
+        }
+        source = loaded;
+      }
+      declaredIn(source, known);
+      if (computedVariable.test(withoutComments(source))) computed = true;
+    }
+    if (computed) unverified.push('a script names custom properties at run time');
+    const missing: string[] = [];
+    for (const css of uses) {
+      for (const match of withoutComments(css).matchAll(usedVariable)) {
+        const name = match[1]!;
+        if (!known.has(name) && !runtimeVariable.test(name) && !missing.includes(name)) missing.push(name);
+      }
+    }
+    if (!missing.length) continue;
+    if (unverified.length) {
+      findings.push({
+        file,
+        level: 'info',
+        message: `Token references not verified: this artboard ${[...new Set(unverified)].join('; ')}, so it could not be told whether ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ', …' : ''} is declared. Link files that are in this design, then check again.`,
+      });
+      continue;
+    }
+    const named = missing.slice(0, 5).map((name) => {
+      let best = '';
+      let score = 3;
+      for (const candidate of known) {
+        const d = distance(name, candidate);
+        if (d < score) { score = d; best = candidate; }
+      }
+      return best ? `${name} (did you mean ${best}?)` : name;
+    });
+    const shown = named.join(', ') + (missing.length > 5 ? `, … (${missing.length} in all)` : '');
+    findings.push({
+      file,
+      level: 'warning',
+      message: `Unknown token: this artboard uses ${shown}, which ${copies} (linked here) and the artboard's own styles, scripts and linked files do not declare; it renders as its fallback or not at all. Use a token the system declares, then check again; check did not change any files.`,
+    });
   }
   return findings;
 }

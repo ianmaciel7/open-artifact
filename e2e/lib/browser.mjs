@@ -875,5 +875,40 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
   /** Cancel every download without a word to the page, as some embedded browsers do. */
   const dropDownloads = () => send('Browser.setDownloadBehavior', { behavior: 'deny' });
 
-  return { load, close, downloadsTo, dropDownloads, pid: child.pid };
+  /** The address of every tab Chrome has, including one a page opened itself. */
+  const tabs = async () => (await send('Target.getTargets')).targetInfos.filter(t => t.type === 'page').map(t => t.url);
+
+  /**
+   * The window a page opened itself (`window.open`), once it is there: its `url` as Chrome has it, `evaluate`, `click`,
+   * `cdp`, `screenshot`, and `close`, as the person closes it. Its problems are not watched, as `load`'s page's are.
+   */
+  async function popup(ms = 5000) {
+    for (const until = Date.now() + ms; Date.now() < until; await sleep(100)) {
+      const target = (await send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.openerId);
+      if (!target) continue;
+      const { sessionId } = await send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
+      const cdp = (method, params = {}) => send(method, params, sessionId);
+      return {
+        url: target.url,
+        cdp,
+        async evaluate(expression) {
+          const r = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+          if (r.exceptionDetails) throw new Error(`${expression}: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
+          return r.result?.value;
+        },
+        async click(x, y) {
+          for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+        },
+        async screenshot(file) {
+          const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, Buffer.from(data, 'base64'));
+        },
+        close: () => cdp('Page.close'),
+      };
+    }
+    throw new Error(`no window was opened in ${ms} ms`);
+  }
+
+  return { load, close, tabs, popup, downloadsTo, dropDownloads, pid: child.pid };
 }

@@ -19,5 +19,5 @@
     "actions": true
   },
   "engines": { "openArtifacts": ">=1" },
-  "openArtifacts": { "style": "db", "store": "db", "comments": true, "exports": ["png", "gif", "mp4"] }
+  "openArtifacts": { "style": "db", "store": "db", "comments": true, "exports": ["png", "gif", "mp4", "json"] }
 }

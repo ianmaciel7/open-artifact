@@ -2,23 +2,26 @@
 
 [中文](artifact-types.zh-CN.md)
 
-Open Artifacts ships with **9 built-in artifact types**. Each type combines a plain on-disk storage format, a dedicated interactive web editor, comment anchoring, version history, export pipelines, and a self-contained skill (`artifact-types/<type>/SKILL.md`) that teaches any AI agent how to author and revise it. The exception is `page`: a free HTML page the agent writes whole, with no editor or exports of its own.
+Open Artifacts ships with **9 built-in artifact types**. Each type combines a plain on-disk storage format, a dedicated interactive web editor, comment anchoring, version history, export pipelines, and a self-contained skill (`artifact-types/<type>/SKILL.md`) that teaches any AI agent how to author and revise it. The exception is `page`: a free HTML page the agent writes whole, with no editor or exports of its own; on this computer each publish keeps a version of its files, which `open-artifacts history <root>` lists and restores (no history view on the page, none kept on a hosted site).
 
 ## All 9 built-in types at a glance
 
 | Type ID | Guide | Best for | Storage & folder marker | Imports | Exports | Uses Design System |
 | --- | --- | --- | --- | --- | --- | --- |
 | `slides` | [Slides](types/slides.md) | Presentations, pitch decks, talks, review decks | Project files (`project/deck.json`) | Images, video, fonts; a slide deck shared on claude.ai, from its link | PDF, PPTX, HTML, PNG from **Download** | Yes |
-| `design` | [Design](types/design.md) | UI screens, landing pages, app mockups, clickable prototypes, posters, print pieces | Project files (`project/canvas.json`) | Images, video, fonts, CSS/JS; a design canvas shared on claude.ai, from its link | PNG, JPEG, PDF, HTML (+ Figma capture, Entire project (.zip), split into numbered zips when large) | Yes |
+| `design` | [Design](types/design.md) | UI screens, landing pages, app mockups, clickable prototypes, posters, print pieces | Project files (`project/canvas.json`) | Images, video, fonts, CSS/JS; a design canvas shared on claude.ai, from its link | PNG, JPEG, PDF, SVG, HTML (+ Figma capture, Entire project (.zip), split into numbered zips when large) | Yes |
 | `design-system` | [Design System](types/design-system.md) | Brand books, design tokens, typography, live component previews, asset libraries | Project files (`project/design-system.json`) | Codebases, design files, brand assets; a design system shared on claude.ai, from its link | Installed by other types (auto-generates `tokens.css`, `manifest.json`, `api/`) | — (is the source) |
-| `whiteboard` | [Whiteboard](types/whiteboard.md) | Brainstorms, retros, flowcharts, architecture diagrams, mind maps, workshops | Live doc store (`db/board/meta.json`) | Images, SVGs, embeds | PNG, animated GIF and MP4 video of flowing arrows (+ `.zip` archive) | No |
+| `whiteboard` | [Whiteboard](types/whiteboard.md) | Brainstorms, retros, flowcharts, architecture diagrams, mind maps, workshops | Live doc store (`db/board/meta.json`) | Images, SVGs, embeds | PNG, animated GIF and MP4 video of flowing arrows, board file (JSON) (+ `.zip` archive) | No |
 | `sheets` | [Sheets](types/sheets.md) | Budgets, trackers, schedules, record tables, financial models with live formulas | Workbook edit log (`sheet/sheet.json`) | CSV | XLSX, CSV (+ `.zip` archive) | No |
 | `data` | [Data](types/data.md) | Live dashboards, KPI scorecards, interactive charts, recurring reports, scroll stories | Live doc store (`db/dash/meta.json`) | CSV, TSV, JSON, text, Excel (converted), live MCP connectors | PDF, HTML, JSON (+ `.zip` archive) | Yes |
 | `docs` | [Docs](types/docs.md) | Proposals, specs, plans, reports, handbooks, memos, meeting notes | Tabbed block/char store (`doc/doc.json`) | Markdown, text, Word (`.docx`), PDF | Markdown, Word (`.docx`), PDF, HTML (+ `.zip` archive) | No |
-| `motion` | [Motion](types/motion.md) | Product promos, explainers, launch clips, walkthroughs, title cards, animated GIFs | Live doc store (`db/film/meta.json`) | Images, fonts, video/audio clips; a film's source ZIP (its own, or from Motion on claude.ai) | MP4, GIF, standalone HTML player, source ZIP | Yes |
+| `motion` | [Motion](types/motion.md) | Product promos, explainers, launch clips, walkthroughs, title cards, animated GIFs | Live doc store (`db/film/meta.json`) | Images, fonts, video/audio clips; a film's source ZIP (its own, or from Motion on claude.ai) | MP4, GIF, MOV with transparency, standalone HTML player, source ZIP | Yes |
 | `page` | [Page](types/page.md) | Small interactive pages no other type fits: widgets, tools, calculators, mini games, explainer pages, polls and checklists | The folder itself (`index.html`, capabilities in `.artifact.json`) | Any files the page loads; a page shared on claude.ai, from its link | — (publishes to a Node or Cloudflare site) | No |
 
 Design supports area comments that follow the reviewed part of a layout and tell your agent which elements were inside.
+Its version history can also show two versions side by side, each drawn with its own styles and tokens.
+
+A Design artboard can be marked ready for review or approved from its menu; the status shows beside its title, and an edit after an approval shows as changed since. Your agent can read it and mark an artboard ready for review, never approve it.
 
 ### Making one without an agent
 
@@ -31,7 +34,7 @@ building these by hand is not there yet: Design, Data and Motion open empty, on 
 Write what it should be in **What should it be?** (its subject, content, audience, brand), then pick who builds it
 under **Hand it to an agent** and click **Hand over**: a session that is online now in one of your agent apps, or a
 **New session** in an agent app that can start one: a connected app such as DeepSeek Harness, or Antigravity while it is running. For a new session, where the app lists its models, you also pick the model and its reasoning effort under the picker (an app lists an effort only when it has one): it starts on the app's default (**Default model**, which leaves the choice to the app, when the app names none), and your last choice for that app is kept for the next time. That session gets what you wrote and the artifact, the page
-says it has it, and the artifact shows there as soon as its first file is written. The Ask pane opens beside the page
+says it has it, and the artifact shows there as soon as its first file is written. The Chat pane opens beside the page
 by itself (close it and it stays closed). While no session owns the artifact, its message box hands over too: the
 same picker is under it, **Hand over** takes the place of **Send**, and what you write there goes to the session you
 pick with the artifact (the Enter key does the same). That holds for a written artifact no session owns as well.
@@ -86,7 +89,7 @@ bytes is not sent: the page says “That comment is too long.” and keeps the d
 instead, with a counter under the box (4,000), and are refused the same way when they are over 4,096 bytes. Docs’ Ask
 Agent posts a comment, so it takes what a comment takes, `@Agent ` included.
 
-An editor’s own Ask field (Slides, Design, Design System, Whiteboard, Sheets, Data) takes what the Shell’s Ask takes:
+An editor’s own Ask field (Slides, Design, Design System, Whiteboard, Sheets, Data) takes what the Shell’s Chat takes:
 8,000 bytes of UTF-8 after trimming (about 2,600 Chinese characters). A longer request is not sent: the page says
 “That’s too long to send.” and keeps the draft. A request that fails keeps its draft too. The words are never cut, and
 neither is what the editor adds after them (the selection, the slide). The whiteboard’s cursor chat is a short bubble

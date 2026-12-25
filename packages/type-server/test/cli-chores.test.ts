@@ -6,13 +6,15 @@
  */
 
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import fs, { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { after, before, describe, it } from 'node:test';
 import { AGENT_AUTHOR, CommentStore } from '@openartifactsai/server-sdk/comments';
+import { emptySystemIndex } from '@openartifactsai/design-system-core';
 import { main } from '../src/index.ts';
 import { countEdits, readEdits } from '../src/agent.ts';
 import { ARTIFACT_GITIGNORE, ensureGitignore } from '../src/artifact-files.ts';
@@ -141,6 +143,21 @@ describe('CLI chores', () => {
     assert.ok(!names.some((name) => name.includes('_agent') || name.endsWith('.tmp') || name.endsWith('.DS_Store')), names.join(', '));
   });
 
+  it('generate keeps what tokens.json documents while it does not parse, and says so', async () => {
+    const system = join(dir, 'Broken tokens');
+    const good = '{"color":{"tokens":[{"name":"accent","value":"#c2410c"}]}}';
+    // A system kept in files: generate refuses a legacy index without the marker (#163).
+    await writeFiles(system, { 'project/design-system.json': JSON.stringify(emptySystemIndex('Broken tokens')), 'project/tokens.json': good, 'project/README.md': '# Broken tokens\n' });
+    assert.equal((await run('generate', system)).code, 0);
+    const kept = ['tokens.css', 'api/tokens.md', 'README.md'].map((path) => readFileSync(join(system, 'project', path), 'utf8'));
+    assert.match(kept[1]!, /--accent/);
+    await writeFiles(system, { 'project/tokens.json': `${good.slice(0, -1)},` });
+    const result = await run('generate', system);
+    assert.equal(result.code, 1);
+    assert.match(result.out.join('\n'), /tokens\.json is not valid JSON/);
+    assert.deepEqual(['tokens.css', 'api/tokens.md', 'README.md'].map((path) => readFileSync(join(system, 'project', path), 'utf8')), kept);
+  });
+
   it('brings an installed design system up to date, and check notes a stale copy', async () => {
     const system = join(dir, 'Acme');
     await writeFiles(system, { 'project/design-system.json': '{"v":1,"title":"Acme"}', 'project/tokens.json': '{"color":"new"}', 'project/README.md': 'Acme' });
@@ -167,19 +184,191 @@ describe('CLI chores', () => {
     const kept = join(design, 'project', 'ds', 'acme', 'custom-notes.md');
     await writeFile(kept, 'Custom notes, do not overwrite.');
     const beforeReview = await readFile(canvasFile, 'utf8');
+    // A note added to the copy was never in the source: it is not "gone from the source", and the copy is not behind.
     const review = await run('ds-sync', design, 'acme', '--check');
-    assert.equal(review.code, 1);
-    assert.match(review.out.join('\n'), /review.*files absent from the source were kept/);
-    assert.doesNotMatch(review.out.join('\n'), /current|Run without --check/);
+    assert.equal(review.code, 0, 'a note only the copy has does not put the copy behind');
+    assert.match(review.out.join('\n'), /not in the source and not recorded as copied from it \(kept\): custom-notes\.md/);
+    assert.doesNotMatch(review.out.join('\n'), /gone from the source|Run without --check/);
     const jsonReview = await run('ds-sync', design, 'acme', '--check', '--json');
-    assert.equal(jsonReview.code, 1);
-    assert.deepEqual(JSON.parse(jsonReview.out.join('\n')).systems[0].removed, ['custom-notes.md']);
+    assert.equal(jsonReview.code, 0);
+    const reviewed = JSON.parse(jsonReview.out.join('\n')).systems[0];
+    assert.deepEqual(reviewed.removed, []);
+    assert.deepEqual(reviewed.unrecorded, ['custom-notes.md']);
+    assert.ok(!(await runCheck(design, 'design')).findings.some((f) => f.message.startsWith('Stale copy')), 'nor does check call it stale');
     const noOp = await run('ds-sync', design, 'acme');
     assert.equal(noOp.code, 0);
     assert.equal(await readFile(kept, 'utf8'), 'Custom notes, do not overwrite.');
     assert.equal(await readFile(canvasFile, 'utf8'), beforeReview, 'a no-op refresh leaves the revision/index intact');
     assert.equal((await run('ds-sync', design, 'nope')).code, 1);
     assert.equal((await run('ds-sync', board)).code, 1);
+  });
+
+  it('tells a file the source retired from one only the copy has, by the files a sync recorded', async () => {
+    const system = join(dir, 'Retire');
+    const copy = join(dir, 'RetireDesign');
+    await writeFiles(system, {
+      'project/design-system.json': '{"v":1,"title":"Retire"}',
+      'project/tokens.json': '{"color":"new"}',
+      'project/components/Old/README.md': 'Old',
+    });
+    const project = join(copy, 'project');
+    await writeFiles(project, TYPES.design.scaffold('Copy', project));
+    await writeFiles(project, { 'ds/retire/tokens.json': '{"color":"old"}', 'ds/retire/components/Old/README.md': 'Old', 'ds/retire/ours.md': 'Ours' });
+    const index = join(project, 'canvas.json');
+    const canvas = JSON.parse(await readFile(index, 'utf8'));
+    canvas.designSystems = [{ title: 'Retire', namespace: 'retire', artifact: system, version: null, copiedAt: '2026-01-01T00:00:00Z' }];
+    await writeFile(index, `${JSON.stringify(canvas, null, 2)}\n`);
+
+    // An older record names no files: what the source lacks has no known origin, and nothing is called removed.
+    await rm(join(system, 'project/components/Old'), { recursive: true });
+    const unknown = JSON.parse((await run('ds-sync', copy, 'retire', '--check', '--json')).out.join('\n')).systems[0];
+    assert.deepEqual(unknown.removed, []);
+    assert.deepEqual(unknown.unrecorded.sort(), ['components/Old/README.md', 'ours.md']);
+    await writeFiles(system, { 'project/components/Old/README.md': 'Old' });
+
+    // A sync records which files of the copy came from the source, and only those.
+    assert.equal((await run('ds-sync', copy, 'retire')).code, 0);
+    const record = JSON.parse(await readFile(index, 'utf8')).designSystems[0];
+    assert.deepEqual(record.files, ['components/Old/README.md', 'tokens.json']);
+    assert.equal(record.version, null, 'the record keeps its other keys');
+
+    // The source retires a component it gave the copy: that one is removed, the copy's own note is not.
+    await rm(join(system, 'project/components/Old'), { recursive: true });
+    const check = await run('ds-sync', copy, 'retire', '--check', '--json');
+    assert.equal(check.code, 1, 'a retired source file puts the copy behind');
+    const retired = JSON.parse(check.out.join('\n')).systems[0];
+    assert.deepEqual(retired.removed, ['components/Old/README.md']);
+    assert.deepEqual(retired.unrecorded, ['ours.md']);
+    const text = (await run('ds-sync', copy, 'retire', '--check')).out.join('\n');
+    assert.match(text, /gone from the source \(kept in the copy\): components\/Old\/README\.md/);
+    assert.match(text, /not recorded as copied from it \(kept\): ours\.md/);
+    const stale = (await runCheck(copy, 'design')).findings.find((f) => f.file === 'ds/retire/');
+    assert.match(stale?.message ?? '', /1 gone from the source/);
+
+    // Syncing again keeps the retired file in the copy and in the record, so it is still reported, not forgotten.
+    const before = await readFile(index, 'utf8');
+    assert.equal((await run('ds-sync', copy, 'retire')).code, 0);
+    assert.equal(await readFile(join(project, 'ds/retire/components/Old/README.md'), 'utf8'), 'Old');
+    assert.equal(await readFile(index, 'utf8'), before, 'nothing new to record leaves the index as it was');
+    assert.deepEqual(JSON.parse((await run('ds-sync', copy, 'retire', '--check', '--json')).out.join('\n')).systems[0].removed, ['components/Old/README.md']);
+  });
+
+  it('holds a sync while a source JSON file does not parse, so the copy keeps its last version', async () => {
+    const system = join(dir, 'Broken');
+    const copy = join(dir, 'BrokenDesign');
+    await writeFiles(system, {
+      'project/design-system.json': '{"v":1,"title":"Broken"}',
+      'project/tokens.json': '{"color":',
+      'project/README.md': 'Broken, new',
+    });
+    const project = join(copy, 'project');
+    await writeFiles(project, TYPES.design.scaffold('Copy', project));
+    await writeFiles(project, { 'ds/broken/tokens.json': '{"color":"old"}', 'ds/broken/README.md': 'Broken' });
+    const index = join(project, 'canvas.json');
+    const canvas = JSON.parse(await readFile(index, 'utf8'));
+    canvas.designSystems = [{ title: 'Broken', namespace: 'broken', artifact: system }];
+    await writeFile(index, `${JSON.stringify(canvas, null, 2)}\n`);
+    const before = await readFile(index, 'utf8');
+
+    // The source is mid-edit (or broken): its tokens.json is cut off. Nothing is copied, not even the README that is fine.
+    const check = await run('ds-sync', copy, 'broken', '--check', '--json');
+    assert.equal(check.code, 1);
+    const listed = JSON.parse(check.out.join('\n')).systems[0];
+    assert.deepEqual(listed.invalid, ['tokens.json']);
+    const held = await run('ds-sync', copy, 'broken');
+    assert.equal(held.code, 1, 'a held sync exits 1');
+    assert.match(held.out.join('\n'), /held +ds\/broken\/ \(Broken\): tokens\.json does not parse in the source; nothing was copied/);
+    assert.equal(await readFile(join(project, 'ds/broken/tokens.json'), 'utf8'), '{"color":"old"}');
+    assert.equal(await readFile(join(project, 'ds/broken/README.md'), 'utf8'), 'Broken', 'the copy changes all at once or not at all');
+    assert.equal(await readFile(index, 'utf8'), before, 'the record is not stamped');
+    const stale = (await runCheck(copy, 'design')).findings.find((f) => f.file === 'ds/broken/');
+    assert.match(stale?.message ?? '', /tokens\.json does not parse in the source/);
+
+    // Once the source parses again, the sync goes through.
+    await writeFiles(system, { 'project/tokens.json': '{"color":"new"}' });
+    const sync = await run('ds-sync', copy, 'broken');
+    assert.equal(sync.code, 0, sync.out.join('\n'));
+    assert.equal(await readFile(join(project, 'ds/broken/tokens.json'), 'utf8'), '{"color":"new"}');
+    assert.equal(await readFile(join(project, 'ds/broken/README.md'), 'utf8'), 'Broken, new');
+  });
+
+  it('copies the bytes it validated, even when the source changes after the comparison', async () => {
+    const system = join(dir, 'Racing');
+    const copy = join(dir, 'RacingDesign');
+    await writeFiles(system, { 'project/design-system.json': '{"v":1,"title":"Racing"}', 'project/tokens.json': '{"color":"new"}' });
+    const project = join(copy, 'project');
+    await writeFiles(project, TYPES.design.scaffold('Copy', project));
+    await writeFiles(project, { 'ds/racing/tokens.json': '{"color":"old"}' });
+    const index = join(project, 'canvas.json');
+    const canvas = JSON.parse(await readFile(index, 'utf8'));
+    canvas.designSystems = [{ title: 'Racing', namespace: 'racing', artifact: system }];
+    await writeFile(index, `${JSON.stringify(canvas, null, 2)}\n`);
+
+    // The source is saved again, cut off, between the comparison and the first write into the copy.
+    const copyDir = join(project, 'ds', 'racing');
+    const { copyFileSync, writeFileSync } = fs;
+    let cut = false;
+    const cutSource = (target: unknown) => {
+      if (!cut && String(target).startsWith(copyDir)) {
+        cut = true;
+        writeFileSync(join(system, 'project/tokens.json'), '{"color":');
+      }
+    };
+    fs.copyFileSync = ((src: Parameters<typeof copyFileSync>[0], dest: Parameters<typeof copyFileSync>[1], mode?: number) => {
+      cutSource(dest);
+      return copyFileSync(src, dest, mode);
+    }) as typeof copyFileSync;
+    fs.writeFileSync = ((file: Parameters<typeof writeFileSync>[0], ...rest: [Parameters<typeof writeFileSync>[1], Parameters<typeof writeFileSync>[2]?]) => {
+      cutSource(file);
+      return writeFileSync(file, ...rest);
+    }) as typeof writeFileSync;
+    syncBuiltinESMExports();
+    let sync: Awaited<ReturnType<typeof run>>;
+    try {
+      sync = await run('ds-sync', copy, 'racing');
+    } finally {
+      fs.copyFileSync = copyFileSync;
+      fs.writeFileSync = writeFileSync;
+      syncBuiltinESMExports();
+    }
+    assert.ok(cut, 'the source changed mid-sync');
+    assert.equal(sync.code, 0, sync.out.join('\n'));
+    // Never the cut-off file: the copy holds the snapshot that was checked, and the record says so.
+    assert.equal(await readFile(join(copyDir, 'tokens.json'), 'utf8'), '{"color":"new"}');
+    const record = JSON.parse(await readFile(index, 'utf8')).designSystems[0];
+    assert.ok(record.copiedAt);
+    assert.deepEqual(record.files, ['tokens.json']);
+    // The source still being cut off, the next sync holds.
+    assert.deepEqual(JSON.parse((await run('ds-sync', copy, 'racing', '--check', '--json')).out.join('\n')).systems[0].invalid, ['tokens.json']);
+  });
+
+  it('records files on a legacy CRLF, indented canvas and deck without changing their layout', async () => {
+    const source = join(dir, 'LayoutSource');
+    await writeFiles(source, { 'project/design-system.json': '{"v":1,"title":"Layout"}', 'project/tokens.json': '{"color":"same"}' });
+    const cases = [
+      { root: join(dir, 'LayoutDesign'), type: 'design', index: 'canvas.json', indent: '    ', end: '\r\n' },
+      { root: join(dir, 'LayoutDeck'), type: 'slides', index: 'deck.json', indent: '\t', end: '' },
+    ] as const;
+    for (const { root, type, index, indent, end } of cases) {
+      const project = join(root, 'project');
+      await writeFiles(project, TYPES[type].scaffold('Copy', project));
+      const file = join(project, index);
+      const data = JSON.parse(await readFile(file, 'utf8'));
+      // A record from before syncs kept `files`, the source identical to the copy.
+      data.designSystems = [{ title: 'Layout', namespace: 'layout', artifact: source, copiedAt: '2026-01-01T00:00:00Z' }];
+      const crlf = (value: unknown) => JSON.stringify(value, null, indent).replace(/\n/g, '\r\n') + end;
+      await writeFile(file, crlf(data));
+      await writeFiles(project, { 'ds/layout/tokens.json': '{"color":"same"}' });
+
+      const first = await run('ds-sync', root, 'layout', '--json');
+      assert.equal(first.code, 0, first.err.join('\n'));
+      assert.deepEqual(JSON.parse(first.out.join('\n')).systems[0].copied, [], `${index}: nothing to copy`);
+      data.designSystems[0].files = ['tokens.json'];
+      assert.equal(await readFile(file, 'utf8'), crlf(data), `${index}: recording files keeps CRLF, indentation and the trailing newline`);
+      const recorded = await readFile(file);
+      assert.equal((await run('ds-sync', root, 'layout')).code, 0);
+      assert.deepEqual(await readFile(file), recorded, `${index}: a second sync leaves the index byte for byte`);
+    }
   });
 
   it('keeps an existing deck on its copy when the source and a different consumer are updated', async () => {
@@ -189,16 +378,28 @@ describe('CLI chores', () => {
     const old = '{"color":"old"}';
     const updated = '{"color":"new"}';
     const tokenFile = 'ds/acme/tokens.json';
+    const sourceFont = 'fonts/local.woff2';
+    const installedFont = 'ds/acme/' + sourceFont;
+    const originalFont = await readFile(new URL('../../motion-core/fonts/SpaceGrotesk-400.woff2', import.meta.url));
+    const updatedFont = await readFile(new URL('../../motion-core/fonts/Manrope-500.woff2', import.meta.url));
+    assert.notDeepEqual(originalFont, updatedFont);
     const noteFile = 'ds/acme/local-notes.md';
     const notes = 'Deck-specific usage notes, retained across explicit refresh.';
 
     await writeFiles(source, { 'project/design-system.json': '{"v":1,"title":"Acme"}', 'project/tokens.json': old });
+    await mkdir(join(source, 'project/fonts'), { recursive: true });
+    await writeFile(join(source, 'project', sourceFont), originalFont);
     for (const [root, type, index] of [[designCopy, 'design', 'canvas.json'], [deckCopy, 'slides', 'deck.json']] as const) {
       const project = join(root, 'project');
       await writeFiles(project, TYPES[type].scaffold('Copy', project));
       const file = join(project, index);
       const record = JSON.parse(await readFile(file, 'utf8'));
       record.designSystems = [{ title: 'Acme', namespace: 'acme', artifact: source, copiedAt: '2026-01-01T00:00:00.000Z' }];
+      if (type === 'slides') {
+        record.faces = { local: { family: 'Local fixture', src: 'project/' + installedFont } };
+        await mkdir(join(project, 'ds/acme/fonts'), { recursive: true });
+        await writeFile(join(project, installedFont), originalFont);
+      }
       await writeFile(file, JSON.stringify(record));
       await writeFiles(project, { [tokenFile]: old });
     }
@@ -208,15 +409,22 @@ describe('CLI chores', () => {
     await writeFiles(deckProject, { [noteFile]: notes });
 
     await writeFile(join(source, 'project', 'tokens.json'), updated);
+    await writeFile(join(source, 'project', sourceFont), updatedFont);
     assert.equal((await run('ds-sync', designCopy, 'acme')).code, 0);
     assert.equal(await readFile(join(designCopy, 'project', tokenFile), 'utf8'), updated);
 
+    assert.deepEqual(await readFile(join(deckProject, installedFont)), originalFont,
+      'updating a different consumer leaves the installed WOFF2 untouched');
     assert.equal((await run('ds-sync', deckCopy, 'acme', '--check')).code, 1);
+    assert.deepEqual(await readFile(join(deckProject, installedFont)), originalFont,
+      'checking does not write font bytes');
     assert.equal(await readFile(join(deckProject, tokenFile), 'utf8'), old);
     assert.deepEqual(await readFile(deckIndex), before, 'checking did not stamp an update');
 
     assert.equal((await run('ds-sync', deckCopy, 'acme')).code, 0);
     assert.equal(await readFile(join(deckProject, tokenFile), 'utf8'), updated);
+    assert.deepEqual(await readFile(join(deckProject, installedFont)), updatedFont);
+    assert.deepEqual(JSON.parse(await readFile(deckIndex, 'utf8')).faces, JSON.parse(before.toString()).faces);
     assert.equal(await readFile(join(deckProject, noteFile), 'utf8'), notes);
     assert.notEqual(JSON.parse(await readFile(deckIndex, 'utf8')).designSystems[0].copiedAt, '2026-01-01T00:00:00.000Z');
   });
@@ -306,6 +514,19 @@ describe('CLI chores', () => {
     const bad = await run('write-db', board, '[{"op":"set","path":"elements/x"}]');
     assert.equal(bad.code, 1);
     assert.ok(typeof JSON.parse(bad.out[0]!).error === 'string');
+  });
+
+  it('generate leaves a design system of a later index version as it is, and says why', async () => {
+    const system = join(dir, 'NewerSystem');
+    const index = JSON.stringify({ v: 4, layout: 'files', createdOnFiles: { v: 1, at: '2026-12-01T00:00:00Z' }, title: 'Newer' });
+    await writeFiles(system, { 'project/design-system.json': index, 'project/tokens.json': '{"color":{"tokens":[{"name":"ink","value":"#111111"}]}}', 'project/README.md': '# Newer\n' });
+    const result = await run('generate', system, '--type', 'design-system');
+    assert.equal(result.code, 1, result.err.join('\n'));
+    assert.match(result.out.join('\n'), /later version than 3/);
+    assert.equal(existsSync(join(system, 'project', 'manifest.json')), false);
+    assert.equal(existsSync(join(system, 'project', 'tokens.css')), false);
+    assert.equal(readFileSync(join(system, 'project', 'README.md'), 'utf8'), '# Newer\n');
+    assert.equal(readFileSync(join(system, 'project', 'design-system.json'), 'utf8'), index);
   });
 
   it('counts people\'s edits until the agent reads the board', async () => {

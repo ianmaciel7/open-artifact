@@ -22,6 +22,14 @@ claude.ai, and so is `window.openArtifact`, the name before the rename).
 Say "your page" to the person (or the word they use: tool, game, widget), and refer to it by its title, never by ids
 or folders.
 
+## Before you build
+
+Ask at most one round per request, counting any question already asked, and only when the answer would change the
+result and you cannot read it from the request, the files or a sensible default: at most 3 questions, your
+recommended answer first. Do not ask when the request is small and clear, when the person said "you decide", when
+the artifact already exists and the request is a change to it, or when nobody is there to answer. Then build, and if
+you had to choose, say in one line what you chose and why.
+
 ## Make one
 
 1. **Create it**, declaring what the page will use:
@@ -55,10 +63,41 @@ or folders.
    that has not drawn within 8 seconds is pictured with its "did not start" card. It needs Chrome, Chromium or Edge
    on this computer (`unsupported` otherwise: then ask the person to look).
 
+   On a hosted server (you reach Open Artifacts through a remote MCP address and have no folder) the server takes no
+   pictures: the answer has no `image`, `outline` or `problems`, only `page_url`, a read-only address of the page that
+   stops working at `expires_at`, and the `width`, `height` and `scheme` to open it with. Open `page_url` with your
+   browser tool and look at it there. The page runs as an anonymous viewer that only reads: a write it tries is
+   refused, and what its rules keep to editors, the owner or one person is missing, so do not report those as faults.
+   Only the page's owner and editors get an address (`not_granted` otherwise). Keep `page_url` to yourself: give the
+   person `view_url`. A page has no `check` action: with no browser tool, read the files and run `info` instead, and
+   tell the person you did not look at the page. An address alone is not a look.
+
    A page that stores things: read back once what it wrote (`ArtifactData` `list`).
    `Artifact {"action": "call", "url": "<url>", "name": "info"}` lists the files the page has and what it declares.
    Fix what is visibly broken, in one pass, not a loop. Then tell the person in a line what you tried and what you
    could not.
+
+## Edit an existing Page incrementally
+
+- Read the current file manifest and only the relevant source files/regions (plus affected dependencies). Use stable
+  identifiers from the selection or comment; confirm the artifact, base hash and target before changing. Do not replace
+  all of index.html for a single text, color or component change. When using files publish, send only changed files,
+  use their exact if_match hashes and preserve unrelated bytes, data, comments, capabilities and history.
+- Explain the scope if shared styling, structure or JavaScript affects other regions. Never assume matching CSS
+  selector is unique. A local patch is not proof of a local rendered change; inspect and compare the same state.
+- The experimental #389 draft patch primitive is **not** a hosted MCP action or a replacement for publish. Only in a
+  separate authorized sandboxed preview may a supported, complete inert operation (leaf text/hex color on a stable
+  target) apply without reloading; reject unknown operations, scripts, ambiguous targets and stale versions.
+  The static preview host accepts only reviewed inert body fragments with explicit unique data-oa-edit-id targets; it refuses scripts, external assets, unsupported elements and ambiguous targets. It is not a live Page and is not wired to user or agent actions. Show applied/rejected/cancelled states. Draft confirmation/cancel must be explicit. Until a real draft capability is
+  advertised, do not call invented tools or claim hot updates: the existing Page publish/reload contract remains.
+- Document the actual scope and keep preview, committed version, history/Undo and user review distinct. Reuse
+  the domain-native actions for other artifact types. Measure first usable update and total completion separately;
+  preserve input, focus, scroll and reduced-motion behavior, report untested runtime/host cases.
+
+References: [Figma Make engineering](https://www.figma.com/blog/how-we-brought-code-to-the-figma-platform/),
+[Figma MCP selection context](https://developers.figma.com/docs/figma-mcp-server/trigger-specific-tools/),
+[Claude Artifacts](https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them),
+[Agentation AFS](https://www.agentation.com/schema). These support the workflow, not an assertion of identical implementation.
 
 ## Design it
 
@@ -131,6 +170,16 @@ What each capability does here, and what does not work on this computer, is in
   tells without asking. On a site every call answers `server_not_connected`.
 - **Declared, but only answer with an error here:** `tts` and `paste` (`capability_disabled`). Write the page so it
   still works without them.
+- **`dev`** is no capability of the page (`use('dev')` gives `null`): `{"dev": true}` turns on the Dev panel of the
+  page's frame for this artifact. The artifact's owner then gets a Dev button (in the top bar) that lists the open
+  questions kept in the `duvidas` collection (documents with a question `q` and no `answer`: a `false` or `0` answer
+  counts, a blank one does not), on this computer and on a site; with `db` declared too, the owner answers them there (`answer` and `answeredAt` are
+  written). A document with `kind: "recado"` is a message that only needs an acknowledgement: the owner answers
+  *Pode seguir*, *Não* or *Depois*. In its Comentários tab, or right on the page, the owner writes what is wrong with it, as documents of `dev_notes`: read them, and
+  mark each `status: "seen"` with a one-line `understood`, then `"fixing"`, then `"fixed"` with `done`
+  (`artifact-type/reference/capabilities.md`). Before you mark a note `fixed`, write a question there, or your work in its Andamento tab
+  (`andamento`, `meta/leitura`), read that file's `dev` section. Nobody else sees it, nor does the owner on a site
+  while the artifact is public or shared by a link. Declare it only when the person asks for the Dev panel.
 - **Anything else** is unknown here: `use()` gives `null`.
 
 ## Where things go
@@ -142,12 +191,25 @@ What each capability does here, and what does not work on this computer, is in
 - `<root>/comments.json`: comment threads (`comments`); answer them with `ArtifactComments`.
 - `.artifact.json`, names starting with `.` or `_`, `db/`, `history/` and `comments.json` belong to Open Artifacts:
   never write them yourself.
+- `<root>/history/`: on this computer, each `Artifact publish` keeps a version of the page's files (never `db/`).
+  Asked to undo or go back: `open-artifacts history <root>` lists them, `open-artifacts history <root> show <n>
+  <path>` prints a file as version `n` left it, and `open-artifacts history <root> restore <n> [path…]` brings it back
+  as a new version. A hosted site keeps no versions of a page.
 
 ## Rules for the page
 
+- Do not use Alt+I as a shortcut of the page: it is reserved on every page (it turns on inspect mode, which shows the
+  person each element's name, size and distances), and outside a text field the page never receives it. Alt+C is
+  reserved the same way when the page declares `comments`. While the person inspects, G and Esc outside a text field
+  are taken too; a page that handles Esc itself calls `preventDefault()`.
 - One self-contained document. Inline your CSS and scripts, or put them in files beside it. Scripts and fonts from a
   CDN may not load: the page runs on its own origin, a site that hosts it loads them only from the CDNs its operator
-  allows, and the person may be offline.
+  allows, and the person may be offline. A write's `notes` name what an HTML file loads from other sites and which
+  addresses have no exact version: pin `name@1.2.3`, or ship a licensed copy beside the page. On a site (hosted MCP),
+  they also name the CDNs the site allows and the origins that are not among them (a plain `http://` one never
+  loads on a site). They read the HTML as
+  text, so they are a hint, not a check: a version in an address does not vouch for the bytes, and code that loads
+  more at run time is not seen.
 - The page can replace itself: `(await window.openArtifacts.use('artifact')).publish(html)` writes a new `index.html`, as long
   as nobody changed the page since this view loaded it (otherwise it is refused with `conflict`). Every open view then
   reloads, this one too. `publish({"notes.txt": "…"})` writes other files and leaves the view running.

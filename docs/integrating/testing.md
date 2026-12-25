@@ -76,7 +76,7 @@ Run the real daemon in a temporary home, with the browser off, as
 | `OPEN_ARTIFACTS_BUILTIN_TYPES` | an empty folder |
 | `OPEN_ARTIFACTS_WAKE_MERGE_MS` | a short merge window, e.g. `20` |
 
-A page request reaches your session the way the Shell's **Ask** sends it, through the Library API:
+A page request reaches your session the way the Shell's **Chat** sends it, through the Library API:
 
 ```js
 import { api, readDaemon } from '@openartifactsai/harness-kit';

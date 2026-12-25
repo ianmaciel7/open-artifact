@@ -1,17 +1,18 @@
 /**
  * The Shell's bar: the title menu, the working indicator and the page's save
  * state on the left; who else is here, History, Share, Translate (when the page
- * can be translated; hidden for now), comments, Ask agent and Close on the right. A snapshot view (`boot.snapshot`) shows the home
+ * can be translated; hidden for now), comments, Dev (the owner's, when the page has
+ * a Dev panel), Chat and Close on the right. A snapshot view (`boot.snapshot`) shows the home
  * link, the title (which opens the snapshot's menu) and the read-only mark on
  * the left, and the embedding page's main action on the right.
  */
 
-import { PanelLeft, CloudAlert, History, LoaderCircle, Lock, MessageSquare, RotateCw, X } from 'lucide-react';
+import { AppWindow, PanelLeft, CloudAlert, History, LoaderCircle, Lock, MessageSquare, RotateCw, SquareTerminal, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button, IconButton, cn } from '@openartifactsai/ui';
 import { StatusDot } from '../../components/OwnerBadge.tsx';
 import { t } from '../../lib/i18n.ts';
-import { command, runAction } from '../bridge.ts';
+import { DEV_BUTTON, command, runAction, showDev } from '../bridge.ts';
 import { closeShell, openSession, showAsk } from '../actions.ts';
 import { Account } from '../../components/Account.tsx';
 import { SiteBrand } from '../../components/SiteBrand.tsx';
@@ -104,7 +105,7 @@ function HistoryButton() {
 }
 
 
-/** Ask agent: shows the owner session in the host when it can, else toggles the ask pane. */
+/** Chat: shows the owner session in the host when it can, else toggles the ask pane. Its name says who with. */
 function AskButton() {
   const agent = useAgentName();
   const open = useShell((state) => state.askOpen);
@@ -117,6 +118,7 @@ function AskButton() {
       size="lg"
       variant="ghost"
       title={title}
+      aria-label={t('messageAgent', { agent })}
       aria-expanded={open}
       className={cn(open && 'bg-hover')}
       icon={
@@ -127,7 +129,40 @@ function AskButton() {
       }
       onClick={() => (canOpen && !open ? openSession() : showAsk(!open))}
     >
-      <span className="max-sm:hidden">{t('ask', { agent })}</span>
+      <span className="max-sm:hidden">{t('ask')}</span>
+    </Button>
+  );
+}
+
+/**
+ * Dev: opens and closes the page's Dev panel (the owner's open questions, and how much waits for them). Drawn only while the page reports the panel
+ * for this viewer (`report.dev`, which its server decides): the button places the panel, it gives no access to it.
+ * Enter and Space press it; Esc on it closes an open panel. The panel takes the focus when it opens and gives it back
+ * here when it closes (bridge.ts, `dev_refocus`). While the panel is in a browser window of its own the button says so, with
+ * another icon and its tooltip, and brings that window to the front.
+ */
+function DevButton() {
+  const dev = useShell(s => (s.pageReady ? s.report.dev : undefined));
+  if (!dev) return null;
+  const open = dev.open;
+  return (
+    <Button
+      size="lg"
+      variant="ghost"
+      title={dev.window ? t('showDevWindow') : open ? t('hideDev') : dev.waiting ? t('showDevWaiting', { count: dev.waiting }) : t('showDev')}
+      aria-expanded={open}
+      className={cn((open || dev.window) && 'bg-hover!')}
+      icon={dev.window ? <AppWindow className="size-4" /> : <SquareTerminal className="size-4" />}
+      onClick={(event) => showDev(!open, event.detail > 0)}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !open) return;
+        event.stopPropagation();
+        showDev(false);
+      }}
+      {...{ [DEV_BUTTON]: '' }}
+    >
+      <span className="max-sm:hidden">{t('dev')}</span>
+      {dev.waiting ? <span className="min-w-5 rounded-full bg-hover px-1.5 text-center text-xs tabular-nums text-fg-muted">{dev.waiting}</span> : null}
     </Button>
   );
 }
@@ -170,6 +205,7 @@ export function TopBar() {
         {bar.share ? <SharePanel /> : null}
         {bar.history && docs ? <HistoryButton /> : null}
         {bar.comments ? <CommentsButton comments={comments} command={command} disabled={!commentsReady} readOnly={bar.comments === 'read'} /> : null}
+        {bar.dev ? <DevButton /> : null}
         {bar.ask ? <AskButton /> : null}
         {bar.account && cloud ? <Account cloud={cloud} /> : null}
         {bar.snapshot ? <SnapshotMain /> : null}

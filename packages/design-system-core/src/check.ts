@@ -4,13 +4,19 @@
  * their paths matter here.
  */
 
+import { unclosedCodeFence, unclosedUsageMarkers } from './generate.ts';
 import { normalizeTokens } from './tokens.ts';
 import {
   COMPONENT_NAME,
+  EXACT_VERSION,
   MAX_SECTIONS,
+  cdnLibraryUrl,
   fileRole,
+  SYSTEM_VERSION,
   hasMarker,
+  indexVersionProblem,
   isAssetGroupName,
+  isAssetTileSize,
   listSections,
   normalizeSystemIndex,
   parseBundleHeader,
@@ -51,6 +57,9 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
   const indexText = files.get('design-system.json');
   let namespace = '';
   const restored = new Set<string>();
+  /** Upload id per logical path, to catch one path restored from different uploads. */
+  const uploadIds = new Map<string, string>();
+  const conflicting = new Set<string>();
   if (indexText === undefined) {
     add('design-system.json', 'error', 'project/design-system.json is missing: the page treats the system as empty.');
   } else {
@@ -59,8 +68,10 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
       if (!hasMarker(raw)) add('design-system.json', 'error', 'The index has no createdOnFiles or convertedFrom marker; the page opens read-only.');
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Expected an index object.');
       const fields = raw as Record<string, unknown>;
-      if (typeof fields.v !== 'number' || fields.v < 3 || fields.layout !== 'files') {
-        add('design-system.json', 'error', 'Expected version 3 or later with layout "files".');
+      const version = indexVersionProblem(fields);
+      if (version === 'format') add('design-system.json', 'error', `Expected version ${SYSTEM_VERSION} with layout "files".`);
+      if (version === 'newer') {
+        add('design-system.json', 'error', `The index is version ${String(fields.v)}, newer than the version ${SYSTEM_VERSION} this Open Artifacts reads: update Open Artifacts before changing this system. Until then the page opens it read-only and generate leaves its files as they are.`);
       }
       const index = normalizeSystemIndex(raw);
       namespace = index.namespace;
@@ -81,6 +92,8 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
           if (typeof lib.file !== 'string' || !lib.file.startsWith('components/lib/') || !files.has(lib.file)) issue(`libraries[${i}] must point to an existing file under components/lib/.`);
           if (lib.global !== undefined && (typeof lib.global !== 'string' || !COMPONENT_NAME.test(lib.global))) issue(`libraries[${i}].global must be a JavaScript identifier.`);
         } else if (lib.name !== 'react' && lib.name !== 'react-dom') issue(`libraries[${i}] needs a local file for ${lib.name}.`);
+        else if (!EXACT_VERSION.test(lib.version)) issue(`libraries[${i}] loads ${lib.name} from the CDN, so it needs an exact version such as 18.3.1, not "${lib.version}"; the page loads no unpinned build.`);
+        else if (!cdnLibraryUrl(lib as { name: string; version: string })) issue(`libraries[${i}]: the CDN has ${lib.name} builds for React 16 to 18 only; carry ${lib.name} ${lib.version} as a file under components/lib/.`);
       }
       const records = (value: unknown, location: string, prefix = ''): void => {
         if (value === undefined) return;
@@ -96,7 +109,18 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
             issue(`${location}.${key} needs a 32-character hex upload id.`);
           } else if (!files.has(prefix + record.name) && blobExists && !blobExists(String(record.blob))) {
             issue(`Missing upload for ${prefix}${record.name}: ${record.blob}.`);
-          } else restored.add(prefix + record.name);
+          } else {
+            const path = prefix + record.name;
+            restored.add(path);
+            if (files.has(path)) continue;
+            const id = String(record.blob);
+            const seen = uploadIds.get(path);
+            if (seen === undefined) uploadIds.set(path, id);
+            else if (seen !== id && !conflicting.has(path)) {
+              conflicting.add(path);
+              issue(`Several upload records name ${path} with different upload ids; keep one record for it.`);
+            }
+          }
         }
       };
       records(fields.blobs, 'blobs');
@@ -111,7 +135,7 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
         }
         const name = index.assetGroups[key]!.name;
         if (!isAssetGroupName(group.name ?? name)) issue(`assetGroups.${key} needs a valid group folder name.`);
-        if (group.tile !== undefined && !['xs', 's', 'm', 'l', 'xl'].includes(String(group.tile))) add('design-system.json', 'error', `Invalid tile size in ${name}.`);
+        if (group.tile !== undefined && !isAssetTileSize(group.tile)) add('design-system.json', 'error', `Invalid tile size in ${name}.`);
         if (group.order !== undefined && (!Array.isArray(group.order) || group.order.some((item) => typeof item !== 'string'))) add('design-system.json', 'error', `Expected a list of file names in ${name}.order.`);
         records(group.files, `assetGroups.${key}.files`, `assets/${name}/`);
       }
@@ -145,7 +169,8 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
   const bundle = files.get('components/bundle.js');
   if (bundle !== undefined) {
     if (/<\/script/i.test(bundle) || /<!--/.test(bundle)) add('components/bundle.js', 'warning', 'bundle.js contains "</script" or "<!--"; consumers that inline it will break.');
-    if (/^\s*(import|export)\s/m.test(bundle)) add('components/bundle.js', 'error', 'bundle.js must be one classic script: no import or export.');
+    // A static `import`/`export` at a line start; a dynamic `import(...)` (also `import (`) is allowed in a classic script.
+    if (/^\s*(?:import(?!\s*\()|export)\s/m.test(bundle)) add('components/bundle.js', 'error', 'bundle.js must be one classic script: no import or export.');
     const header = parseBundleHeader(bundle);
     if (header?.namespace && namespace && header.namespace !== namespace) {
       add('components/bundle.js', 'warning', `Bundle header namespace "${header.namespace}" differs from the index namespace "${namespace}".`);
@@ -175,7 +200,14 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
     if (role === 'font' && !/\.(woff2?|ttf|otf|ttc)$/i.test(path)) add(path, 'warning', 'fonts/ holds font binaries only.');
   }
 
-  const { overflow } = listSections(files);
+  const { readme, overflow } = listSections(files);
+  const readmeText = readme ? files.get(readme.path) : undefined;
+  if (readme && readmeText !== undefined && unclosedUsageMarkers(readmeText)) {
+    add(readme.path, 'warning', 'An "open-artifacts:usage" opening marker has no closing marker; the text after it is kept as written. Delete that marker line.');
+  }
+  if (readme && readmeText !== undefined && unclosedCodeFence(readmeText)) {
+    add(readme.path, 'warning', 'A code fence never closes, so the generated "How to use this system" block cannot be placed and the README is kept as written. Close the fence with a matching ``` line.');
+  }
   if (overflow.length) add(overflow[0]!, 'info', `More than ${MAX_SECTIONS} sections; ${overflow.length} stay files.`);
   if (!files.has('components/Cover/preview.html')) add('components/Cover/preview.html', 'info', 'No cover: Overview opens with the brand book.');
   return out;

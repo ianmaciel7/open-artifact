@@ -123,7 +123,8 @@ the board fresh, then `reference/ideas.md`.
 ## Writing to a board
 
 **Write a new board at once**, unless you must ask first, and work its layout out as you write: a person
-is waiting. Still put in every part, step, label and arrow the ask needs.
+is waiting. Still put in every part, step, label and arrow the ask needs. You are done when each of them is on the
+board and every write answered without an error.
 
 Every check delays the answer they are waiting for, so don't verify your work with a screenshot or a
 read-back unless the person asks or you don't know how a write turned out. Standalone, `open-artifacts check` once
@@ -176,6 +177,9 @@ element of the same board (`#element=<id>`). Before either, read `reference/link
 - `board/inks`, `board/timer`, `comments/*` and `data/*` belong to the page (custom colours, the shared
   timer, people's private corners): leave them alone, except `data/users/<you>/idea` as
   `reference/ideas.md` says.
+- `board/pages`, when a board has it, lists its pages, `{v: 1, pages: [{id, title}, …]}`: at most 40, always with
+  `page-1`, where an element without a `pageId` shows. It belongs to the page too: leave it alone. `check` reports a
+  list the board cannot read (it then shows everything on one page) and an element whose `pageId` names no page.
 
 At most 800 elements, 200 KB each, 2 MB in all. Never put other files in a board's folder.
 

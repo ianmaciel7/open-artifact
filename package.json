@@ -15,11 +15,12 @@
     "desktop": "node scripts/dev-desktop.mjs",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --import ./scripts/test-env.mjs --test \"packages/*/test/*.test.ts\" \"plugins/dsh/test/*.test.ts\" \"plugins/zcode/test/*.test.mjs\" \"plugins/orca/test/*.test.mjs\" \"examples/host-plugins/*.test.mjs\" \"examples/harness-node/*.test.mjs\" \"examples/harness-stdio/*.test.mjs\" \"plugins/pi/test/*.test.ts\" \"plugins/omp/test/*.test.ts\" \"plugins/doubao/test/*.test.ts\" \"plugins/hermes/test/*.test.mjs\" \"scripts/*.test.mjs\"",
+    "test": "node --import ./scripts/test-env.mjs --test \"packages/*/test/*.test.ts\" \"plugins/dsh/test/*.test.ts\" \"plugins/zcode/test/*.test.mjs\" \"plugins/orca/test/*.test.mjs\" \"examples/host-plugins/*.test.mjs\" \"examples/harness-node/*.test.mjs\" \"examples/harness-stdio/*.test.mjs\" \"plugins/pi/test/*.test.ts\" \"plugins/omp/test/*.test.ts\" \"plugins/doubao/test/*.test.ts\" \"plugins/hermes/test/*.test.mjs\" \"scripts/*.test.mjs\" \"deploy/cloudflare/*.test.mjs\"",
     "check": "npm run typecheck && npm test",
     "e2e": "node e2e/run.mjs",
     "test:sea": "node --test e2e/sea/sea.test.mjs",
-    "test-artifacts": "node test-artifacts/home.mjs"
+    "test-artifacts": "node test-artifacts/home.mjs",
+    "previews": "node scripts/preview-hub.mjs"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",

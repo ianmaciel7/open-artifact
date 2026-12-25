@@ -137,12 +137,14 @@ export interface ChromeFormat {
 /**
  * What the Shell draws for the page, sent with `chrome_hello`. A page whose
  * Shell draws `saved` hides its own save badge; one whose Shell does not
- * (an older Shell sends no `draws`) keeps drawing it.
+ * (an older Shell sends no `draws`) keeps drawing it. `dev`: the Shell's bar
+ * has the Dev panel's button (see {@link ChromeReport.dev}), so the page's
+ * inner shell hides its own.
  */
-export type ChromeDraw = 'saved' | 'actions' | 'formats' | 'shareNotice' | 'peers';
+export type ChromeDraw = 'saved' | 'actions' | 'formats' | 'shareNotice' | 'peers' | 'dev';
 
 /** What the Shell draws, in the order it sends them. */
-export const CHROME_DRAWS: readonly ChromeDraw[] = ['saved', 'actions', 'formats', 'shareNotice', 'peers'];
+export const CHROME_DRAWS: readonly ChromeDraw[] = ['saved', 'actions', 'formats', 'shareNotice', 'peers', 'dev'];
 
 /** A {@link ChromePeer} key: the peer's id in the page's room. */
 export const CHROME_PEER_KEY = /^[A-Za-z0-9_.:-]{1,128}$/;
@@ -255,6 +257,15 @@ export interface ChromeReport {
    * where the page does not offer it.
    */
   following?: string | null;
+  /**
+   * The page has a Dev panel for this viewer (the owner's open questions, in a page artifact that turns it on), and
+   * whether it is open: a Shell that draws `dev` shows a Dev button in its bar and sends the `dev` command. Absent for
+   * everyone else and everywhere else. It only places a button: the page's server decides who reads and writes there.
+   * `window`: the panel is in a browser window of its own, of this name (`dev-` and 20 letters or digits), so it takes no
+   * room here (`open` is then false, which an older Shell reads as closed). A press on the Shell's button brings that
+   * window to the front, by the name: a browser lets only the document that was pressed do it, so the page cannot.
+   */
+  dev?: { open: boolean; window?: string; /** How much waits there for the owner's answer; absent from an older page. */ waiting?: number };
 }
 
 /** One export entry shown by the Shell's Export tab. */
@@ -297,7 +308,15 @@ export type ChromeCommand =
    * Follows the view of the peer with this key (one the report lists), or
    * stops following with `null`. Only sent where the report has `following`.
    */
-  | { cmd: 'follow'; key: string | null };
+  | { cmd: 'follow'; key: string | null }
+  /**
+   * Opens (`open: true`) or closes (`false`) the page's Dev panel; without `open`, the other of what it is. Only sent
+   * where the report has `dev`. Opening moves the focus into the panel; a panel that closes with the focus in it asks
+   * for the focus back with `dev_refocus`. `pointer`: it was opened with a click, so the panel draws no focus ring until
+   * a key is pressed (an older page ignores it). While the panel is in its own window (`report.dev.window`), `open: true`
+   * leaves it there, or docks a panel whose window is gone.
+   */
+  | { cmd: 'dev'; open?: boolean; pointer?: boolean };
 
 // ---- capability broker: page → Shell → backend ------------------------------------------------------------------
 
@@ -465,6 +484,11 @@ export type PageToShell =
   | { openArtifacts: 'translate_status'; status: TranslateStatus; fresh?: boolean }
   /** Texts for the Shell's translator to translate (after `translate` with `engineHost`); answered with `translate_text_r`. */
   | { openArtifacts: 'translate_text'; id: number; texts: string[] }
+  /**
+   * The page's Dev panel closed with the keyboard focus in it (Esc, or its Close button): the Shell's Dev button, which
+   * opened it, takes the focus back. Only sent to a Shell that draws `dev`.
+   */
+  | { openArtifacts: 'dev_refocus' }
   | CapToShell;
 
 // ---- host: Shell ⇄ embedding host --------------------------------------------------------------------------------

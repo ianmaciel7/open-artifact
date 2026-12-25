@@ -179,7 +179,8 @@ describe('frame-host snapshot', () => {
       if (html !== undefined) writeFileSync(join(root, 'index.html'), html);
       roots.set(id, root);
     };
-    make(MAIN, all, '<!doctype html><html><head><title>Main</title></head><body><p>main</p></body></html>');
+    // MAIN also turns its Dev panel on, so the owner's own view is told of it and a snapshot's must not be.
+    make(MAIN, { ...all, dev: true }, '<!doctype html><html><head><title>Main</title></head><body><p>main</p></body></html>');
     mkdirSync(join(tmp, MAIN, 'db', 'votes'), { recursive: true });
     writeFileSync(join(tmp, MAIN, 'db', 'votes', 'first.json'), JSON.stringify({ choice: 'noodles' }));
     make(OTHER, all, '<!doctype html><html><head><title>Other</title></head><body>other</body></html>');
@@ -269,7 +270,7 @@ describe('frame-host snapshot', () => {
     assert.deepEqual(snap.schema.properties.scheme.enum, ['light', 'dark']);
   });
 
-  it('refuses a size out of range or not an integer, and a scheme that is not light or dark, before Chrome', async () => {
+  it('refuses a size out of range or not an integer, a scheme that is not light or dark, and a design\'s board, before Chrome', async () => {
     for (const args of [{ width: 319 }, { width: 3841 }, { height: 239 }, { height: 2161 }, { width: 400.5 }, { width: '400' }]) {
       const r = await action('snapshot', COLOR, args);
       assert.equal(r.status, 400, JSON.stringify(args));
@@ -281,6 +282,10 @@ describe('frame-host snapshot', () => {
       assert.equal(r.status, 400, String(scheme));
       assert.equal(r.json.code, 'invalid_argument');
     }
+    const board = await action('snapshot', COLOR, { board: 'Main.dc.html' });
+    assert.equal(board.status, 400);
+    assert.equal(board.json.code, 'invalid_argument');
+    assert.equal(board.json.message, 'snapshot: board names an artboard of a design, and this is a page. Leave board out.');
     assert.equal(site(COLOR).snapshotVisits, 0);
   });
 
@@ -317,6 +322,13 @@ describe('frame-host snapshot', () => {
       // The owner's level and name, so the page draws as the person sees it.
       const own = await api(pages.get(MAIN)!, 'session');
       assert.equal(own.json.snapshot, undefined, 'an ordinary view is not one');
+      // The owner's own view is told of the Dev panel (no `duvidas` here, so no button); a snapshot's is not, and the
+      // panel's list is refused to it.
+      assert.deepEqual(own.json.dev, { duvidas: false });
+      assert.equal('dev' in s.json, false, 'nothing of the shell’s own is on a snapshot’s picture');
+      assert.equal('dev' in s.json.capabilities, false, 'the shell’s own switch is told to nobody');
+      assert.equal((await api(prefix, 'dev/duvidas')).status, 403, 'a snapshot’s visit reads no Dev list');
+      assert.equal((await api(pages.get(MAIN)!, 'dev/duvidas')).status, 200, 'the owner’s own view does');
       assert.deepEqual(s.json.grants, own.json.grants);
       assert.equal(s.json.me.name, own.json.me.name);
       // The inner shell's page itself answers under the credential.

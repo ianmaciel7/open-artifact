@@ -30,7 +30,7 @@ Pure entry (`src/`):
 | Module | Contents |
 |---|---|
 | `collab/comments.ts` | `createComments(adapter)`: the comments store and actions (threads, drafts, replies, resolve, send to agent). |
-| `collab/history.ts` | `createHistory(adapter)`: the version history store (list, preview, restore, notices). |
+| `collab/history.ts` | `createHistory(adapter)`: the version history store (list, preview, compare, restore, notices). |
 | `collab/history-wiring.ts` | `wireVersionHistory`, `readVersionFiles`: history over the `history` capability with a files store. |
 | `collab/presence.ts` | `createPresence(adapter)`, peer colors (`PEER_COLORS`, `AGENT_COLOR`, `peerColor`), `peerValue`. |
 | `collab/collab.ts` | `createCollab`: the glue between comments, history and the Shell (chrome report, commands, the right-hand panel, Esc and comment-mode keys). |
@@ -50,7 +50,7 @@ Pure entry (`src/`):
 | `keys.ts` | `isApplePlatform`, `MOD`, `ALT`, `SHIFT`, `modKey`, `isTextField`. |
 
 React entry: `CommentViews` (pins, capture, cards), `CommentList`,
-`HistoryViews` (aside, preview bar), `PresenceViews` (avatars, cursors, peer
+`HistoryViews` (aside, preview bar, two versions side by side), `PresenceViews` (avatars, cursors, peer
 boxes), `Announcer`, `chrome.tsx` (`ChromeButton`, `ChromeMenu*`, `Card`,
 `Tip`, `POPUP`…) and `FindBar`.
 
@@ -83,7 +83,8 @@ Token helpers for installed design systems (`styleDeclarations`, `styleTag`,
   `stateNote`, `reveal`, `notify`, `agentName`, `onModeChange`, `noun`,
   `maxThreads`.
 - **`HistoryAdapter<P>`** (`P`: a loaded preview). `loadPreview(history, n)`
-  reads version `n`; optional `notify` and `noun`.
+  reads version `n`; optional `notify` and `noun`. `compare({before, after})` reads two of them for `VersionCompare`;
+  it never calls `settle` or a write.
 - **`PresenceAdapter<S>`** (`S`: what the editor publishes besides the
   pointer). `key`, `snapshot`, `parse`, `watch(changed)` (returns an
   unsubscribe), `pointer(event)` (world point or `null`), optional

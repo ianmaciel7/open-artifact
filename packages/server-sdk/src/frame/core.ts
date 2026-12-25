@@ -38,8 +38,10 @@ import {
 import type { ArtifactRef, ServerAction } from '../serve.ts';
 import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, type Author, type Thread } from './comments.ts';
 import { compileDbRules, dbAllows, meets, topicLevel, uploadLevel, userScopes, type DbRules } from './access.ts';
-import { DbStore, checkSpec, docPathsOf, newDocId, splitPath } from './db.ts';
+import { DbStore, checkSpec, docPathsOf, docSha256, newDocId, splitPath } from './db.ts';
 import type { Declaration } from './declaration.ts';
+import { DEV_ANDAMENTO, DEV_ANSWER_BODY_MAX, DEV_CAPABILITY, DEV_DUVIDAS, DEV_LEITURA, answerAsk, cardsOf, devDeclared, isOpen, lastRead, mayUseDev, openDuvidas, pageOfDuvidas, planOf } from './dev.ts';
+import { DEV_NOTES, DEV_NOTE_BODY_MAX, DEV_NOTE_PHOTO_TYPES, newNote, noteAsk, notesOf } from './dev-notes.ts';
 import type { FrameEnv, FrameEventsAsk, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameSampleStream, FrameViewer } from './env.ts';
 import { SAMPLE_BODY_MAX, SAMPLE_STREAM_HEADERS, checkSampleRequest, checkToolRequest, relaySample, sampleError, sampleErrorReply } from './sample-relay.ts';
 import { FrameMcp, MCP_BODY_MAX, MCP_UNSERVED, mcpErrorReply, mcpServed } from './mcp-relay.ts';
@@ -49,6 +51,13 @@ import {
   UNDECLARED_MESSAGE,
   type CapErrorBody,
   type CapReply,
+  type DevAnswered,
+  type DevNoted,
+  type DevNotes,
+  type DevAndamento,
+  type DevDuvidasPage,
+  type DevDuvida,
+  type DevPlano,
   type FrameBoot,
   type FrameEvent,
   type FrameSession,
@@ -77,6 +86,47 @@ const SEARCH_MAX = 8;
 
 const PALETTE = ['#785ee8', '#dc3c3d', '#019c7f', '#fbb315', '#ce447d', '#10a122', '#257de0'];
 const ROOM_LIMITS = { maxBytes: 4096, presenceHz: 30, keepaliveMs: 20_000, silenceMs: 150_000, maxPeers: 256, maxRooms: 0 };
+
+/** What a site's snapshot view is told when it asks for more than it may. */
+export const SNAPSHOT_REFUSED = 'This is a snapshot of the page: it only reads, and nothing is written.';
+/**
+ * All that a site's snapshot view may call ({@link FrameViewer.snapshot}); a method not listed is refused, a new one
+ * included. Each still goes through the ordinary checks for a `view` level. (A `snapshot` on this computer has a list of
+ * its own in local.ts: its viewer is the owner.)
+ */
+const SITE_SNAPSHOT_READS: ReadonlySet<string> = new Set([
+  'db.get',
+  'db.query',
+  'artifact.metadata',
+  'artifact.search',
+  'user.me',
+  'user.profile',
+  'user.email',
+  'user.profiles',
+  'user.access',
+  'user.search',
+  'permissions.state',
+  'permissions.request',
+  'room.peers',
+  'room.canSendToAgentSession',
+]);
+
+/** The error a snapshot's viewer gets for a call of `cap` it may not make: the one the contract gives a viewer who may not. */
+export function snapshotRefusal(cap: string): FrameError {
+  if (cap === 'db') return new FrameError('invalid_argument', SNAPSHOT_REFUSED);
+  if (cap === 'artifact' || cap === 'assets') return new FrameError('not_writer', SNAPSHOT_REFUSED);
+  if (cap === 'comments') return new FrameError('forbidden', SNAPSHOT_REFUSED);
+  if (cap === 'sample' || cap === 'mcp') return new FrameError('capability_disabled', `${cap} is not available in this view (a snapshot of the page).`);
+  return new FrameError('not_permitted', SNAPSHOT_REFUSED);
+}
+
+/**
+ * A site's snapshot viewer: nobody. The same made-up visitor whoever asked for the address, so the page learns nothing
+ * of them (no id, name, email or avatar), at the lowest level, with no comments.
+ */
+export function snapshotViewer(): FrameViewer {
+  return { id: 'snapshot', name: 'Anonymous', email: null, avatarUrl: null, color: colorOf('snapshot'), level: 'view', guest: true, canComment: false, snapshot: true };
+}
 
 type Args = Record<string, unknown>;
 
@@ -543,11 +593,20 @@ export class FrameCore {
 
   /**
    * Whether a request may open the event stream over a WebSocket: admitted, from the inner shell's origin (a browser
-   * sends `Origin` on every WebSocket), and not the page's read-only token.
+   * sends `Origin` on every WebSocket), and neither the page's read-only token nor a site's snapshot view.
    */
   acceptsStream(req: FrameRequest): boolean {
     if (new URL(req.url || '/', 'http://local').pathname !== '/api/frame/events') return false;
-    return this.env.admit(req) && this.sameOrigin(req) && this.readOnly(req) === false;
+    return this.env.admit(req) && this.sameOrigin(req) && this.readOnly(req) === false && !this.isSnapshot(req);
+  }
+
+  /** Whether the request is a site's snapshot view ({@link FrameViewer.snapshot}). */
+  private isSnapshot(req: FrameRequest): boolean {
+    try {
+      return !!this.viewerOf(req).snapshot;
+    } catch {
+      return false;
+    }
   }
 
   /** Whether the request's viewer is the page's read-only token; null when the environment places no viewer. */
@@ -566,7 +625,10 @@ export class FrameCore {
   async request(req: FrameRequest): Promise<FrameReply | FrameEventsAsk> {
     const reply = await this.shellReply(req);
     // Neither origin tells anyone where it was: the page address and the shell's carry the site's tokens.
-    if ('status' in reply) reply.headers['Referrer-Policy'] = 'no-referrer';
+    if ('status' in reply) {
+      reply.headers['Referrer-Policy'] = 'no-referrer';
+      if (this.isSnapshot(req)) passing(reply);
+    }
     return reply;
   }
 
@@ -584,10 +646,20 @@ export class FrameCore {
     if (!p.startsWith('/api/frame/')) return deny(404, 'Not found');
     if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
     const name = p.slice('/api/frame/'.length);
+    // A site's snapshot: its session and the calls of its list (`capability`), and no other route, body unread.
+    if (this.isSnapshot(req) && !(name === 'session' && req.method === 'GET') && !(name === 'cap' && req.method === 'POST')) {
+      // The page's title, which the shell reports on its own as it loads: not applied, as for any viewer.
+      if (name === 'title' && req.method === 'POST') return json(200, { applied: false });
+      return json(403, { error: { code: 'not_permitted', message: SNAPSHOT_REFUSED } });
+    }
     try {
       if (name === 'events' && req.method === 'GET') return { events: true };
       const viewer = this.viewerOf(req);
       if (name === 'session' && req.method === 'GET') return json(200, this.session(viewer));
+      if (name === 'dev/duvidas' && req.method === 'GET') return json(200, this.devDuvidas(viewer, url.searchParams));
+      if (name === 'dev/andamento' && req.method === 'GET') return json(200, this.devAndamento(viewer));
+      if (name === 'dev/plano' && req.method === 'GET') return json(200, this.devPlano(viewer));
+      if (name === 'dev/notes' && req.method === 'GET') return json(200, this.devNotes(viewer));
       if (p === FRAME_SAMPLE_ROUTES.limits && req.method === 'GET') return json(200, await this.sampleLimits(String(url.searchParams.get('client') ?? ''), viewer));
       if (p === FRAME_SAMPLE_ROUTES.state && req.method === 'GET') return json(200, await this.sampleState(viewer));
       if (p === FRAME_MCP_ROUTES.state && req.method === 'GET') return json(200, await this.mcp.answer(p, {}, url.searchParams, viewer));
@@ -603,6 +675,31 @@ export class FrameCore {
         return json(200, { result: out });
       }
       if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return deny(415, 'JSON only.');
+      if (name === 'dev/duvidas/answer') {
+        // Refused before the body is read: a viewer whose panel it is not sends nothing in, and learns nothing from what it sent.
+        this.mustDev(viewer);
+        // Read outside the `try`: a body over the limit is its own refusal (413), not bad JSON.
+        const raw = bufferOf(await req.body(DEV_ANSWER_BODY_MAX));
+        let body: unknown;
+        try {
+          body = JSON.parse(raw.toString('utf8') || '{}');
+        } catch {
+          throw new FrameError('invalid_argument', 'An answer is a JSON object: {id, answer, if_match}.');
+        }
+        return json(200, this.devAnswer(viewer, body));
+      }
+      if (name === 'dev/notes') {
+        // As the answer: refused before the body is read, and a body over the limit is 413.
+        this.mustDev(viewer);
+        const raw = bufferOf(await req.body(DEV_NOTE_BODY_MAX));
+        let body: unknown;
+        try {
+          body = JSON.parse(raw.toString('utf8') || '{}');
+        } catch {
+          throw new FrameError('invalid_argument', 'A note is a JSON object: {text, photos?, place?}.');
+        }
+        return json(200, this.devNoted(viewer, body));
+      }
       if (p === FRAME_SAMPLE_ROUTES.call) {
         // An adapter that streams answers this route with sampleStream(); through request() it can only say no.
         const body = JSON.parse(bufferOf(await req.body(SAMPLE_BODY_MAX)).toString('utf8') || '{}') as Args;
@@ -637,7 +734,7 @@ export class FrameCore {
    */
   async mcpStream(req: FrameRequest, signal: AbortSignal): Promise<FrameReply | FrameSampleStream> {
     if (!this.env.admit(req)) return deny(403, 'Frame pages open on this computer only.');
-    if (this.readOnly(req) !== false) return deny(403, 'Not with this token.');
+    if (this.readOnly(req) !== false || this.isSnapshot(req)) return deny(403, 'Not with this token.');
     if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
     if (req.method !== 'POST') return deny(405, 'Method not allowed');
     if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return deny(415, 'JSON only.');
@@ -663,7 +760,7 @@ export class FrameCore {
    * token, and, in an adapter that has them, a snapshot's visit.
    */
   protected sampleDisabled(viewer: FrameViewer): boolean {
-    return !!viewer.readOnly;
+    return !!viewer.readOnly || !!viewer.snapshot;
   }
 
   /** Why one view may not use `sample` at all, or null. */
@@ -695,7 +792,7 @@ export class FrameCore {
   async sampleStream(req: FrameRequest, signal: AbortSignal): Promise<FrameReply | FrameSampleStream> {
     const denied = (): FrameReply | null => {
       if (!this.env.admit(req)) return deny(403, 'Frame pages open on this computer only.');
-      if (this.readOnly(req) !== false) return deny(403, 'Not with this token.');
+      if (this.readOnly(req) !== false || this.isSnapshot(req)) return deny(403, 'Not with this token.');
       if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
       if (req.method !== 'POST') return deny(405, 'Method not allowed');
       if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return deny(415, 'JSON only.');
@@ -765,6 +862,176 @@ export class FrameCore {
     }
   }
 
+  // ---- the Dev panel (dev.ts holds the rules) -----------------------------------------------------------------------
+
+  /**
+   * Whether the Dev panel is this viewer's here: a page artifact whose own declaration turns it on (never a type's,
+   * which would turn it on for every artifact of the type), and a viewer who may use it (`mayUseDev`: the owner, on
+   * the environment's word).
+   */
+  private mayDev(viewer: FrameViewer): boolean {
+    return this.pageMode && devDeclared(this.caps) && mayUseDev(viewer);
+  }
+
+  /**
+   * The `duvidas` documents one viewer reads through the Dev panel: none for a viewer whose panel it is not, and never
+   * one the declaration's db rules keep from that viewer (so this shows no more than the `db` capability would).
+   */
+  private devDocs(viewer: FrameViewer): { id: string; data: unknown }[] {
+    if (!this.mayDev(viewer)) return [];
+    return this.db.listCollection(DEV_DUVIDAS).filter((d) => this.mayDb(viewer, [DEV_DUVIDAS, d.id], 'read'));
+  }
+
+  /**
+   * The Dev panel is this viewer's, or `forbidden` (403) in the same words for anyone else and anywhere else: the
+   * refusal is here, not in what the inner shell shows.
+   */
+  private mustDev(viewer: FrameViewer): void {
+    // The declaration as it is now: one that stopped turning the panel on refuses the very next request.
+    this.capabilitiesChanged();
+    if (!this.mayDev(viewer)) throw new FrameError('forbidden', 'The Dev panel is for the owner of a private page artifact that turns it on.', 403);
+  }
+
+  /** Whether the `db` capability is this viewer's here at all: the declaration grants it, and it is served. */
+  private hasDb(viewer: FrameViewer): boolean {
+    return !this.stubs.db && this.grantsFor(viewer).includes('db');
+  }
+
+  /**
+   * Whether the viewer may write a document from the panel: only what the `db` capability would let them write. The
+   * declaration grants `db` to this viewer, it is served here, and its rules let them write that document.
+   */
+  private mayDevWrite(viewer: FrameViewer, id: string, collection = DEV_DUVIDAS): boolean {
+    return this.hasDb(viewer) && this.mayDb(viewer, [collection, id], 'write');
+  }
+
+  /**
+   * `GET /api/frame/dev/duvidas?limit=&cursor=`: one page of the artifact's open questions, for its owner where the
+   * panel is on (`forbidden`, 403, for anyone else: {@link mustDev}), and `stale_cursor` (409) to its owner for a
+   * cursor of a list that has changed since. A question the viewer may answer here carries its `sha256`
+   * ({@link mayDevWrite}). It reads and writes nothing: no document, no touch, no event.
+   */
+  private devDuvidas(viewer: FrameViewer, query: URLSearchParams): DevDuvidasPage {
+    this.mustDev(viewer);
+    const docs = this.devDocs(viewer);
+    const page = pageOfDuvidas(openDuvidas(docs), { limit: query.get('limit'), cursor: query.get('cursor') });
+    return { ...page, items: this.devAnswerable(viewer, page.items, docs), documents: docs.length };
+  }
+
+  /** The questions, each one this viewer may answer from the panel with its `sha256` ({@link mayDevWrite}). */
+  private devAnswerable(viewer: FrameViewer, items: readonly DevDuvida[], docs: readonly { id: string; data: unknown }[]): DevDuvida[] {
+    const stored = new Map(docs.map((d) => [d.id, d.data]));
+    return items.map((item) => (this.mayDevWrite(viewer, item.id) ? { ...item, sha256: docSha256(stored.get(item.id)) } : item));
+  }
+
+  /** The `andamento` documents one viewer reads through the Dev panel, as {@link devDocs}. */
+  private devCardDocs(viewer: FrameViewer): { id: string; data: unknown }[] {
+    if (!this.mayDev(viewer)) return [];
+    return this.db.listCollection(DEV_ANDAMENTO).filter((d) => this.mayDb(viewer, [DEV_ANDAMENTO, d.id], 'read'));
+  }
+
+  /**
+   * `GET /api/frame/dev/plano`: the agent's work and the questions as one path (`planOf`), for the artifact's owner
+   * where the panel is on (`forbidden`, 403, for anyone else: {@link mustDev}). Never a document the declaration's db
+   * rules keep from that viewer; a question they may answer here carries its `sha256`. It writes nothing.
+   */
+  private devPlano(viewer: FrameViewer): DevPlano {
+    this.mustDev(viewer);
+    const docs = this.devDocs(viewer);
+    const plan = planOf(this.devCardDocs(viewer), docs);
+    return { ...plan, nodes: plan.nodes.map((node) => ({ ...node, questions: this.devAnswerable(viewer, node.questions, docs) })) };
+  }
+
+  /**
+   * `GET /api/frame/dev/andamento`: the agent's work as its `andamento` documents say it, and when an agent last read
+   * the owner's words (`meta/leitura`), for the artifact's owner where the panel is on (`forbidden`, 403, for anyone
+   * else: {@link mustDev}). Never a document the declaration's db rules keep from that viewer. It writes nothing: no
+   * document, no touch, no event.
+   */
+  private devAndamento(viewer: FrameViewer): DevAndamento {
+    this.mustDev(viewer);
+    const docs = this.devCardDocs(viewer);
+    const read = this.mayDb(viewer, DEV_LEITURA.split('/'), 'read') ? lastRead(this.db.readDoc(DEV_LEITURA)) : null;
+    return { ...cardsOf(docs), documents: docs.length, read };
+  }
+
+  /**
+   * `POST /api/frame/dev/duvidas/answer` `{id, answer, if_match}`: the owner's answer to one open question, written
+   * into its document as `answer` and `answeredAt` (this server's clock, milliseconds) and nothing else.
+   *
+   * - `forbidden` (403) for anyone but the viewer whose panel it is ({@link mustDev}, checked by the route before the
+   *   body is read, and here again);
+   * - `invalid_argument` (400) for a body that is not exactly `{id, answer, if_match}` (`answerAsk`);
+   * - `not_granted` (403) where the `db` capability would not let this viewer write the document ({@link mayDevWrite});
+   * - `not_found` (404) for a question that is not in `duvidas` (or that the db rules keep from this viewer);
+   * - `conflict` (409) when the document is no longer the one that was read (`if_match`), or is answered already.
+   *
+   * Every open view that may read the document hears of it as of any db write (`db` event), and the daemon records it.
+   */
+  private devAnswer(viewer: FrameViewer, body: unknown): DevAnswered {
+    this.mustDev(viewer);
+    const ask = answerAsk(body);
+    const segs = [DEV_DUVIDAS, ask.id];
+    const path = segs.join('/');
+    if (!this.mayDevWrite(viewer, ask.id)) throw new FrameError('not_granted', 'This artifact’s db capability does not let this viewer write its questions.', 403);
+    const have = this.mayDb(viewer, segs, 'read') ? this.db.readDoc(path) : null;
+    if (!have) throw new FrameError('not_found', 'No such question.', 404);
+    // Nothing awaits between this read and the write: no other request of this core comes between them.
+    if (docSha256(have) !== ask.ifMatch || !isOpen(have)) throw new FrameError('conflict', 'The question changed since it was read: nothing was written.', 409);
+    const answeredAt = Date.now();
+    this.db.update(path, { answer: ask.answer, answeredAt });
+    this.touched([`db/${path}`], viewer);
+    return { id: ask.id, answeredAt };
+  }
+
+  /** Whether a note of the panel may carry pictures: the `assets` capability is this viewer's here. */
+  private mayDevPhotos(viewer: FrameViewer): boolean {
+    return !this.stubs.assets && this.grantsFor(viewer).includes('assets');
+  }
+
+  /**
+   * `GET /api/frame/dev/notes`: the owner's notes (`dev_notes`), open and handled, and whether this viewer may write
+   * one here, with pictures or not. `forbidden` (403) for anyone but the viewer whose panel it is ({@link mustDev});
+   * never a document the db rules keep from that viewer. It writes nothing.
+   */
+  private devNotes(viewer: FrameViewer): DevNotes {
+    this.mustDev(viewer);
+    const docs = this.db.listCollection(DEV_NOTES).filter((d) => this.mayDb(viewer, [DEV_NOTES, d.id], 'read'));
+    // For a document not made yet: an id that is nobody's own subtree.
+    const write = !this.hasDb(viewer) ? 'no_db' : this.mayDevWrite(viewer, newDocId(), DEV_NOTES) ? 'yes' : 'no_rule';
+    return { ...notesOf(docs), write, photos: this.mayDevPhotos(viewer) };
+  }
+
+  /**
+   * `POST /api/frame/dev/notes` `{key?, text, photos?, place?}`: a new note of the owner's, as one new `dev_notes`
+   * document (`status: "new"` and `createdAt` are the server's, and its id where no `key` names it). Sent again with
+   * the same key (the first answer was lost), it is answered as the first time and nothing is written; `conflict` (409)
+   * when that key's note says something else. `forbidden` (403) as {@link devNotes};
+   * `invalid_argument` (400) for any other body (`noteAsk`), `photo_refused` (400) for a photo that is not a picture this artifact holds;
+   * `not_granted` (403) where the `db` capability would not let this viewer write it, or for photos without `assets`.
+   * Every open view that may read the document hears of it, and the daemon records it, as of any db write.
+   */
+  private devNoted(viewer: FrameViewer, body: unknown): DevNoted {
+    this.mustDev(viewer);
+    const ask = noteAsk(body);
+    const id = ask.key ?? newDocId();
+    if (!this.mayDevWrite(viewer, id, DEV_NOTES)) throw new FrameError('not_granted', 'This artifact’s db capability does not let this viewer write notes.', 403);
+    // Nothing awaits between this read and the write: the same note sent twice at once is written once too.
+    const have = ask.key ? this.db.readDoc(`${DEV_NOTES}/${id}`) : null;
+    if (have) {
+      if (have.text !== ask.text || typeof have.createdAt !== 'number') throw new FrameError('conflict', 'Another note has this key: nothing was written.', 409);
+      return { id, createdAt: have.createdAt };
+    }
+    if (ask.photos.length && !this.mayDevPhotos(viewer)) throw new FrameError('not_granted', `assets: ${UNDECLARED_MESSAGE}`, 403);
+    if (ask.photos.some((photo) => !DEV_NOTE_PHOTO_TYPES.has(this.blobs.meta(photo)?.contentType ?? ''))) {
+      throw new FrameError('photo_refused', 'Each photo is a picture uploaded to this artifact (PNG, JPEG, GIF or WebP).');
+    }
+    const createdAt = Date.now();
+    const { path } = this.db.add(DEV_NOTES, newNote(ask, createdAt), id);
+    this.touched([`db/${path}`], viewer);
+    return { id, createdAt };
+  }
+
   /** The inner shell's own requests: from its origin, never from a page elsewhere. */
   private sameOrigin(req: FrameRequest): boolean {
     const origin = req.headers.origin;
@@ -812,7 +1079,7 @@ export class FrameCore {
     const openArtifacts = isObject(this.config.openArtifacts) ? this.config.openArtifacts : {};
     const configured = (isObject(openArtifacts.flags) ? openArtifacts.flags : isObject(this.config.flags) ? this.config.flags : {}) as Record<string, unknown>;
     for (const k of this.flagKeys) flags[k] = configured[k] === true;
-    return {
+    const session: FrameSession = {
       id: this.id,
       title: this.title,
       key: this.declaration.key,
@@ -826,7 +1093,8 @@ export class FrameCore {
       grants: this.grantsFor(viewer),
       stubs: this.stubs,
       configs: this.configs(viewer),
-      capabilities: this.declaration.capabilities,
+      // `dev` only switches the shell's own panel: `dev` below tells who may use it, and nobody else is told.
+      capabilities: Object.fromEntries(Object.entries(this.caps).filter(([name]) => name !== DEV_CAPABILITY)),
       flags,
       readyTimeoutS: Number(this.declaration.monitoring?.readyTimeoutS) || 60,
       ...(this.restricted ? { sandbox: RESTRICTED_FRAME_SANDBOX } : {}),
@@ -838,6 +1106,23 @@ export class FrameCore {
         name: this.env.agentName ?? null,
         ...(this.env.agentWakesIdle === false ? { wakesIdle: false } : {}),
       },
+      // Said only to the viewer whose Dev panel it is; anyone else is told nothing of it.
+      ...(this.mayDev(viewer) ? { dev: { duvidas: this.devDocs(viewer).length > 0 } } : {}),
+    };
+    if (!viewer.snapshot) return session;
+    // A site's snapshot stands alone: no outer Shell to speak to, no event stream, no comments, no agent, no way out,
+    // and no model or connector (both answered as disabled by `capability`, which the shell asks for a stub).
+    const { outerOrigins: _outer, sampleBy: _sample, ...alone } = session;
+    const asks: string[] = session.grants.filter((c) => c === 'sample' || c === 'mcp');
+    return {
+      ...alone,
+      grants: session.grants.filter((c) => !asks.includes(c)),
+      stubs: { ...session.stubs, ...Object.fromEntries(asks.map((c) => [c, 'capability_disabled'])) },
+      snapshot: true,
+      events: false,
+      outsideLinks: false,
+      comments: { available: false, count: 0 },
+      agent: { available: false, name: null },
     };
   }
 
@@ -873,7 +1158,7 @@ export class FrameCore {
   connect(req: FrameRequest, client: string, out: { send(event: FrameEvent): void; end(): void }): () => void {
     if (!FrameCore.validClient(client)) throw new FrameError('invalid_request', 'Not a client id.', 400);
     const viewer = this.viewerOf(req);
-    if (viewer.readOnly) throw new FrameError('forbidden', 'Not with this token.', 403);
+    if (viewer.readOnly || viewer.snapshot) throw new FrameError('forbidden', 'Not with this token.', 403);
     const key = `${viewer.id}\u0000${client}`;
     this.clients.get(key)?.end();
     const entry: Client = { id: client, viewer, send: out.send, presence: {}, end: out.end };
@@ -969,6 +1254,7 @@ export class FrameCore {
   async capability(cap: string, method: string, a: Args, client: string, viewer: FrameViewer, forShell = false): Promise<unknown> {
     if (this.stubs[cap]) throw new FrameError(this.stubs[cap]!, `${cap} is not available on this computer.`);
     if (!this.grantsFor(viewer).includes(cap)) throw new FrameError('not_granted', `${cap}: ${UNDECLARED_MESSAGE}`);
+    if (viewer.snapshot && !SITE_SNAPSHOT_READS.has(`${cap}.${method}`)) throw snapshotRefusal(cap);
     if (cap === 'sample') throw new FrameError('invalid_request', `sample calls are streamed: POST ${FRAME_SAMPLE_ROUTES.call}.`);
     if (cap === 'mcp') throw new FrameError('invalid_request', `mcp calls go through ${FRAME_MCP_ROUTES.call}.`);
     const path = (): string => String(a.path ?? '');
@@ -1168,7 +1454,8 @@ export class FrameCore {
         return {};
       }
       case 'room.peers':
-        return this.peers();
+        // A snapshot is alone: it is not told who has the page open.
+        return viewer.snapshot ? [] : this.peers();
       case 'room.sendToAgentSession': {
         if (!FrameCore.reachesAgent(viewer)) throw new FrameError('not_permitted', "Only people who can edit this artifact reach its owner's agent.");
         const text = typeof a.data === 'string' ? a.data : JSON.stringify(a.data ?? null);
@@ -1255,7 +1542,8 @@ export class FrameCore {
   /** The people `user` answers about: those who can reach the artifact, and the viewer. */
   private async reachable(viewer: FrameViewer): Promise<Map<string, FramePerson>> {
     const out = new Map<string, FramePerson>();
-    for (const p of await this.env.people()) out.set(p.id, p);
+    // A snapshot is told of nobody but itself.
+    if (!viewer.snapshot) for (const p of await this.env.people()) out.set(p.id, p);
     out.set(viewer.id, { id: viewer.id, name: viewer.name, email: viewer.email, avatarUrl: viewer.avatarUrl, color: viewer.color, level: viewer.level });
     return out;
   }
@@ -1358,6 +1646,7 @@ export class FrameCore {
     }
     const reply = reader ? this.contentReply(req, { ...reader, readOnly: true }) : deny(403, 'Not with this address.');
     reply.headers['Referrer-Policy'] = 'no-referrer';
+    if (reader?.snapshot) passing(reply);
     if (reply.status >= 400 && !String(req.url).endsWith('/_files.json')) this.log(`content ${req.method} ${req.url} → ${reply.status}`);
     if (this.contentSecurityPolicy) reply.headers = { 'Content-Security-Policy': this.contentSecurityPolicy, ...reply.headers };
     return reply;
@@ -1650,6 +1939,12 @@ function json(status: number, body: unknown, headOnly = false): FrameReply {
     headers: { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': text.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
     body: headOnly ? null : text,
   };
+}
+
+/** A snapshot's answer, on either origin: kept by no cache (its address ends in minutes) and listed by no search engine. */
+function passing(reply: FrameReply): void {
+  reply.headers['Cache-Control'] = 'no-store';
+  reply.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive';
 }
 
 function deny(status: number, message: string): FrameReply {

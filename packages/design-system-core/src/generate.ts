@@ -12,7 +12,8 @@
 
 import { componentProps } from './props.ts';
 import { parseTokensFile } from './edit.ts';
-import { buildManifest, listAssets, listComponents, listSections, parseCardMarker, normalizeSystemIndex, parseBundleHeader, type SystemIndex, type SystemManifest } from './system.ts';
+import { sha256Hex } from './sha256.ts';
+import { buildManifest, COMPONENT_NAME, hasMarker, indexVersionProblem, listAssets, listComponents, listSections, parseCardMarker, normalizeSystemIndex, parseBundleHeader, type SystemIndex, type SystemManifest } from './system.ts';
 import { compileTokensCss, normalizeTokens, type NormalizedTokens } from './tokens.ts';
 
 /** Markers around the generated block of `README.md`. */
@@ -24,25 +25,137 @@ export const USAGE_END = '<!-- /open-artifacts:usage -->';
  */
 const LEGACY_USAGE = { start: '<!-- open-artifact:usage (generated, do not edit) -->', end: '<!-- /open-artifact:usage -->' } as const;
 
-/** The README without its generated block. */
-export function stripUsageBlock(readme: string): string {
-  const legacy = !readme.includes(USAGE_START) && readme.includes(LEGACY_USAGE.start);
-  const [startMark, endMark] = legacy ? [LEGACY_USAGE.start, LEGACY_USAGE.end] : [USAGE_START, USAGE_END];
-  const start = readme.indexOf(startMark);
-  if (start < 0) {
-    // Published systems delimit the generated tail with a rule and these exact headings.
-    const marker = /(?:^|\r?\n)---\r?\n\s*## Consuming this system \(generated — do not edit\)\s*(?:\r?\n|$)/.exec(readme);
-    return marker ? readme.slice(0, marker.index).trimEnd() + '\n' : readme;
-  }
-  const end = readme.indexOf(endMark, start);
-  const tail = end < 0 ? '' : readme.slice(end + endMark.length);
-  return `${readme.slice(0, start).trimEnd()}${tail.trim() ? `\n\n${tail.trim()}` : ''}\n`;
+const MARKERS = [
+  { start: USAGE_START, end: USAGE_END },
+  LEGACY_USAGE,
+] as const;
+
+/** A code fence's opening or closing line: up to three spaces, then three or more backticks or tildes. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+/** A line that can be a marker: up to three spaces before it, as four or a tab make it indented code. */
+const MARKER_LINE = /^ {0,3}(\S.*?)\s*$/;
+/** The rule and heading that start the generated tail of a published system's README, which has no markers. */
+const LEGACY_RULE = /^---\s*$/;
+const LEGACY_HEADING = /^ {0,3}## Consuming this system \(generated — do not edit\)\s*$/;
+/** A level-one or level-two heading; in a published tail, one not marked generated is the author's again. */
+const TOP_HEADING = /^ {0,3}#{1,2}(?:\s|$)/;
+const GENERATED_HEADING = /\(generated — do not edit\)\s*$/;
+
+interface UsageScan {
+  /** The generated blocks, as `[from, to)` ranges. */
+  blocks: Array<[number, number]>;
+  /** Opening markers that never close. */
+  unclosed: number;
+  /** Whether the README ends inside a code fence that never closes. */
+  openFence: boolean;
+  /** Where a published system's markerless tail starts (its rule line), if there is one outside fences. */
+  legacy: number | null;
+  /** Where that tail ends: its first level-one or level-two heading, outside fences, not marked generated. */
+  legacyEnd: number | null;
 }
 
-/** The README with `block` as its generated block (replacing any previous one). */
+/**
+ * The generated blocks of a README, as `[from, to)` ranges: an opening marker on a line of its own, outside any code
+ * fence or indented code block, up to the first closing marker of the same pair after it with no other opening marker
+ * between, also on a line of its own and outside code. An opening marker with no closing marker is not a block, so the
+ * author's text after it is never cut; neither is a marker quoted in prose or in an example.
+ */
+function scanUsage(readme: string): UsageScan {
+  const blocks: Array<[number, number]> = [];
+  let unclosed = 0;
+  let fence: { char: string; size: number } | null = null;
+  let open: { at: number; end: string } | null = null;
+  let rule: number | null = null;
+  let legacy: number | null = null;
+  let legacyEnd: number | null = null;
+  let at = 0;
+  while (at < readme.length) {
+    const next = readme.indexOf('\n', at);
+    const lineEnd = next < 0 ? readme.length : next + 1;
+    const line = readme.slice(at, lineEnd).replace(/\r?\n$/, '');
+    const fenced = FENCE.exec(line);
+    if (fence) {
+      if (fenced && fenced[1]![0] === fence.char && fenced[1]!.length >= fence.size && !fenced[2]!.trim()) fence = null;
+    } else if (fenced && !(fenced[1]![0] === '`' && fenced[2]!.includes('`'))) {
+      fence = { char: fenced[1]![0]!, size: fenced[1]!.length };
+      rule = null;
+    } else {
+      const text = MARKER_LINE.exec(line)?.[1] ?? null;
+      const pair = text === null ? undefined : MARKERS.find((marker) => marker.start === text);
+      // A later opening marker starts the block afresh: the one before it never closed, and stays the author's text.
+      if (pair) {
+        if (open) unclosed += 1;
+        open = { at, end: pair.end };
+      } else if (open && text === open.end) {
+        blocks.push([open.at, at + line.length]);
+        open = null;
+      }
+      if (legacy !== null && legacyEnd === null && TOP_HEADING.test(line) && !GENERATED_HEADING.test(line)) legacyEnd = at;
+      if (LEGACY_RULE.test(line)) rule = at;
+      else if (rule !== null && LEGACY_HEADING.test(line)) {
+        legacy ??= rule;
+        rule = null;
+      } else if (line.trim()) rule = null;
+    }
+    at = lineEnd;
+  }
+  return { blocks, unclosed: unclosed + (open ? 1 : 0), openFence: fence !== null, legacy, legacyEnd };
+}
+
+/** The README's line ending, from its first line: generated text is written with it, so a CRLF file stays CRLF. */
+function lineEnding(readme: string): string {
+  const first = readme.indexOf('\n');
+  return first > 0 && readme[first - 1] === '\r' ? '\r\n' : '\n';
+}
+
+/** How many opening markers of the README's generated block never close (the page leaves their text as written). */
+export function unclosedUsageMarkers(readme: string): number {
+  return scanUsage(readme).unclosed;
+}
+
+/**
+ * Whether the README ends inside a code fence that never closes. The page then leaves the README as written, since a
+ * block appended there would be part of the author's fence, and `check` warns until the fence is closed.
+ */
+export function unclosedCodeFence(readme: string): boolean {
+  return scanUsage(readme).openFence;
+}
+
+/**
+ * The README without its generated blocks. Text outside them is kept; a README whose only marker never closes comes
+ * back exactly as it was.
+ */
+export function stripUsageBlock(readme: string): string {
+  const { blocks, openFence, legacy, legacyEnd } = scanUsage(readme);
+  const eol = lineEnding(readme);
+  if (!blocks.length) {
+    if (MARKERS.some((marker) => readme.includes(marker.start))) return readme;
+    // Published systems delimit the generated tail with a rule and that heading. It runs to the first level-one or
+    // level-two heading not marked generated (the author's notes after it are kept), else to the end. It is cut only
+    // outside code, and only when its end is known: not when the README ends inside a fence that opened in the tail.
+    if (legacy === null || (legacyEnd === null && openFence)) return readme;
+    const before = readme.slice(0, legacy).trimEnd();
+    if (legacyEnd === null) return `${before}${eol}`;
+    return before ? `${before}${eol}${eol}${readme.slice(legacyEnd)}` : readme.slice(legacyEnd);
+  }
+  let out = readme.slice(0, blocks[0]![0]).trimEnd();
+  blocks.forEach(([, to], i) => {
+    const rest = readme.slice(to, blocks[i + 1]?.[0] ?? readme.length).trim();
+    if (rest) out += `${eol}${eol}${rest}`;
+  });
+  return `${out}${eol}`;
+}
+
+/**
+ * The README with `block` as its generated block (replacing any previous one), written with the README's line ending. A README that ends inside a code fence
+ * that never closes comes back as it was: the block would land inside the fence, and the fence is the author's to close.
+ */
 export function withUsageBlock(readme: string, block: string): string {
+  if (unclosedCodeFence(readme)) return readme;
+  const eol = lineEnding(readme);
   const body = stripUsageBlock(readme).trimEnd();
-  return `${body ? `${body}\n\n` : ''}${USAGE_START}\n${block.trim()}\n${USAGE_END}\n`;
+  const lines = [USAGE_START, ...block.trim().split(/\r?\n/), USAGE_END];
+  return `${body ? `${body}${eol}${eol}` : ''}${lines.join(eol)}${eol}`;
 }
 
 /** What the generators read. */
@@ -58,6 +171,16 @@ function bundleNamespace({ index, files }: GenerateInput): string | null {
   const bundle = files.get('components/bundle.js');
   if (bundle === undefined) return null;
   return index.namespace || parseBundleHeader(bundle)?.namespace || null;
+}
+
+/** The bundle header lists its exports. Older headerless bundles keep their existing behavior. */
+function runtimeExport(files: ReadonlyMap<string, string>, name: string): boolean {
+  const bundle = files.get('components/bundle.js');
+  if (bundle === undefined) return false;
+  // The header is on the first line; avoid splitting the bundle body for every card.
+  const end = bundle.indexOf('\n');
+  const header = parseBundleHeader(end === -1 ? bundle : bundle.slice(0, end));
+  return header === null || header.components.some((component) => component.name === name);
 }
 
 /** The "How to use this system" block. */
@@ -78,7 +201,7 @@ export function usageBlock(input: GenerateInput, cards = buildApiCards(input)): 
   if (style) lines.push(`Text styles are classes: \`<h1 class="${style.name}">\`.`, '');
   const namespace = bundleNamespace(input);
   // The cover is a picture of the system, not a component to use.
-  const components = listComponents(input.files).filter((component) => !component.page && component.name !== 'Cover');
+  const components = listComponents(input.files).filter((component) => !component.page && component.name !== 'Cover' && runtimeExport(input.files, component.name));
   const react = input.index.libraries.some((library) => /^react(-dom)?$/i.test(library.name));
   if (namespace && components.length) {
     lines.push(
@@ -164,11 +287,14 @@ function componentCard(input: GenerateInput, name: string): string {
   const lines = [`# ${name}`, ''];
   const preview = files.get(`components/${name}/preview.html`);
   const page = preview && parseCardMarker(preview)?.page;
-  if (namespace && !page) {
+  const available = namespace && runtimeExport(files, name);
+  if (available && !page) {
     lines.push(`\`const { ${name} } = window.${namespace};\``, '', '~~~jsx', `<${namespace}.${name} />`, '~~~', '',
       '~~~html', `<x-import component-from-global-scope="${namespace}.${name}"></x-import>`, '~~~', '');
   }
-  if (!namespace && !page) lines.push('This component has no runtime bundle. Use its documented guidelines to implement it.', '');
+  if (!available && !page) lines.push(namespace
+    ? 'The bundle does not declare an export for this component. Use its documented guidelines.'
+    : 'This component has no runtime bundle. Use its documented guidelines to implement it.', '');
   if (declared) {
     const { props, dts } = declared;
     if (props?.length) {
@@ -199,18 +325,26 @@ function assetsCard({ index, files }: GenerateInput): string {
   return `${lines.join('\n').trimEnd()}\n`;
 }
 
+/** The file name, without `.md`, of an asset group's card under `api/assets/` (a later group of the same name adds `-2`, `-3`…). */
+function assetCardSlug(name: string): string {
+  return name.replace(/[^A-Za-z0-9_.]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'group';
+}
+
+/** The token card's project path. */
+const TOKENS_CARD = 'api/tokens.md';
+
 /** Generates every `api/` card, keyed by project path. */
 export function buildApiCards(input: GenerateInput): Record<string, string> {
   const cards: Record<string, string> = {};
   const components = listComponents(input.files).filter((component) => component.name !== 'Cover');
   const groups = listAssets(input.index, input.files.keys()).filter((group) => group.items.length);
   const hasAssets = groups.length > 0;
-  cards['api/tokens.md'] = tokensCard(input);
+  cards[TOKENS_CARD] = tokensCard(input);
   for (const component of components) cards[`api/components/${component.name}.md`] = componentCard(input, component.name);
   if (hasAssets) cards['api/assets.md'] = assetsCard(input);
   const groupPaths = new Set<string>();
   for (const group of groups) {
-    const slug = group.name.replace(/[^A-Za-z0-9_.]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'group';
+    const slug = assetCardSlug(group.name);
     let path = `api/assets/${slug}.md`;
     for (let n = 2; groupPaths.has(path.toLowerCase()); n++) path = `api/assets/${slug}-${n}.md`;
     groupPaths.add(path.toLowerCase());
@@ -245,30 +379,117 @@ export function buildApiCards(input: GenerateInput): Record<string, string> {
 /* All generated files                                                         */
 /* -------------------------------------------------------------------------- */
 
+/** The `api/` cards with fixed names. */
+const FIXED_CARDS = new Set(['api/README.md', 'api/tokens.md', 'api/assets.md', 'api/icons.md']);
+
+/**
+ * True for a path {@link generateSystemFiles} may write: `tokens.css`, `manifest.json` and the names of the `api/`
+ * cards it makes (fixed cards, `api/components/<Comp>.md`, `api/assets/<group>.md`). Any other file under `api/`
+ * (notes brought with an imported system, a picture) is a person's: never regenerated, never removed. A name alone
+ * does not make a file the generator's: a stale card at such a name is removed only as
+ * {@link generateSystemFiles} says.
+ */
+export function isGeneratedPath(path: string): boolean {
+  if (path === 'tokens.css' || path === 'manifest.json' || FIXED_CARDS.has(path)) return true;
+  const component = /^api\/components\/([^/]+)\.md$/.exec(path);
+  if (component) return COMPONENT_NAME.test(component[1]!);
+  return /^api\/assets\/[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?\.md$/.test(path);
+}
+
+/** True for a card named after the system (`api/components/<Comp>.md`, `api/assets/<group>.md`), not a fixed one. */
+function isNamedCard(path: string): boolean {
+  return /^api\/(?:components|assets)\/[^/]+\.md$/.test(path);
+}
+
+/** The named cards among `cards`, each with the SHA-256 of what was written: `manifest.json`'s `cards`. */
+function cardRecord(cards: Record<string, string>): Record<string, string> {
+  const record: Record<string, string> = {};
+  for (const path of Object.keys(cards).filter(isNamedCard).sort()) record[path] = sha256Hex(cards[path]!);
+  return record;
+}
+
+/**
+ * Whether a stale card may be removed. A fixed card (`api/assets.md`, `api/icons.md`…) is always the generator's. A
+ * card named after a component or asset group is removed only when the previous `manifest.json` recorded it in
+ * `cards` (the generator wrote it) and its text is still what was written then: its SHA-256 is that record's, read
+ * from `files` or, for a path listed but not read, from `hashes`. Anything else at such a name (notes an import put
+ * there, `api/assets/Logos-2.md` the generator never produced, a card a person edited, a card a manifest from before
+ * `cards` named only by its component or group) is kept: nothing proves it is the generator's.
+ */
+function removableStaleCard(
+  previous: Partial<SystemManifest> | undefined,
+  files: ReadonlyMap<string, string>,
+  hashes: Readonly<Record<string, string>>,
+): (path: string) => boolean {
+  const record = previous?.cards && typeof previous.cards === 'object' && !Array.isArray(previous.cards) ? previous.cards : {};
+  return (path) => {
+    if (!isNamedCard(path)) return true;
+    const written = Object.hasOwn(record, path) ? record[path] : undefined;
+    if (typeof written !== 'string') return false;
+    const text = files.get(path);
+    const now = text !== undefined ? sha256Hex(text) : Object.hasOwn(hashes, path) ? hashes[path] : undefined;
+    return typeof now === 'string' && now.toLowerCase() === written.toLowerCase();
+  };
+}
+
+/**
+ * True when the parsed index is a system kept in files that the generator may write over: it has the marker,
+ * this version with layout `"files"` ({@link indexVersionProblem}) and no content envelope still to unpack.
+ * Anything else is left as it is, as the page leaves it read-only: a legacy or partly converted index, and
+ * an index of a later version than this one reads, since what it means by its files is not known here.
+ */
+export function isGeneratableIndex(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !hasMarker(raw)) return false;
+  const fields = raw as Record<string, unknown>;
+  const envelope = fields.content !== null && typeof fields.content === 'object' && !Array.isArray(fields.content);
+  return indexVersionProblem(raw) === null && !envelope;
+}
+
 /** What {@link generateSystemFiles} reads. */
 export interface GenerateFilesInput {
   /** Project files by path: text files with their text; binary files may map to any string. */
   files: ReadonlyMap<string, string>;
   /** Title used when the index has none (the folder name). */
   fallbackTitle?: string;
+  /**
+   * Paths known to exist whose text `files` may lack (the page lists every
+   * file but reads `api/` cards only when opened). Stale `api/` cards among
+   * them are removed too, when {@link GenerateFilesInput.hashes} proves them
+   * unchanged.
+   */
+  listed?: Iterable<string>;
+  /** SHA-256 (hex) of listed files whose text `files` lacks, as the listing gives them. */
+  hashes?: Readonly<Record<string, string>>;
 }
 
 /**
  * Every generated file as it should be now: `tokens.css`, `manifest.json`,
  * the `api/` cards and the README with its usage block. `null` removes a
- * file (an `api/` card of a component that is gone). Returns nothing when
- * there is no readable index.
+ * file (an `api/` card of a component or asset group that is gone, which
+ * the previous `manifest.json` recorded in `cards` as written and which is
+ * unchanged since; other files under `api/` are left alone, see
+ * {@link isGeneratedPath}). `manifest.json` comes last. Returns
+ * nothing when there is no readable index, when the index is not yet a
+ * system kept in files, or when it is of a later version than this one
+ * reads ({@link isGeneratableIndex}): nothing is written over a legacy
+ * system before its clean-up, nor over a newer one.
+ *
+ * While `tokens.json` does not parse, the files that document it
+ * (`tokens.css`, `api/tokens.md`, the README with its usage block) are left
+ * out, so they keep describing the last tokens that did instead of none.
  *
  * The page calls this on every save; `open-artifacts generate` calls it for
  * agents that edited files with the page closed. Both write the same bytes.
  */
-export function generateSystemFiles({ files, fallbackTitle }: GenerateFilesInput): Record<string, string | null> {
+export function generateSystemFiles({ files, fallbackTitle, listed = [], hashes = {} }: GenerateFilesInput): Record<string, string | null> {
   const out: Record<string, string | null> = {};
   const indexText = files.get('design-system.json');
   if (indexText === undefined) return out;
   let index: SystemIndex;
   try {
-    index = normalizeSystemIndex(JSON.parse(indexText));
+    const raw: unknown = JSON.parse(indexText);
+    if (!isGeneratableIndex(raw)) return out;
+    index = normalizeSystemIndex(raw);
   } catch {
     return out;
   }
@@ -286,13 +507,22 @@ export function generateSystemFiles({ files, fallbackTitle }: GenerateFilesInput
   } catch {
     previous = undefined;
   }
-  out['manifest.json'] = `${JSON.stringify(buildManifest(index, files, previous), null, 2)}\n`;
-
   const cards = buildApiCards(input);
-  for (const path of files.keys()) if (path.startsWith('api/') && !(path in cards)) out[path] = null;
-  Object.assign(out, cards);
+  // Written last, in this order: a run stopped part way keeps the previous manifest, which still records the stale
+  // cards the generator wrote, so running it again removes them.
+  const manifest = `${JSON.stringify({ ...buildManifest(index, files, previous), cards: cardRecord(cards) }, null, 2)}\n`;
 
-  const { readme } = listSections(files);
-  if (readme) out[readme.path] = withUsageBlock(files.get(readme.path) ?? '', usageBlock(input, cards));
+  const removable = removableStaleCard(previous, files, hashes);
+  for (const path of [...files.keys(), ...listed]) {
+    if (isGeneratedPath(path) && path.startsWith('api/') && !(path in cards) && removable(path)) out[path] = null;
+  }
+  Object.assign(out, cards);
+  if (error) {
+    delete out[TOKENS_CARD];
+  } else {
+    const { readme } = listSections(files);
+    if (readme) out[readme.path] = withUsageBlock(files.get(readme.path) ?? '', usageBlock(input, cards));
+  }
+  out['manifest.json'] = manifest;
   return out;
 }

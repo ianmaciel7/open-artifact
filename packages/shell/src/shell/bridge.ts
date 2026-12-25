@@ -7,7 +7,8 @@
  *   export formats, the share notice), `chrome_report` back, `chrome_cmd`
  *   from the bar's buttons, `chrome_exports` for a v1 page's Export tab,
  *   `chrome_export` for what became of an `export_format`, `chrome_rename`
- *   for whether a `rename` was saved,
+ *   for whether a `rename` was saved, `dev_refocus` when the page's Dev panel
+ *   (opened from the bar's Dev button, `chrome_cmd {cmd: 'dev'}`) closes with the focus in it,
  *   `files_changed` (the frame reloads unless the page answers
  *   `files_changed_ok` within a second), and `clipboard_write` /
  *   `clipboard_data` / `clipboard_done` (`clipboard.ts`);
@@ -46,7 +47,7 @@ import { t } from '../lib/i18n.ts';
 import { call as brokerCall, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
 import { browserClipboard, createClipboardRelay } from './clipboard.ts';
 import {
-  FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, exportRequestId, frameDeniedReason,
+  FRAME_LOAD_TIMEOUT_MS, FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, exportRequestId, frameDeniedReason,
   hostOf, hostVerdict, inlineView, normalizeReport, readyOnLoad, renameAnswer, sheetPageFragment, showsComments,
   savedMessage, toHostMessage, unansweredRename, type ExportEntry, type HostInfo,
 } from './model.ts';
@@ -74,6 +75,8 @@ let hasReport = false;
 let readyTimer: ReturnType<typeof setTimeout> | undefined;
 /** Shows a page that reported `ready: false` and never followed up ({@link CHROME_READY_TIMEOUT_MS}). */
 let coverTimer: ReturnType<typeof setTimeout> | undefined;
+/** Ends the watch of a new frame whose first document has neither loaded nor reported ({@link FRAME_LOAD_TIMEOUT_MS}). */
+let endLoadWatch: (() => void) | undefined;
 /** The frame's current document has been shown: a later `ready: false` no longer covers it. */
 let shown = false;
 /**
@@ -116,6 +119,44 @@ function clearReadyTimers(): void {
   readyTimer = coverTimer = undefined;
 }
 
+function stopLoadWatch(): void {
+  endLoadWatch?.();
+  endLoadWatch = undefined;
+  if (useShell.getState().frameSlow) useShell.getState().setFrameSlow(false);
+}
+
+/**
+ * Watches a new frame: with no `load` and no report there is nothing else to lift its cover. Only time the tab is
+ * visible counts, on the monotonic clock: hiding the tab keeps what is left for later. Then the Shell says the page is
+ * slow, with Try again, and leaves the frame loading: a `load` or a report that comes later still shows the page.
+ */
+function watchLoad(): void {
+  let left = FRAME_LOAD_TIMEOUT_MS;
+  /** When the running stretch of visible time began; `undefined` while the tab is hidden. */
+  let since: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expire = (): void => {
+    // Hidden with `visibilitychange` still to come: that pauses, and the rest runs out once the tab shows.
+    if (document.visibilityState === 'hidden') return;
+    stopLoadWatch();
+    useShell.getState().setFrameSlow(true);
+  };
+  const follow = (): void => {
+    clearTimeout(timer);
+    if (since !== undefined) left -= performance.now() - since;
+    since = undefined;
+    if (document.visibilityState === 'hidden') return;
+    since = performance.now();
+    timer = setTimeout(expire, Math.max(left, 0));
+  };
+  document.addEventListener('visibilitychange', follow);
+  endLoadWatch = () => {
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', follow);
+  };
+  follow();
+}
+
 /** A new document is coming into the frame: forget the old one's report and, unless `cover` is false, cover it. */
 function beginNavigation(cover = true): void {
   clearReadyTimers();
@@ -128,6 +169,7 @@ function beginNavigation(cover = true): void {
 /** Shows the frame's document: the cover goes, and stays gone until a new document comes. */
 function showPage(): void {
   clearReadyTimers();
+  stopLoadWatch();
   shown = true;
   leaving = false;
   useShell.getState().setPageReady(true);
@@ -142,11 +184,17 @@ export function frameSize(): { width: number; height: number } | null {
 export function attachFrame(element: HTMLIFrameElement | null, origin: string): void {
   if (frame === element && origin === pageOrigin) return;
   clearReadyTimers();
+  // The pending fallback belongs to the departing frame, never its replacement.
+  if (filesTimer) clearTimeout(filesTimer);
+  filesTimer = null;
+  stopLoadWatch();
   leaving = false;
   frame = element;
   pageOrigin = origin;
-  if (element) beginNavigation();
-  else resetTranslation();
+  if (element) {
+    beginNavigation();
+    watchLoad();
+  } else resetTranslation();
 }
 
 /**
@@ -161,6 +209,7 @@ export function frameLoaded(): void {
   const store = useShell.getState();
   const showsOnLoad = readyOnLoad(store.boot?.pageKind ?? null);
   if (loaded) beginNavigation(!showsOnLoad);
+  stopLoadWatch();
   loaded = true;
   leaving = false;
   formatsWaiting.clear();
@@ -177,10 +226,12 @@ export function frameLoaded(): void {
 }
 
 function sendChromeHello(): void {
-  const boot = useShell.getState().boot;
+  const { boot, host, barHidden } = useShell.getState();
   const standaloneDesign = boot?.type === 'design' && boot.typeServer;
-  const theme = useShell.getState().host?.theme;
-  toPage({ openArtifacts: 'chrome_hello', draws: CHROME_DRAWS.filter(draw => draw !== 'actions' || !standaloneDesign), ...(clipboard ? { clipboard: true } : {}), ...(theme ? { theme } : {}) });
+  // With no bar there is no Dev button here: `dev` is left out, and the page's frame shows its own.
+  const noBar = barHidden || (!!boot && inlineView(boot, location.href, embedded));
+  const theme = host?.theme;
+  toPage({ openArtifacts: 'chrome_hello', draws: CHROME_DRAWS.filter(draw => !(draw === 'actions' && standaloneDesign) && !(draw === 'dev' && noBar)), ...(clipboard ? { clipboard: true } : {}), ...(theme ? { theme } : {}) });
 }
 
 /** Sends a chrome message to the page. */
@@ -196,6 +247,56 @@ const toPageCap: PagePost = (message, transfer) => {
 /** Sends a `chrome_cmd` to the page. */
 export function command(cmd: ChromeCommand): void {
   toPage({ openArtifacts: 'chrome_cmd', ...cmd });
+}
+
+/** What the bar's Dev button is marked with, so the focus can be given back to it ({@link showDev}, `dev_refocus`). */
+export const DEV_BUTTON = 'data-shell-dev';
+
+/**
+ * Brings the Dev panel's own window, which the page opened, to the front. Opening a window by the name it has shows that
+ * one and loads nothing in it. A name that is gone makes an empty window instead: closed at once, and the page, asked
+ * for its panel, has it beside itself again.
+ */
+function frontDevWindow(name: string): void {
+  const win = window.open('', name);
+  try {
+    if (win && !win.document.getElementById('devPanel')) win.close();
+  } catch {
+    // Of the page's origin, not of this one: the panel's window.
+  }
+}
+
+/**
+ * Opens or closes the page's Dev panel (the bar's Dev button). Opening hands the keyboard focus to the page's frame,
+ * where the panel takes it; the panel gives it back with `dev_refocus` when it closes with the focus in it.
+ * The Chat pane closes for it: the two together would leave the page little room. `pointer`: the button was clicked,
+ * not pressed from the keyboard, so the panel needs no ring around it to show where the focus went.
+ * A panel in a browser window of its own takes no room here: the Chat pane stays, and that window comes to the front.
+ */
+export function showDev(open: boolean, pointer = false): void {
+  const { dev } = useShell.getState().report;
+  if (!dev) return;
+  const takesRoom = open && !dev.window;
+  if (open && dev.window) frontDevWindow(dev.window);
+  if (takesRoom) useShell.getState().setAskOpen(false);
+  command({ cmd: 'dev', open, ...(pointer ? { pointer } : {}) });
+  if (takesRoom) frame?.focus();
+}
+
+/**
+ * Keeps the Dev panel and the Chat pane from being open together, each of which takes its room from the page: the Chat
+ * pane opening closes the panel. A panel that opens without the button only came back with the page, as it was left:
+ * it closes a Chat pane that opened by itself, and gives way to one the person (or the address) opened. One that comes
+ * back from a window of its own, where the Chat pane could be open too, was brought back by the person: it has the room.
+ */
+function keepOneOpen(state: ReturnType<typeof useShell.getState>, before: ReturnType<typeof useShell.getState>): void {
+  // With no bar the Chat pane is not drawn, whatever the store says of it.
+  if (state.barHidden || !state.askOpen || !state.report.dev?.open) return;
+  if (before.askOpen && before.report.dev?.window) return state.setAskOpen(false);
+  if (!before.askOpen || state.askByPerson) {
+    // Once for each of the two that opened, not for every report meanwhile.
+    if (!before.askOpen || !before.report.dev?.open) command({ cmd: 'dev', open: false });
+  } else if (!before.report.dev?.open) state.setAskOpen(false);
 }
 
 /** The page's export items, or none after two seconds (or when it reported no exports). */
@@ -452,6 +553,7 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       if (message.report && typeof message.report === 'object') {
         clearTimeout(readyTimer);
         readyTimer = undefined;
+        stopLoadWatch();
         hasReport = true;
         store.setReport(normalizeReport(message.report));
         // The page draws itself: the cover goes, unless it asks for a moment more before it is first shown
@@ -478,6 +580,11 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       break;
     case 'translate_text':
       onTranslateText(message.id, message.texts);
+      break;
+    case 'dev_refocus':
+      // The page's Dev panel closed with the focus in it (Esc, its Close button): back to the button that opened it.
+      // Not when the Chat pane opened, which closed it: the focus is the pane's.
+      if (store.report.dev && !store.askOpen) document.querySelector<HTMLElement>(`[${DEV_BUTTON}]`)?.focus();
       break;
     case 'sample_permission': {
       const id = message.id;
@@ -582,6 +689,7 @@ export function startBridge(): () => void {
   window.addEventListener('message', onMessage);
   window.addEventListener('blur', onBlur);
   window.addEventListener('beforeunload', onBeforeUnload);
+  const stopOneOpen = useShell.subscribe(keepOneOpen);
   const boot = useShell.getState().boot;
   const hello: ShellToHost | null = boot ? { openArtifacts: 'shell_hello', version: boot.version, protocol: HOST_PROTOCOL, artifact: boot.url, id: boot.id, title: boot.title, type: boot.type } : null;
   // A view the adapter opened (top-level, or framed by a host that cannot be declared): the same protocol through the
@@ -608,5 +716,6 @@ export function startBridge(): () => void {
     window.removeEventListener('message', onMessage);
     window.removeEventListener('blur', onBlur);
     window.removeEventListener('beforeunload', onBeforeUnload);
+    stopOneOpen();
   };
 }

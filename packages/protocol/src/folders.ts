@@ -47,11 +47,23 @@ export interface FolderRecord {
   etag: number;
   /** Plain text shown on the folder's home page ({@link folderDescription}); absent or empty: none. */
   description?: string;
+  /** The owner's text for every artifact in it, given to agents (`folder-instructions.ts`); absent or empty: none. */
+  instructions?: string;
   /**
    * An artifact directly in the folder, shown first when the folder's link opens. Absent, or naming an artifact that is
    * no longer directly in it ({@link folderHomeOf}): the generated listing is shown instead.
    */
   home?: string;
+  /**
+   * Artifacts the folder points to, in the person's order, each with its role ({@link FolderRef}): apart from what is
+   * filed in it, so a referenced artifact may be anywhere in the library. Absent or empty: none.
+   */
+  refs?: FolderRef[];
+  /**
+   * The handoff checkpoint ({@link FolderCheckpoint}): what was decided, what is still open, the next concrete test and
+   * the references the next collaborator is meant to open. Absent: none recorded.
+   */
+  checkpoint?: FolderCheckpoint;
   /** Where its artifacts come from by themselves: a project or an agent session. */
   source?: FolderSource;
   /** What happens to a new artifact of {@link source}; absent: `suggest`. */
@@ -102,10 +114,19 @@ export interface FolderView {
   /** Plain text shown on the folder's home page, here or on a site ({@link folderDescription}); absent: none. */
   description?: string;
   /**
+   * Its own instructions (`folder-instructions.ts`), as its owner wrote them; absent: none of its own, and those of the
+   * nearest folder above apply (`folderInstructionsOf`). An agent is given them labelled, never this field.
+   */
+  instructions?: string;
+  /**
    * The home page artifact ({@link folderHomeOf} here; on a site the one `folders.update` set, cleared when it leaves
    * the folder), or `null` for the generated listing.
    */
   home?: string | null;
+  /** This computer's library: {@link FolderRecord.refs} as they resolve now ({@link FolderRefView}); absent: none. */
+  refs?: FolderRefView[];
+  /** This computer's library: {@link FolderRecord.checkpoint} with its sources as they resolve now; absent: none. */
+  checkpoint?: FolderCheckpointView;
   /** This computer's library: {@link FolderRecord.source}. */
   source?: FolderSource;
   /** This computer's library: {@link FolderRecord.follow}, `suggest` when unset. */
@@ -141,6 +162,123 @@ export interface FolderMovePreview {
    * ({@link FolderMovePreviewSite.leaves}), from {@link folderMoveShares}.
    */
   sites?: FolderMovePreviewSite[];
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// References
+
+/**
+ * What a referenced artifact is to the folder's work: its memory (notes kept between sessions), its specification, its
+ * design system, its implementation, how it is validated, or another reference.
+ */
+export const FOLDER_REF_ROLES = ['memory', 'specification', 'design_system', 'implementation', 'validation', 'reference'] as const;
+export type FolderRefRole = (typeof FOLDER_REF_ROLES)[number];
+
+/** The most references one folder keeps. */
+export const FOLDER_REFS_MAX = 50;
+
+/**
+ * One artifact a folder points to ({@link FolderRecord.refs}). It names the artifact by id only: it copies no file,
+ * gives no access, and survives a rename or a move of the artifact. Removing it changes nothing of the artifact.
+ */
+export interface FolderRef {
+  /** The artifact's id (`art_…`). One reference per artifact in a folder. */
+  artifact: string;
+  role: FolderRefRole;
+  /** ISO; when it was first pinned (kept when the references are reordered or its role changes). */
+  addedAt: string;
+}
+
+/**
+ * Where a reference's artifact is now: in the library (`available`), in the trash (`trashed`), or no longer there at
+ * all (`missing`). Only an available one shows its title and folder.
+ */
+export type FolderRefState = 'available' | 'trashed' | 'missing';
+
+/** A {@link FolderRef} as lists show it: resolved by id when the list is made. */
+export interface FolderRefView extends FolderRef {
+  state: FolderRefState;
+  /** `available` only: its title now. */
+  title?: string;
+  /** `available` only: the folder it is filed in now (`null`: the top level). */
+  folderId?: string | null;
+}
+
+/** One reference as `folders.update` takes it ({@link UpdateFolderRequest.refs}): an artifact's id or url, and a role. */
+export interface FolderRefRequest {
+  artifact: string;
+  role: FolderRefRole;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Handoff checkpoint
+
+/** A checkpoint's limits: items in `decisions` and in `questions` each, and code points in one text. */
+export const FOLDER_CHECKPOINT_LIMITS = { items: 20, text: 500 } as const;
+
+/**
+ * Where a folder's work stands, for whoever picks it up next ({@link FolderRecord.checkpoint}). It records what people
+ * wrote, nothing more: it does not say that anyone read its sources, and it pins no revision of them. It does keep a
+ * fingerprint of each source's files as it was recorded, so a view can say whether a source changed since.
+ */
+export interface FolderCheckpoint {
+  /** What was decided, in order. */
+  decisions: string[];
+  /** What is still open, in order. */
+  questions: string[];
+  /** The next concrete test: what to try, and what should happen. */
+  next: string;
+  /** The references the next collaborator is meant to open, by artifact id: each one of the folder's references when recorded. */
+  sources: string[];
+  /**
+   * A fingerprint of each source's content files when the checkpoint was recorded, by artifact id: a hash of their paths,
+   * sizes and modification times (not of what they hold). Only for a source that was available and whose files could
+   * all be read then; absent for the others, or where the library cannot read them.
+   */
+  contentPrint?: Record<string, string>;
+  /** ISO; when it was recorded. */
+  at: string;
+}
+
+/**
+ * Whether a checkpoint's source changed since the checkpoint was recorded, by its files' fingerprint: the same paths,
+ * sizes and modification times as recorded (`unchanged`), others (`changed`: a file added, removed, renamed, resized or
+ * modified), or `unknown` (no fingerprint was recorded for it, it is not available now, or its files cannot all be read
+ * now). `unchanged` does not see an edit that keeps a file's size and modification time. It says nothing of what
+ * changed, and nothing of whether anyone read it.
+ */
+export type FolderCheckpointSince = 'unchanged' | 'changed' | 'unknown';
+
+/**
+ * One of a checkpoint's sources as lists show it: resolved by id when the list is made, as {@link FolderRefView} is.
+ * `revision` is always `current`: no revision is pinned, so it opens as it is now; `sinceCheckpoint` says whether that is
+ * still what it was when the checkpoint was recorded.
+ */
+export interface FolderCheckpointSourceView {
+  artifact: string;
+  /** Its role while it is still one of the folder's references. */
+  role?: FolderRefRole;
+  state: FolderRefState;
+  /** `available` only. */
+  title?: string;
+  /** `available` only. */
+  folderId?: string | null;
+  revision: 'current';
+  sinceCheckpoint: FolderCheckpointSince;
+}
+
+/** A {@link FolderCheckpoint} as the folder's view answers it: its sources resolved, and no recorded fingerprints. */
+export interface FolderCheckpointView extends Omit<FolderCheckpoint, 'sources' | 'contentPrint'> {
+  sources: FolderCheckpointSourceView[];
+}
+
+/** A checkpoint as `folders.update` takes it ({@link UpdateFolderRequest.checkpoint}); `at` is the daemon's. */
+export interface FolderCheckpointRequest {
+  next: string;
+  decisions?: string[];
+  questions?: string[];
+  /** Artifact ids or urls, each one of the folder's references (after this change's `refs`). */
+  sources?: string[];
 }
 
 /**
@@ -447,8 +585,21 @@ export interface UpdateFolderRequest {
   etag?: string;
   /** Checked as {@link folderDescription}; empty clears it. */
   description?: string;
+  /** Checked as `folderInstructions` (`folder-instructions.ts`); empty or `null` clears them. On a site: its owner only. */
+  instructions?: string | null;
   /** An artifact directly in the folder ({@link isFolderHome}; else `folder_home_invalid`), or `null` to clear it. */
   home?: string | null;
+  /**
+   * This computer's library: every reference the folder keeps, in order (pinning, removing and reordering are all
+   * this list given whole); `null` or empty clears them. A reference it keeps already may name an artifact in the trash
+   * or gone; a new one names an artifact of the library. Else `folder_refs_invalid`.
+   */
+  refs?: FolderRefRequest[] | null;
+  /**
+   * This computer's library: the handoff checkpoint, whole ({@link FolderCheckpointRequest}), or `null` to clear it.
+   * Else `folder_checkpoint_invalid`.
+   */
+  checkpoint?: FolderCheckpointRequest | null;
   /** `auto` is the person's to set: refused inside an agent's session. */
   follow?: FolderFollow;
 }
@@ -620,6 +771,24 @@ export const FOLDER_ERRORS = {
   homeInvalid: 'folder_home_invalid',
   /** 400: a `description` that holds a character it cannot, or is too long ({@link folderDescription}). */
   descriptionInvalid: 'folder_description_invalid',
+  instructionsInvalid: 'folder_instructions_invalid',
+  /** 400: a hand-off note that is too long or holds a character it cannot (`folder-notes.ts`). */
+  noteInvalid: 'folder_note_invalid',
+  /** 400: a hand-off note that plainly holds a credential. The error names its kind, never the text. */
+  noteSecret: 'folder_note_secret',
+  /** 409: the note the write follows is not the folder's now; the error's `current` is (`null`: there is none). */
+  noteStale: 'folder_note_stale',
+  /**
+   * 400: `refs` that are not a list of `{ artifact, role }`, a role not in {@link FOLDER_REF_ROLES}, an artifact named
+   * twice, more than {@link FOLDER_REFS_MAX}, or a new reference to an artifact the library does not have.
+   */
+  refsInvalid: 'folder_refs_invalid',
+  /**
+   * 400: a `checkpoint` that is not `{ next, decisions?, questions?, sources? }`, has no next test, a text that is empty,
+   * too long or holds a control character, more than {@link FOLDER_CHECKPOINT_LIMITS} items, or a source that is not
+   * one of the folder's references.
+   */
+  checkpointInvalid: 'folder_checkpoint_invalid',
   /** 409, this computer: deleting a folder that is shared to a site, or holds one that is; its sharing is stopped first. */
   shared: 'folder_shared',
   /** 400, this computer: sharing a folder to a site that does not take folders (`SyncCaps.folders`). */

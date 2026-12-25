@@ -38,7 +38,8 @@ the other pages.
     `"/_blob/<id>"` (an uploaded woff2/woff/ttf/otf, Creating's step 2) or
     `"project/ds/<folder>/<path>"` (below); a rule broken: the entry is ignored, and a family that is
     not here, not a basic face and not generic is dropped from every `font-family`
-    (`reference/fonts.md`). Basic/generic faces need no entry.
+    (`reference/fonts.md`). Basic/generic faces need no entry. A face only `style.theme.original` names is
+    the page's, for its Original look: keep it while there is room.
   - `designSystems`: installed design systems, at most 4 (below).
   - `attachments`, `style` and any other key: the page's; keep them as they are.
   - Keys are written in a fixed order (`v`, `createdOnFiles`, `lists`, `format`, `title`, `size`,
@@ -74,7 +75,7 @@ deck can read them. To clear them, take the `<aside>` out.
 
 The deck keeps its own copy of the system: files under `project/ds/<folder>/` and one record in
 `designSystems`. The page's color pickers and text-style menus offer the system only when BOTH are
-there, and its fonts become faces only once copied. The copy travels with the deck. Install it in the
+there (`check` warns when the record's `tokens.json` or a copy's record is missing), and its fonts become faces only once copied. The copy travels with the deck. Install it in the
 same step that writes the slides (a new deck: decide it before the first slide) or the change (a deck
 that exists).
 
@@ -135,7 +136,9 @@ page skips it. Declare each `var()` token in `project/deck.css`, or its value is
 Update: the same steps again; the files land on the same paths and the record's `copiedAt` is replaced. When
 only the system's files changed, `open-artifacts ds-sync <root> <namespace>` copies the changed ones again and
 stamps `copiedAt` (`--check` lists them first; `--from <system folder>` when the record's `artifact` is not
-found); `check` warns "Stale copy" while a copy is behind.
+found); `check` warns "Stale copy" while a copy is behind. It also writes the record's `files`, the copy's files
+it found in the system, so a file the system later drops is reported as removed while a note added to the copy is
+not; never write or edit `files` yourself.
 A copy never changes by itself. A file of the earlier copy this one no longer has: delete it from
 `project/ds/<folder>/`.
 

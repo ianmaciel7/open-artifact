@@ -277,7 +277,7 @@ from the command line, or to keep it in git: `reference/cli.md`.
 | `reference/craft.md` | a design call the person pushes back on; landing pages, variations, phone prototypes; a Gemini model |
 | `reference/questions.md` | asking before you build |
 | `reference/design-systems.md` | a design system: reading it, installing it, mounting its components |
-| `reference/revising.md` | changing a canvas that exists; a request or a comment from the page; anything locked |
+| `reference/revising.md` | changing a canvas that exists; a request or a comment from the page; anything locked or in review |
 | `reference/view-state.md` | acting on "this artboard", a selection, or a request that names no page |
 | `reference/diagrams.md` | FIRST for diagrams |
 | `reference/print.md` | FIRST for print or anything exported as PDF |

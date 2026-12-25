@@ -265,6 +265,16 @@ function caretBox(el: HTMLTextAreaElement, index: number): { left: number; top: 
   return { left: box.left + left - el.scrollLeft, top: box.top + top - el.scrollTop };
 }
 
+/** The box, in the window, that a `position: fixed` element beside `el` is placed against: the window, or an ancestor that holds it. */
+function fixedArea(el: HTMLElement): { left: number; top: number; width: number; height: number } {
+  const probe = el.ownerDocument.createElement('div');
+  Object.assign(probe.style, { position: 'fixed', inset: '0', visibility: 'hidden', pointerEvents: 'none' });
+  el.after(probe);
+  const { left, top, width, height } = probe.getBoundingClientRect();
+  probe.remove();
+  return { left, top, width, height };
+}
+
 /** The portal of the comments layer `el` is in, if any. */
 function layerPortal(el: HTMLElement | null): Element | null {
   const root = el?.getRootNode();
@@ -300,14 +310,16 @@ function MentionList({
     const el = field.current;
     const box = listRef.current;
     if (!el || !box) return;
-    const view = el.ownerDocument.defaultView!;
-    const point = caretBox(el, at);
+    const caret = caretBox(el, at);
+    // Placed against, and kept inside, the area it is drawn in: not the whole window where the views have a part of it.
+    const area = fixedArea(box);
+    const point = { left: caret.left - area.left, top: caret.top - area.top };
     const height = Math.min(LIST_MAX_HEIGHT, box.scrollHeight);
     const above = point.top - OFFSET - EDGE;
-    const below = view.innerHeight - (point.top + OFFSET) - EDGE;
-    const left = Math.max(EDGE, Math.min(point.left, view.innerWidth - LIST_WIDTH - EDGE));
+    const below = area.height - (point.top + OFFSET) - EDGE;
+    const left = Math.max(EDGE, Math.min(point.left, area.width - LIST_WIDTH - EDGE));
     const next = above >= height || above >= below
-      ? { left, bottom: view.innerHeight - (point.top - OFFSET), maxHeight: Math.min(LIST_MAX_HEIGHT, Math.max(0, above)) }
+      ? { left, bottom: area.height - (point.top - OFFSET), maxHeight: Math.min(LIST_MAX_HEIGHT, Math.max(0, above)) }
       : { left, top: point.top + OFFSET, maxHeight: Math.min(LIST_MAX_HEIGHT, Math.max(0, below)) };
     setPlace((last) => (last && last.left === next.left && last.top === next.top && last.bottom === next.bottom && last.maxHeight === next.maxHeight ? last : next));
   }, [at, options.length]);

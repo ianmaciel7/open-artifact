@@ -8,7 +8,9 @@
  *   with the inner shell's subprotocol;
  * - each role's level; one page host per principal (a share link's guest too), kept in the object's index;
  * - what a page host's holder cannot do: call the API, read another artifact, keep reading after access went or the
- *   epoch moved; a snapshot token and the opaque part as a token open nothing;
+ *   epoch moved; the opaque part as a token opens nothing;
+ * - a snapshot token (a remote agent's look): nobody at `view`, writes and the socket refused, on a page host of its own
+ *   that ends with the token, and only while who asked for it may edit;
  * - the Worker's calls: actions, capabilities, writes handed to the open core, connections and refresh, stats, idle
  *   close, import by the marker, create, title, destroy (the index with it);
  * - no pages: nothing of the above (a page host is not routed here, the import refuses a page).
@@ -16,6 +18,7 @@
  * `node:fs` is aliased to this package's file system as in `room-host.test.ts`.
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { join, relative } from 'node:path';
@@ -200,6 +203,17 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     const token = await core.signPageToken({ ...core.pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date() }), ...claims }, KEYS);
     return `/page/${encodeURIComponent(token)}/`;
   };
+  /** A snapshot's shell path, as the site's MCP makes it. */
+  const snapshotPath = async (artifact: ArtifactRow, principal: Principal, ttlSeconds?: number): Promise<string> =>
+    `/page/${encodeURIComponent(await core.signPageToken(core.snapshotTokenClaims({ artifact: artifact.id, principal, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date(), ...(ttlSeconds ? { ttlSeconds } : {}) }), KEYS))}/`;
+  /** Both addresses of a snapshot of `page`, read: the shell's and the page's. */
+  const both = async (path: string, host: string, ver: string): Promise<number[]> => [(await at(page, contentHost(page.id), `${path}api/frame/session`)).status, (await at(page, host, `/_f/${ver}/app.js`)).status];
+  const openSnapshot = async (path: string): Promise<{ host: string; ver: string }> => {
+    const answer = await at(page, contentHost(page.id), `${path}api/frame/session`);
+    assert.equal(answer.status, 200, answer.body);
+    const session = JSON.parse(answer.body) as Record<string, any>;
+    return { host: new URL(session.contentOrigin as string).host, ver: String(session.ver) };
+  };
   const sessionOf = async (artifact: ArtifactRow, principal: Principal, role: ArtifactRole): Promise<Record<string, any>> => {
     const answer = await at(artifact, contentHost(artifact.id), `${await shellPath(artifact, principal, role)}api/frame/session`);
     assert.equal(answer.status, 200, answer.body);
@@ -270,6 +284,36 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal(script.body, '/* shell.js */');
   });
 
+  it("says in Server-Timing how long each phase of a page's answer took, names and durations only (#285)", async () => {
+    const PHASES = ['enter', 'boot', 'place', 'open', 'answer', 'total'];
+    const phasesOf = (answer: Answer): string[] => {
+      const header = answer.headers.get('server-timing');
+      assert.ok(header, `a Server-Timing header (HTTP ${answer.status})`);
+      const entries = header.split(', ');
+      for (const entry of entries) assert.match(entry, /^[a-z][a-z0-9-]*;dur=\d+(\.\d)?$/, entry);
+      return entries.map((entry) => entry.split(';')[0]!);
+    };
+    const path = await shellPath(page, user(ada), 'owner');
+    // The inner shell's document, one of its files, and its session: each through the artifact's object.
+    for (const rest of ['', 'shell.js', 'api/frame/session']) {
+      const answer = await at(page, contentHost(page.id), `${path}${rest}`);
+      assert.equal(answer.status, 200, answer.body);
+      assert.deepEqual(phasesOf(answer), PHASES, rest || 'the document');
+    }
+    // The page's own files, on its page host.
+    const { host, ver } = await pageHostFor(page, user(bob), 'viewer');
+    const file = await at(page, host, `/_f/${ver}/app.js`);
+    assert.equal(file.status, 200, file.body);
+    assert.deepEqual(phasesOf(file), PHASES);
+    // A refusal says nothing about how long finding out took; nor does the redirect to the trailing slash.
+    const refused = await at(page, contentHost(page.id), '/page/not-a-token/shell.js');
+    assert.equal(refused.status, 403);
+    assert.equal(refused.headers.get('server-timing'), null);
+    const bare = await at(page, contentHost(page.id), path.slice(0, -1));
+    assert.equal(bare.status, 302);
+    assert.equal(bare.headers.get('server-timing'), null);
+  });
+
   it('gives each role its level; one page host per principal, a guest\'s too, kept in the object\'s index', async () => {
     const levels: Array<[Principal, ArtifactRole, boolean, boolean, boolean]> = [
       [user(ada), 'owner', true, true, true],
@@ -298,6 +342,148 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.ok(rows.some((r) => r.kind === 'guest' && r.id === (guest as { id: string }).id), 'the guest\'s page host is kept');
     // The token's role is a hint: a viewer's token with an editor role claimed is still a viewer's level.
     assert.equal((await sessionOf(page, user(bob), 'editor')).me.canEdit, false);
+  });
+
+  it('the Dev panel: the artifact\'s own owner alone, only where the artifact declares it, never with a link or public access', async () => {
+    const made = await catalog.createArtifact({ type: 'page', title: 'Dev', ownerUser: ada.id });
+    const { room, host: roomHost } = await objectOf(made, {
+      '.artifact.json': JSON.stringify({ type: 'page', id: made.id, capabilities: { db: true, dev: true } }),
+      'index.html': '<!doctype html><title>Dev</title>',
+      'db/duvidas/q1.json': JSON.stringify({ order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo', answer: '' }),
+      'db/duvidas/q2.json': JSON.stringify({ order: 2, q: 'Done already', answer: 'Yes' }),
+    });
+    await catalog.upsertGrant({ artifactId: made.id, subjectKind: 'user', subject: eve.id, role: 'editor', createdBy: ada.id });
+    await catalog.upsertGrant({ artifactId: made.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
+    const sid = await catalog.createUser({ name: 'Sid', siteRole: 'admin' });
+
+    // The artifact as the catalog has it now; a sharing change reaches the object as a refresh, which forgets at once.
+    const now = async (): Promise<ArtifactRow> => (await catalog.getArtifact(made.id))!;
+    const shared = (): void => roomHost.invalidate(made.id);
+    const session = async (principal: Principal, role: ArtifactRole): Promise<Record<string, any>> => sessionOf(await now(), principal, role);
+    const read = async (principal: Principal, role: ArtifactRole): Promise<Answer> => {
+      const artifact = await now();
+      return at(artifact, contentHost(made.id), `${await shellPath(artifact, principal, role)}api/frame/dev/duvidas`);
+    };
+    const readWork = async (principal: Principal, role: ArtifactRole): Promise<Answer> => {
+      const artifact = await now();
+      return at(artifact, contentHost(made.id), `${await shellPath(artifact, principal, role)}api/frame/dev/andamento`);
+    };
+    /** The sha256 the owner last read the open question with. */
+    let sha = '';
+    /** An answer to the open question, sent to the inner shell's own origin as its panel sends it. */
+    const write = async (principal: Principal, role: ArtifactRole, text: string): Promise<Answer> => {
+      const artifact = await now();
+      return at(artifact, contentHost(made.id), `${await shellPath(artifact, principal, role)}api/frame/dev/duvidas/answer`, { origin: core.contentOriginOf(config, made.id), 'content-type': 'application/json' }, { method: 'POST', body: JSON.stringify({ id: 'q1', answer: text, if_match: sha }) });
+    };
+    /** The owner's notes, read, or one written (`text`), as the panel does it. */
+    const notes = async (principal: Principal, role: ArtifactRole, text?: string): Promise<Answer> => {
+      const artifact = await now();
+      const path = `${await shellPath(artifact, principal, role)}api/frame/dev/notes`;
+      if (text === undefined) return at(artifact, contentHost(made.id), path);
+      return at(artifact, contentHost(made.id), path, { origin: core.contentOriginOf(config, made.id), 'content-type': 'application/json' }, { method: 'POST', body: JSON.stringify({ text }) });
+    };
+    /** The owner is offered the panel and reads the one open question. */
+    const on = async (why: string): Promise<void> => {
+      assert.deepEqual((await session(user(ada), 'owner')).dev, { duvidas: true }, why);
+      const answer = await read(user(ada), 'owner');
+      assert.equal(answer.status, 200, `${why}: ${answer.body}`);
+      const { items, ...counts } = JSON.parse(answer.body);
+      // `db` is declared, so the owner may answer: the question carries the version an answer is written over.
+      const [{ sha256, ...question }] = items;
+      assert.match(sha256, /^[0-9a-f]{64}$/, why);
+      sha = sha256;
+      // The agent's work is the owner's to read too (none was written here).
+      const work = await readWork(user(ada), 'owner');
+      assert.equal(work.status, 200, `${why}: ${work.body}`);
+      assert.deepEqual(JSON.parse(work.body), { items: [], total: 0, counts: { voce: 0, fazendo: 0, fila: 0, feito: 0 }, documents: 0, read: null }, why);
+      assert.deepEqual({ items: [question, ...items.slice(1)], ...counts }, { items: [{ id: 'q1', order: 1, q: 'Which one?', why: 'To go on.', options: ['A', 'B'], rec: 1, conf: 'certo' }], total: 1, documents: 2 }, why);
+    };
+    /** Someone is told nothing of the panel, and the read is refused with nothing of the questions in it. */
+    const off = async (principal: Principal, role: ArtifactRole, why: string): Promise<void> => {
+      const seen = await session(principal, role);
+      assert.equal('dev' in seen, false, `${why}: the session names no panel`);
+      assert.equal('dev' in seen.capabilities, false, `${why}: nor the declaration`);
+      const answer = await read(principal, role);
+      assert.equal(answer.status, 403, `${why}: ${answer.body}`);
+      assert.doesNotMatch(answer.body, /Which one|items|total|documents/, why);
+      // Nor the agent's work.
+      const work = await readWork(principal, role);
+      assert.equal(work.status, 403, `${why}: ${work.body}`);
+      assert.doesNotMatch(work.body, /items|total|documents/, why);
+      // Nor may they answer it, with the version its owner last read: refused the same way, and (the owner's next
+      // read still finds the question open) nothing is written.
+      const written = await write(principal, role, 'B');
+      assert.equal(written.status, 403, `${why}: ${written.body}`);
+      assert.doesNotMatch(written.body, /Which one|answeredAt/, why);
+      // Nor read or write its owner's notes.
+      for (const refused of [await notes(principal, role), await notes(principal, role, 'Not theirs')]) {
+        assert.equal(refused.status, 403, `${why}: ${refused.body}`);
+        assert.doesNotMatch(refused.body, /"open"|"id"|createdAt/, why);
+      }
+    };
+
+    await on('the owner of a restricted artifact that declares dev');
+    // Only the owner: not an editor, not a viewer, and not a site admin, whom the site gives the owner role.
+    await off(user(eve), 'editor', 'an editor');
+    await off(user(bob), 'viewer', 'a viewer');
+    assert.equal((await session(user(sid), 'owner')).me.isOwner, true, 'a site admin is an owner to the page');
+    await off(user(sid), 'owner', 'a site admin who does not own the artifact');
+    await on('sharing it by name changed nothing for the owner');
+
+    // Only where the artifact declares it.
+    assert.equal(await room.setCapabilities({ db: true }), true);
+    await off(user(ada), 'owner', 'the artifact does not declare dev');
+    assert.equal(await room.setCapabilities({ db: true, dev: true }), true);
+    await on('declared again');
+
+    // Never on an artifact a link or public access reaches: not for its owner either.
+    for (const general of ['public', 'link'] as const) {
+      await catalog.setGeneralAccess(made.id, general);
+      shared();
+      await off(user(ada), 'owner', `general access ${general}: the owner`);
+      await off(user(eve), 'editor', `general access ${general}: an editor`);
+    }
+    await catalog.setGeneralAccess(made.id, 'public');
+    shared();
+    await off({ kind: 'anonymous' }, 'viewer', 'a public artifact\'s visitor');
+    await catalog.setGeneralAccess(made.id, 'restricted');
+    shared();
+    await on('restricted again');
+
+    // Nor in a folder a link opens, at any depth above it.
+    const outer = await catalog.createFolder({ name: 'Outer', createdBy: ada.id });
+    const inner = await catalog.createFolder({ name: 'Inner', parentId: outer.id, createdBy: ada.id });
+    await catalog.moveArtifactToFolder(made.id, inner.id);
+    shared();
+    await on('in restricted folders');
+    await catalog.setFolderGeneralAccess(outer.id, 'link');
+    shared();
+    await off(user(ada), 'owner', 'a folder above it is shared by a link');
+    await catalog.setFolderGeneralAccess(outer.id, 'restricted');
+    shared();
+    await on('the folder is restricted again');
+
+    // The page's own host reads files only: the route is not there.
+    const { host } = await pageHostFor(await now(), user(ada), 'owner');
+    const fromPage = await at(await now(), host, '/api/frame/dev/duvidas');
+    assert.ok(fromPage.status >= 400, `the page host answered ${fromPage.status}`);
+    assert.doesNotMatch(fromPage.body, /Which one/);
+
+    // After every refusal above the question is as it was. Its owner answers it, and it leaves the list.
+    await on('before the owner answers');
+    const answered = await write(user(ada), 'owner', 'B');
+    assert.equal(answered.status, 200, answered.body);
+    assert.deepEqual(Object.keys(JSON.parse(answered.body) as object).sort(), ['answeredAt', 'id']);
+    assert.deepEqual(JSON.parse((await read(user(ada), 'owner')).body), { items: [], total: 0, documents: 2 });
+    // The same answer again: the version it was read with is gone.
+    assert.equal((await write(user(ada), 'owner', 'A')).status, 409);
+
+    // No refused note was written. The owner writes one, and reads it back.
+    assert.deepEqual(JSON.parse((await notes(user(ada), 'owner')).body), { open: [], history: [], total: { open: 0, history: 0 }, write: 'yes', photos: false });
+    const noted = await notes(user(ada), 'owner', 'The title overlaps the menu');
+    assert.equal(noted.status, 200, noted.body);
+    const mine = JSON.parse((await notes(user(ada), 'owner')).body) as { open: { id: string; text: string; status: string }[] };
+    assert.deepEqual(mine.open.map((n) => [n.id, n.text, n.status]), [[(JSON.parse(noted.body) as { id: string }).id, 'The title overlaps the menu', 'new']]);
   });
 
   it('with OA_PAGE_CDN_ORIGINS the page host lets scripts, stylesheets and fonts load from them, and nothing more', async () => {
@@ -369,7 +555,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal(answer.status, 200, answer.body);
   });
 
-  it('a page host cannot reach the API or another artifact; the opaque part and a snapshot token are no page token', async () => {
+  it('a page host cannot reach the API or another artifact; the opaque part is no page token', async () => {
     const ownerPath = await shellPath(page, user(ada), 'owner');
     const { host, ver } = await pageHostFor(page, user(ada), 'owner');
     for (const path of [`${ownerPath}api/frame/session`, '/api/frame/session', ownerPath]) {
@@ -385,13 +571,96 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     // A page host sent to another artifact's object (a Worker mistake): refused, not served from that object.
     assert.equal((await at(other, host, `/_f/${ver}/app.js`)).status, 403);
     assert.equal((await at(page, contentHost(page.id), `/page/${opaque}/api/frame/session`)).status, 403);
-    const snap = await core.signPageToken(core.snapshotTokenClaims({ artifact: page.id, principal: user(ada), grantsVersion: page.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date() }), KEYS);
-    assert.equal((await at(page, contentHost(page.id), `/page/${encodeURIComponent(snap)}/api/frame/session`)).status, 403);
     // Another artifact's token on this content host.
     assert.equal((await at(page, contentHost(page.id), `${await shellPath(other, user(ada), 'owner')}api/frame/session`)).status, 403);
     // Someone with no access.
     const stranger = await catalog.createUser({ name: 'Zed' });
     assert.equal((await at(page, contentHost(page.id), `${await shellPath(page, user(stranger), 'viewer')}api/frame/session`)).status, 403);
+  });
+
+  it('a snapshot token opens the page as nobody at view, on its own page host, and writes nothing', async () => {
+    const own = await pageHostFor(page, user(ada), 'owner');
+    const ownerPath = await shellPath(page, user(ada), 'owner');
+    const cap = async (path: string, name: string, method: string, args: unknown): Promise<any> => JSON.parse((await at(page, contentHost(page.id), `${path}api/frame/cap`, { origin: core.contentOriginOf(config, page.id), 'content-type': 'application/json' }, { method: 'POST', body: JSON.stringify({ cap: name, method, args: [args], client: '' }) })).body);
+    assert.deepEqual(await cap(ownerPath, 'db', 'set', { path: 'votes/a', data: { n: 1 } }), { result: {} });
+    const path = await snapshotPath(page, user(ada));
+    const shell = await at(page, contentHost(page.id), path);
+    assert.equal(shell.status, 200, shell.body);
+    const answer = await at(page, contentHost(page.id), `${path}api/frame/session`);
+    assert.equal(answer.status, 200, answer.body);
+    const session = JSON.parse(answer.body) as Record<string, any>;
+    assert.deepEqual([session.me.id, session.me.canEdit, session.snapshot, session.events], ['snapshot', false, true, false]);
+    assert.equal(answer.body.includes(ada.id) || /Ada/.test(answer.body), false, 'not who asked for it');
+    const host = new URL(session.contentOrigin as string).host;
+    assert.notEqual(host, own.host);
+    const script = await at(page, host, `/_f/${session.ver}/app.js`);
+    assert.equal(script.body, '/* poll */');
+    for (const reply of [shell, answer, script]) {
+      assert.equal(reply.headers.get('cache-control'), 'no-store');
+      assert.match(reply.headers.get('x-robots-tag') ?? '', /noindex/);
+    }
+    const { room } = live.get(page.id)!;
+    const before = await room.manifest();
+    assert.equal((await cap(path, 'db', 'get', { path: 'votes/a' })).result.data.n, 1);
+    for (const [name, method, args] of [['db', 'set', { path: 'votes/a', data: { n: 2 } }], ['artifact', 'publish', { files: { 'index.html': { text: 'x' } } }], ['comments', 'create', { text: 'hi' }], ['room', 'broadcast', { topic: 't', data: 1 }]] as const) assert.ok((await cap(path, name, method, args)).error, `${name}.${method}`);
+    for (const name of ['upload?type=image/gif', 'agent', 'activity', 'sample', 'mcp/call']) {
+      assert.equal((await at(page, contentHost(page.id), `${path}api/frame/${name}`, { origin: core.contentOriginOf(config, page.id), 'content-type': 'application/json' }, { method: 'POST', body: '{}' })).status, 403, name);
+    }
+    assert.equal((await at(page, contentHost(page.id), `${path}api/frame/events?c=client-1234`, { upgrade: 'websocket', connection: 'Upgrade', origin: core.contentOriginOf(config, page.id) })).status, 403, 'no socket');
+    assert.equal((await at(page, contentHost(page.id), `${path}api/frame/events?c=client-1234`)).status, 403, 'no event stream');
+    assert.deepEqual(await room.manifest(), before);
+    assert.equal((await cap(ownerPath, 'db', 'get', { path: 'votes/a' })).result.data.n, 1);
+    // Another artifact: by its token, or by its page host's opaque part under the other's name.
+    assert.equal((await at(other, contentHost(other.id), `${path}api/frame/session`)).status, 403);
+    const forged = new URL(core.pageOriginOf(config, other.id, core.pageHostOf(config, host)!.opaque)).host;
+    assert.equal((await at(other, forged, `/_f/${session.ver}/app.js`)).status, 403);
+  });
+
+  it('a snapshot token ends at its expiry and with its maker\'s edit access, on both addresses; a viewer\'s opens nothing', async () => {
+    for (const who of [bob, cam]) assert.equal((await at(page, contentHost(page.id), `${await snapshotPath(page, user(who))}api/frame/session`)).status, 403);
+    const short = await snapshotPath(page, user(ada), 6);
+    const opened = await openSnapshot(short);
+    assert.deepEqual(await both(short, opened.host, opened.ver), [200, 200]);
+    const table = (): number => Number((live.get(page.id)!.storage.db.prepare(`SELECT count(*) AS n FROM ${frames.SNAPSHOT_HOSTS_TABLE} WHERE exp <= ?`).get(Math.floor(Date.now() / 1000)) as { n: number }).n);
+    await new Promise((done) => setTimeout(done, 6100));
+    assert.deepEqual(await both(short, opened.host, opened.ver), [403, 403]);
+    assert.ok(table() >= 1);
+    const kim = await catalog.createUser({ name: 'Kim' });
+    await catalog.upsertGrant({ artifactId: page.id, subjectKind: 'user', subject: kim.id, role: 'editor', createdBy: ada.id });
+    const path = await snapshotPath(page, user(kim));
+    const hers = await openSnapshot(path);
+    assert.equal(table(), 0, 'the ones that ended went with the next one made');
+    assert.deepEqual(await both(path, hers.host, hers.ver), [200, 200]);
+    await catalog.upsertGrant({ artifactId: page.id, subjectKind: 'user', subject: kim.id, role: 'viewer', createdBy: ada.id });
+    // The site tells the room of every sharing change; what it is not told of, it forgets within ACCESS_MAX_AGE_MS.
+    await live.get(page.id)!.host.refresh(live.get(page.id)!.room, page.id);
+    assert.deepEqual(await both(path, hers.host, hers.ver), [403, 403]);
+    await catalog.removeGrant(page.id, 'user', kim.id);
+  });
+
+  it('a new site epoch ends a snapshot address', async () => {
+    const path = await snapshotPath(page, user(ada));
+    const opened = await openSnapshot(path);
+    assert.deepEqual(await both(path, opened.host, opened.ver), [200, 200]);
+    await catalog.bumpSiteEpoch();
+    live.get(page.id)!.host.invalidate(page.id);
+    assert.deepEqual(await both(path, opened.host, opened.ver), [403, 403]);
+    const next = await snapshotPath(page, user(ada));
+    const reopened = await openSnapshot(next);
+    assert.notEqual(reopened.host, opened.host);
+    assert.deepEqual(await both(next, reopened.host, reopened.ver), [200, 200]);
+  });
+
+  it('a snapshot token ends with the agent token that asked for it', async () => {
+    const issued = await catalog.issueAgentToken({ userId: ada.id, label: 'Agent', scopes: ['artifacts.read'], accessTtlMs: 3600_000 });
+    const agent = { kind: 'agent', id: issued.token.id, label: 'Agent' } as Principal;
+    const path = await snapshotPath(page, agent);
+    const opened = await openSnapshot(path);
+    assert.deepEqual(await both(path, opened.host, opened.ver), [200, 200]);
+    await catalog.revokeAgentToken(issued.token.id);
+    // A revocation is not a sharing change: the room forgets its cached answer within 2 s; here at once.
+    live.get(page.id)!.host.invalidate(page.id);
+    assert.deepEqual(await both(path, opened.host, opened.ver), [403, 403]);
   });
 
   it('opens a socket with the inner shell\'s subprotocol; refresh ends it when the role moved, and the page host reads nothing after', async () => {
@@ -771,6 +1040,48 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     await assert.rejects(toDocs.manifest(), /no folder/);
   });
 
+  it('copies the assets of a whiteboard, a design and a page with their bytes and ids, without the source\'s uploader claims', async () => {
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 7, 8, 9]);
+    const sha = createHash('sha256');
+    const assetId = sha.update(png).digest('hex').slice(0, 32);
+    const legacyId = 'ef'.repeat(16);
+    const plainId = 'ab'.repeat(16);
+    const decoder = new TextDecoder();
+    const claimed = `${JSON.stringify({ contentType: 'image/png', sizeBytes: png.byteLength, createdAt: '2026-12-01T00:00:00.000Z', uploaders: ['user-a', 'user-b'] })}\n`;
+    const legacy = `${JSON.stringify({ contentType: 'image/png', sizeBytes: 1, createdAt: '2026-12-02T00:00:00.000Z', uploader: 'user-c' })}\n`;
+    const plain = `${JSON.stringify({ contentType: 'image/png', sizeBytes: 1, createdAt: '2026-12-03T00:00:00.000Z' })}\n`;
+    for (const type of ['whiteboard', 'design', 'page']) {
+      const original = await catalog.createArtifact({ type, title: `Assets ${type}`, ownerUser: ada.id });
+      const destination = await catalog.createArtifact({ type, title: `Assets ${type} copy`, ownerUser: ada.id });
+      const { room: from } = await objectOf(original);
+      const { room: to } = await objectOf(destination);
+      await from.seed(original.id, {
+        ...(type === 'page' ? pageFiles(original, 'assets') : { '.artifact.json': JSON.stringify({ type, id: original.id, title: original.title, release: null }), 'db/content/item.json': '{"image":"/_blob/' + assetId + '"}' }),
+        [`_blobs/${assetId}`]: png,
+        [`_blobs/${assetId}.json`]: claimed,
+        [`_blobs/${legacyId}`]: new Uint8Array([1]),
+        [`_blobs/${legacyId}.json`]: legacy,
+        [`_blobs/${plainId}`]: new Uint8Array([2]),
+        [`_blobs/${plainId}.json`]: plain,
+      });
+      const before = await from.manifest();
+      await to.copyPageFrom(destination.id, destination.title, from, type);
+      const copied = await to.manifest();
+      const recordOf = async (room: typeof to, id: string): Promise<Record<string, unknown>> => JSON.parse(decoder.decode((await room.readFile(`_blobs/${id}.json`))!.bytes));
+      // Same ids and bytes (content-addressed), so references keep rendering.
+      for (const id of [assetId, legacyId, plainId]) assert.deepEqual(copied[`_blobs/${id}`], before[`_blobs/${id}`], `${type} ${id}`);
+      assert.deepEqual(Uint8Array.from((await to.readFile(`_blobs/${assetId}`))!.bytes), png);
+      // No uploader claim travels; every other field does.
+      assert.deepEqual(await recordOf(to, assetId), { contentType: 'image/png', sizeBytes: png.byteLength, createdAt: '2026-12-01T00:00:00.000Z' });
+      assert.deepEqual(await recordOf(to, legacyId), { contentType: 'image/png', sizeBytes: 1, createdAt: '2026-12-02T00:00:00.000Z' });
+      // A record with no claim is copied byte for byte.
+      assert.deepEqual(copied[`_blobs/${plainId}.json`], before[`_blobs/${plainId}.json`]);
+      // The source is untouched.
+      assert.deepEqual(await from.manifest(), before);
+      assert.deepEqual((await recordOf(from, assetId)).uploaders, ['user-a', 'user-b']);
+    }
+  });
+
   it('takes the title from <title>, scaffolds a new page, and imports a page archive by its marker only when pages run', async () => {
     const { room } = live.get(page.id)!;
     assert.equal(await room.contentTitle('page'), 'Poll');
@@ -826,9 +1137,10 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
   it('destroy drops the page hosts\' index with the rest; the page host reads nothing after', async () => {
     const { host, ver } = await pageHostFor(other, user(ada), 'owner');
     const { room, storage } = live.get(other.id)!;
+    assert.equal((await at(other, contentHost(other.id), `${await snapshotPath(other, user(ada))}api/frame/session`)).status, 200);
     assert.equal((storage.db.prepare(`SELECT COUNT(*) AS n FROM ${frames.PAGE_HOSTS_TABLE}`).get() as { n: number }).n, 1);
     await room.destroy();
-    assert.equal(storage.db.prepare(`SELECT name FROM sqlite_master WHERE name = ?`).get(frames.PAGE_HOSTS_TABLE), undefined);
+    for (const table of [frames.PAGE_HOSTS_TABLE, frames.SNAPSHOT_HOSTS_TABLE]) assert.equal(storage.db.prepare(`SELECT name FROM sqlite_master WHERE name = ?`).get(table), undefined, table);
     assert.equal((await at(other, host, `/_f/${ver}/app.js`)).status, 403);
   });
 });

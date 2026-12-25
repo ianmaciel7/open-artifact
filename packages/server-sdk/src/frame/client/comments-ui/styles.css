@@ -90,13 +90,7 @@
   --chrome-popup-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.04), 0 8px 24px rgb(0 0 0 / 0.32), 0 2px 6px rgb(0 0 0 / 0.2);
 }
 
-/* Over the page: only the cards and the panel take the pointer (they say so themselves). */
-#comments-ui {
-  position: fixed;
-  inset: 0;
-  z-index: 10;
-  pointer-events: none;
-}
+/* Where the views lie, over the page's frame, is the shell's to say: `#comments-ui` in shell.css. */
 
 /* When no outer Shell draws a comments button, the launcher is a card at the bottom right. */
 .frame-comments-launcher {

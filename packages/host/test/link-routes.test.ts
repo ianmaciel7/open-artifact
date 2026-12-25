@@ -407,7 +407,7 @@ test('capabilities: only on a site that runs pages (its hello says so), for the 
   const mine = await host.artifact(ada, undefined, { type: 'page' });
   const bobs = await host.artifact(bob, undefined, { type: 'page' });
   const hello = (await (await host.fetch(url('hello'), { token: token.access })).json()) as { features?: unknown };
-  assert.deepEqual(hello.features, { requests: 1, pages: 1 });
+  assert.deepEqual(hello.features, { requests: 1, trash: 1, folderNotes: 1, pages: 1 });
   assert.equal((await host.call('capabilities', token.access, { id: mine.id, capabilities: { db: true } })).status, 200);
   assert.deepEqual(set, [{ id: mine.id, capabilities: { db: true }, author: 'agent' }]);
   assert.equal((await host.call('capabilities', token.access, { id: bobs.id, capabilities: {} })).status, 404, 'not the token user\'s');
@@ -418,6 +418,6 @@ test('capabilities: only on a site that runs pages (its hello says so), for the 
   const plainToken = await plain.token(cy);
   const old = await plain.artifact(cy);
   const plainHello = (await (await plain.fetch(url('hello'), { token: plainToken.access })).json()) as { features?: unknown };
-  assert.deepEqual(plainHello.features, { requests: 1 }, 'a site without pages does not offer them');
+  assert.deepEqual(plainHello.features, { requests: 1, trash: 1, folderNotes: 1 }, 'a site without pages does not offer them');
   assert.ok((await plain.call('capabilities', plainToken.access, { id: old.id, capabilities: {} })).status >= 400);
 });

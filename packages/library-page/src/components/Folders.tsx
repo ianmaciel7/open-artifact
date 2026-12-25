@@ -10,7 +10,7 @@
  * the pointer is over it. A drop where it cannot go says why; where it is already, nothing. Touch and the keyboard
  * have Move to.
  */
-import { FOLDER_DESCRIPTION_MAX, FOLDER_FOLLOWS, folderName, type FolderFollow, type FolderLimits } from '@openartifactsai/protocol';
+import { FOLDER_DESCRIPTION_MAX, FOLDER_FOLLOWS, FOLDER_INSTRUCTIONS_MAX, folderInstructionsOf, folderName, type FolderFollow, type FolderLimits } from '@openartifactsai/protocol';
 import { type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FolderMovePreview } from '@openartifactsai/protocol';
 import { accessWords, folderActs, previewWords, type FolderAccess } from '../access.ts';
@@ -24,8 +24,9 @@ import { bulkMoveOptions, type SelectionSubject } from '../selection.ts';
 import { usePage } from '../store.ts';
 import { since } from '../time.ts';
 import { Dialog } from './Dialog.tsx';
+import { ItemLink } from '../item-link.ts';
 import { sourceName } from '../folder-sharing.ts';
-import { contextMenuAnchor, ITEMS, Menu, SubMenu, type MenuPoint } from './Menu.tsx';
+import { contextMenuAnchor, ITEMS, Menu, NewTabItem, SubMenu, type MenuPoint } from './Menu.tsx';
 
 /**
  * A folder's mark: a filled folder. By default it fills the 36px box an artifact's glyph takes (a card's, a row's);
@@ -60,7 +61,7 @@ function CellPicture({ cell }: { cell: Cell }) {
   return (
     <span className="oa-folder-cell" data-kind="artifact" style={typeStyle(artifact.type)}>
       {url !== null && !broken ? (
-        <img src={url} alt="" draggable={false} loading="lazy" onError={() => setBroken(true)} />
+        <img src={url} alt="" draggable={false} loading="lazy" decoding="async" onError={() => setBroken(true)} />
       ) : (
         <span className="oa-folder-cell-glyph">
           <TypeIcon type={artifact.type} size={16} />
@@ -251,6 +252,8 @@ export interface FolderItemProps {
   selected?: boolean;
   onSelect?(event: ReactMouseEvent<HTMLElement>): void;
   onToggleSelect?(): void;
+  /** Its address for a browser tab (the host's `newTabLink`): the card is a real link to it. None: a button. */
+  href?: string | null;
 }
 
 function folderMeta({ at, place, status, now, t }: Pick<FolderItemProps, 'at' | 'place' | 'status' | 'now' | 't'>): string {
@@ -294,7 +297,7 @@ const folderAria = (folder: PageFolder, place: string | undefined, t: Translate)
   place ? t('folder.labelIn', { name: folderLabel(folder, t), place }) : t('folder.label', { name: folderLabel(folder, t) });
 
 export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
-  const { folder, place, t, menuOpen, onOpen, onMenu, drag, cells, selected = false, onSelect, onToggleSelect } = props;
+  const { folder, place, t, menuOpen, onOpen, onMenu, drag, cells, selected = false, onSelect, onToggleSelect, href } = props;
   const name = folderLabel(folder, t);
   return (
     <li
@@ -307,18 +310,13 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
       {...drag.target(folder.id)}
       onContextMenu={(event) => onMenu(folder, ...contextMenuAnchor(event))}
     >
-      <button
-        type="button"
+      <ItemLink
+        href={href}
         className="oa-card oa-folder-card"
         aria-label={folderAria(folder, place, t)}
-        onClick={(event) => {
-          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
-            event.preventDefault();
-            onSelect(event);
-            return;
-          }
-          onOpen(folder);
-        }}
+        disabled={false}
+        onOpen={() => onOpen(folder)}
+        {...(onSelect ? { onSelect } : {})}
       >
         <span className="oa-folder-cells" aria-hidden="true">
           {cells.map((cell, i) => (
@@ -335,7 +333,7 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
             </span>
           </span>
         </span>
-      </button>
+      </ItemLink>
       {onToggleSelect && (
         <button
           type="button"
@@ -359,7 +357,7 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
 }
 
 export function FolderRow(props: FolderItemProps) {
-  const { folder, place, t, menuOpen, onOpen, onMenu, drag, selected = false, onSelect, onToggleSelect } = props;
+  const { folder, place, t, menuOpen, onOpen, onMenu, drag, selected = false, onSelect, onToggleSelect, href } = props;
   const name = folderLabel(folder, t);
   return (
     <li
@@ -372,18 +370,13 @@ export function FolderRow(props: FolderItemProps) {
       {...drag.target(folder.id)}
       onContextMenu={(event) => onMenu(folder, ...contextMenuAnchor(event))}
     >
-      <button
-        type="button"
+      <ItemLink
+        href={href}
         className="oa-row"
         aria-label={folderAria(folder, place, t)}
-        onClick={(event) => {
-          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
-            event.preventDefault();
-            onSelect(event);
-            return;
-          }
-          onOpen(folder);
-        }}
+        disabled={false}
+        onOpen={() => onOpen(folder)}
+        {...(onSelect ? { onSelect } : {})}
       >
         <FolderMark />
         <span className="oa-name">{name}</span>
@@ -391,7 +384,7 @@ export function FolderRow(props: FolderItemProps) {
           {folderMeta(props)}
           <AccessMark access={props.access} status={props.status} t={t} />
         </span>
-      </button>
+      </ItemLink>
       <div className="oa-row-tools">
         {onToggleSelect && (
           <button
@@ -440,7 +433,7 @@ function FolderMoreButton({ folder, t, menuOpen, onMenu, extra }: { folder: Page
 
 // ---------- the folder's menu ----------
 
-export type FolderAct = 'pin' | 'rename' | 'describe' | 'move' | 'share' | 'copy' | 'paste' | 'delete';
+export type FolderAct = 'pin' | 'rename' | 'describe' | 'instruct' | 'move' | 'share' | 'copy' | 'paste' | 'delete';
 
 /**
  * A folder's menu: pin, rename, its description, move, share (the host's dialog, or the
@@ -448,7 +441,7 @@ export type FolderAct = 'pin' | 'rename' | 'describe' | 'move' | 'share' | 'copy
  * artifacts (a folder of a project or a session, on this computer), delete. What the folder's `can` does not allow is
  * left out ({@link folderActs}); pinning is the person's own, always there.
  */
-export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, share, local = false, pasteLabel, onClose, act, onFollow }: {
+export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, share, local = false, pasteLabel, newTabHref, onClose, act, onFollow }: {
   anchor: HTMLElement;
   point?: MenuPoint;
   folder: PageFolder;
@@ -461,6 +454,8 @@ export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, shar
   local?: boolean;
   /** Non-empty label for Paste when an artifact is copied and the folder accepts artifacts. */
   pasteLabel?: string | null;
+  /** The folder's own address, where the host has one a browser tab can open. */
+  newTabHref?: string | null;
   onClose(): void;
   act(what: FolderAct): void;
   onFollow?(follow: FolderFollow): void;
@@ -486,9 +481,11 @@ export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, shar
   );
   return (
     <Menu anchor={anchor} point={point} label={t('folder.moreOptions', { name: folderLabel(folder, t) })} onClose={onClose}>
+      {newTabHref && <NewTabItem href={newTabHref} label={t('action.openNewTab')} anchor={anchor} onClose={onClose} />}
       {item('pin', ICON.pin, t(pin))}
       {acts.rename && item('rename', ICON.rename, t('action.rename'), { dialog: true })}
       {acts.rename && item('describe', ICON.info, t('fs.describe'), { dialog: true })}
+      {acts.rename && !folder.owner && item('instruct', ICON.info, t('fs.instruct'), { dialog: true })}
       {acts.move && item('move', ICON.moveTo, t('folder.moveToDialog'), { dialog: true })}
       {acts.share && item('share', ICON.share, local ? t('fs.openSharing') : t('action.share'), { dialog: true })}
       {acts.copy && item('copy', ICON.link, t('action.copy'))}
@@ -1029,33 +1026,40 @@ export function FolderNameDialog({ t, title, initial, submit, busyWord, returnFo
   );
 }
 
-/** A folder's description (this computer's library): plain text, checked as the daemon does, Save. */
-export function FolderDescribeDialog({ folder, t, returnFocus, onClose, onSave }: {
+/**
+ * A folder's description, or its instructions for agents (`what`): plain text, checked as the daemon does, Save.
+ */
+export function FolderDescribeDialog({ folder, what = 'description', t, returnFocus, onClose, onSave }: {
   folder: PageFolder;
+  what?: 'description' | 'instructions';
   t: Translate;
   returnFocus: HTMLElement | null;
   onClose(): void;
-  /** Answers what went wrong, or null when it is saved (the store closes the dialog). */
-  onSave(text: string): Promise<string | null>;
+  /** Answers what went wrong, or null when it is saved (the store closes the dialog). `opened`: what the text began from. */
+  onSave(text: string, opened: PageFolder): Promise<string | null>;
 }) {
-  const [text, setText] = useState(folder.description ?? '');
+  // The list can change under an open dialog: what was typed here answers the folder as it was then.
+  const [opened] = useState(folder);
+  const [text, setText] = useState(folder[what] ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const id = useId();
-  const title = t('fs.describeTitle', { name: folderLabel(folder, t) });
+  const instruct = what === 'instructions';
+  const act = instruct ? 'folder-instruct' : 'folder-describe';
+  const title = t(instruct ? 'fs.instructTitle' : 'fs.describeTitle', { name: folderLabel(folder, t) });
   useEffect(() => {
     field.current?.focus();
   }, []);
   return (
-    <Dialog label={title} onClose={() => !busy && onClose()} returnFocus={returnFocus} testId="folder-describe-dialog">
+    <Dialog label={title} onClose={() => !busy && onClose()} returnFocus={returnFocus} testId={`${act}-dialog`}>
       <form
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
           if (busy) return;
           setBusy(true);
-          void onSave(text).then((problem) => {
+          void onSave(text, opened).then((problem) => {
             setBusy(false);
             if (problem !== null) {
               setError(problem);
@@ -1066,7 +1070,7 @@ export function FolderDescribeDialog({ folder, t, returnFocus, onClose, onSave }
       >
         <h2>{title}</h2>
         <label className="oa-field-label" htmlFor={`${id}-text`}>
-          {t('fs.describeLabel')}
+          {t(instruct ? 'fs.instructLabel' : 'fs.describeLabel')}
         </label>
         <textarea
           ref={field}
@@ -1074,9 +1078,9 @@ export function FolderDescribeDialog({ folder, t, returnFocus, onClose, onSave }
           className="oa-fs-textarea"
           value={text}
           dir="auto"
-          maxLength={FOLDER_DESCRIPTION_MAX * 2}
+          maxLength={(instruct ? FOLDER_INSTRUCTIONS_MAX : FOLDER_DESCRIPTION_MAX) * 2}
           disabled={busy}
-          data-testid="folder-describe-field"
+          data-testid={`${act}-field`}
           aria-describedby={`${id}-hint${error ? ` ${id}-error` : ''}`}
           {...(error ? { 'aria-invalid': true } : {})}
           onChange={(event) => {
@@ -1085,7 +1089,7 @@ export function FolderDescribeDialog({ folder, t, returnFocus, onClose, onSave }
           }}
         />
         <p id={`${id}-hint`} className="oa-fs-hint">
-          {t('fs.describeHint')}
+          {t(instruct ? 'fs.instructHint' : 'fs.describeHint')}
         </p>
         {error && (
           <p id={`${id}-error`} className="oa-field-error" role="alert">
@@ -1096,7 +1100,7 @@ export function FolderDescribeDialog({ folder, t, returnFocus, onClose, onSave }
           <button type="button" className="oa-btn" disabled={busy} onClick={onClose}>
             {t('dialog.cancel')}
           </button>
-          <button type="submit" className="oa-btn" data-primary="true" data-testid="folder-describe-save" disabled={busy}>
+          <button type="submit" className="oa-btn" data-primary="true" data-testid={`${act}-save`} disabled={busy}>
             {t('fs.describeSave')}
           </button>
         </div>
@@ -1219,5 +1223,17 @@ export function MoveSaid() {
     <p className="oa-sr" role="status" aria-live="polite" data-testid="folder-result-said">
       {said}
     </p>
+  );
+}
+
+/** On a folder's page: the instructions that apply in it, closed to one line; from a folder above, its name is said. */
+export function FolderInstructions({ folder, folders, t }: { folder: PageFolder; folders: readonly PageFolder[]; t: Translate }) {
+  const applied = folderInstructionsOf(folders, folder.id);
+  if (!applied) return null;
+  return (
+    <details className="oa-fs-instructions" data-testid="folder-instructions">
+      <summary>{applied.inherited ? t('fs.instructFrom', { name: applied.folder.name }) : t('fs.instructLabel')}</summary>
+      <p dir="auto">{applied.text}</p>
+    </details>
   );
 }

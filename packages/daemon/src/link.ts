@@ -64,6 +64,10 @@ import {
   siteTypePagePath,
   type TypesPublishResponse,
   type TypesUnpublishResponse,
+  type FolderNoteAnswer,
+  type FolderNoteWrite,
+  type TrashEmptyPreview,
+  type TrashEmptyResult,
   TYPE_PUBLISHER_HEADER,
   headerOrLegacy,
   SITE_DISABLED,
@@ -1680,6 +1684,31 @@ export class LinkHub {
     const result = await client.typesUnpublish(id);
     this.o.log(`link: unpublished the type ${id} from ${name} (${result.removed ? 'removed' : `delisted: ${result.artifacts} artifact(s) use it`})`);
     return { ...result, remote: name, host: client.host };
+  }
+
+  /**
+   * `open-artifacts trash empty`: Empty trash on a site, for the person this computer signed in as there. Without
+   * `plan`, the preview (nothing is deleted); with its `plan` and `confirm: true`, exactly those artifacts go for good.
+   */
+  async trashEmpty(name: string, body: { plan?: string; confirm?: boolean }): Promise<(TrashEmptyPreview | TrashEmptyResult) & { remote: string; host: string }> {
+    const client = this.client(name);
+    if (!client.signedIn()) throw new OpenArtifactsError('unauthorized', `not signed in to ${name}`, { fix: `Sign in again: open-artifacts remote add ${name} ${client.host}` });
+    if ((await client.hello()).features?.trash !== 1) throw new OpenArtifactsError('unsupported', `${client.host} does not offer Empty trash (it runs an older Open Artifacts host).`, { fix: 'Empty the trash from the site’s Settings → Trash, or update the host.' });
+    const result = await client.trashEmpty(body);
+    if (!result.dryRun) this.o.log(`link: emptied the trash on ${name}: ${result.purged} deleted for good, ${result.kept} kept, ${result.failed} failed (plan ${result.digest.slice(0, 12)})`);
+    return { ...result, remote: name, host: client.host };
+  }
+
+  /**
+   * `open-artifacts folder note`: the hand-off note of a folder on a site, read, or written when `write` says what, for
+   * the person this computer signed in as there. The site refuses a write over a note other than the one it follows.
+   */
+  async folderNote(name: string, id: string, how: { all?: boolean; write?: Omit<FolderNoteWrite, 'id'> }): Promise<FolderNoteAnswer & { site: string; host: string }> {
+    const client = this.client(name);
+    if (!client.signedIn()) throw new OpenArtifactsError('unauthorized', `This computer is not signed in to ${name}.`, { status: 401, fix: `open-artifacts site login ${name}` });
+    if ((await client.hello()).features?.folderNotes !== 1) throw new OpenArtifactsError('unsupported', `${client.host} does not keep hand-off notes on folders (it runs an older Open Artifacts host).`, { fix: 'Update the host.' });
+    const answer = how.write ? await client.writeFolderNote({ ...how.write, id }) : await client.folderNote(id, how.all);
+    return { ...answer, site: name, host: client.host };
   }
 
   /** Takes an artifact off its host: a last sync brings the host's version home, then the record is local only. */

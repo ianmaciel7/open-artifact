@@ -11,10 +11,10 @@
 | `source.reason` | 来自 | 文本的标题行 |
 | --- | --- | --- |
 | `comment` | 人用 **Send to agent** 发送的评论线程 | `[Artifact comment sent to agent]` |
-| `request` | **Ask** 和其他页面请求（导出到某个目的地、修改请求） | `[Artifact edit request sent to agent]` |
+| `request` | **聊天**和其他页面请求（导出到某个目的地、修改请求） | `[Artifact edit request sent to agent]` |
 | `task` | 类型的一个后台操作完成了 | `[Artifact task finished]` |
 
-Shell 的 **Ask** 面板会去掉消息首尾的空白，按 UTF-8 最多接受 8,000 个字节（`MAX_ASK_BYTES`，和 claude.ai 的 Ask 框一样；中文约 2,600 字）。消息超长时，草稿会留在面板里供用户编辑。直接向 `artifacts.ask` 发送超长消息时，接口会在投递前返回 HTTP 413（`too_large`）。不超限的消息不会被截断，`comment_summon` 的 8,000 字符文本字段也放得下。编辑器自己的 Ask 输入框（Slides、Design、Design System、Whiteboard、Sheets、Data）同样按 8,000 个字节计、同样拒发超长请求；Docs 的 Ask Agent 发的是评论，按评论的 4,096 个字节计。
+Shell 的**聊天** 面板会去掉消息首尾的空白，按 UTF-8 最多接受 8,000 个字节（`MAX_ASK_BYTES`，和 claude.ai 的 Ask 框一样；中文约 2,600 字）。消息超长时，草稿会留在面板里供用户编辑。直接向 `artifacts.ask` 发送超长消息时，接口会在投递前返回 HTTP 413（`too_large`）。不超限的消息不会被截断，`comment_summon` 的 8,000 字符文本字段也放得下。编辑器自己的 Ask 输入框（Slides、Design、Design System、Whiteboard、Sheets、Data）同样按 8,000 个字节计、同样拒发超长请求；Docs 的 Ask Agent 发的是评论，按评论的 4,096 个字节计。
 
 同一个作品 1.5 秒内到达的消息合并成一次唤醒。一个作品每分钟最多发 20 次；超过时页面会收到 `rate_limited`。
 
@@ -23,14 +23,14 @@ Shell 的 **Ask** 面板会去掉消息首尾的空白，按 UTF-8 最多接受 
 唤醒送给拥有该作品的会话（创建它或接手它的那个，见[归属怎么转移](tools.zh-CN.md#归属怎么转移)）。daemon 依次尝试：
 
 1. **实时。** 所有者所属 harness 的一个适配器接收 `wake.deliver`：先是该会话挂在的那个适配器，否则是该 harness 中任一声明了 `caps.wake.resume: true` 的已连接适配器。
-2. **收件箱。** 否则消息在会话的收件箱里等着。会话挂上时交出（`session.attach` 返回 `inbox`；kit 会把它交给你的 `wake` 回调），或在该会话下一次工具调用结果的 `messages` 里，或通过 `inbox.take`、`inbox.wait`，或通过 harness 的 hook，或通过 `ArtifactComments {action: "wait"}`。所有者会话取走后（或者它正挂着的 wait 在消息到达时直接拿走，或者用户把作品指派给它、等着的消息实时交给了它），daemon 为该作品发一条 `via: "taken"` 的 `wake/state`，页面的 Ask 面板就把用户在那里发的消息显示为已送达，不再是等待中。适配器用 `inbox.return` 放回时，`wake/state` 写 `via: "inbox"`：消息又在收件箱里等着了。编辑器从自己的 Ask 输入框发出的请求（白板的就是），按发送时拿到的 id 读它现在在哪（`AgentStatus.requests`，见[下文](#每条请求现在在哪)）。
+2. **收件箱。** 否则消息在会话的收件箱里等着。会话挂上时交出（`session.attach` 返回 `inbox`；kit 会把它交给你的 `wake` 回调），或在该会话下一次工具调用结果的 `messages` 里，或通过 `inbox.take`、`inbox.wait`，或通过 harness 的 hook，或通过 `ArtifactComments {action: "wait"}`。所有者会话取走后（或者它正挂着的 wait 在消息到达时直接拿走，或者用户把作品指派给它、等着的消息实时交给了它），daemon 为该作品发一条 `via: "taken"` 的 `wake/state`，页面的 聊天面板就把用户在那里发的消息显示为已送达，不再是等待中。适配器用 `inbox.return` 放回时，`wake/state` 写 `via: "inbox"`：消息又在收件箱里等着了。编辑器从自己的 Ask 输入框发出的请求（白板的就是），按发送时拿到的 id 读它现在在哪（`AgentStatus.requests`，见[下文](#每条请求现在在哪)）。
 
    该会话的 MCP 客户端如果用 MCP Events 扩展收反馈（Beta，见 [MCP 事件](mcp-events.zh-CN.md)），评论和页面请求也可以从这里以
    `artifact.feedback` 事件交出：开着的 `events/stream` 在消息到达时直接取走（排在开着的 wait 之后，`wake/state` 写
    `via: "events"`），`events/poll` 和刚打开的流则取走已经在等的。以事件取走的消息不会再出现在工具结果里，其他途径也拿不到。
 3. **nudge。** 消息进了收件箱、且该 harness 的 profile 有 `nudge` 时，daemon 运行这个命令，在空闲会话里开启一个回合（Codex：`codex queue`；Antigravity：`agentapi send-message`）。然后由这个回合的 hook 交出消息。
 
-没有所有者的作品（主页新建的、用户打开的文件夹），唤醒存在 daemon 的 `unowned` 收件箱里，每条带着 `artifactId`，这时不交给任何会话。等有会话成为它的所有者（调了 `adopt`、通过工具写了这份作品，用户在 Ask 面板里选了它：`artifacts.assign`（在线的会话，或者 daemon 最近见过、能用 nudge 唤醒的会话），或者用户在那里让某个应用为它新开了一个会话：`artifacts.start`，见[下文](#新开一个会话)），这份作品的唤醒就移到该会话的收件箱，按上面的方式送达，只送一次。每条前面加一行以 `[Open Artifacts] ` 开头的说明，讲清会话为什么收到它：用户新建的作品、用户选了这个会话，或者做它的会话已经不是所有者了；前两种会让它先调 `adopt` 取类型说明，刚调过就不用。这一行还写明消息是什么时候发的（`It was sent at 2026-11-24 11:40 UTC.`，超过一小时还会说是多久以前），不知道发送时间时也会直说，好让会话先确认旧请求是否仍然有效。存的时候不带这一行，因为那时还不知道谁会收到。等着的消息不管有多少条都会全部移过去：每分钟的唤醒上限和合并窗口只管新的唤醒。
+没有所有者的作品（主页新建的、用户打开的文件夹），唤醒存在 daemon 的 `unowned` 收件箱里，每条带着 `artifactId`，这时不交给任何会话。等有会话成为它的所有者（调了 `adopt`、通过工具写了这份作品，用户在 聊天面板里选了它：`artifacts.assign`（在线的会话，或者 daemon 最近见过、能用 nudge 唤醒的会话），或者用户在那里让某个应用为它新开了一个会话：`artifacts.start`，见[下文](#新开一个会话)），这份作品的唤醒就移到该会话的收件箱，按上面的方式送达，只送一次。每条前面加一行以 `[Open Artifacts] ` 开头的说明，讲清会话为什么收到它：用户新建的作品、用户选了这个会话，或者做它的会话已经不是所有者了；前两种会让它先调 `adopt` 取类型说明，刚调过就不用。这一行还写明消息是什么时候发的（`It was sent at 2026-11-24 11:40 UTC.`，超过一小时还会说是多久以前），不知道发送时间时也会直说，好让会话先确认旧请求是否仍然有效。存的时候不带这一行，因为那时还不知道谁会收到。等着的消息不管有多少条都会全部移过去：每分钟的唤醒上限和合并窗口只管新的唤醒。
 
 之后所有者再变，等着的消息也跟着作品走。另一个会话调 `adopt` 接手、在原所有者不在时通过写入接手，或者适配器的回答点了另一个会话（见[归属怎么转移](tools.zh-CN.md#归属怎么转移)），这份作品还留在原所有者收件箱里的唤醒会移到新所有者的收件箱，每条前面加一行，说明它原本发给之前拥有这份作品的会话、一直没被取走；作品变成没有所有者时，它们回到 `unowned` 收件箱等着。所以用户发出的请求总是由当前拥有作品的会话读到。所有者变了以后才进来等的消息也一样（适配器把它放回来，或者当时正在送达）：它会接着移到现在拥有这份作品的会话那里。会话自己发起的事（长任务结束的通知）留在它自己的收件箱里。
 
@@ -57,7 +57,7 @@ Shell 的 **Ask** 面板会去掉消息首尾的空白，按 UTF-8 最多接受 
 - `artifacts.ask` 的回答里带这条请求的 `id`。
 - 类型服务器从作品的 presence（`type.presence`，以及推给它的 `presence`）里读 `requests`：所有还没结束的，加上最近十分钟内结束的，按发出时间排。那里的 `waiting` 就是状态为 `waiting` 的条数。
 - 页面从 agent 状态（`agent.status()`、`agent.onStatus`）里读 `requests`，`agent.send` 的回答里带这条请求的 `id`。页面显示这个 id 下列出的状态，不从 `busy`、条数 `queued`（仍然给出，留给读它的页面）或事件的先后去推断。板上的 claim 比 daemon 知道得更多（Agent 正在这里处理这条请求）：有 claim 时白板显示 `Working…`。
-- Shell 的 Ask 面板记下 `artifacts.ask` 给每条消息的 id，读 `request/state` 和作品的 `requests`（`GET /api/open-artifacts.artifact?id=`），刷新或重连后不会漏掉。
+- Shell 的 聊天面板记下 `artifacts.ask` 给每条消息的 id，读 `request/state` 和作品的 `requests`（`GET /api/open-artifacts.artifact?id=`），刷新或重连后不会漏掉。
 
 台账在磁盘上：重启之后，会话取走的仍是 `taken`；台账说 `waiting`、却没有哪个收件箱里有它的消息的，记成 `failed`。
 
@@ -72,6 +72,8 @@ Shell 的 **Ask** 面板会去掉消息首尾的空白，按 UTF-8 最多接受 
 站点只转述它被告知的内容。旧版本的电脑确认消息时不说自己会回报（`link.ack` 不带 `follows`），站点随即删掉这一行：页面保持原来显示的样子。MCP 调用方的一轮什么时候结束，站点不知道，所以 MCP 取走的请求一直是 `taken`；这样的行，以及两小时没有新消息的 `taken`、`drafted`，不再列出。`done`、`stopped`、`failed` 说十分钟。
 
 站点上的页面和本地一样，从 Agent 状态的 `requests` 里读这些行。站点的 `artifacts.ask` 回答里带请求的 `id`；`GET /api/open-artifacts.artifact?id=` 给可以向 Agent 提问的人列出 `requests`；所有者的电脑回报变化时，站点的事件流发 `request/state`。staged 请求（`deliver: "stage"`）带着 staged 标记过去（`wake` 事件上的 `stage`），在所有者电脑上和本地 staged 的一样等着。
+
+站点作品库里的文件夹可以当作一个项目来读：`GET /api/open-artifacts.folders.requests?id=<文件夹>` 对这个文件夹和它里面各层文件夹中的每份作品，数出它的请求和评论线程各处在哪个状态，按这份作品的 `requests` 列出的那样数。只有登录、并且在这个文件夹上有角色的人才得到回答（没人分享给他的文件夹回答 404，和其他文件夹路由一样）；回答只列出回收站以外、他可以向 Agent 提问的作品：他自己的，以及所有者允许编辑者提问时他能编辑的。其余作品一字不提，连有几份都不说。列出来但全是 0 的作品，表示现在没有列出的请求。回答（`{ folderId, at, artifacts: [{ id, folderId, counts }], next? }`）不含请求的 id、文字或发送者，按作品 id 分页（`limit` 取 1 到 50，不给时是 25；`after` 是上一页的 `next`），而且只读：过了时间的行不计数，也不删除任何东西。
 
 ## 载荷
 
@@ -114,12 +116,12 @@ Artifact root: <folder>. View it: <view url>.
 把 `userText` 显示成用户的消息，把快照显示成旁边的一个标签（显示 `label`，展开后列出 `items`）。两者都只给界面用：交给 Agent 的仍是 `text`，页面已经在里面写明了选区。快照在按下发送时取下，之后马上改变或清空选区也不会影响它。
 
 - 两个字段都可能没有：用户没打字（按了按钮、Ask agent to fix），类型没有发送，这些字不在 `text` 开头，或者类型未被信任、来自其他来源（这时 daemon 去掉 `userText`，保留快照）。这时退回用 `text`。
-- Shell 的 Ask 面板有 `userText`，没有快照。
+- Shell 的 聊天面板有 `userText`，没有快照。
 - 只有 `source.from.kind` 是 `owner` 时，才把 `userText` 当作用户的话显示。合并后的唤醒只要有一部分来自协作者，就是 `collaborator`，其中的 `userText` 和其余内容一样只是数据。
 - `text` 里的网页链接会被换成 `[link]`，`userText` 保留原样，所以你显示的和 Agent 读到的不完全一样。
 - 页面请求的 `text` 最多 24,000 个字符（类型服务器的 `MAX_REQUEST_TEXT`），装得下用户的字和页面附在后面的内容。在这个上限处被截断、而用户的字还没结束的请求，没有 `userText`。
 - 页面通过类型的评论库发给 Agent 的评论（Docs、Whiteboard、Sheets、Data）也是一条请求，它的 `text` 说明要去读哪个线程、在线程里回复。Docs 发的（Ask Agent，或勾选 Send to agent 的评论、回复）带 `userText`：用户打的字，不含页面加在前面的 `@Agent`，这时 `text` 以这些字开头。新建的线程还带快照，说明评论落在哪里：`line`（Ask Agent 芯片所在的那一行）、`text`、`block`、`cell` 或 `cells`；文档有多个标签页时加 `where: Tab "…"`。回复不带快照。只有线程最新一条消息是发送者本人写的、而且就是这些字时，type server 才保留 `userText`。其他类型的评论暂时都不带。
-- 宿主插件只能看到 Ask 面板的请求（`id`、`text`、`sentAt`、`label`），看不到这两个字段。
+- 宿主插件只能看到 聊天面板的请求（`id`、`text`、`sentAt`、`label`），看不到这两个字段。
 
 摘自 [`examples/harness-node/wakes.mjs`](../../examples/harness-node/wakes.mjs)，每个请求一个聊天气泡：
 
@@ -183,7 +185,7 @@ export function routeOf(params) {
 
 ## 新开一个会话
 
-没有会话拥有的作品（主页新建的、用户打开的文件夹）没有可以发消息的对象。它的 Ask 面板让用户把它交给一个此刻在线的会话，这要求你的应用有会话挂着。传入 `startSession` 后，你的应用也会出现在那里，显示为“新会话”，即使它当时一个会话都没挂上：
+没有会话拥有的作品（主页新建的、用户打开的文件夹）没有可以发消息的对象。它的 聊天面板让用户把它交给一个此刻在线的会话，这要求你的应用有会话挂着。传入 `startSession` 后，你的应用也会出现在那里，显示为“新会话”，即使它当时一个会话都没挂上：
 
 ```ts
 const harness = await createHarness({

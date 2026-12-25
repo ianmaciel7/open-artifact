@@ -36,6 +36,33 @@ unrelated to your changes.
 [AGENTS.md](AGENTS.md) lists every command (partial builds, `npm run e2e`, the desktop app) and what lives where. The
 references in [`docs/references/`](docs/references/) explain the architecture, the artifact types, and the build.
 
+### See a pull request running
+
+```bash
+npm run previews
+```
+
+It opens a page on this computer (`http://127.0.0.1:4780/`) that lists the open pull requests: title, what each changes,
+its author and its checks. **Abrir prévia** builds one and opens it in the browser, ready to use; the page shows each
+step, says why when one fails, and has a button to stop it. There is one preview at a time: opening another closes the
+one that is open. Ctrl+C in the terminal closes the page and the preview. `--port <n>` and `--no-open` go after `--`.
+
+A pull request is built with one click only when its branch is in this repository and GitHub says that its author can
+write to it (`repos/{owner}/{repo}/collaborators/<author>/permission` answers `admin` or `write`; on a public repository
+anybody has `read`). For any other, a fork included, the page warns and asks, and the yes is for that commit only. The
+page answers on the loopback address, to its own origin, with a token made for that run.
+
+For one pull request, from the terminal:
+
+```bash
+node scripts/preview-pr.mjs <number>
+```
+
+It checks the pull request out into `~/.oa-preview/`, installs, builds, serves the example artifacts on localhost and
+prints the description's "How to see it" section. It needs `gh` logged in. The first run takes several minutes; later
+ones only build, unless the dependencies changed. One preview runs at a time. It runs the pull request's code on your machine, with everything your account can reach (it is not a sandbox), so read the change first; one from a fork is refused without `--allow-fork`. `origin` must be this repository, not your fork. It runs
+the local app only, not the hosted site. `--clean` removes the preview checkout and the commits fetched for it, not those of another preview folder. The command cleans and deletes only a checkout it made, inside a folder it created (or found empty) and marked: a folder with other files in it, your home folder or one of your checkouts set in `OA_PREVIEW_DIR` is refused. So is a `checkout` in it that has files but no `.git` file: remove that one by hand. A second run on the same folder is refused while one is building or serving, or while something an install or build started is still running.
+
 ### Windows
 
 Check the repository out with LF line endings (`git config core.autocrlf false` before cloning). Some tests compare

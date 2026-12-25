@@ -9,7 +9,9 @@
  *
  * - its colors, as swatches. A swatch writes `var(--<token>, <literal>)`:
  *   the artboard follows the system when it links the system's
- *   `tokens.css`, and still renders the literal when it does not;
+ *   `tokens.css`, and still renders the literal when it does not. A token
+ *   another installed system declares differently is written as the literal
+ *   alone ({@link conflictingTokens});
  * - its type styles, as text styles: plain declarations (size, line height,
  *   weight, letter spacing, family), never a token reference
  *   (`styleDeclarations`, `@openartifactsai/design-system-core`);
@@ -150,9 +152,36 @@ export function installedRecords(records: readonly DesignSystemRecord[] | undefi
   return out;
 }
 
-/** What a swatch writes: the token with its literal as fallback. */
-export function swatchValue(color: SystemColor): string {
+/**
+ * What a swatch writes: the token with its literal as fallback, or the
+ * literal alone for a token in `conflicting` ({@link conflictingTokens}).
+ */
+export function swatchValue(color: SystemColor, conflicting?: ReadonlySet<string>): string {
+  if (conflicting?.has(color.name)) return color.value;
   return `var(--${color.name}, ${color.value})`;
+}
+
+/**
+ * The color tokens two installed systems declare differently (any theme). Each
+ * copy's `tokens.css` declares its variables on `:root` with no namespace, so
+ * an artboard that links both resolves `var(--<token>)` to the copy linked
+ * last, whichever system the swatch came from: a swatch of such a token
+ * writes its literal instead (#69). A token one system has, or several
+ * declare alike, keeps its reference.
+ */
+export function conflictingTokens(systems: readonly InstalledSystem[]): Set<string> {
+  const seen = new Map<string, string>();
+  const out = new Set<string>();
+  for (const system of systems) {
+    for (const color of system.colors) {
+      const themes = system.looks.map((look) => [look.id, look.colors.find((c) => c.name === color.name)?.value ?? null]);
+      const signature = JSON.stringify([color.value, themes]);
+      const earlier = seen.get(color.name);
+      if (earlier === undefined) seen.set(color.name, signature);
+      else if (earlier !== signature) out.add(color.name);
+    }
+  }
+  return out;
 }
 
 /** The token a written color names (`var(--x)` or `var(--x, …)`), or null. */
@@ -164,14 +193,18 @@ export function tokenOfValue(value: string | undefined): string | null {
 /** Declarations compared when telling which style a text element has. */
 const MATCHED = ['font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-transform'] as const;
 
-/** The installed style whose declarations an element's inline style carries, if any. */
+/** A font stack as compared: quotes, spaces and case aside. */
+const stackKey = (value: string | undefined): string => (value ?? '').split(',').map((name) => name.trim().replace(/^["']|["']$/g, '').toLowerCase()).join(',');
+
+/**
+ * The installed style whose declarations an element's inline style carries, if any. Where styles share their measures
+ * (two systems with a 40 px heading), the one in the element's typeface and slant is meant, not the first installed.
+ */
 export function matchSystemStyle(systems: readonly InstalledSystem[], inline: Readonly<Record<string, string>>): SystemTextStyle | undefined {
-  for (const system of systems) {
-    for (const candidate of system.styles) {
-      if (MATCHED.every((key) => (inline[key] ?? undefined) === candidate.declarations[key])) return candidate;
-    }
-  }
-  return undefined;
+  const matches = systems.flatMap((system) => system.styles).filter((candidate) => MATCHED.every((key) => (inline[key] ?? undefined) === candidate.declarations[key]));
+  const alike = (candidate: SystemTextStyle): boolean =>
+    stackKey(inline['font-family']) === stackKey(candidate.declarations['font-family']) && (inline['font-style'] ?? 'normal') === (candidate.declarations['font-style'] ?? 'normal');
+  return matches.find(alike) ?? matches[0];
 }
 
 /** The style patch that applies a system text style (clearing what it does not set). */
@@ -187,4 +220,99 @@ export function styleById(systems: readonly InstalledSystem[], id: string): Syst
     if (found) return found;
   }
   return undefined;
+}
+
+/** What the Theme tab's Sync shows before it copies anything: the source folder and system the files come from. */
+export interface SyncConfirmation {
+  title: string;
+  description: string;
+  /** The source system's title, as its own design-system.json gives it. */
+  system: string;
+  /** The source folder on this computer. */
+  folder: string;
+  /** The files gone from the source, which the sync leaves in the copy, when there are any. */
+  note?: string;
+}
+
+/**
+ * The confirmation for syncing `ds/<namespace>/`, or null when no source folder (and its token) was found.
+ * Its counts are the status's, which its token covers: a sync whose changes differ from them copies nothing.
+ */
+export function syncConfirmation(namespace: string, status: { changed: number; removed?: number; source?: string; sourceTitle?: string; sourceToken?: string }): SyncConfirmation | null {
+  if (!status.source || !status.sourceToken) return null;
+  const removed = status.removed ?? 0;
+  return {
+    title: 'Sync from source?',
+    description: `Copies ${status.changed} changed file${status.changed === 1 ? '' : 's'} into project/ds/${namespace}/ from this design system:`,
+    system: status.sourceTitle || 'Untitled design system',
+    folder: status.source,
+    ...(removed > 0 ? { note: `${removed} file${removed === 1 ? '' : 's'} gone from the source ${removed === 1 ? 'stays' : 'stay'} in the copy.` } : {}),
+  };
+}
+
+/**
+ * The Theme tab's line for an installed copy (`status` as the page's
+ * `systemCopy` gives it, or null while it is checked), and whether it
+ * offers Sync. A copy whose changed source `.json` files do not parse
+ * (`invalid`) is held: the line names them, and Sync is not offered, as a
+ * sync would copy nothing until they parse.
+ */
+export function copyStatusLine(status: { state: string; changed: number; removed?: number; invalid?: readonly string[] } | null): { text: string; canSync: boolean } {
+  if (!status) return { text: 'Checking source…', canSync: false };
+  if (status.state === 'current') return { text: 'Up to date', canSync: false };
+  if (status.state === 'missing') return { text: 'Installed copy missing', canSync: false };
+  if (status.state !== 'behind') return { text: 'Source not found', canSync: false };
+  const invalid = status.invalid ?? [];
+  const removed = status.removed ?? 0;
+  const held = invalid.length > 0;
+  const first = held
+    ? `${invalid.join(', ')} ${invalid.length === 1 ? 'does' : 'do'} not parse in the source, so Sync waits for ${invalid.length === 1 ? 'it' : 'them'}`
+    : status.changed ? 'Behind source' : '';
+  const text = [first, removed ? `${removed} removed from source` : ''].filter(Boolean).join(' · ');
+  return { text, canSync: status.changed > 0 && !held };
+}
+
+/** The last thing that went wrong for an installed copy's line: a check, a sync whose source changed since it was checked, or another failed sync. */
+export type CopyStatusError = '' | 'check' | 'conflict' | 'sync';
+
+const COPY_ERRORS: Record<Exclude<CopyStatusError, ''>, string> = {
+  check: 'Could not check the source.',
+  conflict: 'The source changed since it was checked. Sync again to check it.',
+  sync: 'Could not sync this copy.',
+};
+
+/**
+ * What the Theme tab shows for an installed copy: `copyStatusLine`, or the
+ * last error over it. The conflict's "Sync again" stands only while the
+ * line still offers Sync: once the check after it finds the copy held (or
+ * up to date), that line says why there is no Sync.
+ */
+export function copyStatusView(status: Parameters<typeof copyStatusLine>[0], error: CopyStatusError): { text: string; canSync: boolean } {
+  const line = copyStatusLine(status);
+  if (!error || (error === 'conflict' && !line.canSync)) return line;
+  return { text: COPY_ERRORS[error], canSync: line.canSync };
+}
+
+/**
+ * Whether an open Sync confirmation (`asked`, the check it was opened from)
+ * still stands against the newest check (`latest`): only while that check
+ * still offers Sync and names the same source (`sourceToken`). A newer check
+ * that finds the source held, up to date or changed closes the dialog, so
+ * its Sync never sends a token the page already knows is old.
+ */
+export function confirmationStands(asked: { sourceToken?: string }, latest: Parameters<typeof copyStatusLine>[0] & { sourceToken?: string } | null): boolean {
+  return latest !== null && copyStatusLine(latest).canSync && latest.sourceToken === asked.sourceToken;
+}
+
+/**
+ * Hands out one ticket per request; a ticket reads true only while no newer
+ * request has started, so an older answer that arrives late is dropped
+ * rather than shown over a newer one.
+ */
+export function latestRequest(): () => () => boolean {
+  let latest = 0;
+  return () => {
+    const ticket = ++latest;
+    return () => ticket === latest;
+  };
 }

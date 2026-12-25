@@ -43,7 +43,7 @@ import { createTypeServer, detectType, type OpenResult } from './server.ts';
 import { ArtifactStore, writeAtomic } from './store.ts';
 import { listDesignSections, parseCanvas } from '@openartifactsai/design-core';
 import { groupUploadRecord, prepareSystemUpload } from './design-system-upload.ts';
-import { assetKey, generateSystemFiles, hasMarker, normalizeSystemIndex } from '@openartifactsai/design-system-core';
+import { assetKey, generateSystemFiles, hasMarker, indexVersionProblem, normalizeSystemIndex, parseTokensFile, SYSTEM_VERSION } from '@openartifactsai/design-system-core';
 import { TYPES, contentDirOf, isTypeName, type TypeName } from './types.ts';
 import { cmdReadDb, cmdWriteDb } from './db-cli.ts';
 import { cmdShare, formatShare, sharedPort } from './share-cli.ts';
@@ -91,7 +91,7 @@ function parseArgs(argv: string[]): Args {
 }
 
 /** Flags that take a value. */
-const VALUE_FLAGS = new Set(['type', 'name', 'title', 'timeout', 'port', 'assets', 'idle', 'shell', 'id', 'group', 'enable', 'disable', 'reset', 'role', 'remove', 'out', 'from', 'tab', 'on', 'nth', 'block', 'suggestion', 'at', 'scale', 'version', 'ratio']);
+const VALUE_FLAGS = new Set(['type', 'name', 'title', 'page', 'timeout', 'port', 'assets', 'idle', 'shell', 'id', 'group', 'enable', 'disable', 'reset', 'role', 'remove', 'out', 'from', 'tab', 'on', 'nth', 'block', 'suggestion', 'at', 'scale', 'version', 'ratio']);
 
 const flag = (args: Args, name: string): string | undefined => {
   const value = args.flags.get(name);
@@ -252,9 +252,18 @@ async function cmdGenerate(args: Args): Promise<number> {
   const files = await new ArtifactStore(root).readProject();
   const out = generateSystemFiles({ files, fallbackTitle: basename(root) });
   if (!Object.keys(out).length) {
-    console.log('project/design-system.json is missing or not valid JSON; nothing generated.');
+    let newer = false;
+    try {
+      newer = indexVersionProblem(JSON.parse(files.get('design-system.json') ?? '')) === 'newer';
+    } catch {
+      newer = false;
+    }
+    console.log(newer
+      ? `project/design-system.json is of a later version than ${SYSTEM_VERSION}, which this Open Artifacts reads; nothing generated. Update Open Artifacts first.`
+      : 'project/design-system.json is missing, not valid JSON, or not yet a system kept in files (no createdOnFiles or convertedFrom marker, not version 3 with layout "files", or a content envelope to unpack); nothing generated.');
     return 1;
   }
+  const { error: tokensError } = parseTokensFile(files.get('tokens.json'));
   let changed = 0;
   for (const [path, content] of Object.entries(out)) {
     if (content === (files.get(path) ?? null)) continue;
@@ -263,6 +272,10 @@ async function cmdGenerate(args: Args): Promise<number> {
     else await writeAtomic(file, content);
     console.log(`${content === null ? 'removed' : 'wrote  '} project/${path}`);
     changed++;
+  }
+  if (tokensError) {
+    console.log(`project/${tokensError} Kept tokens.css, api/tokens.md and the README as they were; fix it and generate again.`);
+    return 1;
   }
   if (!changed) console.log('Generated files are up to date.');
   return 0;
@@ -283,14 +296,36 @@ async function cmdDesignSections(args: Args): Promise<void> {
   }
 }
 
-async function cmdDesignSectionEdit(args: Args, kind: 'rename' | 'resize'): Promise<void> {
-  const [dir, id, first, second, third] = args.positional.slice(1);
-  const expectedSha = kind === 'rename' ? second : third;
-  const dimensions = kind === 'resize' ? { w: Number(first), h: Number(second) } : null;
-  if (!dir || !id || !first || !expectedSha || args.positional.length !== (kind === 'rename' ? 5 : 6) || args.flags.size ||
-    (dimensions && (!Number.isFinite(dimensions.w) || !Number.isFinite(dimensions.h)))) {
-    const values = kind === 'rename' ? '<title>' : '<width> <height>';
-    throw new UsageError(`design-section-${kind} <dir> <id> ${values} <sha256>; read the SHA-256 with design-sections first.`);
+/** Positional arguments after `<dir>` and the request each section edit sends. */
+const SECTION_EDITS = {
+  create: {
+    usage: '<id> <title> <x> <y> <width> <height>',
+    args: ([id, title, x, y, w, h]: string[]) => ({ id, title, x: Number(x), y: Number(y), w: Number(w), h: Number(h) }),
+  },
+  rename: { usage: '<id> <title>', args: ([id, title]: string[]) => ({ id, title }) },
+  resize: { usage: '<id> <width> <height>', args: ([id, w, h]: string[]) => ({ id, w: Number(w), h: Number(h) }) },
+  move: { usage: '<id> <x> <y>', args: ([id, x, y]: string[]) => ({ id, x: Number(x), y: Number(y) }) },
+  add: { usage: '<id> <artboard>', args: ([id, artboard]: string[]) => ({ id, artboard }) },
+  detach: { usage: '<artboard>', args: ([artboard]: string[]) => ({ artboard }) },
+  remove: { usage: '<id>', args: ([id]: string[]) => ({ id }) },
+} as const;
+type SectionEditKind = keyof typeof SECTION_EDITS;
+
+async function cmdDesignSectionEdit(args: Args, kind: SectionEditKind): Promise<void> {
+  const spec = SECTION_EDITS[kind];
+  const count = spec.usage.split(' ').length;
+  const [dir, ...rest] = args.positional.slice(1);
+  const values = rest.slice(0, count);
+  const expectedSha = rest[count];
+  const body: Record<string, unknown> = spec.args(values);
+  // Only create takes an option: the page the new frame goes on (the first page without it).
+  const page = kind === 'create' ? args.flags.get('page') : undefined;
+  if (page !== undefined) body.page = page;
+  const options = kind === 'create' ? ' [--page <page>]' : '';
+  if (!dir || rest.length !== count + 1 || values.some(value => !value) || !expectedSha ||
+    [...args.flags.keys()].some(name => kind !== 'create' || name !== 'page') || page === true ||
+    Object.values(body).some(value => typeof value === 'number' && !Number.isFinite(value))) {
+    throw new UsageError(`design-section-${kind} <dir> ${spec.usage}${options} <sha256>; read the SHA-256 with design-sections first.`);
   }
   const root = artifactRoot(args);
   const record = await liveServer();
@@ -298,7 +333,7 @@ async function cmdDesignSectionEdit(args: Args, kind: 'rename' | 'resize'): Prom
   const { artifacts } = await openArtifacts<{ artifacts: { id: string; root: string }[] }>(record, 'list');
   const open = artifacts.find(artifact => artifact.root === root);
   if (!open) throw new UsageError('Open this Design in the local type server before editing a section.');
-  const result = await openArtifacts(record, `actions/design-section-${kind}`, { id: open.id, root, args: { id, ...(dimensions ?? { title: first }), expectedSha } });
+  const result = await openArtifacts(record, `actions/design-section-${kind}`, { id: open.id, root, args: { ...body, expectedSha } });
   console.log(JSON.stringify(result, null, 2));
 }
 
@@ -725,8 +760,13 @@ const USAGE = `open-artifacts-type-server <command>
                                 Bring version n back (every file, or the paths given);
                                 the restore is a new version and open pages update.
   design-sections <dir>       List Design sections, bounds, pages, members and the canvas SHA-256.
+  design-section-create <dir> <id> <title> <x> <y> <width> <height> [--page <page>] <sha256>  Add an empty frame; artboards inside it are not adopted.
   design-section-rename <dir> <id> <title> <sha256>  Rename a section in a currently open local Design.
   design-section-resize <dir> <id> <width> <height> <sha256>  Resize only the frame in an open local Design.
+  design-section-move <dir> <id> <x> <y> <sha256>  Move a frame to x,y with its artboards, keeping their offsets.
+  design-section-add <dir> <id> <artboard> <sha256>  Add an artboard on the section's page; it does not move.
+  design-section-detach <dir> <artboard> <sha256>  Take an artboard out of its section; it does not move.
+  design-section-remove <dir> <id> <sha256>  Remove a frame only; its artboards stay where they are.
   read-db <dir> [path] [--text] Print a db-backed artifact's documents (whiteboard, data): all paths,
                                 one collection (elements) or one document (board/meta);
                                 --text prints one document's text field as it is.
@@ -840,11 +880,14 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdContext(args);
       case 'history':
         return await cmdHistory(args.positional.slice(1), { json: args.flags.has('json'), all: args.flags.has('all') });
+      case 'design-section-create':
       case 'design-section-rename':
-        await cmdDesignSectionEdit(args, 'rename');
-        return 0;
       case 'design-section-resize':
-        await cmdDesignSectionEdit(args, 'resize');
+      case 'design-section-move':
+      case 'design-section-add':
+      case 'design-section-detach':
+      case 'design-section-remove':
+        await cmdDesignSectionEdit(args, command.slice('design-section-'.length) as SectionEditKind);
         return 0;
       case 'design-sections':
         await cmdDesignSections(args);

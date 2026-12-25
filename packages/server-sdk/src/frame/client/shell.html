@@ -9,9 +9,23 @@
 <link rel="stylesheet" href="shell.css">
 <script src="comments.js" defer></script>
 <script src="shell.js" defer></script>
+<style>
+/* Shown until the page is revealed or the problem card is up (`data-open-artifacts-shell`, shell.ts `shows`). The Shell's
+   own cover is gone by then: this shell reports as soon as it has made the page's frame. It comes after a moment, so a
+   quick load or reload does not flash it, and sits over the frame: a frame still without its page may paint white. */
+#page-loading {
+  position: fixed; left: calc((100% + var(--dock-left) - var(--dock-right)) / 2); bottom: 24px; transform: translateX(-50%); z-index: 5;
+  max-width: calc(100% - var(--dock-left) - var(--dock-right) - 32px); padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--fg); box-shadow: var(--shadow); font-size: 12px; pointer-events: none;
+  visibility: hidden; animation: page-loading 0s 0.4s forwards;
+}
+@keyframes page-loading { to { visibility: visible; } }
+html[data-open-artifacts-shell] #page-loading { display: none; }
+</style>
 </head>
 <body>
 <main id="stage" aria-live="polite"></main>
+<div id="page-loading" role="status">Loading the page…</div>
 <div id="comments-ui"></div>
 <div id="problem" class="problem" hidden role="alert">
   <div class="problem-card">

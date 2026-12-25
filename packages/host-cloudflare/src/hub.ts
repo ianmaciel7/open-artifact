@@ -762,9 +762,16 @@ export class SiteHub {
       ended = true;
       this.#streams--;
       if (timer) clearInterval(timer);
+      request.signal.removeEventListener('abort', left);
       abort.abort();
       reader.cancel().catch(() => undefined);
     };
+    // The client left: the core's stream ends, and so this one. Listening here also holds `request` for as long as the
+    // stream lives. Under Node a Request made from another follows its signal through a weak reference (undici), so
+    // one that nothing holds may be collected, and the client's abort never reaches the core's route: its heartbeat
+    // and this one would keep the process alive for good (#321).
+    const left = (): void => abort.abort();
+    request.signal.addEventListener('abort', left, { once: true });
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         let last = Date.now();

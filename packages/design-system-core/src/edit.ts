@@ -7,7 +7,7 @@
  * never mutates its input, so the caller can keep the old one for undo.
  */
 
-import { cleanName, storedTokenList, type ThemedValue } from './tokens.ts';
+import { TOKEN_LIMITS, aliasTarget, cleanName, normalizeTokens, storedTokenList, type ThemedValue } from './tokens.ts';
 
 /** A parsed `tokens.json` (any JSON object). */
 export type RawTokens = Record<string, unknown>;
@@ -80,22 +80,112 @@ export function updateEntry(raw: RawTokens, family: ListFamily, name: string, fi
 }
 
 /**
+ * The value the first theme shows for a themed token, as stored text. A map
+ * without a valid first-theme value borrows another theme's on read; that
+ * borrowed value is what the first theme (and every theme that inherits it)
+ * shows, so an edit of one theme must write it down before the map changes.
+ */
+function effectiveBase(raw: RawTokens, family: 'color' | 'shadow', name: string, map: Record<string, unknown>, themes: string[]): string | undefined {
+  const { tokens } = normalizeTokens(raw);
+  const token = (family === 'color' ? tokens.colors : tokens.shadows).find((candidate) => candidate.name === name);
+  const first = themes[0]!;
+  const own = map[first];
+  const read = token?.declared[first];
+  // Keep the stored text when it is what was read (`#FFF` stays `#FFF`).
+  if (typeof own === 'string' && read !== undefined && (own.trim().toLowerCase() === read.toLowerCase() || (aliasTarget(own) !== null && aliasTarget(own) === aliasTarget(read)))) return own;
+  if (read !== undefined) return read;
+  if (typeof own === 'string') return own;
+  return themes.map((id) => map[id]).find((v): v is string => typeof v === 'string');
+}
+
+/**
  * Sets a color or shadow value. With a theme id, only that theme changes:
  * a single value becomes a per-theme map (the old value stays the first
  * theme's), and a map whose themes all agree collapses back to one value.
+ * A first-theme value that was only borrowed on read (missing or invalid)
+ * is written down first, so the other themes keep what they showed.
  */
 export function setThemedValue(raw: RawTokens, family: 'color' | 'shadow', name: string, value: string, theme: string | null): RawTokens {
   const entry = familyEntries(raw, family).find((candidate) => cleanName(candidate.name) === name);
   if (!entry) return raw;
   const themes = themeIds(raw);
   if (!theme || themes.length < 2) return updateEntry(raw, family, name, { value });
+  const first = themes[0]!;
   const current = entry.value as ThemedValue | undefined;
   const map: Record<string, string> =
-    typeof current === 'string' ? { [themes[0]!]: current } : isObject(current) ? { ...(current as Record<string, string>) } : {};
+    typeof current === 'string' ? { [first]: current } : isObject(current) ? { ...(current as Record<string, string>) } : {};
+  if (theme !== first && isObject(current)) {
+    const base = effectiveBase(raw, family, name, current, themes);
+    if (base !== undefined) map[first] = base;
+  }
   map[theme] = value;
-  const values = themes.map((id) => map[id] ?? map[themes[0]!]);
+  const values = themes.map((id) => map[id] ?? map[first]);
   const collapsed = values.every((v) => v === values[0]) && Object.keys(map).every((key) => themes.includes(key));
   return updateEntry(raw, family, name, { value: collapsed ? values[0] : map });
+}
+
+/**
+ * Why `setThemedValue` with these arguments would not be kept, or `null`
+ * when it would. The file takes any text, but the page reads it through the
+ * normalizer, which drops a value that is not a color (or, for a shadow,
+ * that its plain-value check refuses), an alias of a missing token, of the
+ * token itself, or one that closes a circle, and may drop the whole token
+ * with it. So the edit is read back the same way and the value typed is
+ * judged in the theme it lands in, even when the file already held it; a
+ * wrong value elsewhere (another token, or another theme of this one) is
+ * left as it is and not blamed on the edit, unless the edit adds a problem
+ * there (as an alias closing a circle does).
+ */
+export function themedValueProblem(raw: RawTokens, family: 'color' | 'shadow', name: string, value: string, theme: string | null): string | null {
+  const next = setThemedValue(raw, family, name, value, theme);
+  if (next === raw) return null;
+  const after = normalizeTokens(next);
+  // A single stored value is read as the first theme's; a per-theme map keeps the theme edited.
+  const stored = familyEntries(next, family).find((candidate) => cleanName(candidate.name) === name)?.value;
+  const first = after.tokens.themes[0]?.id;
+  const target = (theme && isObject(stored) ? theme : first)?.toLowerCase();
+  const head = `${family}.${name}: `;
+  const own = after.notes.find((note) => note.message.startsWith(head)
+    && (note.message.includes(` for "${target}" dropped`) || note.message.includes(` in "${target}" does not resolve`)));
+  if (own) return own.message;
+  const before = new Set(normalizeTokens(raw).notes.map((note) => note.message));
+  const added = after.notes.find((note) => !before.has(note.message));
+  if (added) return added.message;
+  const kept = (family === 'color' ? after.tokens.colors : after.tokens.shadows).some((token) => token.name === name);
+  return kept ? null : `${family}.${name}: ${JSON.stringify(value)} would leave the token without a value.`;
+}
+
+/**
+ * What a value of a list family accepts, said to the person whose value was
+ * refused: the same rules the normalizer applies (`length`, the radius
+ * reader, `plainValue`).
+ */
+function acceptedPlainValue(family: ListFamily): string {
+  if (family === 'spacing') return 'A spacing must be a length such as 16px or 1.5rem, or 0.';
+  if (family === 'radius') return 'A radius must be a length such as 16px or 1.5rem, 0, or full.';
+  return `Values in ${JSON.stringify(family)} must be a number or plain text of up to ${TOKEN_LIMITS.plainValue} characters (letters, digits, spaces and # % ( ) , . / + _ -, with every parenthesis closed), and may not use var() or url().`;
+}
+
+/**
+ * Why setting a list-family token (`spacing`, `radius`, `opacity`, …) to
+ * `value` would not be kept, or `null` when it would. The normalizer drops an
+ * entry whose value its family cannot use (a length that is not one, a
+ * radius other than a length or `full`, a value with `var()`), and the token
+ * with it, so the edit is read back the same way; when it would drop this
+ * token, the reason says what the family accepts. `name` is the clean name
+ * the page shows; the normalizer's note is matched by the entry the edit
+ * changes, as stored (`--md`, `.md`, ` md `). A wrong value of another token
+ * is not blamed on the edit.
+ */
+export function plainValueProblem(raw: RawTokens, family: ListFamily, name: string, value: unknown): string | null {
+  if (family === 'color' || family === 'shadow' || family === 'type') return null;
+  if (!familyEntries(raw, family).some((entry) => cleanName(entry.name) === name)) return null;
+  const next = updateEntry(raw, family, name, { value });
+  // The note names the entry as stored (`--md`, ` md `), and `updateEntry` changes every entry that cleans to `name`.
+  const heads = familyEntries(next, family)
+    .filter((entry) => cleanName(entry.name) === name)
+    .map((entry) => `${family}: ${JSON.stringify(entry.name)} = `);
+  return normalizeTokens(next).notes.some((note) => heads.some((head) => note.message.startsWith(head))) ? acceptedPlainValue(family) : null;
 }
 
 /** Restores inheritance for one secondary theme, keeping all other overrides. */
@@ -104,8 +194,13 @@ export function clearThemeOverride(raw: RawTokens, family: string, name: string,
   const value = familyEntries(raw, family).find((entry) => cleanName(entry.name) === name)?.value;
   if (!isObject(value) || !themes.includes(theme) || theme === themes[0] || !Object.hasOwn(value, theme)) return raw;
   const copy = { ...value };
-  // A later-only value was borrowed by the first theme on read.
-  copy[themes[0]!] ??= themes.map((id) => copy[id]).find((v) => v !== undefined);
+  // The first theme's value as read (it may have been borrowed from a later theme).
+  if (family === 'color' || family === 'shadow') {
+    const base = effectiveBase(raw, family, name, value, themes);
+    if (base !== undefined) copy[themes[0]!] = base;
+  } else {
+    copy[themes[0]!] ??= themes.map((id) => copy[id]).find((v) => v !== undefined);
+  }
   delete copy[theme];
   return updateEntry(raw, family, name, { value: Object.keys(copy).length === 1 ? copy[themes[0]!] : copy });
 }

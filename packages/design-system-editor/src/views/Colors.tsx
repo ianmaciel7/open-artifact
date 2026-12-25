@@ -22,7 +22,6 @@ import {
   contrastGrade,
   contrastPairs,
   contrastRatio,
-  setThemedValue,
   updateEntry,
   type RawTokens,
   type ThemedToken,
@@ -33,7 +32,7 @@ import { anchorId, useView } from '../state/view.ts';
 import { parseCssColor } from '../lib/color.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { askToFixContrast, type ContrastIssue } from '../services/agent.ts';
-import { editTokens } from '../services/edit.ts';
+import { editThemedValue, editTokens } from '../services/edit.ts';
 import { AddTokenButton, InlineText, PageHeader, TokenMenu, TokenNotes, useEditable, useFocusProps } from './common.tsx';
 import { titleWhenCut } from '../lib/cut-title.ts';
 
@@ -91,10 +90,11 @@ function Swatch({ token, theme, first, editable, against }: SwatchProps) {
       <span className="absolute inset-0" style={{ background: resolved }} />
     </button>
   );
-  const write = (value: string, key?: string): void => {
+  /** `false` when nothing was saved, so the value field shows the stored value again. */
+  const write = (value: string, key?: string): boolean => {
     const text = value.trim();
-    if (!text && theme !== first) editTokens((raw) => clearThemeOverride(raw, 'color', token.name, theme));
-    if (text) editTokens((raw) => setThemedValue(raw, 'color', token.name, text, theme), key);
+    if (text) return editThemedValue('color', token.name, text, theme, key);
+    return theme !== first && editTokens((raw) => clearThemeOverride(raw, 'color', token.name, theme));
   };
   return (
     <div className="flex min-w-0 flex-col gap-1">

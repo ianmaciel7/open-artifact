@@ -52,7 +52,7 @@ export async function cmdArchive(positional: string[], flags: Flags): Promise<nu
   }
 }
 
-/** `ds-sync <dir> [namespace] [--check] [--from <system folder>] [--json]`: exit 1 with --check when a copy is behind. */
+/** `ds-sync <dir> [namespace] [--check] [--from <system folder>] [--json]`: exit 1 with --check when a copy is behind, and whenever a sync is held. */
 export async function cmdDsSync(positional: string[], flags: Flags): Promise<number> {
   const found = await folderOf(positional[0]);
   if ('error' in found) return fail(found.error);
@@ -62,21 +62,24 @@ export async function cmdDsSync(positional: string[], flags: Flags): Promise<num
     const behind = results.some((r) => r.changed.length > r.copied.length || r.removed.length > 0);
     if (flags.has('json')) {
       console.log(JSON.stringify({ check, systems: results }, null, 2));
-      return check && behind ? 1 : 0;
+      return (check && behind) || results.some((r) => r.invalid.length > 0) ? 1 : 0;
     }
     if (!results.length) console.log('No design systems installed (no designSystems records).');
     for (const r of results) {
       const head = `ds/${r.namespace}/ (${r.title})`;
       if (r.skipped) console.log(`skipped  ${head}: ${r.skipped}`);
+      else if (r.invalid.length) console.log(`held     ${head}: ${r.invalid.join(', ')} does not parse in the source; nothing was copied, and the copy keeps its last version. Run ds-sync again once the source is saved.`);
       else if (r.missing) console.log(`missing  ${head}: the record has no folder; install the system again.`);
       else if (!r.changed.length && r.removed.length) console.log(`review   ${head}: files absent from the source were kept for review.`);
       else if (!r.changed.length) console.log(`current  ${head}${r.source ? ` matches ${r.source}` : ''}`);
       else if (check) console.log(`behind   ${head}: ${r.changed.length} file(s) differ from ${r.source}: ${r.changed.join(', ')}`);
       else console.log(`synced   ${head}: copied ${r.copied.join(', ')}${r.copiedAt ? `; copiedAt ${r.copiedAt}` : ''}`);
       if (r.removed.length) console.log(`         gone from the source (kept in the copy): ${r.removed.join(', ')}`);
+      if (r.unrecorded.length) console.log(`         not in the source and not recorded as copied from it (kept): ${r.unrecorded.join(', ')}`);
     }
     if (check && results.some((r) => r.changed.length)) console.log(`\nRun without --check to copy the changed files.`);
-    return check && behind ? 1 : 0;
+    const held = results.some((r) => r.invalid.length > 0);
+    return (check && behind) || held ? 1 : 0;
   } catch (error) {
     return fail((error as Error).message);
   }

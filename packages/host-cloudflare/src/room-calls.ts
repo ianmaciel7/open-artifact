@@ -76,7 +76,8 @@ export async function handleRoomCall(room: ArtifactRoom, host: RoomCallHost, req
         await room.ready(id);
         const folder = url.searchParams.get('folder') ?? undefined;
         const head = request.method === 'HEAD';
-        const body = await room.archive({ ...(folder ? { folder } : {}), head });
+        const forOthers = url.searchParams.get('for_others') === '1';
+        const body = await room.archive({ ...(folder ? { folder } : {}), head, forOthers });
         return new Response(head ? null : body, { headers: { 'content-type': 'application/zip' } });
       }
       case 'refresh':
@@ -199,8 +200,8 @@ export class RoomClient {
   }
 
   /** The zip (`HEAD`: no body, after checking it can be zipped). */
-  async archive(method: 'GET' | 'HEAD', folder?: string): Promise<ReadableStream<Uint8Array> | null> {
-    const response = await this.call('archive', { method, ...(folder ? { query: { folder } } : {}) });
+  async archive(method: 'GET' | 'HEAD', folder?: string, options: { forOthers?: boolean } = {}): Promise<ReadableStream<Uint8Array> | null> {
+    const response = await this.call('archive', { method, query: { ...(folder ? { folder } : {}), ...(options.forOthers ? { for_others: '1' } : {}) } });
     return method === 'HEAD' ? null : response.body;
   }
 

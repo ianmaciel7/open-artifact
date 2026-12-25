@@ -37,17 +37,19 @@ import { isKey, type Translate } from '../i18n.ts';
 import { dragOffersLink, droppedLink, isEditableTarget, sharedLinkIn } from '../import-link.ts';
 import { ArtifactsIcon, BETA, Doodle, Drawn, Icon, ICON, inTypeOrder, svg, TypeIcon, typeStyle } from '../look.tsx';
 import { usePage } from '../store.ts';
+import { ItemLink } from '../item-link.ts';
 import { ChangelogFooter, ChangelogView, closeChangelog, useChangelog, VersionBadge, WhatsNewPanel } from '../changelog.tsx';
 import { UpdatePanel } from '../updates.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
 import { composing, Dialog } from './Dialog.tsx';
-import { contextMenuAnchor, Menu, SubMenu, type MenuPoint } from './Menu.tsx';
-import { AccessBadge, BulkMoveDialog, DragPill, FolderCard, FolderDeleteDialog, FolderDescribeDialog, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
+import { contextMenuAnchor, Menu, NewTabItem, SubMenu, type MenuPoint } from './Menu.tsx';
+import { FolderHandoff } from './FolderHandoff.tsx';
+import { AccessBadge, BulkMoveDialog, DragPill, FolderCard, FolderDeleteDialog, FolderDescribeDialog, FolderInstructions, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
 import { FolderSharingDialog } from './FolderSharing.tsx';
 import { FolderStrips } from './FolderStrips.tsx';
 import { deleteBlocked, folderItemActs, folderItemMark } from '../folder-sharing.ts';
 import { artifactActs, folderAccess, folderActs, folderStatus, sharingKnown, type ListedIn } from '../access.ts';
-import { folderCells, folderHolds, folderIndex, folderLabel, folderTimes, listing, popupOn, type Entry, type HeldPopup, type Listing, type MoveSubject } from '../folders.ts';
+import { backgroundCreate, folderCells, folderHolds, folderIndex, folderLabel, folderTimes, listing, onBackground, popupOn, type Entry, type HeldPopup, type Listing, type MoveSubject } from '../folders.ts';
 import { bulkCapabilities, marqueeSelection, parseSelectionKey, pruneSelection, selectionKey, type BulkCapabilities, type SelectionSubject } from '../selection.ts';
 import { ago, useNow } from '../time.ts';
 
@@ -74,7 +76,7 @@ function Preview({ artifact }: { artifact: PageArtifact }) {
     <span className="oa-preview" data-stack={shown && artifact.type === 'docs'}>
       {shown ? (
         <span className="oa-sheet">
-          <img src={url} alt="" draggable={false} onError={() => setBroken(url)} />
+          <img src={url} alt="" draggable={false} loading="lazy" decoding="async" onError={() => setBroken(url)} />
         </span>
       ) : (
         <Drawn type={artifact.type} title={artifact.title} />
@@ -273,6 +275,7 @@ function ActionsMenu({
   onExtra,
   canDuplicate = false,
   canCopyArtifact = false,
+  newTabHref,
   move,
   inFolder,
 }: {
@@ -288,6 +291,8 @@ function ActionsMenu({
   canDuplicate?: boolean;
   /** Copy artifact to internal clipboard for pasting into a folder or root. */
   canCopyArtifact?: boolean;
+  /** The artifact's own address, where the host has one a browser tab can open. */
+  newTabHref?: string | null;
   /** Move to, with the host's folders: a panel beside the menu, or a dialog on a narrow page. */
   move?: { narrow: boolean; panel: ReactNode; openDialog(): void };
   /**
@@ -335,6 +340,7 @@ function ActionsMenu({
         return true;
       }}
     >
+      {newTabHref && <NewTabItem href={newTabHref} label={t('action.openNewTab')} anchor={anchor} onClose={onClose} onEnter={() => setOpen(null)} />}
       {item('pin', ICON.pin, t(artifact.pinned ? 'action.unpin' : 'action.pin'), 'P')}
       {acts.rename && item('rename', ICON.rename, t('action.rename'), 'R')}
       {item('copy', ICON.link, t('action.copy'), 'C')}
@@ -383,8 +389,10 @@ function ActionsMenu({
  * The New menu: a new session (when the host starts one with no type), then each type (while the app can start one),
  * then Import from link (with the host's `importLink`).
  */
-function CreateMenu({ anchor, tiles, canCreate, session, canImport, folder, t, onClose, create, importLink, newFolder }: {
+function CreateMenu({ anchor, point, tiles, canCreate, session, canImport, folder, t, onClose, create, importLink, newFolder }: {
   anchor: HTMLElement;
+  /** Where a right click on a folder's background opened it; left out, it hangs from `anchor`. */
+  point?: MenuPoint;
   tiles: readonly TypeTile[];
   /** The app can start a session here, and on a folder's page the folder takes artifacts. */
   canCreate: boolean;
@@ -410,7 +418,7 @@ function CreateMenu({ anchor, tiles, canCreate, session, canImport, folder, t, o
     </button>
   );
   return (
-    <Menu anchor={anchor} label={t('create.new')} onClose={onClose}>
+    <Menu anchor={anchor} {...(point ? { point } : {})} label={t('create.new')} onClose={onClose}>
       {sessionItem && (
         <button type="button" className="oa-menu-item" role="menuitem" onClick={() => create()}>
           <Icon d={ICON.chat} />
@@ -775,6 +783,8 @@ interface ItemProps {
   selected?: boolean;
   onSelect?(event: ReactMouseEvent<HTMLElement>): void;
   onToggleSelect?(): void;
+  /** Its address for a browser tab (the host's `newTabLink`): the card is a real link to it. None: a button. */
+  href?: string | null;
 }
 
 /** An artifact's mark on a folder's page: Home page, or Not shared (left out of the folder's shares). */
@@ -820,7 +830,7 @@ function MoreButton({ artifact, t, menuOpen, onMenu, extra }: Pick<ItemProps, 'a
   );
 }
 
-function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark, selected = false, onSelect, onToggleSelect }: ItemProps) {
+function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark, selected = false, onSelect, onToggleSelect, href }: ItemProps) {
   const busy = opening === artifact.id;
   return (
     <li
@@ -833,20 +843,14 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
       {...dragOf(artifact, drag)}
       onContextMenu={(event) => onMenu(artifact, ...contextMenuAnchor(event))}
     >
-      <button
-        type="button"
+      <ItemLink
+        href={href}
         className="oa-card"
         disabled={opening !== null}
-        aria-busy={busy}
+        busy={busy}
         title={hint(artifact, conversation)}
-        onClick={(event) => {
-          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
-            event.preventDefault();
-            onSelect(event);
-            return;
-          }
-          onOpen(artifact);
-        }}
+        onOpen={() => onOpen(artifact)}
+        {...(onSelect ? { onSelect } : {})}
         data-type={artifact.type}
       >
         <span className="oa-preview-wrap" style={{ display: 'block', position: 'relative', width: '100%' }}>
@@ -872,7 +876,7 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
             </span>
           </span>
         </span>
-      </button>
+      </ItemLink>
       {onToggleSelect && (
         <button
           type="button"
@@ -895,7 +899,7 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
   );
 }
 
-function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark, selected = false, onSelect, onToggleSelect }: ItemProps) {
+function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark, selected = false, onSelect, onToggleSelect, href }: ItemProps) {
   const busy = opening === artifact.id;
   return (
     <li
@@ -908,20 +912,14 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
       {...dragOf(artifact, drag)}
       onContextMenu={(event) => onMenu(artifact, ...contextMenuAnchor(event))}
     >
-      <button
-        type="button"
+      <ItemLink
+        href={href}
         className="oa-row"
         disabled={opening !== null}
-        aria-busy={busy}
+        busy={busy}
         title={hint(artifact, conversation)}
-        onClick={(event) => {
-          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
-            event.preventDefault();
-            onSelect(event);
-            return;
-          }
-          onOpen(artifact);
-        }}
+        onOpen={() => onOpen(artifact)}
+        {...(onSelect ? { onSelect } : {})}
         data-type={artifact.type}
       >
         <span className="oa-glyph">{busy ? <span className="oa-spinner" /> : <TypeIcon type={artifact.type} />}</span>
@@ -938,7 +936,7 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
             </>
           )}
         </span>
-      </button>
+      </ItemLink>
       <div className="oa-row-tools">
         {onToggleSelect && (
           <button
@@ -992,7 +990,11 @@ function SharedMarks({ artifact, t }: { artifact: PageArtifact; t: Translate }) 
 
 type Popup =
   | { kind: 'filter'; anchor: HTMLElement }
-  | { kind: 'create'; anchor: HTMLElement }
+  /**
+   * The New menu: from the New button, or (with `folder`) from a right click or the menu key on the blank background
+   * of folder `folder`'s page, which makes things in that folder only.
+   */
+  | { kind: 'create'; anchor: HTMLElement; point?: MenuPoint; folder?: string }
   | { kind: 'actions'; anchor: HTMLElement; id: string; point?: MenuPoint }
   | { kind: 'folder'; anchor: HTMLElement; id: string; point?: MenuPoint };
 
@@ -1151,6 +1153,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const folderAt = usePage((s) => (hasFolders ? s.folder : null));
   const folderDialog = usePage((s) => s.folderDialog);
   const folderLinks = usePage((s) => s.folderLinks);
+  const newTabLink = usePage((s) => s.newTabLink);
   const folderShare = usePage((s) => s.folderShare);
   const moveConfirm = usePage((s) => s.moveConfirm);
   const localFolders = usePage((s) => s.localFolders);
@@ -1174,9 +1177,9 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     if (scroller.current) scroller.current.scrollTop = 0;
   }, [inSettings, folderAt]);
   const {
-    reload, watchEvents, watchThumbnails, setFilters, setQuery, setLayout, openDialog, closeDialog, open, create, pin, rename, copyLink, duplicate, copyArtifact, pasteArtifact, share, remove,
+    reload, watchEvents, watchThumbnails, setFilters, setQuery, setLayout, openDialog, closeDialog, open, create, createIn, pin, rename, copyLink, duplicate, copyArtifact, pasteArtifact, share, remove,
     openFolder, openFolderDialog, closeFolderDialog, createFolder, renameFolder, pinFolder, removeFolder, move, copyFolderLink, shareFolder, confirmMove, cancelMove,
-    describeFolder, setFolderHome, setFolderFollow, setExcluded, folderFromProject,
+    describeFolder, instructFolder, setFolderHome, setFolderFollow, setExcluded, folderFromProject,
     setSelected, clearSelection, toggleSelected, selectRange, selectAllVisible, openBulkDialog, closeBulkDialog, bulkPin, bulkMove, bulkRemove,
   } = usePage((s) => s);
   const hasNativeDuplicate = typeof api.duplicate === 'function';
@@ -1202,6 +1205,10 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const folderNow = useRef(folderAt);
   folderNow.current = folderAt;
   const popup = popupOn(held, folderAt);
+  // A menu of a folder's page left behind goes for good: back on that page, it does not show again.
+  useEffect(() => {
+    setHeld((before) => (before !== null && before.at !== folderAt ? null : before));
+  }, [folderAt]);
   const setPopup = useCallback((next: Popup | null | ((shown: Popup | null) => Popup | null)) => {
     setHeld((before) => {
       const value = typeof next === 'function' ? next(popupOn(before, folderNow.current)) : next;
@@ -1213,6 +1220,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   /** The New button, when its menu opened the import dialog; the keyboard goes back to it. */
   const importAnchor = useRef<HTMLElement | null>(null);
   const searchBox = useRef<HTMLInputElement>(null);
+  /** The heading's New button: a folder background's menu gives the keyboard back to it. */
+  const newButton = useRef<HTMLButtonElement>(null);
   const pageRef = useRef<HTMLElement>(null);
   const pasteTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pasteHandledRef = useRef(false);
@@ -1550,6 +1559,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       selected: selectedSet.has(key),
       onSelect: (event) => handleItemSelect(key, event),
       onToggleSelect: () => toggleSelected(key),
+      href: artifact.openable ? newTabLink({ kind: 'artifact', id: artifact.id }) : null,
     };
   };
 
@@ -1575,6 +1585,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       selected: selectedSet.has(key),
       onSelect: (event: ReactMouseEvent<HTMLElement>) => handleItemSelect(key, event),
       onToggleSelect: () => toggleSelected(key),
+      href: newTabLink({ kind: 'folder', id: folder.id }),
     };
     return layout === 'grid' ? <FolderCard {...props} cells={folderCells(folder.id, folders, artifacts, locale)} /> : <FolderRow {...props} />;
   };
@@ -1779,6 +1790,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           </button>
           {(newArtifacts || canImport || newFolders) && createButton && (
             <button
+              ref={newButton}
               type="button"
               className="oa-tool"
               aria-label={t('create.new')}
@@ -1801,6 +1813,19 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       )}
     </div>
   );
+
+  /** What the folder on screen's background menu offers (what it allows now), or null: no such menu. */
+  const background = inFolder && !inSettings && status === 'ready' ? backgroundCreate(current, { canCreate, hasFolders }) : null;
+  /** A right click (or the keyboard's menu key) on a folder's blank background: its New menu, for that folder. */
+  const onScrollerContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    // Only where the page has a New button (a host can leave it out): the menu is that button's, and gives it the focus back.
+    const anchor = newButton.current;
+    if (background === null || folderAt === null || anchor === null || !onBackground(event)) return;
+    if (dialog !== null || folderDialog !== null || importDialog !== null || bulkDialog !== null || moveConfirm !== null || changelogOpen || modalOpen()) return;
+    event.preventDefault();
+    const point = event.button === 2 || event.clientX !== 0 || event.clientY !== 0 ? { x: event.clientX, y: event.clientY } : undefined;
+    setPopup({ kind: 'create', anchor, ...(point ? { point } : {}), folder: folderAt });
+  };
 
   const onScrollerPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || event.isPrimary === false || event.pointerType === 'touch') return;
@@ -2040,6 +2065,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
         ref={scroller}
         {...(marqueeBox !== null ? { 'data-marquee': 'true' } : {})}
         onPointerDown={onScrollerPointerDown}
+        onContextMenu={onScrollerContextMenu}
         onClickCapture={(event) => {
           if (suppressNextClickRef.current) {
             suppressNextClickRef.current = false;
@@ -2087,6 +2113,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
                     {current.description}
                   </p>
                 )}
+                <FolderInstructions folder={current} folders={folders} t={t} />
+                <FolderHandoff folder={current} t={t} />
                 {localFolders && <FolderStrips folder={current} byId={index.byId} t={t} />}
               </>
             )
@@ -2238,7 +2266,30 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           {...(localFolders && newFolders ? { onFolderFromProject: (project: string) => void folderFromProject(project) } : {})}
         />
       )}
-      {popup?.kind === 'create' && (
+      {popup?.kind === 'create' && popup.folder !== undefined && background !== null && (
+        <CreateMenu
+          anchor={popup.anchor}
+          {...(popup.point ? { point: popup.point } : {})}
+          tiles={tiles}
+          canCreate={background.artifacts}
+          session={createSession}
+          canImport={false}
+          {...(background.folders ? { folder: 'in' as const } : {})}
+          t={t}
+          onClose={closePopup}
+          newFolder={() => {
+            dialogAnchor.current = popup.anchor;
+            setPopup(null);
+            openFolderDialog({ kind: 'new', parentId: popup.folder! });
+          }}
+          create={(type) => {
+            setPopup(null);
+            createIn(type, popup.folder!);
+          }}
+          importLink={() => {}}
+        />
+      )}
+      {popup?.kind === 'create' && popup.folder === undefined && (
         <CreateMenu
           anchor={popup.anchor}
           tiles={tiles}
@@ -2272,6 +2323,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           t={t}
           onClose={closePopup}
           extra={cardActions}
+          newTabHref={actionsFor.openable ? newTabLink({ kind: 'artifact', id: actionsFor.id }) : null}
           canDuplicate={canDuplicateArtifact(actionsFor)}
           canCopyArtifact={canCopyArtifactFor(actionsFor)}
           {...(inFolderActs(actionsFor) ? { inFolder: inFolderActs(actionsFor)! } : {})}
@@ -2366,6 +2418,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           t={t}
           pinToSidebar={pinToSidebar}
           links={folderLinks}
+          newTabHref={newTabLink({ kind: 'folder', id: folderFor.id })}
           share={folderShare}
           local={localFolders}
           pasteLabel={
@@ -2387,6 +2440,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
             } else if (what === 'share') shareFolder(folderFor);
             else if (what === 'rename') openFolderDialog({ kind: 'rename', id: folderFor.id });
             else if (what === 'describe') openFolderDialog({ kind: 'describe', id: folderFor.id });
+            else if (what === 'instruct') openFolderDialog({ kind: 'instruct', id: folderFor.id });
             else if (what === 'move') openFolderDialog({ kind: 'move', what: { kind: 'folder', id: folderFor.id } });
             else openFolderDialog({ kind: 'delete', id: folderFor.id });
           }}
@@ -2428,6 +2482,9 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           onClose={closeFolderDialog}
           onDelete={() => removeFolder(dialogFolder)}
         />
+      )}
+      {folderDialog?.kind === 'instruct' && dialogFolder && (
+        <FolderDescribeDialog folder={dialogFolder} what="instructions" t={t} returnFocus={dialogAnchor.current} onClose={closeFolderDialog} onSave={(text, opened) => instructFolder(opened, text)} />
       )}
       {folderDialog?.kind === 'describe' && dialogFolder && (
         <FolderDescribeDialog folder={dialogFolder} t={t} returnFocus={dialogAnchor.current} onClose={closeFolderDialog} onSave={(text) => describeFolder(dialogFolder, text)} />

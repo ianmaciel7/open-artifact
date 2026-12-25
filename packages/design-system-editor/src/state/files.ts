@@ -18,6 +18,7 @@
 
 import { create } from 'zustand';
 import { stripUsageBlock } from '@openartifactsai/design-system-core';
+import { strictMerge } from '../lib/merge.ts';
 
 /** The server's record of one file. */
 export interface ListedFile {
@@ -38,7 +39,10 @@ export interface FileChange {
 /** One undo step. */
 export interface HistoryEntry {
   changes: FileChange[];
-  /** Consecutive edits with the same key within {@link COALESCE_MS} merge into one step. */
+  /**
+   * Consecutive edits with the same key within {@link COALESCE_MS} merge into one step. A step left on top by an
+   * undo, or put back by a redo, takes no more edits (`at: 0`).
+   */
   key?: string;
   at: number;
 }
@@ -71,6 +75,12 @@ export interface AckFile {
   keep?: boolean;
 }
 
+/**
+ * What {@link FilesState.undoStep} and {@link FilesState.redoStep} did: `done`, `empty` (no step), or `conflict` (a
+ * change made elsewhere since touches the same part of a file the step changes; nothing was changed).
+ */
+export type StepResult = 'done' | 'empty' | 'conflict';
+
 /** Longest undo history kept. */
 const HISTORY_LIMIT = 200;
 /** Window in which same-key edits merge into one undo step, ms. */
@@ -99,7 +109,7 @@ export interface FilesState {
   title: string;
   readOnly: boolean;
   /** Why the page is read-only, when it is for a reason other than the viewer's role. */
-  readOnlyReason: 'off' | 'code' | 'index' | null;
+  readOnlyReason: 'off' | 'code' | 'index' | 'newer' | null;
   listing: Record<string, ListedFile>;
   server: Record<string, string>;
   texts: Record<string, string | null>;
@@ -119,8 +129,13 @@ export interface FilesState {
   fail(message: string): void;
   /** Edits one or more files as one undo step. */
   edit(changes: Record<string, string | null>, key?: string): void;
-  undoStep(): void;
-  redoStep(): void;
+  /**
+   * Reverts the newest step. Only the viewer's own change is reverted: when someone else changed the file since
+   * (the agent, another viewer), their change is kept (a three-way merge); when it overlaps the step, nothing changes.
+   */
+  undoStep(): StepResult;
+  /** Reapplies the newest undone step, keeping changes made elsewhere the same way as {@link undoStep}. */
+  redoStep(): StepResult;
   setSave(save: SaveState): void;
   /**
    * Records what the server now holds (after a read, a save or a remote
@@ -175,7 +190,13 @@ export const useFiles = create<FilesState>()((set, get) => ({
     const now = Date.now();
     const last = state.undo[state.undo.length - 1];
     let undo: HistoryEntry[];
-    if (key && last?.key === key && now - last.at < COALESCE_MS) {
+    // A change made elsewhere since the last edit (its `after` no longer the text) starts a step of its own, so that
+    // undoing the edit cannot take it back.
+    const continues = Boolean(last) && list.every((change) => {
+      const previous = last!.changes.find((c) => c.path === change.path);
+      return !previous || previous.after === change.before;
+    });
+    if (key && last?.key === key && now - last.at < COALESCE_MS && continues) {
       // Merge: keep the first `before` of each path.
       const merged = [...last.changes];
       for (const change of list) {
@@ -193,22 +214,25 @@ export const useFiles = create<FilesState>()((set, get) => ({
   undoStep() {
     const state = get();
     const entry = state.undo[state.undo.length - 1];
-    if (!entry || state.readOnly) return;
-    const texts = { ...state.texts };
-    for (const change of entry.changes) {
-      if (change.before === undefined) delete texts[change.path];
-      else texts[change.path] = change.before;
-    }
-    set({ texts, undo: state.undo.slice(0, -1), redo: [...state.redo, entry], edits: state.edits + 1 });
+    if (!entry || state.readOnly || state.preview !== null) return 'empty';
+    const planned = replay(state.texts, state.listing, entry.changes.map((change) => ({ path: change.path, from: change.after, to: change.before })));
+    if (!planned) return 'conflict';
+    // The step now on top takes no more edits: the next one starts a step of its own (`at: 0`), as after a redo.
+    const rest = state.undo.slice(0, -1);
+    const top = rest[rest.length - 1];
+    const undo = top ? [...rest.slice(0, -1), { ...top, at: 0 }] : rest;
+    set({ texts: planned.texts, undo, redo: [...state.redo, { ...entry, changes: planned.changes }], edits: state.edits + 1 });
+    return 'done';
   },
 
   redoStep() {
     const state = get();
     const entry = state.redo[state.redo.length - 1];
-    if (!entry || state.readOnly) return;
-    const texts = { ...state.texts };
-    for (const change of entry.changes) texts[change.path] = change.after;
-    set({ texts, redo: state.redo.slice(0, -1), undo: [...state.undo, { ...entry, at: 0 }], edits: state.edits + 1 });
+    if (!entry || state.readOnly || state.preview !== null) return 'empty';
+    const planned = replay(state.texts, state.listing, entry.changes.map((change) => ({ path: change.path, from: change.before, to: change.after })), true);
+    if (!planned) return 'conflict';
+    set({ texts: planned.texts, redo: state.redo.slice(0, -1), undo: [...state.undo, { ...entry, changes: planned.changes, at: 0 }], edits: state.edits + 1 });
+    return 'done';
   },
 
   setSave(save) {
@@ -232,7 +256,10 @@ export const useFiles = create<FilesState>()((set, get) => ({
       listing[path] = { hash, size: size ?? (typeof text === 'string' ? new TextEncoder().encode(text).length : state.listing[path]?.size ?? 0) };
       if (typeof text === 'string') {
         server[path] = text;
-        if (adopt || clean || texts[path] === undefined) texts[path] = fromDisk(path, text);
+        if (adopt || clean || (!keep && texts[path] === undefined)) texts[path] = fromDisk(path, text);
+        // Undo removed a new file while its save was on the way. Now that it is on the server,
+        // retain the viewer's absence as a deletion to save, rather than bringing the file back.
+        else if (keep && texts[path] === undefined) texts[path] = null;
       }
     }
     set({ listing, server, texts });
@@ -253,6 +280,44 @@ export const useFiles = create<FilesState>()((set, get) => ({
     set({ reading: next });
   },
 }));
+
+/** One file of an undo or redo: the step takes it from `from` to `to`. */
+interface Move {
+  path: string;
+  from: string | null | undefined;
+  to: string | null | undefined;
+}
+
+/**
+ * Plans an undo or redo of every file of a step before any is changed. A file still as the step left it takes `to`;
+ * a file changed elsewhere since gets the step's own change reverted on top of the other change (three-way, with
+ * `from` as the base); when that cannot be done cleanly the whole step is refused (`null`).
+ *
+ * The step is returned rebased on what the files hold now, always oriented as the original edit (`before`: the text
+ * before the edit, `after`: the text it leaves), so that the opposite move later starts from these texts; `forward`
+ * says the moves redo the step rather than undo it.
+ */
+function replay(current: Record<string, string | null>, listing: Readonly<Record<string, ListedFile>>, moves: Move[], forward = false): { texts: Record<string, string | null>; changes: FileChange[] } | null {
+  const texts = { ...current };
+  const changes: FileChange[] = [];
+  for (const { path, from, to } of moves) {
+    const now = Object.hasOwn(current, path) ? current[path] : undefined;
+    let next: string | null | undefined;
+    if (now === from || (now == null && from == null)) next = to;
+    else if (typeof now === 'string' && typeof from === 'string' && typeof to === 'string') {
+      const merged = strictMerge(path, from, to, now);
+      if (merged === null) return null;
+      next = merged;
+    } else return null;
+    // Undoing a saved creation must still be a deletion to save. For a file not on the server,
+    // leave it absent rather than making a deletion that could take a later remote creation.
+    if (next === undefined && !(path in listing)) delete texts[path];
+    else texts[path] = next ?? null;
+    // An undo records the step for redo as it was (before → after); a redo records it again the same way for undo.
+    changes.push(forward ? { path, before: now ?? null, after: next ?? null } : { path, before: next, after: now ?? null });
+  }
+  return { texts, changes };
+}
 
 /** Paths whose working copy differs from the server (excluding generated files). */
 export function dirtyPaths(state: Pick<FilesState, 'texts' | 'server' | 'listing'>): string[] {

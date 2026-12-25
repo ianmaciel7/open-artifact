@@ -10,13 +10,13 @@ describe('the Shell export formats', () => {
 
   const widths = ['png:w390', 'png:w768', 'png:w1024', 'png:w1280', 'png:w1440', 'png:w1920'];
 
-  it('declares PNG, JPEG, PDF and HTML, each for the selected artboard, the whole page or the canvas', () => {
+  it('declares PNG, JPEG, PDF, SVG and HTML, each for the selected artboard, the whole page or the canvas', () => {
     const formats = exportFormats(scene());
     assert.deepEqual(
       formats.map((f) => f.format),
-      ['png', 'jpeg', 'pdf', 'html'],
+      ['png', 'jpeg', 'pdf', 'svg', 'html'],
     );
-    assert.deepEqual(entries(formats), ['png:current', 'png:current2x', ...widths, 'png:all', 'jpeg:current', 'jpeg:current2x', 'pdf:current', 'pdf:all', 'html:current', 'html:single', 'html:figma', 'html:standalone', 'html:figmapage', 'html:canvas']);
+    assert.deepEqual(entries(formats), ['png:current', 'png:current2x', ...widths, 'png:all', 'jpeg:current', 'jpeg:current2x', 'pdf:current', 'pdf:all', 'svg:current', 'html:current', 'html:single', 'html:figma', 'html:standalone', 'html:figmapage', 'html:canvas']);
     assert.ok(formats.length <= 8);
     // What the Shell accepts: at most 8 formats, ids it parses, labels it shows.
     for (const f of formats) {
@@ -35,6 +35,7 @@ describe('the Shell export formats', () => {
       'jpeg:current2x (off)',
       'pdf:current (off)',
       'pdf:all',
+      'svg:current (off)',
       'html:current (off)',
       'html:single (off)',
       'html:figma (off)',
@@ -45,6 +46,15 @@ describe('the Shell export formats', () => {
     assert.deepEqual(entries(exportFormats(scene({ artboard: null, pageArtboards: 0 }))).filter((e) => !e.endsWith('(off)')), ['html:canvas']);
     assert.deepEqual(entries(exportFormats(scene({ artboard: null, pageArtboards: 0, canvasArtboards: 0 }))).filter((e) => !e.endsWith('(off)')), []);
     assert.deepEqual(entries(exportFormats(scene({ artboard: { ...board, png: [true, false] } }))).slice(0, 2), ['png:current', 'png:current2x (off)']);
+  });
+
+  it('offers the selected artboard as an SVG file, and the selected element when there is one', () => {
+    const one = scene({ artboard: { ...board, element: true } });
+    assert.deepEqual(entries(exportFormats(one)).filter((e) => e.startsWith('svg:')), ['svg:current', 'svg:element']);
+    assert.deepEqual(exportJob(one, 'svg', 'current'), { kind: 'svg', path: board.path, element: false });
+    assert.deepEqual(exportJob(one, 'svg', 'element'), { kind: 'svg', path: board.path, element: true });
+    assert.equal(exportJob(scene(), 'svg', 'element'), null);
+    assert.equal(exportJob(scene({ artboard: null }), 'svg', 'current'), null);
   });
 
   it('maps each entry to its export, and refuses what is not offered now', () => {

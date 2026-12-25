@@ -323,5 +323,8 @@ An artifact records the `uid` of the type it was made with (`typeUid` in `.artif
 package's address or file name). It opens only with a type of that uid, so a different type that happens to have the
 same id never opens it. When this computer has no such type, `import` answers `type_missing` with the type's id, uid
 and where it came from: install that type, then import again. The zip is checked like a package before anything is
-written, and nothing in it is run.
+written, and nothing in it is run. The export refuses a folder that would make a zip no import takes: two file names
+that differ only in case or Unicode form (`Logo.svg` and `logo.svg`), or a file named like a folder. It names both
+files (the download answers 409 `conflict`, on this computer and on a self-hosted Node or Cloudflare site alike) and
+writes nothing; rename one and export again.
 
