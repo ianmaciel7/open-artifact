@@ -130,10 +130,15 @@ export function pluginVersion(file, text) {
 /** Stage the copy, and verify the bytes that can be committed. The working tree might have changed while Git's
  * cached stat information still says a file is unchanged. Never push a branch or tag after an inconsistent stage. */
 export function publishStagedPlugin(git, work, { app, runtime, manifest, version, tag, branch, dryRun, log }) {
-  // A cloned index may still report the old stat information after a same-size replacement. Force a fresh
-  // content pass for its tracked files, then stage additions and deletions normally. New repositories have no index.
-  if (git(['ls-files', '-z'], work).stdout) git(['add', '--renormalize', '.'], work);
+  // A cloned index may still report the old stat information after a same-size replacement. Stage the additions
+  // and removals, then force a fresh content pass for its tracked files. New repositories have no tracked files.
+  const hadTracked = git(['ls-files', '-z'], work).stdout.length > 0;
   git(['add', '-A'], work);
+  if (hadTracked) {
+    // Stage removals first: renormalizing a deleted path would fail with an unable-to-stat error.
+    git(['add', '--renormalize', '.'], work);
+    git(['add', '-A'], work);
+  }
   for (const file of [runtime, manifest]) {
     const staged = pluginVersion(file, git(['show', ':' + file], work).stdout);
     if (staged !== version) throw new Error(`${app}'s staged ${file} does not declare ${version}: refusing to publish ${tag}`);

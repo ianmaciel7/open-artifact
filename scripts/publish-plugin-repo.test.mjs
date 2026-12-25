@@ -150,7 +150,7 @@ test('the whole staged publication refuses a stale runtime or manifest before an
   assert.ok(!yaml.calls.some(([verb]) => ['commit', 'push', 'tag'].includes(verb)));
   const current = simulate({ [runtime]: good, 'plugin.json': good });
   current.execute();
-  assert.deepEqual(current.calls.slice(0, 3), [['ls-files', '-z'], ['add', '--renormalize', '.'], ['add', '-A']]);
+  assert.deepEqual(current.calls.slice(0, 4), [['ls-files', '-z'], ['add', '-A'], ['add', '--renormalize', '.'], ['add', '-A']]);
   assert.deepEqual(current.calls.filter(([verb]) => verb === 'push'), [['push', 'origin', 'main'], ['push', 'origin', 'v1.3.0']]);
   const dry = simulate({ [runtime]: good, 'plugin.json': good }, { dryRun: true });
   dry.execute();
