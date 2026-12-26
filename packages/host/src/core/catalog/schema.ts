@@ -589,6 +589,18 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE TABLE artifact_chat_wake_subscriptions (id TEXT PRIMARY KEY, token_id TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL, url TEXT NOT NULL, secret_enc TEXT NOT NULL, expires_at TEXT NOT NULL, verified_at TEXT NOT NULL)',
     ],
   },
+  {
+    // 30 and 31 are taken by changes under review (site tasks, chat pictures).
+    version: 32,
+    name: 'projects',
+    // A project (`projects.ts` in the protocol): a record of its own that points at the top-level folder its owner
+    // marked, one a folder (`folder_id` unique). `archived_at` set: archived, kept. A new table: an earlier release does
+    // not know it and changes no row of it. Should one delete the folder of a project, the row is left behind and reads
+    // as no project (no folder id is used twice).
+    statements: [
+      'CREATE TABLE projects (id TEXT PRIMARY KEY, folder_id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, view TEXT NOT NULL, created_by TEXT NOT NULL, etag INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT)',
+    ],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

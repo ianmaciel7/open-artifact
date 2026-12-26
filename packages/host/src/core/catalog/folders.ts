@@ -15,6 +15,7 @@
 
 import type { GrantSubjectKind, ShareRole, SqlStatement, SqlValue } from '../types.ts';
 import { randomBytes } from '../crypto.ts';
+import { PROJECT_KIND_DEFAULT, PROJECT_VIEW_DEFAULT, projectKind, projectView, type ProjectKind, type ProjectView } from '@openartifactsai/protocol';
 
 /** Who may open a folder besides its shares: nobody else (`restricted`), or whoever opens one of its links (`link`). */
 export type FolderAccess = 'restricted' | 'link';
@@ -277,3 +278,43 @@ function newId(prefix: string, now: Date): string {
   for (const byte of randomBytes(8)) hex += byte.toString(16).padStart(2, '0');
   return `${prefix}${time}${hex}`;
 }
+
+// ---------------------------------------------------------------------------
+// Projects (migration 32)
+
+/** A project as the catalog keeps it: the record that points at the top-level folder its owner marked. */
+export interface ProjectRecord {
+  id: string;
+  folderId: string;
+  kind: ProjectKind;
+  view: ProjectView;
+  createdBy: string;
+  etag: number;
+  createdAt: string;
+  updatedAt: string;
+  /** Set while archived. */
+  archivedAt: string | null;
+}
+export interface ProjectDbRow {
+  id: string;
+  folder_id: string;
+  kind: string;
+  view: string;
+  created_by: string;
+  etag: number;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+}
+/** A stored kind or view this release does not know (a later one wrote it) reads as the default. */
+export const toProject = (r: ProjectDbRow): ProjectRecord => ({
+  id: r.id,
+  folderId: r.folder_id,
+  kind: projectKind(r.kind) ?? PROJECT_KIND_DEFAULT,
+  view: projectView(r.view) ?? PROJECT_VIEW_DEFAULT,
+  createdBy: r.created_by,
+  etag: Number(r.etag),
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+  archivedAt: r.archived_at ?? null,
+});

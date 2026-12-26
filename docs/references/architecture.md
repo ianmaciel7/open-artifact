@@ -721,7 +721,14 @@ at a file that exists in this repository.
   `folder_note_stale` with the note there now. The author, app and time come from the token and the clock. MCP
   `ArtifactFolders` (`set_note`, `list_notes`, `read`) and the Link's `folder.note` (`hello.features.folderNotes`, the
   `link` scope: it changes nobody's access) share it; the daemon's `folders.note` relays `open-artifacts folder note`.
-  `plainCredential` (protocol `credentials.ts`) refuses a text that plainly holds a token or private key. Both routers register all of it
+  `plainCredential` (protocol `credentials.ts`) refuses a text that plainly holds a token or private key. **Projects**
+  (migration 32's `projects`, protocol `projects.ts`, storage only so far: no route, tool or page reads it yet): a record of
+  its own that points at a top-level folder its owner marked (`folder_id` unique), with a kind, the view its work list
+  opens in, an `etag` and `archived_at`. `Catalog.markProject` is idempotent and writes only for the folder's own owner
+  (`INSERT … SELECT … FROM folders … ON CONFLICT DO NOTHING`, so of two marks at once one project is made);
+  `archiveProject` keeps it, `removeProject` takes the mark off, `listProjectsOf` lists a person's across their folders. A
+  folder that is a project is neither deleted (`deleteFolder`, `deleteEmptyPrivateFolder`) nor moved under another
+  (`moveFolder`): `folder_is_project`. A mark changes no folder row and grants nothing. Both routers register all of it
   (`app/routes.ts`, `packages/host-cloudflare/src/site.ts`, `AGENT_ROUTES` in `host-cloudflare/src/agents.ts`). The site's home page is
   the library page: `SiteHome` (`packages/shell/src/home/components/SiteHome.tsx`) mounts the whole `ArtifactsPage` on
   `siteApi` (the page's routes over the Library API, `site-library.ts`) and `siteHost` (opening, `folderLink`, `shareFolder`),

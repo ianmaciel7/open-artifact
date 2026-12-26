@@ -16,6 +16,11 @@
 import {
   ARTIFACT_ID,
   FOLDER_ERRORS,
+  PROJECT_ERRORS,
+  PROJECT_KIND_DEFAULT,
+  PROJECT_VIEW_DEFAULT,
+  type ProjectKind,
+  type ProjectView,
   FOLDER_LIMITS,
   FOLDER_NOTES_KEPT,
   NO_FOLDER_NOTE,
@@ -89,6 +94,9 @@ import {
   type FolderNoteRow,
   type FolderRow,
   type ListedFolder,
+  type ProjectDbRow,
+  type ProjectRecord,
+  toProject,
 } from './folders.ts';
 import { migrate } from './schema.ts';
 
@@ -503,9 +511,19 @@ function moveRefusedMessage(refusal: string, limits: FolderLimits): string {
   }
 }
 
+/** A project write refused: 404 for none, 409 for the rest. */
+function projectRefused(code: string, message: string, current?: unknown): Error {
+  return httpError(code, message, { status: code === PROJECT_ERRORS.notFound ? 404 : 409, ...(current !== undefined ? { current } : {}) });
+}
+
 /** Whether a request's `etag` (a string, or a number from a careless caller) is not the folder's. */
 function staleEtag(folder: FolderRow, etag: unknown): boolean {
   return etag !== undefined && etag !== null && String(etag) !== String(folder.etag);
+}
+
+/** The same for a project's `etag`. */
+function staleProject(project: ProjectRecord, etag: unknown): boolean {
+  return etag !== undefined && etag !== null && String(etag) !== String(project.etag);
 }
 
 /** A folder's parent in its tree, or `null` at the top level or when the parent is gone (or is itself). */
@@ -1586,6 +1604,106 @@ export class Catalog {
     return new Set(rows.map((r) => r.folder_id));
   }
 
+  // Projects (migration 32, `projects.ts` in the protocol). A project is a record that points at a top-level folder of
+  // its owner's tree; only that owner writes it (the caller passes who asks, and a folder that is not theirs answers
+  // as one that is not there). Who may read it is the caller's to check (`authz/projects.ts`).
+
+  /** The project a folder is, archived or not; undefined for a folder that is none, or that is gone. */
+  async getProject(folderId: string): Promise<ProjectRecord | undefined> {
+    const row = await this.driver.get<ProjectDbRow>('SELECT p.* FROM projects p JOIN folders f ON f.id = p.folder_id WHERE p.folder_id = ?', [folderId]);
+    return row && toProject(row);
+  }
+
+  /** The projects among these folders, by folder id (one query; folders that are none are absent). */
+  async getProjects(folderIds: readonly string[]): Promise<Map<string, ProjectRecord>> {
+    const found = new Map<string, ProjectRecord>();
+    for (let i = 0; i < folderIds.length; i += 50) {
+      const part = folderIds.slice(i, i + 50);
+      const rows = await this.driver.all<ProjectDbRow>(`SELECT p.* FROM projects p JOIN folders f ON f.id = p.folder_id WHERE p.folder_id IN (${part.map(() => '?').join(', ')})`, [...part]);
+      for (const row of rows) found.set(row.folder_id, toProject(row));
+    }
+    return found;
+  }
+
+  /** Every project among `owner`'s own folders, archived ones too, oldest first: the level above one project. */
+  async listProjectsOf(owner: string): Promise<ProjectRecord[]> {
+    const rows = await this.driver.all<ProjectDbRow>('SELECT p.* FROM projects p JOIN folders f ON f.id = p.folder_id WHERE f.owner_user = ? ORDER BY p.created_at, p.id', [owner]);
+    return rows.map(toProject);
+  }
+
+  /**
+   * Marks a top-level folder of `owner`'s as a project, or changes the kind and view of the one it is (an archived one
+   * is taken out of the archive). Idempotent: marking again with the same kind and view writes nothing. With `etag`,
+   * refused (`project_stale`) when the project has changed since. A folder under another is refused
+   * (`project_not_top_level`); so is one that is not `owner`'s (`folder_not_found`). Grants nothing.
+   */
+  async markProject(input: { folderId: string; owner: string; kind?: ProjectKind; view?: ProjectView; etag?: unknown }): Promise<ProjectRecord> {
+    const folder = await this.#ownFolder(input.folderId, input.owner);
+    const tree = await this.listFoldersOf(folder.ownerUser);
+    if (parentIn(new Map(tree.map((f) => [f.id, f])), folder) !== null) throw projectRefused(PROJECT_ERRORS.notTopLevel, 'Only a folder at the top level is a project.');
+    const now = this.#iso();
+    const existing = await this.getProject(folder.id);
+    if (!existing) {
+      // `SELECT … FROM folders`: no project of a folder deleted or handed over since the read above. `ON CONFLICT`:
+      // of two marks at once one makes the project, and the other reads it below.
+      await this.driver.run(
+        `INSERT INTO projects (id, folder_id, kind, view, created_by, etag, created_at, updated_at, archived_at)
+         SELECT ?, f.id, ?, ?, ?, 1, ?, ?, NULL FROM folders f WHERE f.id = ? AND f.owner_user = ?
+         ON CONFLICT (folder_id) DO NOTHING`,
+        [randomId('prj'), input.kind ?? PROJECT_KIND_DEFAULT, input.view ?? PROJECT_VIEW_DEFAULT, input.owner, now, now, folder.id, input.owner],
+      );
+      const made = await this.getProject(folder.id);
+      if (!made) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(input.folderId)}.`);
+      return made;
+    }
+    if (staleProject(existing, input.etag)) throw projectRefused(PROJECT_ERRORS.stale, 'The project has changed since it was read.', existing.etag);
+    const kind = input.kind ?? existing.kind;
+    const view = input.view ?? existing.view;
+    if (kind === existing.kind && view === existing.view && existing.archivedAt === null) return existing;
+    return this.#writeProject(existing, 'UPDATE projects SET kind = ?, view = ?, archived_at = NULL, etag = etag + 1, updated_at = ? WHERE id = ? AND etag = ?', [kind, view, now]);
+  }
+
+  /** Archives the project `owner`'s folder is: kept and read as before. Archiving an archived one writes nothing. */
+  async archiveProject(folderId: string, owner: string, options: { etag?: unknown } = {}): Promise<ProjectRecord> {
+    const existing = await this.#ownProject(folderId, owner, options.etag);
+    if (existing.archivedAt !== null) return existing;
+    const now = this.#iso();
+    return this.#writeProject(existing, 'UPDATE projects SET archived_at = ?, etag = etag + 1, updated_at = ? WHERE id = ? AND etag = ?', [now, now]);
+  }
+
+  /**
+   * Takes the project mark off `owner`'s folder; the folder and all in it stay. Nothing hangs from a project yet: what
+   * comes to (tasks, memory, conversations) has this refuse while it holds any.
+   */
+  async removeProject(folderId: string, owner: string, options: { etag?: unknown } = {}): Promise<void> {
+    const existing = await this.#ownProject(folderId, owner, options.etag);
+    const { changes } = await this.driver.run('DELETE FROM projects WHERE id = ? AND etag = ?', [existing.id, existing.etag]);
+    if (changes === 0) throw projectRefused(PROJECT_ERRORS.stale, 'The project has changed since it was read.');
+  }
+
+  async #ownFolder(folderId: string, owner: string): Promise<FolderRow> {
+    const folder = await this.getFolder(folderId);
+    if (!folder || folder.ownerUser !== owner) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(folderId)}.`);
+    return folder;
+  }
+
+  async #ownProject(folderId: string, owner: string, etag: unknown): Promise<ProjectRecord> {
+    const folder = await this.#ownFolder(folderId, owner);
+    const existing = await this.getProject(folder.id);
+    if (!existing) throw projectRefused(PROJECT_ERRORS.notFound, 'That folder is not a project.');
+    if (staleProject(existing, etag)) throw projectRefused(PROJECT_ERRORS.stale, 'The project has changed since it was read.', existing.etag);
+    return existing;
+  }
+
+  /** `AND etag = ?`: a write that came in since the read makes this one stale rather than lost. */
+  async #writeProject(existing: ProjectRecord, sql: string, params: SqlValue[]): Promise<ProjectRecord> {
+    const { changes } = await this.driver.run(sql, [...params, existing.id, existing.etag]);
+    const now = await this.getProject(existing.folderId);
+    if (!now) throw projectRefused(PROJECT_ERRORS.notFound, 'That folder is not a project.');
+    if (changes === 0) throw projectRefused(PROJECT_ERRORS.stale, 'The project has changed since it was read.', now.etag);
+    return now;
+  }
+
   /**
    * Deletes a folder with its shares, links, link members, pins and hand-off notes. Without `contents`, only one that holds no folder
    * and no artifact outside the trash (`folder_not_empty`); with `'up'`, its folders and artifacts go to its parent
@@ -1597,6 +1715,7 @@ export class Catalog {
     const folder = await this.getFolder(id);
     if (!folder) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
     if (staleEtag(folder, options.etag)) throw folderStale(folder);
+    if (await this.getProject(id)) throw projectRefused(PROJECT_ERRORS.folderIsProject, 'This folder is a project: archive the project, or take the mark off first.');
     const tree = await this.listFoldersOf(folder.ownerUser);
     const byId = new Map(tree.map((f) => [f.id, f]));
     const parent = parentIn(byId, folder);
@@ -1637,8 +1756,9 @@ export class Catalog {
       AND NOT EXISTS (SELECT 1 FROM artifacts WHERE folder_id = ?)
       AND NOT EXISTS (SELECT 1 FROM folder_links WHERE folder_id = ?)
       AND NOT EXISTS (SELECT 1 FROM folder_guests WHERE folder_id = ?)
-      AND NOT EXISTS (SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted' OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id))`, [id, id, owner, etag, id, id, id, id, owner]);
-    if (deleted.changes !== 1) throw httpError('conflict', 'The folder is not empty, is linked/shared, or changed. Nothing was deleted.', { status: 409 });
+      AND NOT EXISTS (SELECT 1 FROM projects WHERE folder_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted' OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id))`, [id, id, owner, etag, id, id, id, id, id, owner]);
+    if (deleted.changes !== 1) throw httpError('conflict', 'The folder is not empty, is linked/shared, is a project, or changed. Nothing was deleted.', { status: 409 });
     await this.driver.batch(['folder_pins', 'folder_notes'].map((table) => ({ sql: `DELETE FROM ${table} WHERE folder_id = ?`, params: [id] })));
   }
 
@@ -1658,6 +1778,7 @@ export class Catalog {
     const current = parentIn(new Map(tree.map((f) => [f.id, f])), folder);
     if (options.from !== undefined && options.from !== current) throw movedElsewhere(current);
     if (target && target.ownerUser !== folder.ownerUser) throw folderRefused(FOLDER_ERRORS.closed, "Someone else's folder takes no folder.");
+    if (to !== null && to !== current && (await this.getProject(id))) throw projectRefused(PROJECT_ERRORS.folderIsProject, 'This folder is a project, and a project stays at the top level: take the mark off first.');
     const refusal = moveRefusal(tree, limits, { kind: 'folder', id }, to);
     if (refusal === 'here') return { folder, moved: false, affected: [] };
     if (refusal) throw folderRefused(MOVE_REFUSAL_ERRORS[refusal], moveRefusedMessage(refusal, limits));
