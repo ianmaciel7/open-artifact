@@ -11,7 +11,7 @@
  */
 
 import { Lock } from 'lucide-react';
-import { boardReviewState, expandNotesToGroups, groupItems, isLockedObject, unionRect, type Canvas as CanvasDoc, type Rect } from '@openartifactsai/design-core';
+import { expandNotesToGroups, groupItems, isLockedObject, unionRect, type Canvas as CanvasDoc, type Rect } from '@openartifactsai/design-core';
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { parseDcDocument, tweakEntries, type BoardRect } from '@openartifactsai/dc';
 import { cn, isComposingKey } from '@openartifactsai/ui';
@@ -28,7 +28,7 @@ import { reviewMark } from '../lib/board-review.ts';
 import { isPathNote, noteBounds } from '../lib/notes.ts';
 import { measureLines, rectWithin } from '../lib/measure.ts';
 import { noteRect } from '../lib/scene.ts';
-import { boardChromeBox, projectBox } from '../lib/overlay.ts';
+import { boardChromeBox, boardReviewBadgeState, projectBox } from '../lib/overlay.ts';
 import type { Handle } from './Canvas.tsx';
 import { LayoutGuides } from './LayoutGuides.tsx';
 import { HoverLink } from './HoverLink.tsx';
@@ -232,8 +232,8 @@ function BoardChrome({ boards, renamingBoard, onRenameDone }: Omit<OverlayProps,
               ) : (
                 <span className={cn('min-w-0 flex-1 truncate', selected ? 'text-accent' : 'text-fg-muted')}>{name}</span>
               )}
-              {/* Until its file has loaded, an approval can't be told from a change: no mark yet. */}
-              {(path === renamingBoard && !readOnly) || sources[path]?.source == null ? null : <ReviewMark state={boardReviewState(entry, sources[path]!.source)} />}
+              {/* Ready is a canvas-only status; an approval still needs its source to be shown. */}
+              {path === renamingBoard && !readOnly ? null : <ReviewMark state={boardReviewBadgeState(entry, sources[path]?.source)} />}
               {path === renamingBoard && !readOnly ? null : <BoardActions path={path} entry={entry} title={name} problem={problem && closed ? problem : null} tweakable={tweakable.has(path)} />}
             </div>
             {/* Under the artboard, and under its size label while it is the only thing selected. */}
