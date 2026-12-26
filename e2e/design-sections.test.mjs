@@ -245,3 +245,67 @@ it('Design sections render on their own page without intercepting artboards', { 
     await server.stop();
   }
 });
+
+it('Design inline section rename leaves the adjacent artboard clickable', { timeout: 60000, skip: !findChrome() }, async () => {
+  const root = tmpDir('section-clearance');
+  copyFixture('design', root);
+  const file = path.join(root, 'project/canvas.json');
+  const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const canvas = read();
+  // The short title fits in the gutter at both scales, but a 160px input would reach the board.
+  canvas.boards['Main.dc.html'] = { x: 0, y: 0, w: 400, h: 360 };
+  canvas.sections = { v: 1, items: {
+    near: { title: 'A', x: -120, y: 160, w: 400, h: 160 },
+    far: { title: 'B', x: -120, y: -40, w: 400, h: 120 },
+  } };
+  fs.writeFileSync(file, JSON.stringify(canvas));
+  const browser = await launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
+  const server = createTypeServer({ assetsDir: path.join(repoRoot, 'dist/server'), idleMs: 0, secret: 'section-clearance', lanAddresses: () => [] });
+  try {
+    await server.listen();
+    const opened = await server.open({ root, type: 'design' });
+    const url = new URL('index.html', opened.url);
+    url.searchParams.set('open_artifacts_engine', 'off');
+    const board = `document.querySelector('div[data-board="Main.dc.html"]')`;
+    const page = await browser.load(String(url), { ready: board });
+    try {
+      const start = async id => {
+        const handle = `document.querySelector('[data-section-handle="${id}"]:not([data-section-resize])')`;
+        const input = `document.querySelector('[data-section-title-input="${id}"]')`;
+        await clickOn(page, handle);
+        await page.press('Enter');
+        assert.ok(await page.waitFor(`document.activeElement === ${input}`));
+        return input;
+      };
+      for (const zoom of [1, 0.5]) {
+        await clickOn(page, `document.querySelector('button[aria-label^="Zoom "]')`);
+        await clickOn(page, `[...document.querySelectorAll('[role^="menuitem"]')].find(el => el.textContent.trim().startsWith('${zoom * 100}%'))`);
+        assert.ok(await page.waitFor(`Math.abs(${board}.getBoundingClientRect().width - ${400 * zoom}) < 1`));
+        const far = await start('far');
+        assert.equal(await page.evaluate(`${far}.getBoundingClientRect().width`), 160);
+        await page.type('Discard');
+        await page.press('Escape');
+        assert.ok(await page.waitFor(`!${far}`));
+
+        const near = await start('near');
+        await page.type('New');
+        const { y } = await middleOf(page, near);
+        const x = await page.evaluate(`${board}.getBoundingClientRect().left + 12`);
+        const hit = await page.evaluate(`document.elementFromPoint(${x}, ${y})?.closest('[data-board]')?.dataset.board`);
+        await page.click(x, y);
+        assert.equal(hit, 'Main.dc.html', `artboard hit during rename at zoom ${zoom}`);
+        assert.ok(await page.waitFor(`!${near}`));
+        assert.ok(await until(() => read().sections.items.near.title === 'New', 10000));
+        assert.equal(read().sections.items.far.title, 'B', 'Escape discarded the distant edit');
+        await page.evaluate(`document.querySelector('[data-canvas-surface]').focus()`);
+        await page.press('z', { ctrl: true });
+        assert.ok(await until(() => read().sections.items.near.title === 'A', 10000), 'one undo restores the title');
+        assert.deepEqual(read().boards, canvas.boards);
+      }
+      assert.deepEqual(page.problems, []);
+    } finally { await page.close(); }
+  } finally {
+    await browser.close();
+    await server.stop();
+  }
+});
