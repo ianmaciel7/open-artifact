@@ -172,6 +172,14 @@ the owner, a member or a collaborator opens an issue, or by hand for any issue n
 (`.github/workflows/pr-linked-issue.yml`) is a read-only check that fails their pull requests that are linked to no issue.
 Forks, Dependabot, other authors and unlinked pull requests opened before `RULE_START` (in that file) pass with a notice.
 
+Sensitive change reviewed (`.github/workflows/pr-sensitive-review.yml`) fails a pull request that changes a sensitive
+path (the list is in that file and in `AGENTS.md`, "Sensitive changes") until a review of its latest commit carries a
+line `Sensitive review by <who>: <what was checked>`. It applies to every pull request, forks and Dependabot included.
+It runs on `pull_request_target`, so the workflow and its list come from the base branch and a pull request cannot
+loosen the check that judges it; in exchange the file must stay read-only, with no checkout and no step that runs code
+from the pull request, which `scripts/pr-sensitive-review.test.mjs` asserts. A change to the check takes effect once it
+is on `main`. The check cannot verify who wrote the review: it records that a second look happened and on which commit.
+
 #### Tests that also run on Windows
 
 The unit tests pass on Windows, and a new test has to as well. What usually breaks one there:
