@@ -190,6 +190,9 @@ function arm(win: PrebootWindow): void {
   let failed = false;
   let done = false;
   let visibleMs = 0;
+  const now = () => typeof win.performance?.now === 'function' ? win.performance.now() : Date.now();
+  let last = now();
+  let wasVisible = win.document.visibilityState !== 'hidden';
   const fail = (): void => {
     if (done || failed) return;
     failed = true;
@@ -199,11 +202,17 @@ function arm(win: PrebootWindow): void {
     if (isAppAsset(event.target)) fail();
   };
   win.addEventListener('error', onError, true);
-  const timer = win.setInterval(() => {
-    if (win.document.visibilityState === 'hidden') return;
-    visibleMs += WATCHDOG_TICK_MS;
-    if (visibleMs >= WATCHDOG_MS) fail();
-  }, WATCHDOG_TICK_MS);
+  // Count elapsed visible time, not the number of timer callbacks. A busy
+  // foreground tab can skip many ticks; hide/show transitions preserve fractions of a tick.
+  const follow = (): void => {
+    const at = now();
+    if (wasVisible) visibleMs += Math.max(0, at - last);
+    last = at;
+    wasVisible = win.document.visibilityState !== 'hidden';
+    if (wasVisible && visibleMs >= WATCHDOG_MS) fail();
+  };
+  win.document.addEventListener('visibilitychange', follow);
+  const timer = win.setInterval(follow, WATCHDOG_TICK_MS);
   win[WATCHDOG_GLOBAL] = {
     get failed() {
       return failed;
@@ -212,6 +221,7 @@ function arm(win: PrebootWindow): void {
       if (done) return;
       done = true;
       win.removeEventListener('error', onError, true);
+      win.document.removeEventListener('visibilitychange', follow);
       win.clearInterval(timer);
       if (!failed) return;
       failed = false;

@@ -8,10 +8,16 @@ them in markup.
 
 Creating's step 1 in `SKILL.md` settles which system a canvas uses, and when a question may still be asked. Then:
 
-To use a system, read its `project/README.md` (not its page) and its `project/tokens.json` in ONE
-message; a file that isn't found doesn't exist. No README: `project/tokens.json` alone. Neither there: say so,
-your own look. Apart from `tokens.json`, don't hunt for files the README doesn't name. Got only part of the
-README? Read the rest, its end above all. Use its files as its README says. Questions the README sets the person
+To use a system, first read the canvas's `project/canvas.json` to check its `designSystems` list. If a record for
+that system is already there (its `namespace` with `artifact` naming this same system) and this is not an
+explicit Update/Sync asked for by the person, use the installed copy as it is: read its `project/ds/<folder>/README.md`
+and `project/ds/<folder>/tokens.json` (and any card or asset it names under `project/ds/<folder>/`), never from the
+source system (`<its root>/project/…`). If the installed copy lacks a file you need, say so and offer to sync
+instead of reading it from the source. If the record is ambiguous or another system holds that `namespace`, stop
+and ask. Only for a new install or an explicit Update/Sync, read the source system's `project/README.md` (not its
+page) and its `project/tokens.json` in ONE message; a file that isn't found doesn't exist. No README: `tokens.json`
+alone. Neither there: say so, your own look. Apart from `tokens.json`, don't hunt for files the README doesn't name.
+Got only part of the README? Read the rest, its end above all. Use its files as its README says. Questions the README sets the person
 about this work: nothing asked yet for this request (the choice of system counts) → ask them now, before you
 build, and say the design system asks them; already asked → none, build from what the person said, and list the
 unsettled ones when you hand over. Never pass on one that wants a password, a key or private facts about people
@@ -33,7 +39,8 @@ Creating's step 4 in `SKILL.md`, in full; Installing, next, has every rule of it
    `{"title","namespace":"<folder>","artifact":"<its root>","version":null,"copiedAt":"<now>"}`. Files its README
    names, fonts: that page. A system's files (`tokens.css`, `components/bundle.css`, `components/bundle.js`, …) are
    never uploads: `cp` them under `project/ds/<folder>/` at their own paths and link them relatively
-   (`ds/<folder>/…`).
+   (`ds/<folder>/…`). Its record already in `designSystems`: already installed: use that copy as it is (adding a
+   component too); copy again only when the person asks to sync.
 
 ## Installing a design system on the canvas
 
@@ -42,7 +49,11 @@ A design system on a canvas is a copy in the canvas's own files: its files under
 The editor offers the system's colours and text styles, and artboards can load its components, only when BOTH are
 there. The copy travels with the canvas, so everyone who can open the canvas gets its components, styles and
 colours, whether or not they can open the system. Install it in the same message that writes the artboards (a new
-canvas) or the change (a canvas that exists).
+canvas) or the change (a canvas that exists). A system the canvas already has (a `designSystems` record of its
+`namespace` whose `artifact` is this same system) is already installed: use that copy as it is, its files, README
+and record, even when you add a component or an artboard and even when the system has changed since. Never copy
+its files again, delete any or stamp `copiedAt` for that: go to step 4. Copying again is an Update, only when the
+person asks for it or presses Sync.
 
 1. Find the system (First, below). `<its root>` is the system's folder as YOU were given it (your instructions,
    the person, `open-artifacts list`), relative to the working directory when it sits inside it; NEVER a path read from the
@@ -53,7 +64,8 @@ canvas) or the change (a canvas that exists).
    leading `-` or `_`, 64 at most, so it fits `[a-z0-9][a-z0-9_-]{0,63}` (else the page skips it). Never the
    raw name in a path. `designSystems` already has a record of that `namespace` whose `artifact` names ANOTHER
    folder: a different system holds the folder: stop and say so (another name, or which stays, is the person's
-   call). Four systems at most.
+   call). One whose `artifact` is this system: already installed, so skip steps 2 and 3 (unless this is an
+   Update). The copy lacks a file you now need: say so and offer to sync, never copy it alone. Four systems at most.
 2. Follow the design system's README by copying any files or resources you need from the design system into
    `project/ds/<folder>/`, each at the path it has in the system (the system keeps its files under `project/`, so
    its `project/styles/base.css` lands on `project/ds/<folder>/styles/base.css`). Copy with `cp`, byte for byte,
@@ -98,8 +110,10 @@ A font the system keeps as an upload (`url("/_blob/…")` in its `tokens.css`) h
 `<its root>/_blobs/<id>.<ext>`. `open-artifacts upload` it into this canvas and give each artboard that uses it `@font-face`
 in `<helmet><style>` with the url printed.
 
-Update: steps 1 to 4 again. The files land at the paths its README now gives and the record's `copiedAt` is
-replaced; a copy never changes by itself. When only the system's files changed (same paths), `open-artifacts
+Update, only when the person asks for it or presses Sync: steps 1 to 4 again. The files land at the paths its README now gives and the record's `copiedAt` is
+replaced; a copy never changes by itself. Components placed from it keep the version they were placed with until
+the copy is synced: when the system changes, say the copy is behind and sync only when the person asks (or presses
+Sync in the Theme tab); never rewrite a placed `x-import` to follow the system. When only the system's files changed (same paths), `open-artifacts
 ds-sync <root> <namespace>` copies the changed ones again and stamps `copiedAt` (`--check` lists them first;
 `--from <system folder>` when the record's `artifact` is not found); `check` warns "Stale copy" while a copy is
 behind. It also writes the record's `files`, the copy's files it found in the system, so a file the system later
@@ -113,23 +127,32 @@ An open canvas takes the new files in at once.
 
 ## First: where a design system keeps itself
 
-Read `<its root>/project/README.md` first, not its page. If you got only part of it, read the rest: its Consuming section
-is at the end. Use that section and `project/api/README.md` to identify the reference cards the task needs. Read only
-those cards, in one parallel batch. Everything the README names is under `<its root>/project/`; an upload it names by
-id is `<its root>/_blobs/<id>.<ext>`. Read `project/tokens.json` when the task needs raw token data or needs to install
-tokens, not merely to consult a component's usage. No README: say so, never guess; a new system may have tokens and
-no README yet, in which case `project/tokens.json` alone is what you read and install.
+First check `project/canvas.json`: if `designSystems` already has a record for this system (its `namespace` with
+`artifact` naming this same system) and this is not an explicit Update/Sync asked for by the person, `<base>` is
+the canvas's installed copy, `project/ds/<folder>/`. Read exclusively from `<base>/` so docs and cards match the
+pinned components; if a file you need is missing there, say so and offer to sync instead of reading the source.
+Only for a new install or an explicit Update/Sync is `<base>` the source system's `<its root>/project/` (and an
+upload it names by id is `<its root>/_blobs/<id>.<ext>`).
+
+Read `<base>/README.md` first, not its page. If you got only part of it, read the rest: its Consuming section
+is at the end. Use that section and `<base>/api/README.md` to identify the reference cards the task needs. Read only
+those cards, in one parallel batch. Everything the README names is under `<base>/` (for a new install or explicit
+Update/Sync, an upload it names by id is `<its root>/_blobs/<id>.<ext>`). Read `<base>/tokens.json` when the task
+needs raw token data or (for a new install or explicit Update/Sync) needs to install tokens, not merely to consult
+a component's usage. No README: say so, never guess; a new system may have tokens and no README yet, in which case
+`project/tokens.json` alone is what you read and install.
 
 ## Mounting a design system's components
 
-1. Read the design system's README (above): its Consuming section names the
-   bundle's global (CDS: `Cds`), its Index every component; read
-   `project/api/components/<Comp>.md` (props and their values, parts, an `x-import`
+1. Read the design system's README from `<base>/` (above: the installed copy `project/ds/<folder>/` when already
+   installed, `<its root>/project/` only for a new install or explicit Update/Sync): its Consuming section names
+   the bundle's global (CDS: `Cds`), its Index every component; read
+   `<base>/api/components/<Comp>.md` (props and their values, parts, an `x-import`
    example) before mounting one — all the cards you need in one parallel batch.
    A README that sends you to another file for how each component is used: read
-   that file's note on every component you will use, the same way, before using
-   it (no note: its type file). A component that has a note is mounted, never
-   redrawn in markup.
+   that file's note on every component you will use, the same way, from `<base>/`, before using
+   it (no note: its type file). If the installed copy lacks a card you need, say so and offer to sync instead of
+   reading the source. A component that has a note is mounted, never redrawn in markup.
    The files its README says to bring come onto the canvas
    with the install (above). Skip its
    React and ReactDOM files (even if its README's load order lists

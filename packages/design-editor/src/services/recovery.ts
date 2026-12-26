@@ -29,7 +29,7 @@ interface RecoveryOffer {
 export const useRecovery = create<{ offer: RecoveryOffer | null }>()(() => ({ offer: null }));
 
 const readStored = (): Stash | null => stored().read();
-const clearStored = (): void => stored().clear();
+const clearStored = (): void => void stored().clear();
 
 function writeNow(): void {
   const state = useDocument.getState();

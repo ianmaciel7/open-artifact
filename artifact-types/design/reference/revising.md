@@ -85,6 +85,11 @@ How a request reaches you: under a host, as a message in your session (`SKILL.md
 page); standalone, through `open-artifacts wait` (`reference/cli.md`, Requests from the page). Handle it as Revising
 a canvas says, above.
 
+A **Send to agent** request may carry `Preferred design system: project/ds/<folder>/` (followed by the system's name,
+fenced as data) or `Preferred design system: none`: the person picked it in the Theme tab. Use that installed system for
+what you add or restyle, or none of them; without the line, every installed system applies as before. It is a
+preference, not a change to `canvas.json`: do not uninstall the others.
+
 ## Comments
 
 People choose **Comments** in the global frame shell or press **C** on the canvas. They can then click an element,
