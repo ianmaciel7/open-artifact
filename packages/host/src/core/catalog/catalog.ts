@@ -403,6 +403,9 @@ export function newArtifactId(now: Date = new Date()): string {
 /** Revoking an agent grant ends its artifact chat memberships too, keeping their messages (owner rows have no client). */
 const DISABLE_CHAT_GRANT = "UPDATE artifact_chat_members SET disabled_at = ? WHERE grant_id = ? AND client_id <> '' AND disabled_at IS NULL";
 const DISABLE_CHAT_USER_GRANTS = "UPDATE artifact_chat_members SET disabled_at = ? WHERE user_id = ? AND client_id <> '' AND disabled_at IS NULL";
+// The same for the account conversations' rosters (migration 28): every row there is an agent's grant.
+const DISABLE_CONVERSATION_GRANT = 'UPDATE account_conversation_members SET disabled_at = ? WHERE grant_id = ? AND disabled_at IS NULL';
+const DISABLE_CONVERSATION_USER_GRANTS = 'UPDATE account_conversation_members SET disabled_at = ? WHERE user_id = ? AND disabled_at IS NULL';
 const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ';
 
 /** A device sign-in code a person types, `XXXX-XXXX` (consonants only, so no words and no 0/O, 1/I). */
@@ -654,6 +657,7 @@ export class Catalog {
       { sql: 'DELETE FROM sessions WHERE user_id = ?', params: [id] },
       { sql: 'UPDATE agent_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', params: [now, id] },
       { sql: DISABLE_CHAT_USER_GRANTS, params: [now, id] },
+      { sql: DISABLE_CONVERSATION_USER_GRANTS, params: [now, id] },
     ]);
   }
 
@@ -746,7 +750,10 @@ export class Catalog {
     // Tokens first: a token cannot mint a session, so nothing comes back between the two.
     const now = this.#iso();
     const tokens = (await this.driver.run('UPDATE agent_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', [now, userId])).changes;
-    await this.driver.run(DISABLE_CHAT_USER_GRANTS, [now, userId]);
+    await this.driver.batch([
+      { sql: DISABLE_CHAT_USER_GRANTS, params: [now, userId] },
+      { sql: DISABLE_CONVERSATION_USER_GRANTS, params: [now, userId] },
+    ]);
     const sessions = (await this.driver.run('DELETE FROM sessions WHERE user_id = ?', [userId])).changes;
     return { sessions, tokens };
   }
@@ -1604,7 +1611,7 @@ export class Catalog {
     return new Set(rows.map((r) => r.folder_id));
   }
 
-  // Projects (migration 32, `projects.ts` in the protocol). A project is a record that points at a top-level folder of
+  // Projects (migration 33, `projects.ts` in the protocol). A project is a record that points at a top-level folder of
   // its owner's tree; only that owner writes it (the caller passes who asks, and a folder that is not theirs answers
   // as one that is not there). Who may read it is the caller's to check (`authz/projects.ts`).
 
@@ -1644,16 +1651,23 @@ export class Catalog {
     const now = this.#iso();
     const existing = await this.getProject(folder.id);
     if (!existing) {
-      // `SELECT … FROM folders`: no project of a folder deleted or handed over since the read above. `ON CONFLICT`:
-      // of two marks at once one makes the project, and the other reads it below.
+      // `SELECT … FROM folders`: no project of a folder deleted, handed over, or moved under a parent since the read
+      // above. `ON CONFLICT`: of two marks at once one makes the project, and the other reads it below.
       await this.driver.run(
         `INSERT INTO projects (id, folder_id, kind, view, created_by, etag, created_at, updated_at, archived_at)
-         SELECT ?, f.id, ?, ?, ?, 1, ?, ?, NULL FROM folders f WHERE f.id = ? AND f.owner_user = ?
+         SELECT ?, f.id, ?, ?, ?, 1, ?, ?, NULL FROM folders f WHERE f.id = ? AND f.owner_user = ? AND f.parent_id IS NULL
          ON CONFLICT (folder_id) DO NOTHING`,
         [randomId('prj'), input.kind ?? PROJECT_KIND_DEFAULT, input.view ?? PROJECT_VIEW_DEFAULT, input.owner, now, now, folder.id, input.owner],
       );
       const made = await this.getProject(folder.id);
-      if (!made) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(input.folderId)}.`);
+      if (!made) {
+        const current = await this.#ownFolder(folder.id, input.owner);
+        const currentTree = await this.listFoldersOf(current.ownerUser);
+        if (parentIn(new Map(currentTree.map((f) => [f.id, f])), current) !== null) {
+          throw projectRefused(PROJECT_ERRORS.notTopLevel, 'Only a folder at the top level is a project.');
+        }
+        throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(input.folderId)}.`);
+      }
       return made;
     }
     if (staleProject(existing, input.etag)) throw projectRefused(PROJECT_ERRORS.stale, 'The project has changed since it was read.', existing.etag);
@@ -1732,19 +1746,23 @@ export class Catalog {
     }
     const affected = await this.folderSubtreeArtifacts(id);
     const now = this.#iso();
+    const notProject = 'NOT EXISTS (SELECT 1 FROM projects WHERE folder_id = ?)';
+    const bump = bumpSubtree(id);
     await this.driver.batch([
       // First, while the subtree still hangs from this folder: everything in it loses what this folder gave.
-      bumpSubtree(id),
-      { sql: 'UPDATE artifacts SET folder_id = ? WHERE folder_id = ?', params: [parent, id] },
-      { sql: 'UPDATE folders SET parent_id = ?, updated_at = ?, etag = etag + 1 WHERE parent_id = ? AND id <> ?', params: [parent, now, id, id] },
-      { sql: 'DELETE FROM folder_guests WHERE folder_id = ?', params: [id] },
-      { sql: 'DELETE FROM guests WHERE artifact_id = ?', params: [id] },
-      { sql: 'DELETE FROM folder_links WHERE folder_id = ?', params: [id] },
-      { sql: 'DELETE FROM folder_grants WHERE folder_id = ?', params: [id] },
-      { sql: 'DELETE FROM folder_pins WHERE folder_id = ?', params: [id] },
-      { sql: 'DELETE FROM folder_notes WHERE folder_id = ?', params: [id] },
-      { sql: 'DELETE FROM folders WHERE id = ?', params: [id] },
+      // Each statement checks `projects` too, so a concurrent `markProject` leaves the folder and its contents intact.
+      { sql: `${bump.sql} AND ${notProject}`, params: [...(bump.params ?? []), id] },
+      { sql: `UPDATE artifacts SET folder_id = ? WHERE folder_id = ? AND ${notProject}`, params: [parent, id, id] },
+      { sql: `UPDATE folders SET parent_id = ?, updated_at = ?, etag = etag + 1 WHERE parent_id = ? AND id <> ? AND ${notProject}`, params: [parent, now, id, id, id] },
+      { sql: `DELETE FROM folder_guests WHERE folder_id = ? AND ${notProject}`, params: [id, id] },
+      { sql: `DELETE FROM guests WHERE artifact_id = ? AND ${notProject}`, params: [id, id] },
+      { sql: `DELETE FROM folder_links WHERE folder_id = ? AND ${notProject}`, params: [id, id] },
+      { sql: `DELETE FROM folder_grants WHERE folder_id = ? AND ${notProject}`, params: [id, id] },
+      { sql: `DELETE FROM folder_pins WHERE folder_id = ? AND ${notProject}`, params: [id, id] },
+      { sql: `DELETE FROM folder_notes WHERE folder_id = ? AND ${notProject}`, params: [id, id] },
+      { sql: `DELETE FROM folders WHERE id = ? AND ${notProject}`, params: [id, id] },
     ]);
+    if (await this.getProject(id)) throw projectRefused(PROJECT_ERRORS.folderIsProject, 'This folder is a project: archive the project, or take the mark off first.');
     return { moved: { artifacts: filed, folders: children.length }, affected };
   }
 
@@ -1778,7 +1796,8 @@ export class Catalog {
     const current = parentIn(new Map(tree.map((f) => [f.id, f])), folder);
     if (options.from !== undefined && options.from !== current) throw movedElsewhere(current);
     if (target && target.ownerUser !== folder.ownerUser) throw folderRefused(FOLDER_ERRORS.closed, "Someone else's folder takes no folder.");
-    if (to !== null && to !== current && (await this.getProject(id))) throw projectRefused(PROJECT_ERRORS.folderIsProject, 'This folder is a project, and a project stays at the top level: take the mark off first.');
+    const nestingProject = to !== null && to !== current;
+    if (nestingProject && (await this.getProject(id))) throw projectRefused(PROJECT_ERRORS.folderIsProject, 'This folder is a project, and a project stays at the top level: take the mark off first.');
     const refusal = moveRefusal(tree, limits, { kind: 'folder', id }, to);
     if (refusal === 'here') return { folder, moved: false, affected: [] };
     if (refusal) throw folderRefused(MOVE_REFUSAL_ERRORS[refusal], moveRefusedMessage(refusal, limits));
@@ -1787,14 +1806,30 @@ export class Catalog {
       const snapshot = JSON.stringify(tree.map((f) => [f.id, f.etag]));
       const roots = JSON.stringify([id, ...(to ? [to] : [])]);
       const result = await this.driver.run(`WITH RECURSIVE ${chainCte('SELECT value, 0 FROM json_each(?)')}
-        UPDATE folders SET parent_id = ?, updated_at = ?, etag = etag + 1 WHERE id = ? AND owner_user = ? AND etag = ?
+        UPDATE folders SET parent_id = ?, updated_at = ?, etag = etag + 1 WHERE id = ? AND owner_user = ? AND etag = ?${nestingProject ? ' AND NOT EXISTS (SELECT 1 FROM projects WHERE folder_id = ?)' : ''}
         AND NOT EXISTS (SELECT 1 FROM oa_chain c LEFT JOIN folders f ON f.id = c.id WHERE f.id IS NULL OR f.owner_user <> ? OR f.general_access <> 'restricted' OR EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = f.id))
         AND (SELECT COUNT(*) FROM folders WHERE owner_user = ?) = json_array_length(?)
-        AND NOT EXISTS (SELECT 1 FROM json_each(?) s LEFT JOIN folders f ON f.id = json_extract(s.value, '$[0]') WHERE f.id IS NULL OR f.etag <> json_extract(s.value, '$[1]'))`, [roots, to, this.#iso(), id, options.privateOwner, folder.etag, options.privateOwner, options.privateOwner, snapshot, snapshot]);
-      if (result.changes !== 1) throw httpError('conflict', 'The folder tree changed. Read again.', { status: 409 });
+        AND NOT EXISTS (SELECT 1 FROM json_each(?) s LEFT JOIN folders f ON f.id = json_extract(s.value, '$[0]') WHERE f.id IS NULL OR f.etag <> json_extract(s.value, '$[1]'))`, [roots, to, this.#iso(), id, options.privateOwner, folder.etag, ...(nestingProject ? [id] : []), options.privateOwner, options.privateOwner, snapshot, snapshot]);
+      if (result.changes !== 1) {
+        if (nestingProject && (await this.getProject(id))) throw projectRefused(PROJECT_ERRORS.folderIsProject, 'This folder is a project, and a project stays at the top level: take the mark off first.');
+        throw httpError('conflict', 'The folder tree changed. Read again.', { status: 409 });
+      }
       await this.driver.run(bumpSubtree(id).sql, bumpSubtree(id).params);
-    } else await this.driver.batch([{ sql: 'UPDATE folders SET parent_id = ?, updated_at = ?, etag = etag + 1 WHERE id = ?', params: [to, this.#iso(), id] }, bumpSubtree(id)]);
-    return { folder: (await this.getFolder(id))!, moved: true, affected };
+    } else {
+      const bump = bumpSubtree(id);
+      const guard = nestingProject ? ' AND NOT EXISTS (SELECT 1 FROM projects WHERE folder_id = ?)' : '';
+      const extra = nestingProject ? [id] : [];
+      await this.driver.batch([
+        { sql: `UPDATE folders SET parent_id = ?, updated_at = ?, etag = etag + 1 WHERE id = ?${guard}`, params: [to, this.#iso(), id, ...extra] },
+        { sql: `${bump.sql}${guard}`, params: [...(bump.params ?? []), ...extra] },
+      ]);
+    }
+    const after = await this.getFolder(id);
+    if (!after) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
+    if (nestingProject && after.parentId !== to && (await this.getProject(id))) {
+      throw projectRefused(PROJECT_ERRORS.folderIsProject, 'This folder is a project, and a project stays at the top level: take the mark off first.');
+    }
+    return { folder: after, moved: true, affected };
   }
 
   /**
@@ -2144,13 +2179,18 @@ export class Catalog {
   }
 
   /**
-   * Revokes a token, then takes its grant out of every artifact chat it was enrolled in (history stays). The token is
+   * Revokes a token, then takes its grant out of every artifact chat and account conversation it was enrolled in (history stays). The token is
    * revoked first: chat reads check it anyway, so a failure between the two never leaves a revoked grant usable.
    */
   async revokeAgentToken(id: string): Promise<boolean> {
     const now = this.#iso();
     const revoked = (await this.driver.run('UPDATE agent_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', [now, id])).changes === 1;
-    if (revoked) await this.driver.run(DISABLE_CHAT_GRANT, [now, id]);
+    if (revoked) {
+      await this.driver.batch([
+        { sql: DISABLE_CHAT_GRANT, params: [now, id] },
+        { sql: DISABLE_CONVERSATION_GRANT, params: [now, id] },
+      ]);
+    }
     return revoked;
   }
 

@@ -463,7 +463,10 @@ at a file that exists in this repository.
   (`HostFeedbackEvents`: one agent token with `comments`, wakes on artifacts in its `mcp_seen` (the manifest each token
   last read or wrote, which is also the implicit `if_match` of a hosted publish: a file left out of `if_match` is
   written only over the etag the token last saw, and the write is all or nothing, `ArtifactFiles.write` with
-  `atomic`, checked in the artifact's write queue); a claim marks outbox
+  `atomic`, checked in the artifact's write queue; a guard on a file the publish does not write goes with it as
+  `guards` and is checked in that same queue, on Node and in the Cloudflare room (`node/files.ts`), so a writer that
+  goes through the queue cannot land in between; a change made to the folder outside the queue is not covered; there
+  are no leases or locks, #136); a claim marks outbox
   rows delivered and acked with `events_token`/`events_seq`, migration 16, and those rows are the replay log; cursor
   `<seq>.<id>`, `eventId` `fb_<outbox id>`), `core/mcp/webhooks.ts` (`McpWebhooks`: subscriptions and deliveries in
   `mcp_event_subscriptions`/`mcp_event_deliveries` and `outbox.events_pending`, migration 17; reserve, then a 2xx
@@ -722,7 +725,7 @@ at a file that exists in this repository.
   `ArtifactFolders` (`set_note`, `list_notes`, `read`) and the Link's `folder.note` (`hello.features.folderNotes`, the
   `link` scope: it changes nobody's access) share it; the daemon's `folders.note` relays `open-artifacts folder note`.
   `plainCredential` (protocol `credentials.ts`) refuses a text that plainly holds a token or private key. **Projects**
-  (migration 32's `projects`, protocol `projects.ts`, storage only so far: no route, tool or page reads it yet): a record of
+  (migration 33's `projects`, protocol `projects.ts`; no write route, marking tool action or page yet): a record of
   its own that points at a top-level folder its owner marked (`folder_id` unique), with a kind, the view its work list
   opens in, an `etag` and `archived_at`. `Catalog.markProject` is idempotent and writes only for the folder's own owner
   (`INSERT … SELECT … FROM folders … ON CONFLICT DO NOTHING`, so of two marks at once one project is made);

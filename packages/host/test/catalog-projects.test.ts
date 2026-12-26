@@ -1,5 +1,5 @@
 /**
- * Projects in the catalog (migration 32): a record of its own that points at the top-level folder its owner marked.
+ * Projects in the catalog (migration 33): a record of its own that points at the top-level folder its owner marked.
  * Who marks, that marking is idempotent and goes only over the project it read, that a folder that is a project is
  * neither deleted nor nested, and that an earlier database gains the table without a change to any row it had.
  */
@@ -138,13 +138,18 @@ describe('projects in the catalog', () => {
 });
 
 describe('the projects migration', () => {
-  it('adds the table to a database of the release before, and changes no folder', async () => {
+  it('adds the table to a database without it, and changes no folder', async () => {
     const driver = openSqlite(':memory:');
     try {
-      assert.deepEqual((await migrate(driver, MIGRATIONS.filter((migration) => migration.version < 32))).at(-1), 29);
+      const before33 = MIGRATIONS.filter((migration) => migration.version < 33);
+      assert.ok(before33.length > 0);
+      assert.deepEqual(
+        await migrate(driver, before33),
+        before33.map((migration) => migration.version).sort((a, b) => a - b),
+      );
       await driver.run("INSERT INTO folders (id, owner_user, created_by, name, parent_id, created_at, updated_at) VALUES ('fld_a', 'usr_a', 'usr_a', 'A', NULL, 't', 't')");
       const before = await driver.all('SELECT * FROM folders');
-      assert.deepEqual(await migrate(driver), [32]);
+      assert.deepEqual(await migrate(driver), [33]);
       assert.deepEqual(await driver.all('SELECT * FROM folders'), before);
       assert.deepEqual(await driver.all('SELECT * FROM projects'), []);
       assert.deepEqual(await migrate(driver), []);

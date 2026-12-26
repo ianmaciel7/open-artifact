@@ -54,8 +54,6 @@ export interface Project {
 export const PROJECT_ERRORS = {
   /** 404: the folder is not a project. */
   notFound: 'project_not_found',
-  /** 400: a kind not in {@link PROJECT_KINDS}, or a view not in {@link PROJECT_VIEWS}. */
-  invalid: 'project_invalid',
   /** 409: marking a folder that is not at the top level of its owner's tree. */
   notTopLevel: 'project_not_top_level',
   /** 409: the `etag` given is not the project's now. */

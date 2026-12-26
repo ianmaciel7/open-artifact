@@ -280,7 +280,7 @@ function newId(prefix: string, now: Date): string {
 }
 
 // ---------------------------------------------------------------------------
-// Projects (migration 32)
+// Projects (migration 33)
 
 /** A project as the catalog keeps it: the record that points at the top-level folder its owner marked. */
 export interface ProjectRecord {
