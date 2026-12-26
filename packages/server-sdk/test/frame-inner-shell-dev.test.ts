@@ -269,6 +269,8 @@ interface ShellOptions {
   dev?: { duvidas: boolean };
   /** The viewer may comment (`session.comments.available`), and the capabilities the page declares. */
   comments?: boolean;
+  /** Optionally defer a session read; the initial session stays the same by default. */
+  sessionRead?: (current: Record<string, unknown>) => Response | Promise<Response>;
   grants?: string[];
   /** Answers `POST cap`, given the body sent. */
   cap?: (body: Any) => unknown;
@@ -429,7 +431,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     const url = new URL(input);
     const path = url.pathname.replace(/^\/f\/art_x\/api\/frame\//, '') + url.search;
     fetched.push({ method: init?.method ?? 'GET', path });
-    if (path === 'session') return json(session);
+    if (path === 'session') return opts.sessionRead ? opts.sessionRead(session) : json(session);
     if (path === 'cap' && opts.cap) return json({ result: await opts.cap(JSON.parse(String(init!.body))) });
     if (path === 'dev/duvidas/answer') {
       const body = JSON.parse(String(init?.body ?? 'null'));
@@ -571,7 +573,12 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     pointer: () => docListeners.get('pointerdown')?.forEach((fn) => fn({ target: null })),
     leave: () => winListeners.get('pagehide')?.forEach((fn) => fn({})),
     popups,
-    event: (m) => sockets.at(-1)?.onmessage?.({ data: JSON.stringify(m) }),
+    event: (m) => {
+      // A normal server session names the generation it has just announced. A deferred-session test
+      // supplies its own exact snapshots, including intentionally mismatched generations.
+      if (!opts.sessionRead && m.t === 'rewired' && typeof m.brokerGen === 'number') session.brokerGen = m.brokerGen;
+      sockets.at(-1)?.onmessage?.({ data: JSON.stringify(m) });
+    },
     until,
   };
 }
@@ -662,6 +669,53 @@ const ALT_I = { key: 'i', altKey: true, keyCode: 73, code: 'KeyI' };
 const state = (shell: Shell): string => shell.panel()?.byClass('dev-state')[0]?.textContent ?? '';
 const asks = (shell: Shell): El[] => shell.panel()?.byClass('dev-ask') ?? [];
 const inspectMessages = (shell: Shell): Any[] => shell.toPage.filter((m) => m && m.__open_artifacts_inspect === true);
+
+describe('rewire session hydration', () => {
+  async function deferredShell(): Promise<{ shell: Shell; pending: ((r: Response) => void)[] }> {
+    const pending: ((r: Response) => void)[] = [];
+    let initial = true;
+    const shell = await innerShell({
+      dev: { duvidas: false },
+      sessionRead: (current) => {
+        if (initial) {
+          initial = false;
+          return json(current);
+        }
+        return new Promise<Response>((resolve) => pending.push(resolve));
+      },
+    });
+    return { shell, pending };
+  }
+
+  it('keeps the newer session and page when an earlier type rewire finishes last', async () => {
+    const { shell, pending } = await deferredShell();
+    shell.event({ t: 'rewired', brokerGen: 4, caps: [], reason: 'type' });
+    shell.event({ t: 'rewired', brokerGen: 5, caps: [], reason: 'type' });
+    await shell.until(() => pending.length === 2, 'both session reads');
+    pending[1]!(json({ ...shell.session, brokerGen: 5, ver: 'v3' }));
+    await shell.until(() => shell.frame.src.endsWith('/v3/'), 'the latest type revision');
+    pending[0]!(json({ ...shell.session, brokerGen: 4, ver: 'v2', dev: undefined }));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.ok(shell.frame.src.endsWith('/v3/'), 'a late session must not navigate the frame backwards');
+    assert.equal(shell.button()?.shown, true, 'the current session still names the panel');
+  });
+
+  it('does not adopt a mismatched generation and accepts the next matching session', async () => {
+    const { shell, pending } = await deferredShell();
+    const original = shell.frame.src;
+    shell.event({ t: 'rewired', brokerGen: 4, caps: [], reason: 'type' });
+    await shell.until(() => pending.length === 1, 'the session read');
+    pending[0]!(json({ ...shell.session, brokerGen: 3, ver: 'v-wrong', dev: undefined }));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(shell.frame.src, original, 'a mismatched generation must not navigate to its revision');
+    assert.equal(shell.button()?.shown, true);
+    shell.event({ t: 'rewired', brokerGen: 5, caps: [], reason: 'type' });
+    await shell.until(() => pending.length === 2, 'the subsequent session read');
+    pending[1]!(json({ ...shell.session, brokerGen: 5, ver: 'v5' }));
+    await shell.until(() => shell.frame.src.endsWith('/v5/'), 'the current revision');
+    assert.equal(shell.button()?.shown, true);
+  });
+});
 
 describe('the inner shell’s Dev button: only for a session that names the panel with documents', () => {
   it('no session.dev (a viewer, a guest, an anonymous visit): no element at all, and no read', async () => {
