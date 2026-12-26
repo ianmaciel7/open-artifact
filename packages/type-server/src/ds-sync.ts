@@ -162,10 +162,13 @@ function plain(path: string, want: 'file' | 'dir'): boolean {
 /** Every file under `dir`, as `/`-separated paths below it. */
 function walk(dir: string, prefix = '', out: string[] = []): string[] {
   for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
-    if (out.length >= MAX_FILES) break;
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) walk(dir, rel, out);
-    else if (entry.isFile()) out.push(rel);
+    else if (entry.isFile()) {
+      // A partial listing is not a comparison: it could erase source provenance or miss invalid JSON.
+      if (out.length >= MAX_FILES) throw new Error(`Design system copy has more than ${MAX_FILES} files; sync stopped before copying or stamping anything.`);
+      out.push(rel);
+    }
   }
   return out;
 }
@@ -244,7 +247,10 @@ function compare(project: string, root: string, record: SystemRecord, from?: str
     files.push(rel);
     const a = statSync(mine);
     const b = statSync(theirs);
-    if (a.size > MAX_FILE_BYTES || b.size > MAX_FILE_BYTES) continue;
+    // A partial comparison could copy other files or stamp the record while missing changes or invalid JSON.
+    if (a.size > MAX_FILE_BYTES || b.size > MAX_FILE_BYTES) {
+      throw new Error(`Design system ${a.size > MAX_FILE_BYTES ? 'copy' : 'source'} file ${rel} is larger than ${MAX_FILE_BYTES / (1024 * 1024)} MiB; sync stopped before copying or stamping anything.`);
+    }
     const source = readFileSync(theirs);
     if (a.size === source.length && readFileSync(mine).equals(source)) continue;
     diff.changed.push(rel);

@@ -70,6 +70,10 @@ import {
   type TypeServerHosting,
 } from '@openartifactsai/type-server';
 import { createArtifactFiles } from '@openartifactsai/host/files';
+import { readBoundedPageSource } from '@openartifactsai/host/page-source';
+
+/** How `writeFiles` applies a request: `atomic` and `guards` (`ArtifactWriteOptions` of the host). */
+export type RoomWriteOptions = Parameters<ReturnType<typeof createArtifactFiles>['write']>[3];
 import { bridgeRequest, HEARTBEAT_MS } from './bridge/http.ts';
 import { deferredSocket, type WebSocketPairFactory, type WorkersWebSocket } from './bridge/ws.ts';
 import { mount, mountAssets, type Unmount } from './fs/mounts.ts';
@@ -539,6 +543,12 @@ export class ArtifactRoom {
     return this.artifactFiles().manifest(this.requireId());
   }
 
+  /** Internal bounded source read; no arbitrary path or write. */
+  async readPageSource() {
+    await this.boot();
+    return readBoundedPageSource(this.rootOf(this.requireId()));
+  }
+
   /** One file's bytes and etag, or null. */
   async readFile(path: string): Promise<{ bytes: Uint8Array; etag: string } | null> {
     await this.boot();
@@ -564,7 +574,7 @@ export class ArtifactRoom {
   }
 
   /** Writes and deletes files with the Link's checks (`ArtifactFiles.write`). */
-  async writeFiles(writes: LinkWrite[], author: string, options?: { atomic?: boolean }): Promise<LinkWriteResult[]> {
+  async writeFiles(writes: LinkWrite[], author: string, options?: RoomWriteOptions): Promise<LinkWriteResult[]> {
     await this.boot();
     return this.artifactFiles().write(this.requireId(), writes, author, options);
   }

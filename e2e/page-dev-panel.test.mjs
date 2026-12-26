@@ -414,6 +414,15 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
       await tool('Artifact', { action: 'publish', url: both.url, files: { 'index.html': PAGE.replace('margin: 40px 40px 40px 460px; width: 560px;', 'margin: 40px;') } });
       return (await ctx.daemon.openPage(ctx.daemon.store.require(both.url))).page;
     };
+    ctx.draftFixture = async () => {
+      const draft = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Element draft fixture', capabilities: { db: true, dev: true }, open: 'never' });
+      const html = '<!doctype html><html><head><meta charset="utf-8"><style>body{margin:40px;font:16px system-ui}button{display:block;color:#123456;margin-bottom:20px}</style></head><body><button id="save" data-oa-edit-id="title">Original</button><input id="draft-state" value="initial"></body></html>';
+      const publish = source => tool('Artifact', { action: 'publish', url: draft.url, files: { 'index.html': source } });
+      await publish(html);
+      const record = ctx.daemon.store.require(draft.url);
+      const address = (await ctx.daemon.openPage(record)).page;
+      return { address, html, publish, root: record.root };
+    };
     ctx.address = (await ctx.daemon.openPage(ctx.daemon.store.require(made.url))).page;
     ctx.browser = await launch({ width: 1280, height: 800 });
     ctx.page = await ctx.browser.load(ctx.address, { ready: READY, ignore: [/favicon\.ico/, /comments\.(js|css)/] });
@@ -491,6 +500,90 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
   /** Another place, clear of the first comment's pin. */
   const elsewhere = async () => { const at = await save(); return { x: at.x + 150, y: at.y + 120 }; };
   const PIN = '[data-comment-pin]';
+
+  it('a local owner can pick a real Page element and edit only its isolated draft preview', T, async () => {
+    const fixture = await ctx.draftFixture();
+    const page = await ctx.browser.load(fixture.address, { ready: READY, ignore: [/favicon\.ico/, /comments\.(js|css)/] });
+    const shell = expression => page.evaluate(expression);
+    const live = async expression => (await page.evaluateAll(`${IN_PAGE} ? (${expression}) : undefined`)).find(v => v !== undefined);
+    const wait = async expression => assert.ok(await page.waitFor(`window === top && (${expression})`, 15000), `not so in the draft shell: ${expression}`);
+    const pressShell = async selector => {
+      const at = await shell(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); const r = e.getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}; })()`);
+      await page.click(at.x, at.y);
+    };
+    const pressLive = async selector => {
+      const offset = await shell("(() => { const r = document.querySelector('#stage iframe').getBoundingClientRect(); return {x:r.left,y:r.top}; })()");
+      const at = await live(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}; })()`);
+      await page.click(offset.x + at.x, offset.y + at.y);
+    };
+    const selecting = "!document.getElementById('devPointBar')?.hidden && !!document.getElementById('devPointBar')";
+    const shown = "!!document.querySelector('dialog[open] iframe') && document.querySelector('dialog iframe').contentDocument?.querySelector('[data-oa-edit-id=title]') && !document.querySelector('dialog button[type=submit]').disabled";
+    const preview = "document.querySelector('dialog iframe').contentDocument.querySelector('[data-oa-edit-id=title]')";
+    const selection = async selector => { await pressShell('#devDraft'); await wait(selecting); await pressLive(selector); };
+    try {
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await wait("!!document.getElementById('devOpen') && !document.getElementById('devOpen').hidden");
+      await pressShell('#devOpen');
+      await wait("!document.getElementById('devPanel').hidden && !!document.getElementById('devDraft') && !document.getElementById('devDraft').hidden");
+      const before = fs.readFileSync(path.join(fixture.root, 'index.html'));
+      // A real input and a real action on the original document, never cloned into the preview.
+      await pressLive('#draft-state');
+      await page.press('End');
+      await page.type(' unsaved');
+      assert.equal(await live("document.getElementById('draft-state').value"), 'initial unsaved');
+      await live("(window.draftOriginal=document.getElementById('save'), window.draftClicks=0, draftOriginal.addEventListener('click',()=>window.draftClicks++), true)");
+      await shell("(window.draftOriginalFrame=document.querySelector('#stage iframe'), window.draftOriginalSrc=draftOriginalFrame.src, window.draftLoads=0, draftOriginalFrame.addEventListener('load',()=>window.draftLoads++), true)");
+
+      // Observe original-frame marker before the centered modal is shown. Capture at mutation time,
+      // rather than polling a 160ms visual window across processes.
+      await page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+      await shell(`(window.draftModalShownAt=0, new MutationObserver(()=>{if(!draftModalShownAt&&document.querySelector('dialog[open]'))window.draftModalShownAt=Date.now()}).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open']}), true)`);
+      await live(`(window.draftSelectionSeen=null, new MutationObserver(()=>{
+        const marker=document.querySelector('[data-open-artifacts-draft-selection]');
+        if (!marker || draftSelectionSeen) return;
+        const r=marker.getBoundingClientRect(),t=document.getElementById('save').getBoundingClientRect();
+        window.draftSelectionSeen={at:Date.now(),geometry:Math.abs(r.left-t.left)<1&&Math.abs(r.top-t.top)<1&&Math.abs(r.width-t.width)<1&&Math.abs(r.height-t.height)<1,pointer:getComputedStyle(marker).pointerEvents,hidden:marker.getAttribute('aria-hidden')};
+      }).observe(document.documentElement,{subtree:true,childList:true}), true)`);
+      // Browser helper dispatches CDP Input events (trusted); the selected button does not run its own click action.
+      await selection('#save'); await wait(shown);
+      const seen = await live('window.draftSelectionSeen');
+      assert.ok(seen?.geometry && seen.hidden === 'true' && seen.pointer === 'none', 'temporary outline matches original target without intercepting input');
+      const modalAt = await shell('window.draftModalShownAt');
+      assert.ok(modalAt && seen.at < modalAt, 'original selection feedback precedes the native modal');
+
+      assert.equal(await shell(`${preview}.textContent`), 'Original');
+      assert.equal(await live('window.draftClicks'), 0);
+      assert.equal(await shell("document.querySelector('dialog iframe').getAttribute('sandbox')"), 'allow-same-origin');
+      assert.match(await shell("document.querySelector('dialog').textContent"), /Nenhuma alteração será gravada/);
+      await pressShell('dialog textarea');
+      await page.press('a', { ctrl: true });
+      await page.type('Changed only here');
+      // Native color-picker UI is OS-specific; change the control's value, then Apply via real CDP click.
+      await shell("(document.querySelector('dialog input[type=color]').value='#2563eb',true)");
+      await pressShell('dialog button[type=submit]');
+      await wait(`${preview}.textContent === 'Changed only here' && ${preview}.style.color === 'rgb(37, 99, 235)' && ${preview}.getAttribute('data-oa-draft-changed') === 'true'`);
+      assert.equal(await live("window.draftOriginal===document.getElementById('save') && draftOriginal.textContent==='Original' && document.getElementById('draft-state').value==='initial unsaved'"), true);
+      assert.equal(await shell("window.draftOriginalFrame===document.querySelector('#stage iframe') && draftOriginalFrame.src===draftOriginalSrc && draftLoads===0"), true);
+      assert.deepEqual(fs.readFileSync(path.join(fixture.root, 'index.html')), before, 'preview writes no original bytes');
+
+      await pressShell('dialog button[type=button]');
+      await wait("!document.querySelector('dialog')");
+      assert.ok(await page.waitFor(`${IN_PAGE} && !document.querySelector('[data-open-artifacts-draft-selection]')`, 15000), 'discard cleans selection marker');
+      // Cancel before picking, then refuse an unsupported input without opening a draft.
+      await pressShell('#devDraft'); await wait(selecting); await page.press('Escape');
+      await wait("document.getElementById('devPointBar').hidden && !document.querySelector('dialog')");
+      await selection('#draft-state');
+      await wait("document.getElementById('devPointBar').hidden && !document.querySelector('dialog')");
+      assert.equal(await live("document.getElementById('draft-state').value"), 'initial unsaved');
+
+      // A real publish is intentional, and invalidates the open sample rather than leaving it editable.
+      await selection('#save'); await wait(shown);
+      await fixture.publish(fixture.html.replace('>Original<', '>New revision<'));
+      await wait("!document.querySelector('dialog')");
+      assert.ok(await page.waitFor(`${IN_PAGE} && document.getElementById('save')?.textContent==='New revision'`, 15000));
+      assert.equal(await live("document.getElementById('save').textContent"), 'New revision');
+    } finally { await page.close(); }
+  });
 
   it('a comment on the page, from any tab: the box opens at the click, the comment is sent, its pin stays and the list goes to it', T, async () => {
     await press(await middle('#devTab-andamento'));
@@ -896,7 +989,7 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
     await inShell("document.getElementById('devTab-plano').click()");
     const nodes = "[...document.querySelectorAll('#devPanel .dev-node')]";
     await waitShell(`${nodes}.length === 4`);
-    assert.deepEqual(await inShell(`${nodes}.map(n => n.querySelector('small').textContent)`), ['Confirmado', 'Dúvida', 'Em execução', 'Planejado']);
+    assert.deepEqual(await inShell(`${nodes}.map(n => n.querySelector('small').textContent)`), ['Feito', 'Dúvida', 'Em execução', 'Planejado']);
     assert.equal(await inShell("document.querySelector('#devPanel .dev-state').textContent"), 'Atenção · 1 ponto em aberto');
     const inside = "(() => { const b = document.getElementById('devBody'); return b.scrollWidth <= b.clientWidth; })()";
     for (const key of ['End', 'Home']) {

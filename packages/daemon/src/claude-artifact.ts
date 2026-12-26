@@ -323,11 +323,16 @@ async function listingOf(frame: string, version: string, link: ClaudeArtifactLin
     return Object.entries(files as Record<string, unknown>).map(([path, about], index) => {
       if (!path) return badEntry(url, index);
       const entry = (about && typeof about === 'object' ? about : {}) as { size?: unknown; sha256?: unknown };
-      return {
-        path,
-        ...(typeof entry.size === 'number' && Number.isSafeInteger(entry.size) && entry.size >= 0 ? { size: entry.size } : {}),
-        ...(typeof entry.sha256 === 'string' && /^[0-9a-f]{64}$/.test(entry.sha256) ? { sha256: entry.sha256 } : {}),
-      } satisfies Listed;
+      // A size or sha256 the listing gives but that cannot be one refuses the copy: dropping it would copy the file unchecked.
+      const size = entry.size;
+      if (size !== undefined && !(typeof size === 'number' && Number.isSafeInteger(size) && size >= 0)) {
+        throw badAnswer(`${url}: the size of ${plain(path)} is not a whole number of bytes (${plain(size)}).`);
+      }
+      const sha256 = entry.sha256;
+      if (sha256 !== undefined && !(typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256))) {
+        throw badAnswer(`${url}: the sha256 of ${plain(path)} is not 64 lower-case hex digits (${plain(sha256)}).`);
+      }
+      return { path, ...(size !== undefined ? { size } : {}), ...(sha256 !== undefined ? { sha256 } : {}) } satisfies Listed;
     });
   }
   throw badAnswer(`${url} lists no files.`);

@@ -24,6 +24,7 @@ import { bulkMoveOptions, type SelectionSubject } from '../selection.ts';
 import { usePage } from '../store.ts';
 import { since } from '../time.ts';
 import { Dialog } from './Dialog.tsx';
+import { FolderCrumb } from '../folder-crumb.ts';
 import { ItemLink } from '../item-link.ts';
 import { sourceName } from '../folder-sharing.ts';
 import { contextMenuAnchor, ITEMS, Menu, NewTabItem, SubMenu, type MenuPoint } from './Menu.tsx';
@@ -530,7 +531,7 @@ export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, shar
  * `Artifacts / ancestors… / current ▾`: the ancestors and Artifacts go there (and take a drop: Artifacts is the top
  * level), the current one opens its menu. When the row has no room, the ancestors fold into one "…" button.
  */
-export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu }: {
+export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu, hrefFor }: {
   folder: PageFolder;
   path: readonly PageFolder[];
   t: Translate;
@@ -538,6 +539,7 @@ export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu }: {
   menuOpen: boolean;
   onGo(id: string | null): void;
   onMenu(folder: PageFolder, anchor: HTMLElement, point?: MenuPoint): void;
+  hrefFor?(id: string): string | null;
 }) {
   const nav = useRef<HTMLElement>(null);
   const [folded, setFolded] = useState(false);
@@ -563,9 +565,7 @@ export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu }: {
   }, []);
   const crumb = (id: string | null, label: string) => (
     <li key={id ?? ''} className="oa-crumb" {...drag.target(id)}>
-      <button type="button" className="oa-crumb-link" data-move-to={id ?? ''} onClick={() => onGo(id)}>
-        {label}
-      </button>
+      <FolderCrumb id={id} label={label} href={id === null ? null : (hrefFor?.(id) ?? null)} onGo={onGo} />
     </li>
   );
   const slash = (key: string) => (

@@ -62,6 +62,27 @@ test('folder checkpoint: --next with repeated --decision, --question and --sourc
   await assert.rejects(run('checkpoint', []), { code: 'invalid_argument' });
 });
 
+test('folder checkpoint: --source normalizes legacy URI, query/hash, and padded whitespace to bare artifact IDs', async () => {
+  const { sent } = await run('checkpoint', [
+    ID,
+    '--next',
+    'Recheck normalized sources.',
+    '--source',
+    A,
+    '--source',
+    `open-artifacts://artifact/${A}`,
+    '--source',
+    `open-artifact://artifact/${B}`,
+    '--source',
+    `open-artifacts://artifact/${A}?tab=1#top`,
+    '--source',
+    `  open-artifact://artifact/${B}?x=1#y  `,
+  ]);
+  assert.deepEqual(sent, [
+    { id: ID, etag: '7', checkpoint: { next: 'Recheck normalized sources.', decisions: [], questions: [], sources: [A, A, B, A, B] } },
+  ]);
+});
+
 test('folder handoff: the summary names what to open as it is now and what is unknown, never that it was read; it writes nothing', async () => {
   const text = folderHandoffText(view(checkpoint));
   assert.match(text, /^Handoff for Overview \(fld_0000000000chk001\), recorded 2026-12-23T10:00:00.000Z\./);

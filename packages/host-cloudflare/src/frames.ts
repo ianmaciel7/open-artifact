@@ -774,8 +774,9 @@ export class RoomFrames {
       try {
         const type = await this.#o.pages.types.typeOf(placed.artifact.type);
         if (!type) throw Object.assign(new Error(`${placed.artifact.type} does not run on the frame engine here.`), { status: 404 });
-        const client = await this.#o.pages.types.client();
-        const agentName = (await this.#o.typeApi.presence(this.#o.id).catch(() => null))?.agentName ?? 'Agent';
+        // Neither waits for the other (#285): the client files are the build's, the presence only names the agent.
+        const [client, presence] = await Promise.all([this.#o.pages.types.client(), this.#o.typeApi.presence(this.#o.id).catch(() => null)]);
+        const agentName = presence?.agentName ?? 'Agent';
         const declaration = type.page ? pageDeclaration(this.#o.root) : type.source.declaration();
         if (!declaration) throw Object.assign(new Error(`${type.source.label}/index.html has no // artifact.json declaration.`), { status: 500 });
         const env = this.#envOf(type, client, agentName);

@@ -6,7 +6,9 @@
 不用等 Agent 下一次调用工具时从结果里拿。
 
 它用的是 MCP Events 扩展（`io.modelcontextprotocol/events`），跑在 MCP 修订版 `2026-07-28` 上。两者都是新东西，所以这项功能
-是 **Beta**：客户端不主动要就不会开，线上格式跟着扩展现在的样子走。事件类型只有一种：`artifact.feedback`。
+是 **Beta**：客户端不主动要就不会开，线上格式跟着扩展现在的样子走。事件类型只有一种：`artifact.feedback`。（提供 webhook 投递的站点还会列出
+`artifact.chat_message`：制品聊天的唤醒，只走 webhook，有自己的订阅；见
+[制品聊天](artifact-chat.zh-CN.md)。）
 
 ## 什么时候用
 

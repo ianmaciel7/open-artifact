@@ -22,6 +22,7 @@
  */
 
 import './styles.css';
+import { openElementDraft } from '../draft-element-preview.ts';
 import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { COMMENT_TEXT_BYTES, COMMENT_TOO_LONG, commentTextBytes, createComments, type CommentsController, type PinPlace } from '@openartifactsai/editor-kit';
@@ -566,8 +567,8 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
 
 declare global {
   interface Window {
-    __openArtifactsFrameComments?: { mount: typeof mount };
+    __openArtifactsFrameComments?: { mount: typeof mount; openElementDraft: typeof openElementDraft };
   }
 }
 
-window.__openArtifactsFrameComments = { mount };
+window.__openArtifactsFrameComments = { mount, openElementDraft };
