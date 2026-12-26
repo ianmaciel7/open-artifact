@@ -309,6 +309,8 @@ export type FrameEvent =
   | { t: 'peers'; peers: Peer[] }
   | { t: 'files'; ver: string; paths: string[]; from?: string }
   | { t: 'comments'; count: number }
+  /** The artifact's tasks changed: whoever shows them reads them again. */
+  | { t: 'tasks' }
   /** The broker was rewired: a new generation, and the caps it now serves. */
   | { t: 'rewired'; brokerGen: number; caps: string[]; reason: 'type' | 'files' };
 

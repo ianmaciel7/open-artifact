@@ -157,7 +157,7 @@ async function buildShell() {
  * scripts it serves (runtime.js and page.js in each page, review.js and
  * translate.js loaded by page.js when the shell first asks for them, sample.js
  * loaded by a page's first use("sample"), mcp.js by its first use("mcp"), shell.js in the inner
- * shell and mcp-shell.js by the inner shell's first connector call)
+ * shell and mcp-shell.js by the inner shell's first connector call, dev-tasks.js when the Dev panel first shows its tasks)
  * built from packages/server-sdk/src/frame/client/ as plain classic scripts,
  * and the inner shell's comment views (comments.js, comments.css: Vite).
  * The daemon starts dist/daemon/frame-host/frame-host.mjs (or the DSH
@@ -179,7 +179,7 @@ async function buildFrame() {
     logLevel: 'warning',
   });
   await chmod(join(out, 'frame-host.mjs'), 0o755);
-  for (const name of ['runtime', 'page', 'review', 'translate', 'shell', 'imports', 'sample', 'mcp', 'mcp-shell']) {
+  for (const name of ['runtime', 'page', 'review', 'translate', 'shell', 'imports', 'sample', 'mcp', 'mcp-shell', 'dev-tasks']) {
     await esbuild({
       entryPoints: [join(src, `src/frame/client/${name}.ts`)],
       outfile: join(out, 'client', `${name}.js`),

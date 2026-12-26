@@ -293,10 +293,18 @@ describe('Link on a Node host, end to end', () => {
     response = await post('call', access, { id, action: 'open-artifacts.db.write', args: { writes: [{ op: 'set', path: 'elements/bycall', data: { type: 'note', x: 5, y: 5, text: 'By call', color: 'green' } }] } });
     assert.equal(response.status, 200, await response.clone().text());
     assert.match(await readFile(join(rooms.rootOf(id), 'db', 'elements', 'bycall.json'), 'utf8'), /By call/);
+    // Who changes a task is the Link's own token, whoever the computer says it is.
+    const claimed = { kind: 'owner', id: ada.id, name: 'Ada', via: 'site' };
+    response = await post('call', access, { id, action: 'open-artifacts.tasks.create', args: { title: 'Daqui', declared: 'claude', by: claimed } });
+    assert.equal(response.status, 200, await response.clone().text());
+    const { created_by } = ((await response.json()) as { task: { created_by: { kind: string; via: string; user?: string; declared?: string } } }).task;
+    assert.deepEqual([created_by.kind, created_by.via, created_by.user, created_by.declared], ['agent', 'link', 'Ada', 'claude']);
     // A daemon from before the rename names the reserved actions the older way.
     response = await post('call', access, { id, action: 'open-artifact.db.write', args: { writes: [{ op: 'set', path: 'elements/byoldcall', data: { type: 'note', x: 9, y: 9, text: 'By older call', color: 'green' } }] } });
     assert.equal(response.status, 200, await response.clone().text());
     assert.match(await readFile(join(rooms.rootOf(id), 'db', 'elements', 'byoldcall.json'), 'utf8'), /By older call/);
+    response = await post('call', access, { id, action: 'open-artifact.tasks.create', args: { title: 'De antes', by: claimed } });
+    if (response.ok) assert.equal(((await response.json()) as { task: { created_by: { kind: string } } }).task.created_by.kind, 'agent', 'by an older name too');
     response = await post('call', access, { id, action: 'upload', args: { file: '/etc/hosts' } });
     assert.equal(response.status, 400);
     assert.equal(((await response.json()) as { code: string }).code, 'unsupported');

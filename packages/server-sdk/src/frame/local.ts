@@ -248,7 +248,7 @@ function localClientFile(name: string): FrameFile | null {
     const body = Buffer.from(sampleScriptFromSource(join(CLIENT_DIR, 'sample.ts'), protocolSampleFile()), 'utf8');
     return { size: body.length, mtimeMs: null, body };
   }
-  if (name === 'runtime.js' || name === 'page.js' || name === 'review.js' || name === 'translate.js' || name === 'shell.js' || name === 'imports.js' || name === 'mcp.js' || name === 'mcp-shell.js') {
+  if (name === 'runtime.js' || name === 'page.js' || name === 'review.js' || name === 'translate.js' || name === 'shell.js' || name === 'imports.js' || name === 'mcp.js' || name === 'mcp-shell.js' || name === 'dev-tasks.js') {
     const built = join(CLIENT_DIR, name);
     try {
       if (statSync(built).isFile()) return storedFile(built);

@@ -50,7 +50,14 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./quiz      # 放
 ## 使用方法（Agent）
 
 - **类型 ID**：`page`（`type_url: "open-artifacts://type/page"`）
-- **存储方式**：文件夹本身。`<root>/index.html` 是页面，旁边的其他文件按相对地址提供。`<root>/db/` 是数据库（每个文档一个 JSON 文件），`<root>/_blobs/` 是上传的文件，`<root>/comments.json` 是评论。声明的能力保存在 Artifact 记录和 `<root>/.artifact.json` 里。
+<a id="任务"></a>
+- **任务**：任何类型的作品都有自己的任务，编号为 `T-1`、`T-2`……，每个有标题、状态（`aberta` 未开始、`fazendo` 进行中、`feita` 已完成）、创建者和历史。Agent 在改动作品之前先开一个任务，工作时在上面评论，做完就结束它，都用 `ArtifactComments`（`task_create`、`task_comment`、`task_finish`、`task_reopen`、`task_list`）；Agent 的第一条评论会把任务从 `aberta` 变成 `fazendo`。
+  - 历史由服务器写，和改动在同一次写入里，带有之前和之后的状态。没有任何工具或页面能修改或删除其中一条，发布和同步也不能写这个文件。能直接改动存放作品的那台电脑上的文件的人，仍然可以在那里改它。
+  - 每条历史都写明服务器所知的操作者：所有者、其他人，或某个 Agent 连接以及它属于谁。Agent 自称的名字（`as`）只是旁边的一个标签，不会取代前者。
+  - 能编辑作品的人可以改任务；能评论的人可以读；其他人什么也得不到。给别人的副本和归档不带任务。
+  - 在 Dev 面板（`dev`）里，**Andamento** 顶部列出它们：**Nova tarefa** 新建，点开任务可以看到历史，**Comentar**、**Concluir**、**Reabrir** 对它操作，**Feitas** 收起已完成的。没有这个面板的作品目前只能通过工具使用任务。
+  - 已发布的作品，任务由站点保存：已连接电脑上的 Agent 写到站点上，本机自己的视图只显示它们。第一次发布会把作品已有的任务一起带上。
+- **存储方式**：文件夹本身。`<root>/index.html` 是页面，旁边的其他文件按相对地址提供。`<root>/db/` 是数据库（每个文档一个 JSON 文件），`<root>/_blobs/` 是上传的文件，`<root>/comments.json` 是评论，`<root>/_tasks.json` 是[任务](#任务)。声明的能力保存在 Artifact 记录和 `<root>/.artifact.json` 里。
 - **运行方式**：由 `frame-host` 以页面模式提供，每个 Artifact 有自己的源（`<id>.frame.localhost`）。类型文件夹里没有 `index.html`，清单中写的是 `openArtifacts.style: "page"`。
 - **来自 claude.ai**：claude.ai 上公开分享的网页，用 `Artifact {action: "import", source: "https://claude.ai/artifact/<id>"}` 就能变成一个 page 作品，不声明任何能力。结果的 `notes` 说网页要用能力时，声明它用到的那些（`Artifact {action: "publish", url, capabilities: {…}}`）；有素材没搬过来时，`notes` 也会写明（见[把 claude.ai 上的网页搬过来](#把-claudeai-上的网页搬过来)）。
 

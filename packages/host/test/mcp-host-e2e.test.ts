@@ -145,6 +145,24 @@ describe('remote MCP on a Node host, end to end', () => {
     assert.ok(!comments.error, JSON.stringify(comments));
     assert.ok(Array.isArray(comments.threads));
 
+    // The artifact's tasks: opened, commented on and finished by this connection, and written by nothing else.
+    const tasks = async (args: Record<string, unknown>): Promise<Record<string, any>> => textOf(await client.callTool('ArtifactComments', { url, ...args })) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    assert.equal((await tasks({ action: 'task_create', title: 'Agrupar por tema', as: 'Ada' })).task.id, 'T-1');
+    assert.equal((await tasks({ action: 'task_comment', task: 'T-1', text: 'Comecei' })).task.state, 'fazendo');
+    assert.equal((await tasks({ action: 'task_finish', task: 'T-1' })).task.state, 'feita');
+    assert.deepEqual((await tasks({ action: 'task_list' })).tasks, []);
+    const { task } = await tasks({ action: 'task_list', task: 'T-1' });
+    assert.deepEqual(task.created_by, { kind: 'agent', name: 'E2E client', via: 'site', user: 'Ada', declared: 'Ada' });
+    assert.deepEqual(task.history.map((e: { type: string; after: { state: string } | null }) => [e.type, e.after?.state]), [['created', 'aberta'], ['comment', undefined], ['state', 'fazendo'], ['state', 'feita']]);
+    const kept = await readFile(join(host.rooms.rootOf(id), '_tasks.json'), 'utf8');
+    for (const args of [{ files: { '_tasks.json': '{}' } }, { files: { '_TASKS.json': '{}' } }, { delete: ['_tasks.json'] }]) {
+      const refused = textOf(await client.callTool('Artifact', { action: 'publish', url, ...args }));
+      assert.ok(refused.error, JSON.stringify(refused));
+    }
+    assert.ok(textOf(await client.callTool('Artifact', { action: 'read', url, path: '_tasks.json' })).error);
+    assert.doesNotMatch(JSON.stringify(textOf(await client.callTool('Artifact', { action: 'read', url })).files), /_tasks/);
+    assert.equal(await readFile(join(host.rooms.rootOf(id), '_tasks.json'), 'utf8'), kept);
+
     await host.rooms.typeApi.wake(id, { requests: [{ id: 'req-1', text: 'Group the sticky notes by theme' }] });
     const woke = await client.callTool('Artifact', { action: 'read', url });
     const messages = woke.content.slice(1).map((c) => ('text' in c ? c.text : ''));

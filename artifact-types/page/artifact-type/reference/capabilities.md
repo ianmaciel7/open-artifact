@@ -342,6 +342,15 @@ not let the owner write `dev_notes`, it shows no field. Whatever the rules say, 
 `dev_notes` through the page's `db`; the page's own script still acts as the owner while the owner has it open, so never
 make the page write there.
 
+### Tarefas: what was done, by whom
+
+At the top of the Andamento tab are the artifact's tasks (`T-1`, `T-2`…), which every type has and which need no `dev`:
+open one before you change the artifact, comment on it as you work and finish it, all with `ArtifactComments`
+(`task_create`, `task_comment`, `task_finish`). The server writes each one's history, and nobody can change it. The
+owner opens, comments on, finishes and reopens tasks there too. A task is the record of a change; an `andamento` card
+(below) is only what you say you are doing now. With a task open, do not repeat it as a card, unless the work waits for
+the owner (`voce`), which a task does not say.
+
 ### Andamento: your work, and when you last read
 
 The Andamento tab shows what you are doing. It only reads: you keep it, with `ArtifactData`. One piece of work is one

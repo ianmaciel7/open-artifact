@@ -69,11 +69,13 @@ export const ARTIFACT_ACTIONS = ['quickstart', 'list', 'publish', 'read', 'open'
 /** `ArtifactData` actions. */
 export const DATA_ACTIONS = ['get', 'list', 'query', 'set', 'update', 'delete', 'str_replace', 'batch'] as const;
 /** `ArtifactComments` actions. */
-export const COMMENTS_ACTIONS = ['read', 'reply', 'resolve', 'reopen', 'wait'] as const;
+export const COMMENTS_ACTIONS = ['read', 'reply', 'resolve', 'reopen', 'wait', 'task_list', 'task_create', 'task_comment', 'task_finish', 'task_reopen'] as const;
 
 export type ArtifactAction = (typeof ARTIFACT_ACTIONS)[number];
 export type DataAction = (typeof DATA_ACTIONS)[number];
 export type CommentsAction = (typeof COMMENTS_ACTIONS)[number];
+/** Said when `ArtifactComments` is asked for an action it has not. */
+export const COMMENTS_ACTION_FIX = `action: ${COMMENTS_ACTIONS.slice(0, -1).join(', ')} or ${COMMENTS_ACTIONS.at(-1)}.`;
 
 /**
  * Something the local daemon refuses because only a hosted server (`packages/host`, remote MCP) offers it: an
@@ -341,6 +343,12 @@ export interface ArtifactCommentsArgs {
   since?: string | number;
   /** reply: send the same text as your last reply in the thread again. */
   acknowledge_duplicate?: boolean;
+  /** task_list (one task with its history), task_comment, task_finish, task_reopen: the task's number, `T-1`. */
+  task?: string;
+  /** task_create: what is to be done, on one line. */
+  title?: string;
+  /** task_create, task_comment, task_finish, task_reopen: the name the caller goes by. Kept as its own word only. */
+  as?: string;
 }
 
 /** Arguments by tool name. */
@@ -569,15 +577,18 @@ const DATA_SCHEMA: ToolInputSchema = {
 const COMMENTS_SCHEMA: ToolInputSchema = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: COMMENTS_ACTIONS, description: 'What to do: read, reply, resolve, reopen or wait.' },
+    action: { type: 'string', enum: COMMENTS_ACTIONS, description: 'What to do. On comments: read, reply, resolve, reopen or wait. On the tasks of the artifact: task_list, task_create, task_comment, task_finish or task_reopen.' },
     url: { type: 'string', description: 'The artifact (open-artifacts://artifact/<id>). wait: optional.' },
     thread_id: { type: 'string', description: 'read / reply / resolve / reopen: the full thread ID (after ";thread=" in the message), a unique prefix of at least three characters, or a Request ID ("ask_…") for reply.' },
-    text: { type: 'string', description: 'reply: the answer.' },
+    text: { type: 'string', description: 'reply: the answer. task_comment: what you did or found. task_create / task_finish / task_reopen: optional, more on it.' },
     resolve: { type: 'boolean', description: 'reply: resolve the thread too.' },
-    all: { type: 'boolean', description: 'read: resolved threads too.' },
+    all: { type: 'boolean', description: 'read: resolved threads too. task_list: finished tasks too.' },
     since: { type: 'string', description: 'read: only threads with a message at or after this time (ISO 8601).' },
     acknowledge_duplicate: { type: 'boolean', description: 'reply: send the same text as your last reply in this thread again, on purpose.' },
     timeout_ms: { type: 'number', description: 'wait: how long (default 600000).' },
+    task: { type: 'string', description: 'task_comment / task_finish / task_reopen: the task\'s number, such as "T-1". task_list: that one task, with its whole history.' },
+    title: { type: 'string', description: 'task_create: what will be done, on one line (at most 200 characters), in the person\'s language.' },
+    as: { type: 'string', description: 'task_create / task_comment / task_finish / task_reopen: the name you go by. Shown as your own word; who acted is recorded apart, from your connection.' },
   },
   required: ['action'],
 };
@@ -607,7 +618,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   ArtifactData:
     'Read and write the document store of an artifact whose type keeps one (its instructions say so). get, list and query read documents with their sha256; set, update, delete, str_replace and batch write them. update merges fields, and {"__delete__": true} removes one; str_replace changes one passage of a long text field. Replacing or deleting an existing document needs if_match: the sha256 you read, or "*". Your writes show live on open pages.',
   ArtifactComments:
-    'Comments and Ask-pane requests the person leaves on their artifact\'s page, kept on this computer (no outside service). read lists the threads (read every open thread sent to you before changing anything); reply answers one (thread_id is after ";thread=" in the message, or a Request ID "ask_…" from the Ask pane), with resolve: true when a comment thread is done; resolve and reopen change a thread\'s state. A thread or request sent to you is the person asking for your answer in it, so replying there is what they asked for. Answer only threads or requests sent to you, in one or two lines. wait blocks until the next message for this session: use it only when nothing else can wake you.',
+    'Comments and Ask-pane requests the person leaves on their artifact\'s page, kept on this computer (no outside service). read lists the threads (read every open thread sent to you before changing anything); reply answers one (thread_id is after ";thread=" in the message, or a Request ID "ask_…" from the Ask pane), with resolve: true when a comment thread is done; resolve and reopen change a thread\'s state. A thread or request sent to you is the person asking for your answer in it, so replying there is what they asked for. Answer only threads or requests sent to you, in one or two lines. wait blocks until the next message for this session: use it only when nothing else can wake you.\n' +
+    'The tasks of an artifact, which the person follows: before you change an artifact, find the task for it with task_list or open one with task_create {url, title}; say what you do on it with task_comment {url, task, text} as you work (your first comment marks it as being worked on); task_finish {url, task, text?} when it is done, task_reopen {url, task, text?} when it is not after all. Every change is recorded by the server with who made it, and no one can edit or remove what is recorded.',
 };
 
 /**
@@ -632,7 +644,7 @@ export const TOOL_ACTION_KINDS: Record<ToolName, Record<string, ActionKind>> = {
   Artifact: { quickstart: 'read', list: 'read', read: 'read', publish: 'write', call: 'write', import: 'write', open: 'ui', delete: 'remove', adopt: 'remove', share: 'person' },
   // `delete` removes one document inside the artifact (an element of a board): an edit, not removing the artifact.
   ArtifactData: { get: 'read', list: 'read', query: 'read', set: 'write', update: 'write', str_replace: 'write', batch: 'write', delete: 'write' },
-  ArtifactComments: { read: 'read', wait: 'read', reply: 'write', resolve: 'write', reopen: 'write' },
+  ArtifactComments: { read: 'read', wait: 'read', reply: 'write', resolve: 'write', reopen: 'write', task_list: 'read', task_create: 'write', task_comment: 'write', task_finish: 'write', task_reopen: 'write' },
 };
 
 /** The kind of one tool call (`Artifact {action: "list"}` is `read`); `publish` when the action is left out. */
@@ -650,7 +662,7 @@ export function actionKindOf(tool: ToolName, action: string | undefined): Action
 export const TOOL_REMOTE_ACTIONS: Record<ToolName, readonly string[]> = {
   Artifact: ['publish', 'open', 'call', 'share'],
   ArtifactData: ['get', 'list', 'query', 'set', 'update', 'str_replace', 'batch', 'delete'],
-  ArtifactComments: ['read', 'reply', 'resolve', 'reopen'],
+  ArtifactComments: ['read', 'reply', 'resolve', 'reopen', 'task_list', 'task_create', 'task_comment', 'task_finish', 'task_reopen'],
 };
 
 /**

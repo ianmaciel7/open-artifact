@@ -28,6 +28,7 @@
     "./connectors/daemon": "./src/connectors/daemon-connectors.ts",
     "./db": "./src/frame/db.ts",
     "./comments": "./src/frame/comments.ts",
+    "./tasks": "./src/frame/tasks.ts",
     "./zip": "./src/zip.ts",
     "./type-package": "./src/type-package.ts",
     "./snapshot": "./src/snapshot.ts",

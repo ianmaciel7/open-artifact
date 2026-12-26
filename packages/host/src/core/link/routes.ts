@@ -27,7 +27,7 @@
  * (`app/folder-notes.ts`); the `link` scope is enough.
  */
 
-import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, FOLDER_ID, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, currentActionName, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite } from '@openartifactsai/protocol';
+import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, FOLDER_ID, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, TASKS_ACTION_PREFIX, currentActionName, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite, type TaskActor } from '@openartifactsai/protocol';
 import { invalidBearer, authenticate } from '../auth/session.ts';
 import { httpError, json, readBody, readJson, type BaseCtx, type Router } from '../http.ts';
 import type { AgentPrincipal, ArtifactRow, OutboxRecord } from '../types.ts';
@@ -314,7 +314,9 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
       if (typeof action !== 'string' || !ACTION_NAME.test(action)) throw invalid('action is the name of an action.');
       if (LINK_REFUSED_ACTIONS.has(action)) throw httpError('unsupported', `${action} is not available on a hosted server; run it on the working copy.`, { status: 400 });
       if (body.args !== undefined && body.args !== null && !isRecord(body.args)) throw invalid('args is an object.');
-      const args = isRecord(body.args) ? body.args : {};
+      const args = isRecord(body.args) ? { ...body.args } : {};
+      // Who changes a task is what this token says, never what the computer sent.
+      if (action.startsWith(TASKS_ACTION_PREFIX)) args.by = { kind: 'agent', id: agent.id, name: agent.label, via: 'link', user: agent.user.name } satisfies TaskActor;
       return json(await services.action(artifact.id, action, args));
     }),
   );

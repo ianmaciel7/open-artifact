@@ -15,17 +15,16 @@
 
 import { findCommentThread } from '@openartifactsai/protocol';
 import { randomBytes } from 'node:crypto';
-import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { FrameError, LINK_GUARD, type PathGuard } from './files.ts';
+import { lockedWrite, replaceFile, type FileLock } from './locked-file.ts';
 import type { Author, CommentMessage, ThreadAgentState, Thread } from './page-values.ts';
 
 export type { Author, MessageReaction, CommentMessage, ThreadAgentState, Thread } from './page-values.ts';
 
 export const COMMENTS_FILE = 'comments.json';
 export const TEXT_MAX = 10_000;
-const LOCK_STALE_MS = 10_000;
-const LOCK_WAIT_MS = 5_000;
 
 export const AGENT_AUTHOR: Readonly<Author> = Object.freeze({ kind: 'agent', name: 'agent' });
 
@@ -39,15 +38,8 @@ interface CommentsDoc {
   threads: Thread[];
 }
 
-/**
- * How a {@link CommentStore} keeps two writes apart: `file`, the O_EXCL lock file every process honours (the agent's
- * CLI and the type server write the same folder); `process`, within this process alone, for a store whose process is
- * the only writer (no file is made, and nothing waits).
- */
-export type CommentLock = 'file' | 'process';
-
-/** Files being written under the `process` lock, by path: a write that comes back to the same file while it runs. */
-const writing = new Set<string>();
+/** How a {@link CommentStore} keeps two writes apart ({@link FileLock}). */
+export type CommentLock = FileLock;
 
 const newId = (prefix: string): string => `${prefix}${randomBytes(5).toString('hex')}`;
 const now = (): string => new Date().toISOString();
@@ -109,60 +101,12 @@ export class CommentStore {
 
   /** Runs `fn(doc)` under the lock and writes the result back. */
   mutate<T>(fn: (doc: CommentsDoc) => T): T {
-    if (this.lock === 'process') {
-      // A write runs to its end in one turn of this process, so the only other writer can be `fn` itself.
-      if (writing.has(this.file)) throw new FrameError('unavailable', 'comments.json is being written.', 409);
-      writing.add(this.file);
-      try {
-        return this.write(fn);
-      } finally {
-        writing.delete(this.file);
-      }
-    }
-    const lock = `${this.file}.lock`;
-    const started = Date.now();
-    let fd: number;
-    for (;;) {
-      try {
-        fd = openSync(lock, 'wx');
-        break;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        try {
-          if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
-            rmSync(lock, { force: true });
-            continue;
-          }
-        } catch {
-          continue;
-        }
-        if (Date.now() - started > LOCK_WAIT_MS) throw new FrameError('unavailable', 'comments.json is locked by another writer.', 409);
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-      }
-    }
-    try {
-      return this.write(fn);
-    } finally {
-      closeSync(fd);
-      rmSync(lock, { force: true });
-    }
-  }
-
-  /** Reads, applies `fn` and replaces the file (the caller holds the lock). */
-  private write<T>(fn: (doc: CommentsDoc) => T): T {
-    const doc = this.load();
-    const out = fn(doc);
-    if (doc.threads.length || existsSync(this.file)) {
-      const tmp = join(this.root, `.${COMMENTS_FILE}.${randomBytes(4).toString('hex')}.tmp`);
-      writeFileSync(tmp, `${JSON.stringify({ version: 1, threads: doc.threads }, null, 2)}\n`, { flag: 'wx' });
-      try {
-        renameSync(tmp, this.file);
-      } catch (error) {
-        rmSync(tmp, { force: true });
-        throw error;
-      }
-    }
-    return out;
+    return lockedWrite(this.file, this.lock, () => {
+      const doc = this.load();
+      const out = fn(doc);
+      if (doc.threads.length || existsSync(this.file)) replaceFile(this.root, COMMENTS_FILE, `${JSON.stringify({ version: 1, threads: doc.threads }, null, 2)}\n`);
+      return out;
+    });
   }
 
   create(input: { anchor?: unknown; label?: unknown; detail?: unknown; location?: unknown; text: unknown; to?: unknown; assignee?: unknown; author?: Author }): Thread {

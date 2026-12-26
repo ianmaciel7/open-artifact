@@ -15,7 +15,7 @@ import vm from 'node:vm';
 const CLIENT_DIR = join(import.meta.dirname, '..', 'src', 'frame', 'client');
 
 /** The files `localClientFile` strips and sends as they are (`sample.ts` is joined with what it imports instead). */
-const CLASSIC_SCRIPTS = ['runtime.ts', 'page.ts', 'review.ts', 'translate.ts', 'shell.ts', 'mcp.ts', 'mcp-shell.ts'];
+const CLASSIC_SCRIPTS = ['runtime.ts', 'page.ts', 'review.ts', 'translate.ts', 'shell.ts', 'mcp.ts', 'mcp-shell.ts', 'dev-tasks.ts'];
 /** The one a page imports as a module: it may export, and still imports nothing. */
 const MODULES = ['imports.ts'];
 

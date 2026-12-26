@@ -34,6 +34,8 @@ import {
   artifactUrl,
   linkSynced,
   serverWrittenPath,
+  TASKS_ACTION_PREFIX,
+  TASKS_FILE,
   type ArtifactRecord,
   type ArtifactRemote,
   type CloudPublishMode,
@@ -149,7 +151,7 @@ const AGENT_PATH_MS = 60_000;
 /** After a forwarded call, how long pulled paths no person's event names count as the agent's, ms. */
 const AGENT_CALL_MS = 3000;
 /** Pulled, but never a person's edit of the content. */
-const NOT_AN_EDIT = new Set(['comments.json']);
+const NOT_AN_EDIT = new Set(['comments.json', TASKS_FILE]);
 
 const envMs = (name: string, fallback: number): number => {
   const value = Number(process.env[name]);
@@ -1739,7 +1741,7 @@ export class LinkHub {
   /** Whether an action on this artifact runs on the host instead of the local type server. */
   forwards(record: ArtifactRecord, type: TypeInfo | null, action: string): boolean {
     if (!record.remote || LOCAL_ACTIONS.has(action) || this.renders(record, type, action)) return false;
-    if (action.startsWith('open-artifacts.comments.') || action.startsWith('open-artifacts.db.')) return true;
+    if (action.startsWith('open-artifacts.comments.') || action.startsWith('open-artifacts.db.') || action.startsWith(TASKS_ACTION_PREFIX)) return true;
     if (FORWARDED_ACTIONS.has(action)) return true;
     return !!type?.store && SERVER_STORES.has(type.store);
   }

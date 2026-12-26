@@ -17,7 +17,7 @@ let typeServer: Server;
 /** `GET /__open-artifacts/actions` answered so far. */
 let listed = 0;
 /** The last arguments of the reserved actions. */
-const seen: { read?: any; write?: any; replies: any[] } = { replies: [] };
+const seen: { read?: any; write?: any; replies: any[]; task?: any } = { replies: [] };
 const SHA_A = 'a'.repeat(64);
 const SHA_STALE = 'b'.repeat(64);
 const THREADS = [
@@ -53,6 +53,11 @@ function reserved(name: string, args: any): [number, unknown] {
     case 'open-artifacts.comments.reply':
       seen.replies.push(args);
       return [200, { thread: { id: args.thread_id } }];
+    case 'open-artifacts.tasks.list':
+    case 'open-artifacts.tasks.create':
+    case 'open-artifacts.tasks.comment':
+      seen.task = { name, args };
+      return [200, name.endsWith('list') ? { tasks: [], counts: { aberta: 0, fazendo: 0, feita: 0 } } : { task: { id: 'T-1' }, changed: true }];
     case 'open-artifacts.comments.resolve':
       return [200, { thread: { id: args.thread_id, status: args.reopen ? 'open' : 'resolved' } }];
     default:
@@ -669,6 +674,22 @@ test('ArtifactComments filters threads and keeps replies to the threads sent to 
   assert.equal((await tool('ArtifactComments', { action: 'reply', url, thread_id: 't1-', text: 'Shortened the title.', resolve: true })).replied, true);
   assert.deepEqual(seen.replies.at(-1), { thread_id: 't1-sent', text: 'Shortened the title.', resolve: true });
   assert.equal((await tool('ArtifactComments', { action: 'resolve', url, thread_id: 't1-sent' })).changed, true);
+});
+
+test('ArtifactComments keeps the artifact’s tasks, for the session that calls and not for who it says it is', async () => {
+  const url = await createGreeter('Tasks');
+  const made = await tool('ArtifactComments', { action: 'task_create', url, title: 'A', as: 'Someone', by: { kind: 'owner', id: 'x', name: 'x', via: 'site' } });
+  assert.equal(made.error, undefined, JSON.stringify(made.error));
+  assert.equal((made.task as { id: string }).id, 'T-1');
+  assert.deepEqual([seen.task.args.by.kind, seen.task.args.by.name, seen.task.args.by.via, seen.task.args.declared], ['agent', 'dsh', 'computer', 'Someone']);
+  assert.match(seen.task.args.by.id, /tools-1/);
+  await tool('ArtifactComments', { action: 'task_list', url, all: true });
+  assert.deepEqual(seen.task, { name: 'open-artifacts.tasks.list', args: { all: true } });
+  // The greeter keeps no such action: said as a type without tasks, not as a failure of its own.
+  assert.equal((await tool('ArtifactComments', { action: 'task_finish', url, task: 'T-1' })).error?.code, 'unsupported');
+  assert.equal((await tool('ArtifactComments', { action: 'task_delete', url, task: 'T-1' })).error?.code, 'invalid_argument');
+  const write = await tool('Artifact', { action: 'publish', url, files: { '_tasks.json': '{}' } });
+  assert.equal(write.error?.code, 'bad_path', JSON.stringify(write));
 });
 
 test('a long action answers with its task; its end comes to the caller as a task message', async () => {

@@ -192,6 +192,8 @@ What each capability does here, and what does not work on this computer, is in
   from the page; do not edit it by hand while the page is open.
 - `<root>/_blobs/`: files people upload through `assets`.
 - `<root>/comments.json`: the comment threads people leave on the page; answer them with `ArtifactComments`.
+- `<root>/_tasks.json`: the artifact's tasks and their history, written only by the server. Read and change them with
+  `ArtifactComments` (`task_list`, `task_create`, `task_comment`, `task_finish`, `task_reopen`).
 - `.artifact.json`, names starting with `.` or `_`, `db/`, `history/` and `comments.json` belong to Open Artifacts:
   never write them yourself.
 - `<root>/history/`: on this computer, each `Artifact publish` keeps a version of the page's files (never `db/`).

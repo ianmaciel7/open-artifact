@@ -55,7 +55,7 @@ export function linkWriteRefusal(path: string): string | null {
   if (steps.some((step) => step === '' || step === '.' || step === '..')) return 'climbs out of the folder or has empty steps';
   // Folded, for file systems that ignore case.
   const folded = path.toLowerCase();
-  if (serverWrittenPath(folded)) return 'is written only by the host (doc/ and sheet/)';
+  if (serverWrittenPath(folded)) return 'is written only by the host (doc/, sheet/ and the tasks)';
   if (folded === '.artifact.json') return 'is the artifact manifest, which a sync never changes';
   if (folded === '_agent' || folded.startsWith('_agent/')) return 'is the local agent channel';
   if (folded === 'history' || folded.startsWith('history/')) return "is the host's own version history, which a sync never changes";

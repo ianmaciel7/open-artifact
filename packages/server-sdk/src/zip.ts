@@ -23,7 +23,7 @@ import { lstat, mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { deflateRaw as deflateRawCallback, inflateRaw as inflateRawCallback, inflateRawSync } from 'node:zlib';
-import { devNotePhotoIds, isDevNotesPath, uploadIdOfPath } from '@openartifactsai/protocol';
+import { devNotePhotoIds, isDevNotesPath, isTasksPath, uploadIdOfPath } from '@openartifactsai/protocol';
 
 /* -------------------------------------------------------------------------- */
 /* Reading                                                                    */
@@ -340,8 +340,8 @@ export async function archiveEntries(root: string, skip: string[] = []): Promise
 }
 
 /**
- * `entries` as a zip for someone who is not the artifact's owner: without the Dev panel's notes (the owner's own) and
- * the uploads that only they use. An upload whose id another file of the zip holds too is the artifact's and stays.
+ * `entries` as a zip for someone who is not the artifact's owner: without its tasks, the Dev panel's notes (the
+ * owner's own) and the uploads that only they use. An upload whose id another file of the zip holds too is the artifact's and stays.
  */
 export async function withoutDevNotes(entries: readonly ArchiveEntry[]): Promise<ArchiveEntry[]> {
   const inner = (entry: ArchiveEntry): string => entry.name.slice(entry.name.indexOf('/') + 1);
@@ -349,6 +349,8 @@ export async function withoutDevNotes(entries: readonly ArchiveEntry[]): Promise
   const ids = new Set<string>();
   const kept: ArchiveEntry[] = [];
   for (const entry of entries) {
+    // Who may read the comments reads the tasks, and an export is for more people than that.
+    if (isTasksPath(inner(entry))) continue;
     if (!isDevNotesPath(inner(entry))) kept.push(entry);
     else for (const id of devNotePhotoIds((await bytesOf(entry)).toString('utf8'))) ids.add(id);
   }

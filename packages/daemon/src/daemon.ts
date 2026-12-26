@@ -2957,6 +2957,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           view_url: this.viewUrl(record.id),
           // The type server serves a read-only artifact's pages as a viewer's (release-guard.ts).
           ...releaseView(record, this.typeOf(record)?.version ?? null),
+          ...(record.remote ? { published: true as const } : {}),
         };
         return sendJson(res, 200, answer);
       }

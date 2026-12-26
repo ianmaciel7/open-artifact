@@ -217,6 +217,13 @@ export async function makeMcpHost(
           });
           return { writes };
         }
+        case 'open-artifacts.tasks.list':
+          return { tasks: [], counts: { aberta: 0, fazendo: 0, feita: 0 } };
+        case 'open-artifacts.tasks.create':
+        case 'open-artifacts.tasks.comment':
+        case 'open-artifacts.tasks.finish':
+        case 'open-artifacts.tasks.reopen':
+          return { task: { id: 'T-1' }, changed: true };
         default:
           throw new OpenArtifactsError('unknown_action', `No action ${name}.`, { status: 404 });
       }
