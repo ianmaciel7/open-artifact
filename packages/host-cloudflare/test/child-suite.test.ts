@@ -132,6 +132,55 @@ test('runSuite returns exit 0 and timedOut=false for a normal passing suite', as
   });
 });
 
+test('runSuite kills a descendant that ignores SIGTERM on output cap overflow (#321)', async () => {
+  await withTempDir(async (dir) => {
+    const pidFile = join(dir, 'enobufs-descendant.pid');
+    const fixture = join(dir, 'enobufs-descendant.test.ts');
+    writeFileSync(fixture, [
+      `import { spawn } from 'node:child_process';`,
+      `import { once } from 'node:events';`,
+      `import { existsSync } from 'node:fs';`,
+      `import { test } from 'node:test';`,
+      `test('spawns a SIGTERM-ignoring descendant then overflows stdout', async () => {`,
+      `  const pidFile = ${JSON.stringify(pidFile)};`,
+      `  const code = [`,
+      `    "const { writeFileSync } = require('node:fs');",`,
+      `    "process.on('SIGTERM', () => {});",`,
+      `    "writeFileSync(" + JSON.stringify(pidFile) + ", String(process.pid));",`,
+      `    "setInterval(() => {}, 1000);",`,
+      `  ].join('\\n');`,
+      `  spawn(process.execPath, ['-e', code], { stdio: 'ignore' });`,
+      `  while (!existsSync(pidFile)) await new Promise((resolve) => setTimeout(resolve, 10));`,
+      `  const chunk = Buffer.alloc(1024 * 1024, 0x61);`,
+      `  chunk[chunk.byteLength - 1] = 0x0a;`,
+      `  process.stdout.on('error', () => {});`,
+      `  for (let i = 0; i < 66; i++) {`,
+      `    if (!process.stdout.write(chunk)) await once(process.stdout, 'drain');`,
+      `  }`,
+      `  await new Promise(() => {});`,
+      `});`,
+    ].join('\n'), 'utf8');
+
+    let caught: unknown;
+    try {
+      await runSuite(fixture, { cwd: dir, limitMs: 15_000 });
+    } catch (error) {
+      caught = error;
+    }
+
+    const descendantPid = await waitForPidFile(pidFile, 1_000).catch(() => null);
+    try {
+      assert.ok(caught instanceof Error, 'expected runSuite to reject on output cap overflow');
+      assert.match(caught.message, /ENOBUFS/);
+      assert.ok(descendantPid !== null, 'descendant never wrote its PID file');
+      const exited = await waitForExit(descendantPid, 1_500);
+      assert.equal(exited, true, `descendant PID ${descendantPid} survived ENOBUFS cleanup`);
+    } finally {
+      if (descendantPid !== null) forceKill(descendantPid);
+    }
+  });
+});
+
 test('killOwnedProcessTree invariants across Windows, POSIX, ESRCH, exited PIDs, and invalid PIDs', () => {
   // Deterministic LCG for generated positive PIDs (printed on failure).
   const seed = 321;

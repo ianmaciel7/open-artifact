@@ -237,7 +237,7 @@ export function runSuite(file: string, options: RunOptions = {}): Promise<SuiteR
 
     const maybeFinishAfterClose = (): void => {
       if (!closed || settled) return;
-      if (!timedOut || process.platform === 'win32' || !isGroupAlive(pid)) {
+      if (!sentKill || process.platform === 'win32' || !isGroupAlive(pid)) {
         finish();
         return;
       }
