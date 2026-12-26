@@ -11,6 +11,7 @@
  * | editor + `artifacts.write` | write files, data writes, write-effect actions |
  * | `artifacts.write` | create an artifact (the person owns it) |
  * | commenter + `comments` | read, reply to, resolve and reopen comments; wait for wakes |
+ * | `artifacts.read` (chat, requests and comments: `comments` too) | what waits for this agent (`waiting.ts`) |
  * | viewer + `share.read` | the read-only sharing summary |
  * | owner + `artifacts.write` | delete (to the trash) |
  *
@@ -28,6 +29,7 @@
  */
 
 import { artifactChatTool, directedChat } from './chat.ts';
+import { waitingChat, waitingInside, waitingRequests, type WaitingDeps } from './waiting.ts';
 import { emptyTrash, previewTrashEmpty, type TrashEmptyDeps } from '../app/trash-empty.ts';
 import { isHostedFileCopyType, pageDependencies, pageDependencyNotes } from '@openartifactsai/protocol';
 import {
@@ -71,6 +73,16 @@ import {
   type FolderNoteAnswer,
   type Project,
   type FolderView,
+  type FolderInstructionsField,
+  type WaitingAnswer,
+  type WaitingBlock,
+  type WaitingEntry,
+  readWaitingCursor,
+  waitingBlock,
+  waitingLimit,
+  waitingPage,
+  WAITING_BLOCK_ITEMS,
+  WAITING_NOTE,
 } from '@openartifactsai/protocol';
 import { roleAtLeast } from '../authz/roles.ts';
 import { folderInstructionsFor, folderViews, movePreview } from '../authz/folders.ts';
@@ -113,6 +125,11 @@ const MAX_LIST_FILES = 400;
 const LIST_LIMIT = 50;
 const LIST_MAX = 200;
 const RELATED_MAX = 10;
+/** How many artifacts of a folder its `waiting_for_you` block looks into, and for how long, ms: a read stays quick. */
+const WAITING_BLOCK_ARTIFACTS = 16;
+const WAITING_BLOCK_BUDGET_MS = 3000;
+/** The most characters of folder instructions one `waiting` answer carries: what does not fit is named, to be read there. */
+const WAITING_INSTRUCTIONS_MAX = 16_000;
 const DATA_PAGE = 100;
 const DATA_PAGE_MAX = 1000;
 const REPLY_MAX_BYTES = 4096;
@@ -178,6 +195,7 @@ export const HOSTED_ARGS = {
     open: ['url', 'panel'], call: ['url', 'name', 'args'], share: ['url', 'lan', 'links', 'cloud'], delete: ['url'],
     copy: ['url', 'library_folder', 'title', 'copy_key'], move: ['url', 'library_folder', 'from_folder'], rename: ['url', 'title'], restore: ['url'], pin: ['url'], unpin: ['url'],
     empty_trash: ['plan', 'confirm'],
+    waiting: ['url', 'library_folder', 'limit', 'cursor'],
   },
   ArtifactData: {
     get: ['url', 'path', 'collection', 'doc_id', 'out_file'],
@@ -561,7 +579,7 @@ export class HostTools {
           properties: {
             ...properties,
             action: { ...properties.action, enum: [...(properties.action?.enum ?? []), 'move', 'rename', 'restore', 'pin', 'unpin', ...(copy ? ['copy'] : []), ...(purge ? ['empty_trash'] : [])], description: 'Artifact action, including hosted library management.' },
-            library_folder: { ...properties.library_folder, description: 'Private library folder ID for creation, copy or move. Move requires an explicit ID or top.' },
+            library_folder: { ...properties.library_folder, description: 'Private library folder ID for creation, copy or move. Move requires an explicit ID or top. waiting: only the artifacts directly in this folder.' },
             ...(copy ? { title: { ...properties.title, description: `${properties.title?.description ?? ''} copy/rename: the new title.`.trim() }, url: { ...properties.url, description: 'An artifact: open-artifacts://artifact/<id>, as publish or copy returned it.' } } : {}),
             from_folder: { type: 'string', description: 'move: expected current folder ID, or top. Required to avoid moving from an unexpected location.' },
             trashed: { type: 'boolean', description: 'list: true to list your own trashed artifacts instead of live ones.' },
@@ -622,7 +640,8 @@ export class HostTools {
     // what is read back may have been written by its page, the publisher's code. The agent is told so.
     const published = this.#reached ? this.#s.publishedType?.(this.#reached) : null;
     if (published && !('error' in result)) result = { ...result, third_party_notice: `${THIRD_PARTY_NOTICE} ${PAGE_CONTENT_NOTICE}` };
-    if (name !== 'ArtifactChat' && !(name === 'ArtifactComments' && input.action === 'wait')) {
+    // Asking what waits takes nothing: not the wakes of the artifact it names either.
+    if (name !== 'ArtifactChat' && !(name === 'ArtifactComments' && input.action === 'wait') && !(name === 'Artifact' && input.action === 'waiting')) {
       const id = typeof input.url === 'string' ? this.#idOf(input.url) : null;
       if (id && options.feedback === false) await this.#feedbackWaits(id).catch(() => undefined);
       else if (id) {
@@ -720,6 +739,7 @@ export class HostTools {
     if (action === 'restore') return this.#restore(args);
     if (action === 'empty_trash') return this.#emptyTrash(args);
     if (action === 'pin' || action === 'unpin') return this.#pin(args, action === 'pin');
+    if (action === 'waiting') return this.#waiting(args);
     if (args.trashed !== undefined && action !== 'list') throw invalid('trashed is only valid for list.');
     const ordinary = args as ArtifactArgs & { idempotency_key?: string };
     if (args.library_folder !== undefined && (action !== 'publish' || args.url !== undefined)) {
@@ -735,11 +755,11 @@ export class HostTools {
       case 'read':
         return this.#read(ordinary);
       case 'open': {
-        const { artifact } = await this.#reach(args.url, 'viewer', 'artifacts.read', 'open it');
+        const { artifact, role } = await this.#reach(args.url, 'viewer', 'artifacts.read', 'open it');
         const panel = args.panel;
         if (panel !== undefined && panel !== 'share' && panel !== 'export') throw invalid('panel is "share" or "export".');
         const view = panel ? `${this.#viewUrl(artifact.id)}?${SHELL_PARAMS.panel}=${panel}` : this.#viewUrl(artifact.id);
-        return { opened: false, view_url: view, next: 'Pages do not open from here: give the person this link (or show it with ShowArtifact {url} in an app that shows cards).' };
+        return { opened: false, view_url: view, ...(await this.#waitingBlock([{ row: artifact, role }], { url: artifactUrl(artifact.id) })), next: 'Pages do not open from here: give the person this link (or show it with ShowArtifact {url} in an app that shows cards).' };
       }
       case 'call':
         return this.#callOp(ordinary);
@@ -944,6 +964,107 @@ export class HostTools {
     };
   }
 
+  // ---- What waits for the agent (`waiting.ts`) ----------------------------------------------------------------------
+
+  #waitingDeps(): WaitingDeps {
+    return { driver: this.#ctx.catalog.driver, store: this.#store, services: this.#s, agent: this.#agent, resource: this.#config.resource, ...(this.#ctx.log ? { log: this.#ctx.log } : {}) };
+  }
+
+  async #waiting(args: HostedArtifactArgs): Promise<ToolCallResult> {
+    this.#scope('artifacts.read', 'see what waits for you');
+    if (args.url !== undefined && args.library_folder !== undefined) throw invalid('Give url or library_folder, not both.');
+    const limit = waitingLimit(args.limit);
+    const cursor = readWaitingCursor(args.cursor);
+    let artifacts = await this.#visible();
+    let folder: string | null = null;
+    if (args.url !== undefined) {
+      const { artifact } = await this.#reach(args.url, 'viewer', 'artifacts.read', 'see what waits there');
+      artifacts = artifacts.filter(({ row }) => row.id === artifact.id);
+    } else if (args.library_folder !== undefined) {
+      folder = String(args.library_folder);
+      if (!(await folderRoleOf(this.#ctx, this.#agent, folder)).role) throw httpError('not_found', 'No such folder, or it is not shared with you.');
+      artifacts = artifacts.filter((entry) => entry.folderId === folder);
+    }
+    const deps = this.#waitingDeps();
+    // Newest made first, an order no edit moves: a page of the answer never passes one over.
+    const own = artifacts.map(({ row }) => row).filter((row) => row.ownerUser === this.#agent.user.id).sort((a, b) => (a.id < b.id ? 1 : -1));
+    const start = Math.min(cursor.start, own.length);
+    const [chat, requests, inside] = await Promise.all([
+      start === 0 ? waitingChat(deps, artifacts, { limit: limit + 1, ...(cursor.after ? { after: cursor.after } : {}) }) : [],
+      start === 0 ? waitingRequests(deps, artifacts) : [],
+      waitingInside(deps, own.slice(start), cursor.count === undefined ? {} : { count: cursor.count }),
+    ]);
+    const page = waitingPage([...chat, ...requests, ...inside.entries], { cursor: { ...cursor, start }, scanned: inside.scanned, artifacts: own.length, limit });
+    const folderOf = new Map<string, (typeof artifacts)[number]>(artifacts.map((entry) => [artifactUrl(entry.row.id), entry]));
+    const folders = new Set<string>();
+    if (folder) folders.add(folder);
+    for (const { url } of args.url === undefined ? page.waiting : [{ url: artifactUrl(this.#idOf(args.url)!) }]) {
+      const at = folderOf.get(url)?.folderId;
+      if (at) folders.add(at);
+    }
+    // Each once, whole or not at all: a rule cut in half could say the opposite.
+    const instructions = new Map<string, FolderInstructionsField>();
+    const leftOut = new Set<string>();
+    let room = WAITING_INSTRUCTIONS_MAX;
+    for (const id of folders) {
+      const { folder_instructions: given } = await this.#folderInstructions(id);
+      if (!given || instructions.has(given.folder.id)) continue;
+      if (given.text.length > room) {
+        leftOut.add(given.folder.id);
+        continue;
+      }
+      room -= given.text.length;
+      instructions.set(given.folder.id, given);
+    }
+    const published = page.waiting.some(({ url }) => this.#s.publishedType?.(folderOf.get(url)?.row.type ?? ''));
+    const answer: WaitingAnswer = {
+      ...page,
+      ...(inside.failed.length ? { could_not_check: inside.failed } : {}),
+      ...(this.#agent.scopes.includes('comments') ? {} : { not_included: 'Chat messages, requests and comments: this connection was not allowed to read them (it lacks the comments scope).' }),
+      ...(instructions.size ? { folder_instructions: [...instructions.values()] } : {}),
+      ...(leftOut.size ? { folder_instructions_elsewhere: [...leftOut].map((id) => `ArtifactFolders {action: "read", folder_id: "${id}"}`) } : {}),
+      note: WAITING_NOTE,
+    };
+    return { ...answer, ...(published ? { third_party_notice: PAGE_CONTENT_NOTICE } : {}) };
+  }
+
+  /**
+   * `waiting_for_you` for an answer about `artifacts`; nothing when nothing waits. Requests are left out where one
+   * artifact is named: that call takes them along as `messages`. Never makes the answer it goes with fail.
+   */
+  async #waitingBlock(artifacts: ReadonlyArray<{ row: ArtifactRow; role: ArtifactRole }>, at: { url: string } | { library_folder: string }): Promise<{ waiting_for_you?: WaitingBlock }> {
+    try {
+      const deps = this.#waitingDeps();
+      const own = artifacts.map(({ row }) => row).filter((row) => row.ownerUser === this.#agent.user.id).sort((a, b) => (a.id < b.id ? 1 : -1));
+      const [chatRes, requestsRes, insideRes] = await Promise.allSettled([
+        waitingChat(deps, artifacts, { limit: WAITING_BLOCK_ITEMS + 1 }),
+        'url' in at ? Promise.resolve([] as WaitingEntry[]) : waitingRequests(deps, artifacts),
+        waitingInside(deps, own, { count: WAITING_BLOCK_ARTIFACTS, budgetMs: WAITING_BLOCK_BUDGET_MS }),
+      ]);
+      let partial = false;
+      const entries: WaitingEntry[] = [];
+      for (const [label, res] of [['chat', chatRes], ['requests', requestsRes]] as const) {
+        if (res.status === 'fulfilled') entries.push(...res.value);
+        else {
+          partial = true;
+          this.#ctx.log?.(`mcp: waiting_for_you (${label}): ${res.reason instanceof Error ? res.reason.message : String(res.reason)}`);
+        }
+      }
+      if (insideRes.status === 'fulfilled') {
+        entries.push(...insideRes.value.entries);
+        if (insideRes.value.scanned < own.length || insideRes.value.failed.length > 0) partial = true;
+      } else {
+        partial = true;
+        this.#ctx.log?.(`mcp: waiting_for_you (inside): ${insideRes.reason instanceof Error ? insideRes.reason.message : String(insideRes.reason)}`);
+      }
+      const [name, value] = Object.entries(at)[0]!;
+      return waitingBlock(entries, `Artifact {action: "waiting", ${name}: "${value}"}`, partial);
+    } catch (error) {
+      this.#ctx.log?.(`mcp: waiting_for_you: ${error instanceof Error ? error.message : String(error)}`);
+      return {};
+    }
+  }
+
   #hostNote(type: McpTypeInfo, id: string): string {
     const check = type.actions.some((a) => a.name === 'check');
     const actions = this.#actions(type);
@@ -1127,9 +1248,10 @@ export class HostTools {
       const folder = folders.find((row) => row.id === args.folder_id);
       if (!folder) throw httpError('not_found', 'No such folder, or it is not shared with you.');
       const children = folders.filter((row) => row.parentId === folder.id);
-      const artifacts = (await this.#visible()).filter((row) => row.folderId === folder.id).map(({ row, role }) => ({ kind: 'artifact', id: row.id, url: artifactUrl(row.id), title: row.title, type: row.type, role, view_url: this.#viewUrl(row.id) }));
+      const inside = (await this.#visible()).filter((row) => row.folderId === folder.id);
+      const artifacts = inside.map(({ row, role }) => ({ kind: 'artifact', id: row.id, url: artifactUrl(row.id), title: row.title, type: row.type, role, view_url: this.#viewUrl(row.id) }));
       const total = children.length + artifacts.length;
-      return { folder: summary(folder), ...(await this.#folderInstructions(folder.id)), ...(await this.#folderNote(folder.id)), ...(await this.#project(folder.id)), folders: children.slice(offset, offset + limit), artifacts: artifacts.slice(Math.max(0, offset - children.length), Math.max(0, offset + limit - children.length)), entries: [...children.map(summary), ...artifacts].slice(offset, offset + limit), total, ...(offset + limit < total ? { next_cursor: String(offset + limit) } : {}) };
+      return { folder: summary(folder), ...(await this.#folderInstructions(folder.id)), ...(await this.#folderNote(folder.id)), ...(await this.#project(folder.id)), ...(offset === 0 ? await this.#waitingBlock(inside, { library_folder: folder.id }) : {}), folders: children.slice(offset, offset + limit), artifacts: artifacts.slice(Math.max(0, offset - children.length), Math.max(0, offset + limit - children.length)), entries: [...children.map(summary), ...artifacts].slice(offset, offset + limit), total, ...(offset + limit < total ? { next_cursor: String(offset + limit) } : {}) };
     }
     if (action === 'create') {
       if (typeof args.name !== 'string' || !args.name.trim()) throw invalid('name must be nonempty text.');
@@ -1749,6 +1871,7 @@ export class HostTools {
       url: artifactUrl(id),
       library_folder: folderVisible ? folderId : null,
       ...(await this.#folderContext(folderId)),
+      ...(await this.#waitingBlock([{ row: artifact, role }], { url: artifactUrl(id) })),
       title: artifact.title,
       type: artifact.type,
       type_url: typeUrl(artifact.type),

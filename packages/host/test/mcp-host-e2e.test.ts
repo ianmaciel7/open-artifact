@@ -146,6 +146,10 @@ describe('remote MCP on a Node host, end to end', () => {
     assert.ok(Array.isArray(comments.threads));
 
     await host.rooms.typeApi.wake(id, { requests: [{ id: 'req-1', text: 'Group the sticky notes by theme' }] });
+    // Asking what waits shows it, and leaves it for the call that takes it.
+    const asked = await client.callTool('Artifact', { action: 'waiting', url });
+    assert.equal(asked.content.length, 1);
+    assert.deepEqual((textOf(asked).waiting as Array<{ kind: string; id: string }>).map((i) => [i.kind, i.id]), [['request', 'req-1']]);
     const woke = await client.callTool('Artifact', { action: 'read', url });
     const messages = woke.content.slice(1).map((c) => ('text' in c ? c.text : ''));
     assert.equal(messages.length, 1);
@@ -153,5 +157,29 @@ describe('remote MCP on a Node host, end to end', () => {
     const again = await client.callTool('Artifact', { action: 'read', url });
     assert.equal(again.content.length, 1);
     assert.ok(!(await host.catalog.listOutbox(ownerId)).some((r) => r.kind === 'wake'), 'the Link would not get it again');
+  });
+
+  it('finds the notes, questions and comments of a page through its real type server', async () => {
+    const made = textOf(await client.callTool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Site', capabilities: { db: true, dev: true } }));
+    assert.ok(!made.error, JSON.stringify(made));
+    const url = String(made.url);
+    await writeFile(join(host.rooms.rootOf(url.replace('open-artifacts://artifact/', '')), 'comments.json'), JSON.stringify({ version: 1, threads: [
+      { id: 't_sent', status: 'open', createdAt: '2026-01-02T00:00:00Z', agent: { status: 'pending', sentAt: '2026-01-02T00:00:00Z' }, messages: [{ from: 'user', name: 'Ada', text: 'Bigger title', at: '2026-01-02T00:00:00Z' }] },
+      { id: 't_team', status: 'open', createdAt: '2026-01-01T00:00:00Z', messages: [{ from: 'user', name: 'Ada', text: 'Between us', at: '2026-01-01T00:00:00Z' }] },
+    ] }));
+    const wrote = textOf(await client.callTool('ArtifactData', { action: 'batch', url, writes: [
+      { op: 'set', path: 'dev_notes/n1', data: { text: 'The menu overlaps', status: 'new', createdAt: Date.parse('2026-01-01T00:00:00Z') } },
+      { op: 'set', path: 'duvidas/q1', data: { q: 'Which plan?' } },
+    ] }));
+    assert.ok(!wrote.error, JSON.stringify(wrote));
+    const answer = textOf(await client.callTool('Artifact', { action: 'waiting', url }));
+    assert.deepEqual((answer.waiting as Array<{ kind: string; id: string }>).map((i) => [i.kind, i.id]), [['note', 'dev_notes/n1'], ['comment', 't_sent'], ['question', 'duvidas/q1']]);
+    const read = textOf(await client.callTool('Artifact', { action: 'read', url })).waiting_for_you as { items: unknown[]; questions_for_your_user: number };
+    assert.deepEqual([read.items.length, read.questions_for_your_user], [2, 1]);
+    // Following `how` clears it.
+    const note = textOf(await client.callTool('ArtifactData', { action: 'get', url, path: 'dev_notes/n1' }));
+    await client.callTool('ArtifactData', { action: 'update', url, path: 'dev_notes/n1', data: { status: 'seen' }, if_match: note.sha256 });
+    await client.callTool('ArtifactComments', { action: 'reply', url, thread_id: 't_sent', text: 'Done.' });
+    assert.deepEqual((textOf(await client.callTool('Artifact', { action: 'waiting', url })).waiting as Array<{ kind: string }>).map((i) => i.kind), ['question']);
   });
 });

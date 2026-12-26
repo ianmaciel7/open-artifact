@@ -12,7 +12,7 @@ carries when no daemon answers. Run them with `call(name, args, caller)` (`tools
 
 | Tool | Actions | For |
 | --- | --- | --- |
-| `Artifact` | `quickstart`, `list`, `publish`, `read`, `open`, `call`, `adopt`, `import`, `delete`, `share` | making, finding, writing, showing and removing artifacts, and copying one shared to the web or a design canvas, slide deck, design system or page shared on claude.ai (`import`) |
+| `Artifact` | `quickstart`, `list`, `waiting`, `publish`, `read`, `open`, `call`, `adopt`, `import`, `delete`, `share` | making, finding, writing, showing and removing artifacts, and copying one shared to the web or a design canvas, slide deck, design system or page shared on claude.ai (`import`) |
 | `ArtifactData` | `get`, `list`, `query`, `set`, `update`, `delete`, `str_replace`, `batch` | the documents of types that keep a store (boards, dashboards, films) |
 | `ArtifactComments` | `read`, `reply`, `resolve`, `reopen`, `wait` | the comment threads on a page |
 
@@ -61,7 +61,7 @@ cannot set it: the daemon removes one a type server sends.
 
 | Kind | Meaning | Actions |
 | --- | --- | --- |
-| `read` | reads only | `Artifact` `quickstart`, `list`, `read`; `ArtifactData` `get`, `list`, `query`; `ArtifactComments` `read`, `wait` |
+| `read` | reads only | `Artifact` `quickstart`, `list`, `waiting`, `read`; `ArtifactData` `get`, `list`, `query`; `ArtifactComments` `read`, `wait` |
 | `write` | writes the artifact's own folder or store | `Artifact` `publish`, `call`, `import` (a new artifact, copied from a copy link or a claude.ai link); every other `ArtifactData` action, `delete` included (it removes one document); `ArtifactComments` `reply`, `resolve`, `reopen` |
 | `ui` | changes what the person sees | `Artifact` `open` |
 | `remove` | removes an artifact or takes it from another session | `Artifact` `delete`, `adopt` |

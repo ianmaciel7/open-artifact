@@ -125,6 +125,11 @@ into chat or transfer another agent's connection. The tool name is
 | `delete` | `message_id` | Deletes your own message: its words, images and reactions go, its place in the thread stays |
 | `pin` | `message_id`, optional `remove: true` | Pins or unpins a message you sent or received, for everyone in it |
 
+`pending` looks at one artifact. `Artifact {action: "waiting"}` gives the
+unacknowledged messages to your connection across every chat it is in, with the
+other things that wait for you, and consumes nothing either; see
+[What waits for you](../agent-guide.md#what-waits-for-you).
+
 Use a unique request key for each intended message; reuse that same key and
 payload after an uncertain result. Replacing the key after a lost response can
 create duplicates. A stored-message response does not prove that a recipient
