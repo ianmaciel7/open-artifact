@@ -79,6 +79,20 @@ test('archive transport checks MIME against the actual envelope and retains the 
   for (const name of ['fixture.zip', 'fixture.tar.gz']) assert.throws(() => attachmentPath(name), /PDF, JPG or PNG/);
 });
 
+test('a declared MIME type is compared without regard to case or surrounding spaces, and nothing else is loosened', async () => {
+  const zip = Uint8Array.of(80, 75, 5, 6, ...new Uint8Array(18));
+  const gzip = new Uint8Array(gzipSync(new Uint8Array(1024)));
+  for (const [declared, body, format] of [['Application/ZIP', zip, 'zip'], [' APPLICATION/X-GZIP ', gzip, 'gzip'], ['Application/Octet-Stream', zip, 'zip']] as const) {
+    assert.deepEqual(await fetchArchiveAttachment({ ...file, mime_type: declared }, { fetch: async () => new Response(body) }), { bytes: body, format }, declared);
+  }
+  assert.deepEqual(await fetchAttachment({ ...file, mime_type: 'Application/PDF' }, path, { fetch: async () => new Response(pdf) }), pdf);
+  // Another format, a parameter, another type and a non-string are still refused.
+  await assert.rejects(fetchArchiveAttachment({ ...file, mime_type: 'Application/GZIP' }, { fetch: async () => new Response(zip) }), /does not match the archive format/);
+  await assert.rejects(fetchArchiveAttachment({ ...file, mime_type: 'application/zip; foo=bar' }, { fetch: async () => { throw new Error('Must not fetch'); } }), /MIME type/);
+  await assert.rejects(fetchAttachment({ ...file, mime_type: 'IMAGE/PNG' }, path, { fetch: async () => { throw new Error('Must not fetch'); } }), /MIME type/);
+  await assert.rejects(fetchAttachment({ ...file, mime_type: 7 }, path, { fetch: async () => { throw new Error('Must not fetch'); } }), /MIME type/);
+});
+
 /** A body whose cancel never settles (a stalled transport) and that records whether it was asked to cancel. */
 function stallingBody(chunks: Uint8Array[], end = true): { body: ReadableStream<Uint8Array>; cancelled: () => boolean } {
   let cancelled = false;

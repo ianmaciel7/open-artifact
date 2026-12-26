@@ -88,7 +88,8 @@ describe('the trash’s list', () => {
 describe('Empty trash: the home page store through the host', () => {
   const realFetch = globalThis.fetch;
   const g = globalThis as unknown as Record<string, unknown>;
-  let answers: Array<(body: Record<string, unknown>) => Response> = [];
+  let answers: Array<(body: Record<string, unknown>) => Response | Promise<Response>> = [];
+  let trashReads: Promise<Response>[] = [];
   let trashAnswer: unknown = { artifacts: [] };
   const sent: Array<Record<string, unknown>> = [];
   let actions: typeof import('../src/home/actions.ts');
@@ -100,7 +101,7 @@ describe('Empty trash: the home page store through the host', () => {
     if (!('location' in g)) g.location = new URL('https://site.example/');
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('artifacts?trashed=1')) return Response.json(trashAnswer);
+      if (url.includes('artifacts?trashed=1')) return trashReads.shift() ?? Response.json(trashAnswer);
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
       sent.push(body);
       const next = answers.shift();
@@ -167,5 +168,75 @@ describe('Empty trash: the home page store through the host', () => {
     answers = [() => Response.json({ code: 'error', message: 'Boom' }, { status: 500 })];
     await actions.startEmptyTrash();
     assert.equal(store.useHome.getState().trashNote?.said.key, 'couldNotEmptyTrash');
+  });
+
+  const deferredRead = () => {
+    let resolve!: (response: Response) => void;
+    const promise = new Promise<Response>((done) => { resolve = done; });
+    return { promise, resolve };
+  };
+  const other = { ...trashedItem, id: 'art_2', title: 'Other' };
+  const ids = () => store.useHome.getState().trash?.map((a) => a.id);
+  const turn = () => new Promise<void>((done) => setImmediate(done));
+
+  for (const staleError of [false, true]) {
+    it(`a confirmed purge ignores an earlier ${staleError ? 'failed' : 'successful'} read`, async () => {
+      store.useHome.getState().setTrash([trashedItem, other] as never);
+      const old = deferredRead();
+      const fresh = deferredRead();
+      trashReads = [old.promise, fresh.promise];
+      answers = [() => Response.json({ purged: trashedItem.id })];
+      const reading = actions.loadTrash();
+      await actions.purgeTrashed(trashedItem);
+      old.resolve(Response.json(staleError ? {} : { artifacts: [trashedItem, other] }));
+      await reading;
+      const beforeFresh = { ids: ids(), error: store.useHome.getState().trashError };
+      fresh.resolve(Response.json({ artifacts: [other] }));
+      await turn();
+      trashReads = [];
+      assert.deepEqual(beforeFresh, { ids: [other.id], error: '' });
+      assert.deepEqual(ids(), [other.id]);
+    });
+  }
+
+  it('a confirmed restore removes the item again while refreshing after a stale read', async () => {
+    store.useHome.getState().setTrash([trashedItem, other] as never);
+    const old = deferredRead();
+    const fresh = deferredRead();
+    const restore = deferredRead();
+    trashReads = [old.promise, fresh.promise];
+    answers = [() => restore.promise];
+    const reading = actions.loadTrash();
+    const restoring = actions.restoreTrashed(trashedItem, () => undefined);
+    old.resolve(Response.json({ artifacts: [trashedItem, other] }));
+    await reading;
+    restore.resolve(Response.json(trashedItem));
+    await turn();
+    const beforeFresh = ids();
+    fresh.resolve(Response.json({ artifacts: [other] }));
+    await restoring;
+    trashReads = [];
+    assert.deepEqual(beforeFresh, [other.id]);
+    assert.deepEqual(ids(), [other.id]);
+  });
+
+  it('a failed restore does not undo a successful concurrent purge', async () => {
+    store.useHome.getState().setTrash([trashedItem, other] as never);
+    const restore = deferredRead();
+    const afterPurge = deferredRead();
+    const afterFailure = deferredRead();
+    trashReads = [afterPurge.promise, afterFailure.promise];
+    answers = [() => restore.promise, () => Response.json({ purged: other.id })];
+    const restoring = actions.restoreTrashed(trashedItem, () => undefined);
+    await actions.purgeTrashed(other);
+    restore.resolve(Response.json({ code: 'error', message: 'restore failed' }, { status: 500 }));
+    await restoring;
+    const beforeFresh = ids();
+    afterPurge.resolve(Response.json({ artifacts: [] }));
+    afterFailure.resolve(Response.json({ artifacts: [trashedItem] }));
+    await turn();
+    trashReads = [];
+    assert.deepEqual(beforeFresh, []);
+    assert.deepEqual(ids(), [trashedItem.id]);
   });
 });

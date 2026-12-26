@@ -3,7 +3,8 @@
  * listeners, an idle stream is written a heartbeat, and after a new instance (eviction, redeploy) a reconnecting
  * client is served again. The hub is driven as its object would be (`fetch`), and through {@link HubClient} the way the
  * Worker and the objects call it. With webhook delivery on, its one alarm serves both the refresh queue and the
- * deliveries (a retry's due time is the alarm's next time), and the cron's sweep removes expired subscriptions.
+ * deliveries (a retry's due time is the alarm's next time), and the cron's sweep removes expired subscriptions. With a
+ * chat wake trigger, the same alarm sends the queued wakes.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -99,7 +100,7 @@ test('a stream that leaves releases its listeners; an idle one is written a hear
   await stream.close();
   const deadline = Date.now() + 2000;
   while (hub.stats().streams !== 0 && Date.now() < deadline) await tick(20);
-  assert.deepEqual(hub.stats().listeners, { 'artifact-touched': 0, 'artifact-changed': 0, 'access-changed': 0, 'folders-changed': 0, outbox: 0, 'agent-changed': 0, 'request-state': 0 });
+  assert.deepEqual(hub.stats().listeners, { 'artifact-touched': 0, 'artifact-changed': 0, 'access-changed': 0, 'folders-changed': 0, outbox: 0, 'agent-changed': 0, 'request-state': 0, 'chat-wake': 0 });
   assert.equal(hub.stats().streams, 0);
 });
 
@@ -535,4 +536,80 @@ test('webhook delivery in the hub survives an alarm cut short and a failed run: 
   alarm = null;
   await again.alarm();
   assert.deepEqual(wanted(), []);
+});
+
+test('with a chat wake trigger, a chat-wake event sets the alarm, the alarm sends the wake, and a retry is its next time; without one nothing is set', async () => {
+  const { catalog, ada, board } = await site();
+  let clock = Date.now();
+  let alarm: number | null = null;
+  const storage: HubStorage = { sql: testStorage().sql, getAlarm: async () => alarm, setAlarm: async (at) => void (alarm = at) };
+  const posts: string[] = [];
+  const answers: Array<() => Response> = [];
+  const wake = { ...config, chatWake: { url: 'https://api.anthropic.com/v1/claude_code/routines/trig_fixture/fire', token: 'fixture-token', perHour: 20 } };
+  const hub = new SiteHub({
+    config: wake,
+    catalog: async () => catalog,
+    log: () => undefined,
+    linkFeed: false,
+    storage,
+    clock: () => clock,
+    chatWakeFetch: { fetch: async (url, init) => (posts.push(`${url} ${String(init.body)}`), answers.shift()?.() ?? Response.json({})) },
+  });
+  const fire = async (): Promise<void> => {
+    for (let fired = 0; alarm !== null && alarm <= clock; fired++) {
+      alarm = null;
+      await hub.alarm();
+      if (fired > 100) throw new Error('the alarm never settles');
+    }
+  };
+  // What the Worker's `send` writes in one batch: the message, its delivery and the wake (an owner-chosen participant).
+  const issued = await mcpToken(catalog, ada.id, `${config.appOrigin}${MCP_PATH}`);
+  const run = (sql: string, params: Array<string | number>) => catalog.driver.run(sql, params);
+  await run("INSERT INTO artifact_chat_members (artifact_id, participant_id, alias, label, user_id, client_id, grant_id, wake) VALUES (?, 'claude', 'Claude', 'Claude', ?, 'client', ?, 'claude-routine')", [board.id, ada.id, issued.token.id]);
+  const queue = async (id: string) => {
+    await run("INSERT INTO artifact_chat_messages (id, artifact_id, thread_id, sender_id, request_id, payload, text, sent_at) VALUES (?, ?, ?, 'owner', ?, '', 'hello', ?)", [id, board.id, id, id, new Date(clock).toISOString()]);
+    await run("INSERT INTO artifact_chat_deliveries (message_id, recipient_id) VALUES (?, 'claude')", [id]);
+    await run("INSERT INTO artifact_chat_wakes (message_id, recipient_id, artifact_id, provider, state, attempts, due_at, queued_at) VALUES (?, 'claude', ?, 'claude-routine', 'queued', 0, ?, ?)", [id, board.id, clock, clock]);
+  };
+  const states = async () => (await catalog.driver.all<{ state: string }>('SELECT state FROM artifact_chat_wakes ORDER BY rowid')).map((row) => row.state);
+
+  await queue('chatmsg_one');
+  hub.emit('chat-wake', { id: board.id });
+  await tick();
+  assert.equal(alarm, clock);
+  assert.equal(hub.stats().chatWakesDue, clock);
+  await fire();
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0]!.includes('chatmsg_one') && !posts[0]!.includes('hello'));
+  assert.deepEqual(await states(), ['fired']);
+  assert.equal(alarm, null);
+  assert.equal(hub.stats().chatWakesDue, null);
+
+  // A failed POST: the alarm's next time is the retry's.
+  await queue('chatmsg_two');
+  answers.push(() => new Response('', { status: 503 }));
+  hub.emit('chat-wake', { id: board.id });
+  await tick();
+  await fire();
+  assert.deepEqual(await states(), ['fired', 'queued']);
+  assert.equal(alarm, clock + 60_000);
+  clock += 60_000;
+  await fire();
+  assert.deepEqual(await states(), ['fired', 'fired']);
+  assert.equal(posts.length, 3);
+
+  // The hourly sweep asks for a run too (an event that was lost).
+  await queue('chatmsg_three');
+  assert.equal(await hub.sweepWebhooks(), 0);
+  await tick();
+  await fire();
+  assert.deepEqual(await states(), ['fired', 'fired', 'fired']);
+
+  // A site without the trigger: the event sets nothing.
+  let none: number | null = null;
+  const off = new SiteHub({ config, catalog: async () => catalog, log: () => undefined, linkFeed: false, storage: { sql: testStorage().sql, getAlarm: async () => none, setAlarm: async (at) => void (none = at) } });
+  off.emit('chat-wake', { id: board.id });
+  await tick();
+  assert.equal(none, null);
+  assert.equal(await off.sweepWebhooks(), 0);
 });

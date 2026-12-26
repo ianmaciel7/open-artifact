@@ -532,8 +532,23 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
       await live("(window.draftOriginal=document.getElementById('save'), window.draftClicks=0, draftOriginal.addEventListener('click',()=>window.draftClicks++), true)");
       await shell("(window.draftOriginalFrame=document.querySelector('#stage iframe'), window.draftOriginalSrc=draftOriginalFrame.src, window.draftLoads=0, draftOriginalFrame.addEventListener('load',()=>window.draftLoads++), true)");
 
+      // Observe original-frame marker before the centered modal is shown. Capture at mutation time,
+      // rather than polling a 160ms visual window across processes.
+      await page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+      await shell(`(window.draftModalShownAt=0, new MutationObserver(()=>{if(!draftModalShownAt&&document.querySelector('dialog[open]'))window.draftModalShownAt=Date.now()}).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open']}), true)`);
+      await live(`(window.draftSelectionSeen=null, new MutationObserver(()=>{
+        const marker=document.querySelector('[data-open-artifacts-draft-selection]');
+        if (!marker || draftSelectionSeen) return;
+        const r=marker.getBoundingClientRect(),t=document.getElementById('save').getBoundingClientRect();
+        window.draftSelectionSeen={at:Date.now(),geometry:Math.abs(r.left-t.left)<1&&Math.abs(r.top-t.top)<1&&Math.abs(r.width-t.width)<1&&Math.abs(r.height-t.height)<1,pointer:getComputedStyle(marker).pointerEvents,hidden:marker.getAttribute('aria-hidden')};
+      }).observe(document.documentElement,{subtree:true,childList:true}), true)`);
       // Browser helper dispatches CDP Input events (trusted); the selected button does not run its own click action.
       await selection('#save'); await wait(shown);
+      const seen = await live('window.draftSelectionSeen');
+      assert.ok(seen?.geometry && seen.hidden === 'true' && seen.pointer === 'none', 'temporary outline matches original target without intercepting input');
+      const modalAt = await shell('window.draftModalShownAt');
+      assert.ok(modalAt && seen.at < modalAt, 'original selection feedback precedes the native modal');
+
       assert.equal(await shell(`${preview}.textContent`), 'Original');
       assert.equal(await live('window.draftClicks'), 0);
       assert.equal(await shell("document.querySelector('dialog iframe').getAttribute('sandbox')"), 'allow-same-origin');
@@ -551,6 +566,7 @@ describe('the Dev panel docked beside the page, in the frame alone', { skip: bro
 
       await pressShell('dialog button[type=button]');
       await wait("!document.querySelector('dialog')");
+      assert.ok(await page.waitFor(`${IN_PAGE} && !document.querySelector('[data-open-artifacts-draft-selection]')`, 15000), 'discard cleans selection marker');
       // Cancel before picking, then refuse an unsupported input without opening a draft.
       await pressShell('#devDraft'); await wait(selecting); await page.press('Escape');
       await wait("document.getElementById('devPointBar').hidden && !document.querySelector('dialog')");

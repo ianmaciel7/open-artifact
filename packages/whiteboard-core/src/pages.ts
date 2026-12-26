@@ -1,4 +1,4 @@
-import { arrowEndIds, ELEMENT_ID_PATTERN, isBoxElement, type BoardContent, type BoardElement } from './schema.ts';
+import { arrowEndIds, ELEMENT_ID_PATTERN, isBoxElement, type BoardContent, type BoardElement, type NoteElement } from './schema.ts';
 
 /** Optional metadata document. Existing boards do not need a rewritten snapshot. */
 export const BOARD_PAGES_PATH = 'board/pages';
@@ -110,6 +110,16 @@ export function elementsForBoardPage(content: BoardContent, pageId: string): Boa
   const elements = content.elements.filter((element) => elementPageId(element, pages) === pageId);
   const boxes = new Set(elements.filter(isBoxElement).map((element) => element.id));
   return elements.filter((element) => element.type !== 'arrow' || arrowEndIds(element).every((id) => boxes.has(id)));
+}
+
+/**
+ * The notes a page preview may offer for editing: unlocked notes shown on `pageId` whose stored page is that page. An
+ * orphan (its page is gone) or, on a board without pages metadata, a note naming another page is shown on the default
+ * page but is not stored there, so a save on that page would be refused; it is left out rather than offered.
+ */
+export function editableNotesForBoardPage(content: BoardContent, pageId: string): NoteElement[] {
+  return elementsForBoardPage(content, pageId).filter((element): element is NoteElement =>
+    element.type === 'note' && !element.locked && (element.pageId ?? DEFAULT_BOARD_PAGE_ID) === pageId);
 }
 
 /**

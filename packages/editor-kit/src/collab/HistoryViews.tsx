@@ -14,6 +14,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { Columns2, History, Loader2, RotateCcw, X } from 'lucide-react';
 import { Button, cn, ConfirmDialog, HistoryPanel, inVersionNameEditor, isComposingKey, SelectInput, versionLabel } from '@openartifactsai/ui';
+import { isComparedSideReady, type CompareSide } from './compare-guard.ts';
 import type { HistoryController } from './history.ts';
 import type { Box, Camera } from './pins.ts';
 
@@ -194,7 +195,7 @@ export function VersionPreview<P>({ history, readOnly, bounds, renderWorld, rend
 }
 
 /** Which side of a comparison: the older version, or the newer one. */
-export type CompareSide = 'before' | 'after';
+export type { CompareSide };
 
 export interface VersionCompareProps<P> {
   history: HistoryController<P>;
@@ -352,7 +353,7 @@ function CompareView<P>({ history, viewerId, bounds, renderWorld, renderOverlay,
                   />
                 </div>
                 <CompareSurface surface={side === 'before' ? first : undefined} label={`Version ${n}, read-only. Arrow keys move both versions, plus and minus zoom, 0 fits.`} camera={camera} setCamera={setCamera} onKeyDown={onSurfaceKey}>
-                  {compared?.[side].n !== n ? (
+                  {!isComparedSideReady(comparing, compared, side) ? (
                     <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-[13px] text-fg-muted">
                       {error ? (n === unread ? `Version ${n} could not be read: ${error}` : `Not shown, since version ${unread} could not be read.`) : <Loader2 className="size-5 animate-spin" aria-label="Loading the version" />}
                     </div>

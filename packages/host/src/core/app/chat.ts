@@ -2,11 +2,12 @@
 import { authenticate } from '../auth/session.ts';
 import { assertSameOrigin, httpError, json, readJson, type BaseCtx, type Router } from '../http.ts';
 import type { AccessCache } from '../authz/access.ts';
-import { manageChatRoster } from './chat-roster.ts';
+import type { HostEvents } from '../events.ts';
+import { chatWakeRoutes, manageChatRoster } from './chat-roster.ts';
 import { MCP_PATH } from '../mcp/config.ts';
 import { directedChat } from '../mcp/chat.ts';
 
-type ChatAppCtx = BaseCtx & { access: AccessCache };
+type ChatAppCtx = BaseCtx & { access: AccessCache; events?: Pick<HostEvents, 'emit'> };
 
 export const artifactChatPath = '/api/open-artifacts.artifacts.chat';
 
@@ -26,10 +27,12 @@ export function artifactChatRoutes<C extends ChatAppCtx>(router: Router<C>): voi
     if (!access || access.role !== 'owner' || access.artifact.trashedAt !== null) {
       throw httpError('not_found', 'No such artifact chat.', { status: 404 });
     }
-    if (['roster_options', 'enable_chat', 'enroll_member', 'disable_member'].includes(String(body.action))) {
+    if (['roster_options', 'enable_chat', 'enroll_member', 'disable_member', 'set_wake'].includes(String(body.action))) {
       return json(await manageChatRoster(ctx.catalog.driver, access.artifact.id, userId, auth.principal.name,
-        ctx.config.appOrigin + MCP_PATH, ctx.now().toISOString(), body));
+        ctx.config.appOrigin + MCP_PATH, ctx.now().toISOString(), body, chatWakeRoutes(ctx.config)));
     }
-    return json(await directedChat(ctx.catalog.driver, { kind: 'owner', userId }, access.artifact.id, body, ctx.now));
+    const artifactId = access.artifact.id;
+    return json(await directedChat(ctx.catalog.driver, { kind: 'owner', userId }, artifactId, body, ctx.now,
+      chatWakeRoutes(ctx.config).length ? { queued: () => ctx.events?.emit('chat-wake', { id: artifactId }) } : undefined));
   });
 }

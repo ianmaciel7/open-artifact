@@ -98,6 +98,15 @@ describe('the words of a reference and a source', () => {
     assert.deepEqual(handoffSourceWords({ ...checkpoint.sources[0]!, state: 'missing', sinceCheckpoint: 'changed' }, t), ['Specification', 'No longer in the library', 'Not available']);
   });
 
+
+  it('explains the metadata-only meaning of unchanged in both languages, without claiming a content comparison', () => {
+    assert.match(en['fh.hint'], /not that anyone opened or read/);
+    assert.match(en['fh.hint'], /file paths, sizes and modification times; contents were not compared/);
+    assert.match(zh['fh.hint'], /不表示有人打开或读过/);
+    assert.match(zh['fh.hint'], /文件路径、大小和修改时间相同；没有比较文件内容/);
+    assert.match(folderHandoffView(folder({ checkpoint }))!.summary!, /same file paths, sizes and modification times, not that what they hold was compared/);
+  });
+
   it('every word of the section is in both languages', () => {
     for (const key of Object.keys(zh).filter((key) => key.startsWith('fh.'))) assert.ok(en[key as keyof typeof en], key);
     assert.ok(Object.keys(en).filter((key) => key.startsWith('fh.')).length >= 20);
