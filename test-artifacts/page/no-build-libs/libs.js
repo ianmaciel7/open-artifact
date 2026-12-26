@@ -150,6 +150,8 @@ demo('motion-panel', async (section) => {
 // Runner -----------------------------------------------------------------------------------------------------------
 
 const results = new Map();
+const resultEnvironments = new Map();
+const colorScheme = matchMedia('(prefers-color-scheme: dark)');
 const matrix = document.querySelector('[data-matrix]');
 
 function renderMatrix() {
@@ -165,6 +167,23 @@ function renderMatrix() {
   }));
 }
 
+/** The observation conditions shown alongside the matrix, not a claim about other environments. */
+function environment() {
+  const scheme = colorScheme.matches ? 'dark' : 'light';
+  return `${innerWidth}×${innerHeight}, ${scheme}, reduced motion ${reducedMotion.matches ? 'on' : 'off'}, ${navigator.userAgent}`;
+}
+
+/** Results are comparable only with other observations made under these conditions. */
+function discardStaleResults(observed) {
+  for (const section of document.querySelectorAll('[data-demo]')) {
+    const id = section.dataset.demo;
+    if (!results.has(id) || resultEnvironments.get(id) === observed) continue;
+    results.delete(id);
+    resultEnvironments.delete(id);
+    show(section, 'NOT RUN', 'Environment changed; run this demo again.');
+  }
+}
+
 const buttons = [...document.querySelectorAll('[data-run], [data-run-all]')];
 let running = false;
 
@@ -173,18 +192,33 @@ function begin() {
   running = true;
   document.body.removeAttribute('data-lab-done');
   delete globalThis.noBuildLibs;
+  discardStaleResults(environment());
+  renderMatrix();
   for (const button of buttons) button.setAttribute('aria-disabled', 'true');
 }
 
 /** A run ends: publishes the results as they are now. Done only when every demo has one. */
 function publish() {
-  const scheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  document.querySelector('[data-environment]').textContent =
-    `${innerWidth}×${innerHeight}, ${scheme}, reduced motion ${reducedMotion.matches ? 'on' : 'off'}, ${navigator.userAgent}`;
+  const observed = environment();
+  discardStaleResults(observed);
+  renderMatrix();
+  document.querySelector('[data-environment]').textContent = observed;
   globalThis.noBuildLibs = Object.fromEntries(results);
   if (document.querySelectorAll('[data-demo]').length === results.size) document.body.dataset.labDone = 'true';
+  else document.body.removeAttribute('data-lab-done');
   for (const button of buttons) button.removeAttribute('aria-disabled');
   running = false;
+}
+
+/** Keep the published matrix current even when no demo is being rerun. A running demo publishes only at its end. */
+function environmentChanged() {
+  if (!running) publish();
+}
+
+window.addEventListener('resize', environmentChanged);
+for (const media of [colorScheme, reducedMotion]) {
+  if (media.addEventListener) media.addEventListener('change', environmentChanged);
+  else media.addListener?.(environmentChanged);
 }
 
 function show(section, status, detail = '') {
@@ -197,6 +231,8 @@ function show(section, status, detail = '') {
 async function run(section) {
   const id = section.dataset.demo;
   results.delete(id);
+  resultEnvironments.delete(id);
+  const observed = environment();
   show(section, 'RUNNING');
   renderMatrix();
   let result;
@@ -206,8 +242,13 @@ async function run(section) {
   } catch (error) {
     result = fail(error instanceof Error ? error.message : String(error));
   }
-  results.set(id, result);
-  show(section, result.status, result.detail);
+  if (environment() !== observed) {
+    show(section, 'NOT RUN', 'Environment changed during this demo; run it again.');
+  } else {
+    results.set(id, result);
+    resultEnvironments.set(id, observed);
+    show(section, result.status, result.detail);
+  }
   renderMatrix();
   return result;
 }
@@ -230,6 +271,7 @@ async function runAll() {
   try {
     const sections = [...document.querySelectorAll('[data-demo]')];
     results.clear();
+    resultEnvironments.clear();
     for (const section of sections) show(section, 'NOT RUN');
     renderMatrix();
     for (const section of sections) await run(section);
