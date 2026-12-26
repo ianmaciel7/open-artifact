@@ -43,6 +43,7 @@ import {
   type WakeThread,
 } from '@openartifactsai/protocol';
 import { TypeApi } from './daemon.ts';
+import { FrameError } from './frame/files.ts';
 import { LanNetwork, type SiteNetwork } from './lan.ts';
 import { acceptWebSocket, type WebSocketConnection } from './ws.ts';
 import { sendArchive } from './zip.ts';
@@ -575,8 +576,9 @@ export class TypeServer {
     const server = createServer((req, res) => {
       this.onRequest(req, res).catch((error: unknown) => {
         if (res.headersSent) return void res.destroy();
-        const status = (error as { status?: unknown } | null)?.status;
-        sendJson(res, typeof status === 'number' ? status : 500, httpErrorBody(error));
+        const expected = error instanceof FrameError || error instanceof OpenArtifactsError;
+        sendJson(res, expected ? error.status ?? 500 : 500,
+          error instanceof FrameError ? errorBody(error) : httpErrorBody(error));
       });
     });
     server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => this.onUpgrade(req, socket, head));
