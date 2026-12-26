@@ -70,7 +70,7 @@ config.d1_databases[0].database_id = databaseId;
 config.vars = { OA_APP_ORIGIN: appOrigin, OA_CONTENT_ORIGIN: contentOrigin };
 config.keep_vars = true;
 config.workers_dev = true;
-config.preview_urls = true;
+config.preview_urls = false;
 // Versions upload/deploy do not change route or cron settings. Do not deploy triggers.
 delete config.triggers;
 delete config.routes;
