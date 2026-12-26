@@ -492,6 +492,34 @@ describe('CLI chores', () => {
     }
   });
 
+  // #136, the owner's decision (2026-12-24): agents writing at once rely on the per-document if_match alone, no leases.
+  it('write-db refuses an old base revision, writing nothing of the batch, and takes the current one', async () => {
+    const note = (text: string) => ({ type: 'note', x: 0, y: 0, text });
+    const stored = () => JSON.parse(readFileSync(join(board, 'db', 'elements', 'cas1.json'), 'utf8')).text as string;
+    const first = await run('write-db', board, JSON.stringify([{ op: 'set', path: 'elements/cas1', data: note('base') }]));
+    assert.equal(first.code, 0, first.out.concat(first.err).join('\n'));
+    const base = (JSON.parse(first.out.join('\n')) as { writes: Array<{ sha256: string }> }).writes[0]!.sha256;
+    assert.match(base, /^[0-9a-f]{64}$/);
+    const moved = await run('write-db', board, JSON.stringify([{ op: 'set', path: 'elements/cas1', data: note('moved on'), if_match: base }]));
+    assert.equal(moved.code, 0, moved.out.concat(moved.err).join('\n'));
+    const now = (JSON.parse(moved.out.join('\n')) as { writes: Array<{ sha256: string }> }).writes[0]!.sha256;
+
+    for (const op of [
+      { op: 'set', path: 'elements/cas1', data: note('late'), if_match: base },
+      { op: 'update', path: 'elements/cas1', data: { text: 'late' }, if_match: base },
+      { op: 'delete', path: 'elements/cas1', if_match: base },
+    ]) {
+      const late = await run('write-db', board, JSON.stringify([{ op: 'set', path: 'elements/cas2', data: note('with it') }, op]));
+      assert.equal(late.code, 1, JSON.stringify(op));
+      assert.equal(JSON.parse(late.out[0]!).error, 'CONFLICT', late.out.join('\n'));
+      assert.equal(stored(), 'moved on');
+      assert.equal(existsSync(join(board, 'db', 'elements', 'cas2.json')), false, 'nothing of a refused batch is written');
+    }
+    const current = await run('write-db', board, JSON.stringify([{ op: 'set', path: 'elements/cas1', data: note('merged'), if_match: now }]));
+    assert.equal(current.code, 0, current.out.concat(current.err).join('\n'));
+    assert.equal(stored(), 'merged');
+  });
+
   it('write-db refuses an idea the page would drop, writing nothing', async () => {
     const option = (label: string) => ({ label, edits: [{ id: 't1', x: 40 }] });
     const idea = { says: 'Move the note right.', about: ['t1'], options: [option('Right'), option('Far right')] };
