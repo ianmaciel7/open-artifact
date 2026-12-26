@@ -48,7 +48,7 @@ On a hosted site the server draws nothing itself, so `snapshot` with `board` (an
 editors only) is drawn by a page a person has open: the design's owner's page first, else an editor's, the one used last. That page draws the artboard as
 its PNG export does, at the artboard's own size, and nothing on it changes. The result carries the picture as an image
 (`image`, with `board`, `width`, `height`, `bytes` and `drawn_by: "page"`); it is what that person's page holds now,
-unsaved edits included. With no such page open the call is refused (`not_open`), and after 20 seconds without an answer
+unsaved edits included. Only the agent of the owner or of an editor may ask (a viewer's or commenter's is refused, `not_granted`). With no such page open the call is refused (`not_open`), and after 20 seconds without an answer
 it fails: ask the person to open the design, or call `snapshot` without `board`, which on a hosted site answers a
 read-only address instead of a picture.
 

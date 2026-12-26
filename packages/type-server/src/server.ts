@@ -1668,9 +1668,9 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         ) {
           throw new HttpError(400, 'invalid', 'The picture is not a PNG.');
         }
-        // Re-check after the async upload: the timeout or disconnect may have fired meanwhile.
+        // The body took time to arrive: the agent may have stopped waiting meanwhile (timeout or disconnect).
         if (pictureWaits.get(n) !== wait) {
-          throw new HttpError(404, 'not_found', 'No picture is waited for from this page.');
+          throw new HttpError(404, 'not_found', 'No picture is waited for from this page any more.');
         }
         pictureWaits.delete(n);
         wait.done(png);
