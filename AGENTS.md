@@ -71,6 +71,28 @@ Two workflows back this up: `issue-branch.yml` creates `issue/N-…` when the ow
 issue (run it by hand with a number for any other one), and the **Linked issue** check (`pr-linked-issue.yml`) fails
 their pull requests that are linked to no issue, except those opened before the rule (`RULE_START` in that file).
 
+## Sensitive changes (mandatory)
+
+Some paths decide what gets built, checked and published, who can sign in and see what, or what every agent is told:
+`.github/`, `deploy/`, `scripts/`, `Dockerfile`, `.npmrc`, every `package.json`, `package-lock.json`, `Cargo.toml` and
+`Cargo.lock`, `packages/host/src/core/auth/` and `authz/` with `crypto.ts`, `page-token.ts` and `app/security.ts`, the
+storage migrations (`packages/host/src/core/catalog/schema.ts`, `packages/host-cloudflare/src/d1.ts`), `AGENTS.md`,
+`CLAUDE.md`, and any `.wasm` file. The list lives in `.github/workflows/pr-sensitive-review.yml`.
+
+A pull request that changes one of them fails the **Sensitive change reviewed** check until someone else has read it:
+
+1. **The reviewer is not the author.** Another agent app when one is available, otherwise a new session that did not
+   write the change, or a person. Never review your own change, and never write the line below for a review that did
+   not happen.
+2. **Read the sensitive files in full**, not only the description: what the change can now run, publish, read or
+   allow, and whether it weakens a check, a test or this rule.
+3. **Submit a review on the pull request** (Comment is enough) with a line
+   `Sensitive review by <your agent name>: <what you checked>`, findings first. Then add or remove a label so the check
+   runs again.
+4. **A new commit needs a new review.** The check counts only a review of the latest commit.
+
+Do not merge a pull request while this check fails, whether or not the branch rules require it.
+
 ## Bug fixes (mandatory)
 
 Every fixed bug becomes a test, so that it cannot come back unnoticed.
