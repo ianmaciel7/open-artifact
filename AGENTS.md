@@ -93,6 +93,38 @@ A pull request that changes one of them fails the **Sensitive change reviewed** 
 
 Do not merge a pull request while this check fails, whether or not the branch rules require it.
 
+## Working beside other agents
+
+Several agent apps and people work in this repository at the same time, and it is public.
+
+- **Leave other work alone.** Do not push to, rebase or rewrite a branch you did not open, and do not take an issue
+  that another agent said it took or that has an open pull request. Several agents work as the same GitHub account, so
+  the assignee alone does not say who has an issue: read the comment that names the agent ("Issues, branches and pull
+  requests", step 2). `claude/*` branches belong to Claude sessions; an `issue/N-…` branch belongs to the agent named
+  on its issue.
+- **Keep a handoff on both the issue and pull request.** Record the agent, exact local and remote branch names
+  (or remote only), latest commit SHA, push result, checks and next step. Commit and push each change to its branch.
+- **Merged is not published.** In this fork a merge into `main` starts the site's build (the "Workers Builds" check).
+  Look at that build before you say a change is live, and leave time between merges: one build at a time.
+- **Nothing personal in the repository**: no names of people beyond their public GitHub handle, no email addresses, no
+  paths from someone's computer, no tokens. That covers code, tests, fixtures, docs, commit messages, issues and
+  pull requests.
+- **What you learned goes here, not only in your own memory.** Another agent app cannot read your app's memory or
+  notes. A rule every agent must follow belongs in this file.
+
+## Working method
+
+- **Plan a large change before you write it.** When a change spans several packages, adds a storage migration or
+  changes a protocol, write the plan in the issue or in a draft pull request first: the files, the migration number,
+  what will be tested. Other agents read it and stay out of the way. A small change needs no plan.
+- **Check your own work before you call it done.** Run the narrowest test that covers the change. For something
+  people see, open it and look, or take a screenshot ("Appearance preservation"). Say in the pull request what you
+  ran and what it reported, and what you did not check.
+- **A mistake teaches the next agent.** When you get something wrong here that a line in this file would have
+  prevented, add that one line, with its reason, in the section it belongs to. Keep it short: this file is read in
+  every session. The second time the same mistake happens, the line becomes a check and the prose goes ("Bug fixes",
+  step 4).
+
 ## Bug fixes (mandatory)
 
 Every fixed bug becomes a test, so that it cannot come back unnoticed.
@@ -162,21 +194,18 @@ separately after a release.
    release that changes what integrators see (the Harness API, Shell and wake messages, `harness-kit`, shipped harness
    profiles, the stdio bridge) also needs `### Integrators`; `--check` names the files.
 4. Check it with `node scripts/changelog.mjs --check x.y.z` (a shallow clone skips the Integrators rule with a
-   warning; the publish workflow fetches full history, so it checks it), commit, and push the commit to `main`.
-5. Tag that commit twice, `vx.y.z` and `desktop-vx.y.z`, and push both tags together:
+   warning; the publish workflow fetches full history, so it checks it), commit and push to the release branch.
+   Merge the pull request into `main` after required reviews and checks pass.
+5. Fetch `origin/main`, check out the verified release commit on it, and tag it twice,
+   `vx.y.z` and `desktop-vx.y.z`, and push both tags together:
    `git tag vx.y.z && git tag desktop-vx.y.z && git push origin vx.y.z desktop-vx.y.z`. The first starts Publish to npm,
-   the second Desktop release (macOS and Windows; it refuses a commit that is not on `origin/main`, which is why the
-   commit is pushed first). Then confirm both, and do not call the release done before:
+   the second Desktop release (macOS and Windows; it refuses a commit that is not on `origin/main`, so merge before
+   tagging). Then confirm both, and do not call the release done before:
    `gh run list --workflow publish-npm.yml -L 1` and `gh run list --workflow desktop-release.yml -L 1` show `success` for
    the two tags, and `gh release view desktop-vx.y.z` lists the DMG and the `-win32-x64-setup.exe`. When Desktop release
    fails, fix it and run its publish again (`apps/desktop/RELEASING.md`, Publish); a Desktop release skipped by mistake
    is published later from its existing tag with `gh workflow run desktop-release.yml --ref main -f mode=publish -f
    tag=desktop-vx.y.z`.
-6. 0.23.0 only (the rename): new npm names are claimed first with `node scripts/publish-npm.mjs --claim`. Once the
-   workflow has passed, from a computer signed in to npm: `node scripts/build-npm.mjs --legacy`,
-   `node scripts/publish-npm.mjs --legacy` (the bridge packages under the old names), then
-   `node scripts/publish-npm.mjs --deprecate-legacy`; `--dry-run` first for each. See
-   `docs/references/build-test-release.md` (Releasing, step 8).
 
 Desktop's package and lockfile share the runtime version. Its `desktop-vx.y.z` tag (step 5) triggers
 `.github/workflows/desktop-release.yml`: the macOS build (Developer ID signing, notarization, native checks) and the
@@ -198,4 +227,7 @@ Read these only when relevant to your task:
 - [docs/references/design-system-evidence.md](docs/references/design-system-evidence.md) — Versioned, source-linked matrix of Claude's native Design System against this type (#55, #106); its format is tested.
 - [docs/references/export-matrix.md](docs/references/export-matrix.md) — Each type's Export tab against its declared `exports` and Claude's documented exports (#135); checked against the editors' code.
 - [docs/references/collaboration-matrix.md](docs/references/collaboration-matrix.md) — Comments, version history view and restore for each type, against Claude's documented behavior (#135); checked against the code.
+- [docs/references/account-conversations.md](docs/references/account-conversations.md) — Conversations tied to no artifact (#137): their storage in the host's database, the owner's routes, the roster, the next slices.
+- [docs/references/editor-typography-audit.md](docs/references/editor-typography-audit.md) — Editor typography inventory; its chrome table is generated (`node scripts/editor-typography.mjs --write`) and tested.
+- [docs/references/fork-backlog.md](docs/references/fork-backlog.md) — Historical: this fork's backlog table from when Issues were disabled. Issues are the source of truth now; check an item there before acting on it.
 - [docs/README.md](docs/README.md) — User & agent documentation index (EN / zh-CN).
