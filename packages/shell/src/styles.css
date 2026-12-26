@@ -34,3 +34,9 @@ body,
 .chat-panel :is(select, input).chat-field { min-width: 0; height: 2.4615em; padding: 0 0.7692em; font: inherit; color: inherit; }
 /* The names an @ offers come after the box for the keyboard, and stand under it and its button. */
 .chat-answer > ul { flex: 1 1 100%; order: 1; }
+
+/* The chat pane's entrances: a row or a section rises a few pixels as it fades in. Used with motion-safe only. */
+@keyframes oa-rise {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}

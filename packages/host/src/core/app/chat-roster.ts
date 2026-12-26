@@ -13,7 +13,7 @@ const aliasPattern = /^[a-z][a-z0-9_-]{0,31}$/i;
 const invalid = (message: string) => httpError('invalid_argument', message, { status: 400 });
 
 type Grant = { grant_id: string; client_id: string; label: string; created_at: string; scopes: string };
-type Member = { id: string; alias: string; label: string; client_id: string; wake: string | null };
+type Member = { id: string; alias: string; label: string; client_id: string; user_id: string; wake: string | null };
 const validGrants = `SELECT g.token_id AS grant_id, g.client_id, COALESCE(c.name, 'Connected app') AS label, t.created_at, t.scopes
   FROM oauth_grants g JOIN agent_tokens t ON t.id = g.token_id LEFT JOIN oauth_clients c ON c.id = g.client_id
   WHERE g.user_id = ? AND t.user_id = ? AND g.resource = ? AND t.revoked_at IS NULL AND t.access_expires_at > ?
@@ -22,6 +22,32 @@ const validGrants = `SELECT g.token_id AS grant_id, g.client_id, COALESCE(c.name
 async function reference(artifactId: string, grantId: string): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([artifactId, grantId]))));
   return Array.from(hash, n => n.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * A person who may comment on the artifact takes part in its chat, once its owner has turned the chat on: one row under
+ * their own name, with an @alias made from it. Asked on each of their calls; it writes the first time only. A person
+ * the owner removed keeps their disabled row, so they do not come back by themselves.
+ */
+export async function joinChatAsPerson(driver: SqlDriver, artifactId: string, userId: string, name: string): Promise<void> {
+  const mine = await driver.get<{ ok: number }>("SELECT 1 AS ok FROM artifact_chat_members WHERE artifact_id = ? AND user_id = ? AND grant_id = ''", [artifactId, userId]);
+  if (mine) return;
+  const taken = new Set((await driver.all<{ alias: string }>('SELECT alias FROM artifact_chat_members WHERE artifact_id = ? AND disabled_at IS NULL', [artifactId]))
+    .map((row) => row.alias.toLowerCase()));
+  const base = (name.normalize('NFD').replace(/[^A-Za-z0-9 _-]/g, '').trim().split(/\s+/)[0] ?? '').replace(/^[^A-Za-z]+/, '').slice(0, 24) || 'pessoa';
+  let alias = base;
+  for (let n = 2; taken.has(alias.toLowerCase()); n++) {
+    const suffix = String(n);
+    alias = base.slice(0, 32 - suffix.length) + suffix;
+  }
+  // Only where the owner's own row exists (the chat is on) and is another person's; a lost race on the alias leaves
+  // no row, and the next call tries again.
+  await driver.run(
+    "INSERT INTO artifact_chat_members (artifact_id, participant_id, alias, label, user_id, client_id, grant_id) " +
+    "SELECT ?, ?, ?, ?, ?, '', '' WHERE EXISTS (SELECT 1 FROM artifact_chat_members o JOIN artifacts a ON a.id = o.artifact_id " +
+    "WHERE o.artifact_id = ? AND o.client_id = '' AND o.disabled_at IS NULL AND o.user_id = a.owner_user AND o.user_id <> ?) ON CONFLICT DO NOTHING",
+    [artifactId, randomId('chatmember', 12), alias, name.trim().slice(0, 80) || alias, userId, artifactId, userId],
+  );
 }
 
 /** Only after authenticating the artifact owner via same-origin browser session. Never exposes credentials or grant identifiers. */
@@ -48,8 +74,9 @@ export async function manageChatRoster(
   if (body.action === 'disable_member') {
     if (typeof body.member_id !== 'string') throw invalid('Choose a participant.');
     const { changes } = await driver.run(
-      "UPDATE artifact_chat_members SET disabled_at = ? WHERE artifact_id = ? AND participant_id = ? AND client_id <> '' AND disabled_at IS NULL",
-      [now, artifactId, body.member_id],
+      // Any participant but the owner's own row: an agent's connection, or another person.
+      "UPDATE artifact_chat_members SET disabled_at = ? WHERE artifact_id = ? AND participant_id = ? AND (client_id <> '' OR user_id <> ?) AND disabled_at IS NULL",
+      [now, artifactId, body.member_id, ownerId],
     );
     return { disabled: changes > 0 };
   }
@@ -68,20 +95,23 @@ export async function manageChatRoster(
     .filter(g => { try { return (JSON.parse(g.scopes) as unknown[]).includes('comments'); } catch { return false; } })
     .map(async g => ({ ...g, ref: await reference(artifactId, g.grant_id) })));
   const members = await driver.all<Member>(
-    'SELECT m.participant_id AS id, m.alias, m.label, m.client_id, ' + (wakeAvailable ? 'm.wake' : 'NULL AS wake') + ' FROM artifact_chat_members m WHERE m.artifact_id = ? AND ' +
+    'SELECT m.participant_id AS id, m.alias, m.label, m.client_id, m.user_id, ' + (wakeAvailable ? 'm.wake' : 'NULL AS wake') + ' FROM artifact_chat_members m WHERE m.artifact_id = ? AND ' +
     ACTIVE_CHAT_MEMBER + ' ORDER BY m.alias',
     [artifactId],
   );
+  const ownRow = (m: Member) => !m.client_id && m.user_id === ownerId;
   if (body.action === 'roster_options') {
     const existing = await driver.all<{ grant_id: string }>('SELECT grant_id FROM artifact_chat_members WHERE artifact_id = ?', [artifactId]);
-    return { enabled: members.some(m => !m.client_id),
-      members: members.filter(m => m.client_id).map(({ id, alias, label, wake }) => ({ id, alias, label, ...(wakeAvailable ? { wake: wake !== null && wakeRoutes.includes(wake) ? wake : false } : {}) })),
+    return { enabled: members.some(ownRow),
+      members: members.filter(m => !ownRow(m)).map(({ id, alias, label, client_id, wake }) => ({ id, alias, label,
+        ...(client_id ? {} : { person: true }),
+        ...(wakeAvailable && client_id ? { wake: wake !== null && wakeRoutes.includes(wake) ? wake : false } : {}) })),
       ...(wakeAvailable ? { wake_routes: [...wakeRoutes] } : {}),
       candidates: candidates.filter(g => !existing.some(r => r.grant_id === g.grant_id))
         .map(({ ref, label, created_at }) => ({ ref, label, created_at })) };
   }
   if (body.action !== 'enroll_member') throw invalid('Choose a roster action.');
-  if (!members.some(m => !m.client_id)) throw invalid('Enable the artifact chat first.');
+  if (!members.some(ownRow)) throw invalid('Enable the artifact chat first.');
   const alias = body.alias;
   const selected = candidates.find(g => g.ref === body.connection);
   if (typeof alias !== 'string' || !aliasPattern.test(alias) || !selected) throw invalid('Choose an authorized connection and a valid @alias.');
