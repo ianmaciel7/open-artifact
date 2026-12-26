@@ -90,6 +90,9 @@ type Any = any;
   let draftPending: { nonce: string; dispose(): void } | null = null;
   /** The broker generation: a call stamped with another is refused. */
   let gen = 1;
+  let rewireRequest = 0;
+  // Page revision observations may advance independently of a session refresh.
+  let pageRevisionNotice = 0;
   let ready = false;
   let readyTimer: ReturnType<typeof setTimeout> | null = null;
   let revealHeld = false;
@@ -205,6 +208,7 @@ type Any = any;
     } else if (m.t === 'files') {
       if (m.from === client) {
         if (m.ver !== ver) closeElementDraft();
+        pageRevisionNotice += 1;
         ver = m.ver;
         return;
       }
@@ -223,24 +227,36 @@ type Any = any;
    * on its own `files` event).
    */
   async function rewired(m: Extract<FrameEvent, { t: 'rewired' }>): Promise<void> {
+    const request = ++rewireRequest;
+    const noticed = pageRevisionNotice;
+    // A failed refresh must fall back to the current page, not an older cached session.
+    let reloadVer = ver;
     closeElementDraft();
     gen = m.brokerGen;
     dropSamples();
     toPage({ __frame_cap_rewired: true, caps: m.caps.map((c) => (c === 'artifact' ? 'self' : c)).concat(m.caps.includes('artifact') ? ['artifact'] : []), brokerGen: gen });
+    const current = (): boolean => request === rewireRequest && gen === m.brokerGen;
     try {
       const r = await fetch(api('session'), { credentials: 'same-origin' });
       if (r.ok) {
         const next = (await r.json()) as FrameSession;
-        const switched = !!session?.comments?.available !== !!next.comments?.available;
-        session = next;
-        if (switched) commentsSwitched();
+        if (!current()) return;
+        // A session read can race the next rewire. Only adopt the event it belongs to.
+        if (next.brokerGen === m.brokerGen) {
+          const switched = !!session?.comments?.available !== !!next.comments?.available;
+          session = next;
+          reloadVer = next.ver;
+          if (switched) commentsSwitched();
+        }
       }
     } catch {
       // keep the old one
     }
+    if (!current()) return;
     syncDev();
     if (dev.open) void loadDev();
-    if (m.reason === 'type') reloadPage(session?.ver ?? ver);
+    // A later files observation already advanced the page (even within this broker generation).
+    if (m.reason === 'type' && noticed === pageRevisionNotice) reloadPage(reloadVer);
   }
 
   function touches(sub: { kind: string; path: string }, docPath: string): boolean {
@@ -343,6 +359,7 @@ type Any = any;
   function reloadPage(nextVer: string): void {
     closeElementDraft();
     if (!frame) return;
+    pageRevisionNotice += 1;
     ver = nextVer;
     const n = ++reloads;
     if (!ready || !pageWin) return loadPageAgain(n);
