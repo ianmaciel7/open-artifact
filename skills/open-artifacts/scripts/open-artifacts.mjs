@@ -161,7 +161,7 @@ function browse(url) {
     return false;
   }
   const [command, argv] =
-    process.platform === 'darwin' ? ['open', [href]] : process.platform === 'win32' ? ['rundll32.exe', ['url.dll,FileProtocolHandler', href]] : ['xdg-open', [href]];
+    process.platform === 'darwin' ? ['open', [href]] : process.platform === 'win32' ? [`${process.env.SystemRoot || 'C:\\Windows'}\\System32\\rundll32.exe`, ['url.dll,FileProtocolHandler', href]] : ['xdg-open', [href]];
   try {
     const child = spawn(command, argv, { detached: true, stdio: 'ignore', windowsHide: true, shell: false });
     child.on('error', () => undefined);

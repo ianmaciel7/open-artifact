@@ -179,13 +179,13 @@ test('browser: a link is one argument of a program started directly, on every pl
   const link = 'https://site.example/link/device?code=AB-12&next=a%20b';
   assert.deepEqual(browseCommand('darwin', link), { command: 'open', args: [link] });
   assert.deepEqual(browseCommand('linux', link), { command: 'xdg-open', args: [link] });
-  const windows = browseCommand('win32', link);
-  assert.deepEqual(windows, { command: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', link] });
+  const windows = browseCommand('win32', link, 'C:\\Windows');
+  assert.deepEqual(windows, { command: 'C:\\Windows\\System32\\rundll32.exe', args: ['url.dll,FileProtocolHandler', link] });
   // No command interpreter on any platform, whatever the link holds.
   for (const platform of ['darwin', 'linux', 'win32'] as const) {
     const launch = browseCommand(platform, 'https://site.example/a?x=1&y=2|z');
     assert.ok(launch);
-    assert.doesNotMatch(launch.command, /^(cmd|cmd\.exe|powershell|pwsh|sh|bash)$/i);
+    assert.doesNotMatch(launch.command, /(^|[\\/])(cmd|powershell|pwsh|sh|bash)(\.exe)?$/i);
     assert.equal(launch.args.at(-1), new URL('https://site.example/a?x=1&y=2|z').href);
   }
   // Spaces, quotes and control characters never arrive raw.
@@ -193,8 +193,9 @@ test('browser: a link is one argument of a program started directly, on every pl
   assert.ok(odd);
   assert.doesNotMatch(odd.args.at(-1)!, /[\s"]/);
   // Only http(s) links, and only what parses as one.
-  for (const refused of ['file:///c:/windows/system32/calc.exe', 'javascript:alert(1)', 'ms-settings:', 'not a link', '', ' https://site.example']) {
-    if (refused === ' https://site.example') continue; // the URL parser trims it to a plain https link
+  for (const refused of ['file:///c:/windows/system32/calc.exe', 'javascript:alert(1)', 'ms-settings:', 'not a link', '']) {
     assert.equal(browseCommand('win32', refused), null, refused);
   }
+  // Windows: the program is named by its full path, so a same-named file in the working folder is never started.
+  assert.match(browseCommand('win32', link, undefined)!.command, /^[A-Za-z]:\\.+\\System32\\rundll32\.exe$/);
 });

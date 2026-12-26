@@ -119,6 +119,8 @@ test('links are opened by a program started directly, never through a command in
   assert.ok(files.includes('packages/daemon/src/harness.ts'));
   for (const file of files) {
     const source = read(file);
-    assert.doesNotMatch(source, /\[\s*'cmd(?:\.exe)?'\s*,|'\/c'\s*,\s*'start'|\?\s*'cmd(?:\.exe)?'\s*:/, file);
+    assert.doesNotMatch(source, /\[\s*['"]cmd(?:\.exe)?['"]\s*,|['"]\/c['"]\s*,\s*['"]start['"]|\?\s*['"]cmd(?:\.exe)?['"]\s*:/, file);
+    // The program that opens a link on Windows is named by its full path, never left to a search of the working folder.
+    assert.doesNotMatch(source, /['"]rundll32(?:\.exe)?['"]/, file);
   }
 });

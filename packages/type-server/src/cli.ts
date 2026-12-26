@@ -244,7 +244,7 @@ function openInBrowser(url: string): void {
   } catch {
     return;
   }
-  const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'rundll32.exe' : 'xdg-open';
+  const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? `${process.env.SystemRoot || 'C:\\Windows'}\\System32\\rundll32.exe` : 'xdg-open';
   const argv = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', href] : [href];
   const child = spawn(command, argv, { stdio: 'ignore', detached: true, shell: false });
   child.on('error', () => undefined);

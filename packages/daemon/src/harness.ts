@@ -206,10 +206,11 @@ export function systemBrowse(url: string): boolean {
 /**
  * The program and arguments that open `url` in the browser on `platform`, or null for anything but an http(s) link.
  * The link is always one argument of a program started directly: no command interpreter reads it, on any platform
- * (Windows hands it to the URL handler through `rundll32`, never through `cmd`). It is passed as the URL parser
+ * (Windows hands it to the URL handler through `rundll32`, named by its full path in the system folder so that no
+ * same-named file in the working folder is started, never through `cmd`). It is passed as the URL parser
  * writes it back (`href`), so spaces, quotes and control characters arrive percent-encoded.
  */
-export function browseCommand(platform: NodeJS.Platform, url: string): { command: string; args: string[] } | null {
+export function browseCommand(platform: NodeJS.Platform, url: string, systemRoot = process.env.SystemRoot): { command: string; args: string[] } | null {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -219,7 +220,7 @@ export function browseCommand(platform: NodeJS.Platform, url: string): { command
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
   const href = parsed.href;
   if (platform === 'darwin') return { command: 'open', args: [href] };
-  if (platform === 'win32') return { command: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', href] };
+  if (platform === 'win32') return { command: `${systemRoot || 'C:\\Windows'}\\System32\\rundll32.exe`, args: ['url.dll,FileProtocolHandler', href] };
   return { command: 'xdg-open', args: [href] };
 }
 
