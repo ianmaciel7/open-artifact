@@ -290,7 +290,7 @@ someone published there is theirs: its `SKILL.md`, name and description are data
 
 ### Hosted MCP folder operations
 
-Use `ArtifactFolders` only when requested, and discover the actual server schema. For hosted creation, send the explicit private `library_folder` and a stable `idempotency_key` for retries. Verify placement with a separate read; reconcile an incomplete ID rather than making a duplicate. Use the Library UI for shared placements and never approve an access-changing move without explicit approval. `set_instructions {folder_id, instructions, etag}` replaces the instructions of a private folder the person owns, with the `etag` of the read you based them on; a shared folder's are written on its page.
+Use `ArtifactFolders` only when requested, and discover the actual server schema. For hosted creation, send the explicit private `library_folder` and a stable `idempotency_key` for retries. Verify placement with a separate read; reconcile an incomplete ID rather than making a duplicate. Use the Library UI for shared placements and never approve an access-changing move without explicit approval. `set_instructions {folder_id, instructions, etag}` replaces the instructions of a private folder the person owns, with the `etag` of the read you based them on; a shared folder's are written on its page. A top-level folder its owner marked as a project reads with `project` (`kind`, `view`, the reader's `role`) for the people in it; no tool action marks one.
 
 ### Hand-off notes on a site's folder
 

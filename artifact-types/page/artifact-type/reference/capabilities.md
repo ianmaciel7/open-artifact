@@ -9,7 +9,8 @@ or to `null` when it is not declared or not available here. A declared capabilit
 name before the rename. Write `window.openArtifacts` in a new page.
 
 Declare capabilities with `Artifact` `publish`'s `capabilities` argument (see `SKILL.md`). `artifact` and
-`permissions` are always there; every other one needs declaring.
+`permissions` are always there; every other one needs declaring. (People can comment on a page that declares nothing:
+see `comments` below.)
 
 Every call returns a promise. A failed call rejects with an `Error` whose `code` says why (`not_granted`,
 `invalid_argument`, `conflict`, `too_large`, `unavailable`, …) and whose `message` is for people.
@@ -105,7 +106,9 @@ Messages are not stored; use `db` for anything that must last.
 ### `comments`: threads on the page
 
 Comment threads are kept in `<root>/comments.json`; the person writes them in the page, the agent answers with
-`ArtifactComments`.
+`ArtifactComments`. Every page has the Comments button by default, with nothing declared. `{"comments": false}` takes it
+away. `{"comments": true}` also gives the page's own script what follows; without it `use('comments')` is `null`, and
+the page is not shown a comment's text.
 
 - `list()`, `create({ anchor, label, text })`, `reply(threadId, text)`, `resolve(threadId, resolved?)`,
   `delete(threadId, commentId?)`.
