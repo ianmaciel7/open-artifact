@@ -45,6 +45,7 @@ import {
   contentOriginOf,
   connectedAppRoutes,
   artifactChatRoutes,
+  accountConversationRoutes,
   adminPluginRoutes,
   createAppHandler,
   guardAppOrigin,
@@ -177,6 +178,7 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
   linkRoutes(router);
   connectedAppRoutes(router);
   artifactChatRoutes(router);
+  accountConversationRoutes(router);
   cloudflareLinkRoutes(router, site);
   adminRoutes(router);
   adminPluginRoutes(router);

@@ -1,3 +1,4 @@
+import { accountConversationRoutes } from '../src/core/app/account-conversations.ts';
 import { artifactChatRoutes } from '../src/core/app/chat.ts';
 /**
  * A host for the remote MCP tests: a fresh catalog (node:sqlite in a temp folder) on a movable clock, the MCP handler
@@ -248,6 +249,7 @@ export async function makeMcpHost(
   });
   const apps = connectedAppRoutes(new Router<BaseCtx & { access: AccessCache }>());
   artifactChatRoutes(apps);
+  accountConversationRoutes(apps);
   const session = sessionCookie(config).name;
 
   const host: McpHost = {
