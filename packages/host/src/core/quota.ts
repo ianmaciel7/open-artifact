@@ -9,14 +9,24 @@
 
 import { OpenArtifactsError } from '@openartifactsai/protocol';
 
+function matchesD1Quota(error: unknown, quota: RegExp): boolean {
+  if (!(error instanceof Error)) return false;
+  // A quota description follows the D1 marker on the same line.
+  for (const line of error.message.split(/[\r\n\u2028\u2029]/)) {
+    const marker = /D1_ERROR:/i.exec(line);
+    if (marker && quota.test(line.slice(marker.index + marker[0].length))) return true;
+  }
+  return false;
+}
+
 /** Whether D1 refused a write because the account's daily row write quota is spent (its documented error text). */
 export function isD1WriteQuotaError(error: unknown): boolean {
-  return error instanceof Error && /D1_ERROR:.*exceeded D1['’]s free tier daily row write limit/i.test(error.message);
+  return matchesD1Quota(error, /exceeded D1['\u2019]s free tier daily row write limit/i);
 }
 
 /** Whether D1 refused a statement because a daily row quota (reads or writes) of the account is spent. */
 export function isD1QuotaError(error: unknown): boolean {
-  return error instanceof Error && /D1_ERROR:.*exceeded D1['’]s free tier daily row (?:read|write) limit/i.test(error.message);
+  return matchesD1Quota(error, /exceeded D1['\u2019]s free tier daily row (?:read|write) limit/i);
 }
 
 /** Seconds from `now` until the next 00:00 UTC, when D1's daily quotas reset (at least 1). */
