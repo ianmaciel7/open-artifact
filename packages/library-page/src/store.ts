@@ -1228,33 +1228,42 @@ export function createPageStore({ api: routes, host, t, eventDelayMs = 300 }: Pa
           if (ownsDialog()) set({ folderDialog: null });
           return null;
         }
-        const matched = Boolean(saved && saved.id === folder.id);
+        if (!saved || saved.id !== folder.id) {
+          void get().reload();
+          return renameFailure(new Error('Unexpected folder response.'), t, folderLabel(folder, t));
+        }
         const currentEtag = folderEtagNumber(current.etag);
-        const savedEtag = folderEtagNumber(matched ? saved.etag : undefined);
+        const savedEtag = folderEtagNumber(saved.etag);
         // A newer revision of this folder is already on screen: do not revert it with an older rename answer.
         if (currentEtag !== null && savedEtag !== null && currentEtag > savedEtag) {
           if (ownsDialog()) set({ folderDialog: null });
           return null;
         }
-        const nextName = matched && typeof saved.name === 'string' && saved.name ? saved.name : checked.name;
+        const nextName = typeof saved.name === 'string' && saved.name ? saved.name : checked.name;
+        const nextEtag = typeof saved.etag === 'string' && saved.etag ? saved.etag : undefined;
         const changedSince =
           snapshots !== seenSnapshots ||
           (folderMutations.get(folder.id) ?? 0) !== seenFolderMut ||
           (seenFolder !== undefined && current !== seenFolder);
         let applied = false;
         if (changedSince) {
-          // Preserve newer concurrent fields (e.g. pinned, parentId, description, etag) and apply only the renamed name
+          // Preserve newer concurrent fields (e.g. pinned, parentId, description) and advance name + etag
           // when no newer revision or conflicting rename superseded it.
           const baseName = seenFolder?.name ?? folder.name;
           const etagMoved =
             current.etag !== folder.etag &&
             !(currentEtag !== null && savedEtag !== null && savedEtag > currentEtag);
           if (!etagMoved && current.name === baseName) {
-            patchFolder(folder.id, { name: nextName });
+            patchFolder(folder.id, {
+              name: nextName,
+              ...(nextEtag !== undefined ? { etag: nextEtag } : {}),
+            });
             applied = true;
+          } else {
+            void get().reload();
           }
         } else {
-          patchFolder(folder.id, matched ? saved : { name: checked.name });
+          patchFolder(folder.id, saved);
           applied = true;
         }
         if (ownsDialog()) set({ folderDialog: null });

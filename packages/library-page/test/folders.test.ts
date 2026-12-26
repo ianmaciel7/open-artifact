@@ -532,6 +532,147 @@ describe('rename and renameFolder stale response guards (#92)', () => {
     assert.equal(reloadStore.store.getState().toast, null);
   });
 
+  it('next rename after a concurrent pin-before-rename uses the updated etag and preserves pin and order', async () => {
+    const f1 = fold('f1', 'Alpha', null, { pinned: false, etag: '1' });
+    const f2 = fold('f2', 'Beta', null, { pinned: false, etag: '1' });
+    const rename1Def = deferred<PageFolder>();
+    const pinDef = deferred<PageFolder>();
+    const seenRenameEtags: Array<string | undefined> = [];
+    const { store } = fakeStore({
+      list: [f1, f2],
+      folders: {
+        update: async (id, patch, etag) => {
+          if (patch.pinned !== undefined) return pinDef.promise;
+          seenRenameEtags.push(etag);
+          if (seenRenameEtags.length === 1) return rename1Def.promise;
+          return { ...store.getState().folders.find((f) => f.id === id)!, name: patch.name!, etag: '3' };
+        },
+      },
+    });
+    await store.getState().reload();
+
+    const r1 = store.getState().renameFolder(f1, 'Renamed');
+    const p1 = store.getState().pinFolder(f1, true);
+    pinDef.resolve({ ...f1, pinned: true, etag: '1' });
+    await p1;
+
+    // Stale rename response carries pinned: false but advances etag to '2'.
+    rename1Def.resolve({ ...f1, name: 'Renamed', pinned: false, etag: '2' });
+    assert.equal(await r1, null);
+    const afterFirst = store.getState().folders.find((f) => f.id === 'f1')!;
+    assert.equal(afterFirst.name, 'Renamed');
+    assert.equal(afterFirst.pinned, true);
+    assert.equal(afterFirst.etag, '2');
+
+    // Pin order puts the pinned renamed folder ahead of Beta.
+    const view1 = listing([], store.getState().folders, base);
+    assert.deepEqual(names(view1.kind === 'mixed' ? view1.entries : []), ['F:Renamed', 'F:Beta']);
+
+    // Next rename must send the updated etag '2' and still preserve pin and order.
+    assert.equal(await store.getState().renameFolder(afterFirst, 'Final'), null);
+    assert.deepEqual(seenRenameEtags, ['1', '2']);
+    const afterSecond = store.getState().folders.find((f) => f.id === 'f1')!;
+    assert.equal(afterSecond.name, 'Final');
+    assert.equal(afterSecond.pinned, true);
+    assert.equal(afterSecond.etag, '3');
+    const view2 = listing([], store.getState().folders, base);
+    assert.deepEqual(names(view2.kind === 'mixed' ? view2.entries : []), ['F:Final', 'F:Beta']);
+
+    // Conflict path: concurrent pin bumped etag to '2' and rename returned same etag '2'.
+    // Must not revert pin or blindly overwrite; triggers authoritative reload.
+    const conflictRen = deferred<PageFolder>();
+    const conflictPin = deferred<PageFolder>();
+    let listCalls = 0;
+    const conflict = fakeStore({
+      list: [f1, f2],
+      folders: {
+        list: async () => {
+          listCalls++;
+          return { folders: conflictState, limits: FOLDER_LIMITS };
+        },
+        update: async (_id, patch, etag) => {
+          if (patch.pinned !== undefined) return conflictPin.promise;
+          conflictEtags.push(etag);
+          return conflictRen.promise;
+        },
+      },
+    });
+    let conflictState = [f1, f2];
+    const conflictEtags: Array<string | undefined> = [];
+    await conflict.store.getState().reload();
+    const listBefore = listCalls;
+    const cr = conflict.store.getState().renameFolder(f1, 'Renamed');
+    const cp = conflict.store.getState().pinFolder(f1, true);
+    conflictPin.resolve({ ...f1, pinned: true, etag: '2' });
+    await cp;
+    conflictState = [{ ...f1, name: 'Renamed', pinned: true, etag: '3' }, f2];
+    conflictRen.resolve({ ...f1, name: 'Renamed', pinned: false, etag: '2' });
+    assert.equal(await cr, null);
+    assert.equal(conflict.store.getState().folders.find((f) => f.id === 'f1')!.pinned, true);
+    assert.equal(conflict.store.getState().toast, null);
+    // Allow triggered reload to settle.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(listCalls, listBefore + 1, 'conflict path should trigger authoritative reload');
+    assert.equal(conflict.store.getState().folders.find((f) => f.id === 'f1')!.etag, '3');
+    assert.equal(conflict.store.getState().folders.find((f) => f.id === 'f1')!.pinned, true);
+  });
+
+  it('renameFolder rejects responses with a mismatched folder id without mutating state or showing success', async () => {
+    const f1 = fold('f1', 'Original', null, { pinned: false, etag: '1' });
+    const f2 = fold('f2', 'Other', null, { pinned: false, etag: '1' });
+    let listCalls = 0;
+    const { store } = fakeStore({
+      list: [f1, f2],
+      folders: {
+        list: async () => {
+          listCalls++;
+          return { folders: [f1, f2], limits: FOLDER_LIMITS };
+        },
+        update: async () => ({ ...f2, name: 'WrongTarget', etag: '9' }),
+      },
+    });
+    await store.getState().reload();
+    const listBefore = listCalls;
+    const dialog = { kind: 'rename' as const, id: 'f1' };
+    store.getState().openFolderDialog(dialog);
+
+    const err = await store.getState().renameFolder(f1, 'WrongTarget');
+    assert.notEqual(err, null, 'mismatched-ID response must return an error');
+    assert.equal(store.getState().folders.find((f) => f.id === 'f1')!.name, 'Original');
+    assert.equal(store.getState().folders.find((f) => f.id === 'f1')!.etag, '1');
+    assert.equal(store.getState().folders.find((f) => f.id === 'f2')!.name, 'Other');
+    assert.equal(store.getState().folders.find((f) => f.id === 'f2')!.etag, '1');
+    assert.equal(store.getState().folderDialog, dialog);
+    assert.equal(store.getState().toast, null);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(listCalls, listBefore + 1, 'mismatched-ID response should trigger authoritative reload');
+
+    // Also verify the concurrent-mutation branch rejects mismatched-ID responses.
+    const renDef = deferred<PageFolder>();
+    const pinDef = deferred<PageFolder>();
+    const concurrent = fakeStore({
+      list: [f1, f2],
+      folders: {
+        update: async (_id, patch) => (patch.pinned !== undefined ? pinDef.promise : renDef.promise),
+      },
+    });
+    await concurrent.store.getState().reload();
+    concurrent.store.getState().openFolderDialog(dialog);
+    const r = concurrent.store.getState().renameFolder(f1, 'Hijacked');
+    const p = concurrent.store.getState().pinFolder(f1, true);
+    pinDef.resolve({ ...f1, pinned: true, etag: '1' });
+    await p;
+    renDef.resolve({ ...f2, name: 'Hijacked', etag: '9' });
+    const concurrentErr = await r;
+    assert.notEqual(concurrentErr, null, 'mismatched-ID response in concurrent branch must return an error');
+    assert.equal(concurrent.store.getState().folders.find((f) => f.id === 'f1')!.name, 'Original');
+    assert.equal(concurrent.store.getState().folders.find((f) => f.id === 'f1')!.pinned, true);
+    assert.equal(concurrent.store.getState().folders.find((f) => f.id === 'f1')!.etag, '1');
+    assert.equal(concurrent.store.getState().folders.find((f) => f.id === 'f2')!.name, 'Other');
+    assert.equal(concurrent.store.getState().folderDialog, dialog);
+    assert.equal(concurrent.store.getState().toast, null);
+  });
+
   it('renameFolder closes only the dialog instance that started the rename', async () => {
     const f1 = fold('f1', 'One', null, { etag: '1' });
     const f2 = fold('f2', 'Two', null, { etag: '1' });
