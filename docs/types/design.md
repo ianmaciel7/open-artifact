@@ -107,6 +107,7 @@ On a Gemini model (in [Antigravity](../../plugins/antigravity/README.md) or anot
 | Upload assets | `Artifact {action: "call", url, name: "upload", args: {file: "<abs path>"}}` | `open-artifacts upload <root> <file>...` |
 | Validate | `Artifact {action: "call", url, name: "check"}` | `open-artifacts check <root>` |
 | Inspect selection | `Artifact {action: "call", url, name: "context"}` | `open-artifacts context <root>` |
+| Read an artboard by element | `Artifact {action: "call", url, name: "inspect", args: {board: "Main.dc.html"}}`: the tree of its elements, each with the address `context` gives a selection, its tag, kind, words, class and written style. On this computer with Chrome it is drawn first (`measured: true`): every element has its `box` in artboard px, and `args.element` (an address) adds that element's computed style. A hosted server or a computer without Chrome answers the tree alone, with `measured: false` and why. | none (the Artifact tool only) |
 
 ### Key rules for agents
 1. Check for an existing `design-system` first. If using one with a component bundle (`window.<Ns>`), mount its real components rather than hand-coding look-alikes, and copy its files under `project/ds/<folder>/`.

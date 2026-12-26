@@ -104,6 +104,7 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./landing   # 放
 | 上传素材 | `Artifact {action: "call", url, name: "upload", args: {file: "<绝对路径>"}}` | `open-artifacts upload <root> <file>...` |
 | 校验 | `Artifact {action: "call", url, name: "check"}` | `open-artifacts check <root>` |
 | 查看选中项 | `Artifact {action: "call", url, name: "context"}` | `open-artifacts context <root>` |
+| 按元素读取画板 | `Artifact {action: "call", url, name: "inspect", args: {board: "Main.dc.html"}}`：返回画板的元素树，每个元素带有地址（与 `context` 给出的选中项地址相同）、标签、种类、文字、class 和写在元素上的样式。在装有 Chrome 的本机上会先绘制画板（`measured: true`）：每个元素有以画板像素计的 `box`，`args.element`（一个地址）还会返回该元素的计算样式。托管服务器或没有 Chrome 的电脑只返回元素树，并以 `measured: false` 说明原因。 | 无（仅 Artifact 工具） |
 
 ### Agent 关键规则
 1. 设计前先检查是否已有可复用的 `design-system`；如果它包含组件包（`window.<Ns>`），必须挂载其真实组件而不要手写仿制品，并将其文件复制到 `project/ds/<folder>/`。

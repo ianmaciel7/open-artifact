@@ -76,6 +76,7 @@ frame host: see "Page actions". Reserved actions (`open-artifacts.*`) are never 
 | `versions` | `design`, `design-system`, `slides`, `whiteboard`, `data`, `motion` | yes |  |
 | `name-version` | `design`, `design-system`, `slides`, `whiteboard`, `data`, `motion` | yes |  |
 | `show` | `design` | yes |  |
+| `inspect` | `design` | yes |  |
 | `read` | `sheets`, `docs` | yes |  |
 | `update` | `sheets`, `docs` | yes |  |
 | `refresh` | `sheets` | yes |  |

@@ -282,7 +282,7 @@ from the command line, or to keep it in git: `reference/cli.md`.
 | `reference/print.md` | FIRST for print or anything exported as PDF |
 | `reference/shaders.md` | FIRST for a shader, WebGL, or anything that moves like light, water, smoke or liquid; a plain gradient stays CSS unless they ask for a shader or a pointer reaction; also before a new design whose subject moves, which may get one shader unasked |
 | `reference/make-from-this.md` | FIRST for an artifact (deck, document, another width) made FROM this canvas: it is not delivered until its link card is on the canvas. Also what the person exports |
-| `reference/cli.md` | working standalone; `delete-asset`, `ds-sync`, `archive`, `show` (a place brought into view); history, undo, sharing from the command line, git |
+| `reference/cli.md` | working standalone; `delete-asset`, `ds-sync`, `archive`, `show` (a place brought into view), `inspect` (one artboard read by element: tree, boxes, computed style); history, undo, sharing from the command line, git |
 
 Native sections (`sections` metadata, editor menu/drag/**Manage sections…**, `design-sections <dir>`): read `reference/canvas.md`; never convert existing `title1` notes.
 

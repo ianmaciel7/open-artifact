@@ -1232,6 +1232,11 @@ at a file that exists in this repository.
   frame-host's environment (`localFrameEnv`: loopback admission, the owner as every viewer, the type folder,
   `CLIENT_DIR`, `fs.watch`) and its Node HTTP adapter (`FrameSite`, `mountFrameSite`); `core.ts` imports no Node-only
   module (`test/frame-env.test.ts` walks its import graph).
+  A Design's `inspect` action (`type-server` `src/show.ts` lists it; `design-core` `src/inspect.ts` builds the tree
+  from the artboard's source and merges what the page read) uses the same camera to measure: the read expression asks
+  the artboard frame's board runtime (`window.__dc`: `rects`, `size`, `inspect`), which the editor's own inspector
+  reads. Without a browser (hosted, or no Chrome) it answers the tree with `measured: false`; a linked design runs it
+  on the working copy (`daemon` `link.ts`, `LOCAL_RENDERS`).
   The `snapshot` action of page-kind types is local too: `frame/snapshot-action.ts` (`localFrameActions`, what
   frame-host passes; the core's `frameActions`, which a hosted site serves, has no `snapshot`) and the camera
   `src/snapshot.ts` (headless Chrome over CDP, shared with `type-server`, which re-exports it). Every headless Chrome
