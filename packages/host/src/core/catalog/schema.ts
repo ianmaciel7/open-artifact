@@ -621,7 +621,7 @@ export const MIGRATIONS: readonly Migration[] = [
     name: 'site-tasks',
     // A person's tasks and each one's history (`tasks/tasks.ts`, #510). Two new tables: an earlier release does not
     // know them and leaves them alone. `write_id` is the mark of the last write, which the history entry of that write
-    // is conditioned on. 27 and 28 are left to the account conversations already proposed with those numbers.
+    // is conditioned on.
     statements: [
       `CREATE TABLE tasks (
         id TEXT PRIMARY KEY,

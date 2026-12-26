@@ -4,16 +4,17 @@
  * - `GET  /api/open-artifacts.tasks`: the person's tasks, what waits for them first, each with its history, and the
  *   counts of the line on top. `?tz=<minutes east of UTC>` says where their day begins.
  * - `GET  /api/open-artifacts.tasks.read?id=`: one task with its history (the list leaves a closed one's out).
- * - `POST /api/open-artifacts.tasks.create`: `{title, detail?, folder_id?}`: a request, queued.
- * - `POST /api/open-artifacts.tasks.act`: `{id, action, text?, etag?}`: Pode fazer (`approve`), Não (`refuse`), Parar
- *   (`stop`), Conferi (`check`), Não ficou bom (`send_back`), Reabrir (`reopen`), or a comment.
+ * - `POST /api/open-artifacts.tasks.create`: `{title, detail?, folder_id?, priority?, due_on?}`: a request, queued.
+ * - `POST /api/open-artifacts.tasks.act`: `{id, action, text?, title?, detail?, priority?, due_on?, etag?}`: Pode fazer
+ *   (`approve`), Não (`refuse`), Parar (`stop`), Conferi (`check`), Não ficou bom (`send_back`), Reabrir (`reopen`),
+ *   rewrite fields (`set`), or a comment.
  *
  * Who: a signed-in person in their browser, for their own tasks only. An agent's token is refused on every route of the
  * app origin before these run (`createAppHandler`), so no agent approves, checks or stops a task; a task of someone
  * else is answered as one that does not exist.
  */
 
-import { SITE_TASK_OWNER_ACTIONS, SITE_TASK_ROUTES, type SiteTaskActRequest, type SiteTaskCreateRequest, type SiteTaskList } from '@openartifactsai/protocol';
+import { SITE_TASK_OWNER_ACTIONS, SITE_TASK_ROUTES, type SiteTaskActRequest, type SiteTaskCreateRequest } from '@openartifactsai/protocol';
 import { httpError, json, readJson, type Router } from '../http.ts';
 import { SiteTasks } from '../tasks/tasks.ts';
 import type { AppCtx } from './services.ts';
@@ -40,9 +41,8 @@ export function taskRoutes(router: Router<AppCtx>): void {
     const { person } = await signedIn(request, ctx);
     const tasks = new SiteTasks(ctx);
     const asker = { kind: 'owner', person } as const;
-    const listed = await tasks.list(asker, { utcOffsetMinutes: offsetOf(new URL(request.url).searchParams.get('tz')) });
-    // The page opens a task without another request: the histories come with the list (a person's open tasks are few).
-    const answer: SiteTaskList = { counts: listed.counts, tasks: await Promise.all(listed.tasks.map((task) => (task.status === 'feito' ? task : tasks.read(asker, task.id)))) };
+    // Fetch open-task histories in one batched query so polling stays constant-query regardless of open task count.
+    const answer = await tasks.list(asker, { utcOffsetMinutes: offsetOf(new URL(request.url).searchParams.get('tz')), includeOpenHistory: true });
     return json(answer, noStore);
   });
 
