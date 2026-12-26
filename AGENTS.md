@@ -76,8 +76,12 @@ their pull requests that are linked to no issue, except those opened before the 
 Several agent apps and people work in this repository at the same time, and it is public.
 
 - **Leave other work alone.** Do not push to, rebase or rewrite a branch you did not open, and do not take an issue
-  that has an assignee or an open pull request. `claude/*` branches belong to Claude sessions; an `issue/N-…` branch
-  belongs to whoever the issue is assigned to.
+  that another agent said it took or that has an open pull request. Several agents work as the same GitHub account, so
+  the assignee alone does not say who has an issue: read the comment that names the agent ("Issues, branches and pull
+  requests", step 2). `claude/*` branches belong to Claude sessions; an `issue/N-…` branch belongs to the agent named
+  on its issue.
+- **Merged is not published.** In this fork a merge into `main` starts the site's build (the "Workers Builds" check).
+  Look at that build before you say a change is live, and leave time between merges: one build at a time.
 - **Nothing personal in the repository**: no names of people beyond their public GitHub handle, no email addresses, no
   paths from someone's computer, no tokens. That covers code, tests, fixtures, docs, commit messages, issues and
   pull requests.
@@ -199,5 +203,5 @@ Read these only when relevant to your task:
 - [docs/references/collaboration-matrix.md](docs/references/collaboration-matrix.md) — Comments, version history view and restore for each type, against Claude's documented behavior (#135); checked against the code.
 - [docs/references/account-conversations.md](docs/references/account-conversations.md) — Conversations tied to no artifact (#137): their storage in the host's database, the owner's routes, the roster, the next slices.
 - [docs/references/editor-typography-audit.md](docs/references/editor-typography-audit.md) — Editor typography inventory; its chrome table is generated (`node scripts/editor-typography.mjs --write`) and tested.
-- [docs/references/fork-backlog.md](docs/references/fork-backlog.md) — This fork's backlog table: work, status and the next acceptance step of each item.
+- [docs/references/fork-backlog.md](docs/references/fork-backlog.md) — Historical: this fork's backlog table from when Issues were disabled. Issues are the source of truth now; check an item there before acting on it.
 - [docs/README.md](docs/README.md) — User & agent documentation index (EN / zh-CN).
