@@ -111,3 +111,14 @@ test('build and automation actions use immutable revisions and ephemeral checkou
   assert.match(resolver, /'--approval-mode', 'auto_edit'/);
   assert.match(read('.github/workflows/publish-npm.yml'), /git merge-base --is-ancestor HEAD refs\/remotes\/origin\/main/);
 });
+
+test('links are opened by a program started directly, never through a command interpreter', () => {
+  const files = execFileSync('git', ['grep', '-lE', "xdg-open", '--', '*.ts', '*.mjs', ':!*.test.*', ':!*/vendor/*'], {
+    cwd: fileURLToPath(root), encoding: 'utf8',
+  }).split('\n').filter(Boolean);
+  assert.ok(files.includes('packages/daemon/src/harness.ts'));
+  for (const file of files) {
+    const source = read(file);
+    assert.doesNotMatch(source, /\[\s*'cmd(?:\.exe)?'\s*,|'\/c'\s*,\s*'start'|\?\s*'cmd(?:\.exe)?'\s*:/, file);
+  }
+});

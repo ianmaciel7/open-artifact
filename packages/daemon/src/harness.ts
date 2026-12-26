@@ -183,24 +183,44 @@ function recentSessionMaxAgeMs(): number {
 export { defaultProfile, harnessProfile, shippedProfilesDir } from './harness-profiles.ts';
 
 /**
- * Opens a link in this computer's browser: `open` on macOS, `start` on Windows, `xdg-open` elsewhere. False where
+ * Opens a link in this computer's browser: `open` on macOS, the URL handler on Windows, `xdg-open` elsewhere. False where
  * there is no screen to open it on (Linux without a display), or `$OPEN_ARTIFACTS_BROWSER` is `none`, `off` or `0`
  * (nothing opens by itself). `orca` leaves it as it is: only agents' pages skip it then ({@link HarnessHub.show}).
  */
 export function systemBrowse(url: string): boolean {
   if (automaticOpening(process.env) === 'off') return false;
-  if (!/^https?:\/\//.test(url)) return false;
   const platform = process.platform;
+  const launch = browseCommand(platform, url);
+  if (!launch) return false;
   if (!hasScreen(platform, process.env)) return false;
-  const [command, args] = platform === 'darwin' ? ['open', [url]] : platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : ['xdg-open', [url]];
   try {
-    const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    const child = spawn(launch.command, launch.args, { detached: true, stdio: 'ignore', windowsHide: true, shell: false });
     child.on('error', () => undefined);
     child.unref();
     return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * The program and arguments that open `url` in the browser on `platform`, or null for anything but an http(s) link.
+ * The link is always one argument of a program started directly: no command interpreter reads it, on any platform
+ * (Windows hands it to the URL handler through `rundll32`, never through `cmd`). It is passed as the URL parser
+ * writes it back (`href`), so spaces, quotes and control characters arrive percent-encoded.
+ */
+export function browseCommand(platform: NodeJS.Platform, url: string): { command: string; args: string[] } | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  const href = parsed.href;
+  if (platform === 'darwin') return { command: 'open', args: [href] };
+  if (platform === 'win32') return { command: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', href] };
+  return { command: 'xdg-open', args: [href] };
 }
 
 /** The harness the Open Artifacts Desktop app connects as: the app {@link HarnessHubOptions.openInDesktop} hands pages to. */
