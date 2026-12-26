@@ -15,6 +15,20 @@ const pass = (detail) => ({ status: 'PASS', detail });
 const fail = (detail) => ({ status: 'FAIL', detail });
 const blocked = (detail) => ({ status: 'BLOCKED', detail });
 const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+/**
+ * Asks for a frame after every frame until `promise` settles. The closed panel paints nothing, and Chromium does not
+ * always finish an animation on such an element by itself: `finished` stayed pending about one run in five.
+ */
+async function whileDrawing(promise) {
+  let waiting = true;
+  const next = () => waiting && requestAnimationFrame(next);
+  next();
+  try {
+    return await promise;
+  } finally {
+    waiting = false;
+  }
+}
 const timeout = (ms, what) => new Promise((_, reject) => setTimeout(() => reject(new Error(`${what} did not finish in ${ms} ms`)), ms));
 
 demo('dialog', async (section) => {
@@ -63,12 +77,24 @@ demo('container-queries', async (section) => {
   }
 });
 
+/** The lightness of each swatch in lab.css, in order. */
+const OKLCH_STEPS = [0.35, 0.47, 0.59, 0.71, 0.83];
+
 demo('oklch', async (section) => {
   if (!CSS.supports('color', 'oklch(0.5 0.15 295)')) return blocked('oklch() is not supported; the hex fallback shows');
-  const swatch = section.querySelector('[data-swatches] span');
-  const color = getComputedStyle(swatch).backgroundColor;
-  if (!color || color === 'rgba(0, 0, 0, 0)') return fail(`the swatch has no colour (${color || 'empty'})`);
-  return pass(`swatch computed as ${color}`);
+  const swatches = [...section.querySelectorAll('[data-swatches] span')];
+  if (swatches.length !== OKLCH_STEPS.length) return fail(`${swatches.length} swatches for ${OKLCH_STEPS.length} steps`);
+  // The computed colour must be the oklch() the stylesheet asks for, opaque: the hex fallback (an rgb() value) is not it.
+  for (const [index, lightness] of OKLCH_STEPS.entries()) {
+    const color = getComputedStyle(swatches[index]).backgroundColor;
+    const parts = color.match(/^oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)$/)?.slice(1).map(Number);
+    if (!parts) return fail(`swatch ${index + 1} computed as ${color || 'empty'}, not an opaque oklch()`);
+    const [l, c, h] = parts;
+    if (Math.abs(l - lightness) > 0.005 || Math.abs(c - 0.15) > 0.005 || Math.abs(h - 295) > 0.5) {
+      return fail(`swatch ${index + 1} computed as ${color} (expected oklch(${lightness} 0.15 295))`);
+    }
+  }
+  return pass(`five swatches computed as oklch(L 0.15 295), L from ${OKLCH_STEPS[0]} to ${OKLCH_STEPS.at(-1)}`);
 });
 
 demo('subgrid', async (section) => {
@@ -85,11 +111,14 @@ demo('waapi', async (section) => {
   wireWaapi(panel, toggle);
   const duration = reducedMotion.matches ? 0 : 200;
   const animation = panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: Math.max(duration, 1), fill: 'none' });
+  // pause() and reverse() are applied when the animation is ready, not at once: playbackRate read before that is the old one.
   animation.pause();
+  await Promise.race([animation.ready, timeout(2000, 'pausing the animation')]);
   animation.currentTime = Math.max(duration, 1) / 2;
   animation.reverse();
+  await Promise.race([animation.ready, timeout(2000, 'reversing the animation')]);
   if (animation.playbackRate !== -1) return fail(`reverse() set playbackRate to ${animation.playbackRate}`);
-  await Promise.race([animation.finished, timeout(2000, 'the reversed animation')]);
+  await whileDrawing(Promise.race([animation.finished, timeout(2000, 'the reversed animation')]));
   if (animation.playState !== 'finished') return fail(`play state ${animation.playState} after finishing`);
   return pass(reducedMotion.matches ? 'reversed mid-way and finished; reduced motion: panel opens at once' : 'reversed mid-way and finished');
 });
@@ -310,12 +339,55 @@ function render() {
   matrix.replaceChildren(...rows);
 }
 
+const root = document.documentElement;
+const buttons = [...document.querySelectorAll('[data-run], [data-run-all]')];
+let running = false;
+
+function environment() {
+  return [
+    `${innerWidth}×${innerHeight}`,
+    matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+    reducedMotion.matches ? 'reduced motion' : 'motion on',
+    isSecureContext ? 'secure context' : 'not a secure context',
+    navigator.userAgent,
+  ];
+}
+
+/** A run starts: what the last one published is no longer this page's result. */
+function begin() {
+  running = true;
+  root.dataset.labDone = 'false';
+  delete globalThis.noBuildLab;
+  for (const button of buttons) button.setAttribute('aria-disabled', 'true');
+}
+
+/** A run ends: publishes the results as they are now. Done only when every demo has one. */
+function publish() {
+  const env = environment();
+  const summary = Object.fromEntries(results);
+  document.querySelector('[data-environment]').textContent = `Run ${new Date().toISOString()} · ${env.join(' · ')}`;
+  globalThis.noBuildLab = { results: summary, environment: env };
+  root.dataset.labDone = String(document.querySelectorAll('[data-demo]').length === results.size);
+  for (const button of buttons) button.removeAttribute('aria-disabled');
+  running = false;
+  console.info('no-build lab', JSON.stringify(summary));
+  return summary;
+}
+
+function show(section, result) {
+  const status = section.querySelector('[data-status]');
+  status.textContent = result?.status ?? 'NOT RUN';
+  if (result) status.dataset.result = result.status;
+  else delete status.dataset.result;
+  section.querySelector('[data-detail]').textContent = result?.detail ?? '';
+}
+
 async function run(section) {
   const id = section.dataset.demo;
-  const status = section.querySelector('[data-status]');
-  const detail = section.querySelector('[data-detail]');
-  status.textContent = 'RUNNING';
-  delete status.dataset.result;
+  results.delete(id);
+  show(section, null);
+  section.querySelector('[data-status]').textContent = 'RUNNING';
+  render();
   let result;
   try {
     const runner = runners.get(id);
@@ -324,33 +396,42 @@ async function run(section) {
     result = fail(error instanceof Error ? error.message : String(error));
   }
   results.set(id, result);
-  status.textContent = result.status;
-  status.dataset.result = result.status;
-  detail.textContent = result.detail;
+  show(section, result);
   render();
   return result;
 }
 
+/** Runs one demo again. One run at a time: a click during a run does nothing. */
+async function runOne(section) {
+  if (running) return null;
+  begin();
+  try {
+    return await run(section);
+  } finally {
+    publish();
+  }
+}
+
+/** Runs every demo, from no result at all. */
 async function runAll() {
-  document.documentElement.dataset.labDone = 'false';
-  for (const section of document.querySelectorAll('[data-demo]')) await run(section);
-  const environment = [
-    `${innerWidth}×${innerHeight}`,
-    matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
-    reducedMotion.matches ? 'reduced motion' : 'motion on',
-    isSecureContext ? 'secure context' : 'not a secure context',
-    navigator.userAgent,
-  ];
-  document.querySelector('[data-environment]').textContent = `Run ${new Date().toISOString()} · ${environment.join(' · ')}`;
-  document.documentElement.dataset.labDone = 'true';
-  const summary = Object.fromEntries(results);
-  globalThis.noBuildLab = { results: summary, environment };
-  console.info('no-build lab', JSON.stringify(summary));
-  return summary;
+  if (running) return null;
+  begin();
+  try {
+    const sections = [...document.querySelectorAll('[data-demo]')];
+    results.clear();
+    for (const section of sections) show(section, null);
+    render();
+    for (const section of sections) await run(section);
+  } finally {
+    return publish();
+  }
 }
 
 for (const section of document.querySelectorAll('[data-demo]')) {
-  section.querySelector('[data-run]').addEventListener('click', () => run(section));
+  const button = section.querySelector('[data-run]');
+  button.addEventListener('click', async () => {
+    if ((await runOne(section)) && button.isConnected) button.focus();
+  });
 }
 const opener = document.querySelector('[data-open-dialog]');
 opener.addEventListener('click', () => document.querySelector('[data-dialog]').showModal?.());

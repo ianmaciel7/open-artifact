@@ -15,6 +15,7 @@ function demo(id, run) {
 const pass = (detail) => ({ status: 'PASS', detail });
 const fail = (detail) => ({ status: 'FAIL', detail });
 const blocked = (detail) => ({ status: 'BLOCKED', detail });
+const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
 const timeout = (ms, what) => new Promise((_, reject) => setTimeout(() => reject(new Error(`${what} did not finish in ${ms} ms`)), ms));
 
 // D3 ---------------------------------------------------------------------------------------------------------------
@@ -105,10 +106,16 @@ demo('d3-bars', async (section) => {
 
 const offsetX = (element) => Math.round(new DOMMatrix(getComputedStyle(element).transform).m41);
 
-/** Slides the panel to `x` px with Motion's `animate()`; resolves when it is there (0 ms under reduced motion). */
-function slide(panel, x) {
+/**
+ * Slides the panel to `x` px with Motion's `animate()`; resolves when it is there (0 ms under reduced motion).
+ * Motion writes the last value to the element on a frame of its own, which a 0 ms animation finishes before: two
+ * frames later the style is the one to read.
+ */
+async function slide(panel, x) {
   const controls = globalThis.Motion.animate(panel, { x }, { duration: reducedMotion.matches ? 0 : 0.3, ease: 'easeOut' });
-  return Promise.resolve(controls.finished ?? controls);
+  await (controls.finished ?? controls);
+  await frame();
+  await frame();
 }
 
 function setUpPanel(section) {
@@ -158,35 +165,84 @@ function renderMatrix() {
   }));
 }
 
-async function run(section) {
-  const output = section.querySelector('[data-status]');
-  const detail = section.querySelector('[data-detail]');
-  let result;
-  try {
-    result = await runners.get(section.dataset.demo)(section);
-  } catch (error) {
-    result = fail(error instanceof Error ? error.message : String(error));
-  }
-  output.value = result.status;
-  output.dataset.status = result.status;
-  detail.textContent = result.detail;
-  results.set(section.dataset.demo, result);
-  renderMatrix();
-  return result;
+const buttons = [...document.querySelectorAll('[data-run], [data-run-all]')];
+let running = false;
+
+/** A run starts: what the last one published is no longer this page's result. */
+function begin() {
+  running = true;
+  document.body.removeAttribute('data-lab-done');
+  delete globalThis.noBuildLibs;
+  for (const button of buttons) button.setAttribute('aria-disabled', 'true');
 }
 
-async function runAll() {
-  document.body.removeAttribute('data-lab-done');
-  for (const section of document.querySelectorAll('[data-demo]')) await run(section);
+/** A run ends: publishes the results as they are now. Done only when every demo has one. */
+function publish() {
   const scheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   document.querySelector('[data-environment]').textContent =
     `${innerWidth}×${innerHeight}, ${scheme}, reduced motion ${reducedMotion.matches ? 'on' : 'off'}, ${navigator.userAgent}`;
   globalThis.noBuildLibs = Object.fromEntries(results);
-  document.body.dataset.labDone = 'true';
+  if (document.querySelectorAll('[data-demo]').length === results.size) document.body.dataset.labDone = 'true';
+  for (const button of buttons) button.removeAttribute('aria-disabled');
+  running = false;
+}
+
+function show(section, status, detail = '') {
+  const output = section.querySelector('[data-status]');
+  output.value = status;
+  output.dataset.status = status;
+  section.querySelector('[data-detail]').textContent = detail;
+}
+
+async function run(section) {
+  const id = section.dataset.demo;
+  results.delete(id);
+  show(section, 'RUNNING');
+  renderMatrix();
+  let result;
+  try {
+    const runner = runners.get(id);
+    result = runner ? await runner(section) : fail('no runner for this demo');
+  } catch (error) {
+    result = fail(error instanceof Error ? error.message : String(error));
+  }
+  results.set(id, result);
+  show(section, result.status, result.detail);
+  renderMatrix();
+  return result;
+}
+
+/** Runs one demo again. One run at a time: a click during a run does nothing. */
+async function runOne(section) {
+  if (running) return null;
+  begin();
+  try {
+    return await run(section);
+  } finally {
+    publish();
+  }
+}
+
+/** Runs every demo, from no result at all. */
+async function runAll() {
+  if (running) return;
+  begin();
+  try {
+    const sections = [...document.querySelectorAll('[data-demo]')];
+    results.clear();
+    for (const section of sections) show(section, 'NOT RUN');
+    renderMatrix();
+    for (const section of sections) await run(section);
+  } finally {
+    publish();
+  }
 }
 
 for (const section of document.querySelectorAll('[data-demo]')) {
-  section.querySelector('[data-run]').addEventListener('click', () => run(section));
+  const button = section.querySelector('[data-run]');
+  button.addEventListener('click', async () => {
+    if ((await runOne(section)) && button.isConnected) button.focus();
+  });
 }
 document.querySelector('[data-run-all]').addEventListener('click', runAll);
 runAll();

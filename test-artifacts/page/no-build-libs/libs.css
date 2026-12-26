@@ -12,6 +12,9 @@ th, td { border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transpare
 [data-chart] rect:focus { outline: none; stroke: CanvasText; stroke-width: 2; }
 [data-chart] rect[aria-pressed="true"] { fill: #c2410c; }
 .panel { border-radius: 0.5rem; background: color-mix(in srgb, #5b4bd6 25%, Canvas); padding: 1rem; width: 8rem; }
+td:nth-child(4) { overflow-wrap: anywhere; }
+.demos > section { min-width: 0; }
+[aria-disabled="true"] { opacity: 0.55; cursor: progress; }
 output[data-status] { font-weight: 700; }
 output[data-status="PASS"] { color: #15803d; }
 output[data-status="FAIL"] { color: #b91c1c; }
@@ -24,4 +27,8 @@ output[data-status="BLOCKED"] { color: #a16207; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto; transition: none; }
+}
+@media (max-width: 480px) {
+  table { font-size: 0.85rem; }
+  th, td { padding: 0.35rem 0.25rem; }
 }

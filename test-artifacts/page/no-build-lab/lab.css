@@ -11,9 +11,11 @@ h1 { font-size: 1.6rem; margin: 0 0 8px; }
 h2 { font-size: 1.1rem; margin: 0 0 4px; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+/* Long API names and results break inside their cell, so a narrow screen gets no sideways scroll. */
+td:nth-child(2), td:nth-child(4) { overflow-wrap: anywhere; }
 .matrix { margin-block: 24px; }
-.demos { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
-.demos > section { border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.demos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+.demos > section { border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
 .stage { padding: 12px; border-radius: 8px; background: color-mix(in srgb, currentColor 5%, transparent); min-height: 72px; }
 [data-fallback] { font-size: 0.85rem; opacity: 0.75; }
 .result { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 0.9rem; }
@@ -61,6 +63,13 @@ output[data-status] { font-weight: 600; padding: 1px 8px; border-radius: 999px; 
 .reorder li:focus-visible { outline: 2px solid Highlight; }
 
 canvas { display: block; max-width: 100%; border-radius: 6px; }
+[aria-disabled="true"] { opacity: 0.55; cursor: progress; }
+
+@media (max-width: 480px) {
+  body { padding: 16px; }
+  table { font-size: 0.85rem; }
+  th, td { padding: 6px 4px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
