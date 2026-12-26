@@ -210,6 +210,23 @@ export async function appendAccountConversationMessage(
 }
 
 /**
+ * Whether this sender already stored a message under `requestId` in one of the account's conversations. The owner's
+ * route asks before it checks a send's recipients against the roster: a retry of a stored send is answered as a
+ * replay even when a recipient stopped taking part since (the append still compares the content).
+ */
+export async function accountConversationRequestStored(
+  driver: SqlDriver,
+  input: { userId: string; conversationId: string; senderId: string; requestId: unknown },
+): Promise<boolean> {
+  const conversation = await owned(driver, input.userId, input.conversationId);
+  const key = requestId(input.requestId);
+  return (await driver.get<{ id: string }>(
+    'SELECT id FROM account_conversation_messages WHERE conversation_id = ? AND sender_id = ? AND request_id = ?',
+    [conversation.id, input.senderId, key],
+  )) !== undefined;
+}
+
+/**
  * A page of the conversation's messages, oldest first: the newest `limit` ones, or, with `before` (a message id of
  * this conversation, the `next_cursor` of the page before), the newest ones older than it. Messages of one millisecond
  * keep the order they were written in. `next_cursor` is there only when older messages remain. A cursor that is empty,

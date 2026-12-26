@@ -83,6 +83,12 @@ test('the owner manages who takes part, and a send reaches only current particip
     assert.deepEqual(expect(await call(host, 'conversations.participants.remove', ian.cookie, { id, participant_id: added.id }), 200), { removed: false });
     assert.deepEqual((await roster()).participants.map((p) => p.id), [ian.user.id]);
     expect(await call(host, 'conversations.send', ian.cookie, { id, request_id: 'ian-roster-removed', text: 'x', recipients: [added.id] }), 400, 'invalid_argument');
+
+    // A retry of a send stored while its recipients took part is still its replay; other content is a conflict.
+    const again = expect(await call(host, 'conversations.send', ian.cookie, { id, request_id: 'ian-roster-send', text: 'hi both', recipients: [added.id, claude.id, added.id] }), 200);
+    assert.deepEqual({ id: again.id, replayed: again.replayed }, { id: sent.id, replayed: true });
+    expect(await call(host, 'conversations.send', ian.cookie, { id, request_id: 'ian-roster-send', text: 'hi both', recipients: [added.id] }), 409, 'conflict');
+    expect(await call(host, 'conversations.send', ian.cookie, { id, request_id: 'ian-roster-send', text: 'hi both', recipients: 'Desk' }), 400, 'invalid_argument');
   } finally {
     await host.close();
   }

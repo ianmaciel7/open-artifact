@@ -21,6 +21,7 @@
 import { authenticate } from '../auth/session.ts';
 import {
   accountConversationCandidates,
+  accountConversationRequestStored,
   addAccountConversationParticipant,
   appendAccountConversationMessage,
   createAccountConversation,
@@ -77,6 +78,12 @@ const conversationId = (value: unknown): string => {
   return value;
 };
 
+/** A replayed send's recipients as they were sent: a list of ids, compared with the stored message by the append. */
+const recipientList = (value: unknown): string[] => {
+  if (!Array.isArray(value) || value.some((r) => typeof r !== 'string')) throw invalid('Name recipients by participant id.');
+  return value as string[];
+};
+
 export function accountConversationRoutes<C extends BaseCtx>(router: Router<C>): void {
   router.get(ACCOUNT_CONVERSATION_ROUTES.list, async (request, ctx) => {
     const userId = await accountOf(request, ctx);
@@ -108,7 +115,12 @@ export function accountConversationRoutes<C extends BaseCtx>(router: Router<C>):
     const { userId, body } = await writeOf(request, ctx);
     const id = conversationId(body.id);
     if (body.reply_to !== undefined && typeof body.reply_to !== 'string') throw invalid('reply_to is a message id.');
+    // A retry of a send already stored is answered as its replay, also when one of its recipients has stopped taking
+    // part since: only a new send is checked against the current roster. The append compares the content either way.
+    const stored = body.recipients !== undefined
+      && await accountConversationRequestStored(ctx.catalog.driver, { userId, conversationId: id, senderId: userId, requestId: body.request_id });
     const recipientIds = body.recipients === undefined ? undefined
+      : stored ? recipientList(body.recipients)
       : await resolveAccountConversationRecipients(ctx.catalog.driver, { userId, conversationId: id, senderId: userId, recipients: body.recipients });
     const sent = await appendAccountConversationMessage(ctx.catalog.driver, {
       userId, conversationId: id, senderId: userId, requestId: body.request_id as string, text: body.text as string,

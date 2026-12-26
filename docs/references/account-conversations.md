@@ -36,6 +36,7 @@ Owner's decision, 24 Dec 2026, on issue #137.
   - `GET /api/open-artifacts.conversation?id=&before=&limit=`: the conversation and a page of its messages, oldest
     first, with `next_cursor` while older ones remain (`limit` 1 to 100, default 50).
   - `POST /api/open-artifacts.conversations.send` `{id, request_id, text, reply_to?}`: 201, or 200 with `replayed: true`.
+    A retry of a stored send is its replay even when one of its recipients has stopped taking part since.
   - `POST /api/open-artifacts.conversations.delete` `{id}`: deletes the conversation for good, with its messages and
     receipts. There is no trash. A send that loses a race with the delete stores nothing and answers 404.
 - A signed-in browser session only, as the artifact chat's route (`chat.ts`): no session is 401, an agent's Bearer
