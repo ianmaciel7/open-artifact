@@ -9,6 +9,8 @@ import {
   parseArgs,
   prNeedsAttention,
   selectWorkQueue,
+  trustedHistory,
+  trustedInputs,
 } from './auto-resolve.mjs';
 
 test('parseArgs parses defaults and flags', () => {
@@ -171,4 +173,40 @@ test('prompt builders include key context', () => {
   });
   assert.match(issuePrompt, /Issue #50/);
   assert.match(issuePrompt, /AGENTS\.md/);
+});
+test('write inputs require owner and trusted branches even when explicitly targeted', () => {
+  const owner = 'owner';
+  const author = { login: owner };
+  const outsider = { login: 'outside' };
+  const pr = {
+    number: 42, author, baseRefName: 'main', headRefName: 'issue/42-task', isCrossRepository: false,
+    headRefOid: 'a'.repeat(40), comments: [{ author: outsider, body: 'ignored' }, { author, body: 'accepted' }],
+    statusCheckRollup: [{ name: 'ignored', detailsUrl: 'ignored', conclusion: 'FAILURE' }],
+  };
+  for (const changed of [{ author: outsider }, { isCrossRepository: true }, { baseRefName: 'dev' },
+    { headRefName: 'main' }, { headRefName: '-bad' }, { headRefOid: '' }, { labels: ['no-auto-resolve'] }]) {
+    const prs = trustedInputs([{ ...pr, ...changed }], owner, true);
+    assert.equal(selectWorkQueue({ prs, issues: [], target: 42, mode: 'auto' }).length, 0);
+  }
+  assert.equal(trustedInputs([{ author: outsider }], owner).length, 0);
+  assert.equal(trustedInputs([{ author }], '').length, 0);
+  const [trusted] = trustedInputs([pr], owner, true);
+  const prompt = buildPrPrompt(trusted, prNeedsAttention(trusted));
+  assert.match(prompt, /accepted/);
+  assert.doesNotMatch(prompt, /ignored/);
+  assert.doesNotMatch(buildIssuePrompt(trustedInputs([pr], owner)[0]), /ignored/);
+});
+
+test('owner history requires complete signed commit range and exact head', () => {
+  const owner = 'owner';
+  const sha = 'a'.repeat(40);
+  const commit = { sha, author: { login: owner }, committer: { login: 'web-flow' },
+    commit: { verification: { verified: true } } };
+  const comparison = { total_commits: 1, commits: [commit] };
+  assert.equal(trustedHistory(comparison, owner, sha), true);
+  assert.equal(trustedHistory({ ...comparison, total_commits: 2 }, owner, sha), false);
+  assert.equal(trustedHistory(comparison, owner, 'b'.repeat(40)), false);
+  for (const changed of [{ author: null }, { committer: { login: 'other' } }, { commit: {} }]) {
+    assert.equal(trustedHistory({ total_commits: 2, commits: [{ ...commit, ...changed }, commit] }, owner, sha), false);
+  }
 });

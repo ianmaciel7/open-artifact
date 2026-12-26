@@ -3,6 +3,8 @@
 # CLI to implement fixes, validates with `npm run build && npm run check`, and
 # pushes updates or opens Draft PRs for human review (never auto-merges).
 #
+# Live runs process only owner submissions. PRs also require signed owner commits on
+# a same-repository branch targeting main. Dry runs retain public queue visibility.
 # Required repository secret:
 #   - GEMINI_API_KEY: Google Gemini API key
 # Optional repository secret:
@@ -58,41 +60,31 @@ concurrency:
 
 jobs:
   auto-resolve:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     name: Hourly Auto-Resolve
-    env:
-      GH_TOKEN: ${{ secrets.AUTO_RESOLVE_TOKEN || secrets.GITHUB_TOKEN }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      AUTO_RESOLVE_MODEL: ${{ inputs.model || vars.AUTO_RESOLVE_MODEL || 'gemini-2.5-pro' }}
     steps:
-      - name: Verify GEMINI_API_KEY secret
-        if: ${{ !inputs.dry_run }}
-        shell: bash
-        run: |
-          if [ -z "${GEMINI_API_KEY}" ]; then
-            echo "::error::GEMINI_API_KEY secret is not configured. Add it under Settings > Secrets and variables > Actions."
-            exit 1
-          fi
-
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
-          token: ${{ secrets.AUTO_RESOLVE_TOKEN || secrets.GITHUB_TOKEN }}
+          ref: main
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
-          cache: npm
+          package-manager-cache: false
 
       - name: Install workspace dependencies
+        if: ${{ !inputs.dry_run }}
         run: npm ci
 
       - name: Install Gemini CLI
         if: ${{ !inputs.dry_run }}
-        run: npm install -g @google/gemini-cli
+        run: npm install -g @google/gemini-cli@0.74.0
 
       - name: Configure Git identity
         run: |
@@ -101,12 +93,25 @@ jobs:
 
       - name: Run hourly issue & PR resolver
         shell: bash
+        env:
+          GH_TOKEN: ${{ !inputs.dry_run && secrets.AUTO_RESOLVE_TOKEN || secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ !inputs.dry_run && secrets.GEMINI_API_KEY || '' }}
+          AUTO_RESOLVE_MODEL: ${{ inputs.model || vars.AUTO_RESOLVE_MODEL || 'gemini-2.5-pro' }}
+          MODE: ${{ inputs.mode || 'auto' }}
+          MAX_ITEMS: ${{ inputs.max_items || '1' }}
+          TARGET: ${{ inputs.target_number }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          ARGS=(--mode "${{ inputs.mode || 'auto' }}" --max-items "${{ inputs.max_items || '1' }}" --model "${AUTO_RESOLVE_MODEL}")
-          if [ -n "${{ inputs.target_number }}" ]; then
-            ARGS+=(--target "${{ inputs.target_number }}")
+          [[ "$MAX_ITEMS" =~ ^[1-9][0-9]*$ ]]
+          ARGS=(--mode "$MODE" --max-items "$MAX_ITEMS" --model "$AUTO_RESOLVE_MODEL")
+          if [[ -n "$TARGET" ]]; then
+            [[ "$TARGET" =~ ^[1-9][0-9]*$ ]]
+            ARGS+=(--target "$TARGET")
           fi
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
+          if [[ "$DRY_RUN" == true ]]; then
             ARGS+=(--dry-run)
+          elif [[ -z "$GEMINI_API_KEY" ]]; then
+            echo "::error::GEMINI_API_KEY secret is not configured."
+            exit 1
           fi
           node scripts/auto-resolve.mjs "${ARGS[@]}"

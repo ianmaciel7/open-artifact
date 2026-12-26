@@ -266,6 +266,7 @@ export function buildPrPrompt(pr, attention) {
     : '(none)';
 
   const recentComments = (pr.comments || [])
+    .filter(c => c.author?.login !== 'github-actions')
     .slice(-5)
     .map((c) => `Author: ${c.author?.login || 'unknown'}\n${c.body || ''}`)
     .join('\n---\n');
@@ -297,6 +298,7 @@ export function buildPrPrompt(pr, attention) {
 
 export function buildIssuePrompt(issue) {
   const recentComments = (issue.comments || [])
+    .filter(c => c.author?.login !== 'github-actions')
     .slice(-8)
     .map((c) => `Author: ${c.author?.login || 'unknown'}\n${c.body || ''}`)
     .join('\n---\n');
@@ -323,8 +325,44 @@ export function buildIssuePrompt(issue) {
   ].join('\n');
 }
 
+// Treat public submissions as read-only. Apply before selection, including --target.
+export function trustedInputs(items, owner, isPr = false) {
+  if (!owner) return [];
+  return items.filter(item => {
+    if (item.author?.login !== owner || hasSkipLabel(item)) return false;
+    if (!isPr) return true;
+    return item.isCrossRepository === false && item.baseRefName === 'main' &&
+      item.headRefName !== 'main' && /^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/.test(item.headRefName || '') &&
+      /^[a-f0-9]{40}$/.test(item.headRefOid || '');
+  }).map(item => ({
+    ...item,
+    comments: (item.comments || []).filter(c => c.author?.login === owner || (
+      c.author?.login === 'github-actions' && c.body?.startsWith('<!-- auto-resolve:')
+    )),
+    // Keep the conclusion for triage, never put third-party text/links in the agent prompt.
+    statusCheckRollup: (item.statusCheckRollup || []).map(({ conclusion, state }) => ({ conclusion, state })),
+  }));
+}
+
+export function trustedHistory(comparison, owner, sha) {
+  const commits = comparison.commits;
+  return Boolean(owner && Array.isArray(commits) && commits.length > 0 &&
+    commits.length === comparison.total_commits && commits.at(-1).sha === sha &&
+    commits.every(c => c.author?.login === owner && c.commit?.verification?.verified === true &&
+      [owner, 'web-flow'].includes(c.committer?.login)));
+}
+
 function runCmd(cmd, args, { allowFailure = false, timeout = 15 * 60 * 1000, stdio = 'pipe' } = {}) {
+  // Checkout does not persist credentials. Only gh and authenticated git operations need the token.
+  const { GH_TOKEN, GEMINI_API_KEY, GITHUB_TOKEN, ...env } = process.env;
+  if (cmd === 'gemini' && GEMINI_API_KEY) env.GEMINI_API_KEY = GEMINI_API_KEY;
+  const authenticatedGit = cmd === 'git' && ['push', 'fetch'].includes(args[0]);
+  if (cmd === 'gh' || authenticatedGit) env.GH_TOKEN = GH_TOKEN || GITHUB_TOKEN;
+  if (authenticatedGit && env.GH_TOKEN) {
+    args = ['-c', 'credential.helper=', '-c', 'credential.https://github.com.helper=!gh auth git-credential', ...args];
+  }
   const res = spawnSync(cmd, args, {
+    env,
     encoding: 'utf8',
     timeout,
     stdio,
@@ -364,7 +402,7 @@ function fetchOpenPrs() {
     '--limit',
     '50',
     '--json',
-    'number,title,body,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,mergeable,reviewDecision,labels,statusCheckRollup,comments,updatedAt',
+    'number,author,title,body,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,mergeable,reviewDecision,labels,statusCheckRollup,comments,updatedAt',
   ]);
 }
 
@@ -377,7 +415,7 @@ function fetchOpenIssues() {
     '--limit',
     '50',
     '--json',
-    'number,title,body,labels,comments,createdAt,updatedAt',
+    'number,author,title,body,labels,comments,createdAt,updatedAt',
   ]);
 }
 
@@ -442,6 +480,7 @@ function processPr(pr, attention, model) {
   runCmd('git', ['checkout', '-B', pr.headRefName, `origin/${pr.headRefName}`]);
 
   const startSha = runCmd('git', ['rev-parse', 'HEAD']).stdout.trim();
+  if (startSha !== pr.headRefOid) throw new Error('PR changed since triage. Retry on the next run.');
   const prompt = buildPrPrompt(pr, attention);
   const geminiResult = runGemini(prompt, model);
 
@@ -467,10 +506,7 @@ function processPr(pr, attention, model) {
       [
         `<!-- auto-resolve:pr-failed:${pr.headRefOid} -->`,
         `Automated resolution attempted to fix this PR (${attention.reasons.join(', ')}), but \`${gate.step}\` failed so nothing was pushed.`,
-        '',
-        '```text',
-        gate.tail,
-        '```',
+        'Review the workflow logs for details.',
       ].join('\n'),
     );
     resetToMain();
@@ -559,10 +595,7 @@ function processIssue(issue, model) {
       [
         `<!-- auto-resolve:issue-failed:${new Date().toISOString()} -->`,
         `Automated resolution attempted Issue #${issue.number}, but \`${gate.step}\` failed so no PR was opened.`,
-        '',
-        '```text',
-        gate.tail,
-        '```',
+        'Review the workflow logs for details.',
       ].join('\n'),
     );
     resetToMain();
@@ -626,17 +659,39 @@ function main() {
   const options = parseArgs(process.argv.slice(2));
   console.log(`[auto-resolve] Options: ${JSON.stringify(options)}`);
 
-  const prs = fetchOpenPrs();
-  const issues = fetchOpenIssues();
+  const owner = process.env.GITHUB_REPOSITORY_OWNER;
+  const allPrs = fetchOpenPrs();
+  const allIssues = fetchOpenIssues();
+  if (!options.dryRun && !owner) throw new Error('GITHUB_REPOSITORY_OWNER is required for write mode.');
+  const prs = options.dryRun ? allPrs : trustedInputs(allPrs, owner, true);
+  const issues = options.dryRun ? allIssues : trustedInputs(allIssues, owner);
 
-  const queue = selectWorkQueue({
+  let queue = selectWorkQueue({
     prs,
     issues,
     mode: options.mode,
     target: options.target,
-    maxItems: options.maxItems,
+    maxItems: options.dryRun ? options.maxItems : Infinity,
     cooldownHours: options.cooldownHours,
   });
+
+  // A same-repository branch can have other contributors. Check all commits added since main.
+  if (!options.dryRun) {
+    const selected = [];
+    for (const entry of queue) {
+      if (entry.kind === 'pr') {
+        const sha = entry.item.headRefOid;
+        const comparison = ghJson(['api', `repos/{owner}/{repo}/compare/main...${sha}`]);
+        if (!trustedHistory(comparison, owner, sha)) {
+          console.log(`[auto-resolve] Skipping PR #${entry.item.number}: cannot verify owner-only history.`);
+          continue;
+        }
+      }
+      selected.push(entry);
+      if (selected.length >= options.maxItems) break;
+    }
+    queue = selected;
+  }
 
   if (queue.length === 0) {
     console.log('[auto-resolve] Nothing actionable found in this run.');
