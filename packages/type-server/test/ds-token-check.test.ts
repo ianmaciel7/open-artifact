@@ -341,3 +341,86 @@ test('a tag whose path differs from the file only in case is warned: files are r
   assert.match(found[0]!.message, /only in case/);
   assert.deepEqual(removed(inUse()), [], 'the exact name is not warned');
 });
+
+/* An active embedded stylesheet can import more local styles (#72). */
+test('leading imports in active style elements contribute their declarations and their own token uses', () => {
+  const files = new Map<string, string>([
+    ['canvas.json', JSON.stringify({ designSystems: [{ namespace: 'acme' }] })],
+    ['ds/acme/tokens.css', ':root { --brand: red; }'],
+    ['pages/local.css', '/* first */ @import url("./nested.css"); :root { --local: red; }'],
+    ['pages/nested.css', ':root { --nested: red; }'],
+    ['pages/second.css', ':root { --second: blue; }'],
+    ['pages/board.dc.html', '<link rel="stylesheet" href="../ds/acme/tokens.css"><style>/* lead */ @layer theme; @import "local.css"; @import url(second.css); .a { color: var(--local); padding: var(--nested); background: var(--second); }</style>'],
+  ]);
+  const before = [...files];
+  assert.deepEqual(installedTokenFindings(files), []);
+  assert.deepEqual([...files], before);
+  files.set('pages/nested.css', ':root { --nested: red; } .bad { color: var(--typo); }');
+  const found = unknown(files);
+  assert.equal(found.length, 1);
+  assert.match(found[0]!.message, /--typo/);
+  assert.doesNotMatch(found[0]!.message, /--local|--nested|--second/);
+});
+
+test('late imports, style attributes, non-CSS and inert style elements do not load stylesheets', () => {
+  for (const markup of [
+    '<style>.x { color: red; } @import "local.css";</style>',
+    '<div style=\'@import "local.css";\'></div>',
+    '<template><style>@import "local.css";</style></template>',
+    '<noscript><style>@import "local.css";</style></noscript>',
+    '<style type="text/plain">@import "local.css";</style>',
+    '<style>@media all { @import "local.css"; }</style>',
+    '<style>.x::before { content: \'@import "local.css";\'; }</style>',
+  ]) {
+    const files = new Map<string, string>([
+      ['canvas.json', JSON.stringify({ designSystems: [{ namespace: 'acme' }] })],
+      ['ds/acme/tokens.css', ':root { --brand: red; }'],
+      ['local.css', ':root { --local: red; }'],
+      ['board.html', linked('color: var(--local)') + markup],
+    ]);
+    const found = unknown(files);
+    assert.equal(found.length, 1, markup);
+    assert.match(found[0]!.message, /--local/, markup);
+  }
+});
+
+test('unreadable or conditional leading imports in an embedded stylesheet are not guessed at', () => {
+  for (const markup of [
+    '<style>@import "missing.css";</style>',
+    '<style>@import "https://example.invalid/remote.css";</style>',
+    '<style>@import "local.css" print;</style>',
+    '<style>@import "local.css" supports(display: grid);</style>',
+    '<style>@import "local.css" layer(theme);</style>',
+    '<style media="print">@import "local.css";</style>',
+    '<style>@import url("escaped\\2e css");</style>',
+    '<style>@im\\70ort "local.css";</style>',
+  ]) {
+    const files = new Map<string, string>([
+      ['canvas.json', JSON.stringify({ designSystems: [{ namespace: 'acme' }] })],
+      ['ds/acme/tokens.css', ':root { --brand: red; }'],
+      ['local.css', ':root { --local: red; }'],
+      ['board.html', linked('color: var(--local)') + markup],
+    ]);
+    const before = [...files];
+    const findings = installedTokenFindings(files);
+    assert.equal(findings.length, 1, markup);
+    assert.equal(findings[0]!.level, 'info', markup);
+    assert.match(findings[0]!.message, /^Token references not verified/, markup);
+    assert.deepEqual([...files], before, 'check changes nothing');
+  }
+});
+
+test('an embedded import chain is cycle-safe and does not follow late imports in the imported file', () => {
+  const files = new Map<string, string>([
+    ['canvas.json', JSON.stringify({ designSystems: [{ namespace: 'acme' }] })],
+    ['ds/acme/tokens.css', ':root { --brand: red; }'],
+    ['local.css', '@import "nested.css"; .x { color: var(--known); } @import "late.css";'],
+    ['nested.css', '@import "local.css"; :root { --known: red; }'],
+    ['late.css', ':root { --late: red; }'],
+    ['board.html', linked('color: var(--late); padding: var(--known)') + '<style>@import "local.css";</style>'],
+  ]);
+  const found = unknown(files);
+  assert.equal(found.length, 1);
+  assert.match(found[0]!.message, /--late/);
+  assert.doesNotMatch(found[0]!.message, /--known/);
+});

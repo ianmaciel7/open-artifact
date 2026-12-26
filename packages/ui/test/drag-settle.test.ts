@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
-import { createDragSettle } from '../src/drag-settle.ts';
+import { createDragSettle, isDragCancellation } from '../src/drag-settle.ts';
 
 describe('createDragSettle', () => {
   beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }));
@@ -59,5 +59,18 @@ describe('createDragSettle', () => {
     createDragSettle().schedule(clear, 0);
     mock.timers.tick(0);
     assert.equal(clear.mock.callCount(), 1);
+  });
+});
+
+
+describe('isDragCancellation', () => {
+  it('ignores cancellation of another pointer while keeping the active drag', () => {
+    assert.equal(isDragCancellation(11, { type: 'pointercancel', pointerId: 12 }), false);
+    assert.equal(isDragCancellation(11, { type: 'pointercancel', pointerId: 11 }), true);
+  });
+  it('still cancels on window blur, and refuses missing pointer identity', () => {
+    assert.equal(isDragCancellation(11, { type: 'blur' }), true);
+    assert.equal(isDragCancellation(11, { type: 'pointercancel' }), false);
+    assert.equal(isDragCancellation(11, { type: 'pointerup', pointerId: 11 }), false);
   });
 });

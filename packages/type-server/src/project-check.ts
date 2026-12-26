@@ -5,7 +5,8 @@
  * links), then the stale copy notes of installed design systems.
  */
 
-import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync, statSync, type Dirent } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, statSync, type Dirent } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { connectorsFile, parseConnectors } from './connectors.ts';
@@ -66,16 +67,63 @@ function scanBlobs(root: string): { files: Map<string, { name: string; size: num
   return { files, bytes };
 }
 
+const MAX_FONT_HASH_BYTES = 20 * 1024 * 1024;
+const OPEN_NOFOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+
+/** Safe path segments under `<root>/project/`, or `null` for traversal/dot paths. */
+function projectFilePath(root: string, path: string): string | null {
+  const parts = path.split('/');
+  if (parts.some((part) => part === '..' || part === '' || part.startsWith('.'))) return null;
+  return join(root, 'project', ...parts);
+}
+
 /** The first `length` bytes of a regular file under `<root>/project/` (never through a link), or `null`. */
 function projectFileHead(root: string, path: string, length: number): Uint8Array | null {
-  if (path.split('/').some((part) => part === '..' || part === '' || part.startsWith('.'))) return null;
-  const file = join(root, 'project', ...path.split('/'));
+  const file = projectFilePath(root, path);
+  if (!file) return null;
   try {
     if (!lstatSync(file).isFile()) return null;
-    const fd = openSync(file, 'r');
+    const fd = openSync(file, OPEN_NOFOLLOW);
     try {
+      if (!fstatSync(fd).isFile()) return null;
       const head = new Uint8Array(Math.max(0, Math.min(length, 64)));
       return head.subarray(0, readSync(fd, head, 0, head.length, 0));
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The lowercase hex SHA-256 of a regular file under `<root>/project/` (never through a link),
+ * capped at 20 MiB, checking `fstat` before and after streaming read; `null` if unreadable or changed.
+ */
+function projectFileSha256(root: string, path: string): string | null {
+  const file = projectFilePath(root, path);
+  if (!file) return null;
+  try {
+    if (!lstatSync(file).isFile()) return null;
+    const fd = openSync(file, OPEN_NOFOLLOW);
+    try {
+      const before = fstatSync(fd);
+      if (!before.isFile() || before.size > MAX_FONT_HASH_BYTES) return null;
+      const hash = createHash('sha256');
+      const chunk = Buffer.allocUnsafe(64 * 1024);
+      let position = 0;
+      for (;;) {
+        const read = readSync(fd, chunk, 0, chunk.length, position);
+        if (read === 0) break;
+        position += read;
+        if (position > MAX_FONT_HASH_BYTES) return null;
+        hash.update(chunk.subarray(0, read));
+      }
+      const after = fstatSync(fd);
+      if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ino !== before.ino || after.dev !== before.dev || position !== before.size) {
+        return null;
+      }
+      return hash.digest('hex');
     } finally {
       closeSync(fd);
     }
@@ -107,6 +155,7 @@ export async function checkContextOf(root: string, type: TypeName): Promise<Chec
     Object.assign(context, project);
     if (type === 'design-system') {
       context.fileHead = (path, length) => projectFileHead(root, path, length);
+      context.fileSha256 = (path) => projectFileSha256(root, path);
       const imported = scanBlobs(join(root, 'project'));
       context.blobExists = (id) => blobs.files.has(id) || imported.files.has(id);
     }

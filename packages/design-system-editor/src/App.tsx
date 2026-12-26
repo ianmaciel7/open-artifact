@@ -34,6 +34,7 @@ import { Files } from './views/Files.tsx';
 import { droppedBrandFiles } from './lib/drop-files.ts';
 import { importBrandFiles } from './services/edit.ts';
 import { useAnchor } from './views/common.tsx';
+import { watchStaleFocus } from './lib/stale-focus.ts';
 import { Welcome } from './views/Welcome.tsx';
 
 /** Connects and loads. Runs once. */
@@ -104,6 +105,10 @@ export function App() {
   useEffect(() => {
     if (status === 'ready') document.title = index.title || 'Design system';
   }, [status, index.title]);
+
+  // A selected component that was renamed or deleted is no longer selected (it is known by its name only). Checked in
+  // the store update that changes the files or the selection, against the catalog the store holds then.
+  useEffect(() => watchStaleFocus(), []);
 
   // Hosted (Google) families the tokens name load in this page and the previews.
   useEffect(() => {

@@ -74,9 +74,52 @@ describe('families and font files', () => {
     assert.equal((next.type as { fonts: unknown[] }).fonts.length, 2);
   });
 
-  it('records that the person confirmed the licence of a WOFF2 font (issue #34)', () => {
-    const next = addFontFiles(raw(), [{ family: 'Brand', file: 'fonts/Brand-Italic.woff2', weight: '400', style: 'italic', licenseConfirmed: true }]);
-    assert.deepEqual((next.type as { fonts: unknown[] }).fonts.at(-1), { family: 'Brand', file: 'fonts/Brand-Italic.woff2', weight: '400', style: 'italic', licenseConfirmed: true });
+  it('records that the person confirmed the licence of a WOFF2 font with its SHA-256 (issue #34)', () => {
+    const hash = 'a'.repeat(64);
+    const next = addFontFiles(raw(), [
+      { family: 'Brand', file: 'fonts/Brand-Italic.woff2', weight: '400', style: 'italic', licenseConfirmed: true, licenseConfirmedSha256: hash.toUpperCase() },
+    ]);
+    assert.deepEqual((next.type as { fonts: unknown[] }).fonts.at(-1), {
+      family: 'Brand',
+      file: 'fonts/Brand-Italic.woff2',
+      weight: '400',
+      style: 'italic',
+      licenseConfirmed: true,
+      licenseConfirmedSha256: hash,
+    });
+  });
+
+  it('explicitly rebinds a matching existing entry on a new hash-bound confirmation, including bare filenames', () => {
+    const oldHash = '1'.repeat(64);
+    const newHash = '2'.repeat(64);
+    const initial = {
+      type: {
+        fonts: [
+          { family: 'Brand', file: 'Brand-Regular.woff2', weight: '400', style: 'normal', features: '"ss01" 1' },
+          { family: 'Brand', file: 'fonts/Brand-Bold.woff2', weight: '700', style: 'normal', licenseConfirmed: true, licenseConfirmedSha256: oldHash },
+        ],
+      },
+    };
+    const next = addFontFiles(initial, [
+      { family: 'Brand', file: 'fonts/Brand-Regular.woff2', weight: '400', style: 'normal', licenseConfirmed: true, licenseConfirmedSha256: newHash },
+      { family: 'Brand', file: 'fonts/Brand-Bold.woff2', weight: '700', style: 'normal', licenseConfirmed: true, licenseConfirmedSha256: newHash },
+    ]);
+    assert.deepEqual((next.type as { fonts: unknown[] }).fonts, [
+      { family: 'Brand', file: 'Brand-Regular.woff2', weight: '400', style: 'normal', features: '"ss01" 1', licenseConfirmed: true, licenseConfirmedSha256: newHash },
+      { family: 'Brand', file: 'fonts/Brand-Bold.woff2', weight: '700', style: 'normal', licenseConfirmed: true, licenseConfirmedSha256: newHash },
+    ]);
+  });
+
+  it('does not migrate or overwrite an existing entry without an explicit hash-bound confirmation', () => {
+    const initial = {
+      type: {
+        fonts: [{ family: 'Brand', file: 'fonts/Brand-Regular.woff2', weight: '400', style: 'normal' }],
+      },
+    };
+    const unconfirmed = addFontFiles(initial, [{ family: 'Brand', file: 'fonts/Brand-Regular.woff2', weight: '400', style: 'normal' }]);
+    assert.deepEqual((unconfirmed.type as { fonts: unknown[] }).fonts, initial.type.fonts);
+    const unbound = addFontFiles(initial, [{ family: 'Brand', file: 'fonts/Brand-Regular.woff2', weight: '400', style: 'normal', licenseConfirmed: true }]);
+    assert.deepEqual((unbound.type as { fonts: unknown[] }).fonts, initial.type.fonts);
   });
 });
 

@@ -41,3 +41,27 @@ test('folderHandoffText: every part in order, an unavailable source by id only, 
 test('folderHandoffText: without a checkpoint it says none is recorded and how to record one', () => {
   assert.equal(folderHandoffText({ id: ID, name: 'Overview' }), `No checkpoint is recorded for Overview (${ID}): open-artifacts folder checkpoint ${ID} --next <text>.`);
 });
+
+test('folderHandoffText: multiline text stays in its own field, rather than adding summary headings', () => {
+  const multiline: FolderCheckpointView = {
+    ...checkpoint,
+    next: 'Run the suite.\r\nDecisions: text in the next test.',
+    decisions: ['Keep the current layout.\nOpen questions: text in a decision.'],
+    questions: ['Which viewport?\u2028Unknown: text in a question.', 'Who reviews it?\u2029Another question line.'],
+    sources: [
+      { ...checkpoint.sources[0]!, title: 'Spec v2\nNext test: text in a title.' },
+      checkpoint.sources[1]!,
+    ],
+  };
+  const out = folderHandoffText({ id: ID, name: 'Overview', checkpoint: multiline });
+  assert.ok(out.includes('Next test: Run the suite.\n  Decisions: text in the next test.'));
+  assert.ok(out.includes('  - Keep the current layout.\n    Open questions: text in a decision.'));
+  assert.ok(out.includes('  - Which viewport?\n    Unknown: text in a question.'));
+  assert.ok(out.includes('  - Who reviews it?\n    Another question line.'));
+  assert.ok(out.includes('  1. Spec v2\n     Next test: text in a title. (art_0000000000aaaaaa)'));
+  for (const heading of ['Decisions:', 'Open questions:', 'Next test:', 'Unknown:']) {
+    assert.equal(out.split('\n').filter((line) => line.startsWith(heading)).length, 1, heading);
+  }
+  assert.ok(!out.includes('Leaked title'));
+  assert.ok(out.includes('Open these as they are now (no revision is pinned):'));
+});

@@ -145,9 +145,11 @@ describe('a font whose licence cannot be read (issue #34, owner decision of 24/1
   });
 
   it('leaves a TrueType font whose licence allows embedding as it was, confirmed or not', async () => {
-    for (const options of [undefined, { confirmLicense: [{ index: 0, sha256: sha256(truetype(0x0008)) }] }]) {
-      const plan = await prepareFontImport([file(truetype(0x0008), 'Editable-Regular.ttf')], NONE, options);
-      assert.deepEqual(plan.add, [{ name: 'Editable-Regular.ttf', path: 'fonts/Editable-Regular.ttf', index: 0, embedding: 'default' }]);
+    const ttf = truetype(0x0008);
+    const hash = sha256(ttf);
+    for (const options of [undefined, { confirmLicense: [{ index: 0, sha256: hash }] }]) {
+      const plan = await prepareFontImport([file(ttf, 'Editable-Regular.ttf')], NONE, options);
+      assert.deepEqual(plan.add, [{ name: 'Editable-Regular.ttf', path: 'fonts/Editable-Regular.ttf', index: 0, sha256: hash, embedding: 'default' }]);
       assert.deepEqual(plan.unconfirmed, []);
     }
   });
@@ -172,7 +174,7 @@ describe('a font whose licence cannot be read (issue #34, owner decision of 24/1
     assert.deepEqual(otherBytes.add, []);
     assert.equal(otherBytes.unconfirmed.length, 1);
     const otherPlace = planFontImport([candidate!, candidate!], NONE, { confirmLicense: [{ index: 1, sha256: sha256(WOFF2) }] });
-    assert.deepEqual(otherPlace.add.map(({ index }) => index), [1]);
+    assert.deepEqual(otherPlace.add.map(({ index, sha256: hash }) => ({ index, hash })), [{ index: 1, hash: sha256(WOFF2) }]);
   });
 });
 
@@ -187,11 +189,11 @@ describe('asking about the licences of an upload (issue #34, QA of PR #386)', ()
   }
 
   it('keeps A a duplicate and asks only about B when nothing changes while the question is open', async () => {
-    const { candidates, listing } = await setup();
+    const { candidates, listing, bHash } = await setup();
     const questions: string[][] = [];
     const plan = await confirmFontImport(candidates, () => listing, async (names) => (questions.push([...names]), true));
     assert.deepEqual(questions, [['B-Regular.woff2']]);
-    assert.deepEqual(plan.add.map(({ name, licenseConfirmed }) => ({ name, licenseConfirmed })), [{ name: 'B-Regular.woff2', licenseConfirmed: true }]);
+    assert.deepEqual(plan.add.map(({ name, sha256: hash, licenseConfirmed }) => ({ name, sha256: hash, licenseConfirmed })), [{ name: 'B-Regular.woff2', sha256: bHash, licenseConfirmed: true }]);
     assert.deepEqual(plan.duplicates, [{ name: 'A-Regular.woff2', path: 'fonts/A-Regular.woff2' }]);
     assert.deepEqual(plan.unconfirmed, []);
   });
@@ -224,5 +226,35 @@ describe('asking about the licences of an upload (issue #34, QA of PR #386)', ()
     const plan = await confirmFontImport(candidates, () => listing, async () => false);
     assert.deepEqual(plan.add, []);
     assert.deepEqual(plan.unconfirmed.map(({ name }) => name), ['B-Regular.woff2']);
+  });
+
+  it('re-plans against the latest listing even when the dialog is refused', async () => {
+    const ttf = truetype(0x0008);
+    const candidates = await readFontCandidates([file(ttf, 'Editable-Regular.ttf'), file(WOFF2, 'Brand.woff2')]);
+    const listing: Record<string, { hash: string }> = { 'tokens.json': { hash: 't0' } };
+    const plan = await confirmFontImport(candidates, () => listing, async () => {
+      listing['fonts/Editable-Regular.ttf'] = { hash: sha256(ttf) };
+      return false;
+    });
+    assert.deepEqual(plan.add, []);
+    assert.deepEqual(plan.duplicates, [{ name: 'Editable-Regular.ttf', path: 'fonts/Editable-Regular.ttf' }]);
+    assert.deepEqual(plan.unconfirmed.map(({ name }) => name), ['Brand.woff2']);
+  });
+
+  it('adds nothing if stop() becomes true while the dialog is open, even on a no', async () => {
+    const ttf = truetype(0x0008);
+    const candidates = await readFontCandidates([file(ttf, 'Editable-Regular.ttf'), file(WOFF2, 'Brand.woff2')]);
+    let stopped = false;
+    const plan = await confirmFontImport(
+      candidates,
+      () => ({ 'tokens.json': { hash: 't0' } }),
+      async () => {
+        stopped = true;
+        return false;
+      },
+      () => stopped,
+    );
+    assert.deepEqual(plan.add, []);
+    assert.deepEqual(plan.unconfirmed.map(({ name }) => name), ['Brand.woff2']);
   });
 });

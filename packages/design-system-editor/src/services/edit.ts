@@ -377,7 +377,8 @@ const FONT = /\.(woff2?|ttf|otf|ttc)$/i;
  * covers only the files the dialog named (their place and SHA-256), and a
  * file that needs confirming only after the listing changed is asked about in
  * turn (`confirmFontImport`). Its `type.fonts` entry then records
- * `licenseConfirmed`. Returns the families added.
+ * `licenseConfirmed` and `licenseConfirmedSha256` bound to the written bytes.
+ * Returns the families added.
  */
 export async function uploadFonts(files: readonly File[], added?: ImportedFile[]): Promise<string[]> {
   const fonts = files.filter((file) => FONT.test(file.name));
@@ -386,8 +387,9 @@ export async function uploadFonts(files: readonly File[], added?: ImportedFile[]
     toast.add({ title: 'Choose .woff2, .woff, .ttf or .otf files' });
     return [];
   }
+  const candidates = await readFontCandidates(fonts);
   const plan = await confirmFontImport(
-    await readFontCandidates(fonts),
+    candidates,
     () => useFiles.getState().listing,
     (names) => fontLicenseAsk.ask(names),
     () => useFiles.getState().readOnly,
@@ -412,14 +414,27 @@ export async function uploadFonts(files: readonly File[], added?: ImportedFile[]
     });
   }
   if (!plan.add.length) return [];
-  const entries = plan.add.map(({ name, path, index, licenseConfirmed }) => ({ path, file: fonts[index]!, face: guessFontFace(name), licenseConfirmed }));
-  if (!(await writeFiles(entries.map((entry) => ({ path: entry.path, data: entry.file }))))) return [];
+  const entries = plan.add.map(({ name, path, index, sha256, licenseConfirmed }) => ({
+    path,
+    file: fonts[index]!,
+    data: new Blob([new Uint8Array(candidates[index]!.bytes)]),
+    sha256,
+    face: guessFontFace(name),
+    licenseConfirmed,
+  }));
+  if (!(await writeFiles(entries.map((entry) => ({ path: entry.path, data: entry.data, createOnly: true }))))) return [];
   for (const { file, path } of entries) added?.push({ file, fontPath: path });
   const families = [...new Set(entries.map((entry) => entry.face.family))];
   editTokens((raw) => {
     let next = addFontFiles(
       raw,
-      entries.map((entry) => ({ family: entry.face.family, file: entry.path, weight: entry.face.weight, style: entry.face.style, ...(entry.licenseConfirmed ? { licenseConfirmed: true as const } : {}) })),
+      entries.map((entry) => ({
+        family: entry.face.family,
+        file: entry.path,
+        weight: entry.face.weight,
+        style: entry.face.style,
+        ...(entry.licenseConfirmed ? { licenseConfirmed: true as const, licenseConfirmedSha256: entry.sha256 } : {}),
+      })),
     );
     for (const family of families) next = ensureFamily(next, family, `"${family}", sans-serif`).raw;
     return next;

@@ -10,7 +10,8 @@
   "exports": {
     ".": "./src/core/index.ts",
     "./node": "./src/node/index.ts",
-    "./files": "./src/node/files.ts"
+    "./files": "./src/node/files.ts",
+    "./page-source": "./src/node/page-source.ts"
   },
   "dependencies": {
     "@openartifactsai/host-plugin": "0.26.2",

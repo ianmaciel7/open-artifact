@@ -64,11 +64,11 @@ export const LICENSE_UNCONFIRMED = 'LICENSE_UNCONFIRMED';
 /** What {@link planFontImport} decided. */
 export interface FontImportPlan {
   /**
-   * Files to write, at their project path; `index` is the file's place among the candidates, `embedding` what its
-   * licence flags allow (`'unknown'`: they cannot be read), and `licenseConfirmed` that the person confirmed the
-   * licence of a font whose own cannot be read.
+   * Files to write, at their project path; `index` is the file's place among the candidates, `sha256` its lowercase
+   * hex digest, `embedding` what its licence flags allow (`'unknown'`: they cannot be read), and `licenseConfirmed`
+   * that the person confirmed the licence of a font whose own cannot be read.
    */
-  add: { name: string; path: string; index: number; embedding: 'whole' | 'default' | 'unknown'; licenseConfirmed?: true }[];
+  add: { name: string; path: string; index: number; sha256: string; embedding: 'whole' | 'default' | 'unknown'; licenseConfirmed?: true }[];
   /** Files already in the system (or earlier in this upload): `path` is where. */
   duplicates: { name: string; path: string }[];
   /** Files refused, and why. */
@@ -140,7 +140,10 @@ export async function confirmFontImport(
     const fresh = plan.unconfirmed.filter((entry) => !asked.has(id(entry)));
     if (!fresh.length) return plan;
     for (const entry of fresh) asked.add(id(entry));
-    if (!(await ask(fresh.map(({ name }) => name)))) return plan;
+    if (!(await ask(fresh.map(({ name }) => name)))) {
+      if (stop()) return { ...plan, add: [] };
+      return planFontImport(candidates, listing(), { confirmLicense: approved });
+    }
     if (stop()) return { ...plan, add: [] };
     approved.push(...fresh.map(({ index, sha256 }) => ({ index, sha256 })));
     plan = planFontImport(candidates, listing(), { confirmLicense: approved });
@@ -185,7 +188,7 @@ export function planFontImport(candidates: readonly FontCandidate[], listing: Re
     const path = freePath(taken, wantedPath(candidate.name, found.extension));
     taken.add(key(path));
     byHash.set(hash, path);
-    plan.add.push({ name: candidate.name, path, index, embedding: found.embedding, ...(found.embedding === 'unknown' ? { licenseConfirmed: true as const } : {}) });
+    plan.add.push({ name: candidate.name, path, index, sha256: hash, embedding: found.embedding, ...(found.embedding === 'unknown' ? { licenseConfirmed: true as const } : {}) });
   }
   return plan;
 }

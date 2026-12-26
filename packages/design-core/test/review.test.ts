@@ -127,6 +127,17 @@ describe('check: artboard review status', () => {
     assert.match(findings[0]!.message, /Board "A\.dc\.html" changed since it was approved/);
   });
 
+  it('says an approval cannot be verified when its artboard file is missing', () => {
+    const review = setBoardReview(canvasWith(), 'A.dc.html', 'approved', SOURCE, NOW).boards['A.dc.html']!.review;
+    const files = project(review);
+    files.delete('A.dc.html');
+    const findings = reviewFindings(files);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]!.level, 'warning');
+    assert.match(findings[0]!.message, /approval cannot be verified/);
+    assert.ok(checkDesignProject(files).some((finding) => finding.level === 'error' && /has no file/.test(finding.message)));
+  });
+
   it('says an approval written by hand is not one', () => {
     const findings = reviewFindings(project({ status: 'approved' }));
     assert.equal(findings.length, 1);

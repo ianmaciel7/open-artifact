@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>No-build lab: libraries from local copies</title>
+<link rel="stylesheet" href="./libs.css">
+</head>
+<body>
+<header>
+  <h1>No-build lab: libraries from local copies</h1>
+  <p>Each demo below uses one third-party library through its real API, loaded from a copy kept beside this page in
+    <code>vendor/</code>, with its exact version, licence and sha256 in <code>vendor/manifest.json</code>. Nothing is
+    loaded from another site and nothing is built. When the page opens, the browser runs every demo and fills in its
+    result: <strong>PASS</strong> when the library did what the demo checks, <strong>FAIL</strong> when it is there but
+    did something else, <strong>BLOCKED</strong> when it is not here or this browser does not offer what it needs.
+    Nothing here is a result until this browser has run it.</p>
+</header>
+
+<section class="matrix" aria-labelledby="matrix-title">
+  <h2 id="matrix-title">Results in this browser</h2>
+  <p data-environment>Not run yet.</p>
+  <table>
+    <thead><tr><th scope="col">Demo</th><th scope="col">Library</th><th scope="col">Result</th><th scope="col">What happened</th></tr></thead>
+    <tbody data-matrix></tbody>
+  </table>
+  <p><button type="button" data-run-all>Run every demo again</button></p>
+</section>
+
+<main class="demos">
+  <section data-demo="d3-bars" data-library="d3">
+    <h2>D3: an interactive bar chart</h2>
+    <p>Scales, an axis and a data join draw the bars. <em>Sort</em> reorders them with a transition (none with reduced
+      motion); each bar takes focus and Enter or a click selects it, which the line below announces.</p>
+    <div class="stage">
+      <p><button type="button" data-sort aria-pressed="false">Sort by value</button></p>
+      <svg data-chart role="img" aria-labelledby="d3-chart-title" viewBox="0 0 360 180"><title id="d3-chart-title">Weekly visits by day</title></svg>
+      <p aria-live="polite" data-selected>No bar selected.</p>
+    </div>
+    <p>Loaded from <code>./vendor/d3@7.9.2/d3.min.js</code> (ISC) ·
+      <a href="https://d3js.org/">d3js.org</a> · <a href="https://github.com/d3/d3">github.com/d3/d3</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+
+  <section data-demo="motion-panel" data-library="motion">
+    <h2>Motion: a reversible panel</h2>
+    <p><em>Open</em> slides the panel 80 px with Motion's <code>animate()</code> and <em>Close</em> slides it back (0 ms
+      with reduced motion). Motion is kept here in place of GSAP, by the owner's choice: GSAP's licence does not clearly
+      allow keeping its files in this repository (see <code>vendor/README.md</code>).</p>
+    <div class="stage">
+      <p><button type="button" data-toggle aria-pressed="false">Open panel</button></p>
+      <div class="panel" data-panel>Panel</div>
+    </div>
+    <p>Loaded from <code>./vendor/motion@15.0.3/motion.js</code> (MIT) ·
+      <a href="https://motion.dev/">motion.dev</a> · <a href="https://github.com/motiondivision/motion">github.com/motiondivision/motion</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+</main>
+
+<script src="./vendor/d3@7.9.2/d3.min.js"></script>
+<script src="./vendor/motion@15.0.3/motion.js"></script>
+<script type="module" src="./libs.js"></script>
+</body>
+</html>

@@ -22,6 +22,7 @@
  * first and then writes, so a running server's watcher finds nothing new.
  */
 
+import { createHash } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -334,6 +335,15 @@ export class HistoryHost {
     return version;
   }
 
+  private readVerified(n: number, path: string, sha: string | undefined): { bytes: Buffer; sha: string } {
+    if (!sha) throw new HttpError(404, 'not_found', `${path} did not exist after version ${n}.`);
+    const bytes = this.history.read(sha);
+    if (bytes === null || createHash('sha256').update(bytes).digest('hex') !== sha) {
+      throw new HttpError(409, 'unavailable', `${path} in version ${n} is missing or damaged in history.`);
+    }
+    return { bytes, sha };
+  }
+
   /**
    * The page file a `_api/history/tree/<n>/project/…` address names, as version `n` left it; `null` for any other
    * route. Never the current file in its place: what that version did not have is `not_found`.
@@ -345,9 +355,7 @@ export class HistoryHost {
     const path = match[2]!;
     const state = this.history.stateAt(n);
     if (!state) throw new HttpError(404, 'not_found', `There is no version ${n} (it may be too old to keep).`);
-    const sha = state.get(path);
-    const bytes = sha ? this.history.read(sha) : null;
-    if (!sha || !bytes) throw new HttpError(404, 'not_found', `${path} did not exist after version ${n}.`);
+    const { bytes, sha } = this.readVerified(n, path, state.get(path));
     return { path, bytes, sha256: sha };
   }
 
@@ -373,9 +381,7 @@ export class HistoryHost {
       case API.historyFile: {
         const n = this.versionOf(url).n;
         const path = url.searchParams.get('path') ?? '';
-        const sha = this.history.stateAt(n)?.get(path);
-        const bytes = sha ? this.history.read(sha) : null;
-        if (!sha || !bytes) throw new HttpError(404, 'not_found', `${path} did not exist after version ${n}.`);
+        const { bytes, sha } = this.readVerified(n, path, this.history.stateAt(n)?.get(path));
         send(res, 200, bytes, path.startsWith(DOC_PREFIX) ? 'application/json; charset=utf-8' : mimeOf(path), { [SHA_HEADER]: sha, 'cache-control': 'no-store' });
         return true;
       }
@@ -385,8 +391,8 @@ export class HistoryHost {
         if (!(path in version.changes)) throw new HttpError(404, 'not_found', `Version ${version.n} did not change ${path}.`);
         const beforeSha = this.history.stateBefore(version.n).get(path) ?? null;
         const afterSha = version.changes[path] ?? null;
-        const before = beforeSha === null ? null : this.history.read(beforeSha);
-        const after = afterSha === null ? null : this.history.read(afterSha);
+        const before = beforeSha === null ? null : this.readVerified(version.n, path, beforeSha).bytes;
+        const after = afterSha === null ? null : this.readVerified(version.n, path, afterSha).bytes;
         const op = afterSha === null ? 'deleted' : beforeSha === null ? 'added' : 'edited';
         const body: HistoryDiffResponse = { path, n: version.n, op, before: null, after: null };
         if ((before?.length ?? 0) > MAX_DIFF_BYTES || (after?.length ?? 0) > MAX_DIFF_BYTES) body.tooLarge = true;
