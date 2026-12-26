@@ -69,4 +69,33 @@ describe('design systems', () => {
     assert.equal(matchSystemStyle([system], 'h1', { ...display.declarations })?.id, display.id);
     assert.equal(matchSystemStyle([system], 'p', { ...display.declarations }), undefined);
   });
+
+  describe('when two systems have a style with the same measures', () => {
+    const serif = (family: string) =>
+      systemFromTokens({ namespace: family.toLowerCase(), title: family }, normalizeTokens({ ...TOKENS, name: family, type: { ...TOKENS.type, families: { sans: `"${family}", serif` } } }).tokens);
+    const other = serif('Lora');
+    const display = system.styles[0]!;
+    const otherDisplay = other.styles[0]!;
+
+    it('names the one in the text typeface', () => {
+      assert.equal(matchSystemStyle([system, other], 'h1', { ...otherDisplay.declarations })?.id, otherDisplay.id);
+      assert.equal(matchSystemStyle([other, system], 'h1', { ...display.declarations })?.id, display.id);
+    });
+
+    it('names none when the typeface matches both, in either order', () => {
+      const twin = systemFromTokens({ namespace: 'twin', title: 'Twin' }, tokens);
+      assert.equal(matchSystemStyle([system, twin], 'h1', { ...display.declarations }), undefined);
+      assert.equal(matchSystemStyle([twin, system], 'h1', { ...display.declarations }), undefined);
+    });
+
+    it('names none when the typeface matches neither', () => {
+      const plain = { ...display.declarations, 'font-family': 'Georgia, serif' };
+      assert.equal(matchSystemStyle([system, other], 'h1', plain), undefined);
+      assert.equal(matchSystemStyle([other, system], 'h1', plain), undefined);
+    });
+
+    it('still names a single match after the typeface changed', () => {
+      assert.equal(matchSystemStyle([system], 'h1', { ...display.declarations, 'font-family': 'Georgia, serif' })?.id, display.id);
+    });
+  });
 });

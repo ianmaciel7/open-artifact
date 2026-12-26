@@ -110,3 +110,56 @@ test('an atomic batch that lost the race for one file writes none of its files',
     await assert.rejects(readFile(join(root, 'styles.css')), { code: 'ENOENT' });
     assert.equal(await readFile(join(root, 'index.html'), 'utf8'), first);
   }));
+
+// #136: a guard on a file a batch does not write (an agent's if_match on index.html while it writes notes.txt) is
+// checked in the same queue as the writes, so a writer that lands first makes the batch a conflict, never a success.
+test('a guard on a file the batch does not write is checked in the write queue, against a writer that lands first', () =>
+  withArtifact(async (files, root) => {
+    await writeFile(join(root, 'index.html'), 'v1');
+    await writeFile(join(root, 'notes.txt'), 'n1');
+    const [won, guarded] = await Promise.all([
+      files.write('art_c', [{ path: 'index.html', content: b64('v2'), if_match: sha256('v1') }], 'agent-b', { atomic: true }),
+      files.write('art_c', [{ path: 'notes.txt', content: b64('n2'), if_match: sha256('n1') }], 'agent-a', { atomic: true, guards: [{ path: 'index.html', if_match: sha256('v1') }] }),
+    ]);
+    assert.deepEqual(won, [{ path: 'index.html', etag: sha256('v2') }]);
+    assert.deepEqual(guarded, [{ path: 'index.html', conflict: true, etag: sha256('v2') }]);
+    assert.equal(await readFile(join(root, 'notes.txt'), 'utf8'), 'n1');
+  }));
+
+test('a guard: current base or absent file passes, a stale or present one refuses the whole multi-file batch', () =>
+  withArtifact(async (files, root) => {
+    await writeFile(join(root, 'index.html'), 'v1');
+    const batch = (n: string) => [
+      { path: 'a.txt', content: b64(`a${n}`) },
+      { path: 'b.txt', content: b64(`b${n}`) },
+    ];
+    // Present at its base, and absent as expected: written, and only the writes are answered.
+    const ok = await files.write('art_c', batch('1'), 'agent', { guards: [{ path: 'index.html', if_match: sha256('v1') }, { path: 'gone.txt', if_match: null }] });
+    assert.deepEqual(ok.map((r) => r.path), ['a.txt', 'b.txt']);
+    assert.equal(await readFile(join(root, 'b.txt'), 'utf8'), 'b1');
+    // A stale base, and a file that should be absent but is there: both answered, nothing written (even without atomic).
+    const refused = await files.write('art_c', batch('2'), 'agent', { guards: [{ path: 'index.html', if_match: sha256('v0') }, { path: 'a.txt.bak', if_match: null }, { path: 'styles.css', if_match: null }] });
+    await writeFile(join(root, 'styles.css'), 'x');
+    const present = await files.write('art_c', batch('2'), 'agent', { atomic: true, guards: [{ path: 'styles.css', if_match: null }] });
+    assert.deepEqual(refused, [{ path: 'index.html', conflict: true, etag: sha256('v1') }]);
+    assert.deepEqual(present, [{ path: 'styles.css', conflict: true, etag: sha256('x') }]);
+    assert.equal(await readFile(join(root, 'a.txt'), 'utf8'), 'a1');
+    assert.equal(await readFile(join(root, 'b.txt'), 'utf8'), 'b1');
+  }));
+
+test('a guard named twice, also written, outside the folder or with a bad etag fails the request before anything changes', () =>
+  withArtifact(async (files, root) => {
+    await writeFile(join(root, 'index.html'), 'v1');
+    const write = [{ path: 'notes.txt', content: b64('n') }];
+    const bad: Array<Array<{ path: string; if_match: string | null }>> = [
+      [{ path: 'index.html', if_match: sha256('v1') }, { path: 'index.html', if_match: sha256('v1') }],
+      [{ path: 'notes.txt', if_match: null }],
+      [{ path: '../art_x/index.html', if_match: null }],
+      [{ path: '/etc/passwd', if_match: null }],
+      [{ path: 'index.html', if_match: 'v1' }],
+      [{ path: 'index.html', if_match: sha256('v1').toUpperCase() }],
+      [{ path: 'index.html', if_match: 42 as unknown as string }],
+    ];
+    for (const guards of bad) await assert.rejects(files.write('art_c', write, 'agent', { atomic: true, guards }), { code: 'invalid_argument' }, JSON.stringify(guards));
+    await assert.rejects(readFile(join(root, 'notes.txt')), { code: 'ENOENT' });
+  }));

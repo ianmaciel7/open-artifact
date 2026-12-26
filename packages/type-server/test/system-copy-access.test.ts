@@ -569,6 +569,125 @@ describe('a design system write while the daemon’s answers overlap or fail (#3
     }
   });
 
+  it('a history restore let through is checked again in the queue: the daemon unavailable meanwhile, it is refused (503) and leaves bytes and history unchanged', async () => {
+    const root = await system('RestoreOutage');
+    const opened = await server.open({ id: 'art_restore_outage', root, type: 'design-system', title: 'RestoreOutage' });
+    assert.equal((await publish(opened.url, note('one'))).status, 200);
+    assert.equal((await publish(opened.url, note('two'))).status, 200);
+    const before = (await (await fetch(new URL('_api/history', opened.url))).json()) as { versions: Array<{ n: number }> };
+    const oldest = before.versions.at(-1)!.n;
+    const body = JSON.stringify({ n: oldest, client: 'page' });
+    const target = new URL('_api/history/restore', opened.url);
+    const slow = new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = httpRequest(target, { method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => (text += chunk));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text }));
+      });
+      req.on('error', reject);
+      req.write(body.slice(0, 5));
+      holding = true;
+      void waitHeld(1)
+        .then(() => {
+          held.shift()!({ read_only: false });
+          return new Promise((resolve) => setTimeout(resolve, 50));
+        })
+        .then(async () => {
+          // Meanwhile another save cannot ask the daemon (readOnly stays false, readOnlyState becomes 'failed').
+          const other = publish(opened.url, note('other'));
+          await waitHeld(1);
+          held.shift()!(new Error('connect ECONNREFUSED'));
+          assert.equal((await other).status, 503);
+          holding = false;
+          req.end(body.slice(5));
+        })
+        .catch(reject);
+    });
+    try {
+      const done = await slow;
+      assert.equal(done.status, 503, done.body);
+      assert.equal(errorOf(JSON.parse(done.body)).code, 'unavailable');
+      assert.equal(errorOf(JSON.parse(done.body)).retryable, true);
+      assert.equal(await notes(root), 'two', 'nothing was restored');
+      const after = (await (await fetch(new URL('_api/history', opened.url))).json()) as { versions: Array<{ n: number }> };
+      assert.equal(after.versions.length, before.versions.length, 'no restore version was recorded');
+    } finally {
+      holding = false;
+      held.length = 0;
+      answer = { read_only: false };
+    }
+  });
+
+  it('a newer "not found" while an earlier identity check is still pending fails closed (503) and never writes as standalone', async () => {
+    const root = await system('PendingIdentity');
+    answer = Object.assign(new Error('not found'), { code: 'not_found' });
+    let opened: { url: string };
+    try {
+      opened = await server.open({ id: 'art_pending_id', root, type: 'design-system', title: 'PendingIdentity' });
+    } finally {
+      answer = { read_only: false };
+    }
+    holding = true;
+    try {
+      const older = publish(opened.url, note('older'));
+      await waitHeld(1);
+      const newer = publish(opened.url, note('newer'));
+      await waitHeld(2);
+      // The newer query answers not_found while the first positive check is still in flight.
+      held[1]!(Object.assign(new Error('not found'), { code: 'not_found' }));
+      const refusedNewer = await newer;
+      assert.equal(refusedNewer.status, 503, 'must not treat the artifact as standalone while another check is pending');
+      assert.equal(errorOf(await refusedNewer.json()).code, 'unavailable');
+      // Then the earlier check establishes that the daemon knows this artifact (read-only).
+      held[0]!({ read_only: true });
+      const refusedOlder = await older;
+      assert.equal(refusedOlder.status, 503, 'older answer is dropped after newer failure');
+      assert.equal(errorOf(await refusedOlder.json()).code, 'unavailable');
+      assert.equal(await notes(root), null, 'nothing was written during the race');
+    } finally {
+      holding = false;
+      held.length = 0;
+      answer = { read_only: false };
+    }
+    answer = { read_only: true };
+    try {
+      const after = await publish(opened.url, note('after'));
+      assert.equal(after.status, 403, 'once known, the daemon read-only answer applies');
+      assert.equal(errorOf(await after.json()).code, 'not_writer');
+      assert.equal(await notes(root), null);
+    } finally {
+      answer = { read_only: false };
+    }
+  });
+
+  it('two concurrent CLI "not found" checks get a temporary 503, and a serial retry writes as before', async () => {
+    const root = await system('CliConcurrent');
+    answer = Object.assign(new Error('not found'), { code: 'not_found' });
+    let opened: { url: string };
+    try {
+      opened = await server.open({ id: 'art_cli_concurrent', root, type: 'design-system', title: 'CliConcurrent' });
+      holding = true;
+      const first = publish(opened.url, note('first'));
+      await waitHeld(1);
+      const second = publish(opened.url, note('second'));
+      await waitHeld(2);
+      held[1]!(Object.assign(new Error('not found'), { code: 'not_found' }));
+      assert.equal((await second).status, 503);
+      held[0]!(Object.assign(new Error('not found'), { code: 'not_found' }));
+      assert.equal((await first).status, 503);
+      assert.equal(await notes(root), null);
+      holding = false;
+      const retry = await publish(opened.url, note('retry'));
+      assert.equal(retry.status, 200, await retry.text());
+      assert.equal(await notes(root), 'retry');
+    } finally {
+      holding = false;
+      held.length = 0;
+      answer = { read_only: false };
+    }
+  });
+
   it('a server with no daemon (the standalone CLI) writes as before', async () => {
     const alone = createTypeServer({ assetsDir: join(dir, 'assets'), secret: 'test-secret', idleMs: 0, lanAddresses: () => [] });
     await alone.listen();

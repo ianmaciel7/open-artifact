@@ -154,6 +154,7 @@ export function homeProjectDir(homeWorkspace: string, project: string, reserved:
   const hash = createHash('sha256').update(resolve(project)).digest('hex');
   const kept = new Set(reserved.map((entry) => entry.toLowerCase()));
   const candidates = [name, `${name}-${hash.slice(0, 4)}`, `${name}-${hash.slice(0, 8)}`, `${name}-${hash.slice(0, 16)}`, `${name}-${hash}`];
+  let vacant: string | null = null;
   for (const candidate of candidates) {
     if (candidate === name && kept.has(candidate)) continue;
     const dir = join(base, candidate);
@@ -165,10 +166,15 @@ export function homeProjectDir(homeWorkspace: string, project: string, reserved:
       continue;
     }
     if (existsSync(dir) && !empty(dir)) continue;
-    mkdirSync(dir, { recursive: true });
-    writeJson(marker, { project: resolve(project) });
-    return dir;
+    vacant ??= dir;
   }
-  // Every candidate is another project's (a full hash collision): not reachable in practice.
-  return join(base, candidates[candidates.length - 1]!);
+  // Prefer a previously marked folder to an earlier place that has become available since it was made.
+  if (vacant) {
+    mkdirSync(vacant, { recursive: true });
+    writeJson(join(vacant, HOME_PROJECT_MARKER), { project: resolve(project) });
+    return vacant;
+  }
+  // Every candidate may already be occupied, even without a hash collision (for example, by unmarked folders).
+  // Do not hand a folder belonging to another project back as the requested one's.
+  throw new Error('No available folder for this project. Existing folders were left unchanged.');
 }

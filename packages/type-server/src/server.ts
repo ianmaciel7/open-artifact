@@ -316,8 +316,10 @@ function patchDesignSections(raw: Record<string, unknown>, before: Canvas, next:
   for (const [path, board] of Object.entries(next.boards)) {
     const target = Object.hasOwn(rawBoards, path) ? rawBoards[path] : undefined;
     if (board === before.boards[path] || !record(target)) continue;
-    if (target.x !== board.x) target.x = board.x;
-    if (target.y !== board.y) target.y = board.y;
+    // The edit works on the normalized canvas. Membership-only changes must not
+    // rewrite legacy or omitted raw coordinates that normalized to the same value.
+    if (before.boards[path]?.x !== board.x) target.x = board.x;
+    if (before.boards[path]?.y !== board.y) target.y = board.y;
     if (board.section === undefined) delete target.section;
     else target.section = board.section;
   }
@@ -599,14 +601,15 @@ class OpenArtifacts {
    */
   readOnly = false;
   /**
-   * The daemon's `read_only` answers (#381): how many were asked, and the newest asked whose answer (a failure too)
-   * was applied. `readOnlyKnown`: the daemon has answered for this artifact at least once, so a later "not found" is
-   * no longer read as an artifact opened by the CLI. `readOnlyState`: what the newest applied answer left: `none`
-   * (never the daemon's: opened by the CLI, or nothing asked yet), `answered`, or `failed` (could not be asked: a
-   * write is refused until an answer comes).
+   * The daemon's `read_only` answers (#381): how many were asked, how many are still in flight, and the newest asked
+   * whose answer (a failure too) was applied. `readOnlyKnown`: the daemon has answered for this artifact at least once,
+   * so a later "not found" is no longer read as an artifact opened by the CLI. `readOnlyState`: what the newest applied
+   * answer left: `none` (never the daemon's: opened by the CLI, or nothing asked yet), `answered`, or `failed` (could
+   * not be asked: a write is refused until an answer comes).
    */
   readOnlyAsked = 0;
   readOnlyApplied = 0;
+  readOnlyInFlight = 0;
   readOnlyKnown = false;
   readOnlyState: 'none' | 'answered' | 'failed' = 'none';
   /** Hosted idle close: when it closes, unless a page or a request comes first. */
@@ -947,8 +950,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       notify: (event) => emit(artifact, 'history', event),
       apply: async (files, docs, who) => {
         // A page's restore is a design system write too: checked again at its turn in the queue (#381).
-        if (artifact.readOnly && !hosting && artifact.type === 'design-system')
-          throw new HttpError(403, 'not_writer', 'This artifact turned read-only (a newer Open Artifacts wrote it), so it cannot be written here.');
+        if (!hosting && artifact.type === 'design-system') assertDesignSystemWritable(artifact);
         const author = who.id === viewer.id ? 'owner' : `guest:${who.name}`;
         const paths = Object.keys(files);
         for (let i = 0; i < paths.length; i += MAX_BATCH_FILES) {
@@ -1275,15 +1277,18 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
   /**
    * Asks the daemon whether the artifact is read-only here; a page already open with a writer's role reconnects.
    * Returns the state the newest applied answer left ({@link OpenArtifacts.readOnlyState}): `none`: nothing to ask (no
-   * daemon, or an artifact the daemon never knew: opened by the CLI). `failed`: the daemon could not answer, or no
-   * longer knows an artifact it answered for before; the read-only flag is kept as it was and a write is refused.
-   * Answers can overlap (#381): every answer, a failure too, claims its place in order, and one older than the newest
-   * applied is dropped, so a late "writable" undoes neither a newer "read-only" nor a newer failure.
+   * daemon, or an artifact the daemon never knew: opened by the CLI, only when no other query is still in flight).
+   * `failed`: the daemon could not answer, answered `not_found` while another query was still in flight before the
+   * artifact was known, or no longer knows an artifact it answered for before; the read-only flag is kept as it was
+   * and a write is refused. Answers can overlap (#381): every answer, a failure too, claims its place in order, and one
+   * older than the newest applied is dropped, so a late "writable" undoes neither a newer "read-only" nor a newer
+   * failure.
    */
   const refreshReadOnly = async (artifact: OpenArtifacts): Promise<'answered' | 'none' | 'failed'> => {
     const api = daemon as { artifact?: (id: string) => Promise<{ read_only?: boolean }> } | null;
     if (!api?.artifact) return 'none';
     const asked = ++artifact.readOnlyAsked;
+    artifact.readOnlyInFlight++;
     let readOnly: boolean | undefined;
     let outcome: 'answered' | 'none' | 'failed';
     try {
@@ -1291,11 +1296,14 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       outcome = 'answered';
       artifact.readOnlyKnown = true;
     } catch (error) {
-      // Never the daemon's (opened by the CLI): nothing to say. Not found after it answered for it, or anything else:
-      // it cannot be asked now.
+      // Never the daemon's (opened by the CLI): nothing to say, only when no other query is still in flight that
+      // could confirm the daemon knows it. Not found after it answered for it, while another query is in flight, or
+      // anything else: it cannot be asked now.
       const notFound = (error as { code?: unknown })?.code === 'not_found';
-      outcome = notFound && !artifact.readOnlyKnown ? 'none' : 'failed';
+      outcome = notFound && !artifact.readOnlyKnown && artifact.readOnlyInFlight === 1 ? 'none' : 'failed';
       if (outcome === 'failed') log(`release ${artifact.id}: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      artifact.readOnlyInFlight--;
     }
     if (asked < artifact.readOnlyApplied) {
       // Dropped. An older answer that shows the daemon knows it still means a newer "not found" was no CLI's.
@@ -1320,15 +1328,20 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
   const writesDesignSystem = (artifact: OpenArtifacts, route: string, method: string): boolean =>
     method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && (route === API.systemCopy || artifact.type === 'design-system');
 
+  /** Fails closed when a design system artifact is read-only or the newest daemon check failed (#381). */
+  const assertDesignSystemWritable = (artifact: OpenArtifacts): void => {
+    if (artifact.readOnly)
+      throw new HttpError(403, 'not_writer', 'This artifact turned read-only (a newer Open Artifacts wrote it), so it cannot be written here.');
+    if (artifact.readOnlyState === 'failed') throw unavailableToWrite();
+  };
+
   /**
    * The write boundary of a design system write (#381): checked again just before it writes, after any wait in the
    * artifact's queue or for its body, since a newer answer may have made the artifact read-only meanwhile.
    */
   const assertWritesNow = (artifact: OpenArtifacts, route: string, method: string, who: Viewer): void => {
     if (who.role === 'viewer' || hosting || !writesDesignSystem(artifact, route, method)) return;
-    if (artifact.readOnly)
-      throw new HttpError(403, 'not_writer', 'This artifact turned read-only (a newer Open Artifacts wrote it), so it cannot be written here.');
-    if (artifact.readOnlyState === 'failed') throw unavailableToWrite();
+    assertDesignSystemWritable(artifact);
   };
 
   /** A daemon's artifact whose state cannot be asked now: a write is refused, not let through on a state read earlier. */

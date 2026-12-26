@@ -200,10 +200,11 @@ let artifactRefreshGeneration = 0;
 export async function refreshArtifact(): Promise<void> {
   try {
     const id = bootOf().id;
+    const bootGen = useShell.getState().bootGen;
     const generation = ++artifactRefreshGeneration;
     const artifact = await api.artifact(id);
     // An event may start a newer read before an older response reaches this tab.
-    if (generation !== artifactRefreshGeneration || useShell.getState().boot?.id !== id) return;
+    if (generation !== artifactRefreshGeneration || useShell.getState().boot?.id !== id || useShell.getState().bootGen !== bootGen) return;
     useShell.getState().setArtifact(artifact);
     // Where the host says this tab's requests stand, read whole: what an event missed (a reload, a reconnect) is here.
     followSent(artifact.requests);
@@ -223,18 +224,39 @@ export async function togglePin(): Promise<void> {
   }
 }
 
+let renameGeneration = 0;
+let pendingRename: number | undefined;
+
 /** Renames the artifact (nothing for an empty or unchanged title). */
 export async function rename(next: string): Promise<void> {
   const title = next.trim();
   const store = useShell.getState();
+  const { id } = bootOf();
+  const bootGen = store.bootGen;
   const current = store.artifact?.title ?? bootOf().title;
   if (!title || title === current) return;
+  const operation = ++renameGeneration;
+  pendingRename = operation;
+  const generation = ++artifactRefreshGeneration;
+  const sameBoot = () => useShell.getState().boot?.id === id && useShell.getState().bootGen === bootGen;
+  const fresh = () => sameBoot() && operation === renameGeneration && generation === artifactRefreshGeneration
+    && useShell.getState().artifact?.title === title;
+  const reconcile = () => {
+    if (sameBoot() && pendingRename === undefined) void refreshArtifact();
+  };
   store.mergeArtifact({ title });
   try {
-    store.mergeArtifact(await api.update({ id: bootOf().id, title }));
+    const updated = await api.update({ id, title });
+    const accept = fresh();
+    if (pendingRename === operation) pendingRename = undefined;
+    if (accept) store.mergeArtifact({ title: updated.title });
+    else reconcile();
   } catch (error) {
-    store.mergeArtifact({ title: current });
-    notify(t('couldNotRename', { error: errorText(error) }));
+    const accept = fresh();
+    if (pendingRename === operation) pendingRename = undefined;
+    if (accept) store.mergeArtifact({ title: current });
+    if (sameBoot() && operation === renameGeneration) notify(t('couldNotRename', { error: errorText(error) }));
+    reconcile();
   }
 }
 

@@ -106,7 +106,12 @@ const cssString = (value: string): string => `"${value.replace(/["\\]/g, '\\$&')
 function uniqueId(el: Element, doc: Document): string | null {
   if (!el.id) return null;
   const selector = `#${CSS.escape(el.id)}`;
-  return doc.querySelectorAll(selector).length === 1 ? selector : null;
+  try {
+    const found = doc.querySelectorAll(selector);
+    return found.length === 1 && found[0] === el ? selector : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A CSS selector that finds `el` again. */
@@ -120,8 +125,12 @@ export function anchorOf(el: Element, doc: Document): string {
       .map((name) => `[${name}=${cssString(el.getAttribute(name) ?? '')}]`)
       .join('');
     const selector = `#${ROOT_ID} ${tagOf(el)}${mark}`;
-    const found = doc.querySelectorAll(selector);
-    if (found.length === 1 && found[0] === el) return selector;
+    try {
+      const found = doc.querySelectorAll(selector);
+      if (found.length === 1 && found[0] === el) return selector;
+    } catch {
+      /* fall back to path */
+    }
   }
   const steps: string[] = [];
   let at: Element = el;
@@ -143,8 +152,9 @@ export function findTarget(doc: Document, anchor: string): Element | null {
   if (root === null) return null;
   if (anchor === `#${ROOT_ID}`) return root;
   try {
-    const el = doc.querySelector(anchor);
-    return el !== null && root.contains(el) ? el : null;
+    const matches = doc.querySelectorAll(anchor);
+    const el = matches.length === 1 ? matches[0] : null;
+    return el !== null && inPage(el, root) ? el : null;
   } catch {
     return null;
   }
@@ -270,11 +280,13 @@ export function readTarget(start: EventTarget | null, win: Window, point?: { x: 
   const el = pickElement(start, win, point);
   const root = rootOf(win.document);
   if (el === null || root === null || !isElement(start)) return null;
+  const anchor = anchorOf(el, win.document);
+  if (el !== root && findTarget(win.document, anchor) !== el) return null;
   const kind = kindOf(el, root, win);
   const name = nameOf(el, kind);
   const context = el === root ? undefined : contextOf(el, root, win, name);
   const clicked = clickedIn(el, throughEditLayers(start, root, win, point));
-  return { el, anchor: anchorOf(el, win.document), kind, name, ...(context === undefined ? {} : { context }), ...(clicked === undefined ? {} : { clicked }) };
+  return { el, anchor, kind, name, ...(context === undefined ? {} : { context }), ...(clicked === undefined ? {} : { clicked }) };
 }
 
 function openingTag(el: Element): string {

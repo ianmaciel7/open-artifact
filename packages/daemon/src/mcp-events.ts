@@ -172,9 +172,10 @@ export class McpEventsHub {
     if (request.cursor === null) {
       return { events: [], cursor: eventCursor(from.epoch, before), truncated: false, hasMore: this.waiting(key, request.maxAgeMs).length > 0, nextPollMs: EVENT_NEXT_POLL_MS };
     }
-    const taken = this.takeWaiting(key, subscriber, request.maxAgeMs);
-    const all = [...from.replay, ...taken];
     const max = request.maxEvents ?? EVENT_POLL_MAX;
+    // Only take enough waiting feedback to fill this page. Taking the whole inbox first can prune unread entries.
+    const taken = this.takeWaiting(key, subscriber, request.maxAgeMs, Math.max(0, max - from.replay.length));
+    const all = [...from.replay, ...taken];
     const batch = all.slice(0, max);
     const head = taken.at(-1)?.seq ?? before;
     const seq = batch.length ? batch.at(-1)!.seq : all.length ? from.seq : head;
@@ -182,7 +183,7 @@ export class McpEventsHub {
       events: batch.map((entry) => occurrence(entry)),
       cursor: eventCursor(from.epoch, seq),
       truncated: from.truncated,
-      hasMore: all.length > batch.length,
+      hasMore: all.length > batch.length || this.waiting(key, request.maxAgeMs).length > 0,
       nextPollMs: EVENT_NEXT_POLL_MS,
     };
   }
@@ -253,10 +254,11 @@ export class McpEventsHub {
   /**
    * Takes the feedback that waits in `key`'s inbox: logged first (once per `eventId`), then out of the inbox (told as
    * taken). A process killed between the two leaves a copy in both, never none. With `maxAgeMs`, what is older stays
-   * in the inbox for the session's other ways. Returns what was logged now.
+   * in the inbox for the session's other ways. Polls take only their remaining page capacity; streams keep the default.
+   * Returns what was logged now.
    */
-  private takeWaiting(key: string, subscriber: SessionRef, maxAgeMs: number | undefined): EventLogEntry[] {
-    const waiting = this.waiting(key, maxAgeMs);
+  private takeWaiting(key: string, subscriber: SessionRef, maxAgeMs: number | undefined, limit = Infinity): EventLogEntry[] {
+    const waiting = this.waiting(key, maxAgeMs).slice(0, limit);
     if (!waiting.length) return [];
     const logged = this.log.append(key, waiting.map((message) => this.entryOf(message, subscriber)));
     const ids = new Set(waiting.map(feedbackEventId));
@@ -282,10 +284,36 @@ export class McpEventsHub {
     const streams = this.streams.get(key);
     if (!streams?.size || !isFeedback(message)) return false;
     const first = streams.values().next().value!;
-    for (const entry of this.log.append(key, [this.entryOf(message, first.subscriber.ref)])) {
+    let entries: EventLogEntry[];
+    try {
+      entries = this.log.append(key, [this.entryOf(message, first.subscriber.ref)]);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.options.logLine?.(`mcp events: event log write failed for ${key}: ${detail}`);
+      this.failStreams(key, 'Event log write failed; reconnect from your last cursor.');
+      return false;
+    }
+    for (const entry of entries) {
       for (const stream of [...streams]) this.deliver(stream, entry);
     }
     return true;
+  }
+
+  private failStreams(key: string, reason: string): void {
+    const streams = [...(this.streams.get(key) ?? [])];
+    for (const stream of streams) this.close(stream);
+    for (const stream of streams) {
+      try {
+        stream.sink.send(mcpEventsStream.terminated(stream.id, -32603, reason));
+      } catch {
+        /* ignore sink errors while terminating the stream */
+      }
+      try {
+        stream.sink.end();
+      } catch {
+        /* ignore sink errors while closing the stream */
+      }
+    }
   }
 
   private attach(stream: Stream): void {

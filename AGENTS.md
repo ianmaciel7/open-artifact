@@ -27,6 +27,7 @@ plain folders on disk.
 npm run build                  # Build CLI, support.js, all 8 editors, Shell, frame-host, DSH plugin
 npm run desktop                # Fresh local Desktop + Vite React/CSS hot updates; rebuild/restart main and runtime on edits (--shared-home: your real library)
 node scripts/preview-pr.mjs 12 # See pull request 12 running on localhost (see CONTRIBUTING.md)
+npm run previews               # A local page that lists the open pull requests; a click builds and opens a running preview
 # Every pull request description carries "## How to see it": the page, the clicks, what should happen.
 npm run build -- --only cli    # Partial build: cli|support|editors|types|shell|frame|dsh (sea: single executable, only when asked)
 node scripts/build-plugins.mjs # Build unified skill + dist/plugins/<name>/ (the skill also carries vendor/agent-plugins/)
@@ -46,11 +47,7 @@ Node.js **22.18+** is required.
 
 Windows CLI model execution also requires the installed .NET Framework 4 compiler. Its per-daemon temporary Job supervisor must fail closed if compilation or containment fails; preserve the real Windows descendant-lifetime tests.
 
-The Check workflow (`.github/workflows/ci.yml`) runs `npm ci`, `npm run build` and `npm run check` on Node 24 (the
-release workflows' version), on Ubuntu, for every pull request and every push to
-`main`; it does not run `npm run e2e`. Check (Windows) (`ci-windows.yml`) runs the same steps on Windows, as a
-workflow of its own. The Linux Check workflow can run `visual-audit` on manual opt-in only. Tests must pass on both: see "Tests that also run on Windows" in
-`docs/references/build-test-release.md`.
+Check and Check (Windows) build on Node 24 for every pull request and push to main. Each OS uses four exhaustive test shards, reports test-file durations in CI logs, optionally balances by reviewed per-OS history, typechecks once, and keeps its original required check name as an aggregate gate requiring all four shards. Linux shard 1 validates the hosted bundle using the same built workspace (audit, dry-run and exact-SHA manifest, no upload/deployment), and can run the manual visual audit. Windows remains in a separate workflow so a slow Windows run does not block Linux. Neither workflow runs full E2E by default. Local `npm run check` is unchanged. See "Tests that also run on Windows" in `docs/references/build-test-release.md`.
 
 ## Issues, branches and pull requests (mandatory)
 

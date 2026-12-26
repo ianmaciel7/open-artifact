@@ -253,7 +253,13 @@ function VersionNameField({
     input.current?.select();
   }, []);
   return (
-    <div className="flex flex-col gap-1 pt-1">
+    <div data-history-name-editor className="flex flex-col gap-1 pt-1" onKeyDown={(event) => {
+      // Escape also belongs to this editor when focus is on Save, Cancel or Remove name.
+      if (event.key !== 'Escape' || isComposingKey(event.nativeEvent)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (nameFieldKeyAction(event.key, { saving, held }) === 'cancel') onCancel();
+    }}>
       <TextInput
         ref={input}
         aria-label="Version name"

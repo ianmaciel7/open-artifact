@@ -5,7 +5,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -152,6 +152,72 @@ describe('History store', () => {
     assert.equal(history.setNote(2, '   '), true);
     assert.equal(history.version(2)?.note, undefined);
     assert.equal(history.setNote(99, 'x'), false);
+  });
+
+  it('restores the previous in-memory note when saving fails so a retry persists to disk', () => {
+    const root = join(dir, 'note-save-fail');
+    const history = new History(root);
+    history.record(files({ 'project/a': 'a1' }), HISTORY_SYSTEM, {}, at(0));
+    history.record(files({ 'project/a': 'a2' }), ADA, {}, at(10));
+    const failOnce = () =>
+      mock.method(history as unknown as { save: () => void }, 'save', () => {
+        throw Object.assign(new Error('disk write failed'), { code: 'EIO' });
+      });
+
+    // Adding a note when none existed.
+    let saveMock = failOnce();
+    try {
+      assert.throws(() => history.setNote(2, 'Milestone'), { code: 'EIO' });
+    } finally {
+      saveMock.mock.restore();
+    }
+    assert.equal(history.version(2)?.note, undefined);
+    assert.equal('note' in history.version(2)!, false);
+    assert.equal(new History(root).version(2)?.note, undefined);
+    assert.equal(history.setNote(2, 'Milestone'), true);
+    assert.equal(new History(root).version(2)?.note, 'Milestone');
+
+    // Changing an existing note.
+    saveMock = failOnce();
+    try {
+      assert.throws(() => history.setNote(2, 'Updated'), { code: 'EIO' });
+    } finally {
+      saveMock.mock.restore();
+    }
+    assert.equal(history.version(2)?.note, 'Milestone');
+    assert.equal(new History(root).version(2)?.note, 'Milestone');
+    assert.equal(history.setNote(2, 'Updated'), true);
+    assert.equal(new History(root).version(2)?.note, 'Updated');
+
+    // Clearing an existing note.
+    saveMock = failOnce();
+    try {
+      assert.throws(() => history.setNote(2, ''), { code: 'EIO' });
+    } finally {
+      saveMock.mock.restore();
+    }
+    assert.equal(history.version(2)?.note, 'Updated');
+    assert.equal(new History(root).version(2)?.note, 'Updated');
+    assert.equal(history.setNote(2, ''), true);
+    assert.equal(history.version(2)?.note, undefined);
+    assert.equal('note' in history.version(2)!, false);
+    assert.equal(new History(root).version(2)?.note, undefined);
+
+    // Real filesystem write failure (non-Windows, non-root).
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+      const historyDir = join(root, 'history');
+      chmodSync(historyDir, 0o555);
+      try {
+        assert.throws(() => history.setNote(2, 'Unwritable'));
+        assert.equal(history.version(2)?.note, undefined);
+        assert.equal('note' in history.version(2)!, false);
+        assert.equal(new History(root).version(2)?.note, undefined);
+      } finally {
+        chmodSync(historyDir, 0o755);
+      }
+      assert.equal(history.setNote(2, 'Unwritable'), true);
+      assert.equal(new History(root).version(2)?.note, 'Unwritable');
+    }
   });
 
   it('removes the oldest versions without a note first, and merges one from the middle into the next', () => {

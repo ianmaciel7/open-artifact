@@ -14,7 +14,7 @@
  * publishes in the browser, and a hosted site's pages, are not recorded here.
  */
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import * as nodeFs from 'node:fs';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -32,6 +32,11 @@ export function pageTracks(rel: string): boolean {
   if (segs[0] === 'db' || segs[0] === 'history' || segs[0] === 'node_modules') return false;
   const low = rel.toLowerCase();
   return low !== 'comments.json' && !low.endsWith('.lock');
+}
+
+/** Verify stored Page bytes against the content identity the version names, before showing or installing them. */
+export function pageVersionBytesMatch(bytes: Buffer, sha: string): boolean {
+  return createHash('sha256').update(bytes).digest('hex') === sha;
 }
 
 /** The history of the page in `root`. Every record starts a version of its own. */
@@ -145,9 +150,15 @@ export function restorePage(
   who: HistoryAuthor = HISTORY_AGENT,
   fs: RestoreFs = nodeFs,
 ): { version: StoredVersion | null; changed: string[]; warning?: string } {
+  const target = history.stateAt(n);
   const restored = history.restoreTo(n, paths);
-  if (!restored) throw new Error(`Version ${n} is not kept (or a file it holds is missing from the history).`);
-  for (const path of restored.keys()) if (!pageTracks(path)) restored.delete(path);
+  if (!target || !restored) throw new Error(`Version ${n} is not kept (or a file it holds is missing from the history).`);
+  for (const [path, bytes] of restored) {
+    if (!pageTracks(path)) restored.delete(path);
+    else if (bytes !== null && !pageVersionBytesMatch(bytes, target.get(path) ?? '')) {
+      throw new Error(`Version ${n} has corrupt content for ${path}; nothing was restored.`);
+    }
+  }
   if (!restored.size) return { version: null, changed: [] };
   const directory = new WorkspaceDirectory(root);
   // Every path is checked before anything is written: none may lead out of the folder.
@@ -159,8 +170,9 @@ export function restorePage(
   const exists = (file: string): nodeFs.Stats | null => {
     try {
       return fs.lstatSync(file);
-    } catch {
-      return null;
+    } catch (error) {
+      if (absent(error)) return null;
+      throw error;
     }
   };
 
@@ -212,9 +224,9 @@ export function restorePage(
     // 2. What is removed or replaced, moved aside: removals first, then what a write replaces. A folder is left.
     let aside = 0;
     for (const { path, file } of [...removals, ...writes]) {
+      step = path;
       const info = exists(file);
       if (!info || info.isDirectory()) continue;
-      step = path;
       const backup = join(stage, `${aside++}.aside`);
       fs.renameSync(file, backup);
       undo.push(() => {

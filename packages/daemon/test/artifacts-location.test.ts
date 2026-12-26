@@ -4,8 +4,9 @@
  */
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { PROJECT_SETTINGS_FILE, artifactIdOf, type ArtifactRecord, type ArtifactView, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
@@ -135,6 +136,57 @@ describe('homeProjectDir', () => {
     assert.match(basename(second), /^api-[0-9a-f]{4}$/);
     assert.equal(homeProjectDir(base, two), second);
     assert.equal(homeProjectDir(base, one), join(base, 'api'));
+  });
+
+  for (const marked of [true, false]) {
+    test(`refuses when every candidate is ${marked ? 'marked for another project' : 'nonempty and unmarked'}`, () => {
+      const base = tempDir('oa-home-ws-');
+      const project = join(tempDir('oa-project-'), 'api');
+      mkdirSync(project);
+      const hash = createHash('sha256').update(resolve(project)).digest('hex');
+      const names = ['api', `api-${hash.slice(0, 4)}`, `api-${hash.slice(0, 8)}`, `api-${hash.slice(0, 16)}`, `api-${hash}`];
+      const other = tempDir('oa-other-project-');
+      for (const name of names) {
+        const dir = join(base, name);
+        mkdirSync(dir);
+        if (marked) writeFileSync(join(dir, HOME_PROJECT_MARKER), JSON.stringify({ project: other }));
+        writeFileSync(join(dir, 'kept.txt'), name);
+      }
+      assert.throws(() => homeProjectDir(base, project), /No available folder for this project/);
+      for (const name of names) {
+        const marker = join(base, name, HOME_PROJECT_MARKER);
+        if (marked) assert.equal(readFileSync(marker, 'utf8'), JSON.stringify({ project: other }));
+        else assert.equal(existsSync(marker), false);
+        assert.equal(readFileSync(join(base, name, 'kept.txt'), 'utf8'), name);
+      }
+    });
+  }
+
+  test('keeps the existing project folder when an earlier name becomes available', () => {
+    const base = tempDir('oa-home-ws-');
+    const one = join(tempDir('oa-a-'), 'api');
+    const two = join(tempDir('oa-b-'), 'api');
+    mkdirSync(one);
+    mkdirSync(two);
+    const first = homeProjectDir(base, one);
+    const second = homeProjectDir(base, two);
+    assert.notEqual(first, second);
+    writeFileSync(join(second, 'kept.txt'), 'existing artifact');
+    rmSync(first, { recursive: true });
+    assert.equal(homeProjectDir(base, two), second);
+    assert.equal(existsSync(first), false, 'no second folder for the same project');
+    assert.equal(readFileSync(join(second, 'kept.txt'), 'utf8'), 'existing artifact');
+    assert.equal(homeProjectDir(base, one), first, 'the vacant name remains available to another project');
+  });
+
+  test('keeps a marked hashed folder after its original name is no longer reserved', () => {
+    const base = tempDir('oa-home-ws-');
+    const project = join(tempDir('oa-c-'), 'artifacts');
+    mkdirSync(project);
+    const dir = homeProjectDir(base, project, ['artifacts']);
+    assert.match(basename(dir), /^artifacts-[0-9a-f]{4}$/);
+    assert.equal(homeProjectDir(base, project), dir);
+    assert.equal(existsSync(join(base, 'artifacts')), false);
   });
 
   test('a reserved name, and a folder that is not empty and says nothing, are not taken', () => {

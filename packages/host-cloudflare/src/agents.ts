@@ -140,6 +140,7 @@ export function roomFiles(site: Pick<AgentSite, 'room'>): ArtifactFiles {
   return {
     manifest: (id) => site.room(id).manifest(),
     read: (id, path) => site.room(id).readFile(path),
+    readPageSource: (id) => site.room(id).readPageSource(),
     write: (id, writes, author, options) => site.room(id).writeFiles(writes, author, options),
   };
 }
