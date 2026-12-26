@@ -154,12 +154,17 @@ describe('snapshot of one artboard, drawn by an open page (hosted)', () => {
       const asked = await owner.next();
       assert.equal(asked.board, 'Main.dc.html');
       const picture = png(300, 200);
-      // Another page, another person's client, a wrong number and a picture that is no PNG are all refused.
+      // Another page, another person's client, a wrong number, non-PNG, bad IHDR and zero dimensions are all refused.
       assert.equal((await answer('v1.editor', 'ce', asked.n, picture)).status, 404);
       assert.equal((await answer('v1.editor', 'co', asked.n, picture)).status, 404);
       assert.equal((await answer('v1.viewer', 'co', asked.n, picture)).status, 403);
       assert.equal((await answer('v1.owner', 'co', asked.n + 7, picture)).status, 404);
       assert.equal((await answer('v1.owner', 'co', asked.n, Buffer.from('not a png, but long enough to be read'))).status, 400);
+      const badIhdr = Buffer.from(picture);
+      badIhdr.write('XXXX', 12, 'latin1');
+      assert.equal((await answer('v1.owner', 'co', asked.n, badIhdr)).status, 400);
+      assert.equal((await answer('v1.owner', 'co', asked.n, png(0, 200))).status, 400);
+      assert.equal((await answer('v1.owner', 'co', asked.n, png(300, 0))).status, 400);
       const taken = await answer('v1.owner', 'co', asked.n, picture);
       assert.equal(taken.status, 200, await taken.clone().text());
       const { status, body } = await pending;
@@ -184,5 +189,57 @@ describe('snapshot of one artboard, drawn by an open page (hosted)', () => {
       assert.equal(status, 500);
       assert.match(String(body.message), /the open page could not draw Main\.dc\.html: The artboard took too long to render\./);
     } finally { editor.close(); }
+  });
+
+  it('fails fast when the asked page disconnects mid-request', async () => {
+    const owner = await page('v1.owner', 'co-drop');
+    const started = Date.now();
+    try {
+      const pending = snapshot({ board: 'Main' });
+      await owner.next();
+      owner.close();
+      const { status, body } = await pending;
+      assert.equal(status, 500);
+      assert.match(String(body.message), /the page closed before sending the picture/);
+      assert.ok(Date.now() - started < 5000, 'should fail promptly instead of waiting 20 s');
+    } finally { owner.close(); }
+  });
+
+  it('resolves the open artifact by root when id is omitted or mismatched', async () => {
+    const otherRoot = join(dir, 'artifacts', 'art_other');
+    await server.open({ id: 'art_other', root: otherRoot, type: 'design', title: 'Other' });
+    const otherCanvas = join(otherRoot, 'project', 'canvas.json');
+    const parsed = JSON.parse(await readFile(otherCanvas, 'utf8')) as Record<string, unknown>;
+    await writeFile(otherCanvas, JSON.stringify({ ...parsed, boards: { 'Main.dc.html': { x: 0, y: 0, w: 300, h: 200 } }, order: ['Main.dc.html'] }));
+
+    const post = async (payload: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> => {
+      const res = await fetch(new URL('/__open-artifacts/actions/snapshot', server.url), {
+        method: 'POST', headers: { authorization: 'Bearer s', 'content-type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+
+    const owner = await page('v1.owner', 'co-root');
+    try {
+      // Mismatched id (art_d is open with owner page; request asks for otherRoot with id=art_d): must NOT dispatch to art_d.
+      const nextAsked = owner.next();
+      let askedOther = false;
+      void nextAsked.then(() => { askedOther = true; });
+      const mismatched = await post({ id: 'art_d', root: otherRoot, args: { board: 'Main' } });
+      assert.equal(mismatched.status, 409);
+      assert.equal(mismatched.body.code, 'not_open');
+      await new Promise((done) => setTimeout(done, 50));
+      assert.equal(askedOther, false, 'must not ask a different artifact’s open page');
+
+      // Omitted id with root=root: finds art_d by root and asks its open owner page.
+      const pending = post({ root, args: { board: 'Main' } });
+      const asked = await nextAsked;
+      assert.equal(asked.board, 'Main.dc.html');
+      const picture = png(300, 200);
+      assert.equal((await answer('v1.owner', 'co-root', asked.n, picture)).status, 200);
+      const ok = await pending;
+      assert.equal(ok.status, 200, JSON.stringify(ok.body));
+      assert.equal(ok.body.drawn_by, 'page');
+    } finally { owner.close(); }
   });
 });

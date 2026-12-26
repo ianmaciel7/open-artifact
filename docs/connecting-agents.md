@@ -564,7 +564,7 @@ Run here with curl as the client: registration, consent, token, `initialize` (se
 list, `list` and `snapshot`. Not run with a real agent app; how to add an MCP server with OAuth differs per app (for
 example a "custom connector" or `mcp add --transport http`), see the app's documentation.
 
-What it can and cannot do: the site itself makes no picture (one exception: a design's `snapshot` with `board` is drawn by the page its owner or an editor has open and comes back as an image, see [Design](types/design.md)). `Artifact {action: "call", name: "snapshot"}` answers
+What it can and cannot do: the site itself makes no picture (one exception: on a design, for its owner and editors only, `snapshot` with `board` is drawn by the page its owner or an editor has open and comes back as an image, see [Design](types/design.md)). `Artifact {action: "call", name: "snapshot"}` answers
 with a read-only page address valid for 5 minutes (`page_url`, 1440×900) for a client that can open pages itself. A page artifact gives one only to its owner and editors
 ([what it can do](types/page.md#on-a-site-an-address-instead-of-a-picture)); an artifact of a published type gives none.
 Exports and PDFs need a person's browser or a connected computer. A browser-based client must call from the app origin

@@ -1906,6 +1906,51 @@ describe('MCP tools', () => {
     }
   });
 
+  it('captures a design artboard snapshot for the owner and editors alone, refusing viewers and commenters', async () => {
+    const { types, action } = host.services;
+    const get = types.get;
+    types.get = (id) => (id === 'design' ? { id: 'design', title: 'Design', description: 'A design.', intents: [], exports: [], uses: [], store: null, comments: true, openEarly: false, actions: [{ name: 'check', title: 'Check', effect: 'read' }] } : get(id));
+    const calls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [];
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64');
+    host.services.action = async (id, name, args) => {
+      if (name === 'snapshot') {
+        calls.push({ id, name, args });
+        return { image: { type: 'image/png', data: png }, board: String(args.board), width: 300, height: 200, bytes: 4, drawn_by: 'page' };
+      }
+      return action(id, name, args);
+    };
+    try {
+      const row = await host.artifact(ada, { 'project/canvas.json': JSON.stringify({ v: 3, boards: { 'Main.dc.html': { x: 0, y: 0, w: 300, h: 200 } }, order: ['Main.dc.html'] }) }, { type: 'design', title: 'Mockup' });
+      const url = `open-artifacts://artifact/${row.id}`;
+      const read = await host.tool(adaToken, 'Artifact', { action: 'read', url });
+      assert.match((read.actions as Array<{ name: string; title: string }>).find((a) => a.name === 'snapshot')!.title, /owner and editors only/);
+      assert.match(REMOTE_NOTE, /owner and editors only.*args\.board/);
+      const shot = (token: string, args: Record<string, unknown> = { board: 'Main.dc.html' }): Promise<Record<string, unknown>> =>
+        host.tool(token, 'Artifact', { action: 'call', url, name: 'snapshot', args });
+
+      for (const role of ['viewer', 'commenter'] as const) {
+        await host.catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: bo.id, role, createdBy: ada.id });
+        const refused = await shot(boToken);
+        assert.equal((refused.error as { code: string }).code, 'not_granted', role);
+        assert.equal('image' in refused, false, role);
+      }
+      assert.equal(calls.length, 0, 'viewers and commenters must not reach the type server');
+      assert.equal((await host.catalog.listAudit({ artifactId: row.id })).some((a) => a.action === 'mcp.snapshot_board'), false);
+
+      const ownerShot = await shot(adaToken);
+      assert.equal(ownerShot.drawn_by, 'page');
+      assert.equal(calls.length, 1);
+      await host.catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: bo.id, role: 'editor', createdBy: ada.id });
+      const editorShot = await shot(boToken);
+      assert.equal(editorShot.drawn_by, 'page');
+      assert.equal(calls.length, 2);
+      assert.equal((await host.catalog.listAudit({ artifactId: row.id })).filter((a) => a.action === 'mcp.snapshot_board').length, 2);
+    } finally {
+      host.services.action = action;
+      types.get = get;
+    }
+  });
+
   it('opens as a view_url, shows a card, reports sharing read-only, and has no adopt', async () => {
     const row = await host.artifact(ada);
     const url = `open-artifacts://artifact/${row.id}`;
