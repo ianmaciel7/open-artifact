@@ -91,7 +91,7 @@ Open https://artifacts.example.com/link/device?user_code=GXKR-DLVC in a browser 
 Waiting for the approval...
 ```
 
-浏览器没能打开时，也输出这一行。
+浏览器没能打开时，也输出这一行；站点给出的批准页面不在它自己的地址上时也是如此：这样的页面不会替你打开，你可以先看清它指向哪里再打开。
 
 ### 2. 批准（由人来做）
 

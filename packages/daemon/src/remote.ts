@@ -142,6 +142,8 @@ export function insecureOrigin(origin: string): boolean {
   }
 }
 
+export { pageOfSite } from '@openartifactsai/protocol';
+
 /** A remote name from a host's address: its first label (`oa.example.com` -> `oa`, `192.168.1.20` -> `192-168-1-20`), `-2`... when taken. */
 export function remoteNameFor(host: string, taken: readonly string[]): string {
   let word = 'site';

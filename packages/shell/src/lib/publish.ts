@@ -7,7 +7,7 @@
  * linking one is "connecting", and sending the artifact there is "publishing".
  */
 
-import { httpAllowance, type RemoteErrorCode } from '@openartifactsai/protocol';
+import { httpAllowance, pageOfSite, type RemoteErrorCode } from '@openartifactsai/protocol';
 import type { MessageKey } from './i18n.ts';
 
 /** Who a remote is signed in as (`LinkUser`). */
@@ -289,6 +289,22 @@ export function hostLabel(host: string): string {
   } catch {
     return host;
   }
+}
+
+/**
+ * Opens a sign-in approval page by itself only when it is on the target site's own address (`pageOfSite`); one the site
+ * names elsewhere is left for the person to read and open themselves. For a live sign-in on a site that keeps live
+ * artifacts on a separate verified origin, `liveUrl` (or `fallbackLiveUrl` from an older daemon's site card) is used.
+ */
+export function openApprovalPage(
+  start: { verification_uri_complete: string; url: string; sync?: 'live' | 'snapshot'; liveUrl?: string },
+  open: (url: string) => void,
+  fallbackLiveUrl?: string | null,
+): boolean {
+  const host = start.sync === 'live' ? (start.liveUrl ?? fallbackLiveUrl ?? start.url) : start.url;
+  if (!pageOfSite(start.verification_uri_complete, host)) return false;
+  open(start.verification_uri_complete);
+  return true;
 }
 
 // ---- failures in plain words -----------------------------------------------------------------------------------------

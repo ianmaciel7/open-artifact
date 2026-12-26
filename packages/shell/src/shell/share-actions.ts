@@ -11,7 +11,7 @@ import { ApiError, api, errorText } from '../lib/api.ts';
 import { applyCloudChange, isCloud } from '../lib/cloud.ts';
 import { copyText } from '../lib/format.ts';
 import { t, type MessageKey } from '../lib/i18n.ts';
-import { checkHostAddress, connectFailure, publishFailure, unpublishFailure, type Failure, type Said } from '../lib/publish.ts';
+import { checkHostAddress, connectFailure, openApprovalPage, publishFailure, unpublishFailure, type Failure, type Said } from '../lib/publish.ts';
 import { convertStopped, failureAction, sharesNow, sharesRouteMissing, siteName, WARNING_WORDS, type FailureAction } from '../lib/share-targets.ts';
 import { webShareFailureText, type WebShareFailure } from '../lib/web-share.ts';
 import { copyShareLink, refreshArtifact, refreshDataPublish, refreshRemotes, refreshShare, refreshWebShare } from './actions.ts';
@@ -407,7 +407,8 @@ export async function signInSite(site: string, sync?: SyncMode): Promise<void> {
     return;
   }
   setSignIn(site, { step: 'code', start });
-  openExternal(start.verification_uri_complete);
+  // Only a page of the site itself opens by itself; one it names elsewhere is left for the person to open.
+  openApprovalPage(start, openExternal, cardOf(site)?.site.liveUrl);
   try {
     if ((await waitSignIn(site, current)) !== 'done') return;
   } catch (error) {
@@ -504,7 +505,8 @@ export async function addSite(name: string): Promise<void> {
     return;
   }
   useShell.getState().patchSharing({ add: { step: 'code', start } });
-  openExternal(start.verification_uri_complete);
+  // Only a page of the site itself opens by itself; one it names elsewhere is left for the person to open.
+  openApprovalPage(start, openExternal);
   try {
     if ((await waitSignIn(start.site, current)) !== 'done') return;
   } catch (error) {

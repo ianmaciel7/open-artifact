@@ -52,7 +52,7 @@ import {
   sharingOf,
 } from '@openartifactsai/protocol';
 import { files, readJson, writeJson } from './paths.ts';
-import { sleepFor } from './remote.ts';
+import { pageOfSite, sleepFor } from './remote.ts';
 import type { ArtifactStore } from './store.ts';
 import { WebShareClient, checkShareEndpoint, notSignedIn, pollShareDevice, webShareDetail } from './web-share-client.ts';
 import { listSharedFiles, listingDigest, manifestFiles, readShared, type HashCache, type SharedFile, type SharedListing } from './web-share-files.ts';
@@ -432,7 +432,8 @@ export class WebShareHub {
     flow.done.catch(() => undefined);
     this.flows.set(endpoint, flow);
     this.o.emit?.({ type: 'webshare/account' });
-    const opened = options.browse !== false && this.o.browse ? this.o.browse(start.verification_uri_complete) : false;
+    // Only a page of the site itself opens by itself; one it names elsewhere is left for the person to open.
+    const opened = options.browse !== false && this.o.browse && pageOfSite(start.verification_uri_complete, endpoint) ? this.o.browse(start.verification_uri_complete) : false;
     return {
       endpoint,
       user_code: start.user_code,
