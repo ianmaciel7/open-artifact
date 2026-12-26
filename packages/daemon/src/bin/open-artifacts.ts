@@ -329,12 +329,22 @@ function toolJson(command: string, sub: string | undefined): string | undefined 
       die(`${command}: cannot read ${what} (${(error as Error).message})`);
     }
   };
-  if (sub === '-') return text('stdin', () => readFileSync(0, 'utf8'));
-  if (sub === '--file') {
-    const file = argv.shift();
-    if (!file) die(`${command} --file <path of a JSON file>`);
-    return text(file, () => readFileSync(resolvePath(file), 'utf8'));
+  const file = sub === '--file' ? argv.shift() : undefined;
+  if (sub === '--file' && (!file || file.startsWith('--'))) die(`${command} --file <path of a JSON file>`);
+  // The only arguments after the JSON (or its file) are the caller's scope flags. Refuse ambiguous or malformed
+  // scope before reading stdin/a file, resolving the caller, or starting the daemon. A typo must not silently dispatch.
+  const callerFlags = new Set(['--harness', '--session', '--session-env', '--workspace']);
+  const seen = new Set<string>();
+  for (let i = 0; i < argv.length; i += 2) {
+    const name = argv[i];
+    const value = argv[i + 1];
+    if (!callerFlags.has(name) || seen.has(name) || !value || value.startsWith('--') || (name === '--session-env' && !/^[A-Z_][A-Z0-9_]*$/.test(value))) {
+      die(`${command}: unexpected, duplicate or incomplete caller arguments; use --harness, --session, --session-env or --workspace with a value`);
+    }
+    seen.add(name);
   }
+  if (sub === '-') return text('stdin', () => readFileSync(0, 'utf8'));
+  if (file !== undefined) return text(file, () => readFileSync(resolvePath(file), 'utf8'));
   return sub;
 }
 
