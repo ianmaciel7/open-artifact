@@ -395,6 +395,9 @@ export function newArtifactId(now: Date = new Date()): string {
 /** Revoking an agent grant ends its artifact chat memberships too, keeping their messages (owner rows have no client). */
 const DISABLE_CHAT_GRANT = "UPDATE artifact_chat_members SET disabled_at = ? WHERE grant_id = ? AND client_id <> '' AND disabled_at IS NULL";
 const DISABLE_CHAT_USER_GRANTS = "UPDATE artifact_chat_members SET disabled_at = ? WHERE user_id = ? AND client_id <> '' AND disabled_at IS NULL";
+// The same for the account conversations' rosters (migration 28): every row there is an agent's grant.
+const DISABLE_CONVERSATION_GRANT = 'UPDATE account_conversation_members SET disabled_at = ? WHERE grant_id = ? AND disabled_at IS NULL';
+const DISABLE_CONVERSATION_USER_GRANTS = 'UPDATE account_conversation_members SET disabled_at = ? WHERE user_id = ? AND disabled_at IS NULL';
 const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ';
 
 /** A device sign-in code a person types, `XXXX-XXXX` (consonants only, so no words and no 0/O, 1/I). */
@@ -636,6 +639,7 @@ export class Catalog {
       { sql: 'DELETE FROM sessions WHERE user_id = ?', params: [id] },
       { sql: 'UPDATE agent_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', params: [now, id] },
       { sql: DISABLE_CHAT_USER_GRANTS, params: [now, id] },
+      { sql: DISABLE_CONVERSATION_USER_GRANTS, params: [now, id] },
     ]);
   }
 
@@ -728,7 +732,10 @@ export class Catalog {
     // Tokens first: a token cannot mint a session, so nothing comes back between the two.
     const now = this.#iso();
     const tokens = (await this.driver.run('UPDATE agent_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', [now, userId])).changes;
-    await this.driver.run(DISABLE_CHAT_USER_GRANTS, [now, userId]);
+    await this.driver.batch([
+      { sql: DISABLE_CHAT_USER_GRANTS, params: [now, userId] },
+      { sql: DISABLE_CONVERSATION_USER_GRANTS, params: [now, userId] },
+    ]);
     const sessions = (await this.driver.run('DELETE FROM sessions WHERE user_id = ?', [userId])).changes;
     return { sessions, tokens };
   }
@@ -2023,13 +2030,18 @@ export class Catalog {
   }
 
   /**
-   * Revokes a token, then takes its grant out of every artifact chat it was enrolled in (history stays). The token is
+   * Revokes a token, then takes its grant out of every artifact chat and account conversation it was enrolled in (history stays). The token is
    * revoked first: chat reads check it anyway, so a failure between the two never leaves a revoked grant usable.
    */
   async revokeAgentToken(id: string): Promise<boolean> {
     const now = this.#iso();
     const revoked = (await this.driver.run('UPDATE agent_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', [now, id])).changes === 1;
-    if (revoked) await this.driver.run(DISABLE_CHAT_GRANT, [now, id]);
+    if (revoked) {
+      await this.driver.batch([
+        { sql: DISABLE_CHAT_GRANT, params: [now, id] },
+        { sql: DISABLE_CONVERSATION_GRANT, params: [now, id] },
+      ]);
+    }
     return revoked;
   }
 
