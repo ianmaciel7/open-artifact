@@ -61,9 +61,10 @@ export const foldName = (text: string): string => text.trim().toLocaleLowerCase(
 
 /** Whether `name`, or one of its words, starts with `query` (an empty query matches everyone). */
 export function nameMatches(name: string, query: string): boolean {
-  const wanted = foldName(query);
+  // Normalize only display-search text, not keys, picks or recipient/identity comparisons.
+  const wanted = foldName(query).normalize('NFC');
   if (wanted === '') return true;
-  const folded = name.toLocaleLowerCase();
+  const folded = name.toLocaleLowerCase().normalize('NFC');
   return folded.startsWith(wanted) || folded.split(/\s+/).some((word) => word.startsWith(wanted));
 }
 

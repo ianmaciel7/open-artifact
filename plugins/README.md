@@ -43,6 +43,8 @@ page too, with what the person says it should be; once a session has it, the sam
 that session and lets the person move the artifact to another one or to a new session). A comment that names the agent with `@` is sent
 the same way as **Send to agent**. Docs follow-ups submitted with that box checked reach the same owner session.
 
+The comment box's person-name suggestions match canonically equivalent Unicode spellings, without removing accents or changing the chosen label or recipient key.
+
 `/open-artifacts new-type` asks the agent to make a type of its own rather than an artifact, with the skill's
 `reference/new-type.md` and the `open-artifacts types new | check | from | list | pack` commands
 ([Making your own artifact types](../docs/custom-types.md)); `types from` takes a page artifact or a page saved from

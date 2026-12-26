@@ -160,6 +160,8 @@ run it again meanwhile.
 
 ## Comments and "Send to agent"
 
+In the comment box's `@` suggestions, canonically equivalent Unicode spellings of a person's displayed name match (for example, composed and decomposed accents). Different accents remain distinct; the chosen label and recipient key are unchanged.
+
 What the person sends from the page reaches you as messages that start with `[Artifact comment sent to agent]` or
 `[Artifact edit request sent to agent]`. One sent while no session owned the artifact starts with a line of its own
 first, `[Open Artifacts] …`, that says why you have it and when it was sent. Depending on your app they arrive:

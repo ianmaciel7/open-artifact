@@ -62,6 +62,8 @@ packages/daemon (local open-artifacts daemon, one per machine)
 | `crates/open-artifacts-sheets` → `packages/wasm-sheets` | Rust/WASM spreadsheet formula parser & calculation engine. |
 | `crates/open-artifacts-motion` → `packages/wasm-motion` | Rust/WASM motion encoding (GIF/MOV) and flash-safety analysis. |
 
+The editor-kit's comment mention picker (`collab/mentions.ts`) normalizes only displayed person-name search comparisons to NFC. Original labels, keys, agent matching, and recipient resolution retain their existing behavior.
+
 ### Self-hosting & plugins
 
 | Path | Responsibility |
