@@ -15,6 +15,7 @@ import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } 
 import { NoteStill } from './NotePicture.tsx';
 import type { BoardBoot } from '@openartifactsai/dc';
 import { unionRect, type BoardEntry, type Canvas, type CanvasNote } from '@openartifactsai/design-core';
+import type { FileListing } from '@openartifactsai/runtime';
 import { cn } from '@openartifactsai/ui';
 import { HistoryAside as SharedAside, VersionCompare, VersionPreview } from '@openartifactsai/editor-kit/react';
 import { frameDocument } from '../lib/frame.ts';
@@ -37,15 +38,15 @@ const urls = (n: number) => ({ runtime: new URL('support.js', location.href).toS
 
 /** One artboard of a past version, rendered static. */
 /** `uses`: the files it may read by their addresses (styles, pictures, artboards it imports); drawn again when they change. */
-function PreviewBoard({ n, uses, path, source, entry }: { n: number; uses: string; path: string; source: string; entry: BoardEntry }) {
+function PreviewBoard({ n, files, uses, path, source, entry }: { n: number; files: FileListing; uses: string; path: string; source: string; entry: BoardEntry }) {
   const ref = useRef<HTMLIFrameElement>(null);
   useLayoutEffect(() => {
     const iframe = ref.current;
     if (!iframe) return;
-    const boot: BoardBoot = { path, source, mode: 'static', props: {}, load: (target) => versionSource(n, target), report: () => undefined };
+    const boot: BoardBoot = { path, source, mode: 'static', props: {}, load: (target) => versionSource(n, target, files), report: () => undefined };
     iframe.__dcBoot = boot;
     iframe.srcdoc = frameDocument(path, source, urls(n), { canvas: true });
-  }, [n, uses, path, source]);
+  }, [n, files, uses, path, source]);
   return <iframe ref={ref} title={`${path} (version ${n})`} sandbox="allow-scripts allow-same-origin" className="pointer-events-none block border-0 bg-white" style={{ width: entry.w, height: entry.h }} />;
 }
 
@@ -117,7 +118,7 @@ function VersionContent({ version, shown }: { version: DesignVersion; shown: Pag
             className="absolute overflow-hidden bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.08),0_2px_8px_rgba(0,0,0,0.06)]"
             style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h, borderRadius: entry.radius }}
           >
-            {source != null ? <PreviewBoard n={version.n} uses={/<dc-import|<x-import/i.test(source) ? version.parts : version.assets} path={path} source={source} entry={entry} /> : <div className="flex size-full items-center justify-center text-xs text-fg-subtle">No file in this version</div>}
+            {source != null ? <PreviewBoard n={version.n} files={version.files} uses={/<dc-import|<x-import/i.test(source) ? version.parts : version.assets} path={path} source={source} entry={entry} /> : <div className="flex size-full items-center justify-center text-xs text-fg-subtle">No file in this version</div>}
           </div>
         );
       })}
