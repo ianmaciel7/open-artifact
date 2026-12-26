@@ -475,10 +475,21 @@ export class Site {
     // The app answers only on its own host, in every mode: a wildcard route on the content domain sends every other
     // name of the zone here too (`login.example.com`), and a Custom Domain or `workers.dev` name that is not the app
     // origin's is no better. A content host goes to its room; anything else is refused before any handler.
+    let servedContent = false;
     const host = hostKindOf(this.config, url.host, url.protocol.slice(0, -1));
-    if (host.kind === 'content') response = await this.#content(request, host.id);
+    if (host.kind === 'content') {
+      servedContent = true;
+      response = await this.#content(request, host.id);
+    }
     // A page host: the page artifact's object, which checks the opaque part; a name this site does not answer without pages.
-    else if (host.kind === 'page') response = this.pages ? await this.#content(request, host.id) : wrongHostResponse({ kind: 'stray', host: url.host });
+    else if (host.kind === 'page') {
+      if (this.pages) {
+        servedContent = true;
+        response = await this.#content(request, host.id);
+      } else {
+        response = wrongHostResponse({ kind: 'stray', host: url.host });
+      }
+    }
     else if (host.kind !== 'app') response = wrongHostResponse(host);
     else if (url.pathname === STATS_PATH && this.#statsOn()) response = await this.#stats(url);
     else response = await this.#app(request, exec);
@@ -487,7 +498,7 @@ export class Site {
       response = withHeader(response, 'x-open-artifacts-d1', `queries=${after.queries - before.queries};read=${after.rowsRead - before.rowsRead};written=${after.rowsWritten - before.rowsWritten}`);
     }
     // User-authored pages and previews have their own response policies.
-    return host.kind === 'content' || host.kind === 'page' ? response : withSiteDefaults(response);
+    return servedContent ? response : withSiteDefaults(response);
   }
 
   /** Whether `OA_MCP_EVENTS` names `webhook` (settings it refuses: no). */

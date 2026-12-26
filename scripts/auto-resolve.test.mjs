@@ -4,6 +4,7 @@ import {
   buildIssuePrompt,
   buildPrPrompt,
   extractLinkedIssueNumbers,
+  hasConflictMarkers,
   isIssueCoolingDown,
   isPrCoolingDown,
   parseArgs,
@@ -164,6 +165,18 @@ test('prompt builders include key context', () => {
   );
   assert.match(prPrompt, /Pull Request #47/);
   assert.match(prPrompt, /npm run build && npm run check/);
+  assert.match(prPrompt, /- Node 24: FAILURE(?:\n|$)/);
+  assert.doesNotMatch(prPrompt, /- Node 24: FAILURE /);
+  assert.doesNotMatch(prPrompt, /merge origin\/main/);
+
+  const conflictPrompt = buildPrPrompt(
+    { number: 48, title: 'Conflict fix', headRefName: 'fix/conflict', baseRefName: 'main', body: '', comments: [] },
+    { needed: true, reasons: ['merge conflicts with base branch'], failingChecks: [] },
+    { conflictedFiles: ['src/a.ts', 'src/b.ts'] },
+  );
+  assert.match(conflictPrompt, /already started merging `origin\/main`/);
+  assert.match(conflictPrompt, /`src\/a\.ts`/);
+  assert.match(conflictPrompt, /`src\/b\.ts`/);
 
   const issuePrompt = buildIssuePrompt({
     number: 50,
@@ -194,7 +207,37 @@ test('write inputs require owner and trusted branches even when explicitly targe
   const prompt = buildPrPrompt(trusted, prNeedsAttention(trusted));
   assert.match(prompt, /accepted/);
   assert.doesNotMatch(prompt, /ignored/);
+  assert.match(prompt, /- check \(name omitted\): FAILURE(?:\n|$)/);
+  assert.doesNotMatch(prompt, /unnamed check/);
   assert.doesNotMatch(buildIssuePrompt(trustedInputs([pr], owner)[0]), /ignored/);
+});
+
+test('selectWorkQueue excludes issues linked by bot or non-owner PRs via linkedPrs', () => {
+  const botPr = {
+    number: 99,
+    author: { login: 'github-actions[bot]' },
+    title: 'Auto PR (#7)',
+    body: 'Closes #7',
+    headRefName: 'auto-resolve/issue-7',
+    headRefOid: 'c'.repeat(40),
+    baseRefName: 'main',
+    isCrossRepository: false,
+    mergeable: 'MERGEABLE',
+    labels: [],
+    statusCheckRollup: [],
+    comments: [],
+  };
+  const issues = [
+    { number: 7, title: 'Already drafted by bot', labels: [], comments: [], createdAt: '2026-12-01T00:00:00Z' },
+    { number: 8, title: 'Untaken issue', labels: [], comments: [], createdAt: '2026-12-02T00:00:00Z' },
+  ];
+  const queue = selectWorkQueue({ prs: [], linkedPrs: [botPr], issues, mode: 'issues', target: null, maxItems: 5 });
+  assert.deepEqual(queue.map((entry) => entry.item.number), [8]);
+});
+
+test('hasConflictMarkers detects git conflict markers accurately', () => {
+  assert.equal(hasConflictMarkers('clean file\nconst x = 1;\n'), false);
+  assert.equal(hasConflictMarkers('<<<<<<< HEAD\nconst x = 1;\n=======\nconst x = 2;\n>>>>>>> origin/main\n'), true);
 });
 
 test('owner history requires complete signed commit range and exact head', () => {
@@ -206,7 +249,12 @@ test('owner history requires complete signed commit range and exact head', () =>
   assert.equal(trustedHistory(comparison, owner, sha), true);
   assert.equal(trustedHistory({ ...comparison, total_commits: 2 }, owner, sha), false);
   assert.equal(trustedHistory(comparison, owner, 'b'.repeat(40)), false);
-  for (const changed of [{ author: null }, { committer: { login: 'other' } }, { commit: {} }]) {
+  for (const changed of [
+    { author: null },
+    { author: { login: 'github-actions[bot]' }, committer: { login: 'github-actions[bot]' }, commit: { verification: { verified: false } } },
+    { committer: { login: 'other' } },
+    { commit: {} },
+  ]) {
     assert.equal(trustedHistory({ total_commits: 2, commits: [{ ...commit, ...changed }, commit] }, owner, sha), false);
   }
 });

@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { assertProductionRouting } from '../deploy/cloudflare/route-policy.mjs';
+import { assertProductionRouting, ensureProductionRouting } from '../deploy/cloudflare/route-policy.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
 
-test('production requires the primary hostname and no public version routes', () => {
+test('production requires the primary hostname and no public version routes', async () => {
   assertProductionRouting({ enabled: true, previews_enabled: false });
   for (const settings of [null, {}, { enabled: false, previews_enabled: false },
     { enabled: true }, { enabled: true, previews_enabled: true }, { enabled: true, previews_enabled: 'false' }]) {
@@ -18,9 +18,73 @@ test('production requires the primary hostname and no public version routes', ()
   assert.equal(template.preview_urls, false);
   const deploy = read('deploy/cloudflare/deploy-existing.mjs');
   assert.match(deploy, /^config\.preview_urls = false;$/m);
+  assert.ok(deploy.indexOf('await assertTestsPassed(sha);') < deploy.indexOf('await ensureProductionRouting({ api, script });'));
+  assert.ok(deploy.indexOf('await ensureProductionRouting({ api, script });') < deploy.indexOf("run('versions', 'upload', '--dry-run'"));
   const parts = deploy.split("run('versions', 'deploy',");
   assert.equal(parts.length, 2);
   for (const part of parts) assert.ok(part.includes("assertProductionRouting(await api(script + '/subdomain'))"));
+
+  // Already compliant: GET only, no mutation.
+  const cleanCalls = [];
+  const clean = await ensureProductionRouting({
+    script: '/workers/scripts/open-artifacts',
+    api: async (path, init) => { cleanCalls.push({ path, init }); return { enabled: true, previews_enabled: false }; },
+    log: () => {},
+  });
+  assert.equal(clean.updated, false);
+  assert.equal(cleanCalls.length, 1);
+
+  // Legacy previews_enabled=true: updates via POST and verifies result.
+  const migrateCalls = [];
+  const logs = [];
+  const migrated = await ensureProductionRouting({
+    script: '/workers/scripts/open-artifacts',
+    api: async (path, init) => {
+      migrateCalls.push({ path, init });
+      return init?.method === 'POST' ? { enabled: true, previews_enabled: false } : { enabled: true, previews_enabled: true };
+    },
+    log: message => logs.push(message),
+  });
+  assert.equal(migrated.updated, true);
+  assert.equal(migrateCalls.length, 2);
+  assert.equal(migrateCalls[1].init.method, 'POST');
+  assert.deepEqual(migrateCalls[1].init.body, { enabled: true, previews_enabled: false });
+  assert.match(logs[0], /Disabled Worker version URLs/);
+
+  // workers.dev disabled: refuses without mutating.
+  const disabledCalls = [];
+  await assert.rejects(
+    ensureProductionRouting({
+      script: '/workers/scripts/open-artifacts',
+      api: async (path, init) => { disabledCalls.push({ path, init }); return { enabled: false, previews_enabled: true }; },
+      log: () => {},
+    }),
+    /workers\.dev/,
+  );
+  assert.equal(disabledCalls.length, 1);
+
+  // POST failure: surfaces actionable manual remediation instructions.
+  await assert.rejects(
+    ensureProductionRouting({
+      script: '/workers/scripts/open-artifacts',
+      api: async (_path, init) => {
+        if (init?.method === 'POST') throw new Error('Cloudflare preflight failed: 403');
+        return { enabled: true, previews_enabled: true };
+      },
+      log: () => {},
+    }),
+    /Domains & Routes/,
+  );
+
+  // POST returns unexpected state: still rejected.
+  await assert.rejects(
+    ensureProductionRouting({
+      script: '/workers/scripts/open-artifacts',
+      api: async () => ({ enabled: true, previews_enabled: true }),
+      log: () => {},
+    }),
+    /workers\.dev/,
+  );
 });
 
 test('local settings stay ignored and sanitized samples can be committed', () => {

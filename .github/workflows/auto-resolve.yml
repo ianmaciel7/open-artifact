@@ -4,7 +4,10 @@
 # pushes updates or opens Draft PRs for human review (never auto-merges).
 #
 # Live runs process only owner submissions. PRs also require signed owner commits on
-# a same-repository branch targeting main. Dry runs retain public queue visibility.
+# a same-repository branch targeting main; unsigned commits pushed by
+# github-actions[bot] (including Draft PRs opened from auto-resolve/issue-N) are
+# intentionally excluded from follow-up auto-resolve runs until reviewed/updated
+# by the owner. Dry runs retain public queue visibility.
 # Required repository secret:
 #   - GEMINI_API_KEY: Google Gemini API key
 # Optional repository secret:
