@@ -170,7 +170,10 @@ Two people have to say yes, and an agent can say neither:
    secret). Without both, no wake is offered, queued or sent. The address must
    be `https://api.anthropic.com/v1/claude_code/routines/<id>/fire`, so the
    token can go nowhere else. `OA_CHAT_WAKE_CLAUDE_PER_HOUR` (default 20, at
-   most 30) caps the wakes the site sends in any hour.
+   most 30) caps the wakes the site sends in any hour. A mistake in these
+   settings (only one of the two, another address, a bad limit) does not stop
+   the site: waking Claude stays off and the site's log says why at start
+   (`config: waking Claude from the chat is off: …`), without the token.
 2. **The artifact's owner** chooses "Pela tarefa do Claude na nuvem" under
    "Avisar na hora" for a participant in "Participantes do chat" (`set_wake`
    with `wake: "claude-routine"` on the owner's chat route). The choice is per

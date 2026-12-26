@@ -106,7 +106,15 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   const sample = parseSample(value('OA_SAMPLE'), value('OA_SAMPLE_ENDPOINTS'), allowHttp);
   const pageCdnOrigins = parsePageCdnOrigins(value('OA_PAGE_CDN_ORIGINS'));
 
-  const chatWake = parseChatWake(value('OA_CHAT_WAKE_CLAUDE_URL'), value('OA_CHAT_WAKE_CLAUDE_TOKEN'), value('OA_CHAT_WAKE_CLAUDE_PER_HOUR'), allowHttp);
+  // An optional feature must not take the site down: a mistake in its settings turns it off and is logged at start.
+  let chatWake: ChatWakeConfig | undefined;
+  let chatWakeProblem: string | undefined;
+  try {
+    chatWake = parseChatWake(value('OA_CHAT_WAKE_CLAUDE_URL'), value('OA_CHAT_WAKE_CLAUDE_TOKEN'), value('OA_CHAT_WAKE_CLAUDE_PER_HOUR'), allowHttp);
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    chatWakeProblem = error.message;
+  }
 
   return {
     appOrigin,
@@ -127,6 +135,7 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
     ...(ownerKey !== undefined ? { ownerKey } : {}),
     ...(ownerName !== undefined ? { ownerName } : {}),
     ...(chatWake ? { chatWake } : {}),
+    ...(chatWakeProblem ? { chatWakeProblem } : {}),
     // Only whether the word is there: `parseMcpConfig` refuses a list it does not know.
     ...((value('OA_MCP_EVENTS') ?? '').toLowerCase().split(',').some((mode) => mode.trim() === 'webhook') ? { chatWakeWebhook: true } : {}),
     ...(contentSameSite ? { contentSameSite: true } : {}),

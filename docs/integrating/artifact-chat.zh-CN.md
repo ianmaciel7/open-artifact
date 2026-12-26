@@ -125,6 +125,8 @@ GIF，并限制每个制品最多 200 张图片、每个参与者最多 8 张尚
    `OA_CHAT_WAKE_CLAUDE_TOKEN`（机密）交给站点。两者缺一，就不会提供、排队或发送任何唤醒。
    地址必须是 `https://api.anthropic.com/v1/claude_code/routines/<id>/fire`，因此令牌不会
    发往别处。`OA_CHAT_WAKE_CLAUDE_PER_HOUR`（默认 20，最大 30）限制站点每小时发送的唤醒数。
+   这些设置有误（只设了其中一个、地址不对、上限不合法）不会让站点停止：唤醒 Claude 保持关闭，
+   站点启动时在日志中说明原因（`config: waking Claude from the chat is off: …`），不含令牌。
 2. **制品所有者**在“Participantes do chat”里某个参与者的“Avisar na hora”下选择“Pela tarefa do
    Claude na nuvem”（所有者聊天路由上的 `set_wake`，`wake: "claude-routine"`）。该选择按制品、
    按参与者生效，只在配置了触发器的站点上显示，移除参与者后即失效。重新加入时默认不唤醒。
