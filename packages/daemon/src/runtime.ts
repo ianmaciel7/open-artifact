@@ -77,6 +77,7 @@ import {
   type RuntimeUpdateResult,
 } from '@openartifactsai/protocol';
 import { ensureDir, files, openArtifactsHome, readJson, writeJson } from './paths.ts';
+import { runtimeSwitchReservation, type SwitchBudgetDecision } from './runtime-switch-budget.ts';
 import {
   DEFAULT_REGISTRY,
   RUNTIME_PACKAGE,
@@ -452,6 +453,8 @@ export interface RuntimeManagerOptions {
   switchTo: (candidate: RuntimeCandidate, env: NodeJS.ProcessEnv) => void;
   /** The first background check waits this long after the start, ms (default 10 min). */
   checkDelayMs?: number;
+  /** Proposed policy: explicit trusted constructor opt-in; not wired to production configuration. */
+  switchBudget?: 'fixed-30m-review';
 }
 
 /** Validates `hello`'s `runtime`: an absolute runtime folder of a version. */
@@ -472,6 +475,7 @@ export class RuntimeManager {
   private copying: Promise<unknown> | null = null;
   private switching = false;
   private closed = false;
+  private lastSwitchDenial: Exclude<SwitchBudgetDecision, { allowed: true }>['reason'] | null = null;
 
   constructor(options: RuntimeManagerOptions) {
     this.options = options;
@@ -626,10 +630,21 @@ export class RuntimeManager {
   }
 
   /** Switches to a newer runtime on this computer when the daemon is idle. Returns whether it did. */
-  maybeSwitch(): boolean {
+  maybeSwitch(now = Date.now()): boolean {
     if (this.switching || this.closed) return false;
     const next = this.pendingSwitch();
     if (!next || !this.options.idle()) return false;
+    if (this.options.switchBudget === 'fixed-30m-review') {
+      const decision = runtimeSwitchReservation(openArtifactsHome(), now);
+      if (!decision.allowed) {
+        if (this.lastSwitchDenial !== decision.reason) {
+          this.options.log(`runtime: switch deferred (${decision.reason}); reservation policy requires review if the ledger is unavailable or full`);
+          this.lastSwitchDenial = decision.reason;
+        }
+        return false;
+      }
+    }
+    this.lastSwitchDenial = null;
     this.switching = true;
     const candidates = runtimeCandidates(openArtifactsHome(), this.options.own);
     this.options.log(`runtime: switching from ${this.options.version} to ${next.version} (${next.dir ?? next.bin})`);
@@ -640,7 +655,7 @@ export class RuntimeManager {
   /** Called from the daemon's timer. */
   tick(now = Date.now()): void {
     this.maybeCheck(now);
-    this.maybeSwitch();
+    this.maybeSwitch(now);
   }
 
   close(): void {

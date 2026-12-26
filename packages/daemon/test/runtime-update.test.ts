@@ -37,7 +37,7 @@ const POLICY = process.env.OPEN_ARTIFACTS_MACHINE_POLICY!;
 let registry: FakeRegistry | null = null;
 
 function reset(): void {
-  for (const name of ['runtime', 'runtime-update.json', 'runtimes.json', 'settings.json']) rmSync(join(TEST_HOME, name), { recursive: true, force: true });
+  for (const name of ['runtime', 'runtime-update.json', 'runtimes.json', 'settings.json', 'runtime-switch-slots']) rmSync(join(TEST_HOME, name), { recursive: true, force: true });
   rmSync(POLICY, { force: true });
   delete process.env.OPEN_ARTIFACTS_RUNTIME_UPDATE;
 }

@@ -17,7 +17,7 @@ const SHARED = join(TEST_HOME, 'runtime');
 const P1 = { min: 1, max: 1 };
 
 beforeEach(() => {
-  for (const name of ['runtime', 'runtimes.json', 'settings.json']) rmSync(join(TEST_HOME, name), { recursive: true, force: true });
+  for (const name of ['runtime', 'runtimes.json', 'settings.json', 'runtime-switch-slots']) rmSync(join(TEST_HOME, name), { recursive: true, force: true });
 });
 
 function register(records: Array<{ dir: string; version: string; harness?: string }>): void {
