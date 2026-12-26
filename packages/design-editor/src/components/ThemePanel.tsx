@@ -288,9 +288,6 @@ function SystemCard({ system, target, onReadme, conflicting }: { system: Install
 function AgentSystemPicker({ systems, missing }: { systems: readonly InstalledSystem[]; missing: readonly string[] }) {
   // One pick shared with what is sent to the agent, so this shows what the agent receives.
   const { choice, unsaved } = useSystemChoice();
-  const loaded = useDesignSystems((s) => s.loaded);
-  // Read again whenever what is installed changes: a pick whose system went is dropped.
-  useEffect(() => void currentSystemChoice(), [systems, missing, loaded]);
   const options = useMemo(() => systemChoiceOptions(systems, missing), [systems, missing]);
   return (
     <PSection title="Design system for the agent">
@@ -321,6 +318,9 @@ export function ThemePanel() {
   const [target, setTarget] = useState<Target>('fill');
   const [readme, setReadme] = useState<InstalledSystem | null>(null);
   const conflicting = useMemo(() => conflictingTokens(systems), [systems]);
+  // Read the agent's pick again whenever what is installed changes: a pick whose system went is dropped. It is read
+  // here, not in the picker, because the picker is gone once the last system is removed and would never drop it.
+  useEffect(() => void currentSystemChoice(), [systems, missing, loaded]);
 
   if (!loaded) return <PNote className="py-3">Reading design systems…</PNote>;
 
