@@ -41,7 +41,12 @@ export default function ChatEmojiPicker({ onPick }: { onPick: (emoji: string) =>
       if (event.key === 'Escape' || event.key === 'Tab') return;
       event.stopPropagation();
       if (event.key !== 'Enter' && !event.key.startsWith('Arrow')) return;
-      const handed = new KeyboardEvent('keydown', { key: event.key, cancelable: true });
+      // Only a plain key is the picker's: one that composes a character, or comes with a modifier (Shift and an arrow
+      // selects text), belongs to the field. A held arrow keeps walking; a held Enter picks once.
+      const native = event.nativeEvent;
+      if (native.isComposing || native.keyCode === 229 || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.repeat && event.key === 'Enter') { event.preventDefault(); return; }
+      const handed = new KeyboardEvent('keydown', { key: event.key, repeat: event.repeat, cancelable: true });
       document.dispatchEvent(handed);
       if (handed.defaultPrevented) event.preventDefault();
     }}

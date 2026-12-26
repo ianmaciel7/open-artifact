@@ -219,6 +219,14 @@ test('existing Ask pane sends, receives and marks as received through the real S
     const activeEmoji = () => page.evaluate(() => document.querySelector('[role="gridcell"][data-active]')?.getAttribute('aria-label') ?? '');
     for (let step = 0; step < 6 && await activeEmoji() !== 'Foguete'; step++) await page.keyboard.press('ArrowDown');
     assert.equal(await activeEmoji(), 'Foguete', 'the arrows move through what the search found');
+    // A key with a modifier, or one that composes a character, stays with the field: Shift and an arrow selects text.
+    await page.keyboard.press('Shift+ArrowLeft');
+    assert.equal(await activeEmoji(), 'Foguete');
+    assert.equal(await page.evaluate(() => { const field = document.activeElement; return field.selectionEnd - field.selectionStart; }), 1);
+    await page.keyboard.press('Shift+Enter');
+    await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })));
+    assert.equal(await rocket.count(), 0, 'neither picks an emoji');
+    await page.keyboard.press('End');
     await page.keyboard.press('Enter');
     await rocket.waitFor();
     await rocket.click();
