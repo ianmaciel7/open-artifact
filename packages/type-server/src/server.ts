@@ -601,6 +601,18 @@ class OpenArtifacts {
    * `releaseView` in the daemon's `release-guard.ts`): every page is served as a share-link viewer's, so it cannot write.
    */
   readOnly = false;
+  /**
+   * The daemon's `read_only` answers (#381): how many were asked, how many are still in flight, and the newest asked
+   * whose answer (a failure too) was applied. `readOnlyKnown`: the daemon has answered for this artifact at least once,
+   * so a later "not found" is no longer read as an artifact opened by the CLI. `readOnlyState`: what the newest applied
+   * answer left: `none` (never the daemon's: opened by the CLI, or nothing asked yet), `answered`, or `failed` (could
+   * not be asked: a write is refused until an answer comes).
+   */
+  readOnlyAsked = 0;
+  readOnlyApplied = 0;
+  readOnlyInFlight = 0;
+  readOnlyKnown = false;
+  readOnlyState: 'none' | 'answered' | 'failed' = 'none';
   /** Hosted idle close: when it closes, unless a page or a request comes first. */
   idleTimer: NodeJS.Timeout | null = null;
 
@@ -938,6 +950,8 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       run: (task) => artifact.run(task),
       notify: (event) => emit(artifact, 'history', event),
       apply: async (files, docs, who) => {
+        // A page's restore is a design system write too: checked again at its turn in the queue (#381).
+        if (!hosting && artifact.type === 'design-system') assertDesignSystemWritable(artifact);
         const author = who.id === viewer.id ? 'owner' : `guest:${who.name}`;
         const paths = Object.keys(files);
         for (let i = 0; i < paths.length; i += MAX_BATCH_FILES) {
@@ -1261,20 +1275,79 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     return { id, type, url: pageUrl(artifact, shell), pageUrl: pageUrl(artifact) };
   };
 
-  /** Asks the daemon whether the artifact is read-only here; a page already open with a writer's role reconnects. */
-  const refreshReadOnly = async (artifact: OpenArtifacts): Promise<void> => {
+  /**
+   * Asks the daemon whether the artifact is read-only here; a page already open with a writer's role reconnects.
+   * Returns the state the newest applied answer left ({@link OpenArtifacts.readOnlyState}): `none`: nothing to ask (no
+   * daemon, or an artifact the daemon never knew: opened by the CLI, only when no other query is still in flight).
+   * `failed`: the daemon could not answer, answered `not_found` while another query was still in flight before the
+   * artifact was known, or no longer knows an artifact it answered for before; the read-only flag is kept as it was
+   * and a write is refused. Answers can overlap (#381): every answer, a failure too, claims its place in order, and one
+   * older than the newest applied is dropped, so a late "writable" undoes neither a newer "read-only" nor a newer
+   * failure.
+   */
+  const refreshReadOnly = async (artifact: OpenArtifacts): Promise<'answered' | 'none' | 'failed'> => {
     const api = daemon as { artifact?: (id: string) => Promise<{ read_only?: boolean }> } | null;
-    if (!api?.artifact) return;
-    const was = artifact.readOnly;
+    if (!api?.artifact) return 'none';
+    const asked = ++artifact.readOnlyAsked;
+    artifact.readOnlyInFlight++;
+    let readOnly: boolean | undefined;
+    let outcome: 'answered' | 'none' | 'failed';
     try {
-      artifact.readOnly = (await api.artifact(artifact.id)).read_only === true;
+      readOnly = (await api.artifact(artifact.id)).read_only === true;
+      outcome = 'answered';
+      artifact.readOnlyKnown = true;
     } catch (error) {
-      // Not the daemon's (opened by the CLI): nothing to say. Anything else: kept as it was.
-      if ((error as { code?: unknown })?.code !== 'not_found') log(`release ${artifact.id}: ${error instanceof Error ? error.message : String(error)}`);
-      return;
+      // Never the daemon's (opened by the CLI): nothing to say, only when no other query is still in flight that
+      // could confirm the daemon knows it. Not found after it answered for it, while another query is in flight, or
+      // anything else: it cannot be asked now.
+      const notFound = (error as { code?: unknown })?.code === 'not_found';
+      outcome = notFound && !artifact.readOnlyKnown && artifact.readOnlyInFlight === 1 ? 'none' : 'failed';
+      if (outcome === 'failed') log(`release ${artifact.id}: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      artifact.readOnlyInFlight--;
     }
+    if (asked < artifact.readOnlyApplied) {
+      // Dropped. An older answer that shows the daemon knows it still means a newer "not found" was no CLI's.
+      if (artifact.readOnlyKnown && artifact.readOnlyState === 'none') artifact.readOnlyState = 'failed';
+      return artifact.readOnlyState;
+    }
+    artifact.readOnlyApplied = asked;
+    artifact.readOnlyState = outcome;
+    if (readOnly === undefined) return outcome;
+    const was = artifact.readOnly;
+    artifact.readOnly = readOnly;
     if (artifact.readOnly && !was) for (const client of [...artifact.clients.values()]) if (client.viewer.role !== 'viewer') client.end();
+    return outcome;
   };
+
+  /**
+   * Whether a page request writes a design system (#73): the design's copy of an installed system
+   * (`_api/design/system-copy`, its status and its sync), or anything a Design System's page sends that is not a GET.
+   * Such a request asks the daemon again ({@link refreshReadOnly}) before it is let through, so an artifact that turned
+   * read-only while its page was open is refused at once, as a viewer's write is; reads keep the role read at open.
+   */
+  const writesDesignSystem = (artifact: OpenArtifacts, route: string, method: string): boolean =>
+    method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && (route === API.systemCopy || artifact.type === 'design-system');
+
+  /** Fails closed when a design system artifact is read-only or the newest daemon check failed (#381). */
+  const assertDesignSystemWritable = (artifact: OpenArtifacts): void => {
+    if (artifact.readOnly)
+      throw new HttpError(403, 'not_writer', 'This artifact turned read-only (a newer Open Artifacts wrote it), so it cannot be written here.');
+    if (artifact.readOnlyState === 'failed') throw unavailableToWrite();
+  };
+
+  /**
+   * The write boundary of a design system write (#381): checked again just before it writes, after any wait in the
+   * artifact's queue or for its body, since a newer answer may have made the artifact read-only meanwhile.
+   */
+  const assertWritesNow = (artifact: OpenArtifacts, route: string, method: string, who: Viewer): void => {
+    if (who.role === 'viewer' || hosting || !writesDesignSystem(artifact, route, method)) return;
+    assertDesignSystemWritable(artifact);
+  };
+
+  /** A daemon's artifact whose state cannot be asked now: a write is refused, not let through on a state read earlier. */
+  const unavailableToWrite = (): HttpError =>
+    new HttpError(503, 'unavailable', 'Open Artifacts could not check whether this artifact may still be written, so nothing was saved. Try again in a moment.', { retryable: true });
 
   /** Who a local request is: the owner over loopback or a guest by their cookie; a read-only artifact's are viewers. */
   const localViewerOf = (artifact: OpenArtifacts, req: IncomingMessage): Viewer | null => {
@@ -1560,6 +1633,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         // A sync copies only the changes the owner was shown, from the folder shown (`status` names them in its token).
         if (action === 'sync' && (typeof confirmed !== 'string' || !confirmed)) throw new HttpError(409, 'conflict', 'Check the source first: a sync names the changes it was shown.');
         const [diff, token] = await artifact.run(async () => {
+          assertWritesNow(artifact, route, method, who);
           try {
             const [result] = syncSystems(artifact.root, 'design', { namespace, check: action === 'status', ...(action === 'sync' ? { sourceToken: confirmed as string } : {}) });
             // The token of what a sync would do now, taken in the same lock as the comparison it describes.
@@ -1613,6 +1687,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         if (method !== 'POST') throw new HttpError(405, 'invalid', 'POST only.');
         const body = await readJson<PublishRequest>(req, 64 * 1024 * 1024);
         const hashes = await artifact.run(async () => {
+          assertWritesNow(artifact, route, method, who);
           const written = await artifact.store.publish(body.files);
           // Record our own write so the watcher does not report it back.
           for (const [path, hash] of Object.entries(written)) {
@@ -1639,6 +1714,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         const type = declared && declared !== 'application/octet-stream' ? declared : mimeOf(name);
         const bytes = await readBody(req, artifact.type === 'design-system' ? systemUploadLimit(name, type) : uploadLimitOf(artifact.type, hosting !== null));
         if (!bytes.length) throw new HttpError(400, 'invalid', 'Empty upload.');
+        assertWritesNow(artifact, route, method, who);
         const blob = await artifact.store.putBlob(bytes, type);
         return sendJson(res, 200, { id: blob.id, url: `${BLOB_PREFIX}${blob.id}`, sizeBytes: blob.size, contentType: blob.contentType });
       }
@@ -2759,7 +2835,17 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       const kept = artifact.history?.treeFile(rel);
       if (kept) return sendProjectFile(kept.path, kept.bytes, kept.sha256, { 'cache-control': 'no-store' });
     }
-    if (rel.startsWith('_api/')) return handleApi(artifact, rel, req, res, url, who);
+    if (rel.startsWith('_api/')) {
+      // A design system write: the role again, from the daemon's answer now (not the one read at open).
+      if (!hosting && !snapshot && writesDesignSystem(artifact, rel, req.method ?? 'GET')) {
+        // A daemon's artifact whose state cannot be asked now: refused, not let through on the state read earlier.
+        if ((await refreshReadOnly(artifact)) === 'failed') throw unavailableToWrite();
+        const now = localViewerOf(artifact, req);
+        if (!now) return sharing.denied(req, res, false, frameAncestors);
+        who = now;
+      }
+      return handleApi(artifact, rel, req, res, url, who);
+    }
 
     if (rest[rest.length - 1] === 'support.js') return serveFile(res, resolve(options.assetsDir, 'support.js'));
 

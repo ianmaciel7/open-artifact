@@ -498,7 +498,8 @@ export class FrameSite extends FrameCore implements Site {
 
   /** A snapshot's viewer reads only: every other call is refused before the core runs it. */
   override async capability(cap: string, method: string, a: Record<string, unknown>, client: string, viewer: FrameViewer, forShell = false): Promise<unknown> {
-    if (isSnapshotViewer(viewer) && !SNAPSHOT_READS.has(`${cap}.${method}`) && !this.stubs[cap] && this.grantsFor(viewer).includes(cap)) {
+    const reaches = this.grantsFor(viewer).includes(cap) || (cap === 'comments' && forShell);
+    if (isSnapshotViewer(viewer) && !SNAPSHOT_READS.has(`${cap}.${method}`) && !this.stubs[cap] && reaches) {
       throw snapshotRefusal(cap);
     }
     return super.capability(cap, method, a, client, viewer, forShell);

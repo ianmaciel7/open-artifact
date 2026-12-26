@@ -101,7 +101,7 @@
      "capabilities": {
       "type": "object",
       "additionalProperties": true,
-      "description": "publish, page artifacts only: the runtime capabilities the page may use, as {\"db\": true, \"assets\": true, ...}. Omitted: kept; {}: none; otherwise the whole set. With url it may be given without files."
+      "description": "publish, page artifacts only: the runtime capabilities the page may use, as {\"db\": true, \"assets\": true, ...}. Omitted: kept; {}: none; otherwise the whole set. With url it may be given without files. People can comment on every page by default: \"comments\": false takes the Comments button away, true also gives the page's script the threads."
      },
      "open": {
       "type": "string",

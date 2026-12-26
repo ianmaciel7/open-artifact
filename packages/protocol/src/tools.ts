@@ -243,7 +243,8 @@ export interface ArtifactArgs {
   /**
    * publish, `page` artifacts only: the runtime capabilities the page may use, as `{name: true | config}`. Omitted: kept
    * as they are; `{}`: none (only `artifact` and `permissions` remain); otherwise the whole set. Kept in the record and in
-   * `.artifact.json`, never in the page, so a page cannot grant itself more.
+   * `.artifact.json`, never in the page, so a page cannot grant itself more. People comment on the page whatever is
+   * declared, unless `comments` is `false`; `comments: true` also lets the page's own script use the threads.
    */
   capabilities?: Record<string, unknown>;
   /**
@@ -513,7 +514,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
       type: 'object',
       additionalProperties: true,
       description:
-        'publish, page artifacts only: the runtime capabilities the page may use, as {"db": true, "assets": true, ...}. Omitted: kept; {}: none; otherwise the whole set. With url it may be given without files.',
+        'publish, page artifacts only: the runtime capabilities the page may use, as {"db": true, "assets": true, ...}. Omitted: kept; {}: none; otherwise the whole set. With url it may be given without files. People can comment on every page by default: "comments": false takes the Comments button away, true also gives the page\'s script the threads.',
     },
     open: {
       type: 'string',

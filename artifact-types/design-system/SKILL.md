@@ -154,7 +154,10 @@ a second one.
 2. Write every file at its path, `<root>/project/<its path>`; never paste base64 or file bodies into the
    conversation. Copy each image (SVG too), video and PDF to `project/assets/<Group>/` and each font to
    `project/fonts/` with `cp` (or `open-artifacts upload --group` it and put its record in the index's
-   `assetGroups`); the rest are files (the whole bundle when a component is added). One you make yourself (an SVG
+   `assetGroups`). A WOFF2 font's licence cannot be read: ask the person to confirm it lets the font be used and
+   embedded, and only after their yes add both `"licenseConfirmed": true` and `"licenseConfirmedSha256"` (the file's
+   lowercase hex SHA-256) to its `type.fonts` entry (no yes: leave the font out); `check` reports a WOFF2 face without
+   a matching hash-bound confirmation (or an unreadable file header/hash) as an error. The rest are files (the whole bundle when a component is added). One you make yourself (an SVG
    mark you draw) is a file you write; to upload it instead, draft it in `<root>/src/`, never under `project/` (a
    file at `project/assets/<Group>/<file>` and a record of the same name would both claim that tile).
 3. The index LAST: an index already there (`open-artifacts open` writes one) is read again right before, and keeps its

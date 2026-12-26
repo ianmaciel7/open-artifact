@@ -119,6 +119,8 @@ test('without pages (one origin for both, or no frame type in the build) a page 
     assert.equal(site.typeInfo('page'), null);
     const answer = await site.fetch(new Request(`http://${host}/`), { waitUntil: () => undefined });
     assert.equal(answer.status, 421, host);
+    assert.equal(answer.headers.get('x-content-type-options'), 'nosniff', host);
+    assert.equal(answer.headers.get('referrer-policy'), 'same-origin', host);
     assert.equal(sent.length, 0);
   }
 });

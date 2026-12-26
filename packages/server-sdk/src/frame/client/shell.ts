@@ -232,7 +232,12 @@ type Any = any;
     toPage({ __frame_cap_rewired: true, caps: m.caps.map((c) => (c === 'artifact' ? 'self' : c)).concat(m.caps.includes('artifact') ? ['artifact'] : []), brokerGen: gen });
     try {
       const r = await fetch(api('session'), { credentials: 'same-origin' });
-      if (r.ok) session = (await r.json()) as FrameSession;
+      if (r.ok) {
+        const next = (await r.json()) as FrameSession;
+        const switched = !!session?.comments?.available !== !!next.comments?.available;
+        session = next;
+        if (switched) commentsSwitched();
+      }
     } catch {
       // keep the old one
     }
@@ -538,7 +543,7 @@ type Any = any;
     }
     if (m.__frame_comments_request === true) return commentsRequest(m);
     if (m.__open_artifacts_comments_placed === true) {
-      if (session?.grants.includes('comments')) onPlaced(m.map);
+      if (session?.comments?.available) onPlaced(m.map);
       return;
     }
     if (m.__frame_escape === true) return onEscape();
@@ -612,8 +617,9 @@ type Any = any;
   }
   function toggleCommentsByKey(fromPage: boolean): void {
     if (!session?.comments?.available && !devShown()) return;
-    // A page without comments of its own has the Dev panel's.
-    const own = !!session?.comments?.available;
+    // The Dev panel's owner keeps the key for the panel's comments, unless the page declares `comments` of its own (or
+    // comment mode is on, which the key then leaves).
+    const own = !!session?.comments?.available && (comments.on || !devShown() || session.grants.includes('comments'));
     const on = own ? !comments.on : !notes.on;
     if (own) setMode(on);
     else setNoting(on);
@@ -681,6 +687,11 @@ type Any = any;
     // Usage telemetry the type pages send on their own: nothing to report it to locally, so it is dropped quietly.
     if (capName === 'analytics') return reply({ result: null });
     if (session && !session.grants.includes(capName) && !(capName in session.stubs)) {
+      // The person's click in comment mode, on a page that declares no `comments`: the runtime names the element and
+      // this shell's composer opens there. Only that, and only while the person has the mode on.
+      if (capName === 'comments' && m.method === 'compose' && a.click === true && comments.on && session.comments?.available) {
+        return reply({ result: commentsUi('compose', { anchor: a.anchor, at: a.at, label: a.label, detail: a.detail, click: true }) });
+      }
       return reply({ error: { code: 'not_granted', message: `${capName}: ${UNDECLARED_MESSAGE}` } });
     }
     // A stubbed `sample` goes the usual way below, to its one error.
@@ -1688,6 +1699,8 @@ type Any = any;
     threads: [] as PageThread[],
     /** The threads were listed at least once. */
     listed: false,
+    /** Bumped on every capability switch and thread-list fetch so stale responses are dropped. */
+    refreshSeq: 0,
     /** The page registered custom anchors (`customAnchors`). */
     custom: false,
     /** …and wants its pins drawn outside comment mode too (`pinsOutsideMode`). */
@@ -1764,9 +1777,38 @@ type Any = any;
     toPage({ __frame_comments: true, offered: available, available, showsList: available, on: comments.on, listOpen: comments.listOpen, count: comments.count });
   }
 
+  /**
+   * The artifact's Comments were turned off, or on again, while it is open here. Off: comment mode, the list and the
+   * card end, so the page has its clicks back, and nothing read before is kept (the threads first: closing a card hands
+   * the page the pins again). On: the threads are read.
+   */
+  function commentsSwitched(): void {
+    comments.refreshSeq += 1;
+    const available = !!session?.comments?.available;
+    if (!available) {
+      comments.threads = [];
+      comments.listed = false;
+      comments.count = 0;
+      setMode(false);
+      setList(false);
+      closeCard();
+      moves.clear();
+      setPlaced({});
+      views?.setThreads([]);
+      pushThreads();
+    }
+    // The views' own Comments button, where no bar has one.
+    if (views) $('comments-ui').hidden = !available;
+    else if (available && !outer) ui();
+    sendCommentsState();
+    sendReport();
+    if (available) void refreshThreads();
+  }
+
   function setMode(on: boolean): void {
-    if (!session?.comments?.available) return;
     on = !!on;
+    // Always off when asked: a page must not stay in a mode nobody can leave.
+    if (on && !session?.comments?.available) return;
     if (on === comments.on) return;
     // One of the two takes the page's clicks at a time.
     if (on) {
@@ -1786,7 +1828,7 @@ type Any = any;
   }
 
   function setList(open: boolean): void {
-    if (comments.listOpen === !!open) return;
+    if (comments.listOpen === !!open || (open && !session?.comments?.available)) return;
     const views = open ? needUi() : ui();
     if (open && !views) return;
     comments.listOpen = !!open;
@@ -1828,14 +1870,18 @@ type Any = any;
 
   async function refreshThreads(): Promise<void> {
     if (!session?.comments?.available) return;
+    const seq = ++comments.refreshSeq;
+    let nextThreads: PageThread[];
     try {
       const r = await cap('comments', 'list', { all: true }, true);
-      comments.threads = r.threads || [];
-      comments.listed = true;
+      // Stale (superseded by a newer read or capability switch) or turned off while the list was on its way.
+      if (seq !== comments.refreshSeq || !session?.comments?.available) return;
+      nextThreads = r.threads || [];
     } catch {
       return;
     }
-    
+    comments.threads = nextThreads;
+    comments.listed = true;
     setCount(comments.threads.reduce((n, t) => (t.resolved ? n : n + (t.messages?.length || 0)), 0));
     if (comments.threads.length) ui()?.setThreads(comments.threads);
     else views?.setThreads(comments.threads);
@@ -1936,6 +1982,12 @@ type Any = any;
   /** A comment for the agent: a page that takes it itself (onSendToAgent) says so; otherwise the server wakes the agent. */
   /** `own`: from the shell's comments UI (see {@link cap}); a page's call returns what the page may see. */
   async function sendToAgent(a: Record<string, unknown>, own = false): Promise<unknown> {
+    // A page that declares no `comments` has no listener to ask, and is not shown what the person wrote.
+    if (!session?.grants.includes('comments')) {
+      const out = await cap('comments', 'sendToAgent', a, own);
+      void refreshThreads();
+      return out;
+    }
     const ticket = randomId(10);
     const asked = new Promise<Any>((resolve) => {
       let timer = setTimeout(() => {

@@ -124,8 +124,11 @@ Capabilities are never written in the page. You declare them with the `capabilit
 | `capabilities` | Means |
 | --- | --- |
 | left out | Keep the current declaration. |
-| `{}` | Declare none: the page keeps only `artifact` and `permissions`. |
+| `{}` | Declare none: the page keeps only `artifact` and `permissions`. People can still comment on it. |
 | `{"db": true, "assets": true}` | This is the whole set from now on (it replaces the previous one). |
+
+People can comment on every page: the Comments button is there without declaring anything. Declare `"comments": true`
+only when the page's own script uses the threads, and `"comments": false` only when the person wants no comments.
 
 A value is `true` or an object of options. Open views reload with the new set. The declaration lives in the
 artifact's record and its `.artifact.json`; a page cannot change it, not even by replacing its own `index.html`.
@@ -188,7 +191,7 @@ What each capability does here, and what does not work on this computer, is in
 - `<root>/db/`: the page's database (`db`), one JSON file per document. Read and write it with `ArtifactData`, or
   from the page; do not edit it by hand while the page is open.
 - `<root>/_blobs/`: files people upload through `assets`.
-- `<root>/comments.json`: comment threads (`comments`); answer them with `ArtifactComments`.
+- `<root>/comments.json`: the comment threads people leave on the page; answer them with `ArtifactComments`.
 - `<root>/_tasks.json`: the artifact's tasks and their history, written only by the server. Read and change them with
   `ArtifactComments` (`task_list`, `task_create`, `task_comment`, `task_finish`, `task_reopen`).
 - `.artifact.json`, names starting with `.` or `_`, `db/`, `history/` and `comments.json` belong to Open Artifacts:
@@ -202,7 +205,7 @@ What each capability does here, and what does not work on this computer, is in
 
 - Do not use Alt+I as a shortcut of the page: it is reserved on every page (it turns on inspect mode, which shows the
   person each element's name, size and distances), and outside a text field the page never receives it. Alt+C is
-  reserved the same way when the page declares `comments`. While the person inspects, G and Esc outside a text field
+  reserved the same way (comment mode) unless the page declares `comments: false`. While the person inspects, G and Esc outside a text field
   are taken too; a page that handles Esc itself calls `preventDefault()`.
 - One self-contained document. Inline your CSS and scripts, or put them in files beside it. Scripts and fonts from a
   CDN may not load: the page runs on its own origin, a site that hosts it loads them only from the CDNs its operator
