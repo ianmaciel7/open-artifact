@@ -19,8 +19,8 @@
  * artifact there with what is in the box (`move`). So a request is never stuck with a session that is gone.
  */
 
-import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, ImagePlus, MoreHorizontal, Link2, Pencil, Pin, PinOff, Send, SmilePlus, Trash2, Users, X } from 'lucide-react';
-import { Fragment, useEffect, useId, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
+import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, ImagePlus, MoreHorizontal, Link2, Pencil, Pin, PinOff, Plus, Send, SmilePlus, Trash2, Users, X } from 'lucide-react';
+import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
 import { Button, IconButton, Menu, MenuItem, cn, isComposingKey } from '@openartifactsai/ui';
@@ -46,6 +46,8 @@ type RosterOptions = {
   wake_routes?: string[];
   candidates: Array<{ ref: string; label: string; created_at: string }>;
 };
+
+const ChatEmojiPicker = lazy(() => import('./ChatEmojiPicker.tsx'));
 
 const ALIAS = /^[a-z][a-z0-9_-]{0,31}$/i;
 const FIELD = 'mt-1 block h-7 w-full min-w-0 rounded-control border border-line bg-surface px-2 text-xs text-fg outline-none focus:border-accent';
@@ -387,6 +389,7 @@ export function AskPane() {
   const [reload, setReload] = useState(0);
   /** The participants section under the head is open. */
   const [people, setPeople] = useState(false);
+  const [allEmoji, setAllEmoji] = useState(false);
   /** The host answered that the owner is no participant yet: the artifact has no directed chat (not: still loading, or the read failed). */
   const [chatOff, setChatOff] = useState(false);
   /** Directed messages first shown in this pane: they keep their "new" mark after they are marked as received. */
@@ -533,6 +536,7 @@ export function AskPane() {
       .then(() => { setChatStatus('Mensagem apagada.'); setReload((n) => n + 1); }, () => setChatStatus('Não foi possível apagar. Tente de novo.'));
   };
   const [rowMenu, setRowMenu] = useState<{ message: ChatMessage; x: number; y: number } | null>(null);
+  useEffect(() => { if (!rowMenu) setAllEmoji(false); }, [rowMenu]);
   const aliasOf = (id: string): string | undefined => roster?.participants.find((p) => p.id === id)?.alias;
   /** Starts (or adds) a mention of one participant in the box. */
   const mention = (alias: string): void => {
@@ -767,15 +771,13 @@ export function AskPane() {
               aria-pressed={!!rowMenu.message.reactions?.some((r) => r.emoji === emoji && r.by.includes(roster?.self ?? ''))}
               onClick={() => { react(rowMenu.message, emoji); setRowMenu(null); }}
               className="grid size-8 place-items-center rounded-control text-base transition-transform duration-100 hover:bg-hover hover:scale-110 active:scale-95 aria-pressed:bg-accent/10 focus-visible:outline-2 focus-visible:outline-accent">{emoji}</button>)}
-            {/* Any other emoji: typed or picked with the system's own emoji keyboard. */}
-            <input aria-label="Outro emoji" placeholder="+" maxLength={16} inputMode="text" autoComplete="off"
-              onKeyDown={(event) => event.stopPropagation()}
-              onChange={(event) => {
-                const emoji = oneEmoji(event.target.value);
-                if (emoji) { react(rowMenu.message, emoji); setRowMenu(null); }
-              }}
-              className="size-8 rounded-control border border-line bg-surface-2 text-center text-base text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none" />
+            <button type="button" aria-label="Mais emojis" aria-expanded={allEmoji} onClick={() => setAllEmoji((open) => !open)}
+              className="grid size-8 place-items-center rounded-control border border-line bg-surface-2 text-fg-muted transition-colors duration-100 hover:bg-hover aria-expanded:border-accent aria-expanded:text-fg focus-visible:outline-2 focus-visible:outline-accent"><Plus aria-hidden className="size-4" /></button>
           </div> : null}
+          {/* Every emoji, with search: loaded the first time someone asks for it. */}
+          {rowMenu && allEmoji ? <Suspense fallback={<div className="grid h-64 w-[17.5rem] max-w-full place-items-center border-t border-line text-xs text-fg-muted">Carregando…</div>}>
+            <ChatEmojiPicker onPick={(emoji) => { const picked = oneEmoji(emoji); if (picked) react(rowMenu.message, picked); setRowMenu(null); }} />
+          </Suspense> : null}
           {rowMenu && rowMenu.message.sender_id !== roster?.self && roster?.participants.some((p) => p.id === rowMenu.message.sender_id)
             ? <MenuItem icon={<CornerUpLeft className="size-4" />} disabled={busy} onSelect={() => startReply(rowMenu.message)}>Responder</MenuItem> : null}
           {rowMenu && rowMenu.message.sender_id !== roster?.self && aliasOf(rowMenu.message.sender_id)

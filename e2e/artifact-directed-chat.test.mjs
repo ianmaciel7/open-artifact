@@ -191,9 +191,11 @@ test('existing Ask pane sends, receives and marks as received through the real S
     assert.equal((await call(claude, { action: 'history' })).items.find((m) => m.text.includes('Recebido na mesma conversa')).reactions[0].emoji, '👍');
     await chip.click();
     await chip.waitFor({ state: 'hidden' });
-    // Any other emoji goes through the box at the end of the row.
+    // Any other emoji: the button at the end of the row opens every emoji, with search.
     await mine.click({ button: 'right' });
-    await page.getByRole('textbox', { name: 'Outro emoji' }).fill('🚀');
+    await page.getByRole('button', { name: 'Mais emojis' }).click();
+    await page.getByRole('searchbox', { name: 'Buscar emoji' }).fill('foguete');
+    await page.getByRole('gridcell', { name: 'Foguete', exact: true }).click();
     const rocket = mine.getByRole('button', { name: /^🚀 1: Você/ });
     await rocket.click();
     await rocket.waitFor({ state: 'hidden' });

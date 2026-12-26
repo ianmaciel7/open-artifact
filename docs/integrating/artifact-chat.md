@@ -79,7 +79,10 @@ can send it.
 ### Reactions, editing and deleting
 
 A right-click on a directed message (or its **React** or **more** button)
-offers six quick reactions; a reaction under a message shows how many chose it
+offers six quick reactions and a **+** button that opens every emoji with a
+search box (the Frimousse picker over Emojibase's Portuguese data, both MIT,
+shipped in the bundle and loaded on first use, so nothing is asked of another
+site); a reaction under a message shows how many chose it
 and toggles yours on a click. On their own message the owner also gets
 **Edit**, which puts its words back in the message box, and **Delete**, which
 asks once before it acts. An edited message is marked as edited; a deleted one
