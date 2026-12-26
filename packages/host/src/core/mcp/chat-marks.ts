@@ -8,10 +8,12 @@ import type { SqlDriver } from '../types.ts';
 
 /** Different emoji one message can carry. */
 export const CHAT_REACTIONS_PER_MESSAGE = 20;
+/** Messages one artifact's chat can keep pinned. */
+export const CHAT_PINS_PER_ARTIFACT = 20;
 const invalid = (message: string) => httpError('invalid_argument', message, { status: 400 });
 const notVisible = () => httpError('not_found', 'No directed chat message is visible to this participant.', { status: 404 });
 
-export type ChatMarks = { reactions?: { emoji: string; by: string[] }[]; edited_at?: string; deleted_at?: string };
+export type ChatMarks = { reactions?: { emoji: string; by: string[] }[]; edited_at?: string; deleted_at?: string; pinned_at?: string; pinned_by?: string };
 
 /** One emoji, possibly made of several code points (a flag, a skin tone, a joined family); never text. */
 export function chatEmoji(value: unknown): string {
@@ -79,11 +81,33 @@ export async function deleteChatMessage(driver: SqlDriver, artifactId: string, a
   const at = now().toISOString();
   await driver.batch([
     { sql: "UPDATE artifact_chat_messages SET text = '' WHERE id = ? AND artifact_id = ? AND sender_id = ?", params: [id, artifactId, actor] },
-    { sql: 'INSERT INTO artifact_chat_marks (message_id, deleted_at) VALUES (?, ?) ON CONFLICT (message_id) DO UPDATE SET deleted_at = excluded.deleted_at', params: [id, at] },
+    { sql: 'INSERT INTO artifact_chat_marks (message_id, deleted_at) VALUES (?, ?) ON CONFLICT (message_id) DO UPDATE SET deleted_at = excluded.deleted_at, pinned_at = NULL, pinned_by = NULL', params: [id, at] },
     { sql: 'DELETE FROM artifact_chat_images WHERE artifact_id = ? AND message_id = ?', params: [artifactId, id] },
     { sql: 'DELETE FROM artifact_chat_reactions WHERE message_id = ?', params: [id] },
   ]);
   return { message_id: id, deleted_at: at };
+}
+
+/**
+ * Pins a message for the people who can see it, or unpins it with `remove: true`. Anyone in the message may do
+ * either; pinning what is pinned keeps who pinned it first.
+ */
+export async function pinChatMessage(driver: SqlDriver, artifactId: string, actor: string, args: Record<string, unknown>, now: () => Date): Promise<Record<string, unknown>> {
+  const id = messageId(args.message_id);
+  const message = await visible(driver, artifactId, actor, id);
+  if (args.remove === true) {
+    await driver.run('UPDATE artifact_chat_marks SET pinned_at = NULL, pinned_by = NULL WHERE message_id = ?', [id]);
+    return { message_id: id, pinned: false };
+  }
+  if (message.deleted_at) throw invalid('A deleted message cannot be pinned.');
+  const pinned = await driver.get<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM artifact_chat_marks k JOIN artifact_chat_messages m ON m.id = k.message_id WHERE m.artifact_id = ? AND k.pinned_at IS NOT NULL AND k.message_id <> ?',
+    [artifactId, id]);
+  if ((pinned?.n ?? 0) >= CHAT_PINS_PER_ARTIFACT) throw invalid('This chat has all the pinned messages it can keep. Unpin one first.');
+  await driver.run('INSERT INTO artifact_chat_marks (message_id, pinned_at, pinned_by) VALUES (?, ?, ?) ' +
+    'ON CONFLICT (message_id) DO UPDATE SET pinned_at = COALESCE(artifact_chat_marks.pinned_at, excluded.pinned_at), pinned_by = COALESCE(artifact_chat_marks.pinned_by, excluded.pinned_by)',
+    [id, now().toISOString(), actor]);
+  return { message_id: id, pinned: true };
 }
 
 /** Reactions, edit and deletion times of the given messages; a message with none has no entry. */
@@ -92,11 +116,12 @@ export async function chatMarksOf(driver: SqlDriver, ids: string[]): Promise<Map
   if (!ids.length) return out;
   const marks = ids.map(() => '?').join(', ');
   const entry = (id: string): ChatMarks => { let m = out.get(id); if (!m) out.set(id, m = {}); return m; };
-  for (const row of await driver.all<{ message_id: string; edited_at: string | null; deleted_at: string | null }>(
-    'SELECT message_id, edited_at, deleted_at FROM artifact_chat_marks WHERE message_id IN (' + marks + ')', ids)) {
+  for (const row of await driver.all<{ message_id: string; edited_at: string | null; deleted_at: string | null; pinned_at: string | null; pinned_by: string | null }>(
+    'SELECT message_id, edited_at, deleted_at, pinned_at, pinned_by FROM artifact_chat_marks WHERE message_id IN (' + marks + ')', ids)) {
     const m = entry(row.message_id);
     if (row.edited_at) m.edited_at = row.edited_at;
     if (row.deleted_at) m.deleted_at = row.deleted_at;
+    if (row.pinned_at) { m.pinned_at = row.pinned_at; if (row.pinned_by) m.pinned_by = row.pinned_by; }
   }
   for (const row of await driver.all<{ message_id: string; emoji: string; participant_id: string }>(
     'SELECT message_id, emoji, participant_id FROM artifact_chat_reactions WHERE message_id IN (' + marks + ') ORDER BY created_at, rowid', ids)) {

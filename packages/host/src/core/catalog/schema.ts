@@ -574,10 +574,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 32,
     name: 'artifact-chat-marks',
     // What happens to a directed message after it is sent (`mcp/chat-marks.ts`): one row per reaction, and one row
-    // per edited or deleted message. New tables: an earlier release does not know them and leaves them alone.
+    // per edited, deleted or pinned message. New tables: an earlier release does not know them and leaves them alone.
     statements: [
       'CREATE TABLE artifact_chat_reactions (message_id TEXT NOT NULL, participant_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (message_id, participant_id, emoji))',
-      'CREATE TABLE artifact_chat_marks (message_id TEXT PRIMARY KEY, edited_at TEXT, deleted_at TEXT)',
+      'CREATE TABLE artifact_chat_marks (message_id TEXT PRIMARY KEY, edited_at TEXT, deleted_at TEXT, pinned_at TEXT, pinned_by TEXT)',
     ],
   },
 ];

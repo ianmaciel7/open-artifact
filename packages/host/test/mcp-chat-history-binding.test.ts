@@ -16,7 +16,7 @@ function fixture(empty = false) {
     CREATE TABLE artifact_chat_deliveries (message_id TEXT NOT NULL, recipient_id TEXT NOT NULL, ack_at TEXT, PRIMARY KEY (message_id, recipient_id));
     CREATE TABLE artifact_chat_images (id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, sender_id TEXT NOT NULL, message_id TEXT, type TEXT NOT NULL, bytes INTEGER NOT NULL, width INTEGER, height INTEGER, data TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE artifact_chat_reactions (message_id TEXT NOT NULL, participant_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (message_id, participant_id, emoji));
-    CREATE TABLE artifact_chat_marks (message_id TEXT PRIMARY KEY, edited_at TEXT, deleted_at TEXT);
+    CREATE TABLE artifact_chat_marks (message_id TEXT PRIMARY KEY, edited_at TEXT, deleted_at TEXT, pinned_at TEXT, pinned_by TEXT);
     INSERT INTO agent_tokens VALUES ('g','u',NULL),('new-g','u',NULL),('other-g','u',NULL);
     INSERT INTO artifact_chat_members VALUES
       ('a','owner','Owner','Owner','u','','',NULL),('a','agent','Agent','Agent','u','c','g',NULL),

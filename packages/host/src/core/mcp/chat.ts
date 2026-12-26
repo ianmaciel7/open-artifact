@@ -4,7 +4,7 @@ import { randomId } from '../crypto.ts';
 import { httpError } from '../http.ts';
 import type { AgentPrincipal, SqlDriver } from '../types.ts';
 import type { McpStore } from './store.ts';
-import { chatMarksOf, deleteChatMessage, editChatMessage, reactToChatMessage } from './chat-marks.ts';
+import { chatMarksOf, deleteChatMessage, editChatMessage, pinChatMessage, reactToChatMessage } from './chat-marks.ts';
 import { assertSendableChatImages, attachChatImages, chatImageIds, chatImagesOf, dropChatImage, readChatImage, uploadChatImage } from './chat-images.ts';
 
 type Binding = ChatParticipant & { clientId: string; userId: string; grantId: string };
@@ -20,12 +20,12 @@ const notVisible = () => httpError('not_found', 'No directed chat message is vis
 
 export const artifactChatTool = {
   name: 'ArtifactChat',
-  description: 'Directed messages in an existing artifact chat. Requires an explicit owner-approved roster. A stored message is not yet delivered; pending reads are non-destructive. A message may carry up to 4 images: upload_image {data: base64 PNG, JPEG, WebP or GIF of at most 1 MiB} gives an image id, send {images: [ids]} attaches your own unsent uploads, history and pending list each message\'s images, and image {image_id} returns one as base64. After sending: react {message_id, emoji, remove?} adds or removes your reaction on a message you can see; edit {message_id, text} and delete {message_id} act on your own message only. history and pending carry reactions, edited_at and deleted_at.',
+  description: 'Directed messages in an existing artifact chat. Requires an explicit owner-approved roster. A stored message is not yet delivered; pending reads are non-destructive. A message may carry up to 4 images: upload_image {data: base64 PNG, JPEG, WebP or GIF of at most 1 MiB} gives an image id, send {images: [ids]} attaches your own unsent uploads, history and pending list each message\'s images, and image {image_id} returns one as base64. After sending: react {message_id, emoji, remove?} adds or removes your reaction on a message you can see; edit {message_id, text} and delete {message_id} act on your own message only. pin {message_id, remove?} pins or unpins a message you can see, for everyone in it. history and pending carry reactions, edited_at, deleted_at and pinned_at.',
   inputSchema: {
     type: 'object',
     required: ['action', 'url'],
     properties: {
-      action: { type: 'string', enum: ['participants', 'send', 'pending', 'ack', 'history', 'upload_image', 'image', 'drop_image', 'react', 'edit', 'delete'] },
+      action: { type: 'string', enum: ['participants', 'send', 'pending', 'ack', 'history', 'upload_image', 'image', 'drop_image', 'react', 'edit', 'delete', 'pin'] },
       url: { type: 'string' },
       to: { type: 'array', items: { type: 'string' }, maxItems: 16, description: 'Recipient aliases from participants (e.g. Claude or @Claude), not participant IDs. Use only the owner-approved roster.' },
       text: { type: 'string' },
@@ -35,14 +35,14 @@ export const artifactChatTool = {
       images: { type: 'array', items: { type: 'string' }, maxItems: 4, description: 'send: ids of your own unsent uploads.' },
       image_id: { type: 'string' },
       emoji: { type: 'string', description: 'react: one emoji.' },
-      remove: { type: 'boolean', description: 'react: take your reaction away.' },
+      remove: { type: 'boolean', description: 'react: take your reaction away. pin: unpin.' },
       data: { type: 'string', description: 'upload_image: the image bytes as base64.' },
       width: { type: 'integer' },
       height: { type: 'integer' },
     },
     additionalProperties: false,
   },
-  actions: { participants: 'read', history: 'read', pending: 'read', send: 'write', ack: 'write', upload_image: 'write', image: 'read', drop_image: 'write', react: 'write', edit: 'write', delete: 'write' },
+  actions: { participants: 'read', history: 'read', pending: 'read', send: 'write', ack: 'write', upload_image: 'write', image: 'read', drop_image: 'write', react: 'write', edit: 'write', delete: 'write', pin: 'write' },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 };
 
@@ -152,7 +152,8 @@ export async function directedChat(
   if (args.action === 'react') return reactToChatMessage(driver, artifactId, actor, args, now);
   if (args.action === 'edit') return editChatMessage(driver, artifactId, actor, args, now);
   if (args.action === 'delete') return deleteChatMessage(driver, artifactId, actor, args, now);
-  if (args.action !== 'send') throw invalid('Choose participants, send, pending, ack, history, upload_image, image, drop_image, react, edit or delete.');
+  if (args.action === 'pin') return pinChatMessage(driver, artifactId, actor, args, now);
+  if (args.action !== 'send') throw invalid('Choose participants, send, pending, ack, history, upload_image, image, drop_image, react, edit, delete or pin.');
   if (typeof args.request_id !== 'string' || !/^[a-z0-9_-]{8,96}$/i.test(args.request_id)) throw invalid('Supply a stable request_id.');
   if (!Array.isArray(args.to) || args.to.some((v) => typeof v !== 'string')) throw invalid('Select one or more recipients.');
   const selected = resolveChatRecipients(roster, actor, args.to as string[]);

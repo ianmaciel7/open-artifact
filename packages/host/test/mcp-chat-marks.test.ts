@@ -42,6 +42,16 @@ test('participants react to what they see; only the sender edits and deletes', a
     assert.deepEqual((await item()).reactions.map((r: any) => r.emoji), ['👍']);
     assert.deepEqual((await call(claude, { action: 'pending' })).deliveries[0].reactions.length, 1);
 
+    // Pin: anyone in the message, not an outsider; unpin by anyone in it; pinning twice keeps the first pinner.
+    assert.equal((await call(claude, { action: 'pin', message_id: sent.id })).pinned, true);
+    await api({ action: 'pin', message_id: sent.id });
+    assert.ok((await call(dot, { action: 'pin', message_id: sent.id })).error);
+    assert.equal((await item()).pinned_by, idOf('Claude'));
+    assert.ok((await item()).pinned_at);
+    await api({ action: 'pin', message_id: sent.id, remove: true });
+    assert.equal((await item()).pinned_at, undefined);
+    await api({ action: 'pin', message_id: sent.id });
+
     // Edit: the sender only; recipients read the new words and when they changed.
     assert.ok((await call(claude, { action: 'edit', message_id: sent.id, text: 'Não é minha' })).error);
     const edited = await api({ action: 'edit', message_id: sent.id, text: 'Segunda versão' });
@@ -61,6 +71,8 @@ test('participants react to what they see; only the sender edits and deletes', a
     assert.equal(after.text, '');
     assert.equal(after.deleted_at, gone.deleted_at);
     assert.equal(after.reactions, undefined);
+    assert.equal(after.pinned_at, undefined, 'a deleted message is unpinned');
+    assert.equal((await post({ action: 'pin', message_id: sent.id })).status, 400);
     assert.equal((await post({ action: 'edit', message_id: sent.id, text: 'De volta' })).status, 400);
     assert.equal((await post({ action: 'react', message_id: sent.id, emoji: '👍' })).status, 400);
 
