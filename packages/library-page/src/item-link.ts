@@ -34,6 +34,7 @@ export interface ItemLinkProps {
   /** Its address for a browser tab; none: a button. */
   href: string | null | undefined;
   className: string;
+  role?: 'menuitem';
   title?: string;
   'aria-label'?: string;
   'data-type'?: string;
@@ -56,7 +57,7 @@ export function ItemLink({ href, className, title, busy = false, disabled, onOpe
     if (act === 'select') onSelect!(event);
     else if (act === 'open') onOpen();
   };
-  const common = { className, title, 'aria-label': rest['aria-label'], 'aria-busy': busy, 'data-type': rest['data-type'], 'data-move-to': rest['data-move-to'], onClick };
+  const common = { className, title, role: rest.role, 'aria-label': rest['aria-label'], 'aria-busy': busy, 'data-type': rest['data-type'], 'data-move-to': rest['data-move-to'], onClick };
   if (!href) return createElement('button', { ...common, type: 'button', disabled }, children);
   return createElement(
     'a',

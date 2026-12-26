@@ -1054,6 +1054,67 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
     await new Promise(done => (ctx.server ? ctx.server.close(done) : done()));
   });
 
+  const more = '.oa-path .oa-crumb-link[aria-expanded]:not([aria-current])';
+  const first = '.oa-menu [role=menuitem]';
+  const drafts = '?folder=fld_path000004';
+  const loadDrafts = (suffix = '') => ctx.browser.load(ctx.url + drafts + suffix, {
+    ready: `${q(TITLE)}?.textContent === 'Drafts'`, ignore: IGNORE,
+  });
+
+  for (const gesture of ['Ctrl+click', 'middle click']) {
+    it(`folded path opens a new tab on ${gesture} and keeps the source folder`, T, async () => {
+      const page = await loadDrafts();
+      try {
+        await clickOn(page, more);
+        const address = ctx.url + '?folder=' + MINE;
+        assert.equal(await page.evaluate(`${q(first)}.href`), address);
+        assert.ok(!(await ctx.browser.tabs()).includes(address));
+        const [x, y] = await middle(page, first);
+        if (gesture === 'Ctrl+click') await page.click(x, y, { ctrl: true });
+        else await page.dragMouse([x, y], [x, y], { button: 'middle', steps: 1 });
+        const tab = await ctx.browser.popup(5000, address);
+        try {
+          assert.ok(await until(() => tab.evaluate(`${q(TITLE)}?.textContent === 'Mine'`), 5000));
+          assert.equal(await tab.evaluate('location.href'), address);
+          assert.equal(await page.evaluate('location.href'), ctx.url + drafts);
+          assert.equal(await page.evaluate(`${q(TITLE)}.textContent`), 'Drafts');
+          assert.deepEqual(page.problems, []);
+        } finally {
+          await tab.close();
+        }
+      } finally {
+        await page.close();
+      }
+    });
+  }
+
+  for (const buttons of [false, true]) {
+    it(`folded path on mount and resize, keyboard and focus (buttons=${buttons})`, T, async () => {
+      const page = await loadDrafts(buttons ? '&buttons' : '');
+      try {
+        assert.ok(await page.waitFor(`!!${q(more)}`, 3000), 'folded on narrow mount');
+        await page.evaluate("document.getElementById('root').style.width = '1200px'");
+        assert.ok(await page.waitFor(`!!${q('.oa-path .oa-crumb-link[data-move-to="' + MINE + '"]')}`, 3000));
+        await page.evaluate("document.getElementById('root').style.width = '460px'");
+        await clickOn(page, more);
+        assert.ok(await page.waitFor(`document.activeElement === ${q(first)}`, 3000));
+        assert.equal(await page.evaluate(`${q(first)}.tagName`), buttons ? 'BUTTON' : 'A');
+        await page.press('Escape');
+        assert.ok(await page.waitFor(`document.activeElement === ${q(more)}`, 3000));
+        await page.press('Enter');
+        assert.ok(await page.waitFor(`document.activeElement === ${q(first)}`, 3000));
+        if (buttons) await page.press('Enter');
+        else for (const type of ['rawKeyDown', 'keyUp']) {
+          await page.cdp('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+        }
+        assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'Mine'`, 3000));
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+  }
+
   const load = () => ctx.browser.load(ctx.url, { ready: SITE_HOME, ignore: IGNORE });
   const middle = async (page, selector) => {
     assert.ok(await page.waitFor(`!!${q(selector)}`, 10000), `nothing matches ${selector}`);

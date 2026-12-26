@@ -83,6 +83,18 @@ const artifacts: PageArtifact[] = [
   artifact('art_inplans001', 'Timeline', 'sheets', { role: 'editor', folderId: 'fld_ada0000001', openedAt: at(3) }),
 ];
 
+const params = new URLSearchParams(location.search);
+const deep = params.get('folder');
+if (deep) {
+  folders.push(
+    folder('fld_path000001', 'Quarterly planning documents', { parentId: 'fld_mine000001' }),
+    folder('fld_path000002', 'International product launches', { parentId: 'fld_path000001' }),
+    folder('fld_path000003', 'Communication guidelines', { parentId: 'fld_path000002' }),
+    folder('fld_path000004', 'Drafts', { parentId: 'fld_path000003' }),
+  );
+  document.getElementById('root')!.style.width = '460px';
+}
+
 // Only the duplicate-menu scenario needs hosted Page cards or the hosted action.
 const duplicateMenu = new URLSearchParams(location.search).has('duplicate-menu');
 if (duplicateMenu) {
@@ -154,11 +166,13 @@ const host: PageHost = {
   copy: async (text) => void site.copied.push(text),
   visible: () => true,
   folderLink: (id) => `https://site.test/f/${id}`,
+  newTabLink: (item) => deep && !params.has('buttons') && item.kind === 'folder' ? '/?folder=' + item.id : null,
   shareFolder: (f) => void site.shares.push(f.id),
 };
 
 const t: Translate = (key, params) => fill(en[key], params);
 const store = createPageStore({ api, host, t });
+if (deep) store.getState().openFolder(deep);
 const env: PageEnv = { t, api, sessions: EMPTY_SESSIONS };
 const theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 document.documentElement.dataset.theme = theme;

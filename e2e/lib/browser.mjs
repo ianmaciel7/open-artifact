@@ -879,12 +879,13 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
   const tabs = async () => (await send('Target.getTargets')).targetInfos.filter(t => t.type === 'page').map(t => t.url);
 
   /**
+   * Native modified clicks can open a tab without an openerId. Pass its exact address in that case.
    * The window a page opened itself (`window.open`), once it is there: its `url` as Chrome has it, `evaluate`, `click`,
    * `cdp`, `screenshot`, and `close`, as the person closes it. Its problems are not watched, as `load`'s page's are.
    */
-  async function popup(ms = 5000) {
+  async function popup(ms = 5000, address) {
     for (const until = Date.now() + ms; Date.now() < until; await sleep(100)) {
-      const target = (await send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.openerId);
+      const target = (await send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && (address ? t.url === address : t.openerId));
       if (!target) continue;
       const { sessionId } = await send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
       const cdp = (method, params = {}) => send(method, params, sessionId);
