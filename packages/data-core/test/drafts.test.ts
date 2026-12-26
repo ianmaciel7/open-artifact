@@ -164,3 +164,11 @@ describe('drafts', () => {
     assert.equal(areDraftDocsEqual(new Map([['a', { x: 1 }]]), new Map([['a', { x: 2 }]])), false);
   });
 });
+
+it('refills a draft ID after the last complete alphabet', t => {
+  let calls = 0;
+  t.mock.method(crypto, 'getRandomValues', (bytes: Uint8Array) =>
+    ++calls === 1 ? bytes.fill(251).fill(252, 10) : bytes.fill(0));
+  assert.equal(newDraftId(), 'zzzzzzzzzz00');
+  assert.equal(calls, 2);
+});

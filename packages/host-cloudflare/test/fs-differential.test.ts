@@ -337,6 +337,18 @@ describe('fs differential', { skip: process.platform === 'win32' ? 'the SQLite f
     });
   });
 
+  test('mkdtemp refills the suffix after the last complete alphabet', t => {
+    let calls = 0;
+    t.mock.method(crypto, 'getRandomValues', (bytes: Uint8Array) =>
+      ++calls === 1 ? bytes.fill(247).fill(248, 4) : bytes.fill(0));
+    const made = shimFs.mkdtempSync(shim.root + '/sample-');
+    try {
+      assert.ok(made.endsWith('sample-9999aa'));
+    } finally {
+      shimFs.rmSync(made, { recursive: true });
+    }
+  });
+
   test('mkdtemp', () => {
     same('mkdtemp', ({ fs }, p) => {
       const made = fs.mkdtempSync(p('tmp-'));
