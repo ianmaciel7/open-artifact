@@ -728,7 +728,9 @@ at a file that exists in this repository.
   (`INSERT … SELECT … FROM folders … ON CONFLICT DO NOTHING`, so of two marks at once one project is made);
   `archiveProject` keeps it, `removeProject` takes the mark off, `listProjectsOf` lists a person's across their folders. A
   folder that is a project is neither deleted (`deleteFolder`, `deleteEmptyPrivateFolder`) nor moved under another
-  (`moveFolder`): `folder_is_project`. A mark changes no folder row and grants nothing. Both routers register all of it
+  (`moveFolder`): `folder_is_project`. A mark changes no folder row and grants nothing. Who is in a project is `projectRole`
+  (`core/authz/projects.ts`, pure): the folder's own owner and the people a share of that folder names; a link gives
+  nothing there, and a site admin is in none by being one. Both routers register all of it
   (`app/routes.ts`, `packages/host-cloudflare/src/site.ts`, `AGENT_ROUTES` in `host-cloudflare/src/agents.ts`). The site's home page is
   the library page: `SiteHome` (`packages/shell/src/home/components/SiteHome.tsx`) mounts the whole `ArtifactsPage` on
   `siteApi` (the page's routes over the Library API, `site-library.ts`) and `siteHost` (opening, `folderLink`, `shareFolder`),
