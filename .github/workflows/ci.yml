@@ -45,6 +45,10 @@ jobs:
           node-version: 24
           cache: npm
 
+      - name: Enforce repository security defaults
+        if: matrix.shard == 1
+        run: node --test scripts/security-defaults.test.mjs scripts/auto-resolve.test.mjs
+
       - run: npm ci
 
       - run: npm run build

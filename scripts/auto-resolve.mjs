@@ -291,8 +291,8 @@ export function buildPrPrompt(pr, attention) {
     `1. If there are merge conflicts with origin/${pr.baseRefName}, merge origin/${pr.baseRefName} cleanly and resolve all conflicts preserving intent.`,
     `2. Fix any failing build, typecheck, or unit tests.`,
     `3. Address any requested review changes if clearly specified in comments.`,
-    `4. Run \`npm run build && npm run check\` and verify both exit 0.`,
-    `5. Do NOT push to git and do NOT merge the PR; leave your clean, tested changes committed or staged in the working tree.`,
+    `4. Edit files only. The runner executes \`npm run build && npm run check\` after your edits.`,
+    `5. Do NOT push to git and do NOT merge the PR; leave changes uncommitted in the working tree.`,
   ].join('\n');
 }
 
@@ -320,7 +320,7 @@ export function buildIssuePrompt(issue) {
     `2. Implement a clean, complete, minimal-risk solution that satisfies the issue requirements.`,
     `3. Add or update unit tests covering your changes.`,
     `4. Update EN and zh-CN documentation if required by AGENTS.md.`,
-    `5. Run \`npm run build && npm run check\` and verify both pass with exit code 0.`,
+    `5. Edit files only. The runner executes \`npm run build && npm run check\` after your edits.`,
     `6. Do NOT push to git and do NOT open a PR yourself; leave your clean, tested changes in the working tree.`,
   ].join('\n');
 }
@@ -421,7 +421,7 @@ function fetchOpenIssues() {
 
 function runGemini(prompt, model) {
   console.log(`[auto-resolve] Running Gemini CLI with model=${model}...`);
-  return runCmd('gemini', ['--yolo', '--model', model, '-p', prompt], {
+  return runCmd('gemini', ['--approval-mode', 'auto_edit', '--model', model, '-p', prompt], {
     allowFailure: true,
     timeout: GEMINI_TIMEOUT_MS,
     stdio: 'inherit',

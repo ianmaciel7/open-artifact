@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { releaseCheckState, releaseDeadline, waitForReleaseChecks } from './release-checks.mjs';
 import { assertManualPromotionMain, manualPromotionReader } from './promotion-main-guard.mjs';
 
+import { assertProductionRouting } from './route-policy.mjs';
+
 const here = fileURLToPath(new URL('.', import.meta.url));
 // The fifth argument is optional and no longer a gate: older build settings still pass a version ID there.
 const [accountId, databaseId, appOrigin, contentOrigin, legacyPin] = process.argv.slice(2);
@@ -111,8 +113,10 @@ try {
     await assertTestsPassed(sha);
     await assertManualPromotionMain({ github: manualGithub, repo: repository(), sha, env: process.env });
   }
+  assertProductionRouting(await api(script + '/subdomain'));
   await assertActiveVersion();
   run('versions', 'deploy', version + '@100%', '--yes');
+  assertProductionRouting(await api(script + '/subdomain'));
   console.log('Activated version ' + version + ' for commit ' + sha + ' (was ' + baseline + ')');
 } finally {
   rmSync(temp, { recursive: true, force: true });
