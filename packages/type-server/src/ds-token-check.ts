@@ -31,8 +31,14 @@ export function installedTokenFindings(files: ReadonlyMap<string, string>): Chec
     try { raw = JSON.parse(source); } catch { /* Use the malformed-source warning below. */ }
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       findings.push({ file: base + 'tokens.json', level: 'warning', message: 'Installed token source could not be compiled. Review tokens.json in this copy before syncing.' });
-    } else if (payload(css) !== payload(compileTokensCss(normalizeTokens(raw).tokens))) {
-      findings.push({ file: base + 'tokens.css', level: 'warning', message: 'Installed token drift: generated tokens.css does not match this copy’s tokens.json. Review the source and refresh the installed copy together; check did not change any files.' });
+    } else {
+      const { tokens, notes } = normalizeTokens(raw);
+      for (const note of notes) {
+        if (note.level === 'warning') findings.push({ file: base + 'tokens.json', level: 'warning', message: 'Installed token source: ' + note.message });
+      }
+      if (payload(css) !== payload(compileTokensCss(tokens))) {
+        findings.push({ file: base + 'tokens.css', level: 'warning', message: 'Installed token drift: generated tokens.css does not match this copy’s tokens.json. Review the source and refresh the installed copy together; check did not change any files.' });
+      }
     }
   }
   findings.push(...tokenCollisionFindings(files, [...seen]));
