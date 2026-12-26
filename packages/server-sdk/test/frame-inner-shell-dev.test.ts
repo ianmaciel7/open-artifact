@@ -125,6 +125,7 @@ class El {
     return at.doc;
   }
   replaceChildren(...nodes: (El | string)[]): void {
+    for (const c of this.children) if (typeof c !== 'string' && c.parent === this) c.parent = null;
     this.children = [];
     this.append(...nodes);
   }
@@ -176,7 +177,12 @@ class El {
     for (let at = other as El | null; at; at = at.parent) if (at === this) return true;
     return false;
   }
-  remove(): void {}
+  remove(): void {
+    if (!this.parent) return;
+    const i = this.parent.children.indexOf(this);
+    if (i >= 0) this.parent.children.splice(i, 1);
+    this.parent = null;
+  }
   /**
    * The nearest of itself and its ancestors that is a field, or a dialog, menu or list (what the shell's shortcuts
    * stay out of): all the selectors the shell asks about.
@@ -3681,5 +3687,166 @@ describe('the Dev panel: pictures in an answer, and texts over the limit', () =>
     field(shell).style.height = '200px';
     await redrawn(shell);
     assert.deepEqual([field(shell).scrollTop, field(shell).style.height], [420, '200px']);
+  });
+
+  it('dropping or pasting a picture during a text-only send is ignored instead of silently lost on 200', async () => {
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const shell = await opened({
+      answer: async (b) => {
+        await held;
+        shell.list.splice(shell.list.findIndex((q) => q.id === b.id), 1);
+        return json({ id: b.id, answeredAt: 1 });
+      },
+    });
+    field(shell).type_('hello');
+    send(shell).click();
+    try {
+      assert.equal(said(shell), 'Gravando…');
+      assert.equal(keyed(shell, 'photo:q1')!.disabled, true);
+      inPanel(shell).fire('drop', { dataTransfer: { files: [png('late')], types: ['Files'] }, target: field(shell), preventDefault: () => undefined });
+      paste(shell, [png('late2')]);
+      assert.equal(photos(shell).length, 0, 'neither drop nor paste is accepted while sending');
+    } finally {
+      release();
+    }
+    await shell.until(() => !cardOf(shell, 'q1'), 'the question gone');
+    assert.deepEqual(shell.answers, [{ id: 'q1', answer: 'hello', if_match: 'a'.repeat(64) }]);
+    assert.equal(inPanel(shell).byClass('dev-left').length, 0);
+  });
+
+  for (const outcome of ['200', '409-conflict', '409-too_large'] as const) {
+    it(`transient omission during an in-flight upload disables Descartar and guards stale clicks (${outcome})`, async () => {
+      let releaseUpload = (): void => undefined;
+      const uploadHeld = new Promise<void>((resolve) => (releaseUpload = resolve));
+      const shell = await opened({
+        upload: async () => (await uploadHeld, json({ result: { id: ID(1) } })),
+        answer: (b) => {
+          if (outcome === '200') {
+            shell.list.splice(shell.list.findIndex((q) => q.id === b.id), 1);
+            return json({ id: b.id, answeredAt: 1 });
+          }
+          if (outcome === '409-too_large') return json({ error: { code: 'too_large', message: 'big' } }, 409);
+          return json({ error: { code: 'conflict', message: 'changed' } }, 409);
+        },
+      });
+      try {
+        // q2 leaves the list with a draft before q1 starts uploading: q2 must still be discardable while q1 uploads.
+        field(shell, 'q2').type_('Other draft');
+        shell.list.pop();
+        field(shell, 'q1').type_('With photo');
+        paste(shell, [png('a')], 'q1');
+        send(shell, 'q1').click();
+        await shell.until(() => said(shell, 'q1') === 'Gravando…' || /Enviando/.test(said(shell, 'q1')), 'upload started');
+
+        // q1 is transiently omitted from the list while its upload is still in flight.
+        shell.list.shift();
+        shell.event({ t: 'db', paths: ['duvidas/q1', 'duvidas/q2'] });
+        await shell.until(() => inPanel(shell).byClass('dev-left').length === 2, 'both left-over cards');
+
+        const drop1 = keyed(shell, 'left:q1')!;
+        const drop2 = keyed(shell, 'left:q2')!;
+        assert.equal(drop1.disabled, true, 'q1 Descartar is disabled while uploading');
+        assert.equal(drop2.disabled, false, 'q2 Descartar stays enabled');
+        const left1 = inPanel(shell).byClass('dev-left').find((c) => c.all().includes(drop1))!;
+        assert.match(left1.byClass('dev-said')[0]?.textContent ?? '', /Gravando…/);
+
+        // Firing a stale click listener on q1 must not wipe its draft or photo.
+        drop1.fire('click');
+        assert.equal(field(shell, 'q1').value, 'With photo');
+        assert.equal(left1.byClass('dev-photo').length, 1);
+
+        // A different question (q2) can still be discarded normally.
+        drop2.click();
+        assert.equal(inPanel(shell).byClass('dev-left').length, 1);
+        assert.ok(keyed(shell, 'left:q1'));
+      } finally {
+        // Now finish the upload and let the POST complete.
+        releaseUpload();
+      }
+      await shell.until(() => shell.answers.length === 1, 'answer posted');
+      assert.deepEqual(shell.answers[0], { id: 'q1', answer: 'With photo', if_match: 'a'.repeat(64), photos: [ID(1)] });
+
+      if (outcome === '200') {
+        await shell.until(() => inPanel(shell).byClass('dev-left').length === 0, 'cleared once after 200');
+      } else {
+        await shell.until(() => keyed(shell, 'left:q1')?.disabled === false, 'Descartar re-enabled after 409');
+        const settled1 = inPanel(shell).byClass('dev-left')[0]!;
+        assert.equal(settled1.byClass('dev-said').length, 0, 'Gravando… cleared after 409');
+        assert.equal(field(shell, 'q1').value, 'With photo', 'text preserved after 409');
+        assert.equal(settled1.byClass('dev-photo').length, 1, 'photo preserved after 409');
+        // After settle, the owner can discard q1 cleanly.
+        keyed(shell, 'left:q1')!.click();
+        assert.equal(inPanel(shell).byClass('dev-left').length, 0);
+      }
+    });
+  }
+
+  it('removing a photo inside a Não enviado card keeps focus in the panel', async () => {
+    const shell = await opened();
+    field(shell).type_('Draft with photo');
+    paste(shell, [png('a')]);
+    shell.list.shift();
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => inPanel(shell).byClass('dev-left').length === 1, 'left-over card');
+    const left = inPanel(shell).byClass('dev-left')[0]!;
+    const remove = left.byClass('dev-photo')[0]!.all().find((e) => e.tagName === 'BUTTON')!;
+    remove.focus();
+    remove.click();
+    assert.equal(left.byClass('dev-photo').length, 0);
+    assert.equal(shell.doc.activeElement, shell.panel(), 'focus moved to the panel instead of a detached button');
+  });
+
+  it('removing a photo cancels a ready answer countdown so its count cannot go stale (2→1, 1→0, cancel, confirm)', async () => {
+    let up = 0;
+    const shell = await opened({ upload: () => json({ result: { id: ID(++up) } }) });
+    const pick = (): void => keyed(shell, 'pick:0:q1')!.click();
+    const waitText = (): string => cardOf(shell, 'q1').byClass('dev-wait')[0]!.textContent;
+    const removeFirst = (): void => photos(shell)[0]!.all().find((e) => e.tagName === 'BUTTON')!.click();
+
+    field(shell).type_('Draft kept');
+    paste(shell, [png('a'), png('b')]);
+    pick();
+    assert.equal(shell.waits(), 1);
+    assert.match(waitText(), /com 2 fotos/);
+
+    // 2 → 1: wait cancelled, draft and remaining photo kept, notice asks to choose again.
+    removeFirst();
+    assert.equal(shell.waits(), 0);
+    assert.equal(photos(shell).length, 1);
+    assert.equal(field(shell).value, 'Draft kept');
+    assert.match(said(shell), /removeu uma foto/);
+
+    // Picking again with 1 photo and cancelling keeps everything unsent.
+    pick();
+    assert.match(waitText(), /com 1 foto/);
+    keyed(shell, 'cancel:q1')!.click();
+    assert.equal(shell.waits(), 0);
+    assert.equal(photos(shell).length, 1);
+    assert.equal(shell.answers.length, 0);
+
+    // 1 → 0: wait cancelled again, draft kept.
+    pick();
+    assert.match(waitText(), /com 1 foto/);
+    removeFirst();
+    assert.equal(shell.waits(), 0);
+    assert.equal(photos(shell).length, 0);
+    assert.equal(field(shell).value, 'Draft kept');
+    assert.match(said(shell), /removeu uma foto/);
+
+    // Choosing again with 0 photos sends without photos and without "com X foto".
+    pick();
+    assert.doesNotMatch(waitText(), /com \d+ foto/);
+    shell.elapse();
+    await shell.until(() => shell.answers.length === 1, 'answer sent with 0 photos');
+    assert.equal(shell.answers[0].photos, undefined);
+
+    // Control: unchanged confirmation with 1 photo sends that photo.
+    paste(shell, [png('c')], 'q2');
+    keyed(shell, 'pick:0:q2')!.click();
+    assert.match(cardOf(shell, 'q2').byClass('dev-wait')[0]!.textContent, /com 1 foto/);
+    shell.elapse();
+    await shell.until(() => shell.answers.length === 2, 'answer sent with 1 photo');
+    assert.deepEqual(shell.answers[1].photos, [ID(1)]);
   });
 });

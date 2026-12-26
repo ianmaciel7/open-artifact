@@ -3326,10 +3326,13 @@ type Any = any;
         field.value = dev.drafts.get(id) ?? '';
         field.readOnly = true;
         field.setAttribute('aria-label', `O que você escreveu para: ${asked}`);
+        const busy = dev.sending === id;
         const drop = devKeep(devEl('button', '', 'Descartar') as HTMLButtonElement, `left:${id}`);
         drop.type = 'button';
+        drop.disabled = busy;
         drop.setAttribute('aria-label', `Descartar o que você escreveu para: ${asked}`);
         drop.addEventListener('click', () => {
+          if (dev.sending === id) return;
           forgetDevAnswer(id);
           card.remove();
           dev.panel?.focus();
@@ -3338,6 +3341,11 @@ type Any = any;
         form.append(field, drop);
         const title = devEl('h3', '', asked);
         card.append(devEl('p', 'dev-kind', 'Não enviado'), title, devEl('p', 'dev-why', 'Esta pergunta saiu da lista: já foi respondida ou retirada. O que você escreveu continua aqui, para copiar.'), form);
+        if (busy) {
+          const said = devEl('p', 'dev-said', 'Gravando…');
+          said.setAttribute('role', 'alert');
+          card.append(said);
+        }
         const pictures = dev.pictures.get(id);
         if (pictures?.photos.length) card.append(pictures.strip);
         return card;
@@ -3346,6 +3354,7 @@ type Any = any;
 
   /** What was written for a question, and its pictures, went or are not wanted any more. */
   function forgetDevAnswer(id: string): void {
+    if (dev.sending === id) return;
     dev.drafts.delete(id);
     const pictures = dev.pictures.get(id);
     if (pictures) dropDevPhotos(pictures);
@@ -3829,6 +3838,8 @@ type Any = any;
     sending: boolean;
     /** The person began to add one (the button, a paste, a drop); true: something was said of it in `said`. */
     began?: () => boolean;
+    /** The person removed one with its button. */
+    removed?: () => void;
   }
 
   function makeDevPictures(said: HTMLElement, words: DevPictures['words']): DevPictures {
@@ -3846,6 +3857,7 @@ type Any = any;
     const out: DevPictures = { photos: [], strip, add, file, said, words, photosOn: notes.last?.photos === true, sending: false };
     add.hidden = !out.photosOn;
     add.addEventListener('click', () => {
+      if (out.sending) return;
       out.began?.();
       file.click();
     });
@@ -3875,6 +3887,10 @@ type Any = any;
           drawDevWait(id);
         }
         return false;
+      };
+      made.removed = () => {
+        // As when one is added: the ready answer chosen before was promised with the photos that were here.
+        if (dropDevWait(id)) pictures.said.textContent = 'A resposta pronta não foi enviada, porque você removeu uma foto. Escolha a resposta de novo.';
       };
     }
     made.said = said;
@@ -4449,8 +4465,10 @@ type Any = any;
           URL.revokeObjectURL(photo.url);
           made.photos.splice(made.photos.indexOf(photo), 1);
           drawDevPhotos(made);
-          // The button pressed is gone: the focus stays in the form.
-          made.add.focus();
+          made.removed?.();
+          // The button pressed is gone: the focus stays in the form (or the panel, when a left-over card has no add button).
+          if (dev.panel?.contains(made.add) || notes.spot?.form.contains(made.add)) made.add.focus();
+          else dev.panel?.focus();
         });
         item.append(img, photo.state ? devEl('span', 'dev-meta', photo.state) : remove);
         return item;
@@ -4774,10 +4792,10 @@ type Any = any;
     let status = 0;
     let code = '';
     let failed = '';
-    if (pictures?.photos.length) {
+    if (pictures) {
       pictures.sending = pictures.add.disabled = true;
       drawDevPhotos(pictures);
-      failed = await uploadDevPhotos(pictures);
+      if (pictures.photos.length) failed = await uploadDevPhotos(pictures);
     }
     if (!failed) {
       const photos = pictures?.photos.map((photo) => photo.id) ?? [];
