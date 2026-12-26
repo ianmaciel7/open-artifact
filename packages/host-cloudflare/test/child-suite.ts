@@ -5,7 +5,7 @@
  * before the limit, whether one was still running (`child-suite-reporter.ts`), and what was still open in the file's process (`site-app-hooks.ts` reports the kinds of Node's
  * active resources once the file has run for {@link OPEN_REPORT_ENV} ms). A hang is never taken for a pass.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { TEST_MARK } from './child-suite-reporter.ts';
 
 // `--test-reporter` takes a URL: a Windows path is not one.
@@ -19,6 +19,10 @@ export const OPEN_REPORT_MARK = 'open-artifacts-open:';
 export const OPEN_REPORT_MS = 90_000;
 /** How long a file may run. */
 export const SUITE_LIMIT_MS = 120_000;
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+const KILL_GRACE_MS = 250;
+const CLOSE_GRACE_MS = 2_000;
+const TASKKILL_TIMEOUT_MS = 5_000;
 
 /** `Timeout=2 PipeWrap=1`: each kind of active resource and how many there are; the kinds only, no detail. */
 export function openResources(kinds: readonly string[] = process.getActiveResourcesInfo()): string {
@@ -54,15 +58,283 @@ export interface RunOptions {
   env?: Record<string, string>;
 }
 
-/** Runs `file` with `node --test` (TAP), without the parent's test context. */
-export function runSuite(file: string, options: RunOptions = {}): SuiteRun {
+/** Injectable dependencies for {@link killOwnedProcessTree} unit tests. */
+export interface KillTreeDeps {
+  platform?: NodeJS.Platform;
+  exited?: boolean;
+  kill?: (pid: number, signal: NodeJS.Signals) => void;
+  execTaskkill?: (pid: number) => boolean;
+  fallbackKill?: (signal: NodeJS.Signals) => void;
+}
+
+/**
+ * Kills an owned spawned child process and its descendants:
+ * - On Windows, runs `taskkill /T /F /PID <pid>` only while the child handle is still live (`!exited`), falling back
+ *   to `fallbackKill('SIGKILL')` if `taskkill` fails or is unavailable.
+ * - On POSIX, signals the detached process group (`-pid`), ignoring `ESRCH`, and only falls back to signaling `pid`
+ *   when `!exited` and the group signal failed with a non-`ESRCH` error.
+ */
+export function killOwnedProcessTree(pid: number | undefined, signal: NodeJS.Signals = 'SIGTERM', deps: KillTreeDeps = {}): void {
+  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return;
+  const platform = deps.platform ?? process.platform;
+  const exited = deps.exited ?? false;
+  if (platform === 'win32') {
+    if (exited) return;
+    const runTaskkill = deps.execTaskkill ?? ((targetPid: number): boolean => {
+      try {
+        const result = spawnSync('taskkill', ['/T', '/F', '/PID', String(targetPid)], {
+          windowsHide: true,
+          stdio: 'ignore',
+          timeout: TASKKILL_TIMEOUT_MS,
+        });
+        return !result.error && result.status === 0;
+      } catch {
+        return false;
+      }
+    });
+    if (!runTaskkill(pid)) {
+      try {
+        deps.fallbackKill?.('SIGKILL');
+      } catch {
+        // already gone
+      }
+    }
+    return;
+  }
+  const kill = deps.kill ?? ((targetPid: number, sig: NodeJS.Signals) => { process.kill(targetPid, sig); });
+  try {
+    kill(-pid, signal);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === 'ESRCH' || exited) return;
+    try {
+      kill(pid, signal);
+    } catch {
+      // already gone
+    }
+  }
+}
+
+function isGroupAlive(pid: number | undefined): boolean {
+  if (process.platform === 'win32' || typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | undefined)?.code !== 'ESRCH';
+  }
+}
+
+const activeChildren = new Map<number, { child: ChildProcess; exited: boolean }>();
+let exitHookInstalled = false;
+
+function trackChild(child: ChildProcess): { exited: boolean } {
+  const entry = { child, exited: false };
+  const pid = child.pid;
+  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return entry;
+  activeChildren.set(pid, entry);
+  if (!exitHookInstalled) {
+    exitHookInstalled = true;
+    process.once('exit', () => {
+      for (const [id, active] of activeChildren) {
+        if (process.platform === 'win32') {
+          if (!active.exited) {
+            try {
+              active.child.kill('SIGKILL');
+            } catch {
+              // already gone
+            }
+          }
+        } else {
+          killOwnedProcessTree(id, 'SIGKILL', { exited: active.exited });
+        }
+      }
+    });
+  }
+  return entry;
+}
+
+/** Runs `file` with `node --test` (TAP), without the parent's test context, cleaning up its process tree on timeout. */
+export function runSuite(file: string, options: RunOptions = {}): Promise<SuiteRun> {
   const limitMs = options.limitMs ?? SUITE_LIMIT_MS;
   const args = [...(options.imports ?? []).flatMap((url) => ['--import', url]), '--test', '--test-reporter=tap', '--test-reporter-destination=stdout', `--test-reporter=${testReporter}`, '--test-reporter-destination=stderr', ...(options.skip ?? []).map((name) => `--test-skip-pattern=^${name}$`), file];
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-  const child = spawnSync(process.execPath, args, { ...(options.cwd ? { cwd: options.cwd } : {}), encoding: 'utf8', env: { ...env, ...options.env }, timeout: limitMs, maxBuffer: 64 * 1024 * 1024 });
-  const timedOut = (child.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
-  if (child.error && !timedOut) throw new Error(`The test file ${file} could not be run (${(child.error as NodeJS.ErrnoException).code ?? 'error'}).`);
-  return { status: child.status, signal: child.signal, timedOut, limitMs, output: `${child.stdout ?? ''}\n${child.stderr ?? ''}` };
+
+  return new Promise<SuiteRun>((resolve, reject) => {
+    let child: ChildProcess;
+    try {
+      child = spawn(process.execPath, args, {
+        ...(options.cwd ? { cwd: options.cwd } : {}),
+        env: { ...env, ...options.env },
+        shell: false,
+        windowsHide: true,
+        detached: process.platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      reject(new Error(`The test file ${file} could not be run (${(error as NodeJS.ErrnoException).code ?? 'error'}).`));
+      return;
+    }
+
+    const pid = child.pid;
+    const entry = trackChild(child);
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let exitCode: number | null = null;
+    let exitSignal: NodeJS.Signals | null = null;
+    let timedOut = false;
+    let settled = false;
+    let closed = false;
+    let sentKill = false;
+    let failure: Error | null = null;
+    let limitTimer: ReturnType<typeof setTimeout> | undefined;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    let pollTimer: ReturnType<typeof setInterval> | undefined;
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const clearTimers = (): void => {
+      if (limitTimer) clearTimeout(limitTimer);
+      if (killTimer) clearTimeout(killTimer);
+      if (pollTimer) clearInterval(pollTimer);
+      if (closeTimer) clearTimeout(closeTimer);
+      limitTimer = undefined;
+      killTimer = undefined;
+      pollTimer = undefined;
+      closeTimer = undefined;
+    };
+
+    const untrack = (): void => {
+      if (typeof pid === 'number') activeChildren.delete(pid);
+    };
+
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      untrack();
+      if (failure) {
+        reject(failure);
+        return;
+      }
+      resolve({
+        status: exitCode,
+        signal: exitSignal,
+        timedOut,
+        limitMs,
+        output: `${Buffer.concat(stdoutChunks).toString('utf8')}\n${Buffer.concat(stderrChunks).toString('utf8')}`,
+      });
+    };
+
+    const fallbackKill = (sig: NodeJS.Signals): void => {
+      if (!entry.exited) child.kill(sig);
+    };
+
+    const stopTree = (sig: NodeJS.Signals): void => {
+      killOwnedProcessTree(pid, sig, { exited: entry.exited, fallbackKill });
+    };
+
+    const maybeFinishAfterClose = (): void => {
+      if (!closed || settled) return;
+      if (!sentKill || process.platform === 'win32' || !isGroupAlive(pid)) {
+        finish();
+        return;
+      }
+      // On POSIX, the direct child closed stdio after SIGTERM, but a descendant with ignored stdio is still alive in the group.
+      if (!pollTimer) {
+        pollTimer = setInterval(() => {
+          if (!isGroupAlive(pid)) finish();
+        }, 15);
+      }
+    };
+
+    const triggerStop = (isTimeout: boolean, error?: Error): void => {
+      if (settled || sentKill) return;
+      sentKill = true;
+      if (isTimeout) timedOut = true;
+      if (error) failure = error;
+      if (limitTimer) {
+        clearTimeout(limitTimer);
+        limitTimer = undefined;
+      }
+      if (process.platform === 'win32') {
+        stopTree('SIGKILL');
+        closeTimer = setTimeout(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          finish();
+        }, CLOSE_GRACE_MS);
+        return;
+      }
+      stopTree('SIGTERM');
+      killTimer = setTimeout(() => {
+        if (settled) return;
+        if (isGroupAlive(pid)) stopTree('SIGKILL');
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = undefined;
+        }
+        let checks = 0;
+        pollTimer = setInterval(() => {
+          checks++;
+          if (!isGroupAlive(pid) || checks >= 40) {
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+            finish();
+          }
+        }, 15);
+      }, KILL_GRACE_MS);
+
+      closeTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish();
+      }, KILL_GRACE_MS + CLOSE_GRACE_MS);
+    };
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (settled || failure) return;
+      stdoutBytes += chunk.byteLength;
+      if (stdoutBytes > MAX_OUTPUT_BYTES) {
+        triggerStop(false, new Error(`The test file ${file} could not be run (ENOBUFS).`));
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (settled || failure) return;
+      stderrBytes += chunk.byteLength;
+      if (stderrBytes > MAX_OUTPUT_BYTES) {
+        triggerStop(false, new Error(`The test file ${file} could not be run (ENOBUFS).`));
+        return;
+      }
+      stderrChunks.push(chunk);
+    });
+
+    child.once('error', (error) => {
+      entry.exited = true;
+      if (!failure) failure = new Error(`The test file ${file} could not be run (${(error as NodeJS.ErrnoException).code ?? 'error'}).`);
+      finish();
+    });
+
+    child.once('exit', (code, sig) => {
+      entry.exited = true;
+      exitCode = code;
+      exitSignal = sig;
+    });
+
+    child.once('close', (code, sig) => {
+      entry.exited = true;
+      closed = true;
+      if (exitCode === null) exitCode = code;
+      if (exitSignal === null) exitSignal = sig;
+      maybeFinishAfterClose();
+    });
+
+    limitTimer = setTimeout(() => triggerStop(true), limitMs);
+  });
 }
 
 /** The TAP's top-level results: the trailer's counts when there is one, and the `ok` / `not ok` lines in any case. */

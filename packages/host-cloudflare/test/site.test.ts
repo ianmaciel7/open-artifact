@@ -56,17 +56,17 @@ const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 1
 // Each in a child process (`child-suite.ts`): one that passes its tests but does not exit fails, saying so and what was
 // still open in it (#321).
 for (const [suite, least] of Object.entries(CORE_SUITES)) {
-  test(`the core's ${suite} tests pass against the Worker`, () => {
-    const run = runSuite(join(repo, `packages/host/test/${suite}.test.ts`), { imports: [hooks], skip: [...FAKE_TOKEN_TESTS, ...NODE_ONLY_PLUGIN_TESTS], cwd: repo });
+  test(`the core's ${suite} tests pass against the Worker`, async () => {
+    const run = await runSuite(join(repo, `packages/host/test/${suite}.test.ts`), { imports: [hooks], skip: [...FAKE_TOKEN_TESTS, ...NODE_ONLY_PLUGIN_TESTS], cwd: repo });
     const problem = suiteProblem(run, least);
     if (problem) assert.fail(problem);
   });
 }
 
-test('a child test file that passes its tests but does not exit fails, with what was still open in it (#321)', () => {
+test('a child test file that passes its tests but does not exit fails, with what was still open in it (#321)', async () => {
   const fixture = fileURLToPath(new URL('./child-suite-fixture.ts', import.meta.url));
   // The report comes after 1.5 s; the limit leaves room for a slow or loaded machine to start the file and get there.
-  const run = runSuite(fixture, { imports: [hooks], cwd: repo, limitMs: 20_000, env: { [OPEN_REPORT_ENV]: '1500' } });
+  const run = await runSuite(fixture, { imports: [hooks], cwd: repo, limitMs: 20_000, env: { [OPEN_REPORT_ENV]: '1500' } });
   assert.equal(run.timedOut, true, run.output);
   assert.equal(tapCounts(run.output).ok, 2, run.output);
   assert.equal(run.output.match(/^open-artifacts-test: started$/gm)?.length, 2, run.output);
