@@ -16,6 +16,7 @@ import { isDirty, useFiles } from '../state/files.ts';
 import { useView, type Focus } from '../state/view.ts';
 import { session } from './session.ts';
 import { focusSnapshot } from '../lib/focus-snapshot.ts';
+import { currentFocus } from '../lib/stale-focus.ts';
 
 /** Live agent status. */
 export const useAgent = create<{ status: AgentStatus }>()(() => ({
@@ -45,7 +46,8 @@ export function currentViewContext(): SystemViewContext {
   return {
     type: 'design-system',
     section: view.section,
-    focus: view.focus,
+    // Checked against the catalog now: a component renamed or deleted since it was selected is not named.
+    focus: currentFocus(),
     theme: view.theme,
     file: view.section === 'files' ? view.file : null,
     dirty: isDirty(files),
@@ -124,7 +126,8 @@ export async function sendToAgent(message: string): Promise<AgentSendResult | nu
     toast.add({ title: ASK_TOO_LONG });
     return null;
   }
-  const focus = useView.getState().focus;
+  // Checked against the catalog now, so a component renamed or deleted since it was selected is not named.
+  const focus = currentFocus();
   // Taken now, when Send is pressed: the app showing the request names what was focused then.
   const snapshot = focusSnapshot(focus);
   return send('Send to agent', [text, describeFocus(focus)], {}, { userText: text, ...(snapshot ? { selectionSnapshot: snapshot } : {}) });

@@ -295,4 +295,47 @@ describe('what waits for an agent', () => {
     assert.equal(hidden.error.code, 'not_found');
     assert.deepEqual(hidden, await waiting(boAgent, { library_folder: 'fld_0000000000000000' }));
   });
+
+  it('reports incomplete dev collection scans and keeps partial waiting entries', async () => {
+    const page = await make(ada, 'Huge notes', 'page');
+    dev.set(page.id, { dev: true });
+    const action = host.services.action;
+    host.services.action = async (id, name, args) => {
+      if (id === page.id && name === 'open-artifacts.db.read' && args.path === 'dev_notes') {
+        const cursor = Number(args.cursor ?? 0);
+        return {
+          docs: cursor === 0 ? [{ path: 'dev_notes/n0', data: { text: 'First page note', status: 'new' } }] : [],
+          next_cursor: String(cursor + 1000),
+        };
+      }
+      return action(id, name, args);
+    };
+    try {
+      const answer = await waiting(claude, { url: urlOf(page) });
+      assert.deepEqual(idsOf(answer), ['dev_notes/n0']);
+      assert.deepEqual(answer.could_not_check, [urlOf(page)]);
+      const read = await host.tool(claude, 'Artifact', { action: 'read', url: urlOf(page) }) as Answer;
+      assert.deepEqual(read.waiting_for_you.items.map((i: Answer) => i.id), ['dev_notes/n0']);
+      assert.equal(read.waiting_for_you.more, true);
+    } finally {
+      host.services.action = action;
+    }
+  });
+
+  it('preserves waitingInside entries in waiting_for_you when waitingChat fails', async () => {
+    const board = await make(ada, 'Partial block');
+    host.threads.set(board.id, [thread('c_keep', '2026-01-01T00:00:00Z', { status: 'pending' })]);
+    const origAll = host.catalog.driver.all;
+    host.catalog.driver.all = (async (...args: Parameters<typeof origAll>) => {
+      if (args[0].includes('artifact_chat_members')) throw new Error('chat unavailable');
+      return origAll.apply(host.catalog.driver, args);
+    }) as typeof origAll;
+    try {
+      const read = await host.tool(claude, 'Artifact', { action: 'read', url: urlOf(board) }) as Answer;
+      assert.deepEqual(read.waiting_for_you.items.map((i: Answer) => i.id), ['c_keep']);
+      assert.equal(read.waiting_for_you.more, true);
+    } finally {
+      host.catalog.driver.all = origAll;
+    }
+  });
 });

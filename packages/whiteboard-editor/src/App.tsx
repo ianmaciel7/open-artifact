@@ -17,7 +17,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { MAX_BOARD_PAGES, MAX_BOARD_PAGE_TITLE_LENGTH, MAX_TEXT_CHARS, type BoardPage, type NoteElement } from '@openartifactsai/whiteboard-core';
+import { editableNotesForBoardPage, MAX_BOARD_PAGES, MAX_BOARD_PAGE_TITLE_LENGTH, MAX_TEXT_CHARS, type BoardPage, type NoteElement } from '@openartifactsai/whiteboard-core';
 import { VideoShrinkNotice } from '@openartifactsai/editor-kit/video-shrink/notice';
 import { EmptyState } from '@openartifactsai/ui';
 import { LoaderCircle, TriangleAlert } from 'lucide-react';
@@ -173,10 +173,12 @@ function ReadOnlyPagePreview() {
   const content = useBoard((state) => state.board.content);
   const pages = content.pages?.pages;
   const [noteId, setNoteId] = useState('');
-  const notes = content.elements.filter((element): element is NoteElement => element.type === 'note' && !element.locked);
-  const note = notes.find((item) => item.id === noteId) ?? notes[0];
   const pageId = usePagePreview((state) => state.pageId);
-  const activePage = pages?.find((page) => page.id === resolvePreviewPageId(pages, pageId));
+  const previewPageId = resolvePreviewPageId(pages, pageId);
+  const activePage = pages?.find((page) => page.id === previewPageId);
+  // Only notes stored on the shown page: a save refuses any other, so they are not offered.
+  const notes = editableNotesForBoardPage(content, previewPageId);
+  const note = notes.find((item) => item.id === noteId) ?? notes[0];
   const [exporting, setExporting] = useState(false);
   const [exportStatus, setExportStatus] = useState('');
   const exportPage = async () => {

@@ -9,6 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { artifactIdOf, type DaemonState, type SessionRef } from '@openartifactsai/protocol';
+import { CommentStore } from '@openartifactsai/server-sdk/comments';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { sessionKeyOf } from '../src/store.ts';
@@ -39,7 +40,18 @@ async function page(caller: SessionRef, title: string, capabilities?: Record<str
   return { url: made.url, root: made.root };
 }
 const comments = (...threads: unknown[]) => ({ version: 1, threads });
-const thread = (id: string, at: string, status: string | null, extra = {}) => ({ id, status: 'open', createdAt: at, ...(status ? { agent: { status, sentAt: at } } : {}), messages: [{ from: 'user', name: 'Ada', text: `Text of ${id}`, at }], ...extra });
+const thread = (id: string, at: string, status: string | null, extra = {}) => ({
+  id,
+  anchor: 'null',
+  label: 'the page',
+  location: {},
+  status: 'open',
+  createdAt: at,
+  updatedAt: at,
+  ...(status ? { agent: { status, sentAt: at } } : {}),
+  messages: [{ id: `m_${id}`, author: { kind: 'user', name: 'Ada' }, text: `Text of ${id}`, at }],
+  ...extra,
+});
 
 test('a session gets what waits in its artifacts, oldest first, and nothing changes', async () => {
   const mine = await page(one, 'Mine', { dev: true });
@@ -70,6 +82,21 @@ test('a session gets what waits in its artifacts, oldest first, and nothing chan
   assert.deepEqual(read.waiting_for_you.items.map((i: Answer) => i.id), ['t_old', 'dev_notes/n1', 't_new']);
   assert.deepEqual([read.waiting_for_you.questions_for_your_user, read.waiting_for_you.more, read.waiting_for_you.see], [1, false, `Artifact {action: "waiting", url: "${mine.url}"}`]);
   assert.equal((await tool(one, { action: 'read', url: plain.url })).waiting_for_you, undefined);
+});
+
+test('a real CommentStore thread keeps the person name and ignores an agent reply when re-sent', async () => {
+  const art = await page(one, 'CommentStore shape');
+  const store = new CommentStore(art.root);
+  const created = store.create({ text: 'Make the title blue', author: { kind: 'user', name: 'Ada' } });
+  store.markSent(created.id);
+  store.addMessage(created.id, { kind: 'agent', name: 'Claude' }, 'Done, it is blue now.');
+  store.markSent(created.id);
+
+  const answer = await waiting(one, { url: art.url });
+  assert.equal(answer.waiting.length, 1);
+  assert.equal(answer.waiting[0].id, created.id);
+  assert.equal(answer.waiting[0].from, 'Ada');
+  assert.equal(answer.waiting[0].text, 'Make the title blue');
 });
 
 test('what is in the inbox is shown and stays, until a call takes it', async () => {

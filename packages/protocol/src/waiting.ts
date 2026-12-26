@@ -151,9 +151,11 @@ export function questionWaiting(path: string, data: unknown): Pick<WaitingItem, 
   return { id: path, ...(since ? { since } : {}), text: waitingText(data.q) };
 }
 
+const HANDLED_NOTE_STATUS = new Set<unknown>(['seen', 'fixing', 'fixed']);
+
 /** A Dev panel note (`dev_notes/<id>`) as an item, or null once an agent has said it saw it. A `status` that is none of the panel's words is `new`. */
 export function noteWaiting(path: string, data: unknown): Pick<WaitingItem, 'id' | 'since' | 'text'> | null {
-  if (!isObject(data) || ['seen', 'fixing', 'fixed'].includes(String(data.status))) return null;
+  if (!isObject(data) || HANDLED_NOTE_STATUS.has(data.status)) return null;
   const text = waitingText(data.text);
   if (!text) return null;
   const since = waitingSince(data.createdAt);

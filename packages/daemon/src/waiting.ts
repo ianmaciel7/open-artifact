@@ -11,7 +11,7 @@
  */
 
 import { artifactUrl, commentWaiting, FRAME_DEV_CAPABILITY, DEV_NOTES_COLLECTION, DEV_QUESTIONS_COLLECTION, noteWaiting, questionWaiting, type ArtifactRecord, type WaitingEntry } from '@openartifactsai/protocol';
-import { CommentStore } from '@openartifactsai/server-sdk/comments';
+import { agentView, CommentStore } from '@openartifactsai/server-sdk/comments';
 import { DbStore } from '@openartifactsai/server-sdk/db';
 
 /** How many artifacts one `waiting` call looks into; `next_cursor` goes on from there. */
@@ -21,7 +21,7 @@ export const WAITING_ARTIFACTS = 200;
 export function waitingIn(record: ArtifactRecord, root: string): WaitingEntry[] {
   const place = { url: artifactUrl(record.id), title: record.title };
   const comments = new CommentStore(root).threads().flatMap((thread): WaitingEntry[] => {
-    const item = commentWaiting(thread);
+    const item = commentWaiting(agentView(thread));
     return item ? [{ kind: 'comment', waits_for: 'you', ...place, ...item }] : [];
   });
   // Only where the panel is on: elsewhere a collection of that name is the page's own data.

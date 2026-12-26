@@ -261,6 +261,36 @@ describe('the room in Node, on the SQLite file system', { skip: POSIX_ROOM }, ()
     assert.equal((await room.stats()).connections, 0);
   });
 
+  // #136: a guard on a file a batch does not write crosses the Worker's call to the object and is checked in the
+  // object's write queue with the writes (files.ts), so a stale guard writes nothing.
+  test('a guard on a file the batch does not write crosses the room call and refuses a stale batch', async () => {
+    const made = makeRoom(undefined, 'slides8');
+    live.push(made);
+    const { room } = made;
+    await room.seed('slides8', folderFiles(SLIDES));
+    const calls = await import('../src/room-calls.ts');
+    const client = new calls.RoomClient({ fetch: (request) => calls.handleRoomCall(room, { refresh: async () => ({ dropped: 0 }) }, request) }, 'slides8');
+    const b64 = (text: string) => Buffer.from(text).toString('base64');
+    const text = async (path: string) => { const file = await room.readFile(path); return file ? Buffer.from(file.bytes).toString('utf8') : null; };
+    const [base] = await client.writeFiles([{ path: 'project/guarded.txt', content: b64('v1'), if_match: null }], 'test');
+    await client.writeFiles([{ path: 'project/notes.txt', content: b64('n1'), if_match: null }], 'test');
+    const v1 = (base as { etag: string }).etag;
+    const [moved] = await client.writeFiles([{ path: 'project/guarded.txt', content: b64('v2'), if_match: v1 }], 'other', { atomic: true });
+    const v2 = (moved as { etag: string }).etag;
+
+    const stale = await client.writeFiles([{ path: 'project/notes.txt', content: b64('n2') }], 'test', { atomic: true, guards: [{ path: 'project/guarded.txt', if_match: v1 }] });
+    assert.deepEqual(stale, [{ path: 'project/guarded.txt', conflict: true, etag: v2 }]);
+    assert.equal(await text('project/notes.txt'), 'n1');
+    const absent = await client.writeFiles([{ path: 'project/notes.txt', content: b64('n2') }], 'test', { atomic: true, guards: [{ path: 'project/missing.txt', if_match: v1 }] });
+    assert.deepEqual(absent, [{ path: 'project/missing.txt', conflict: true, etag: null }]);
+    await assert.rejects(client.writeFiles([{ path: 'project/notes.txt', content: b64('n2') }], 'test', { atomic: true, guards: [{ path: 'project/notes.txt', if_match: v1 }] }), { code: 'invalid_argument' });
+
+    const current = await client.writeFiles([{ path: 'project/notes.txt', content: b64('n2') }], 'test', { atomic: true, guards: [{ path: 'project/guarded.txt', if_match: v2 }, { path: 'project/missing.txt', if_match: null }] });
+    assert.equal(current.length, 1);
+    assert.equal(current[0]!.path, 'project/notes.txt');
+    assert.equal(await text('project/notes.txt'), 'n2');
+  });
+
   test('a refused WebSocket answers its status and makes no pair', async () => {
     const ws = fakePair();
     const made = makeRoom(undefined, 'slides6', ws);

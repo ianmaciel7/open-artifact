@@ -44,6 +44,11 @@ export function cdnLibraryUrl(library: Pick<Library, 'name' | 'version'>): strin
 /** Tile sizes of an asset group. */
 export type TileSize = 'xl' | 'l' | 'm' | 's' | 'xs';
 
+/** A tile size the editor and exported manifest can represent. */
+export function isAssetTileSize(value: unknown): value is TileSize {
+  return value === 'xs' || value === 's' || value === 'm' || value === 'l' || value === 'xl';
+}
+
 /** An uploaded asset named by the index. */
 export interface AssetRecord {
   /** Path below the group folder. */
@@ -867,21 +872,25 @@ export function listAssets(index: SystemIndex, paths: Iterable<string>): { name:
     groups.set(item.group, list);
   };
   // A folder exported with both a file and its old upload record uses the file.
+  const physicalNotes = new Set<string>();
   for (const path of paths) {
     if (!path.startsWith('assets/')) continue;
     const { group, name } = assetGroupOf(path);
-    if (name.toLowerCase() === 'readme.md') groups.set(group, groups.get(group) ?? []);
-    else add({ group, name, path });
+    if (name.toLowerCase() === 'readme.md') {
+      physicalNotes.add(path);
+      groups.set(group, groups.get(group) ?? []);
+    } else add({ group, name, path });
   }
-  const keys = [...new Set([...index.groups, ...Object.keys(index.assetGroups)])];
+  const explicitKeys = new Set(index.groups);
+  const keys = [...new Set([...explicitKeys, ...Object.keys(index.assetGroups)])];
   const orderedNames = new Set<string>();
   for (const key of keys) {
     const group = index.assetGroups[key];
     const name = group?.name ?? decodeAssetKey(key);
-    orderedNames.add(name);
+    if (explicitKeys.has(key)) orderedNames.add(name);
     groups.set(name, groups.get(name) ?? []);
     for (const record of Object.values(group?.files ?? {})) {
-      if (typeof record?.name === 'string' && typeof record.blob === 'string') {
+      if (typeof record?.name === 'string' && typeof record.blob === 'string' && !physicalNotes.has(`assets/${name}/${record.name}`)) {
         add({ group: name, name: record.name, blob: record.blob, type: record.type, size: record.size });
       }
     }
@@ -896,7 +905,7 @@ export function listAssets(index: SystemIndex, paths: Iterable<string>): { name:
       const ib = tileOrder.indexOf(b.name);
       return (ia === -1 ? Infinity : ia) - (ib === -1 ? Infinity : ib) || a.name.localeCompare(b.name);
     });
-    return { name, tile: metadata?.tile ?? 'm', items };
+    return { name, tile: isAssetTileSize(metadata?.tile) ? metadata.tile : 'm', items };
   });
 }
 
@@ -947,7 +956,7 @@ export function buildManifest(index: SystemIndex, files: ReadonlyMap<string, str
       const uploads = group.items.filter((item) => item.blob).map((item) => ({ path: `assets/${group.name}/${item.name}`, id: item.blob! }));
       return {
         name: group.name,
-        ...(record?.tile ? { tile: record.tile } : {}),
+        ...(isAssetTileSize(record?.tile) ? { tile: record.tile } : {}),
         ...(record?.order?.length ? { order: record.order } : {}),
         ...(uploads.length ? { files: uploads } : {}),
       };

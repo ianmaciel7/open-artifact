@@ -2098,6 +2098,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
                   menuOpen={popup?.kind === 'folder' && popup.id === current.id && popup.anchor.closest('.oa-path') !== null}
                   onGo={openFolder}
                   onMenu={onFolderMenu}
+                  hrefFor={(id) => newTabLink({ kind: 'folder', id })}
                 />
                 <div className="oa-heading oa-folder-heading">
                   <div className="oa-title">

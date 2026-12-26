@@ -43,7 +43,7 @@ export function installedTokenFindings(files: ReadonlyMap<string, string>): Chec
 }
 
 /** Raw-text elements whose content is not markup. */
-const rawText = new Set(['script', 'style', 'textarea', 'title']);
+const rawText = new Set(['script', 'style', 'textarea', 'title', 'noscript']);
 const openTag = /<([a-zA-Z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
 const attribute = /([^\s"'=<>/`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 /** `</template` closing a template (any case). */
@@ -80,6 +80,8 @@ interface Markup {
   scripts: { src: string | null; text: string }[];
   /** Contents of `<style>` elements and `style` attributes. */
   css: string[];
+  /** Only active CSS <style> sheets may import more stylesheets; style attributes and inert templates cannot. */
+  styleSheets: { text: string; conditional: boolean }[];
 }
 
 /**
@@ -93,7 +95,7 @@ interface Markup {
  * read for the token names they use.
  */
 function parseMarkup(html: string): Markup {
-  const markup: Markup = { stylesheets: [], scripts: [], css: [] };
+  const markup: Markup = { stylesheets: [], scripts: [], css: [], styleSheets: [] };
   let templates = 0;
   for (let at = html.indexOf('<'); at !== -1; at = html.indexOf('<', at)) {
     if (html.startsWith('<!--', at)) {
@@ -132,7 +134,14 @@ function parseMarkup(html: string): Markup {
     else if (name === 'link') {
       if (loads && attrs.has('href') && rel.includes('stylesheet')) markup.stylesheets.push(attrs.get('href')!);
     } else if (name === 'script') markup.scripts.push({ src: loads && attrs.has('src') && scriptLoads(attrs) ? attrs.get('src')! : null, text });
-    else if (name === 'style') markup.css.push(text);
+    else if (name === 'style') {
+      markup.css.push(text);
+      const type = attrs.get('type');
+      if (loads && (!type || type.toLowerCase() === 'text/css')) {
+        const media = attrs.get('media')?.trim().toLowerCase();
+        markup.styleSheets.push({ text, conditional: !!media && media !== 'all' });
+      }
+    }
   }
   return markup;
 }
@@ -341,6 +350,54 @@ const importRule = /@import\s+(?:url\(\s*)?["']?([^"')\s;]+)/gi;
 const fontsOnly = /^https:\/\/fonts\.googleapis\.com\//i;
 const withoutComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--[\s\S]*?-->/g, '');
 
+/** Unconditional literal imports in the leading rules of a stylesheet. A conditional or unsupported leading import
+ * cannot establish that its variables apply to this artboard. Late imports do not load a stylesheet. */
+function leadingImports(text: string): { refs: string[]; uncertain: boolean } {
+  const refs: string[] = [];
+  let rest = text;
+  const trivia = /^(?:[\t\n\f\r ]|\/\*[\s\S]*?\*\/)*/;
+  const skip = (value: string) => value.slice(trivia.exec(value)![0].length);
+  // Keep the literal path intact: comments and quotes inside a URL must not be interpreted as CSS trivia.
+  const quoted = /^"([^"\\\r\n\f]*)"|^'([^'\\\r\n\f]*)'/;
+  for (;;) {
+    rest = skip(rest);
+    // Empty layer order statements and @charset may precede imports. Support the simple forms only.
+    const before = /^@charset[\t\n\f\r ]+"[^"\\\r\n\f]+"[\t\n\f\r ]*;|^@layer[\t\n\f\r ]+[-\w.]+(?:[\t\n\f\r ]*,[\t\n\f\r ]*[-\w.]+)*[\t\n\f\r ]*;/i.exec(rest);
+    if (before) { rest = rest.slice(before[0].length); continue; }
+    const start = /^@import(?![\w-])/i.exec(rest);
+    if (!start) {
+      // Escaped at-keywords and other leading charset/layer statements are outside this simple reader.
+      const uncertain = /^@[^\t\n\f\r {;]*\\/.test(rest) ||
+        (/^@(?:charset|layer)\b[^{}]*;/i.test(rest) && /@import\b/i.test(rest));
+      return { refs, uncertain };
+    }
+    rest = skip(rest.slice(start[0].length));
+    let ref: string | undefined;
+    const url = /^url\(/i.exec(rest);
+    if (url) {
+      rest = skip(rest.slice(url[0].length));
+      const literal = quoted.exec(rest);
+      if (literal) {
+        ref = literal[1] ?? literal[2];
+        rest = skip(rest.slice(literal[0].length));
+      } else {
+        const bare = /^[^"'()\\\t\n\f\r ]+/.exec(rest);
+        if (bare && !bare[0].includes('/*')) { ref = bare[0]; rest = skip(rest.slice(bare[0].length)); }
+      }
+      if (ref === undefined || !rest.startsWith(')')) return { refs, uncertain: true };
+      rest = skip(rest.slice(1));
+    } else {
+      const literal = quoted.exec(rest);
+      if (!literal) return { refs, uncertain: true };
+      ref = literal[1] ?? literal[2];
+      rest = skip(rest.slice(literal[0].length));
+    }
+    if (!ref || !rest.startsWith(';')) return { refs, uncertain: true };
+    refs.push(ref);
+    rest = rest.slice(1);
+  }
+}
+
 function declaredIn(text: string, into: Set<string>): void {
   for (const match of withoutComments(text).matchAll(declaredVariable)) into.add((match[1] ?? match[2])!);
 }
@@ -410,7 +467,7 @@ function unknownTokenFindings(files: ReadonlyMap<string, string>, namespaces: re
     const uses: string[] = [...markup.css];
     const unverified: string[] = [];
     const visited = new Set<string>();
-    const visitCss = (from: string, ref: string) => {
+    const visitCss = (from: string, ref: string, inlineChain = false) => {
       const path = resolvePath(from, ref);
       if (path === null) {
         if (!fontsOnly.test(ref.trim())) unverified.push(`loads ${ref.trim()}, outside this design`);
@@ -422,9 +479,22 @@ function unknownTokenFindings(files: ReadonlyMap<string, string>, namespaces: re
       if (css === undefined) { unverified.push(`links ${path}, which this design does not have`); return; }
       declaredIn(css, known);
       if (!path.startsWith('ds/')) uses.push(css);
-      for (const match of withoutComments(css).matchAll(importRule)) visitCss(path, match[1]!);
+      if (inlineChain) {
+        const imports = leadingImports(css);
+        if (imports.uncertain) unverified.push(`has a conditional or unsupported @import in ${path}`);
+        for (const imported of imports.refs) visitCss(path, imported, true);
+      } else {
+        for (const match of withoutComments(css).matchAll(importRule)) visitCss(path, match[1]!);
+      }
     };
     for (const href of markup.stylesheets) visitCss(file, href);
+    for (const sheet of markup.styleSheets) {
+      const imports = leadingImports(sheet.text);
+      if (imports.uncertain || (sheet.conditional && imports.refs.length)) {
+        unverified.push('has a conditional or unsupported @import in an embedded stylesheet');
+      }
+      if (!sheet.conditional) for (const imported of imports.refs) visitCss(file, imported, true);
+    }
     for (const css of markup.css) declaredIn(css, known);
     let computed = false;
     for (const script of markup.scripts) {

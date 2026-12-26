@@ -98,8 +98,8 @@ export async function waitingRequests(deps: WaitingDeps, artifacts: readonly Ope
   return out;
 }
 
-/** What waits inside one artifact this person owns. Throws when it cannot be read just now. */
-async function waitingIn(deps: WaitingDeps, row: ArtifactRow): Promise<WaitingEntry[]> {
+/** What waits inside one artifact this person owns. Marks `incomplete` when a sub-read failed or hit the page cap. */
+async function waitingIn(deps: WaitingDeps, row: ArtifactRow): Promise<{ entries: WaitingEntry[]; incomplete: boolean; error?: unknown }> {
   const { services, agent } = deps;
   /** The answer of a type server's action, or null when this type has none. */
   const ask = async (name: string, args: Record<string, unknown>): Promise<Record<string, unknown> | null> => {
@@ -111,20 +111,23 @@ async function waitingIn(deps: WaitingDeps, row: ArtifactRow): Promise<WaitingEn
       throw error;
     }
   };
-  const comments = async (): Promise<WaitingEntry[]> => {
-    if (!agent.scopes.includes('comments') || services.types.get(row.type)?.comments === false) return [];
+  const comments = async (): Promise<{ entries: WaitingEntry[]; truncated: boolean }> => {
+    if (!agent.scopes.includes('comments') || services.types.get(row.type)?.comments === false) return { entries: [], truncated: false };
     const threads = (await ask('open-artifacts.comments.read', { all: false }))?.threads;
-    return (Array.isArray(threads) ? threads : []).flatMap((thread): WaitingEntry[] => {
-      const item = commentWaiting(thread);
-      return item ? [{ kind: 'comment', waits_for: 'you', ...place(row), ...item }] : [];
-    });
+    return {
+      entries: (Array.isArray(threads) ? threads : []).flatMap((thread): WaitingEntry[] => {
+        const item = commentWaiting(thread);
+        return item ? [{ kind: 'comment', waits_for: 'you', ...place(row), ...item }] : [];
+      }),
+      truncated: false,
+    };
   };
   // Only where the panel is on: elsewhere a collection of that name is the page's own data.
-  const dev = async (): Promise<WaitingEntry[]> => {
-    if (row.type !== 'page' || !services.pages) return [];
+  const dev = async (): Promise<{ entries: WaitingEntry[]; truncated: boolean }> => {
+    if (row.type !== 'page' || !services.pages) return { entries: [], truncated: false };
     const declared = (await services.pages.capabilities(row.id))?.[FRAME_DEV_CAPABILITY];
-    if (declared !== true && !isRecord(declared)) return [];
-    const docs = async (path: string): Promise<Array<{ path: string; data: unknown }>> => {
+    if (declared !== true && !isRecord(declared)) return { entries: [], truncated: false };
+    const docs = async (path: string): Promise<{ docs: Array<{ path: string; data: unknown }>; truncated: boolean }> => {
       const all: Array<{ path: string; data: unknown }> = [];
       let cursor: unknown;
       for (let page = 0; page < DOCS_PAGES; page++) {
@@ -133,26 +136,42 @@ async function waitingIn(deps: WaitingDeps, row: ArtifactRow): Promise<WaitingEn
         cursor = out?.next_cursor;
         if (!cursor) break;
       }
-      return all;
+      return { docs: all, truncated: Boolean(cursor) };
     };
     const [notes, questions] = await Promise.all([docs(DEV_NOTES_COLLECTION), docs(DEV_QUESTIONS_COLLECTION)]);
-    return [
-      ...notes.flatMap(({ path, data }): WaitingEntry[] => {
-        const item = noteWaiting(path, data);
-        return item ? [{ kind: 'note', waits_for: 'you', ...place(row), ...item }] : [];
-      }),
-      ...questions.flatMap(({ path, data }): WaitingEntry[] => {
-        const item = questionWaiting(path, data);
-        return item ? [{ kind: 'question', waits_for: 'your_user', ...place(row), ...item }] : [];
-      }),
-    ];
+    return {
+      entries: [
+        ...notes.docs.flatMap(({ path, data }): WaitingEntry[] => {
+          const item = noteWaiting(path, data);
+          return item ? [{ kind: 'note', waits_for: 'you', ...place(row), ...item }] : [];
+        }),
+        ...questions.docs.flatMap(({ path, data }): WaitingEntry[] => {
+          const item = questionWaiting(path, data);
+          return item ? [{ kind: 'question', waits_for: 'your_user', ...place(row), ...item }] : [];
+        }),
+      ],
+      truncated: notes.truncated || questions.truncated,
+    };
   };
-  return (await Promise.all([comments(), dev()])).flat();
+  const results = await Promise.allSettled([comments(), dev()]);
+  const entries: WaitingEntry[] = [];
+  let incomplete = false;
+  let error: unknown;
+  for (const result of results) {
+    if (result.status === 'fulfilled') {
+      entries.push(...result.value.entries);
+      if (result.value.truncated) incomplete = true;
+    } else {
+      incomplete = true;
+      error ??= result.reason;
+    }
+  }
+  return { entries, incomplete, ...(error !== undefined ? { error } : {}) };
 }
 
 /**
  * What waits inside the artifacts of `own` (this person's own), from the first on: at most `count`, and no more than
- * fit the time. `scanned` says how many that was; `failed` names those that could not be read just now.
+ * fit the time. `scanned` says how many that was; `failed` names those that could not be read completely just now.
  */
 export async function waitingInside(deps: WaitingDeps, own: readonly ArtifactRow[], options: { count?: number; budgetMs?: number } = {}): Promise<{ entries: WaitingEntry[]; scanned: number; failed: string[] }> {
   const rows = own.slice(0, Math.min(options.count || WAITING_ARTIFACTS, WAITING_ARTIFACTS));
@@ -164,8 +183,17 @@ export async function waitingInside(deps: WaitingDeps, own: readonly ArtifactRow
     const batch = rows.slice(scanned, scanned + AT_A_TIME);
     const results = await Promise.allSettled(batch.map((row) => waitingIn(deps, row)));
     results.forEach((result, i) => {
-      if (result.status === 'fulfilled') entries.push(...result.value);
-      else {
+      if (result.status === 'fulfilled') {
+        entries.push(...result.value.entries);
+        if (result.value.incomplete) {
+          failed.push(artifactUrl(batch[i]!.id));
+          if (result.value.error !== undefined) {
+            deps.log?.(`mcp: waiting: ${batch[i]!.id}: ${result.value.error instanceof Error ? result.value.error.message : String(result.value.error)}`);
+          } else {
+            deps.log?.(`mcp: waiting: ${batch[i]!.id}: Dev panel collection exceeded ${DOCS_PAGES * DOCS_PAGE} documents`);
+          }
+        }
+      } else {
         failed.push(artifactUrl(batch[i]!.id));
         deps.log?.(`mcp: waiting: ${batch[i]!.id}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
       }

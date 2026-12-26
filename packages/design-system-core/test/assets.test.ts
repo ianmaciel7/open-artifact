@@ -5,6 +5,7 @@ import {
   addAssetRecord,
   assetKey,
   buildManifest,
+  checkDesignSystem,
   emptySystemIndex,
   findAssetRecordKey,
   indexedUploads,
@@ -120,5 +121,28 @@ describe('asset records in older indexes', () => {
     const removed = { ...index, assetGroups: { Logos: removeAssetRecord(group(index), NFD) } };
     assert.deepEqual([...indexedUploads(removed).keys()], ['assets/Logos/mark.svg']);
     assert.deepEqual(buildManifest(removed, new Map()).assetGroups[0]?.files, [{ path: 'assets/Logos/mark.svg', id: OTHER }]);
+  });
+});
+
+describe('asset tile size metadata', () => {
+  it('uses the default for malformed sizes and omits them from the generated manifest, without erasing the source', () => {
+    for (const tile of ['large', 'constructor', '', 0, null, ['m'], { value: 'm' }]) {
+      const raw = { ...emptySystemIndex('Acme'), groups: ['Logos'], assetGroups: { Logos: { name: 'Logos', order: [], files: { 'mark.svg': record('mark.svg') }, tile } } };
+      const index = normalizeSystemIndex(raw);
+      assert.equal(listAssets(index, [])[0]?.tile, 'm');
+      assert.ok(!Object.hasOwn(buildManifest(index, new Map()).assetGroups[0]!, 'tile'));
+      assert.deepEqual(index.assetGroups.Logos?.tile, tile);
+      const errors = checkDesignSystem(new Map([['design-system.json', JSON.stringify(raw)], ['tokens.json', '{}']]));
+      assert.ok(errors.some((error) => error.level === 'error' && /Invalid tile size in Logos/.test(error.message)));
+    }
+  });
+
+  it('keeps every supported size and does not add a tile property when none was set', () => {
+    for (const tile of ['xs', 's', 'm', 'l', 'xl', undefined]) {
+      const raw = { ...emptySystemIndex('Acme'), groups: ['Logos'], assetGroups: { Logos: { name: 'Logos', order: [], files: { 'mark.svg': record('mark.svg') }, tile } } };
+      const index = normalizeSystemIndex(raw);
+      assert.equal(listAssets(index, [])[0]?.tile, tile ?? 'm');
+      assert.equal(buildManifest(index, new Map()).assetGroups[0]?.tile, tile);
+    }
   });
 });
