@@ -344,6 +344,18 @@ export class McpStore {
     return row && { tokenId: row.token_id, clientId: row.client_id, userId: row.user_id, resource: row.resource, createdAt: row.created_at };
   }
 
+  /** The OAuth client of a connection that may use the directed chat now: its own live, unexpired grant for `resource`, with the comments scope; else null. */
+  async chatClientOf(caller: { tokenId: string; userId: string }, resource: string): Promise<string | null> {
+    const row = await this.#driver.get<{ client_id: string; scopes: string }>(
+      `SELECT g.client_id, t.scopes
+         FROM oauth_grants g JOIN agent_tokens t ON t.id = g.token_id
+        WHERE g.token_id = ? AND g.user_id = ? AND t.user_id = ?
+          AND g.resource = ? AND t.revoked_at IS NULL AND t.access_expires_at > ?`,
+      [caller.tokenId, caller.userId, caller.userId, resource, this.#iso()],
+    );
+    return row && parseList(row.scopes).includes('comments') ? row.client_id : null;
+  }
+
   /**
    * Resolve the authenticated MCP caller to an explicit binding in a chat's
    * roster. Bindings are supplied by the server after checking conversation
@@ -355,15 +367,9 @@ export class McpStore {
     resource: string,
     roster: readonly { clientId: string; userId: string; grantId: string; participantId: string }[],
   ): Promise<string | null> {
-    const row = await this.#driver.get<{ client_id: string; scopes: string }>(
-      `SELECT g.client_id, t.scopes
-         FROM oauth_grants g JOIN agent_tokens t ON t.id = g.token_id
-        WHERE g.token_id = ? AND g.user_id = ? AND t.user_id = ?
-          AND g.resource = ? AND t.revoked_at IS NULL AND t.access_expires_at > ?`,
-      [caller.tokenId, caller.userId, caller.userId, resource, this.#iso()],
-    );
-    if (!row || !parseList(row.scopes).includes('comments')) return null;
-    const matches = roster.filter((entry) => entry.clientId === row.client_id && entry.userId === caller.userId && entry.grantId === caller.tokenId);
+    const clientId = await this.chatClientOf(caller, resource);
+    if (clientId === null) return null;
+    const matches = roster.filter((entry) => entry.clientId === clientId && entry.userId === caller.userId && entry.grantId === caller.tokenId);
     return matches.length === 1 ? matches[0]!.participantId : null;
   }
 
@@ -429,11 +435,11 @@ export class McpStore {
 
   // ---- Wakes --------------------------------------------------------------------------------------------------------
 
-  /** A user's wakes no one has taken yet (not sent to a Link, not taken by an MCP call), oldest first. */
-  async openWakes(userId: string, artifactId?: string, limit = 20): Promise<OutboxRecord[]> {
+  /** A user's wakes no one has taken yet (not sent to a Link, not taken by an MCP call), oldest first: all, or those of one or several artifacts. */
+  async openWakes(userId: string, artifactId?: string | readonly string[], limit = 20): Promise<OutboxRecord[]> {
     const rows = await this.#driver.all<OutboxDbRow>(
-      `SELECT * FROM outbox WHERE to_user = ? AND kind = 'wake' AND delivered_at IS NULL AND acked_at IS NULL${artifactId ? ' AND artifact_id = ?' : ''} ORDER BY id LIMIT ?`,
-      artifactId ? [userId, artifactId, limit] : [userId, limit],
+      `SELECT * FROM outbox WHERE to_user = ? AND kind = 'wake' AND delivered_at IS NULL AND acked_at IS NULL${artifactId ? ' AND artifact_id IN (SELECT value FROM json_each(?))' : ''} ORDER BY id LIMIT ?`,
+      artifactId ? [userId, JSON.stringify([artifactId].flat()), limit] : [userId, limit],
     );
     return rows.map(toOutbox);
   }

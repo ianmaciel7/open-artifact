@@ -184,7 +184,8 @@ A library folder can hold instructions its owner wrote for every artifact in it.
 ## Later
 
 - To change an artifact made earlier, find it with `Artifact {action: "list"}` and change that one; do not make a
-  second artifact for a new version.
+  second artifact for a new version. `Artifact {action: "waiting"}` says what people left for you meanwhile (comments,
+  notes, questions for the person); reading an artifact shows it as `waiting_for_you`.
 - **Read before you change.** The person may have edited the artifact in its page. `list` marks such artifacts
   `changed`, `read` lists the files they touched in `changed_files`, and `notes` say so: read those files again
   before writing. When you write through the tools, pass the `sha256` you read as `if_match`

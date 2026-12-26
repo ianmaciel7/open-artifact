@@ -7,6 +7,8 @@
 
 /** The collection the notes are kept in. */
 export const DEV_NOTES_COLLECTION = 'dev_notes';
+/** The collection of the Dev panel's questions for the person. */
+export const DEV_QUESTIONS_COLLECTION = 'duvidas';
 
 /**
  * Whether the first step of a db path names the notes' collection, as a disk may read it: a folder on macOS or Windows
