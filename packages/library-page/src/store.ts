@@ -461,6 +461,12 @@ export function createPageStore({ api: routes, host, t, eventDelayMs = 300 }: Pa
   let sayTimer: ReturnType<typeof setTimeout> | undefined;
   /** Snapshots the page has shown: a move that saw one land while it was on its way reads again once it is made. */
   let snapshots = 0;
+  /** Per-id monotonic rename generations and mutation counts: a late rename answer never overwrites newer state. */
+  const artifactRenameGen = new Map<string, number>();
+  const folderRenameGen = new Map<string, number>();
+  const artifactMutations = new Map<string, number>();
+  const folderMutations = new Map<string, number>();
+  let folderDialogGen = 0;
   /** Folders opened: a bulk move that ends after the person went elsewhere leaves that folder's selection alone. */
   let views = 0;
   /** A bulk move is waiting for its current item's move to answer (not for the person to confirm one). */
@@ -476,8 +482,10 @@ export function createPageStore({ api: routes, host, t, eventDelayMs = 300 }: Pa
   let pendingBulkMove: (BulkProgress & { remaining: SelectionSubject[] }) | null = null;
 
   return createStore<PageStore>()((set, get) => {
-    const patch = (id: string, change: Partial<PageArtifact>) =>
+    const patch = (id: string, change: Partial<PageArtifact>) => {
+      artifactMutations.set(id, (artifactMutations.get(id) ?? 0) + 1);
       set({ artifacts: get().artifacts.map((a) => (a.id === id ? { ...a, ...change } : a)) });
+    };
     const failed = (error: unknown) => get().showToast(t('action.failed', { message: (error as Error).message }), 'error');
     /** Whether the artifact's type is installed; says so when it is not. */
     const openable = (a: PageArtifact) => {
@@ -486,8 +494,15 @@ export function createPageStore({ api: routes, host, t, eventDelayMs = 300 }: Pa
       return false;
     };
 
-    const patchFolder = (id: string, change: Partial<PageFolder>) =>
+    const patchFolder = (id: string, change: Partial<PageFolder>) => {
+      folderMutations.set(id, (folderMutations.get(id) ?? 0) + 1);
       set({ folders: get().folders.map((f) => (f.id === id ? { ...f, ...change } : f)) });
+    };
+    const folderEtagNumber = (etag: string | undefined): number | null => {
+      if (typeof etag !== 'string' || !/^\d+$/.test(etag)) return null;
+      const n = Number(etag);
+      return Number.isSafeInteger(n) ? n : null;
+    };
     /** Says what a move did to a screen reader, for a while. */
     const say = (said: string) => {
       clearTimeout(sayTimer);
@@ -899,12 +914,46 @@ export function createPageStore({ api: routes, host, t, eventDelayMs = 300 }: Pa
       async rename(artifact, title) {
         const next = title.trim();
         if (!next || next === artifact.title || !artifactActs(artifact).rename || !openable(artifact)) return;
+        const gen = (artifactRenameGen.get(artifact.id) ?? 0) + 1;
+        artifactRenameGen.set(artifact.id, gen);
+        const isCurrentRename = () => artifactRenameGen.get(artifact.id) === gen;
+        const seenSnapshots = snapshots;
+        const seenArtifact = get().artifacts.find((a) => a.id === artifact.id);
+        const rollbackTitle = seenArtifact?.title ?? artifact.title;
         patch(artifact.id, { title: next });
+        const afterOptimistic = get().artifacts.find((a) => a.id === artifact.id);
+        const afterOptimisticMut = artifactMutations.get(artifact.id) ?? 0;
         try {
           const saved = await api.update(artifact.id, { title: next });
-          if (saved && typeof saved.id === 'string' && saved.id) patch(artifact.id, saved);
+          if (!isCurrentRename()) return;
+          const current = get().artifacts.find((a) => a.id === artifact.id);
+          if (!current) return;
+          const changedSince =
+            snapshots !== seenSnapshots ||
+            (artifactMutations.get(artifact.id) ?? 0) !== afterOptimisticMut ||
+            (afterOptimistic !== undefined && current !== afterOptimistic);
+          if (changedSince) {
+            if (
+              snapshots === seenSnapshots &&
+              current.title === next &&
+              saved &&
+              saved.id === artifact.id &&
+              typeof saved.title === 'string' &&
+              saved.title &&
+              saved.title !== current.title
+            ) {
+              patch(artifact.id, { title: saved.title });
+            }
+            return;
+          }
+          if (saved && saved.id === artifact.id) patch(artifact.id, saved);
         } catch (error) {
-          patch(artifact.id, { title: artifact.title });
+          if (!isCurrentRename()) return;
+          const current = get().artifacts.find((a) => a.id === artifact.id);
+          if (!current) return;
+          if (snapshots === seenSnapshots && current.title === next) {
+            patch(artifact.id, { title: rollbackTitle });
+          }
           failed(error);
         }
       },
@@ -1110,8 +1159,14 @@ export function createPageStore({ api: routes, host, t, eventDelayMs = 300 }: Pa
         // confirm an item ends here.
         set({ folder: id, query: '', menuFor: null, dialog: null, folderDialog: null, bulkDialog: null, bulkBusy: bulkSending, selected: [], selectionAnchor: null });
       },
-      openFolderDialog: (folderDialog) => set({ folderDialog, menuFor: null, dialog: null, bulkDialog: null }),
-      closeFolderDialog: () => set({ folderDialog: null }),
+      openFolderDialog: (folderDialog) => {
+        folderDialogGen++;
+        set({ folderDialog, menuFor: null, dialog: null, bulkDialog: null });
+      },
+      closeFolderDialog: () => {
+        folderDialogGen++;
+        set({ folderDialog: null });
+      },
 
       async createFolder(raw, parentId, then) {
         const folders = api.folders;
@@ -1139,21 +1194,71 @@ export function createPageStore({ api: routes, host, t, eventDelayMs = 300 }: Pa
       async renameFolder(folder, raw) {
         const folders = api.folders;
         if (!folders) return null;
+        const startedDialog = get().folderDialog;
+        const startedDialogGen = folderDialogGen;
+        const ownsDialog = () =>
+          startedDialog !== null &&
+          startedDialog.kind === 'rename' &&
+          startedDialog.id === folder.id &&
+          folderDialogGen === startedDialogGen &&
+          get().folderDialog === startedDialog;
         const checked = folderName(raw);
         if ('problem' in checked) return t(NAME_PROBLEMS[checked.problem], { max: String(get().limits.name) });
         if (checked.name === folder.name) {
-          set({ folderDialog: null });
+          if (ownsDialog()) set({ folderDialog: null });
           return null;
         }
+        const gen = (folderRenameGen.get(folder.id) ?? 0) + 1;
+        folderRenameGen.set(folder.id, gen);
+        const isCurrentRename = () => folderRenameGen.get(folder.id) === gen;
+        const seenSnapshots = snapshots;
+        const seenFolder = get().folders.find((f) => f.id === folder.id);
+        const seenFolderMut = folderMutations.get(folder.id) ?? 0;
+        let saved: PageFolder;
         try {
-          const saved = await folders.update(folder.id, { name: checked.name }, folder.etag);
-          patchFolder(folder.id, saved && saved.id ? saved : { name: checked.name });
+          saved = await folders.update(folder.id, { name: checked.name }, folder.etag);
         } catch (error) {
+          if (!isCurrentRename()) return null;
           if (errorCode(error) === 'folder_stale') void get().reload();
           return renameFailure(error, t, folderLabel(folder, t));
         }
-        set({ folderDialog: null });
-        get().showToast(t('folder.renamed', { name: checked.name }));
+        if (!isCurrentRename()) return null;
+        const current = get().folders.find((f) => f.id === folder.id);
+        if (!current) {
+          if (ownsDialog()) set({ folderDialog: null });
+          return null;
+        }
+        const matched = Boolean(saved && saved.id === folder.id);
+        const currentEtag = folderEtagNumber(current.etag);
+        const savedEtag = folderEtagNumber(matched ? saved.etag : undefined);
+        // A newer revision of this folder is already on screen: do not revert it with an older rename answer.
+        if (currentEtag !== null && savedEtag !== null && currentEtag > savedEtag) {
+          if (ownsDialog()) set({ folderDialog: null });
+          return null;
+        }
+        const nextName = matched && typeof saved.name === 'string' && saved.name ? saved.name : checked.name;
+        const changedSince =
+          snapshots !== seenSnapshots ||
+          (folderMutations.get(folder.id) ?? 0) !== seenFolderMut ||
+          (seenFolder !== undefined && current !== seenFolder);
+        let applied = false;
+        if (changedSince) {
+          // Preserve newer concurrent fields (e.g. pinned, parentId, description, etag) and apply only the renamed name
+          // when no newer revision or conflicting rename superseded it.
+          const baseName = seenFolder?.name ?? folder.name;
+          const etagMoved =
+            current.etag !== folder.etag &&
+            !(currentEtag !== null && savedEtag !== null && savedEtag > currentEtag);
+          if (!etagMoved && current.name === baseName) {
+            patchFolder(folder.id, { name: nextName });
+            applied = true;
+          }
+        } else {
+          patchFolder(folder.id, matched ? saved : { name: checked.name });
+          applied = true;
+        }
+        if (ownsDialog()) set({ folderDialog: null });
+        if (applied) get().showToast(t('folder.renamed', { name: nextName }));
         return null;
       },
 
