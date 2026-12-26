@@ -1,0 +1,67 @@
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    groups:
+      workspace-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      workspace-maintenance:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: "npm"
+    directory: "/apps/desktop"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    groups:
+      desktop-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      desktop-maintenance:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: "npm"
+    directory: "/deploy/cloudflare"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    groups:
+      worker-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      worker-maintenance:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    groups:
+      rust-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      rust-maintenance:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    groups:
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      actions-maintenance:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

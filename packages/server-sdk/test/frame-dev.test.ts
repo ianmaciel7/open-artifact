@@ -1429,6 +1429,44 @@ describe('dev.ts: the plan, from the work and the questions', () => {
     assert.deepEqual([own.questions.length, own.asked, own.decided.length, own.answered], [DEV_PAGE_MAX, DEV_PAGE_MAX + 1, DEV_DECIDED_MAX, DEV_DECIDED_MAX + 1]);
     assert.equal(plan.openCount, DEV_PAGE_MAX + 1);
   });
+
+  it('a plan past the limit keeps what is done and what waits for the owner, and cuts what is planned (#373)', () => {
+    const many = (n: number, prefix: string, data: (i: number) => unknown): { id: string; data: unknown }[] => Array.from({ length: n }, (_, i) => ({ id: `${prefix}${String(i).padStart(4, '0')}`, data: data(i) }));
+    const states = (plan: DevPlano): Record<string, number> => plan.nodes.reduce<Record<string, number>>((acc, n) => ({ ...acc, [n.state]: (acc[n.state] ?? 0) + 1 }), {});
+    // The case the re-test reproduced: 200 queued points and one finished point.
+    const queued = many(DEV_CARDS_MAX, 'q', (i) => ({ order: i, status: 'fila', title: `Queued ${i}` }));
+    const one = planOf([...queued, { id: 'done', data: { status: 'feito', title: 'Finished', updatedAt: 7 } }], []);
+    assert.equal(one.nodes.length, DEV_CARDS_MAX);
+    assert.deepEqual(one.nodes[0]!.key, 'trabalho:done', 'what is done stays on the path, first');
+    assert.equal(one.left, 1, 'one queued point is left out, and counted');
+    // Some of each: everything done and everything waiting stays; only what is planned or in progress is cut.
+    const mixed = planOf([
+      ...many(DEV_CARDS_MAX + 1, 'q', (i) => ({ order: i, status: 'fila', title: `Queued ${i}` })),
+      ...many(5, 'f', (i) => ({ order: i, status: 'fazendo', title: `Doing ${i}` })),
+      ...many(3, 'd', (i) => ({ order: i, status: 'feito', title: `Done ${i}`, updatedAt: i + 1 })),
+      ...many(2, 'v', (i) => ({ order: i, status: 'voce', title: `Yours ${i}` })),
+    ], []);
+    assert.deepEqual(states(mixed), { confirmado: 3, duvida: 2, execucao: 5, planejado: DEV_CARDS_MAX - 10 });
+    assert.equal(mixed.left, 11);
+    assert.deepEqual(mixed.nodes.slice(0, 3).map((n) => n.title), ['Done 2', 'Done 1', 'Done 0'], 'still the newest done first');
+    assert.equal(mixed.openCount, 2);
+    // More waiting for the owner than the limit: one place is kept for the newest finished point.
+    const crowded = planOf([
+      ...many(DEV_CARDS_MAX + 1, 'v', (i) => ({ order: i, status: 'voce', title: `Yours ${i}` })),
+      ...many(2, 'd', (i) => ({ order: i, status: 'feito', title: `Done ${i}`, updatedAt: i + 1 })),
+    ], []);
+    assert.deepEqual(states(crowded), { confirmado: 1, duvida: DEV_CARDS_MAX - 1 });
+    assert.equal(crowded.nodes[0]!.title, 'Done 1');
+    assert.equal(crowded.left, 3);
+    assert.equal(crowded.openCount, DEV_CARDS_MAX + 1, 'every waiting card is still counted');
+    // No finished point: no place is held back for one.
+    assert.deepEqual(states(planOf(many(DEV_CARDS_MAX + 1, 'v', () => ({ status: 'voce', title: 'Y' })), [])), { duvida: DEV_CARDS_MAX });
+    // More finished points than the limit: the newest ones are kept.
+    const done = planOf(many(DEV_CARDS_MAX + 4, 'd', (i) => ({ order: i, status: 'feito', title: `Done ${i}`, updatedAt: i + 1 })), []);
+    assert.equal(done.nodes.length, DEV_CARDS_MAX);
+    assert.equal(done.nodes[0]!.title, `Done ${DEV_CARDS_MAX + 3}`);
+    assert.equal(done.left, 4);
+  });
 });
 
 describe('GET /api/frame/dev/plano: the owner reads the plan, and nobody else', () => {

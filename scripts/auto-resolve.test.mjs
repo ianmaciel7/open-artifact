@@ -4,11 +4,14 @@ import {
   buildIssuePrompt,
   buildPrPrompt,
   extractLinkedIssueNumbers,
+  hasConflictMarkers,
   isIssueCoolingDown,
   isPrCoolingDown,
   parseArgs,
   prNeedsAttention,
   selectWorkQueue,
+  trustedHistory,
+  trustedInputs,
 } from './auto-resolve.mjs';
 
 test('parseArgs parses defaults and flags', () => {
@@ -162,6 +165,18 @@ test('prompt builders include key context', () => {
   );
   assert.match(prPrompt, /Pull Request #47/);
   assert.match(prPrompt, /npm run build && npm run check/);
+  assert.match(prPrompt, /- Node 24: FAILURE(?:\n|$)/);
+  assert.doesNotMatch(prPrompt, /- Node 24: FAILURE /);
+  assert.doesNotMatch(prPrompt, /merge origin\/main/);
+
+  const conflictPrompt = buildPrPrompt(
+    { number: 48, title: 'Conflict fix', headRefName: 'fix/conflict', baseRefName: 'main', body: '', comments: [] },
+    { needed: true, reasons: ['merge conflicts with base branch'], failingChecks: [] },
+    { conflictedFiles: ['src/a.ts', 'src/b.ts'] },
+  );
+  assert.match(conflictPrompt, /already started merging `origin\/main`/);
+  assert.match(conflictPrompt, /`src\/a\.ts`/);
+  assert.match(conflictPrompt, /`src\/b\.ts`/);
 
   const issuePrompt = buildIssuePrompt({
     number: 50,
@@ -171,4 +186,75 @@ test('prompt builders include key context', () => {
   });
   assert.match(issuePrompt, /Issue #50/);
   assert.match(issuePrompt, /AGENTS\.md/);
+});
+test('write inputs require owner and trusted branches even when explicitly targeted', () => {
+  const owner = 'owner';
+  const author = { login: owner };
+  const outsider = { login: 'outside' };
+  const pr = {
+    number: 42, author, baseRefName: 'main', headRefName: 'issue/42-task', isCrossRepository: false,
+    headRefOid: 'a'.repeat(40), comments: [{ author: outsider, body: 'ignored' }, { author, body: 'accepted' }],
+    statusCheckRollup: [{ name: 'ignored', detailsUrl: 'ignored', conclusion: 'FAILURE' }],
+  };
+  for (const changed of [{ author: outsider }, { isCrossRepository: true }, { baseRefName: 'dev' },
+    { headRefName: 'main' }, { headRefName: '-bad' }, { headRefOid: '' }, { labels: ['no-auto-resolve'] }]) {
+    const prs = trustedInputs([{ ...pr, ...changed }], owner, true);
+    assert.equal(selectWorkQueue({ prs, issues: [], target: 42, mode: 'auto' }).length, 0);
+  }
+  assert.equal(trustedInputs([{ author: outsider }], owner).length, 0);
+  assert.equal(trustedInputs([{ author }], '').length, 0);
+  const [trusted] = trustedInputs([pr], owner, true);
+  const prompt = buildPrPrompt(trusted, prNeedsAttention(trusted));
+  assert.match(prompt, /accepted/);
+  assert.doesNotMatch(prompt, /ignored/);
+  assert.match(prompt, /- check \(name omitted\): FAILURE(?:\n|$)/);
+  assert.doesNotMatch(prompt, /unnamed check/);
+  assert.doesNotMatch(buildIssuePrompt(trustedInputs([pr], owner)[0]), /ignored/);
+});
+
+test('selectWorkQueue excludes issues linked by bot or non-owner PRs via linkedPrs', () => {
+  const botPr = {
+    number: 99,
+    author: { login: 'github-actions[bot]' },
+    title: 'Auto PR (#7)',
+    body: 'Closes #7',
+    headRefName: 'auto-resolve/issue-7',
+    headRefOid: 'c'.repeat(40),
+    baseRefName: 'main',
+    isCrossRepository: false,
+    mergeable: 'MERGEABLE',
+    labels: [],
+    statusCheckRollup: [],
+    comments: [],
+  };
+  const issues = [
+    { number: 7, title: 'Already drafted by bot', labels: [], comments: [], createdAt: '2026-12-01T00:00:00Z' },
+    { number: 8, title: 'Untaken issue', labels: [], comments: [], createdAt: '2026-12-02T00:00:00Z' },
+  ];
+  const queue = selectWorkQueue({ prs: [], linkedPrs: [botPr], issues, mode: 'issues', target: null, maxItems: 5 });
+  assert.deepEqual(queue.map((entry) => entry.item.number), [8]);
+});
+
+test('hasConflictMarkers detects git conflict markers accurately', () => {
+  assert.equal(hasConflictMarkers('clean file\nconst x = 1;\n'), false);
+  assert.equal(hasConflictMarkers('<<<<<<< HEAD\nconst x = 1;\n=======\nconst x = 2;\n>>>>>>> origin/main\n'), true);
+});
+
+test('owner history requires complete signed commit range and exact head', () => {
+  const owner = 'owner';
+  const sha = 'a'.repeat(40);
+  const commit = { sha, author: { login: owner }, committer: { login: 'web-flow' },
+    commit: { verification: { verified: true } } };
+  const comparison = { total_commits: 1, commits: [commit] };
+  assert.equal(trustedHistory(comparison, owner, sha), true);
+  assert.equal(trustedHistory({ ...comparison, total_commits: 2 }, owner, sha), false);
+  assert.equal(trustedHistory(comparison, owner, 'b'.repeat(40)), false);
+  for (const changed of [
+    { author: null },
+    { author: { login: 'github-actions[bot]' }, committer: { login: 'github-actions[bot]' }, commit: { verification: { verified: false } } },
+    { committer: { login: 'other' } },
+    { commit: {} },
+  ]) {
+    assert.equal(trustedHistory({ total_commits: 2, commits: [{ ...commit, ...changed }, commit] }, owner, sha), false);
+  }
 });

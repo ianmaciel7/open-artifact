@@ -54,6 +54,16 @@ export interface FontFace {
   features?: string;
   /** Code points the face covers: `U+0000-00FF, U+20AC`. */
   unicodeRange?: string;
+  /**
+   * The person confirmed that the licence of this face lets it be used and embedded, where the file's own licence
+   * flags cannot be read (a WOFF2 file). Written only on their answer; the licence itself stays unknown.
+   */
+  licenseConfirmed?: true;
+  /**
+   * SHA-256 (lowercase hex) of the exact font file bytes the person confirmed. Replacing the file invalidates the
+   * confirmation until the new bytes are confirmed too.
+   */
+  licenseConfirmedSha256?: string;
 }
 
 /** A type style. */
@@ -345,6 +355,10 @@ export interface NormalizedFont {
   style: 'normal' | 'italic' | 'oblique';
   features?: string;
   unicodeRange?: string;
+  /** See {@link FontFace.licenseConfirmed}. */
+  licenseConfirmed?: true;
+  /** See {@link FontFace.licenseConfirmedSha256}. */
+  licenseConfirmedSha256?: string;
 }
 
 /** An extra family (`opacity`, `zIndex`…). */
@@ -627,6 +641,13 @@ export function normalizeTokens(input: unknown): NormalizeResult {
         const range = unicodeRange(font.unicodeRange);
         if (range) face.unicodeRange = range;
         else note(`type.fonts: ${family} unicodeRange ${JSON.stringify(font.unicodeRange)} is not a list like U+0000-00FF, U+20AC; ignored.`);
+      }
+      if (font.licenseConfirmed === true) face.licenseConfirmed = true;
+      else if (font.licenseConfirmed !== undefined) note(`type.fonts: ${family} licenseConfirmed is true or absent, not ${JSON.stringify(font.licenseConfirmed)}; ignored.`);
+      if (typeof font.licenseConfirmedSha256 === 'string' && /^[a-f0-9]{64}$/i.test(font.licenseConfirmedSha256.trim())) {
+        face.licenseConfirmedSha256 = font.licenseConfirmedSha256.trim().toLowerCase();
+      } else if (font.licenseConfirmedSha256 !== undefined) {
+        note(`type.fonts: ${family} licenseConfirmedSha256 must be a 64-character hex SHA-256, not ${JSON.stringify(font.licenseConfirmedSha256)}; ignored.`);
       }
       out.fonts.push(face);
     }
