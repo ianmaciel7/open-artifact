@@ -108,7 +108,8 @@ that alone is no reason to refuse an artifact they asked for.
    workbook of cells, formulas, tables and charts), `data` (a dashboard
    or report of charts, numbers and tables from their data), `docs` (a doc of tabs: headings, text, lists, tables,
    pictures, with comments and suggestions), `motion` (a short animated film, played in the page and exported as MP4
-   or GIF), `page` (a free HTML page you write whole: a tool, mini game or explainer, with the runtime capabilities you
+   or GIF), `page` (a free HTML page you write whole: a tool, mini game or explainer, with comments on by default —
+   `comments: false` turns them off, `comments: true` grants script access — and the runtime capabilities you
    declare) and `design-system` (a brand book of tokens, type,
    components and assets that designs and decks install). Words like "deck" or "presentation" mean `slides`;
    "canvas", "UI" or "mockup" mean `design`; "board" means `whiteboard`; "dashboard", "report", "metrics" or "chart"
@@ -204,7 +205,8 @@ A library folder can hold instructions its owner wrote for every artifact in it.
 ## Later
 
 - To change an artifact made earlier, find it with `Artifact {action: "list"}` and change that one; do not make a
-  second artifact for a new version.
+  second artifact for a new version. `Artifact {action: "waiting"}` says what people left for you meanwhile (comments,
+  notes, questions for the person); reading an artifact shows it as `waiting_for_you`.
 - **Read before you change.** The person may have edited the artifact in its page. `list` marks such artifacts
   `changed`, `read` lists the files they touched in `changed_files`, and `notes` say so: read those files again
   before writing. When you write through the tools, pass the `sha256` you read as `if_match`

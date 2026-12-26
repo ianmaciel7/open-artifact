@@ -507,7 +507,7 @@ HTTP 的 MCP）。它以批准它的那个人的身份、带着那个人的角�
 `snapshot`。没有用真实的 Agent 应用运行过；各个应用添加带 OAuth 的 MCP 服务器的方式不同（比如“自定义连接器”或
 `mcp add --transport http`），见应用自己的文档。
 
-能做和不能做的：站点上不生成图片。`Artifact {action: "call", name: "snapshot"}` 返回一个 5 分钟内有效的只读页面地址
+能做和不能做的：站点自己不生成图片（一个例外：在设计作品上，仅限所有者和编辑者调用，`snapshot` 带 `board` 时由所有者或编辑者已打开的页面画出并以图片返回，见[设计](types/design.zh-CN.md)）。`Artifact {action: "call", name: "snapshot"}` 返回一个 5 分钟内有效的只读页面地址
 （`page_url`，1440×900），给能自己打开页面的客户端用。page 作品只给所有者和编辑者（[它能做什么](types/page.zh-CN.md#在站点上给地址不给图片)）；已发布类型的作品不给。导出和 PDF 需要某个人的浏览器或一台连接着的电脑。浏览器里的客户端
 必须从应用源，或 `OA_MCP_ORIGINS` 里列出的源发起调用。
 

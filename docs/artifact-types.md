@@ -9,7 +9,7 @@ Open Artifacts ships with **9 built-in artifact types**. Each type combines a pl
 | Type ID | Guide | Best for | Storage & folder marker | Imports | Exports | Uses Design System |
 | --- | --- | --- | --- | --- | --- | --- |
 | `slides` | [Slides](types/slides.md) | Presentations, pitch decks, talks, review decks | Project files (`project/deck.json`) | Images, video, fonts; a slide deck shared on claude.ai, from its link | PDF, PPTX, HTML, PNG from **Download** | Yes |
-| `design` | [Design](types/design.md) | UI screens, landing pages, app mockups, clickable prototypes, posters, print pieces | Project files (`project/canvas.json`) | Images, video, fonts, CSS/JS; a design canvas shared on claude.ai, from its link | PNG, JPEG, PDF, SVG, HTML (+ Figma capture, Entire project (.zip), split into numbered zips when large) | Yes |
+| `design` | [Design](types/design.md) | UI screens, landing pages, app mockups, clickable prototypes, posters, print pieces | Project files (`project/canvas.json`) | Images, video, fonts, CSS/JS; a design canvas shared on claude.ai, from its link | PNG, JPEG, PDF, SVG, HTML (+ Figma capture, Entire project (.zip), split into numbered zips when large) | Yes (the Theme tab also tells the agent which installed system to use) |
 | `design-system` | [Design System](types/design-system.md) | Brand books, design tokens, typography, live component previews, asset libraries | Project files (`project/design-system.json`) | Codebases, design files, brand assets; a design system shared on claude.ai, from its link | Installed by other types (auto-generates `tokens.css`, `manifest.json`, `api/`) | — (is the source) |
 | `whiteboard` | [Whiteboard](types/whiteboard.md) | Brainstorms, retros, flowcharts, architecture diagrams, mind maps, workshops | Live doc store (`db/board/meta.json`) | Images, SVGs, embeds | PNG, animated GIF and MP4 video of flowing arrows, board file (JSON) (+ `.zip` archive) | No |
 | `sheets` | [Sheets](types/sheets.md) | Budgets, trackers, schedules, record tables, financial models with live formulas | Workbook edit log (`sheet/sheet.json`) | CSV | XLSX, CSV (+ `.zip` archive) | No |
@@ -78,7 +78,7 @@ Open Artifacts uses three storage styles, plus the free page—knowing which sty
    - Agents never edit the JSON files by hand; instead they call type actions via `Artifact {action: "call", url, name: "read" | "update" | "batch" | ...}` (or standalone `open-artifacts read` / `update` / `batch`).
 
 4. **A free page (`page`)**
-   - The folder itself: `<root>/index.html` is the page, written whole by the agent, with files beside it. It has no editor of its own; it keeps data through the runtime capabilities it declares (`db/`, `_blobs/`, `comments.json`).
+   - The folder itself: `<root>/index.html` is the page, written whole by the agent, with files beside it. It has no editor of its own; comments are on by default (`comments.json`, turned off with `comments: false`; `comments: true` also lets the page's script use the threads), and other data is kept through the runtime capabilities it declares (`db/`, `_blobs/`).
    - Agents write `index.html` with their file tools (or `Artifact {action: "publish", url, files}`) and declare capabilities with `publish`'s `capabilities` argument.
 
 All types share `<root>/_blobs/` (content-addressed uploads via `upload`), `<root>/comments.json`, and `<root>/history/`.
@@ -140,7 +140,7 @@ An export an agent makes (`export`, a snapshot) is not a page's: it goes where t
 - [Data](types/data.md) — Live dashboards & reports from MCP connectors, CSV/JSON uploads, calculations, Sources & Remix
 - [Docs](types/docs.md) — Tabbed living documents with smart chips, tracked suggestions, Mermaid diagrams, Word/PDF import & export
 - [Motion](types/motion.md) — Deterministic HTML/CSS/JS animated films with score, voiceover, by-hand editing, MP4/GIF export
-- [Page](types/page.md) — A free HTML page the agent writes, with the runtime capabilities it declares (database, uploads, comments, live messages, a model, connector tools)
+- [Page](types/page.md) — A free HTML page the agent writes, with comments on by default (`comments: false` turns them off; `comments: true` grants script access) and the runtime capabilities it declares (database, uploads, live messages, a model, connector tools)
 
 Design displays native section frames behind artboards on their own canvas page. The canvas context menu can create and manage sections or attach and detach artboards. Drag a section title to move its frame and members, or drag the corner to resize just the frame.
 

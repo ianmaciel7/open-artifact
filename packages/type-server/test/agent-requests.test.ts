@@ -7,7 +7,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, utimes } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -30,6 +30,21 @@ function daemonAnswering(answer: TypeApiWakeResult | Error): { daemon: TypeApi; 
   } as unknown as TypeApi;
   return { daemon, wakes };
 }
+
+test('an unavailable local inbox gives brief feedback with the request id', async () => {
+  const root = await temp();
+  try {
+    await writeFile(join(root, '_agent'), 'not a directory');
+    const request = normalizeRequest({ text: 'Warmer', title: 'Colors' }, 'send');
+    assert.deepEqual(await sendToAgent({ root, artifactId: 'art_a', request, daemon: null }), {
+      status: 'failed',
+      id: request.id,
+      reason: 'The request could not be saved to the local inbox.',
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('a send answers with the request id, the one the daemon is handed', async () => {
   const root = await temp();

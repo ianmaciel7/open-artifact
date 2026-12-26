@@ -32,8 +32,9 @@ broken down here; their own descriptions list what they take.
 | --- | --- | --- | --- | --- |
 | `Artifact` | `quickstart` | yes | yes | Takes `intent`, `query`, `type`, `title`, `related`. |
 | `Artifact` | `list` | yes | yes | Takes `scope`, `type`, `query`, `limit`, `cursor`, `trashed`. Not in the local schema: `trashed`. |
+| `Artifact` | `waiting` | yes | yes | Takes `url`, `library_folder`, `limit`, `cursor`. |
 | `Artifact` | `publish` | yes | yes | Takes `type_url`, `title`, `library_folder`, `open`, `capabilities`, `idempotency_key` without `url`; `url`, `files`, `if_match`, `check`, `capabilities`, `package` with `url`. Not in the local schema: `idempotency_key`, `package`. Refuses `file_path`, `asset` (`invalid_argument`) with `url` (without `url` the error says the argument is not supported for this hosted action). Refuses `folder`, `location` (`invalid_argument`) without `url`. |
-| `Artifact` | `read` | yes | yes | Takes `type_url`, `path` without `url`; `url`, `path`, `paths`, `limit`, `cursor` with `url`. |
+| `Artifact` | `read` | yes | yes | Takes `type_url`, `path`, `detail` without `url`; `url`, `path`, `paths`, `limit`, `cursor` with `url`. |
 | `Artifact` | `open` | yes | yes | Takes `url`, `panel`. Shows no page: returns `view_url` for the person (`opened: false`). |
 | `Artifact` | `call` | yes | yes | Takes `url`, `name`, `args`. Type actions: see the type actions table. |
 | `Artifact` | `adopt` | yes | no (`unsupported`) | adopt is not available on a hosted server: there is no folder of yours to take over here. |
@@ -72,10 +73,11 @@ frame host: see "Page actions". Reserved actions (`open-artifacts.*`) are never 
 | `upload` | all | no (`unsupported`) | `upload is not available on a hosted server.` |
 | `context` | all | yes |  |
 | `asking` | all | yes |  |
-| `snapshot` | all | yes, differs | Local: A PNG of the page as it draws now, to look at your own work (a design: args.board takes one artboard alone); returns its path as image. Hosted: A short-lived, read-only address of the page, to open with your own browser tool and look at your work (the server takes no pictures); returns `page_url`, `expires_at` and `read_only`, no image. |
+| `snapshot` | all | yes, differs | Local: A PNG of the page as it draws now, to look at your own work (a design: args.board takes one artboard alone); returns its path as image. Hosted: A short-lived, read-only address of the page, to open with your own browser tool and look at your work (the server takes no pictures); returns `page_url`, `expires_at` and `read_only`, no image. A design: for its owner and editors only, with `board`, a page the owner or an editor has open draws that artboard, and the PNG comes back as an image (`not_open` when no such page is open). |
 | `versions` | `design`, `design-system`, `slides`, `whiteboard`, `data`, `motion` | yes |  |
 | `name-version` | `design`, `design-system`, `slides`, `whiteboard`, `data`, `motion` | yes |  |
 | `show` | `design` | yes |  |
+| `inspect` | `design` | yes |  |
 | `read` | `sheets`, `docs` | yes |  |
 | `update` | `sheets`, `docs` | yes |  |
 | `refresh` | `sheets` | yes |  |

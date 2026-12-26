@@ -113,9 +113,9 @@ const LOCAL_ACTIONS = new Set(['check', 'upload', 'snapshot', 'share', 'duplicat
  * Rendering actions of a type that run on the working copy even when its store is the server's (decision 26: the host
  * never runs a browser): read-only, they draw or write files on this computer with its own headless Chrome and tools.
  * A sync brings the host's latest first ({@link LinkHub.freshen}). `snapshot` is local for every type
- * ({@link LOCAL_ACTIONS}); Motion stills are the type server's `stills` command on the folder, not an action.
+ * ({@link LOCAL_ACTIONS}); a Design's `inspect` measures its artboard the same way; Motion stills are the type server's `stills` command on the folder, not an action.
  */
-const LOCAL_RENDERS: Readonly<Record<string, ReadonlySet<string>>> = { docs: new Set(['export']) };
+const LOCAL_RENDERS: Readonly<Record<string, ReadonlySet<string>>> = { docs: new Set(['export']), design: new Set(['inspect']) };
 /** Actions forwarded to the host for a published artifact, whatever its type. */
 const FORWARDED_ACTIONS = new Set(['context', 'asking', 'summary']);
 /** Stores whose files only their server writes: every action of such a type (but {@link LOCAL_ACTIONS}) is forwarded. */
@@ -1744,7 +1744,7 @@ export class LinkHub {
     return !!type?.store && SERVER_STORES.has(type.store);
   }
 
-  /** Whether an action on a published artifact renders its working copy here (`snapshot`, Docs `export`). */
+  /** Whether an action on a published artifact renders its working copy here (`snapshot`, Docs `export`, Design `inspect`). */
   renders(record: ArtifactRecord, type: TypeInfo | null, action: string): boolean {
     return !!record.remote && (action === 'snapshot' || (!!type && LOCAL_RENDERS[type.id]?.has(action) === true));
   }
@@ -1935,6 +1935,9 @@ export class LinkHub {
             state.retry = setTimeout(() => void this.syncNow(id), wait);
             state.retry.unref?.();
           }
+          // A joined request also sets again, but must not skip the failed pass's back-off or orphan its retry timer.
+          // The next pass scans the whole folder, including changes made while this one was running.
+          break;
         }
       } while (state.again && this.syncs.get(id) === state);
     })().finally(() => {

@@ -7,7 +7,7 @@
 
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { FOLDER_CHECKPOINT_LIMITS } from '@openartifactsai/protocol';
@@ -198,4 +198,38 @@ test('folder checkpoint: each source says whether its content changed since the 
   const other = unstamped.create('Plain');
   unstamped.update(other.id, { refs: [{ artifact: spec.id, role: 'specification' }], checkpoint: { next: 'x', sources: [spec.id] } });
   assert.equal(unstamped.get(other.id)!.checkpoint!.contentPrint, undefined);
+});
+
+test('folder checkpoint: duplicate stored source IDs resolve once, in first-occurrence order, without a read-side write', () => {
+  const { folders, file } = fresh();
+  const made = folders.create('Synthetic overview');
+  const a = artifact('A');
+  const b = artifact('B');
+  const missing = 'art_0000000000missing';
+  folders.update(made.id, { refs: [{ artifact: a.id, role: 'memory' }, { artifact: b.id, role: 'validation' }] });
+  // A damaged/older catalog may contain duplicate entries even though new requests refuse them.
+  const data = JSON.parse(readFileSync(file, 'utf8'));
+  const record = data.folders.find((f: { id: string }) => f.id === made.id);
+  record.checkpoint = {
+    next: 'Run the test.', at: '2026-12-23T10:00:00.000Z', decisions: ['Keep A.'], questions: [],
+    sources: [b.id, a.id, b.id, 'not-an-id', missing, a.id, missing],
+    contentPrint: { [a.id]: 'a-print', [b.id]: 'b-print', [missing]: 'missing-print' },
+  };
+  const raw = JSON.stringify(data);
+  writeFileSync(file, raw);
+  const calls: string[] = [];
+  const reread = new FolderStore(artifacts, file, (id) => {
+    calls.push(id);
+    return record.checkpoint.contentPrint[id] ?? null;
+  });
+  const checkpoint = reread.get(made.id)!.checkpoint!;
+  assert.deepEqual(checkpoint.sources, [b.id, a.id, missing]);
+  assert.equal(checkpoint.next, 'Run the test.');
+  assert.deepEqual(checkpoint.contentPrint, record.checkpoint.contentPrint);
+  const view = reread.view(reread.get(made.id)!).checkpoint!;
+  assert.deepEqual(view.sources.map((source) => [source.artifact, source.state]), [
+    [b.id, 'available'], [a.id, 'available'], [missing, 'missing'],
+  ]);
+  assert.deepEqual(calls, [b.id, a.id]);
+  assert.equal(readFileSync(file, 'utf8'), raw);
 });

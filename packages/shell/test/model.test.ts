@@ -398,6 +398,14 @@ describe('the page report (chrome protocol)', async () => {
   it('hides actions the Shell draws itself, and makes request ids the page accepts', () => {
     assert.deepEqual(menuActions({ actions: [{ id: 'chat_toggle' }, { id: 'open_find' }] }).map((a) => a.id), ['open_find']);
     assert.match(exportRequestId(), CHROME_REQUEST);
+    const sizes: number[] = [];
+    const id = exportRequestId(n => {
+      sizes.push(n);
+      return sizes.length === 1 ? new Uint8Array(n).fill(247).fill(248, 22) : new Uint8Array(n);
+    });
+    assert.equal(id, '9'.repeat(22) + 'AA');
+    assert.deepEqual(sizes, [24, 2]);
+    assert.throws(() => exportRequestId(n => new Uint8Array(n).fill(255)), /Unable to generate/);
   });
 
   it('counts a rename as saved only when the page says so, or reports the new title when it does not answer', () => {

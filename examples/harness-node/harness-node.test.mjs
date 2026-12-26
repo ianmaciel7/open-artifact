@@ -9,8 +9,9 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -279,14 +280,70 @@ describe('sample.mjs: rounds answered by an OpenAI-compatible endpoint', () => {
   });
 });
 
+/** Install close tracking at spawn time, before the child can exit or close its pipes. */
+function ownProcess(child) {
+  const closed = new Promise((resolve) => child.once('close', resolve));
+  child.on('error', () => undefined); // A failed spawn also emits close.
+  return { child, closed };
+}
+
+/** Wait for the owned process AND its stdio, with a bounded wait. */
+async function waitOwnedClose(owned, ms) {
+  let timer;
+  try {
+    return await Promise.race([
+      owned.closed.then(() => true),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(false), ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function stopOwned(owned, graceMs = 5000) {
+  if (!owned) return;
+  const { child } = owned;
+  const alive = () => child.pid && child.exitCode === null && child.signalCode === null;
+  if (alive()) child.kill('SIGTERM');
+  if (await waitOwnedClose(owned, graceMs)) return;
+  // Do not signal an exited child (its PID could have been reused), or any child discovered through a state file.
+  if (alive()) child.kill('SIGKILL');
+  assert.ok(await waitOwnedClose(owned, 5000), 'the owned child or its pipes did not close; keep its temporary files');
+}
+
+describe('owned test processes', () => {
+  it('waits for a child to close before cleaning the fixture', async () => {
+    const owned = ownProcess(spawn(process.execPath, ['-e', "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 100)); console.log('ready'); setInterval(() => {}, 1000)"], { stdio: ['ignore', 'pipe', 'ignore'] }));
+    const { child } = owned;
+    let startupTimer;
+    try {
+      await Promise.race([
+        once(child.stdout, 'data'),
+        once(child, 'exit').then(() => assert.fail('child exited before ready')),
+        new Promise((_, reject) => { startupTimer = setTimeout(() => reject(new Error('child did not become ready')), 5000); }),
+      ]);
+      await stopOwned(owned);
+      assert.ok(child.exitCode !== null || child.signalCode !== null, 'the owned process exited');
+      if (process.platform !== 'win32') assert.equal(child.exitCode, 0, 'allowed graceful shutdown to finish');
+      assert.equal(await waitOwnedClose(owned, 0), true, 'also awaited closed stdio');
+      await stopOwned(owned);
+    } finally {
+      clearTimeout(startupTimer);
+      await stopOwned(owned);
+    }
+  });
+});
+
 describe('main.mjs against a real daemon', () => {
   let dir;
   let env;
   let child;
+  let ownedHost;
+  const ownedDaemons = [];
   const lines = [];
 
   /** Bundles the daemon from source (Node's type stripping cannot run it as `.ts`) and sets up a home with one type. */
-  before(() => {
+  before(async () => {
     dir = mkdtempSync(join(tmpdir(), 'oa-harness-node-'));
     const bin = join(dir, 'open-artifacts.mjs');
     buildSync({
@@ -318,17 +375,46 @@ describe('main.mjs against a real daemon', () => {
       OPEN_ARTIFACTS_IDLE_MS: '0',
       OPEN_ARTIFACTS_WAKE_MERGE_MS: '20',
     };
+    // Still exercise the kit's default auto-start from an empty home, but own the real daemon's process handle.
+    assert.equal(await readDaemon(env.OPEN_ARTIFACTS_HOME), null);
+    let daemonOutput = '';
+    const starter = await createHarness({
+      harness: 'example-node-startup-test',
+      home: env.OPEN_ARTIFACTS_HOME,
+      daemon: {
+        bin, env, timeoutMs: 30_000,
+        spawn(start) {
+          const owned = ownProcess(spawn(process.execPath, [start.bin, ...start.args], { env: start.env, stdio: ['ignore', 'ignore', 'pipe'] }));
+          ownedDaemons.push(owned);
+          owned.child.stderr.on('data', (chunk) => { daemonOutput = (daemonOutput + chunk).slice(-8192); });
+          return owned.child;
+        },
+      },
+    });
+    try {
+      assert.ok(starter.connected, `the auto-started daemon did not connect: ${daemonOutput}`);
+      assert.equal(ownedDaemons.length, 1, 'auto-start asked for one real daemon');
+      assert.equal((await readDaemon(env.OPEN_ARTIFACTS_HOME))?.pid, ownedDaemons[0].child.pid);
+    } finally {
+      starter.close();
+    }
   });
 
-  after(() => {
-    child?.kill('SIGKILL');
+  after(async () => {
     try {
-      const { pid } = JSON.parse(readFileSync(join(dir, 'home', 'daemon.json'), 'utf8'));
-      if (pid) process.kill(pid, 'SIGTERM');
-    } catch {
-      // no daemon came up
+      await stopOwned(ownedHost);
+    } finally {
+      const stopped = await Promise.allSettled(ownedDaemons.map((owned) => stopOwned(owned)));
+      for (const result of stopped) if (result.status === 'rejected') throw result.reason;
     }
-    rmSync(dir, { recursive: true, force: true });
+    if (!dir) return;
+    // If an unexpected replacement appeared, do not signal it or delete its files.
+    const stateFile = join(dir, 'home', 'daemon.json');
+    if (existsSync(stateFile)) {
+      const { pid } = JSON.parse(readFileSync(stateFile, 'utf8'));
+      assert.ok(ownedDaemons.some((owned) => owned.child.pid === pid), 'unexpected daemon: keep the temporary home');
+    }
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   });
 
   /** Resolves with the first stdout line that starts with `word`. */
@@ -349,9 +435,10 @@ describe('main.mjs against a real daemon', () => {
   }
 
   it('makes an artifact, then gets the owner\'s request as a turn', { timeout: 90_000 }, async () => {
-    child = spawn(process.execPath, [join(here, 'main.mjs'), '--workspace', join(dir, 'work'), '--type', 'note', '--once'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    ownedHost = ownProcess(spawn(process.execPath, [join(here, 'main.mjs'), '--workspace', join(dir, 'work'), '--type', 'note', '--once'], { env, stdio: ['ignore', 'pipe', 'pipe'] }));
+    child = ownedHost.child;
     let stderr = '';
-    child.stderr.on('data', (chunk) => (stderr += chunk));
+    child.stderr.on('data', (chunk) => (stderr = (stderr + chunk).slice(-8192)));
     let buffer = '';
     child.stdout.on('data', (chunk) => {
       buffer += chunk;
@@ -374,6 +461,7 @@ describe('main.mjs against a real daemon', () => {
     // The page's "Ask": the daemon wakes the artifact's owner session, live through main.mjs's connection.
     const state = await readDaemon(env.OPEN_ARTIFACTS_HOME);
     assert.ok(state, 'daemon.json');
+    assert.equal(state.pid, ownedDaemons[0].child.pid, 'the fixture uses the auto-started owned daemon');
     const answer = await api(state, 'artifacts.ask', { id: url.split('/').pop(), text: 'Make the title bigger' });
     assert.equal(answer.via, 'live', JSON.stringify(answer));
     assert.match(await lineOf('wake'), /^wake turn request from owner on "Hello from the example"/);

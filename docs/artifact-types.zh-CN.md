@@ -9,7 +9,7 @@ Open Artifacts 内置了 **9 种 Artifact 类型**。每种类型都包含一套
 | 类型 ID | 详细指南 | 适用场景 | 存储方式与标识文件 | 支持导入 | 支持导出 | 支持设计系统 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `slides` | [Slides 幻灯片](types/slides.zh-CN.md) | 演示文稿、融资推介、分享讲稿、汇报 PPT | 项目文件（`project/deck.json`） | 图片、视频、字体；claude.ai 上分享的幻灯片（用它的链接） | 通过 **Download** 下载 PDF、PPTX、HTML、PNG | 支持 |
-| `design` | [Design 设计画布](types/design.zh-CN.md) | UI 界面、落地页、App 原型、可点击交互原型、海报、印刷品 | 项目文件（`project/canvas.json`） | 图片、视频、字体、CSS/JS；claude.ai 上分享的设计画布（用它的链接） | PNG、JPEG、PDF、SVG、HTML（含 Figma 采集页、Entire project (.zip)，项目太大时分成几个编号的 zip） | 支持 |
+| `design` | [Design 设计画布](types/design.zh-CN.md) | UI 界面、落地页、App 原型、可点击交互原型、海报、印刷品 | 项目文件（`project/canvas.json`） | 图片、视频、字体、CSS/JS；claude.ai 上分享的设计画布（用它的链接） | PNG、JPEG、PDF、SVG、HTML（含 Figma 采集页、Entire project (.zip)，项目太大时分成几个编号的 zip） | 支持（“主题”标签还可以告诉 Agent 使用哪个已安装的设计系统） |
 | `design-system` | [Design System 设计系统](types/design-system.zh-CN.md) | 品牌手册、设计令牌（tokens）、字体规范、实时组件预览、品牌素材库 | 项目文件（`project/design-system.json`） | 代码仓库、设计稿文件、品牌素材；claude.ai 上分享的设计系统（用它的链接） | 供其他类型安装复用（自动生成 `tokens.css`、`manifest.json`、`api/`） | —（作为来源） |
 | `whiteboard` | [Whiteboard 白板](types/whiteboard.zh-CN.md) | 头脑风暴、复盘、流程图、架构图、思维导图、工作坊 | 实时文档库（`db/board/meta.json`） | 图片、SVG、交互网页嵌入 | PNG、流动箭头的 GIF 动图和 MP4 视频、白板文件（JSON）（及 `.zip` 归档） | 否 |
 | `sheets` | [Sheets 电子表格](types/sheets.zh-CN.md) | 预算表、进度追踪、排期表、记录清单、带公式的财务模型 | 工作簿操作日志（`sheet/sheet.json`） | CSV | XLSX、CSV（及 `.zip` 归档） | 否 |
@@ -54,7 +54,7 @@ Open Artifacts 内部有三种存储模式，外加自由页面，了解它们�
    - 内容以结构化修订和操作流存储（Sheets 为 `sheet/edits.jsonl`；Docs 为带块/字符 ID 的标签页树）。
    - Agent 绝不直接手改底层 JSON，而是通过 `Artifact {action: "call", url, name: "read" | "update" | "batch" | ...}`（或独立 CLI 的 `read` / `update` / `batch`）操作。
 4. **自由页面（`page`）**
-   - 就是文件夹本身：`<root>/index.html` 是 Agent 整张写好的页面，旁边放它要用的文件。它没有自己的编辑器，数据通过声明的运行时能力保存（`db/`、`_blobs/`、`comments.json`）。
+   - 就是文件夹本身：`<root>/index.html` 是 Agent 整张写好的页面，旁边放它要用的文件。它没有自己的编辑器，评论默认开启（`comments.json`，声明 `comments: false` 可关闭；`comments: true` 还会让页面自己的脚本使用评论线程），其他数据通过声明的运行时能力保存（`db/`、`_blobs/`）。
    - Agent 用文件工具（或 `Artifact {action: "publish", url, files}`）写 `index.html`，用 `publish` 的 `capabilities` 参数声明能力。
 
 所有类型共用 `<root>/_blobs/`（通过 `upload` 写入的内容寻址附件）、`<root>/comments.json` 和 `<root>/history/`。
@@ -99,7 +99,7 @@ Open Artifacts 只凭确定的迹象判断「另一台设备」：运行它的�
 - [Data（数据看板）](types/data.zh-CN.md) — 连接 MCP 数据源/本地文件/实时计算的交互看板、Sources 溯源与 Remix 重构
 - [Docs（协作文档）](types/docs.zh-CN.md) — 多标签页活文档、智能芯片、修订建议、Mermaid 图表、Word/PDF 导入导出
 - [Motion（短动画）](types/motion.zh-CN.md) — 按时间渲染的 HTML/CSS/JS 动画短片、合成配乐、旁白字幕、手动微调、MP4/GIF 导出
-- [Page（自由页面）](types/page.zh-CN.md) — Agent 自己写的 HTML 页面，按声明开放运行时能力（数据库、上传、评论、实时消息、模型、连接器工具）
+- [Page（自由页面）](types/page.zh-CN.md) — Agent 自己写的 HTML 页面，评论默认开启（`comments: false` 可关闭；`comments: true` 允许脚本访问），其余按声明开放运行时能力（数据库、上传、实时消息、模型、连接器工具）
 
 设计画布会在各自页面的画板后方显示原生分区框。可通过画布右键菜单创建和管理分区，或关联与解除画板的分区。拖动分区标题可移动分区框及其画板，拖动右下角只会调整分区框大小。
 

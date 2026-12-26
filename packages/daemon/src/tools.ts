@@ -35,6 +35,7 @@ import {
   FRAME_DEV_CAPABILITY,
   FRAME_STUBBED_CAPABILITIES,
   typeIdOf,
+  isTypeActionDiscovery,
   typeReferencePath,
   typeUrl,
   type ArtifactArgs,
@@ -68,7 +69,17 @@ import {
   folderInstructionsField,
   folderInstructionsPointer,
   type AppliedFolderInstructions,
+  readWaitingCursor,
+  waitingBlock,
+  waitingLimit,
+  waitingPage,
+  WAITING_NOTE,
+  type FolderInstructionsField,
+  type WaitingAnswer,
+  type WaitingBlock,
+  type WaitingEntry,
 } from '@openartifactsai/protocol';
+import { waitingIn, WAITING_ARTIFACTS } from './waiting.ts';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import type { HarnessHub } from './harness.ts';
 import { harnessProfile } from './harness-profiles.ts';
@@ -460,7 +471,7 @@ export interface ToolsOptions {
   /** Cloud publishing (off when there is no remote: no artifact has a `remote`). */
   link?: LinkTools;
   /** Moves ownership when another session writes an artifact (`ownership.ts`). */
-  ownership?: Pick<Ownership, 'afterTool' | 'wrote'>;
+  ownership?: Pick<Ownership, 'afterTool' | 'wrote' | 'leftFor'>;
   /**
    * A session became an artifact's owner by `adopt`: what was sent from it while no session owned it moves to that
    * session's inbox, so this call's result carries it (`WakeRouter.handOff`).
@@ -697,6 +708,14 @@ export class Tools {
       const { current, ...body } = errorBody(error);
       result = { error: body, ...(current !== undefined ? { current } : {}) };
     }
+    // Asking what waits takes nothing: what is in the inbox is shown and stays for the next call.
+    if (name === 'Artifact' && input.action === 'waiting') {
+      const key = sessionKeyOf(who);
+      const messages = !key ? [] : this.o.inbox.peek(key).filter((m) => options.feedback !== false || !isFeedback(m)).map((m) => m.text);
+      return messages.length ? { ...result, messages } : result;
+    }
+    // Explicit metadata discovery cannot drain the session inbox or touch an artifact, while ordinary and invalid calls keep their normal feedback semantics.
+    if (name === 'Artifact' && isTypeActionDiscovery(input)) return result;
     if (this.o.ownership) result = this.o.ownership.afterTool(name, input, who, result);
     const worked = artifactIdOf(String(result.url ?? input.url ?? ''));
     if (worked && this.o.touched && this.o.store.get(worked)) this.o.touched(who, worked);
@@ -717,11 +736,14 @@ export class Tools {
     const hostedOnly = localRefusalOf('Artifact', args as Record<string, unknown>);
     if (hostedOnly) throw new OpenArtifactsError(hostedOnly.code, hostedOnly.message, { fix: hostedOnly.fix });
     const action = args.action ?? 'publish';
+    if (args.detail !== undefined && !isTypeActionDiscovery(args)) throw new OpenArtifactsError('invalid_argument', 'detail: actions requires read with type_url only (no url or path).');
     switch (action) {
       case 'quickstart':
         return this.quickstart(args, caller);
       case 'list':
         return this.list(args, caller);
+      case 'waiting':
+        return this.waiting(args, caller);
       case 'publish':
         if (args.url) {
           this.allow(caller, 'modify', 'Artifact publish with url');
@@ -758,6 +780,85 @@ export class Tools {
       default:
         throw new OpenArtifactsError('invalid_argument', `Unknown action ${String(action)}.`);
     }
+  }
+
+  /** Whether what waits in an artifact waits for this session: it is its own, or left for it (`Ownership.leftFor`). */
+  private waitsFor(caller: SessionRef): (record: ArtifactRecord) => boolean {
+    const me = sessionKeyOf(caller);
+    const inProject = this.projectScope(caller.workspace ? resolve(caller.workspace) : null);
+    return (record) => (!!me && !!record.owner && sessionKeyOf(record.owner) === me) || (inProject(record) && !!this.o.ownership?.leftFor(record.owner, caller));
+  }
+
+  /** `waiting`: what waits for this session in its artifacts (`waiting.ts`): all of them, one, or a library folder's. */
+  private waiting(args: ArtifactArgs, caller: SessionRef): ToolCallResult {
+    if (args.url !== undefined && args.library_folder !== undefined) throw new OpenArtifactsError('invalid_argument', 'Give url or library_folder, not both.');
+    const limit = waitingLimit(args.limit);
+    const cursor = readWaitingCursor(args.cursor);
+    const workspace = caller.workspace ? resolve(caller.workspace) : null;
+    const scoped = args.url !== undefined || args.library_folder !== undefined;
+    let records = this.o.store.list().filter((record) => this.reachable(record, workspace));
+    if (args.url !== undefined) {
+      const id = artifactIdOf(args.url);
+      records = records.filter((record) => record.id === id);
+      // One outside this session's workspace gets the answer of one that is not there.
+      if (!records.length) throw new OpenArtifactsError('not_found', `No artifact ${JSON.stringify(args.url)}.`, { fix: 'Use the url Artifact returned when it was made (open-artifacts://artifact/<id>).' });
+    } else if (args.library_folder !== undefined) {
+      const folder = String(args.library_folder);
+      if (!this.o.libraryFolder?.(folder)) throw new OpenArtifactsError('not_found', `No library folder ${JSON.stringify(folder)}.`);
+      records = records.filter((record) => record.folderId === folder);
+    }
+    const mine = records.filter(this.waitsFor(caller));
+    // A published artifact's comments and documents are its site's: the copy here may be behind.
+    const own = mine.filter((record) => !record.remote).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : -1));
+    const start = Math.min(cursor.start, own.length);
+    const looked = own.slice(start, start + Math.min(cursor.count || WAITING_ARTIFACTS, WAITING_ARTIFACTS));
+    const { entries, failed } = this.waitingInside(looked);
+    const page = waitingPage(entries, { cursor: { ...cursor, start }, scanned: looked.length, artifacts: own.length, limit });
+    const byUrl = new Map<string, ArtifactRecord>(looked.map((record) => [artifactUrl(record.id), record]));
+    const shown = page.waiting.map(({ url }) => byUrl.get(url)!);
+    const instructions = new Map<string, FolderInstructionsField>();
+    for (const record of [...(scoped ? records.slice(0, 1) : []), ...shown]) {
+      const given = folderInstructionsField(this.o.folderInstructionsOf?.(record.id) ?? null).folder_instructions;
+      if (given) instructions.set(given.folder.id, given);
+    }
+    const published = mine.length - own.length;
+    // The ones `list` shows this session too: unasked, those of its project.
+    const inProject = this.projectScope(workspace);
+    const others = (scoped ? records : records.filter(inProject)).length - (scoped ? mine : mine.filter(inProject)).length;
+    const left = [
+      ...(published ? [`${published} published to a site: comments and notes are there, and what is sent to you there comes as messages.`] : []),
+      ...(others ? [`${others} of another session: what waits there waits for that session.`] : []),
+    ];
+    const answer: WaitingAnswer = {
+      ...page,
+      ...(failed.length ? { could_not_check: failed } : {}),
+      ...(left.length ? { not_included: `Artifacts not looked into: ${left.join(' ')}` } : {}),
+      ...(instructions.size ? { folder_instructions: [...instructions.values()] } : {}),
+      note: WAITING_NOTE,
+    };
+    const restricted = shown.find((record) => this.pageContentFields(record).third_party_notice);
+    return { ...answer, ...(restricted ? this.pageContentFields(restricted) : {}) };
+  }
+
+  private waitingInside(records: readonly ArtifactRecord[]): { entries: WaitingEntry[]; failed: string[] } {
+    const entries: WaitingEntry[] = [];
+    const failed: string[] = [];
+    for (const record of records) {
+      try {
+        entries.push(...waitingIn(record, this.o.store.authorizedRoot(record)));
+      } catch (error) {
+        failed.push(artifactUrl(record.id));
+        this.o.log(`waiting: ${record.id}: ${(error as Error)?.message ?? error}`);
+      }
+    }
+    return { entries, failed };
+  }
+
+  /** `waiting_for_you` for the answer of a call that names one artifact; nothing when nothing there waits for this session. */
+  private waitingField(record: ArtifactRecord, caller: SessionRef): { waiting_for_you?: WaitingBlock } {
+    if (record.remote || !this.waitsFor(caller)(record)) return {};
+    const { entries, failed } = this.waitingInside([record]);
+    return waitingBlock(entries, `Artifact {action: "waiting", url: "${artifactUrl(record.id)}"}`, failed.length > 0);
   }
 
   private typeSummary(t: TypeInfo): Record<string, unknown> {
@@ -1553,7 +1654,7 @@ export class Tools {
 
   private async read(args: ArtifactArgs, caller: SessionRef): Promise<ToolCallResult> {
     if (!args.url) {
-      if (args.type_url) return args.path === undefined ? this.readType(args.type_url, caller) : this.readTypeFile(args.type_url, args.path, caller);
+      if (args.type_url) return args.path === undefined ? this.readType(args.type_url, caller, args.detail) : this.readTypeFile(args.type_url, args.path, caller);
       throw new OpenArtifactsError('invalid_argument', 'read needs url (an artifact) or type_url (a type).');
     }
     const record = this.o.store.require(args.url);
@@ -1601,6 +1702,7 @@ export class Tools {
       owner: owner ? sessionKeyOf(owner) : null,
       view_url: this.o.viewUrl(record.id),
       ...folderInstructionsField(applied),
+      ...this.waitingField(record, caller),
       ...(remote ? { cloud: { remote: remote.name, host: remote.host, view_url: remote.url, syncedAt: remote.syncedAt, ...offlineOf(this.o.link, record) } } : {}),
       type_url: typeUrl(record.type),
       // Where the type comes from; a restricted one's title is its publisher's, and so may be what its page wrote (the
@@ -1615,7 +1717,7 @@ export class Tools {
   }
 
   /** A type, before creating one: what it is, its instructions and its actions. */
-  private async readType(url: string, caller: SessionRef): Promise<ToolCallResult> {
+  private async readType(url: string, caller: SessionRef, detail?: ArtifactArgs['detail']): Promise<ToolCallResult> {
     const typeId = typeIdOf(url);
     if (!typeId) throw new OpenArtifactsError('invalid_argument', 'type_url: open-artifacts://type/<id>.');
     const type = this.o.types.get(typeId, caller.workspace);
@@ -1623,9 +1725,9 @@ export class Tools {
     const actions = await this.knownActions(type, false);
     return {
       ...this.typeSummary(type),
-      instructions: skillBody(type) ?? `(The type ${type.id} has no SKILL.md: ${type.description})`,
+      ...(detail === 'actions' ? {} : { instructions: skillBody(type) ?? `(The type ${type.id} has no SKILL.md: ${type.description})` }),
       ...(actions ? { actions } : {}),
-      next: `Create one with Artifact {action: "publish", type_url: "${typeUrl(type.id)}", title}; its result repeats these instructions with the artifact's root.`,
+      next: detail === 'actions' ? 'Action descriptions are not permission to execute; read the type instructions when needed.' : `Create one with Artifact {action: "publish", type_url: "${typeUrl(type.id)}", title}; its result repeats these instructions with the artifact's root.`,
     };
   }
 
@@ -1680,6 +1782,7 @@ export class Tools {
     const result: ToolCallResult = shown
       ? { opened: true, view_url: view, ...(shown === 'browser' || shown === 'desktop' || shown === 'orca' ? { opened_in: shown } : {}) }
       : { opened: false, view_url: view, next: 'Give the person this link to open it in a browser.' };
+    Object.assign(result, this.waitingField(record, caller));
     if (panel === 'export') {
       const type = this.o.types.get(record.type, record.owner?.workspace ?? undefined);
       if (type && !type.exports.length) result.note = `${type.title} declares no export formats: the Export tab may be empty.`;

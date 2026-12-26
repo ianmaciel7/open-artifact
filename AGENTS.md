@@ -71,6 +71,28 @@ Two workflows back this up: `issue-branch.yml` creates `issue/N-…` when the ow
 issue (run it by hand with a number for any other one), and the **Linked issue** check (`pr-linked-issue.yml`) fails
 their pull requests that are linked to no issue, except those opened before the rule (`RULE_START` in that file).
 
+## Sensitive changes (mandatory)
+
+Some paths decide what gets built, checked and published, who can sign in and see what, or what every agent is told:
+`.github/`, `deploy/`, `scripts/`, `Dockerfile`, `.npmrc`, every `package.json`, `package-lock.json`, `Cargo.toml` and
+`Cargo.lock`, `packages/host/src/core/auth/` and `authz/` with `crypto.ts`, `page-token.ts` and `app/security.ts`, the
+storage migrations (`packages/host/src/core/catalog/schema.ts`, `packages/host-cloudflare/src/d1.ts`), `AGENTS.md`,
+`CLAUDE.md`, and any `.wasm` file. The list lives in `.github/workflows/pr-sensitive-review.yml`.
+
+A pull request that changes one of them fails the **Sensitive change reviewed** check until someone else has read it:
+
+1. **The reviewer is not the author.** Another agent app when one is available, otherwise a new session that did not
+   write the change, or a person. Never review your own change, and never write the line below for a review that did
+   not happen.
+2. **Read the sensitive files in full**, not only the description: what the change can now run, publish, read or
+   allow, and whether it weakens a check, a test or this rule.
+3. **Submit a review on the pull request** (Comment is enough) with a line
+   `Sensitive review by <your agent name>: <what you checked>`, findings first. Then add or remove a label so the check
+   runs again.
+4. **A new commit needs a new review.** The check counts only a review of the latest commit.
+
+Do not merge a pull request while this check fails, whether or not the branch rules require it.
+
 ## Working beside other agents
 
 Several agent apps and people work in this repository at the same time, and it is public.
@@ -80,6 +102,8 @@ Several agent apps and people work in this repository at the same time, and it i
   the assignee alone does not say who has an issue: read the comment that names the agent ("Issues, branches and pull
   requests", step 2). `claude/*` branches belong to Claude sessions; an `issue/N-…` branch belongs to the agent named
   on its issue.
+- **Keep a handoff on both the issue and pull request.** Record the agent, exact local and remote branch names
+  (or remote only), latest commit SHA, push result, checks and next step. Commit and push each change to its branch.
 - **Merged is not published.** In this fork a merge into `main` starts the site's build (the "Workers Builds" check).
   Look at that build before you say a change is live, and leave time between merges: one build at a time.
 - **Nothing personal in the repository**: no names of people beyond their public GitHub handle, no email addresses, no
@@ -170,11 +194,13 @@ separately after a release.
    release that changes what integrators see (the Harness API, Shell and wake messages, `harness-kit`, shipped harness
    profiles, the stdio bridge) also needs `### Integrators`; `--check` names the files.
 4. Check it with `node scripts/changelog.mjs --check x.y.z` (a shallow clone skips the Integrators rule with a
-   warning; the publish workflow fetches full history, so it checks it), commit, and push the commit to `main`.
-5. Tag that commit twice, `vx.y.z` and `desktop-vx.y.z`, and push both tags together:
+   warning; the publish workflow fetches full history, so it checks it), commit and push to the release branch.
+   Merge the pull request into `main` after required reviews and checks pass.
+5. Fetch `origin/main`, check out the verified release commit on it, and tag it twice,
+   `vx.y.z` and `desktop-vx.y.z`, and push both tags together:
    `git tag vx.y.z && git tag desktop-vx.y.z && git push origin vx.y.z desktop-vx.y.z`. The first starts Publish to npm,
-   the second Desktop release (macOS and Windows; it refuses a commit that is not on `origin/main`, which is why the
-   commit is pushed first). Then confirm both, and do not call the release done before:
+   the second Desktop release (macOS and Windows; it refuses a commit that is not on `origin/main`, so merge before
+   tagging). Then confirm both, and do not call the release done before:
    `gh run list --workflow publish-npm.yml -L 1` and `gh run list --workflow desktop-release.yml -L 1` show `success` for
    the two tags, and `gh release view desktop-vx.y.z` lists the DMG and the `-win32-x64-setup.exe`. When Desktop release
    fails, fix it and run its publish again (`apps/desktop/RELEASING.md`, Publish); a Desktop release skipped by mistake

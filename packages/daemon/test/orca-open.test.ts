@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { HostRun, HostRunResult } from '../src/host-starters.ts';
 import { ORCA_CONTEXT_ENV, automaticOpening, openPageInOrca, samePage } from '../src/orca-open.ts';
-import { systemBrowse } from '../src/harness.ts';
+import { browseCommand, systemBrowse } from '../src/harness.ts';
 
 const workspace = tempDir('open-artifacts-orca-ws-');
 const VIEW = 'http://127.0.0.1:4801/a/art_board?lang=en';
@@ -173,4 +173,29 @@ test('orca: the same page is the same artifact on the same daemon, whatever the 
   assert.equal(samePage('http://127.0.0.1:4801/a/art_x', 'http://127.0.0.1:4801/a/art_y'), false);
   assert.equal(samePage('http://127.0.0.1:4801/', 'http://127.0.0.1:4801/'), false);
   assert.equal(samePage('not a url', 'http://127.0.0.1:4801/a/art_x'), false);
+});
+
+test('browser: a link is one argument of a program started directly, on every platform', () => {
+  const link = 'https://site.example/link/device?code=AB-12&next=a%20b';
+  assert.deepEqual(browseCommand('darwin', link), { command: 'open', args: [link] });
+  assert.deepEqual(browseCommand('linux', link), { command: 'xdg-open', args: [link] });
+  const windows = browseCommand('win32', link, 'C:\\Windows');
+  assert.deepEqual(windows, { command: 'C:\\Windows\\System32\\rundll32.exe', args: ['url.dll,FileProtocolHandler', link] });
+  // No command interpreter on any platform, whatever the link holds.
+  for (const platform of ['darwin', 'linux', 'win32'] as const) {
+    const launch = browseCommand(platform, 'https://site.example/a?x=1&y=2|z');
+    assert.ok(launch);
+    assert.doesNotMatch(launch.command, /(^|[\\/])(cmd|powershell|pwsh|sh|bash)(\.exe)?$/i);
+    assert.equal(launch.args.at(-1), new URL('https://site.example/a?x=1&y=2|z').href);
+  }
+  // Spaces, quotes and control characters never arrive raw.
+  const odd = browseCommand('win32', 'https://site.example/a b"c\td');
+  assert.ok(odd);
+  assert.doesNotMatch(odd.args.at(-1)!, /[\s"]/);
+  // Only http(s) links, and only what parses as one.
+  for (const refused of ['file:///c:/windows/system32/calc.exe', 'javascript:alert(1)', 'ms-settings:', 'not a link', '']) {
+    assert.equal(browseCommand('win32', refused), null, refused);
+  }
+  // Windows: the program is named by its full path, so a same-named file in the working folder is never started.
+  assert.match(browseCommand('win32', link, undefined)!.command, /^[A-Za-z]:\\.+\\System32\\rundll32\.exe$/);
 });

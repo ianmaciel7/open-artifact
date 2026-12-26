@@ -156,7 +156,7 @@ test that needs one gives the daemon a stand-in (`DaemonOptions.hostStarters`, o
 
 The Linux job also reuses its built workspace output for a shadow hosted-release gate: install the locked Cloudflare tooling, audit both dependency trees, bundle the Worker, fingerprint the deployment inputs and exact checkout SHA, run Wrangler dry-run, and verify the same files. This step does not upload an artifact, create resources, or deploy. The production Workers Builds trigger and release-check gate remain unchanged.
 
-The Check workflows run four parallel exhaustive shards per OS on Node 24, with independent builds, the original `npm test` globs and native `--test-shard` before the globs; no tests removed. The first shard typechecks and Linux also performs the same hosted shadow validation and optional visual audit exactly once. All Linux shards install the Cloudflare dependencies before tests, matching production validation. The original `Node 24` / `Node 24 (Windows)` named aggregate gates fail unless their four jobs succeed. Local `npm run check` remains unchanged. Windows uses LF checkout, has its own concurrency group so a slow Windows run does not block Linux, cancels obsolete runs, and has a 20-minute timeout per shard. Neither workflow runs the full E2E suites automatically, which require Chrome. Run other suites yourself for the types a change touches. The Cloudflare
+The Check workflows run four parallel exhaustive shards per OS on Node 24, with independent builds, the original `npm test` globs and native `--test-shard` before the globs; no tests removed. The first shard typechecks and Linux also performs the same hosted shadow validation and optional visual audit exactly once. All Linux shards install the Cloudflare dependencies before tests, matching production validation. The original `Node 24` / `Node 24 (Windows)` named aggregate gates fail unless their four jobs succeed. Local `npm run check` remains unchanged. Windows uses LF checkout, has its own concurrency group so a slow Windows run does not block Linux, and has a 20-minute timeout per shard. In both workflows a new push to a pull request cancels that pull request's older run, while a push to `main` is in a group of its own commit: no other commit cancels its run or keeps it waiting, because the site is published only for a commit whose own Linux and Windows runs passed (`deploy/cloudflare/release-checks.test.mjs` checks this). Neither workflow runs the full E2E suites automatically, which require Chrome. Run other suites yourself for the types a change touches. The Cloudflare
 suites also need `cd deploy/cloudflare && npm ci`; without it they skip, and `npm run e2e` lists them after its totals
 with the reason.
 
@@ -171,6 +171,14 @@ Two more workflows keep issues and pull requests tied together (the rule is in `
 the owner, a member or a collaborator opens an issue, or by hand for any issue number. Linked issue
 (`.github/workflows/pr-linked-issue.yml`) is a read-only check that fails their pull requests that are linked to no issue.
 Forks, Dependabot, other authors and unlinked pull requests opened before `RULE_START` (in that file) pass with a notice.
+
+Sensitive change reviewed (`.github/workflows/pr-sensitive-review.yml`) fails a pull request that changes a sensitive
+path (the list is in that file and in `AGENTS.md`, "Sensitive changes") until a review of its latest commit carries a
+line `Sensitive review by <who>: <what was checked>`. It applies to every pull request, forks and Dependabot included.
+It runs on `pull_request_target`, so the workflow and its list come from the base branch and a pull request cannot
+loosen the check that judges it; in exchange the file must stay read-only, with no checkout and no step that runs code
+from the pull request, which `scripts/pr-sensitive-review.test.mjs` asserts. A change to the check takes effect once it
+is on `main`. The check cannot verify who wrote the review: it records that a second look happened and on which commit.
 
 Bug fix has a test (`.github/workflows/pr-fix-has-test.yml`) is a read-only check of the same kind, for the rule under
 "Bug fixes" in `AGENTS.md`. A pull request counts as a bug fix when its title says fix, it carries the `bug` label, or an

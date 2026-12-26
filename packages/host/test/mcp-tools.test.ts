@@ -1861,6 +1861,13 @@ describe('MCP tools', () => {
     await host.catalog.upsertGrant({ artifactId: mine.id, subjectKind: 'user', subject: ada.id, role: 'viewer', createdBy: bo.id });
     const shared = await host.tool(adaToken, 'Artifact', { action: 'call', url: `open-artifacts://artifact/${mine.id}`, name: 'snapshot' });
     assert.ok(!shared.error, JSON.stringify(shared));
+    // One artboard of a design is drawn by its owner's or an editor's open page, from what that page holds: a
+    // viewer's agent is refused before any page is asked.
+    const canvas = await host.artifact(bo, {}, { type: 'design' });
+    await host.catalog.upsertGrant({ artifactId: canvas.id, subjectKind: 'user', subject: ada.id, role: 'viewer', createdBy: bo.id });
+    const peeked = await host.tool(adaToken, 'Artifact', { action: 'call', url: `open-artifacts://artifact/${canvas.id}`, name: 'snapshot', args: { board: 'Main' } });
+    assert.equal((peeked.error as { code: string }).code, 'not_granted', JSON.stringify(peeked));
+    assert.match((peeked.error as { message: string }).message, /owner and editors only/);
     const { user: dee, cookie } = await host.person('Dee');
     await host.catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: dee.id, role: 'editor', createdBy: ada.id });
     const commentsOnly = (await host.connect(cookie, { scope: 'comments' })).access_token;
@@ -1902,6 +1909,51 @@ describe('MCP tools', () => {
       await host.catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: bo.id, role: 'editor', createdBy: ada.id });
       assert.ok((await snapshot(boToken)).page_url, 'an editor may');
     } finally {
+      types.get = get;
+    }
+  });
+
+  it('captures a design artboard snapshot for the owner and editors alone, refusing viewers and commenters', async () => {
+    const { types, action } = host.services;
+    const get = types.get;
+    types.get = (id) => (id === 'design' ? { id: 'design', title: 'Design', description: 'A design.', intents: [], exports: [], uses: [], store: null, comments: true, openEarly: false, actions: [{ name: 'check', title: 'Check', effect: 'read' }] } : get(id));
+    const calls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [];
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64');
+    host.services.action = async (id, name, args) => {
+      if (name === 'snapshot') {
+        calls.push({ id, name, args });
+        return { image: { type: 'image/png', data: png }, board: String(args.board), width: 300, height: 200, bytes: 4, drawn_by: 'page' };
+      }
+      return action(id, name, args);
+    };
+    try {
+      const row = await host.artifact(ada, { 'project/canvas.json': JSON.stringify({ v: 3, boards: { 'Main.dc.html': { x: 0, y: 0, w: 300, h: 200 } }, order: ['Main.dc.html'] }) }, { type: 'design', title: 'Mockup' });
+      const url = `open-artifacts://artifact/${row.id}`;
+      const read = await host.tool(adaToken, 'Artifact', { action: 'read', url });
+      assert.match((read.actions as Array<{ name: string; title: string }>).find((a) => a.name === 'snapshot')!.title, /owner and editors only/);
+      assert.match(REMOTE_NOTE, /owner and editors only.*args\.board/);
+      const shot = (token: string, args: Record<string, unknown> = { board: 'Main.dc.html' }): Promise<Record<string, unknown>> =>
+        host.tool(token, 'Artifact', { action: 'call', url, name: 'snapshot', args });
+
+      for (const role of ['viewer', 'commenter'] as const) {
+        await host.catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: bo.id, role, createdBy: ada.id });
+        const refused = await shot(boToken);
+        assert.equal((refused.error as { code: string }).code, 'not_granted', role);
+        assert.equal('image' in refused, false, role);
+      }
+      assert.equal(calls.length, 0, 'viewers and commenters must not reach the type server');
+      assert.equal((await host.catalog.listAudit({ artifactId: row.id })).some((a) => a.action === 'mcp.snapshot_board'), false);
+
+      const ownerShot = await shot(adaToken);
+      assert.equal(ownerShot.drawn_by, 'page');
+      assert.equal(calls.length, 1);
+      await host.catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: bo.id, role: 'editor', createdBy: ada.id });
+      const editorShot = await shot(boToken);
+      assert.equal(editorShot.drawn_by, 'page');
+      assert.equal(calls.length, 2);
+      assert.equal((await host.catalog.listAudit({ artifactId: row.id })).filter((a) => a.action === 'mcp.snapshot_board').length, 2);
+    } finally {
+      host.services.action = action;
       types.get = get;
     }
   });
@@ -2012,6 +2064,34 @@ describe('MCP tools', () => {
       name === 'open-artifacts.comments.read' ? { sent_tracked: true } : action(id, name, args));
     assert.partialDeepStrictEqual(await resolve(), { error: { code: 'not_found' } });
     assert.equal(host.actions.filter((a) => a.id === row.id && a.name === 'open-artifacts.comments.resolve').length, 1);
+  });
+
+  it('discovers type action metadata without reading the skill or consuming feedback', async (t) => {
+    const input = { action: 'read', type_url: 'open-artifacts://type/whiteboard' };
+    const full = await host.tool(adaToken, 'Artifact', input);
+    assert.equal(full.error, undefined);
+    assert.match(String(full.instructions), /never call the local upload action/);
+    const row = await host.artifact(ada);
+    const url = 'open-artifacts://artifact/' + row.id;
+    const wake = await host.catalog.appendOutbox({ artifactId: row.id, toUser: ada.id, kind: 'wake', payload: { requests: [{ id: 'discover-wake', text: 'Still waiting' }] } });
+    const skills = t.mock.method(host.services.types, 'skill');
+    const meta = await host.tool(adaToken, 'Artifact', { ...input, detail: 'actions' });
+    assert.equal(meta.error, undefined, JSON.stringify(meta.error));
+    assert.equal(skills.mock.callCount(), 0);
+    assert.equal(Object.hasOwn(meta, 'instructions'), false);
+    assert.equal(meta.messages, undefined);
+    assert.deepEqual(meta.actions, full.actions);
+    assert.deepEqual({ ...meta, instructions: full.instructions, next: full.next }, full);
+    assert.match(String(meta.next), /not permission/);
+    assert.ok((await host.catalog.listOutbox(ada.id)).some(r => r.id === wake.id));
+    for (const invalid of [{ ...input, detail: 'bad' }, { ...input, detail: 'actions', path: 'reference/elements.md' }, { ...input, detail: 'actions', paths: [] }, { ...input, action: 'publish', detail: 'actions' }]) {
+      assert.partialDeepStrictEqual(await host.tool(adaToken, 'Artifact', invalid), { error: { code: 'invalid_argument' } });
+    }
+    // Invalid arguments retain the ordinary call's feedback behavior; a user-supplied flag cannot bypass it.
+    const invalid = await host.tool(adaToken, 'Artifact', { ...input, url, detail: 'actions' });
+    assert.partialDeepStrictEqual(invalid, { error: { code: 'invalid_argument' } });
+    assert.match((invalid.messages as string[]).join(' '), /Still waiting/);
+    assert.ok(!(await host.catalog.listOutbox(ada.id)).some(r => r.id === wake.id));
   });
 
   it('hands a wake to one MCP caller once, and never to a Link that comes after', async () => {

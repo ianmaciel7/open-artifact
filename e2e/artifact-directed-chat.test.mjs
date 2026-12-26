@@ -85,6 +85,8 @@ test('existing Ask pane sends, receives and marks as received through the real S
     await input.press('Enter');
     assert.equal(fallback, 0);
     await input.fill('@Cl');
+    // The list that opens is said, with how to reach it (#599).
+    await page.getByRole('status').filter({ hasText: /sugest(ão|ões) de menção/ }).waitFor({ state: 'attached' });
     await input.press('Enter');
     assert.equal(await input.inputValue(), '@Claude ');
     assert.equal(fallback, 0);
@@ -123,7 +125,7 @@ test('existing Ask pane sends, receives and marks as received through the real S
     // A message the person is shown is received: the pane says so to the host itself, once, with no button to press.
     const row = page.getByTestId('directed-message').filter({ hasText: 'Resposta pelo MCP' });
     // One line over the first unseen message. An answer right under its message does not quote it again.
-    await page.getByRole('separator').filter({ hasText: 'Novas' }).waitFor();
+    await page.getByRole('listitem').filter({ hasText: /^Novas$/ }).waitFor();
     assert.equal(await row.getByText('Você: @Claude', { exact: false }).count(), 0);
     await page.getByText('1 mensagem nova', { exact: true }).waitFor();
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -199,6 +201,39 @@ test('existing Ask pane sends, receives and marks as received through the real S
     const rocket = mine.getByRole('button', { name: /^🚀 1: Você/ });
     await rocket.click();
     await rocket.waitFor({ state: 'hidden' });
+    // By the keyboard alone (#599): arrows walk the row of reactions, and the emoji search picks with Enter.
+    const focusedName = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? '');
+    await mine.getByRole('button', { name: 'Mais ações' }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Reagir com 👍');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await focusedName(), 'Reagir com ❤️');
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await focusedName(), 'Reagir com 👍');
+    await page.keyboard.press('End');
+    assert.equal(await focusedName(), 'Mais emojis');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Buscar emoji');
+    await page.keyboard.type('foguete');
+    await page.getByRole('gridcell', { name: 'Foguete', exact: true }).waitFor();
+    const activeEmoji = () => page.evaluate(() => document.querySelector('[role="gridcell"][data-active]')?.getAttribute('aria-label') ?? '');
+    for (let step = 0; step < 6 && await activeEmoji() !== 'Foguete'; step++) await page.keyboard.press('ArrowDown');
+    assert.equal(await activeEmoji(), 'Foguete', 'the arrows move through what the search found');
+    // A key with a modifier, or one that composes a character, stays with the field: Shift and an arrow selects text.
+    await page.keyboard.press('Shift+ArrowLeft');
+    assert.equal(await activeEmoji(), 'Foguete');
+    assert.equal(await page.evaluate(() => { const field = document.activeElement; return field.selectionEnd - field.selectionStart; }), 1);
+    await page.keyboard.press('Shift+Enter');
+    await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })));
+    assert.equal(await rocket.count(), 0, 'neither picks an emoji');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await rocket.waitFor();
+    await rocket.click();
+    await rocket.waitFor({ state: 'hidden' });
+    // Nothing hidden from a screen reader takes focus from Tab, and a divider that carries words is not a separator.
+    assert.deepEqual(await page.locator('[aria-hidden="true"]').evaluateAll((all) => all.filter((el) => el.tabIndex >= 0).map((el) => el.outerHTML.slice(0, 80))), []);
+    assert.equal(await page.locator('[role="separator"]').filter({ hasText: /\S/ }).count(), 0);
     await mine.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Editar' }).click();
     assert.equal(await input.inputValue(), '@Claude Recebido na mesma conversa');
@@ -209,7 +244,16 @@ test('existing Ask pane sends, receives and marks as received through the real S
     assert.equal(await input.inputValue(), '');
     await edited.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Apagar' }).click();
-    await page.getByRole('alertdialog', { name: 'Apagar mensagem' }).getByRole('button', { name: 'Apagar' }).click();
+    // The question starts on the answer that loses nothing, and Escape is that answer (#599).
+    const sure = page.getByRole('alertdialog', { name: 'Apagar mensagem' });
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Cancelar');
+    await page.keyboard.press('Escape');
+    await sure.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement instanceof HTMLTextAreaElement);
+    assert.equal(await edited.getByText('Recebido e corrigido').count(), 1);
+    await edited.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Apagar' }).click();
+    await sure.getByRole('button', { name: 'Apagar' }).click();
     await page.getByText('Recebido e corrigido').waitFor({ state: 'hidden' });
     await page.getByText('Mensagem apagada', { exact: true }).first().waitFor();
     await input.fill('Pedido sem destinatário');

@@ -44,7 +44,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { FRAME_DEV_CAPABILITY } from '@openartifactsai/protocol';
+import { FRAME_DEV_CAPABILITY, isDevAnswer as isAnswer, isOpenDevQuestion as isOpen } from '@openartifactsai/protocol';
 import type { FrameViewer } from './env.ts';
 import { FrameError } from './files.ts';
 import type { DevAndamento, DevCard, DevCardStatus, DevDecided, DevDuvida, DevDuvidasPage, DevPlanNode, DevPlano, DevPlanState } from './wire.ts';
@@ -84,20 +84,8 @@ export function mayUseDev(viewer: Pick<FrameViewer, 'level' | 'guest' | 'readOnl
 /** A document's `order`: its number, or 0. */
 const orderOf = (data: Record<string, unknown>): number => (typeof data.order === 'number' && Number.isFinite(data.order) ? data.order : 0);
 
-/**
- * Whether a document's `answer` is one (see the file's note): text that is not blank, a boolean, or a finite number.
- * `false` and `0` are answers; `''`, spaces only, `null`, an object or a list are not.
- */
-export function isAnswer(value: unknown): boolean {
-  if (typeof value === 'string') return value.trim() !== '';
-  if (typeof value === 'boolean') return true;
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
-/** Whether a question still waits: it asks something and holds no answer. */
-export function isOpen(data: Record<string, unknown>): boolean {
-  return typeof data.q === 'string' && data.q.trim() !== '' && !isAnswer(data.answer);
-}
+/** Whether a document's `answer` is one, and whether a question still waits (see the file's note): the agent tools count the same ones. */
+export { isAnswer, isOpen };
 
 /** The longest answer the panel records, in characters. */
 export const DEV_ANSWER_MAX = 4000;

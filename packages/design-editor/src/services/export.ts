@@ -285,6 +285,15 @@ export function runJob(job: ExportJob): Promise<ExportOutcome> {
   }
 }
 
+/**
+ * The artboard as a PNG at its own size, for the agent (services/agent-picture.ts): drawn like an export, from the
+ * artboard as this page has it now, but nothing is saved or shown.
+ */
+export function boardPicture(path: string): Promise<Blob> {
+  const entry = entryOf(path);
+  return withBoard(path, { width: entry.w, height: entry.h }, (doc, w, h) => pageImage(doc, w, h, { scale: 1 }));
+}
+
 /** The artboard as a PNG at its own size (`scale` 1 or 2), or at `width` wide and full length. */
 export function exportPng(path: string, scale: number, width?: number): Promise<ExportOutcome> {
   return run('PNG', async () => {

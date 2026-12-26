@@ -489,9 +489,19 @@ export async function freePort(from = 4800) {
 }
 
 export function openBrowser(url) {
+  // One argument of a program started directly, never a command interpreter's line (Windows: the URL handler).
+  let href;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('not a web link');
+    href = parsed.href;
+  } catch {
+    console.log(`Open ${url} in your browser.`);
+    return;
+  }
   const [command, args] =
-    process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
-  const child = spawn(command, args, { stdio: 'ignore', detached: true, windowsVerbatimArguments: process.platform === 'win32' });
+    process.platform === 'win32' ? [`${process.env.SystemRoot || 'C:\\Windows'}\\System32\\rundll32.exe`, ['url.dll,FileProtocolHandler', href]] : process.platform === 'darwin' ? ['open', [href]] : ['xdg-open', [href]];
+  const child = spawn(command, args, { stdio: 'ignore', detached: true, shell: false });
   child.on('error', () => console.log(`Open ${url} in your browser.`));
   child.unref();
 }
