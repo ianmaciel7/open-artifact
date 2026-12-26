@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { appRouter, artifactChatPath, connectedAppRoutes, Router, siteTypeApiPath, siteTypeRoutes, type AppCtx, type UserRecord } from '@openartifactsai/host';
-import { LINK_API_PREFIX, LINK_FOLDER_ROUTES, LINK_ROUTES, readSiteDiscovery, SITE_DISCOVERY_PATH, SITE_TYPE_ROUTES, type HomeBoot } from '@openartifactsai/protocol';
+import { LINK_API_PREFIX, LINK_FOLDER_ROUTES, LINK_ROUTES, readSiteDiscovery, SITE_DISCOVERY_PATH, SITE_TASK_ROUTES, SITE_TYPE_ROUTES, type HomeBoot } from '@openartifactsai/protocol';
 import { CLOUDFLARE_IMPORT_MAX_BYTES, HEALTH_PATH, IMPORT_PATH, STATS_PATH, Site, productRouter } from '../src/site.ts';
 import { ROOM_CALL_HEADER } from '../src/room-calls.ts';
 import { ARTIFACT_HEADER } from '../src/room.ts';
@@ -197,6 +197,47 @@ test('the product Worker serves directed chat only to the signed-in artifact own
     assert.equal(value.participants.length, 1);
     assert.equal(value.participants[0]?.alias, 'IanFixture');
     assert.equal(value.participants[0]?.id, value.self);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the product Worker wires all four task routes through its router', async () => {
+  const site = { hub: { stream: async () => new Response() }, build: { version: '0.0.0-test' } } as unknown as Site;
+  const routes = productRouter(site).routes().map((r) => `${r.method} ${r.pattern}`);
+  for (const expected of [
+    `GET ${SITE_TASK_ROUTES.list}`,
+    `GET ${SITE_TASK_ROUTES.read}`,
+    `POST ${SITE_TASK_ROUTES.create}`,
+    `POST ${SITE_TASK_ROUTES.act}`,
+  ]) {
+    assert.ok(routes.includes(expected), `missing ${expected}`);
+  }
+  const app = await makeApp();
+  try {
+    assert.equal((await app.fetch(SITE_TASK_ROUTES.list)).status, 401);
+    assert.equal((await app.fetch(`${SITE_TASK_ROUTES.read}?id=tsk_1`)).status, 401);
+    assert.equal((await app.fetch(SITE_TASK_ROUTES.create, { body: { title: 'Test' } })).status, 401);
+    assert.equal((await app.fetch(SITE_TASK_ROUTES.act, { body: { id: 'tsk_1', action: 'stop' } })).status, 401);
+
+    const owner = await app.person('Task owner');
+    const created = await app.fetch(SITE_TASK_ROUTES.create, { cookie: owner.cookie, body: { title: 'Wire task routes' } });
+    assert.equal(created.status, 200, await created.clone().text());
+    const task = await created.json() as { id: string; title: string; etag: number };
+    assert.equal(task.title, 'Wire task routes');
+
+    const listed = await app.fetch(SITE_TASK_ROUTES.list, { cookie: owner.cookie });
+    assert.equal(listed.status, 200, await listed.clone().text());
+    const listBody = await listed.json() as { tasks: Array<{ id: string }> };
+    assert.ok(listBody.tasks.some((one) => one.id === task.id));
+
+    const read = await app.fetch(`${SITE_TASK_ROUTES.read}?id=${encodeURIComponent(task.id)}`, { cookie: owner.cookie });
+    assert.equal(read.status, 200, await read.clone().text());
+    assert.equal((await read.json() as { id: string }).id, task.id);
+
+    const acted = await app.fetch(SITE_TASK_ROUTES.act, { cookie: owner.cookie, body: { id: task.id, action: 'stop', etag: task.etag } });
+    assert.equal(acted.status, 200, await acted.clone().text());
+    assert.equal((await acted.json() as { status: string }).status, 'feito');
   } finally {
     await app.close();
   }

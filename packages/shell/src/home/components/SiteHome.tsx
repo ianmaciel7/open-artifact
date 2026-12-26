@@ -37,6 +37,7 @@ import { pathFolderAddress, syncFolderAddress } from '../folder-address.ts';
 import { homeBoot, toHost } from '../host.ts';
 import { browserAddress, syncSettingsHash, libraryCall } from '../library/page.ts';
 import { canDuplicateSiteArtifact, siteApi, siteCopySupport, siteCopyPage, type SiteCopySupport, siteHost, siteSections, siteSettings, siteSettingsHash, siteWords } from '../site-library.ts';
+import { siteTasks } from '../site-tasks.ts';
 import { useHome } from '../store.ts';
 import { archiveAccept, dragHasFiles, uploadBusy, uploadPercent } from '../upload.ts';
 import { FolderShareDialog } from './FolderShareDialog.tsx';
@@ -100,6 +101,8 @@ const env: PageEnv = {
   api,
   sessions: EMPTY_SESSIONS,
   ...(sections.length ? { settings: siteSettings(cloud?.sample ? models : null, cloud?.sample?.endpoints) } : {}),
+  // A person's tasks are their own: the tab is there once they are signed in.
+  ...(signedIn ? { tasks: siteTasks() } : {}),
 };
 
 const dark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;

@@ -66,6 +66,7 @@ import {
   shareRoutes,
   folderRoutes,
   folderRequestsRoutes,
+  taskRoutes,
   folderShareRoutes,
   folderPageRoutes,
   signPageToken,
@@ -173,6 +174,7 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
   libraryRoutes(router);
   folderRoutes(router);
   folderRequestsRoutes(router);
+  taskRoutes(router);
   shareRoutes(router);
   folderShareRoutes(router);
   linkRoutes(router);

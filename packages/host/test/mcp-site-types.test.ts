@@ -140,7 +140,7 @@ describe('MCP and the types published to the site', () => {
     }
     assert.deepEqual(await new SiteTypes(host.catalog.driver).byId('link-kit'), before);
     const tools = (await host.rpc(adaToken, 'tools/list')).body.result as { tools: Array<{ name: string }> };
-    assert.deepEqual(tools.tools.map((t) => t.name).sort(), ['Artifact', 'ArtifactChat', 'ArtifactComments', 'ArtifactData', 'ArtifactFolders', 'ArtifactUploadFile', 'ShowArtifact']);
+    assert.deepEqual(tools.tools.map((t) => t.name).sort(), ['Artifact', 'ArtifactChat', 'ArtifactComments', 'ArtifactData', 'ArtifactFolders', 'ArtifactTasks', 'ArtifactUploadFile', 'ShowArtifact']);
   });
 
   it('offers none where the site does not', async () => {

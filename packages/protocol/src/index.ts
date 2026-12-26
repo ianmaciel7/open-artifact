@@ -51,6 +51,7 @@ export * from './folder-shares.ts';
 export * from './folder-handoff.ts';
 export * from './folder-instructions.ts';
 export * from './folder-notes.ts';
+export * from './site-tasks.ts';
 export * from './projects.ts';
 export * from './credentials.ts';
 export * from './harness.ts';

@@ -4,11 +4,22 @@
  * ({@link ChangelogReader}) and a way to the daemon's settings routes ({@link SettingsApi}). How a session is opened or started and how a thumbnail is taken are the store's
  * `PageHost` (store.ts).
  */
-import type { FolderFollow, FolderSource } from '@openartifactsai/protocol';
+import type { FolderFollow, FolderSource, SiteTask, SiteTaskActRequest, SiteTaskCreateRequest, SiteTaskList } from '@openartifactsai/protocol';
 import type { ChangelogAnswer } from './library/changelog.ts';
 import type { FolderRoute } from './library/folder-routes.ts';
 import type { ArtifactList, DeleteAnswer, FolderList, ImportedArtifact, OpenAnswer, PageArtifact, PageFolder } from './library/routes.ts';
 import type { SettingsRoute } from './library/settings-routes.ts';
+
+/**
+ * A site's task routes, as functions (`SITE_TASK_ROUTES`): the signed-in person's own tasks. A failure throws an error
+ * with the site's message; a refused write whose answer holds the task as it is now carries it as `body.current`.
+ */
+export interface TasksApi {
+  list(): Promise<SiteTaskList>;
+  read(id: string): Promise<SiteTask>;
+  create(request: SiteTaskCreateRequest): Promise<SiteTask>;
+  act(request: SiteTaskActRequest): Promise<SiteTask>;
+}
 
 /** The routes, as functions. Replaceable in tests. */
 export interface PageApi {
