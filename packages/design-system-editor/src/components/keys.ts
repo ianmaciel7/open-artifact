@@ -38,6 +38,7 @@ export function installKeyboard(): () => void {
       return;
     }
     const key = shortcutLetter(event);
+    if (mod && (key === 's' || key === 'z' || key === 'y') && (event.defaultPrevented || isComposingKey(event) || event.altKey)) return;
     if (mod && !event.altKey && key === 's') {
       event.preventDefault();
       void flush();
