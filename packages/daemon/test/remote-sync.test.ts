@@ -170,6 +170,37 @@ test('remote add opens the browser unless asked not to (the Shell shows the link
   }
 });
 
+test('remote add opens by itself only a page of the site it signs in to', async () => {
+  const opened: string[] = [];
+  const elsewhere = 'https://elsewhere.example/link/device?user_code=AB-12';
+  const hub = new LinkHub({
+    store: new ArtifactStore(),
+    inbox: new Inbox(),
+    settings: () => DEFAULT_SETTINGS,
+    wake: async (): Promise<WakeResult> => ({ via: 'inbox' }),
+    archive: async () => new Uint8Array(),
+    browse: (url) => (opened.push(url), true),
+    // The site answers link.device with a page on another site.
+    fetch: async (input, init) => {
+      const response = await fetch(input, init);
+      if (!String(input instanceof Request ? input.url : input).includes('link.device')) return response;
+      const body = (await response.json()) as Record<string, unknown>;
+      return Response.json({ ...body, verification_uri_complete: elsewhere }, { status: response.status });
+    },
+    log: () => undefined,
+    version: '0.0.0-test',
+  });
+  try {
+    const shown = await hub.signIn('elsewhere', host.url);
+    assert.equal(shown.opened, false);
+    assert.deepEqual(opened, [], 'a page on another site is not opened for the person');
+    assert.equal(shown.verification_uri_complete, elsewhere, 'the person still gets the address to open themselves');
+  } finally {
+    hub.cancelSignIn('elsewhere');
+    hub.close();
+  }
+});
+
 test('remotes.add.cancel stops a sign-in: an approval after it keeps nothing', async () => {
   await api(state, 'remotes.add', { name: 'gone', host: host.url, browse: false });
   const device = host.lastDevice()!;

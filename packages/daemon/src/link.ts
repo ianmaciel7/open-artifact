@@ -89,6 +89,7 @@ import {
   insecureWarning,
   linkDevice,
   linkToken,
+  pageOfSite,
   parseLinkEvent,
   pollDeviceToken,
   readSse,
@@ -1158,7 +1159,8 @@ export class LinkHub {
     );
     flow.done.catch(() => undefined);
     this.flows.set(name, flow);
-    const opened = options.browse !== false && this.o.browse ? this.o.browse(start.verification_uri_complete) : false;
+    // Only a page of the site itself opens by itself; one it names elsewhere is left for the person to open.
+    const opened = options.browse !== false && this.o.browse && pageOfSite(start.verification_uri_complete, host) ? this.o.browse(start.verification_uri_complete) : false;
     return {
       name,
       host,

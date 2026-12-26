@@ -105,7 +105,8 @@ Open https://artifacts.example.com/link/device?user_code=GXKR-DLVC in a browser 
 Waiting for the approval...
 ```
 
-The same line is printed when the browser could not be opened.
+The same line is printed when the browser could not be opened, and when the site names an approval page that is not on
+its own address: that page is never opened for you, so you can read where it leads before opening it.
 
 ### 2. Approve it (the person)
 

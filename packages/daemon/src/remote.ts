@@ -142,6 +142,18 @@ export function insecureOrigin(origin: string): boolean {
   }
 }
 
+/**
+ * Whether `link` is a page of the site at `host`: same scheme, name and port. A page the site names somewhere else is
+ * not opened for the person; it is shown to them, address and all, to open themselves.
+ */
+export function pageOfSite(link: string, host: string): boolean {
+  try {
+    return new URL(link).origin === new URL(host).origin;
+  } catch {
+    return false;
+  }
+}
+
 /** A remote name from a host's address: its first label (`oa.example.com` -> `oa`, `192.168.1.20` -> `192-168-1-20`), `-2`... when taken. */
 export function remoteNameFor(host: string, taken: readonly string[]): string {
   let word = 'site';
