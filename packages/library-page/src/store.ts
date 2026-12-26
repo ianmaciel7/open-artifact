@@ -462,7 +462,9 @@ export function createPageStore({ api: routes, host, t, eventDelayMs = 300 }: Pa
   /** Snapshots the page has shown: a move that saw one land while it was on its way reads again once it is made. */
   let snapshots = 0;
   /** Per-id monotonic rename generations and mutation counts: a late rename answer never overwrites newer state. */
-  const artifactRenameGen = new Map<string, number>();
+  const artifactRenames = new Map<string, {
+    snapshot: number; issued: number; pending: number; confirmed: number; title: string; rolledBack: boolean;
+  }>();
   const folderRenameGen = new Map<string, number>();
   const artifactMutations = new Map<string, number>();
   const folderMutations = new Map<string, number>();
@@ -914,17 +916,36 @@ export function createPageStore({ api: routes, host, t, eventDelayMs = 300 }: Pa
       async rename(artifact, title) {
         const next = title.trim();
         if (!next || next === artifact.title || !artifactActs(artifact).rename || !openable(artifact)) return;
-        const gen = (artifactRenameGen.get(artifact.id) ?? 0) + 1;
-        artifactRenameGen.set(artifact.id, gen);
-        const isCurrentRename = () => artifactRenameGen.get(artifact.id) === gen;
+        // Overlapping requests share a confirmed title. An optimistic title is never a rollback point.
         const seenSnapshots = snapshots;
-        const seenArtifact = get().artifacts.find((a) => a.id === artifact.id);
-        const rollbackTitle = seenArtifact?.title ?? artifact.title;
+        const previous = artifactRenames.get(artifact.id);
+        const batch = previous?.snapshot === snapshots ? previous : {
+          snapshot: snapshots, issued: 0, pending: 0, confirmed: 0,
+          title: get().artifacts.find((a) => a.id === artifact.id)?.title ?? artifact.title, rolledBack: false,
+        };
+        artifactRenames.set(artifact.id, batch);
+        const gen = ++batch.issued;
+        batch.pending++;
+        batch.rolledBack = false;
+        const isCurrentRename = () => artifactRenames.get(artifact.id) === batch && gen === batch.issued;
         patch(artifact.id, { title: next });
         const afterOptimistic = get().artifacts.find((a) => a.id === artifact.id);
         const afterOptimisticMut = artifactMutations.get(artifact.id) ?? 0;
         try {
           const saved = await api.update(artifact.id, { title: next });
+          if (!saved || saved.id !== artifact.id || typeof saved.title !== 'string' || !saved.title.trim()) {
+            throw new Error('Invalid artifact rename response');
+          }
+          if (gen > batch.confirmed) {
+            const priorTitle = batch.title;
+            batch.confirmed = gen;
+            batch.title = saved.title;
+            // A preceding save can still finish after the newest request failed.
+            if (batch.rolledBack && snapshots === seenSnapshots &&
+                get().artifacts.find((a) => a.id === artifact.id)?.title === priorTitle) {
+              patch(artifact.id, { title: saved.title });
+            }
+          }
           if (!isCurrentRename()) return;
           const current = get().artifacts.find((a) => a.id === artifact.id);
           if (!current) return;
@@ -936,25 +957,24 @@ export function createPageStore({ api: routes, host, t, eventDelayMs = 300 }: Pa
             if (
               snapshots === seenSnapshots &&
               current.title === next &&
-              saved &&
-              saved.id === artifact.id &&
-              typeof saved.title === 'string' &&
-              saved.title &&
               saved.title !== current.title
             ) {
               patch(artifact.id, { title: saved.title });
             }
             return;
           }
-          if (saved && saved.id === artifact.id) patch(artifact.id, saved);
+          patch(artifact.id, saved);
         } catch (error) {
           if (!isCurrentRename()) return;
           const current = get().artifacts.find((a) => a.id === artifact.id);
           if (!current) return;
           if (snapshots === seenSnapshots && current.title === next) {
-            patch(artifact.id, { title: rollbackTitle });
+            batch.rolledBack = true;
+            patch(artifact.id, { title: batch.title });
           }
           failed(error);
+        } finally {
+          if (--batch.pending === 0 && artifactRenames.get(artifact.id) === batch) artifactRenames.delete(artifact.id);
         }
       },
 

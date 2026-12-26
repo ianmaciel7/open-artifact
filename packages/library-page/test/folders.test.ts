@@ -216,6 +216,7 @@ function fakeStore(options: { folders?: Partial<FolderApi> | null; artifacts?: P
   const store = createPageStore({ api, host, t, eventDelayMs: 0 });
   return {
     store,
+    api,
     calls,
     created,
     setArtifacts: (next: PageArtifact[]) => (artifacts = next),
@@ -733,6 +734,31 @@ describe('rename and renameFolder stale response guards (#92)', () => {
     assert.deepEqual(store.getState().folders, []);
     assert.equal(store.getState().folderDialog, null);
     assert.equal(store.getState().toast, null);
+  });
+
+  it('rolls back overlapping artifact renames to the last confirmed title in every settlement order', async () => {
+    for (const firstResult of ['reject', 'save', 'wrong-id']) {
+      for (const secondResult of ['reject', 'save', 'wrong-id']) {
+        for (const order of [[0, 1], [1, 0]]) {
+          const original = art('a1', { title: 'Old' });
+          const { api, store } = fakeStore({ artifacts: [original] });
+          const replies = [deferred<PageArtifact>(), deferred<PageArtifact>()];
+          let calls = 0;
+          api.update = async () => replies[calls++]!.promise;
+          await store.getState().reload();
+          const requests = ['First', 'Second'].map(title => store.getState().rename(store.getState().artifacts[0]!, title));
+          assert.equal(store.getState().artifacts[0]!.title, 'Second');
+          for (const i of order) {
+            const outcome = [firstResult, secondResult][i];
+            if (outcome === 'reject') replies[i]!.reject(new Error('save failed'));
+            else replies[i]!.resolve({ ...original, id: outcome === 'save' ? 'a1' : 'other', title: i ? 'Second' : 'First' });
+            await requests[i];
+          }
+          const expected = secondResult === 'save' ? 'Second' : firstResult === 'save' ? 'First' : 'Old';
+          assert.equal(store.getState().artifacts[0]!.title, expected, JSON.stringify({ firstResult, secondResult, order }));
+        }
+      }
+    }
   });
 
   it('artifact rename ignores stale out-of-order responses, late failures, concurrent pins, reloads, and deletes', async () => {
