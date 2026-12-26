@@ -104,7 +104,21 @@ test('build and automation actions use immutable revisions and ephemeral checkou
     for (const action of actions) assert.match(action, /^[\w./-]+@[a-f0-9]{40}$/, name);
     assert.match(source, /persist-credentials: false/, name);
     assert.doesNotMatch(source, /persist-credentials: true|pull_request_target:/, name);
-    if (name.startsWith('ci')) assert.doesNotMatch(source, /:\s*write\b|write-all/);
+    if (name.startsWith('ci')) {
+      const normalized = source.replaceAll('\r\n', '\n');
+      const parts = normalized.split('\n  release-marker:\n');
+      assert.ok(parts.length <= 2, name);
+      assert.doesNotMatch(parts[0], /:\s*write\b|write-all/, name);
+      if (parts.length === 2) {
+        const marker = parts[1];
+        const expectedNeeds = name === 'ci-windows' ? 'check-windows' : 'check';
+        assert.ok(marker.startsWith('    needs: ' + expectedNeeds + '\n'), name);
+        assert.ok(marker.includes('\n    permissions:\n      contents: write\n'), name);
+        assert.equal((marker.match(/:\s*write\b|write-all/g) ?? []).length, 1, name);
+        assert.doesNotMatch(marker, /uses:|npm|^ {2}[a-z0-9_-]+:/m, name);
+        assert.ok(marker.includes("\n    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'ianmaciel7/open-artifact'\n"), name);
+      }
+    }
   }
   const resolver = read('scripts/auto-resolve.mjs');
   assert.doesNotMatch(resolver, /--yolo/);

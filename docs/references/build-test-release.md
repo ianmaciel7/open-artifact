@@ -166,6 +166,23 @@ Cloudflare's Workers Builds also sets `CI=true`, and has no browser. A test that
 cannot go quiet in GitHub Actions, skips when `WORKERS_CI` is set too; otherwise it stops every production release
 (`deploy/cloudflare/RELEASE-VALIDATION.md`). `npm test` includes the release gate's own tests, `deploy/cloudflare/*.test.mjs`.
 
+Before a production build activates a commit, its release gate (`deploy/cloudflare/release-checks.mjs`) needs proof that
+Check and Check (Windows) both passed for that exact commit. On a push to `main`, each of the two ends with a job named
+Release marker. It runs only when the tests passed, and creates a ref named after the commit:
+`refs/release-checks/linux/<sha>` or `refs/release-checks/windows/<sha>`. The gate reads the two refs with
+`git ls-remote`, without a token. It also asks the GitHub API, which can confirm a pass or report a failure sooner, but
+the gate does not depend on it when it cannot be read: without a token GitHub answers only 60 API requests an hour from one
+address, and Cloudflare's build machines share theirs with others. When the API observes an absent or pending run,
+markers alone are not accepted even after a later API error; the gate waits until the API confirms both workflows
+succeeded. If the API never reads absence or pending, both markers suffice (proving the commit passed once, not the
+latest rerun). No proof by the deadline means no release.
+
+- To see a commit's markers: `git ls-remote origin "refs/release-checks/*/<sha>"`.
+- The markers are not branches or tags. They start no workflow, and an ordinary clone or fetch does not bring them.
+  Each is only a name for a commit already on `main`, so nothing deletes the old ones.
+- Renaming a test job, a marker or the repository means changing the Release marker job too. A test in
+  `release-checks.test.mjs` compares the workflow files with the gate.
+
 Two more workflows keep issues and pull requests tied together (the rule is in `AGENTS.md`). Issue branch
 (`.github/workflows/issue-branch.yml`, `scripts/issue-branch.mjs`) creates a linked `issue/N-…` branch from `main` when
 the owner, a member or a collaborator opens an issue, or by hand for any issue number. Linked issue
