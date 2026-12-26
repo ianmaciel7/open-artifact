@@ -47,6 +47,16 @@ export function applyChatMention(text: string, cursor: number, alias: string): {
   const boundary = after.match(/^[,.:;!?]?\s?/)![0].length;
   return { text: text.slice(0, start) + word + after, caret: start + word.length + boundary };
 }
+/**
+ * What Enter does in the draft: `pick` the first suggestion, `send` the draft, `ignore` the key, or null to leave the
+ * key to the field (another key, Shift+Enter's line break, an IME's composing Enter).
+ */
+export function draftEnterAction(event: { key: string; shiftKey: boolean; repeat: boolean; composing: boolean }, suggesting: boolean): 'pick' | 'send' | 'ignore' | null {
+  if (event.key !== 'Enter' || event.shiftKey || event.composing) return null;
+  // A key held down repeats: the press that picked a mention would otherwise send the draft a moment later.
+  if (event.repeat) return 'ignore';
+  return suggesting ? 'pick' : 'send';
+}
 /** Where an arrow key moves from suggestion `current` of `total`: an option's index, -1 for the text field, or null for any other key. */
 export function nextMentionFocus(key: string, current: number, total: number): number | null {
   if (key === 'ArrowDown') return Math.min(current + 1, total - 1);
