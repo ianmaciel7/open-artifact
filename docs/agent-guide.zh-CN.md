@@ -27,7 +27,7 @@ Windows 上的 CLI 模型调用需要已安装的 .NET Framework 4 编译器。�
 
 | 工具 | 支持的动作（action） | 用途 |
 | --- | --- | --- |
-| `Artifact` | `quickstart`、`list`、`waiting`、`publish`、`read`、`open`、`call`、`adopt`、`import`、`delete`、`share` | 发现类型和已有作品、创建/更新项目文件、调用类型专属动作（`check`、`upload`、`context`、`snapshot`、`versions`、`name-version`、`read`、`update`、`export`、`import`、`asking` 等）、打开页面或面板、用复制链接在本机复制一份分享到网上的作品，或用链接复制一份 claude.ai 上分享的设计画布、幻灯片、设计系统或网页（`import`）。 |
+| `Artifact` | `quickstart`、`list`、`waiting`、`publish`、`read`、`open`、`call`、`adopt`、`import`、`delete`、`share` | 发现类型和已有作品、创建/更新项目文件、调用类型专属动作（`check`、`upload`、`context`、`snapshot`、`inspect`、`versions`、`name-version`、`read`、`update`、`export`、`import`、`asking` 等）、打开页面或面板、用复制链接在本机复制一份分享到网上的作品，或用链接复制一份 claude.ai 上分享的设计画布、幻灯片、设计系统或网页（`import`）。 |
 | `ArtifactData` | `get`、`list`、`query`、`set`、`update`、`delete`、`str_replace`、`batch` | 读写 `db` 文档库类型（`whiteboard`、`data`、`motion`）的 JSON 文档，支持原子批处理。 |
 | `ArtifactComments` | `read`、`reply`、`resolve`、`reopen`、`wait` | 读取评论线程、以 Agent 身份回复、标记已解决/重新打开，或阻塞等待页面发来的评论。 |
 | `ShowArtifact` | `{url?}` | *仅在支持 MCP Apps（`io.modelcontextprotocol/ui`）的应用中可见。* 将作品实时页面嵌入应用中；省略 `url` 时（例如从 Antigravity 左侧边栏或侧边面板 `+` 菜单直接打开）打开 Open Artifacts 作品库：与 DSH 和 Desktop 相同的作品库页面，点卡片在同一视图里打开作品（带返回作品库的 **Library** 按钮），点类型卡片新建一个作品。应用不让页面在卡片里显示时（Codex 的卡片只显示 https 页面，本机页面会被拒绝），卡片会立刻说明情况，并给出“在浏览器中打开”（Open in browser）和可复制的页面地址。 |
@@ -50,7 +50,7 @@ Windows 上的 CLI 模型调用需要已安装的 .NET Framework 4 编译器。�
 
 托管 MCP 还提供 `ArtifactUploadFile`，用于将 ChatGPT 附件上传到登录用户自己拥有的受限 Design 作品。请通过工具的文件输入传入实际附件，不要传入本地路径；客户端未传递文件时，调用会在下载前返回 `unsupported`，其 `fix` 建议私密上传。此工具只向 Design 作品添加文件，不会发布或更改作品类型。
 
-托管 MCP 还提供 `ArtifactChat`，即作品聊天里的定向消息，供作品所有者批准的参与者使用：`participants`（可写给谁的别名）、`send`（`to`、`text`，可选 `reply_to`、`images`，以及重试时复用的稳定 `request_id`）、`pending`（发给你而你尚未确认的消息；读取不会消耗它们）、`ack`（`message_id`）、`history`、`upload_image`、`image` 和 `drop_image`（每条消息最多 4 张图片），以及对你能看到的消息使用 `react`、`pin`，对你自己的消息使用 `edit` 和 `delete`。已存储的消息不等于已送达。每个动作都要传作品的 `url`。本地 daemon 没有聊天工具，命令行也没有聊天命令。见[作品聊天](integrating/artifact-chat.zh-CN.md)。
+托管 MCP 还提供 `ArtifactChat`，即作品聊天里的定向消息，供作品所有者批准的参与者使用：`participants`（可写给谁的别名）、`send`（`to` 别名数组、`text` 和重试时复用的稳定 `request_id`，可选 `reply_to` 和 `images`）、`pending`（发给你而你尚未确认的消息；读取不会消耗它们）、`ack`（`message_id`）、`history`、`upload_image`、`image` 和 `drop_image`（每条消息最多 4 张图片），以及对你能看到的消息使用 `react`、`pin`，对你自己的消息使用 `edit` 和 `delete`。已存储的消息不等于已送达。每次调用都要传 `action` 和作品的 `url`。本地 daemon 没有聊天工具，命令行也没有聊天命令。见[作品聊天](integrating/artifact-chat.zh-CN.md)。
 
 对于无法内联发送的大型生成作品（数百个文件、数 MB 的构建库），作品所有者的 Agent 可以把文件打包为 `.tar.gz`（仅普通文件和文件夹，路径相对于作品根目录），附加到公开 GitHub 仓库的 Release 上，然后调用 the `Artifact` tool's `publish` with `url` and `package: {url, sha256}`，传入 Release 下载链接（`https://github.com/<owner>/<repo>/releases/download/<tag>/<name>.tar.gz`）和该文件的 SHA-256。站点只下载一次，仅跟随 GitHub 到其资源主机的重定向；SHA-256 不符、包含链接或其他条目、超过 1000 个文件、压缩后超过 32 MiB 或解压后超过 64 MiB 都会被拒绝；文件与同一调用中的内联 `files`（`null` 表示删除）和 `if_match` 一起作为一个批次写入。只有作品所有者可以这样做。
 
@@ -125,7 +125,7 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
    - **自由页面（`page`）**：写 `<root>/index.html`（一份完整的 HTML 文档，带 `<title>`）和它旁边要用的文件。用 `publish` 的 `capabilities` 参数声明页面可用的能力，创建时或之后都可以：`{"db": true}` 是从此以后的完整集合，`{}` 表示不声明（只剩 `artifact` 和 `permissions`），不传则保留当前声明。每个页面默认都可以评论，除非声明 `comments: false`；只有页面自己的脚本要使用评论线程时才声明 `comments: true`。只有 page 接受 `capabilities`，其他类型会返回 `invalid_argument`。页面里用 `await window.openArtifacts.use("db")` 获取每个能力（`window.claude` 是同一个对象，为 claude.ai 写的页面可以照常运行）。页面可以发布到运行页面的站点（Node 或 Cloudflare）（不运行页面的站点，也就是旧版站点或单域名站点，会拒绝发布，页面留在本机）；能力声明会跟着同步过去，所有者也可以在站点上修改。页面要请模型写文字，就声明 `sample`（要发图片就写 `{"sample": {"images": true}}`）；要调用用户的连接器，就声明每个连接器和它调用的每个工具（`{"mcp": {"servers": [{"server": "github", "tools": ["search_issues"]}]}}`；Agent 应用借出的服务器写成 `host:<名字>`）。用哪个模型来源、允不允许这个页面，由用户在对话框里决定；你发什么都替代不了这一步，所以页面要能处理调用以 `not_granted` 拒绝的情况（说明需要模型或这个连接器，并给一个再问一次的按钮）。所有选项、上限和错误码见 `page` 类型的 `reference/capabilities.md`。
 5. **校验**
    - 对支持校验的类型运行 `Artifact {action: "call", url, name: "check"}`，修复所有报错。
-   - 需要视觉检查且环境支持看图时，可调用 `Artifact {action: "call", url, name: "snapshot"}`（Motion 支持 `stills`）。自由页面和所有页面型类型可以带 `args: {width, height, scheme}`（`scheme` 为 `light` 或 `dark`），该操作只读。本机上的设计（design）可以带 `args: {board, width, height}`：`board`（`project/` 下的画板路径，例如 `Main.dc.html`）让截图只包含这一个画板，并让它适配视图（结果中的 `clip` 给出实际截取的区域；若截图时画板不在视图中，或截图过程中画板移动，调用会失败，而不会返回整个视图）；不存在的画板会被拒绝，并列出现有的画板；其他类型一律拒绝 `board`。请查看本地截图，或在获准的情况下用浏览器打开临时只读预览链接。不要公开该链接。在站点上，page 作品只把该链接给所有者和编辑者，以匿名查看者的身份显示，写入一律拒绝，也没有可以代替的 `check`。若无法查看，请明确说明未进行视觉验证。
+   - 需要视觉检查且环境支持看图时，可调用 `Artifact {action: "call", url, name: "snapshot"}`（Motion 支持 `stills`）。自由页面和所有页面型类型可以带 `args: {width, height, scheme}`（`scheme` 为 `light` 或 `dark`），该操作只读。本机上的设计（design）可以带 `args: {board, width, height}`：`board`（`project/` 下的画板路径，例如 `Main.dc.html`）让截图只包含这一个画板，并让它适配视图（结果中的 `clip` 给出实际截取的区域；若截图时画板不在视图中，或截图过程中画板移动，调用会失败，而不会返回整个视图）；不存在的画板会被拒绝，并列出现有的画板；其他类型一律拒绝 `board`。站点上的设计只接受 `args: {board}`：由所有者（否则是编辑者）已打开的页面画出该画板，结果以图片形式带回 PNG（`drawn_by: "page"`）；只有所有者或编辑者的 Agent 可以调用（否则 `not_granted`）；没有这样的页面打开时调用被拒绝（`not_open`）。请查看本地截图，或在获准的情况下用浏览器打开临时只读预览链接。不要公开该链接。在站点上，page 作品只把该链接给所有者和编辑者，以匿名查看者的身份显示，写入一律拒绝，也没有可以代替的 `check`。若无法查看，请明确说明未进行视觉验证。
    - 说做完之前，如果该类型有 `check`，且它的说明没有另作规定，在最后一次写入（包括返工）之后再运行一次。
 6. **向用户展示页面**
    - 若创建结果已返回 `open: "after_first_write"`，写入后宿主会自动打开页面。

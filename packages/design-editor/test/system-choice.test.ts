@@ -40,6 +40,21 @@ describe('design system picker', () => {
     ]);
   });
 
+  it('adds the folder to a name another option also shows, so no two options read alike', () => {
+    const options = systemChoiceOptions([system('acme', 'Acme'), system('acme-2', ' ACME '), system('plain', 'Plain'), system('odd', 'No design system'), system('same', 'ds/broken')], ['broken']);
+    assert.deepEqual(options.map((option) => option.label), [
+      'Default (all installed)',
+      'Acme (ds/acme)',
+      'ACME (ds/acme-2)',
+      'Plain',
+      'No design system (ds/odd)',
+      'ds/broken (ds/same)',
+      'ds/broken',
+      'No design system',
+    ]);
+    assert.equal(new Set(options.map((option) => option.label)).size, options.length);
+  });
+
   it('turns a picked option into a choice and back', () => {
     assert.equal(choiceFromValue('default'), null);
     assert.deepEqual(choiceFromValue('none'), { kind: 'none' });

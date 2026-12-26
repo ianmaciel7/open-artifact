@@ -5,18 +5,22 @@
  * - Tool choice is `auto`, or `none` on the last round.
  * - `stop_reason` is read before the content: `refusal` withdraws the answer, `max_tokens` marks it cut short.
  * - All of a round's tool results go back in one user message.
+ * - Every chunk of the stream counts as life (an empty delta): while the model thinks, only pings arrive, no text.
  * - The SDK retries nothing (the gateway decides) and reads no credentials of its own: the key is always passed.
  */
 
 import Anthropic, { APIConnectionError, APIError, APIUserAbortError } from '@anthropic-ai/sdk';
 import { DEFAULT_MODEL_BASE_URLS, type SampleToolCall } from '@openartifactsai/protocol';
 import { cancelled, errorMessageOf, failureFromStatus, SampleFailure } from '../failure.ts';
-import type { ModelProvider, ProviderDescription, RoundRequest, RoundResult } from '../types.ts';
-import { describeKeySource, fetchOf, hostOf, type KeySourceOptions, NO_ARGUMENTS, noRedirectFetch, streamFailure, trimBase } from './http.ts';
+import type { FetchLike, ModelProvider, ProviderDescription, RoundRequest, RoundResult } from '../types.ts';
+import { aliveFetch, describeKeySource, fetchOf, hostOf, type KeySourceOptions, NO_ARGUMENTS, noRedirectFetch, streamFailure, trimBase } from './http.ts';
 
 type MessageParam = Anthropic.MessageParam;
 type ContentBlockParam = Anthropic.ContentBlockParam;
 type StreamParams = Anthropic.MessageStreamParams;
+
+type SdkFetch = NonNullable<ConstructorParameters<typeof Anthropic>[0]>['fetch'];
+const asSdkFetch = (doFetch: FetchLike): SdkFetch => doFetch as unknown as SdkFetch;
 
 /** What the SDK is given in place of a key for an endpoint that takes none (it would otherwise look for one). */
 const NO_KEY = 'none';
@@ -26,6 +30,7 @@ export class AnthropicProvider implements ModelProvider {
   readonly #base: string;
   readonly #label: string;
   readonly #client: Anthropic;
+  readonly #fetch: FetchLike;
 
   constructor(options: KeySourceOptions) {
     this.#options = options;
@@ -33,6 +38,8 @@ export class AnthropicProvider implements ModelProvider {
     this.#label = options.label ?? 'Claude';
     const official = hostOf(this.#base) === 'api.anthropic.com';
     const key = options.apiKey ?? NO_KEY;
+    // Never follows a redirect (the key would go along): a redirect fails with a clear message.
+    this.#fetch = noRedirectFetch(fetchOf(options), options.label ?? 'Claude');
     this.#client = new Anthropic({
       apiKey: key,
       baseURL: this.#base,
@@ -43,8 +50,7 @@ export class AnthropicProvider implements ModelProvider {
       logLevel: 'off',
       // Compatible endpoints commonly read the key from `x-api-key`.
       ...(official || !options.apiKey ? {} : { defaultHeaders: { 'x-api-key': options.apiKey } }),
-      // Never follows a redirect (the key would go along): a redirect fails with a clear message.
-      fetch: noRedirectFetch(fetchOf(options), options.label ?? 'Claude') as unknown as NonNullable<ConstructorParameters<typeof Anthropic>[0]>['fetch'],
+      fetch: asSdkFetch(this.#fetch),
     });
   }
 
@@ -90,7 +96,9 @@ export class AnthropicProvider implements ModelProvider {
     let text = '';
     let message: Anthropic.Message;
     try {
-      const stream = this.#client.messages.stream(this.params(request), { signal });
+      // The SDK hides `ping` events, so life is read off the bytes: each chunk restarts the caller's idle timer.
+      const client = this.#client.withOptions({ fetch: asSdkFetch(aliveFetch(this.#fetch, () => onDelta(''))) });
+      const stream = client.messages.stream(this.params(request), { signal });
       stream.on('text', (delta) => {
         if (!delta) return;
         text += delta;

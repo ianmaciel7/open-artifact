@@ -27,6 +27,7 @@ describe('the editor’s sample routes', () => {
   /** What the next `sampleStream` does. */
   let next: 'answer' | 'hang' | 'old' = 'answer';
   let state: string = 'granted';
+  let limitsError: Error | undefined;
 
   const daemon = {
     artifact: async () => ({ read_only: readOnly }),
@@ -50,7 +51,10 @@ describe('the editor’s sample routes', () => {
       })();
     },
     sampleTool: async (body: unknown) => (tools.push(body), { ok: true }),
-    sampleLimits: async () => ({ maxPromptBytes: 100, images: { maxCount: 4 }, tools: { maxCount: 16 }, modelTiers: ['default', 'quick'] }),
+    sampleLimits: async () => {
+      if (limitsError) throw limitsError;
+      return { maxPromptBytes: 100, images: { maxCount: 4 }, tools: { maxCount: 16 }, modelTiers: ['default', 'quick'] };
+    },
     sampleState: async () => ({ state }),
   } as unknown as TypeApiLike;
 
@@ -109,6 +113,18 @@ describe('the editor’s sample routes', () => {
     const empty = await lines(await post(opened.url, '_api/sample', { client: 'page-a', input: '' }));
     assert.equal(empty[0]!.code, 'invalid_request');
     assert.equal(started.length, count);
+  });
+
+  it('returns stable feedback for an unexpected limits failure', async () => {
+    const opened = await server.open({ id: 'art_sample1', root: join(dir, 'Book'), type: 'sheets', title: 'Book' });
+    limitsError = new Error('Test transport failure');
+    try {
+      const response = await fetch(new URL('_api/sample/limits?client=page-a', opened.url));
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { error: { code: 'upstream_error', message: 'The sample service could not complete the request.' } });
+    } finally {
+      limitsError = undefined;
+    }
   });
 
   it('the tool round, the limits (no images member) and the grant state', async () => {

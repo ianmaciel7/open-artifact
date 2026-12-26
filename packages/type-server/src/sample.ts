@@ -35,8 +35,8 @@ export function sampleApiOf(daemon: unknown): SampleApi | null {
 /** A thrown Type API failure as a sample failure: an older daemon has no such route. */
 function failureOf(error: unknown): SampleError {
   const code = error instanceof OpenArtifactsError ? error.code : (error as { code?: unknown } | null)?.code;
-  const message = (error as Error)?.message ?? String(error);
-  if (code === 'not_found') return sampleError('capability_removed', `This computer's Open Artifacts does not serve sample to editors (${message}).`);
+  if (code === 'not_found') return sampleError('capability_removed', "This computer's Open Artifacts does not serve sample to editors.");
+  const message = error instanceof OpenArtifactsError ? error.message : 'The sample service could not complete the request.';
   return sampleError('upstream_error', message);
 }
 

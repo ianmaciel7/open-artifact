@@ -66,7 +66,7 @@ export interface ModelProvider {
   describe(): ProviderDescription;
   /**
    * Runs one round. Text is handed to `onDelta` as it arrives; an empty string only says the source is still writing
-   * (a wrapper holding text back), so the round's idle deadline restarts. Rejects with a
+   * (a wrapper holding text back, a model thinking before it writes), so the round's idle deadline restarts. Rejects with a
    * `SampleFailure` (`cancelled` once `signal` aborts; the in-flight request is aborted with it).
    */
   round(request: RoundRequest, onDelta: (text: string) => void, signal: AbortSignal): Promise<RoundResult>;

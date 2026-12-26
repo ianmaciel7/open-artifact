@@ -1104,7 +1104,10 @@ at a file that exists in this repository.
 
 - **Page artifacts**: `Artifact publish` takes `capabilities` for a `page` artifact only (omitted keeps, `{}` clears,
   an object is the whole set), kept in the record (`ArtifactRecord.capabilities`) and `.artifact.json`; frame-host in
-  page mode grants exactly those (plus `artifact` and `permissions`). The frame runtime defines `window.claude` as a
+  page mode grants exactly those (plus `artifact` and `permissions`) to the page's script. The frame's own Comments
+  button (`Declaration.commentsUi`, checked by `FrameCore.commentsUiFor`) is on by default for every page unless
+  `comments: false` is declared; declaring `comments: true` also grants the page's script the `comments` capability
+  (`use("comments")`). The frame runtime defines `window.claude` as a
   read-only alias of `window.openArtifacts` unless the page already has one. `LinkHub` publishes a page only to a site
   whose `hello` says `features.pages` (`PAGE_NO_SITE` otherwise; custom static and page-style types stay
   `CUSTOM_NO_SITE`; a custom frame type, `isSiteKindType`, goes to a site whose catalog has it: see Site types). The declaration does not travel with files (`.artifact.json` is not `linkSynced`): after a
@@ -1246,6 +1249,11 @@ at a file that exists in this repository.
   frame-host's environment (`localFrameEnv`: loopback admission, the owner as every viewer, the type folder,
   `CLIENT_DIR`, `fs.watch`) and its Node HTTP adapter (`FrameSite`, `mountFrameSite`); `core.ts` imports no Node-only
   module (`test/frame-env.test.ts` walks its import graph).
+  A Design's `inspect` action (`type-server` `src/show.ts` lists it; `design-core` `src/inspect.ts` builds the tree
+  from the artboard's source and merges what the page read) uses the same camera to measure: the read expression asks
+  the artboard frame's board runtime (`window.__dc`: `rects`, `size`, `inspect`), which the editor's own inspector
+  reads. Without a browser (hosted, or no Chrome) it answers the tree with `measured: false`; a linked design runs it
+  on the working copy (`daemon` `link.ts`, `LOCAL_RENDERS`).
   The `snapshot` action of page-kind types is local too: `frame/snapshot-action.ts` (`localFrameActions`, what
   frame-host passes; the core's `frameActions`, which a hosted site serves, has no `snapshot`) and the camera
   `src/snapshot.ts` (headless Chrome over CDP, shared with `type-server`, which re-exports it). Every headless Chrome
@@ -1262,7 +1270,14 @@ at a file that exists in this repository.
   `shell.html` says "Loading the page…" (the Shell's cover is gone at the first report, before the page). Pictures go to
   `<root>/_agent/snapshots/`, which is never served, archived, duplicated, synced or counted as content.
   A hosted site takes no pictures; its MCP answers `snapshot` with an address (`core/mcp/tools.ts`, `#snapshotLink`: a
-  page token with `s: 1`). For a `page` artifact both frame engines place that token as `snapshotViewer()` (`core.ts`):
+  page token with `s: 1`). One picture is still made there, by a person's page: a design's `snapshot` with `board`
+  alone goes to the type server (`pagePicture` in `type-server/src/server.ts`), which sends the `boardPicture` event to
+  one client (the owner's before an editor's, the one used last) and waits 20 s for a PNG on
+  `_api/design/board-picture` (only that client, only while waited for; `EDIT_WRITES` in `runtime/roles.ts`). The editor
+  answers through `artifact.onBoardPicture` / `answerBoardPicture` (`session.stores.boardPicture`; under the Shell they
+  travel the broker as `BROKERED_EVENTS.artifact.onBoardPicture` and the `answerBoardPicture` method, granted with
+  `config.boardPicture`), drawing with its export (`design-editor/src/services/agent-picture.ts`). `toolCallContent`
+  (`protocol/src/mcp.ts`) returns the bytes as an MCP image block. For a `page` artifact both frame engines place that token as `snapshotViewer()` (`core.ts`):
   a made-up guest at `view`, a closed list of reads (`SITE_SNAPSHOT_READS`), no event stream (`session.events: false`),
   on a page host whose name covers the token's expiry (`snapshotHostOpaque`, `packages/host/src/core/page-host.ts`)
   and that is forgotten rather than worked out again. Whoever asked must still be an owner or editor on every request.
@@ -1291,7 +1306,8 @@ at a file that exists in this repository.
     threads a page gets (`list` and every answer that carries a thread) name an author only under the `profile` scope
     and carry its `principal` only when `user` is declared; the viewer's own messages carry `author.mine`. The inner
     shell's own comments UI marks its calls `shell: true` in the `/api/frame/cap` envelope (a call it relays from the
-    page never does) and gets the threads as stored.
+    page never does), gets the threads as stored, and on a page is authorized by `commentsUiFor` without declaring
+    `comments` (unless `comments: false` is declared; the page's own script still needs `comments: true`).
   - `user`: where `FrameEnv.withholdIdentity` (a site), name and avatar only under the `profile` scope, email only
     under `email` (in `session.me` too); `profiles`, `search` (only under `profile`, for a viewer who edits or
     comments) and `access` answer only about `FrameEnv.people()`. Locally as before: names, no email, an empty search.

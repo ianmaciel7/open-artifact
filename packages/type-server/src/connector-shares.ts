@@ -171,14 +171,19 @@ export class ConnectorShares {
     renameSync(temp, this.#file);
   }
 
+  #sharesFor(artifact: string): Record<string, StoredShare> {
+    const { artifacts } = this.#load();
+    return Object.hasOwn(artifacts, artifact) ? artifacts[artifact] ?? {} : {};
+  }
+
   #shareOf(artifact: string, connector: string): StoredShare | null {
-    const shares = this.#load().artifacts[artifact];
-    return shares !== undefined && Object.hasOwn(shares, connector) ? (shares[connector] ?? null) : null;
+    const shares = this.#sharesFor(artifact);
+    return Object.hasOwn(shares, connector) ? (shares[connector] ?? null) : null;
   }
 
   /** The dashboard's shared connectors. */
   list(artifact: string): DataSharesResponse['shares'] {
-    const shares = this.#load().artifacts[artifact] ?? {};
+    const shares = this.#sharesFor(artifact);
     return Object.entries(shares).map(([connector, share]) => ({
       connector,
       sharer: share.sharer,
@@ -197,7 +202,7 @@ export class ConnectorShares {
       approved.set(sharedCallKey(call), call);
     }
     const data = this.#load();
-    const shares = (data.artifacts[artifact] ??= {});
+    const shares = this.#sharesFor(artifact);
     this.#forget(artifact, connector);
     if (approved.size === 0) {
       delete shares[connector];
@@ -207,7 +212,7 @@ export class ConnectorShares {
       return { connector, holder: null, count: 0 };
     }
     const holder: ConnectorShareHolder = { sharer: { id: sharer.id, name: sharer.name }, at: this.#now() };
-    shares[connector] = { ...holder, calls: [...approved.values()] };
+    data.artifacts = { ...data.artifacts, [artifact]: { ...shares, [connector]: { ...holder, calls: [...approved.values()] } } };
     this.#save();
     this.#log(`${artifact}: sharing ${connector} for ${approved.size} call(s)`);
     return { connector, holder, count: approved.size };

@@ -210,9 +210,10 @@ In Play, a native `<dialog>` opened with `showModal()` receives Escape before th
 
 ## Designing well (full: `reference/craft.md`)
 
-- No filler, invented stats or lorem ipsum; missing facts become [YOUR PRICE] placeholders. No photos given: a toned
-  box labelled with what goes there, never a stock-photo URL.
-- Rationale and options go in your reply, not an artboard; design levers are `data-props` tweaks, never widgets.
+Responsive design/overflow: read `reference/adaptive-layout.md`.
+
+- No filler, invented stats or lorem ipsum. Missing facts: [YOUR PRICE]. Missing photo: labelled toned box, never stock-photo URL.
+- Rationale and options in your reply, not artboard; `data-props` design levers, never widgets.
 - No design system? Make one: type from the subject; if neutral, Inter for text and Space Grotesk for headings in
   Latin script; a ground, 0–2 accents of like chroma/lightness. Cream grounds, serif display and terracotta accents
   are a habit: use them only if the brief or brand asks.

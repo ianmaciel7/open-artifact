@@ -151,6 +151,11 @@ export interface HostConfig {
    */
   chatWake?: ChatWakeConfig;
   /**
+   * Why waking Claude is off although some of its settings are present (one of the two missing, a wrong address or
+   * token, a bad limit). The site runs without it and logs this line at start; it never holds the token.
+   */
+  chatWakeProblem?: string;
+  /**
    * `OA_MCP_EVENTS` names `webhook`: a connection can subscribe to `artifact.chat_message`, so the owner may choose
    * the `webhook` route for a chat participant (`mcp/chat-wake.ts`). Set by `parseConfig`.
    */

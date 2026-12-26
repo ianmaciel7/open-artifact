@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MCP_EVENTS_EXTENSION, MCP_META, modernRequestHeaders, verifyWebhook, type McpMessage } from '@openartifactsai/protocol';
+import { chatWakeRoutes } from '../src/core/app/chat-roster.ts';
 import { parseConfig } from '../src/core/config.ts';
 import { CHAT_WAKE_AGENT_STREAK, CHAT_WAKE_RETRY_MS, ChatWakes, chatWakeEventId } from '../src/core/mcp/chat-wake.ts';
 import { McpStore } from '../src/core/mcp/store.ts';
@@ -250,8 +251,15 @@ test('chat wake: the settings are both or neither, and the token can only go to 
   assert.equal(parseConfig(base).chatWake, undefined);
   assert.deepEqual(parseConfig({ ...base, OA_CHAT_WAKE_CLAUDE_URL: FIRE, OA_CHAT_WAKE_CLAUDE_TOKEN: TOKEN }).chatWake, { url: FIRE, token: TOKEN, perHour: 20 });
   assert.equal(parseConfig({ ...base, OA_CHAT_WAKE_CLAUDE_URL: FIRE, OA_CHAT_WAKE_CLAUDE_TOKEN: TOKEN, OA_CHAT_WAKE_CLAUDE_PER_HOUR: '5' }).chatWake!.perHour, 5);
-  const bad = (env: Record<string, string>, name: string) =>
-    assert.throws(() => parseConfig({ ...base, ...env }), (error: Error) => error.message.includes(name) && !error.message.includes(TOKEN));
+  // A mistake turns the feature off and is kept for the log; it never stops the site or shows the token.
+  const bad = (env: Record<string, string>, name: string) => {
+    const config = parseConfig({ ...base, ...env });
+    assert.equal(config.chatWake, undefined);
+    assert.ok(config.chatWakeProblem?.includes(name), `${name}: ${config.chatWakeProblem}`);
+    assert.equal(config.chatWakeProblem!.includes(TOKEN), false);
+    assert.deepEqual(chatWakeRoutes(config), []);
+  };
+  assert.equal(parseConfig(base).chatWakeProblem, undefined);
   bad({ OA_CHAT_WAKE_CLAUDE_URL: FIRE }, 'OA_CHAT_WAKE_CLAUDE_TOKEN');
   bad({ OA_CHAT_WAKE_CLAUDE_TOKEN: TOKEN }, 'OA_CHAT_WAKE_CLAUDE_URL');
   bad({ OA_CHAT_WAKE_CLAUDE_PER_HOUR: '5' }, 'OA_CHAT_WAKE_CLAUDE_PER_HOUR');

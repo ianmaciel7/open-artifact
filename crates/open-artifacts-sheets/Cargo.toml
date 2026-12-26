@@ -11,7 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 wasm-bindgen.workspace = true
 serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = { version = "=1.0.150", features = ["preserve_order", "float_roundtrip"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order", "float_roundtrip"] }
 indexmap = "=2.14.0"
 hashbrown = { version = "=0.17.1", default-features = false, features = ["default-hasher", "inline-more"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }

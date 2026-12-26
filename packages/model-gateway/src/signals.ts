@@ -5,7 +5,8 @@ export type DeadlineReason = 'timeout' | 'idle';
 
 /**
  * A signal that aborts when `parent` does or when a timer runs out. `reason()` says which (`null`: the parent, or not
- * aborted). `touch()` restarts the idle timer; `dispose()` clears the timers.
+ * aborted). `touch()` restarts the idle timer; `dispose()` clears the timers, and a
+ * `touch()` after it does nothing.
  */
 export interface Deadline {
   signal: AbortSignal;
@@ -17,6 +18,7 @@ export interface Deadline {
 export function deadline(parent: AbortSignal, options: { timeoutMs?: number; idleMs?: number }): Deadline {
   const controller = new AbortController();
   let why: DeadlineReason | null = null;
+  let disposed = false;
   let total: ReturnType<typeof setTimeout> | undefined;
   let idle: ReturnType<typeof setTimeout> | undefined;
   const clearTimers = (): void => {
@@ -39,7 +41,7 @@ export function deadline(parent: AbortSignal, options: { timeoutMs?: number; idl
   else parent.addEventListener('abort', onParent, { once: true });
   if (options.timeoutMs && !controller.signal.aborted) total = setTimeout(() => fire('timeout'), options.timeoutMs);
   const touch = (): void => {
-    if (!options.idleMs || controller.signal.aborted) return;
+    if (!options.idleMs || disposed || controller.signal.aborted) return;
     if (idle) clearTimeout(idle);
     idle = setTimeout(() => fire('idle'), options.idleMs);
   };
@@ -49,6 +51,7 @@ export function deadline(parent: AbortSignal, options: { timeoutMs?: number; idl
     reason: () => why,
     touch,
     dispose: () => {
+      disposed = true;
       clearTimers();
       parent.removeEventListener('abort', onParent);
     },

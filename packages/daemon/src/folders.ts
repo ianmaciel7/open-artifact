@@ -183,7 +183,8 @@ const textInFile = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter(
 /** The checkpoint the file gives, as far as it is one: without a next test it is none. */
 function checkpointInFile(raw: unknown): FolderCheckpoint | undefined {
   if (!isObject(raw) || typeof raw.next !== 'string' || !raw.next) return undefined;
-  const sources = textInFile(raw.sources).filter((id) => ARTIFACT_ID.test(id));
+  // A stored checkpoint may predate request validation; keep the first occurrence, as refsInFile does.
+  const sources = [...new Set(textInFile(raw.sources).filter((id) => ARTIFACT_ID.test(id)))];
   const recorded = isObject(raw.contentPrint) ? raw.contentPrint : {};
   const contentPrint: Record<string, string> = {};
   for (const id of sources) if (typeof recorded[id] === 'string' && recorded[id]) contentPrint[id] = recorded[id] as string;

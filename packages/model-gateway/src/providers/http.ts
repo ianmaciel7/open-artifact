@@ -65,6 +65,26 @@ export function noRedirectFetch(doFetch: FetchLike, label: string): FetchLike {
 }
 
 /**
+ * A fetch whose answer reports every chunk of its body as it arrives (`onBytes`). A stream that sends no text for a
+ * while (a model thinking, with only `ping` events and the thinking block's own) is alive: this is how a round tells.
+ */
+export function aliveFetch(doFetch: FetchLike, onBytes: () => void): FetchLike {
+  return async (input, init) => {
+    const response = await doFetch(input, init);
+    if (!response.body) return response;
+    const body = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          onBytes();
+          controller.enqueue(chunk);
+        },
+      }),
+    );
+    return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+  };
+}
+
+/**
  * Posts `body` as JSON. Resolves with an OK response; rejects with the failure an error answer means, `cancelled`
  * once `signal` aborts, `upstream_error` when the endpoint cannot be reached.
  */
