@@ -35,6 +35,7 @@ import {
   FRAME_DEV_CAPABILITY,
   FRAME_STUBBED_CAPABILITIES,
   typeIdOf,
+  isTypeActionDiscovery,
   typeReferencePath,
   typeUrl,
   type ArtifactArgs,
@@ -713,6 +714,8 @@ export class Tools {
       const messages = !key ? [] : this.o.inbox.peek(key).filter((m) => options.feedback !== false || !isFeedback(m)).map((m) => m.text);
       return messages.length ? { ...result, messages } : result;
     }
+    // Explicit metadata discovery cannot drain the session inbox or touch an artifact, while ordinary and invalid calls keep their normal feedback semantics.
+    if (name === 'Artifact' && isTypeActionDiscovery(input)) return result;
     if (this.o.ownership) result = this.o.ownership.afterTool(name, input, who, result);
     const worked = artifactIdOf(String(result.url ?? input.url ?? ''));
     if (worked && this.o.touched && this.o.store.get(worked)) this.o.touched(who, worked);
@@ -733,6 +736,7 @@ export class Tools {
     const hostedOnly = localRefusalOf('Artifact', args as Record<string, unknown>);
     if (hostedOnly) throw new OpenArtifactsError(hostedOnly.code, hostedOnly.message, { fix: hostedOnly.fix });
     const action = args.action ?? 'publish';
+    if (args.detail !== undefined && !isTypeActionDiscovery(args)) throw new OpenArtifactsError('invalid_argument', 'detail: actions requires read with type_url only (no url or path).');
     switch (action) {
       case 'quickstart':
         return this.quickstart(args, caller);
@@ -1650,7 +1654,7 @@ export class Tools {
 
   private async read(args: ArtifactArgs, caller: SessionRef): Promise<ToolCallResult> {
     if (!args.url) {
-      if (args.type_url) return args.path === undefined ? this.readType(args.type_url, caller) : this.readTypeFile(args.type_url, args.path, caller);
+      if (args.type_url) return args.path === undefined ? this.readType(args.type_url, caller, args.detail) : this.readTypeFile(args.type_url, args.path, caller);
       throw new OpenArtifactsError('invalid_argument', 'read needs url (an artifact) or type_url (a type).');
     }
     const record = this.o.store.require(args.url);
@@ -1713,7 +1717,7 @@ export class Tools {
   }
 
   /** A type, before creating one: what it is, its instructions and its actions. */
-  private async readType(url: string, caller: SessionRef): Promise<ToolCallResult> {
+  private async readType(url: string, caller: SessionRef, detail?: ArtifactArgs['detail']): Promise<ToolCallResult> {
     const typeId = typeIdOf(url);
     if (!typeId) throw new OpenArtifactsError('invalid_argument', 'type_url: open-artifacts://type/<id>.');
     const type = this.o.types.get(typeId, caller.workspace);
@@ -1721,9 +1725,9 @@ export class Tools {
     const actions = await this.knownActions(type, false);
     return {
       ...this.typeSummary(type),
-      instructions: skillBody(type) ?? `(The type ${type.id} has no SKILL.md: ${type.description})`,
+      ...(detail === 'actions' ? {} : { instructions: skillBody(type) ?? `(The type ${type.id} has no SKILL.md: ${type.description})` }),
       ...(actions ? { actions } : {}),
-      next: `Create one with Artifact {action: "publish", type_url: "${typeUrl(type.id)}", title}; its result repeats these instructions with the artifact's root.`,
+      next: detail === 'actions' ? 'Action descriptions are not permission to execute; read the type instructions when needed.' : `Create one with Artifact {action: "publish", type_url: "${typeUrl(type.id)}", title}; its result repeats these instructions with the artifact's root.`,
     };
   }
 

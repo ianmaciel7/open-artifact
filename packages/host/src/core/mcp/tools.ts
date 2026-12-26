@@ -54,6 +54,7 @@ import {
   THIRD_PARTY_NOTICE,
   TOOL_DEFINITIONS,
   typeIdOf,
+  isTypeActionDiscovery,
   typeReferencePath,
   TYPE_ID,
   typeUrl,
@@ -191,7 +192,7 @@ export const HOSTED_ARGS = {
     quickstart: ['intent', 'query', 'type', 'title', 'related'],
     list: ['scope', 'type', 'query', 'limit', 'cursor', 'trashed'],
     publish: ['type_url', 'title', 'library_folder', 'folder', 'location', 'open', 'capabilities', 'idempotency_key'],
-    read: ['type_url', 'path'],
+    read: ['type_url', 'path', 'detail'],
     open: ['url', 'panel'], call: ['url', 'name', 'args'], share: ['url', 'lan', 'links', 'cloud'], delete: ['url'],
     copy: ['url', 'library_folder', 'title', 'copy_key'], move: ['url', 'library_folder', 'from_folder'], rename: ['url', 'title'], restore: ['url'], pin: ['url'], unpin: ['url'],
     empty_trash: ['plan', 'confirm'],
@@ -622,7 +623,7 @@ export class HostTools {
     const published = this.#reached ? this.#s.publishedType?.(this.#reached) : null;
     if (published && !('error' in result)) result = { ...result, third_party_notice: `${THIRD_PARTY_NOTICE} ${PAGE_CONTENT_NOTICE}` };
     // Asking what waits takes nothing: not the wakes of the artifact it names either.
-    if (name !== 'ArtifactChat' && !(name === 'ArtifactComments' && input.action === 'wait') && !(name === 'Artifact' && input.action === 'waiting')) {
+    if (!(name === 'Artifact' && isTypeActionDiscovery(input)) && name !== 'ArtifactChat' && !(name === 'ArtifactComments' && input.action === 'wait') && !(name === 'Artifact' && input.action === 'waiting')) {
       const id = typeof input.url === 'string' ? this.#idOf(input.url) : null;
       if (id && options.feedback === false) await this.#feedbackWaits(id).catch(() => undefined);
       else if (id) {
@@ -712,6 +713,7 @@ export class HostTools {
 
   async #artifact(args: HostedArtifactArgs): Promise<ToolCallResult> {
     const action = args.action ?? 'publish';
+    if (args.detail !== undefined && !isTypeActionDiscovery(args)) throw invalid('detail: actions requires read with type_url only (no url or path).');
     const allowed: Record<string, readonly string[]> = args.url ? { ...HOSTED_ARGS.Artifact, ...HOSTED_URL_ARGS } : HOSTED_ARGS.Artifact;
     if (Object.hasOwn(allowed, action)) usedArgs(args, allowed[action]!);
     if (action === 'copy') return this.#copyPage(args);
@@ -1807,7 +1809,7 @@ export class HostTools {
 
   async #read(args: ArtifactArgs): Promise<ToolCallResult> {
     if (!args.url) {
-      if (args.type_url) return args.path === undefined ? this.#readType(args.type_url) : this.#readTypeFile(args.type_url, args.path);
+      if (args.type_url) return args.path === undefined ? this.#readType(args.type_url, args.detail) : this.#readTypeFile(args.type_url, args.path);
       throw invalid('read needs url (an artifact) or type_url (a type).');
     }
     const { artifact, role } = await this.#reach(args.url, 'viewer', 'artifacts.read', 'read it');
@@ -1867,7 +1869,7 @@ export class HostTools {
     });
   }
 
-  async #readType(url: string): Promise<ToolCallResult> {
+  async #readType(url: string, detail?: ArtifactArgs['detail']): Promise<ToolCallResult> {
     const typeId = typeIdOf(url);
     if (!typeId) throw invalid('type_url: open-artifacts://type/<id>.');
     const installed = this.#s.types.get(typeId);
@@ -1876,9 +1878,9 @@ export class HostTools {
     if (!type) throw httpError('type_missing', `No type ${typeId} is installed on this server.`, { fix: 'Artifact {action: "quickstart", intent} lists the installed types.' });
     return {
       ...this.#typeSummary(type),
-      instructions: `${HOST_UPLOAD_NOTE}\n\n---\n\n${published ? await this.#publishedInstructions(published) : (this.#s.types.skill(type.id) ?? `(The type ${type.id} has no instructions: ${type.description})`)}`, 
+      ...(detail === 'actions' ? {} : { instructions: `${HOST_UPLOAD_NOTE}\n\n---\n\n${published ? await this.#publishedInstructions(published) : (this.#s.types.skill(type.id) ?? `(The type ${type.id} has no instructions: ${type.description})`)}` }),
       actions: this.#actions(type),
-      next: `Create one with Artifact {action: "publish", type_url: "${typeUrl(type.id)}", title}; its result repeats these instructions for the new artifact.`,
+      next: detail === 'actions' ? 'Action descriptions are not permission to execute; read the type instructions when needed.' : `Create one with Artifact {action: "publish", type_url: "${typeUrl(type.id)}", title}; its result repeats these instructions for the new artifact.`,
     };
   }
 

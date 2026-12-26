@@ -8,6 +8,7 @@ import { after, before, test } from 'node:test';
 import { artifactIdOf, LOCAL_REFUSALS, localRefusalOf, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
+import { sessionKeyOf } from '../src/store.ts';
 import { parseActions } from '../src/servers.ts';
 import { checkArgs, inFolder } from '../src/tools.ts';
 
@@ -576,6 +577,40 @@ test('read with type_url describes a type before creating one', async () => {
   assert.match(String(type.next), /type_url: "open-artifacts:\/\/type\/greeter"/);
   assert.equal((await tool('Artifact', { action: 'read' })).error?.code, 'invalid_argument');
   assert.equal((await tool('Artifact', { action: 'read', type_url: 'open-artifacts://type/nothing' })).error?.code, 'type_missing');
+});
+
+test('type action discovery preserves the inbox, default instructions and workspace visibility', async () => {
+  const input = { action: 'read', type_url: 'open-artifacts://type/greeter' };
+  const full = await tool('Artifact', input);
+  const key = sessionKeyOf(caller)!;
+  daemon.inbox.append(key, { kind: 'fixture', text: 'Still waiting' });
+  const meta = await tool('Artifact', { ...input, detail: 'actions' });
+  assert.equal(meta.error, undefined);
+  assert.equal(Object.hasOwn(meta, 'instructions'), false);
+  assert.equal(meta.messages, undefined);
+  assert.deepEqual(meta.actions, full.actions);
+  assert.match(String(meta.next), /not permission/);
+  assert.equal(daemon.inbox.peek(key).at(-1)?.text, 'Still waiting');
+  const ordinary = await tool('Artifact', input);
+  assert.match(String(ordinary.instructions), /has no SKILL.md/);
+  assert.equal(ordinary.messages?.includes('Still waiting'), true);
+  for (const invalid of [{ ...input, detail: 'bad' }, { ...input, detail: 'actions', path: 'reference/no.md' }, { ...input, detail: 'actions', paths: [] }, { ...input, action: 'publish', detail: 'actions' }]) {
+    assert.equal((await tool('Artifact', invalid)).error?.code, 'invalid_argument');
+  }
+  daemon.inbox.append(key, { kind: 'fixture', text: 'Ordinary error feedback' });
+  const invalid = await tool('Artifact', { ...input, detail: 'actions', url: 'open-artifacts://artifact/nope' });
+  assert.equal(invalid.error?.code, 'invalid_argument');
+  assert.equal(invalid.messages?.includes('Ordinary error feedback'), true);
+  const privateWorkspace = tempDir('discovery-private-workspace-');
+  const local = join(privateWorkspace, '.agents', 'artifact-types', 'discovery-private-fixture');
+  mkdirSync(local, { recursive: true });
+  writeFileSync(join(local, 'index.html'), '<!doctype html><p>fixture</p>');
+  writeFileSync(join(local, 'artifact-type.json'), JSON.stringify({ name: 'Private fixture', description: 'Synthetic project-scoped type.', entry: 'index.html' }));
+  const localInput = { action: 'read', type_url: 'open-artifacts://type/discovery-private-fixture', detail: 'actions' };
+  const own = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: localInput, caller: { ...caller, workspace: privateWorkspace } });
+  assert.equal(own.id, 'discovery-private-fixture');
+  const hidden = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: localInput, caller: { ...caller, workspace: tempDir('discovery-other-workspace-') } });
+  assert.equal(hidden.error?.code, 'type_missing');
 });
 
 test('checkArgs and parseActions', () => {
