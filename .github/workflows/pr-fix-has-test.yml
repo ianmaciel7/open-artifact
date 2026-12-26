@@ -1,6 +1,6 @@
 # Passes a pull request that fixes a bug only when it also changes a test, so that the bug cannot come back unnoticed.
 # A pull request fixes a bug when its title says fix, it carries the `bug` label, or an issue it closes does. It passes
-# when it adds or changes a test file, or when its description has a line "No regression test: <why>" for the reviewer
+# when it adds or changes lines in a test file (a bare rename does not count), or when its description has a line "No regression test: <why>" for the reviewer
 # to judge. Any other pull request passes untouched. A forked or Dependabot pull request passes with a notice, and so
 # does one opened before RULE_START, in the script.
 #
@@ -48,32 +48,46 @@ jobs:
 
             const hasBugLabel = (labels) => (labels ?? []).some((label) => (label.name ?? label) === 'bug');
             let why = '';
-            if (/\b(bug)?fix(es|ed)?\b(?!-)/i.test(pr.title)) why = 'its title says fix';
+            if (/\b(bug|hot)?fix(es|ed|ing)?\b(?!-)/i.test(pr.title)) why = 'its title says fix';
             else if (hasBugLabel(pr.labels)) why = 'it carries the bug label';
             else {
-              const data = await github.graphql(
-                `query ($owner: String!, $repo: String!, $number: Int!) {
-                  repository(owner: $owner, name: $repo) {
-                    pullRequest(number: $number) {
-                      closingIssuesReferences(first: 10) { nodes { number labels(first: 30) { nodes { name } } } }
+              // GitHub records the issues a pull request closes a moment after an edit, so ask again once.
+              const fresh = ['opened', 'edited', 'reopened'].includes(context.payload.action);
+              for (let attempt = 1; attempt <= 2 && !why; attempt++) {
+                const data = await github.graphql(
+                  `query ($owner: String!, $repo: String!, $number: Int!) {
+                    repository(owner: $owner, name: $repo) {
+                      pullRequest(number: $number) {
+                        closingIssuesReferences(first: 50) {
+                          pageInfo { hasNextPage }
+                          nodes { number labels(first: 100) { pageInfo { hasNextPage } nodes { name } } }
+                        }
+                      }
                     }
-                  }
-                }`,
-                { owner, repo, number: pr.number },
-              );
-              const issue = data.repository.pullRequest.closingIssuesReferences.nodes.find((node) =>
-                hasBugLabel(node.labels.nodes),
-              );
-              if (issue) why = `it closes #${issue.number}, a bug`;
+                  }`,
+                  { owner, repo, number: pr.number },
+                );
+                const closing = data.repository.pullRequest.closingIssuesReferences;
+                const issue = closing.nodes.find((node) => hasBugLabel(node.labels.nodes));
+                if (issue) why = `it closes #${issue.number}, a bug`;
+                else if (closing.pageInfo.hasNextPage || closing.nodes.some((node) => node.labels.pageInfo.hasNextPage)) {
+                  // Not all of them could be read: ask for the test rather than pass a bug fix unseen.
+                  why = 'it closes more issues or labels than this check reads, so one may be a bug';
+                }
+                if (why || closing.nodes.length > 0 || !fresh) break;
+                if (attempt < 2) await new Promise((done) => setTimeout(done, 10000));
+              }
             }
             if (!why) {
               core.info('Not a bug fix: no test is required.');
               return;
             }
 
-            // A test file: *.test.* or *.spec.*, or anything under a test, tests, __tests__ or e2e folder.
+            // A test file: *.test.* or *.spec.*, or code under a test, tests, __tests__ or e2e folder. Notes, fixtures and
+            // images there are not tests.
             const isTest = (path) =>
-              /\.(test|spec)\.[cm]?[jt]sx?$/.test(path) || /(^|\/)(tests?|__tests__|e2e)\//.test(path);
+              /\.(test|spec)\.[cm]?[jt]sx?$/.test(path) ||
+              (/(^|\/)(tests?|__tests__|e2e)\//.test(path) && /\.([cm]?[jt]sx?|rs)$/.test(path));
             for (let page = 1; page <= 30; page++) {
               const { data: files } = await github.rest.pulls.listFiles({
                 owner,
@@ -82,7 +96,7 @@ jobs:
                 per_page: 100,
                 page,
               });
-              const found = files.find((file) => file.status !== 'removed' && isTest(file.filename));
+              const found = files.find((file) => file.status !== 'removed' && file.changes > 0 && isTest(file.filename));
               if (found) {
                 core.info(`Bug fix (${why}) with a test: ${found.filename}.`);
                 return;

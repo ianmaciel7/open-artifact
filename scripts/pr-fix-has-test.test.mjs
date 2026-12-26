@@ -6,17 +6,25 @@ import { test } from 'node:test';
 const workflow = readFileSync(new URL('../.github/workflows/pr-fix-has-test.yml', import.meta.url), 'utf8');
 const source = workflow.replace(/\r\n/g, '\n').split('script: |\n')[1].replace(/^ {12}/gm, '');
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-const script = new AsyncFunction('github', 'context', 'core', source);
+const script = new AsyncFunction('github', 'context', 'core', 'setTimeout', source);
 
-/** `files` are paths, or `{ filename, status }`; `closes` are the label lists of the issues the pull request closes. */
-async function check({ title = 'Chat: fix the unread count', labels = [], closes = [], files = [], body = '', fork = false, user = 'someone', created = '2027-01-01T00:00:00Z' } = {}) {
-  const result = { failed: '', notice: '', info: '', graphql: 0, pages: 0 };
-  const all = files.map((file) => (typeof file === 'string' ? { filename: file, status: 'modified' } : file));
+/**
+ * `files` are paths, or `{ filename, status, changes }`; `closes` are the label lists of the issues the pull request
+ * closes, and `later` what GitHub answers when asked again. `more` says a list was cut short.
+ */
+async function check({ title = 'Chat: fix the unread count', labels = [], closes = [], files = [], body = '', fork = false, user = 'someone', created = '2027-01-01T00:00:00Z', action = 'synchronize', more = {}, later } = {}) {
+  const result = { failed: '', notice: '', info: '', graphql: 0, pages: 0, waited: 0 };
+  const all = files.map((file) => (typeof file === 'string' ? { filename: file, status: 'modified', changes: 3 } : { changes: 3, ...file }));
+  const answers = later ? [closes, later] : [closes];
   const github = {
     async graphql() {
+      const lists = answers[Math.min(result.graphql, answers.length - 1)];
       result.graphql++;
-      const nodes = closes.map((names, index) => ({ number: index + 1, labels: { nodes: names.map((name) => ({ name })) } }));
-      return { repository: { pullRequest: { closingIssuesReferences: { nodes } } } };
+      const nodes = lists.map((names, index) => ({
+        number: index + 1,
+        labels: { pageInfo: { hasNextPage: Boolean(more.labels) }, nodes: names.map((name) => ({ name })) },
+      }));
+      return { repository: { pullRequest: { closingIssuesReferences: { pageInfo: { hasNextPage: Boolean(more.issues) }, nodes } } } };
     },
     rest: {
       pulls: {
@@ -29,13 +37,13 @@ async function check({ title = 'Chat: fix the unread count', labels = [], closes
   };
   const head = { repo: { full_name: fork ? 'other/r' : 'o/r' } };
   const pull_request = { number: 9, title, body, head, labels: labels.map((name) => ({ name })), user: { login: user }, created_at: created };
-  const context = { repo: { owner: 'o', repo: 'r' }, payload: { pull_request } };
+  const context = { repo: { owner: 'o', repo: 'r' }, payload: { action, pull_request } };
   const core = {
     info: (message) => (result.info = message),
     notice: (message) => (result.notice = message),
     setFailed: (message) => (result.failed = message),
   };
-  await script(github, context, core);
+  await script(github, context, core, (done) => (result.waited++, done()));
   return result;
 }
 
@@ -53,6 +61,8 @@ test('a bug fix without a test fails, whichever way it is known to be one', asyn
     { title: 'Fix the unread count' },
     { title: 'Chat: fixes two races' },
     { title: 'Sheets: bugfix for pasted dates' },
+    { title: 'Hotfix: login loop' },
+    { title: 'Fixing the paste order' },
     { title: 'Chat: unread count', labels: ['bug'] },
     { title: 'Chat: unread count', closes: [['enhancement'], ['urgent', 'bug']] },
   ];
@@ -77,6 +87,7 @@ test('a bug fix that adds or changes a test passes', async () => {
     'e2e/suites/chat.mjs',
     'crates/sheets/tests/paste.rs',
     'packages/shell/src/__tests__/a.ts',
+    'plugins/zcode/test/run.mjs',
   ];
   for (const path of tests) {
     const result = await check({ files: ['packages/host/src/a.ts', path] });
@@ -117,4 +128,37 @@ test('forks, Dependabot and pull requests opened before the rule pass with a not
   assert.equal(old.failed, '');
   assert.match(old.notice, /before the rule/);
   assert.match((await check({ created: '2026-12-27T00:00:00Z' })).failed, /changes no test/);
+});
+
+test('notes, fixtures and images in a test folder are not tests', async () => {
+  for (const path of ['packages/host/test/README.md', 'e2e/notes.md', 'packages/host/test/fixtures/a.json', 'e2e/shots/a.png', 'docs/test/a']) {
+    assert.match((await check({ files: [path] })).failed, /changes no test/, path);
+  }
+});
+
+test('a test that is only renamed, with no changed line, does not count', async () => {
+  const renamed = { filename: 'packages/host/test/b.test.ts', status: 'renamed', changes: 0 };
+  assert.match((await check({ files: [renamed] })).failed, /changes no test/);
+  assert.equal((await check({ files: [{ ...renamed, changes: 4 }] })).failed, '');
+});
+
+test('issues or labels that could not all be read ask for the test', async () => {
+  const title = 'Chat: unread count';
+  for (const more of [{ issues: true }, { labels: true }]) {
+    assert.match((await check({ title, closes: [['enhancement']], more })).failed, /more issues or labels than this check reads/);
+    assert.equal((await check({ title, closes: [['enhancement']], more, files: ['a/test/a.test.ts'] })).failed, '');
+  }
+  const many = Array.from({ length: 50 }, (_, index) => (index === 49 ? ['bug'] : []));
+  assert.match((await check({ title, closes: many })).failed, /closes #50, a bug/);
+});
+
+test('asks once more for the closed issues right after the description is edited', async () => {
+  const title = 'Chat: unread count';
+  const late = await check({ title, action: 'edited', later: [['bug']] });
+  assert.match(late.failed, /closes #1, a bug/);
+  assert.deepEqual([late.graphql, late.waited], [2, 1]);
+  const none = await check({ title, action: 'edited' });
+  assert.deepEqual([none.failed, none.graphql, none.waited], ['', 2, 1]);
+  const push = await check({ title, action: 'synchronize' });
+  assert.deepEqual([push.graphql, push.waited], [1, 0]);
 });

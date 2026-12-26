@@ -174,8 +174,8 @@ Forks, Dependabot, other authors and unlinked pull requests opened before `RULE_
 
 Bug fix has a test (`.github/workflows/pr-fix-has-test.yml`) is a read-only check of the same kind, for the rule under
 "Bug fixes" in `AGENTS.md`. A pull request counts as a bug fix when its title says fix, it carries the `bug` label, or an
-issue it closes does; it then has to add or change a test file (`*.test.*`, `*.spec.*`, or anything under a `test`,
-`tests`, `__tests__` or `e2e` folder), or carry a line `No regression test: <why>` in its description, which passes with
+issue it closes does; it then has to add or change lines in a test file (`*.test.*`, `*.spec.*`, or code under a `test`,
+`tests`, `__tests__` or `e2e` folder; notes, fixtures and a bare rename do not count), or carry a line `No regression test: <why>` in its description, which passes with
 a notice. Forks, Dependabot and pull requests opened before its `RULE_START` pass with a notice. It sees that a test
 changed, not that the test fails without the fix: the author runs that once and reports it. `scripts/pr-fix-has-test.test.mjs`
 runs the workflow's script.
