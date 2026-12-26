@@ -94,6 +94,7 @@ export interface FaceTraits {
   family?: string;
   weight?: string;
   style?: string;
+  stretch?: string;
   unicodeRange?: string;
 }
 
@@ -107,7 +108,14 @@ export function faceKey(traits: FaceTraits): string {
   const style = (traits.style ?? '').trim().toLowerCase().replace(/\s+/g, ' ') || 'normal';
   const ranges = parseUnicodeRange(traits.unicodeRange?.trim() || undefined);
   const range = !ranges || ranges.some(([from, to]) => from <= 0 && to >= 0x10ffff) ? '*' : ranges.map(([from, to]) => `${from}-${to}`).sort().join(',');
-  return `${familyName(traits.family)}|${weight}|${style}|${range}`;
+  const widths: Record<string, string> = {
+    'ultra-condensed': '50%', 'extra-condensed': '62.5%', condensed: '75%', 'semi-condensed': '87.5%',
+    normal: '100%', 'semi-expanded': '112.5%', expanded: '125%', 'extra-expanded': '150%', 'ultra-expanded': '200%',
+  };
+  const parts = (traits.stretch ?? 'normal').trim().toLowerCase().split(/\s+/).filter(Boolean)
+    .map((part) => (Object.hasOwn(widths, part) ? widths[part] : undefined) ?? (/^\d+(?:\.\d+)?%$/.test(part) ? `${Number(part.slice(0, -1))}%` : part));
+  const stretch = (parts.length === 2 && parts[0] === parts[1] ? parts[0] : parts.join(' ')) || '100%';
+  return `${familyName(traits.family)}|${weight}|${style}|${range}${stretch === '100%' ? '' : `|${stretch}`}`;
 }
 
 /** One entry of a `src` descriptor. */

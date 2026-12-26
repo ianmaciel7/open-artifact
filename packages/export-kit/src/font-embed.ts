@@ -265,7 +265,7 @@ function loadedFaces(doc: Document): Map<string, Set<string>> | null {
     const family = familyName(face.family);
     let keys = loaded.get(family);
     if (!keys) loaded.set(family, (keys = new Set()));
-    keys.add(faceKey({ family: face.family, weight: face.weight, style: face.style, unicodeRange: face.unicodeRange }));
+    keys.add(faceKey({ family: face.family, weight: face.weight, style: face.style, stretch: face.stretch, unicodeRange: face.unicodeRange }));
   });
   return loaded;
 }
@@ -285,7 +285,7 @@ async function usedFaces(doc: Document, used: Set<number>): Promise<Face[]> {
   const read = faces.map((face) => {
     const descriptors = fontFaceDescriptors(face.css);
     const family = familyName(descriptors.get('font-family'));
-    const key = faceKey({ family, weight: descriptors.get('font-weight'), style: descriptors.get('font-style'), unicodeRange: descriptors.get('unicode-range') });
+    const key = faceKey({ family, weight: descriptors.get('font-weight'), style: descriptors.get('font-style'), stretch: descriptors.get('font-stretch'), unicodeRange: descriptors.get('unicode-range') });
     return { face, family, key, exact: Boolean(loaded.get(family)?.has(key)) };
   });
   // A loaded face no rule accounts for (traits spelled in a way the keys do not level): its family goes by range.
