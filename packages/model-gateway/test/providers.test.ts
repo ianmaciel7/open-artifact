@@ -176,6 +176,8 @@ for (const kind of kinds) {
       const controller = new AbortController();
       const deltas: string[] = [];
       const pending = source(kind).round(request(), (d) => {
+        // An empty delta is only a sign of life: the cancel under test comes after the first written text.
+        if (!d) return;
         deltas.push(d);
         if (deltas.length === 1) controller.abort();
       }, controller.signal);
@@ -316,7 +318,7 @@ describe('anthropic: thinking before the first text', () => {
     };
   }
 
-  const rounds = (baseUrl: string, idleMs: number) =>
+  const rounds = (baseUrl: string, idleMs: number, extra: Partial<Parameters<typeof runRounds>[0]> = {}) =>
     runRounds({
       provider: createKeyProvider('anthropic', { baseUrl, apiKey: 'test-key', models }),
       system: 'framing',
@@ -326,6 +328,7 @@ describe('anthropic: thinking before the first text', () => {
       onDelta: () => {},
       signal: new AbortController().signal,
       idleMs,
+      ...extra,
     });
 
   test('silence longer than the idle limit is fine while the source keeps sending events', async () => {
@@ -357,6 +360,36 @@ describe('anthropic: thinking before the first text', () => {
       const failure = await failureOf(rounds(server.baseUrl, 150));
       assert.equal(failure.code, 'upstream_error');
       assert.match(failure.message, /stopped sending/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('cancel while the source is only sending signs of life', async () => {
+    // No text has been written yet: the only deltas so far are the empty ones.
+    const server = await thinkingServer(Array.from({ length: 40 }, () => 30), 'Hello.');
+    try {
+      const controller = new AbortController();
+      const written: string[] = [];
+      const pending = rounds(server.baseUrl, 400, { signal: controller.signal, onDelta: (d) => written.push(d) });
+      setTimeout(() => controller.abort(), 150);
+      const failure = await failureOf(pending);
+      assert.equal(failure.code, 'cancelled');
+      assert.deepEqual(written.filter(Boolean), []);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('signs of life do not push back the limit on the whole round', async () => {
+    // Pings every 30 ms keep the idle timer quiet for 1.2 s; the round's own limit of 200 ms still ends it.
+    const server = await thinkingServer(Array.from({ length: 40 }, () => 30), 'Hello.');
+    try {
+      const started = Date.now();
+      const failure = await failureOf(rounds(server.baseUrl, 400, { roundTimeoutMs: 200 }));
+      assert.equal(failure.code, 'upstream_error');
+      assert.match(failure.message, /did not answer in time/);
+      assert.ok(Date.now() - started < 900, 'ended by the round limit, not by the end of the stream');
     } finally {
       await server.close();
     }

@@ -240,3 +240,16 @@ test('deadline: running out of time clears the idle timer too, before dispose', 
   assert.equal(timers(), before);
   d.dispose();
 });
+
+test('deadline: a touch after dispose starts no timer and aborts nothing', async () => {
+  // A source's sign of life can arrive after its round is over. It must not bring the idle timer back.
+  const timers = (): number => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
+  const before = timers();
+  const d = deadline(new AbortController().signal, { timeoutMs: 60_000, idleMs: 15 });
+  d.dispose();
+  for (let i = 0; i < 5; i++) d.touch();
+  assert.equal(timers(), before);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(d.signal.aborted, false);
+  assert.equal(d.reason(), null);
+});
