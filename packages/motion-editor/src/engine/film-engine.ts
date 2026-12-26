@@ -104,6 +104,7 @@ export class FilmEngine {
   #mode: RenderMode = 'rough';
   #loadToken = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #decodedLoaded = false;
   #stops: (() => void)[] = [];
 
   constructor(options: FilmEngineOptions) {
@@ -268,13 +269,16 @@ export class FilmEngine {
 
   #schedule(): void {
     if (this.#timer !== undefined) clearTimeout(this.#timer);
+    // The first available snapshot should not wait out an edit debounce. Keep the callback asynchronous.
+    const delay = !this.#decodedLoaded && this.#source.loaded() ? 0 : this.#debounceMs;
     this.#timer = setTimeout(() => {
       this.#timer = undefined;
       this.#decode();
-    }, this.#debounceMs);
+    }, delay);
   }
 
   #decode(): void {
+    this.#decodedLoaded ||= this.#source.loaded();
     const film = decodeFilm(this.#source.documents());
     const records = readFilmRecords(film);
     const hasScript = film.script.trim() !== '';
