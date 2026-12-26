@@ -151,6 +151,7 @@ demo('motion-panel', async (section) => {
 
 const results = new Map();
 const resultEnvironments = new Map();
+const colorScheme = matchMedia('(prefers-color-scheme: dark)');
 const matrix = document.querySelector('[data-matrix]');
 
 function renderMatrix() {
@@ -168,7 +169,7 @@ function renderMatrix() {
 
 /** The observation conditions shown alongside the matrix, not a claim about other environments. */
 function environment() {
-  const scheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  const scheme = colorScheme.matches ? 'dark' : 'light';
   return `${innerWidth}×${innerHeight}, ${scheme}, reduced motion ${reducedMotion.matches ? 'on' : 'off'}, ${navigator.userAgent}`;
 }
 
@@ -204,8 +205,20 @@ function publish() {
   document.querySelector('[data-environment]').textContent = observed;
   globalThis.noBuildLibs = Object.fromEntries(results);
   if (document.querySelectorAll('[data-demo]').length === results.size) document.body.dataset.labDone = 'true';
+  else document.body.removeAttribute('data-lab-done');
   for (const button of buttons) button.removeAttribute('aria-disabled');
   running = false;
+}
+
+/** Keep the published matrix current even when no demo is being rerun. A running demo publishes only at its end. */
+function environmentChanged() {
+  if (!running) publish();
+}
+
+window.addEventListener('resize', environmentChanged);
+for (const media of [colorScheme, reducedMotion]) {
+  if (media.addEventListener) media.addEventListener('change', environmentChanged);
+  else media.addListener?.(environmentChanged);
 }
 
 function show(section, status, detail = '') {
