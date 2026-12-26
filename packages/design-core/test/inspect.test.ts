@@ -4,7 +4,7 @@ import { InspectArgsError, INSPECT_LIMITS, inspectRead, inspectResult, planInspe
 
 const board = 'Main.dc.html';
 const source = `<!doctype html><html><body><x-dc>
-<style>.card { padding: 8px }</style>
+<helmet><title>Main</title><style>.card { padding: 8px }</style></helmet>
 <div class="card" style="display:flex; gap: 12px">
   <h1>Hello   world</h1>
   <img src="a.png" alt="A cat">
@@ -23,7 +23,7 @@ test('the tree is the template by element, with the addresses a selection has', 
   assert.equal(card.class, 'card');
   assert.equal(card.style, 'display:flex; gap: 12px');
   assert.deepEqual(card.children!.map((node) => [node.tag, node.kind, node.label]), [['h1', 'text', 'Hello world'], ['img', 'image', 'A cat'], ['ul', 'other', 'One Two']]);
-  // The style element is counted by the template (it has a tid) but not listed.
+  // The helmet and what it holds have tids but are not listed: the path still counts them.
   assert.match(card.address!, /^Main\.dc\.html#\d+:1$/);
   assert.match(card.children![2]!.children![1]!.address!, /^Main\.dc\.html#\d+:1\/2\/1$/);
   assert.equal(plan.tids.length, 7);

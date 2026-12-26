@@ -777,6 +777,46 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally { await server.stop(); }
     });
 
+    // #121: the agent reads one artboard by element. The tree is from the file; the real editor's board runtime gives
+    // each element its box in artboard px, and the element asked for its computed style.
+    it('inspect: an artboard by element, with boxes and the computed style from the editor', T, async () => {
+      const root = tmpDir('design-inspect');
+      copyFixture('design', root);
+      const server = createTypeServer({ assetsDir: path.join(ctx.typeDir, 'scripts'), idleMs: 0, secret: 'test-owner' });
+      await server.listen();
+      try {
+        const opened = await server.open({ root, type: 'design' });
+        const inspect = async (args) => {
+          const response = await fetch(new URL('/__open-artifacts/actions/inspect', opened.url), { method: 'POST',
+            headers: { authorization: 'Bearer test-owner', 'content-type': 'application/json' },
+            body: JSON.stringify({ id: opened.id, root, args }) });
+          return { status: response.status, body: await response.json() };
+        };
+        const whole = await inspect({ board: 'Main' });
+        assert.equal(whole.status, 200, JSON.stringify(whole.body));
+        assert.equal(whole.body.measured, true, JSON.stringify(whole.body.unavailable));
+        assert.deepEqual(whole.body.size, { width: 880, height: 560 });
+        const flat = [];
+        const walk = (nodes) => { for (const node of nodes) { flat.push(node); walk(node.children ?? []); } };
+        walk(whole.body.tree);
+        assert.ok(flat.length > 1, 'the artboard has elements');
+        const measured = flat.filter((node) => node.box);
+        assert.ok(measured.length > 0, 'elements have a box');
+        for (const node of measured) {
+          assert.ok(node.box.x >= -1 && node.box.y >= -1 && node.box.x + node.box.width <= 881 && node.box.y + node.box.height <= 561 + 2000, `${node.address} is placed in artboard px: ${JSON.stringify(node.box)}`);
+        }
+        const first = measured.find((node) => node.address && node.box.width > 0);
+        const one = await inspect({ board: 'Main.dc.html', element: first.address, depth: 0 });
+        assert.equal(one.status, 200, JSON.stringify(one.body));
+        assert.equal(one.body.tree.length, 1);
+        assert.deepEqual(one.body.tree[0].box, first.box, 'the same element measures the same');
+        assert.equal(typeof one.body.computed.display, 'string');
+        assert.ok(Object.keys(one.body.computed).length > 2, JSON.stringify(one.body.computed));
+        const stale = await inspect({ board: 'Main', element: 'Main.dc.html#99:9/9' });
+        assert.equal(stale.status, 400);
+      } finally { await server.stop(); }
+    });
+
     it('opens a canonical stable note link through the Shell after a reload', T, async () => {
       const noteId = 'n_3d4fdd5d011f430fb94aa05217e5acb9';
       const { url } = await ctx.openNew('stable-note-link', (_ctx, root) => {

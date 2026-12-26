@@ -69,8 +69,8 @@ export interface InspectPlan {
 /** An `element` or `depth` that cannot be read; its message says what to change. */
 export class InspectArgsError extends Error {}
 
-/** Tags that draw nothing an agent places or styles. */
-const SKIPPED = new Set(['script', 'style']);
+/** Tags that draw nothing an agent places or styles; what they hold is left out with them (`helmet`: the head's own). */
+const SKIPPED = new Set(['script', 'style', 'helmet']);
 
 function depthOf(value: unknown): number {
   if (value === undefined) return INSPECT_LIMITS.depth;
@@ -132,6 +132,7 @@ export function planInspect(board: string, source: string, args: { element?: unk
     }
     return node;
   };
+  const count = (list: HtmlElement[]): number => list.reduce((sum, element) => (SKIPPED.has(element.tag) ? sum : sum + 1 + count(elementChildren(element))), 0);
   const tops = target ? [target] : elementChildren(model.nodes).filter((element) => !SKIPPED.has(element.tag));
   const tree: InspectNode[] = [];
   for (const top of tops) {
@@ -141,7 +142,7 @@ export function planInspect(board: string, source: string, args: { element?: unk
     }
     tree.push(nodeOf(top, 0));
   }
-  return { board, tree, tids, target: target ? model.tidOf.get(target)! : null, total: model.elements.filter((element) => !SKIPPED.has(element.tag)).length, truncated };
+  return { board, tree, tids, target: target ? model.tidOf.get(target)! : null, total: count(elementChildren(model.nodes)), truncated };
 }
 
 /**
