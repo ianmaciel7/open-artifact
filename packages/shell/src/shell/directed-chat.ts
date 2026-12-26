@@ -198,3 +198,9 @@ export const QUICK_REACTIONS = ['👍', '❤️', '😂', '🎉', '👀', '✅']
 export function reactionNames(by: readonly string[], roster: ChatRoster): string {
   return by.map((id) => (id === roster.self ? 'Você' : roster.participants.find((p) => p.id === id)?.label ?? 'Alguém')).join(', ');
 }
+
+/** The text when it is one emoji and nothing else (the host checks the same), else null. */
+export function oneEmoji(text: string): string | null {
+  const value = text.trim();
+  return value.length <= 32 && /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator})[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u200d\ufe0f]*$/u.test(value) ? value : null;
+}

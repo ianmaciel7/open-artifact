@@ -189,6 +189,12 @@ test('existing Ask pane sends, receives and marks as received through the real S
     assert.equal((await call(claude, { action: 'history' })).items.find((m) => m.text.includes('Recebido na mesma conversa')).reactions[0].emoji, '👍');
     await chip.click();
     await chip.waitFor({ state: 'hidden' });
+    // Any other emoji goes through the box at the end of the row.
+    await mine.click({ button: 'right' });
+    await page.getByRole('textbox', { name: 'Outro emoji' }).fill('🚀');
+    const rocket = mine.getByRole('button', { name: /^🚀 1: Você/ });
+    await rocket.click();
+    await rocket.waitFor({ state: 'hidden' });
     await mine.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Editar' }).click();
     assert.equal(await input.inputValue(), '@Claude Recebido na mesma conversa');

@@ -55,7 +55,11 @@ test('an image is uploaded, sent with a message, and read only by the people of 
 
     const pending = (await call(claude, { action: 'pending' })).deliveries;
     assert.deepEqual(pending[0].images.map((i: any) => i.id), [up.image.id]);
-    assert.equal((await call(claude, { action: 'image', image_id: up.image.id })).image.data, b64(PNG));
+    // An agent gets the picture as an MCP image block, not as base64 inside the JSON text.
+    const seen = (await host.rpc(claude, 'tools/call', { name: 'ArtifactChat', arguments: { action: 'image', image_id: up.image.id, url: 'open-artifacts://artifact/' + artifact.id } })).body.result as any;
+    assert.deepEqual(seen.content[1], { type: 'image', data: b64(PNG), mimeType: 'image/png' });
+    assert.equal(JSON.parse(seen.content[0].text).image.id, up.image.id);
+    assert.ok(!seen.content[0].text.includes(b64(PNG)));
     assert.ok((await call(dot, { action: 'image', image_id: up.image.id })).error, 'not a recipient');
     const history = (await api({ action: 'history' })).items;
     assert.equal(history.find((m: any) => m.id === sent.id).images[0].width, 1);

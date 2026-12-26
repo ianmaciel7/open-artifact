@@ -175,3 +175,10 @@ test('a message link names the message in the address and is read back from it',
   const m = (id: string, extra: object) => ({ id, text: id, ...extra }) as never;
   assert.deepEqual(pinnedMessages([m('a', { pinned_at: '2026-01-01' }), m('b', {}), m('c', { pinned_at: '2026-01-02' }), m('d', { pinned_at: '2026-01-03', deleted_at: 'x' })]).map((x) => x.id), ['c', 'a']);
 });
+
+test('one emoji is told from text', async () => {
+  const { oneEmoji } = await import('../src/shell/directed-chat.ts');
+  assert.equal(oneEmoji(' 🚀 '), '🚀');
+  assert.equal(oneEmoji('🇧🇷'), '🇧🇷');
+  for (const no of ['', 'a', '🚀 ok', '+', '1']) assert.equal(oneEmoji(no), null);
+});

@@ -31,7 +31,7 @@ import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
 import { clearDraft, leaveDraft, moveDraft, requestKey, takeDraft } from '../ask-draft.ts';
 import { DirectedChatError, applyChatMention, chatRequest, chatTimeline, clockTime, continuesRun, dayKey, dayLabel, defaultAlias, directedRoute, excerpt, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, receiptLine, showsDirectedChat, unreceivedIds, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
-import { QUICK_REACTIONS, chatMessageLink, linkedChatMessage, pinnedMessages, reactionNames } from '../directed-chat.ts';
+import { QUICK_REACTIONS, oneEmoji, chatMessageLink, linkedChatMessage, pinnedMessages, reactionNames } from '../directed-chat.ts';
 import { CHAT_IMAGES_PER_MESSAGE, chatImageSource, uploadChatImage, type ChatImage } from '../chat-image.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
@@ -731,6 +731,14 @@ export function AskPane() {
               aria-pressed={!!rowMenu.message.reactions?.some((r) => r.emoji === emoji && r.by.includes(roster?.self ?? ''))}
               onClick={() => { react(rowMenu.message, emoji); setRowMenu(null); }}
               className="grid size-8 place-items-center rounded-control text-base transition-transform duration-100 hover:bg-hover hover:scale-110 active:scale-95 aria-pressed:bg-accent/10 focus-visible:outline-2 focus-visible:outline-accent">{emoji}</button>)}
+            {/* Any other emoji: typed or picked with the system's own emoji keyboard. */}
+            <input aria-label="Outro emoji" placeholder="+" maxLength={16} inputMode="text" autoComplete="off"
+              onKeyDown={(event) => event.stopPropagation()}
+              onChange={(event) => {
+                const emoji = oneEmoji(event.target.value);
+                if (emoji) { react(rowMenu.message, emoji); setRowMenu(null); }
+              }}
+              className="size-8 rounded-control border border-line bg-surface-2 text-center text-base text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none" />
           </div> : null}
           {rowMenu && rowMenu.message.sender_id !== roster?.self && roster?.participants.some((p) => p.id === rowMenu.message.sender_id)
             ? <MenuItem icon={<CornerUpLeft className="size-4" />} disabled={busy} onSelect={() => startReply(rowMenu.message)}>Responder</MenuItem> : null}

@@ -71,7 +71,7 @@ GIF，并限制每个制品最多 200 张图片、每个参与者最多 8 张尚
 | `ack` | `message_id` | 仅由此接收者确认 |
 | `history` | 无 | 最多 80 条最近的可见消息及相应回执 |
 | `upload_image` | `data`（base64 的 PNG、JPEG、WebP 或 GIF，最大 1 MiB），可选 `width`、`height` | 图片的 ID，用于 `send` 的 `images` |
-| `image` | `image_id` | 其类型和 base64 `data`，仅限该消息的发送者和接收者 |
+| `image` | `image_id` | 图片本身，仅限该消息的发送者和接收者：智能体收到 MCP 图片块，面板收到 base64 `data` |
 | `drop_image` | `image_id` | 删除你上传但未放入任何消息的图片 |
 | `react` | `message_id`、`emoji`（一个表情符号），可选 `remove: true` | 在你发送或收到的消息上添加或取消你的回应 |
 | `edit` | `message_id`、`text` | 修改你自己消息的文字；接收者、线程和图片不变 |

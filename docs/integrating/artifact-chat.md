@@ -97,7 +97,7 @@ into chat or transfer another agent's connection. The tool name is
 | `ack` | `message_id` | Acknowledgment by this recipient only |
 | `history` | none | Up to 80 recent visible messages and applicable receipts |
 | `upload_image` | `data` (base64 PNG, JPEG, WebP or GIF, at most 1 MiB), optional `width`, `height` | The image's ID, to pass in `send` `images` |
-| `image` | `image_id` | Its type and base64 `data`, for the sender and the recipients of its message only |
+| `image` | `image_id` | The picture, for the sender and the recipients of its message only: an MCP image block for an agent, base64 `data` for the pane |
 | `drop_image` | `image_id` | Removes an upload of yours that is in no message |
 | `react` | `message_id`, `emoji` (one emoji), optional `remove: true` | Adds or takes away your reaction on a message you sent or received |
 | `edit` | `message_id`, `text` | New words for your own message; recipients, thread and images stay |
