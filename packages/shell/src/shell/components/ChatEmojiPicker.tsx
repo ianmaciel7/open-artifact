@@ -52,7 +52,7 @@ export default function ChatEmojiPicker({ onPick }: { onPick: (emoji: string) =>
     }}
     className="mb-1 flex h-64 w-[17.5rem] max-w-full flex-col border-y border-line pt-1 motion-safe:animate-[oa-rise_160ms_ease-out]">
     <EmojiPicker.Search aria-label="Buscar emoji" placeholder="Buscar emoji" autoFocus
-      className="mx-1 mb-1 h-8 rounded-control border border-line bg-surface-2 px-2 text-xs text-fg outline-none placeholder:text-fg-subtle focus:border-accent" />
+      className="mx-1 mb-1 h-8 rounded-control border border-line bg-surface-2 px-2 text-xs text-fg outline-none placeholder:text-fg-muted focus:border-accent" />
     <EmojiPicker.Viewport className="min-h-0 flex-1 outline-none">
       <EmojiPicker.Loading className="absolute inset-0 grid place-items-center text-xs text-fg-muted">Carregando…</EmojiPicker.Loading>
       <EmojiPicker.Empty className="absolute inset-0 grid place-items-center text-xs text-fg-muted">Nenhum emoji encontrado.</EmojiPicker.Empty>
