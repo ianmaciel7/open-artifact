@@ -77,6 +77,7 @@ import {
   type RuntimeUpdateResult,
 } from '@openartifactsai/protocol';
 import { ensureDir, files, openArtifactsHome, readJson, writeJson } from './paths.ts';
+import { reserveRuntimeSwitchSlot } from './runtime-switch-budget.ts';
 import {
   DEFAULT_REGISTRY,
   RUNTIME_PACKAGE,
@@ -630,6 +631,7 @@ export class RuntimeManager {
     if (this.switching || this.closed) return false;
     const next = this.pendingSwitch();
     if (!next || !this.options.idle()) return false;
+    if (!reserveRuntimeSwitchSlot(openArtifactsHome())) return false;
     this.switching = true;
     const candidates = runtimeCandidates(openArtifactsHome(), this.options.own);
     this.options.log(`runtime: switching from ${this.options.version} to ${next.version} (${next.dir ?? next.bin})`);
