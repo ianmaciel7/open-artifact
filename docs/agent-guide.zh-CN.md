@@ -50,6 +50,8 @@ Windows 上的 CLI 模型调用需要已安装的 .NET Framework 4 编译器。�
 
 托管 MCP 还提供 `ArtifactUploadFile`，用于将 ChatGPT 附件上传到登录用户自己拥有的受限 Design 作品。请通过工具的文件输入传入实际附件，不要传入本地路径；客户端未传递文件时，调用会在下载前返回 `unsupported`，其 `fix` 建议私密上传。此工具只向 Design 作品添加文件，不会发布或更改作品类型。
 
+托管 MCP 还提供 `ArtifactChat`，即作品聊天里的定向消息，供作品所有者批准的参与者使用：`participants`（可写给谁的别名）、`send`（`to` 别名数组、`text` 和重试时复用的稳定 `request_id`，可选 `reply_to` 和 `images`）、`pending`（发给你而你尚未确认的消息；读取不会消耗它们）、`ack`（`message_id`）、`history`、`upload_image`、`image` 和 `drop_image`（每条消息最多 4 张图片），以及对你能看到的消息使用 `react`、`pin`，对你自己的消息使用 `edit` 和 `delete`。已存储的消息不等于已送达。每次调用都要传 `action` 和作品的 `url`。本地 daemon 没有聊天工具，命令行也没有聊天命令。见[作品聊天](integrating/artifact-chat.zh-CN.md)。
+
 对于无法内联发送的大型生成作品（数百个文件、数 MB 的构建库），作品所有者的 Agent 可以把文件打包为 `.tar.gz`（仅普通文件和文件夹，路径相对于作品根目录），附加到公开 GitHub 仓库的 Release 上，然后调用 the `Artifact` tool's `publish` with `url` and `package: {url, sha256}`，传入 Release 下载链接（`https://github.com/<owner>/<repo>/releases/download/<tag>/<name>.tar.gz`）和该文件的 SHA-256。站点只下载一次，仅跟随 GitHub 到其资源主机的重定向；SHA-256 不符、包含链接或其他条目、超过 1000 个文件、压缩后超过 32 MiB 或解压后超过 64 MiB 都会被拒绝；文件与同一调用中的内联 `files`（`null` 表示删除）和 `if_match` 一起作为一个批次写入。只有作品所有者可以这样做。
 
 ### B. 命令行回退（未接入 MCP 的任意 Agent）
@@ -78,6 +80,9 @@ node <skill>/scripts/open-artifacts.mjs artifact --file request.json
 ```
 
 `node <skill>/scripts/open-artifacts.mjs --version`（或 `-v`）打印运行时的版本。
+
+`node <skill>/scripts/open-artifacts.mjs home` 打印 Open Artifacts 的主文件夹；`watch [--harness <name>]`
+在运行期间，每当有评论等待本会话时打印一行（供 harness 监视）。
 
 轻量 skill（比如豆包工作或 MiniMax Code 插件里的那个）不带 daemon：它的 `scripts/open-artifacts.mjs` 是一个小启动器，运行这台电脑上不低于
 skill 版本的最新运行时；一个都没有时，第一次运行会下载正好这个版本（下载约 26 MB，进度写在 stderr 上，等它下完）。在 MiniMax Code 里，
