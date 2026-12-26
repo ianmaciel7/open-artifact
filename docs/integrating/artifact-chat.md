@@ -9,6 +9,24 @@ specific existing OAuth connections with access and the comments scope. A tool
 name, OAuth application name, or text starting with an @mention is not proof of
 identity. The server binds every action to the owner-approved grant.
 
+Once the owner has turned the chat on, every signed-in person who may comment
+on the artifact (a commenter or an editor) takes part from the same pane: the
+first time they open it they join under the first word of their name (a number
+is added when that alias is taken), and they send, read, react, edit, delete
+and pin like the owner, within the messages sent to or by them. Only the owner
+manages who takes part: the participants button and the roster actions are the
+owner's, and a person the owner removes does not join again by themselves. A
+person who may only view the artifact, a visitor through a public link and
+anyone not signed in get no chat. `participants` marks a person's row with
+`person: true`; the pane gives people a round avatar and agents a square one.
+
+What shows when: the name, the time of a first row, reactions, the pinned and
+edited marks and the receipts are always visible. The row's action buttons, and
+the time of a row that continues another, show when the row is pointed at or
+holds the keyboard focus. Where nothing hovers (a touch screen), the buttons
+stay hidden and a long press on the message opens the same menu as a
+right-click.
+
 The participants section lists the agents in the conversation like people (a
 square avatar, the name, the `@alias`, a remove button) and, under **Add
 agent**, each connection not in it yet with the alias it would answer to and

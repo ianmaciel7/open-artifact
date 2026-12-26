@@ -1,6 +1,7 @@
 import { resolveChatRecipients } from '@openartifactsai/protocol';
 export const directedChatPath = '/api/open-artifacts.artifacts.chat';
-export type ChatPerson = { id: string; alias: string; label: string };
+/** `person`: a person's row, not an agent's. */
+export type ChatPerson = { id: string; alias: string; label: string; person?: boolean };
 export type ChatRoster = { self: string; participants: ChatPerson[] };
 export type ChatMessage = {
   id: string; thread_id: string; reply_to: string | null; sender_id: string; sender_label?: string | null; text: string; sent_at: string;

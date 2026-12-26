@@ -20,7 +20,7 @@
  */
 
 import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, ImagePlus, MoreHorizontal, Link2, Pencil, Pin, PinOff, Send, SmilePlus, Trash2, Users, X } from 'lucide-react';
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
 import { Button, IconButton, Menu, MenuItem, cn, isComposingKey } from '@openartifactsai/ui';
@@ -94,7 +94,7 @@ function ChatParticipants({ artifactId, ownName, onChanged }: { artifactId: stri
         <p className="mb-1 mt-0 font-medium">Nesta conversa</p>
         {options.members.length ? <ul className="m-0 list-none p-0">
           {options.members.map((p, i) => <li key={p.id} className="flex h-9 items-center gap-2.5">
-            <ChatAvatar at={i + 1} name={p.alias} agent />
+            <ChatAvatar at={i + 1} name={p.alias} agent={!p.person} />
             <span className="min-w-0 flex-1 truncate"><span className="font-medium text-fg">{p.label || p.alias}</span> <span className="text-fg-muted">@{p.alias}</span></span>
             <IconButton size="sm" label={'Remover @' + p.alias} icon={<X className="size-3.5" />} disabled={busy}
               onClick={() => void change('disable_member', { member_id: p.id }, '@' + p.alias + ' saiu da conversa.')} />
@@ -126,6 +126,31 @@ function ChatParticipants({ artifactId, ownName, onChanged }: { artifactId: stri
 const DELIVERY: Record<Delivery, MessageKey> = { delivered: 'viaDelivered', drafted: 'viaDrafted', inbox: 'viaInbox', failed: 'viaFailed' };
 
 /** A participant's mark in the conversation: the initials on the colour the app gives that key everywhere. */
+/**
+ * A long press on a touch screen, where nothing hovers: the same menu a right-click opens. Moving the finger (a
+ * scroll) or lifting it early calls it off.
+ */
+const press: { timer?: ReturnType<typeof setTimeout>; x: number; y: number; opened: boolean } = { x: 0, y: 0, opened: false };
+function endPress(): void { clearTimeout(press.timer); delete press.timer; }
+function longPress(open: (x: number, y: number) => void): Pick<HTMLAttributes<HTMLElement>, 'onTouchStart' | 'onTouchMove' | 'onTouchEnd' | 'onTouchCancel'> {
+  return {
+    onTouchStart: (event) => {
+      endPress(); press.opened = false;
+      const touch = event.touches[0];
+      if (!touch || event.touches.length > 1 || (event.target as HTMLElement).closest('button, a, input')) return;
+      press.x = touch.clientX; press.y = touch.clientY;
+      press.timer = setTimeout(() => { delete press.timer; press.opened = true; open(press.x, press.y); }, 450);
+    },
+    onTouchMove: (event) => {
+      const touch = event.touches[0];
+      if (!touch || Math.abs(touch.clientX - press.x) > 8 || Math.abs(touch.clientY - press.y) > 8) endPress();
+    },
+    // Lifting the finger after the menu opened must not count as a tap outside it.
+    onTouchEnd: (event) => { endPress(); if (press.opened && event.cancelable) event.preventDefault(); press.opened = false; },
+    onTouchCancel: endPress,
+  };
+}
+
 function ChatAvatar({ at, name, small, faded, agent }: { at: number; name: string; small?: boolean; faded?: boolean; agent?: boolean }) {
   // By place in the list, so two participants never share a colour while the palette lasts.
   const color = at < 0 ? peerColorOf({ key: name }) : PEER_COLORS[at % PEER_COLORS.length]!;
@@ -344,7 +369,9 @@ export function AskPane() {
   const setChatStatus = (next: string): void => draft.setState({ note: next });
   const keeps = useShell((state) => !!state.report.dev);
   useEffect(() => () => leaveDraft(draft, !!useShell.getState().report.dev), [draft]);
-  const directedAvailable = !!boot.cloud && role === 'owner';
+  // The chat is for signed-in people who may comment; only the owner chooses who takes part.
+  const ownsChat = !!boot.cloud && role === 'owner';
+  const directedAvailable = !!boot.cloud?.user && (role === 'owner' || role === 'editor' || role === 'commenter');
   const [roster, setRoster] = useState<ChatRoster | null>(null);
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [cursor, setCursor] = useState(0);
@@ -368,7 +395,7 @@ export function AskPane() {
     if (directedAvailable) draft.setState({ offeredFor: boot.id });
   }, [boot.id, directedAvailable]);
   useEffect(() => {
-    // Losing the owner's role (or the host) while the pane is open takes the directed history and its actions away.
+    // Losing the role (or the host) while the pane is open takes the directed history and its actions away.
     if (!directedAvailable) { setRoster(null); setChat([]); setChatOff(false); setPeople(false); return; }
     const controller = new AbortController();
     readingChat.current = controller;
@@ -604,15 +631,15 @@ export function AskPane() {
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line pl-3.5 pr-1.5">
         <span className="min-w-0 flex-1 truncate font-medium">{chatEnabled ? 'Conversa' : agent}</span>
         {chatEnabled ? null : <OwnerBadge state={ownerStatus} {...(badgeLabel ? { label: badgeLabel } : {})} />}
-        {directedAvailable ? <IconButton label="Participantes do chat" active={people} icon={<Users className="size-4" />} size="lg" onClick={() => setPeople((open) => !open)} /> : null}
+        {ownsChat ? <IconButton label="Participantes do chat" active={people} icon={<Users className="size-4" />} size="lg" onClick={() => setPeople((open) => !open)} /> : null}
         <IconButton label={t('hideAsk')} icon={<X className="size-4" />} size="lg" onClick={() => showAsk(false)} />
       </div>
-      {directedAvailable && people ? <ChatParticipants key={boot.id} artifactId={boot.id} ownName={boot.cloud?.user?.name ?? ''} onChanged={() => setReload((n) => n + 1)} /> : null}
+      {ownsChat && people ? <ChatParticipants key={boot.id} artifactId={boot.id} ownName={boot.cloud?.user?.name ?? ''} onChanged={() => setReload((n) => n + 1)} /> : null}
       <div className="min-h-0 flex-1 overflow-auto p-3.5">
         {chatEnabled ? null : <p className="mb-1 mt-0 font-medium">{state}</p>}
         {chatEnabled ? null : note ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">{note}</p> : <div className="mb-3.5" />}
         {assignable && choices && !handsOver && !boot.empty ? <TakeOverPrompt choices={choices} /> : null}
-        {chatOff && !people ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">
+        {chatOff && ownsChat && !people ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">
           Para conversar aqui com outros agentes, <button type="button" className="rounded-sm text-accent underline underline-offset-2 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent" onClick={() => setPeople(true)}>ative as menções</button>.
         </p> : null}
         {chatEnabled && pinnedMessages(chat).length ? <section aria-label="Mensagens fixadas" className="sticky top-0 z-10 -mx-1 mb-2 rounded-lg border border-line bg-surface px-1 py-1 shadow-sm motion-safe:animate-[oa-rise_180ms_ease-out]">
@@ -673,8 +700,9 @@ export function AskPane() {
                   <span className="h-px flex-1 bg-accent opacity-40" />Novas
                 </li> : null}
                 <li data-testid="directed-message" data-message-id={message.id} onContextMenu={(event) => { if (gone) return; event.preventDefault(); setRowMenu({ message, x: event.clientX, y: event.clientY }); }}
-                  className={cn('group relative -mx-2 flex gap-2.5 rounded-lg px-2 text-[13px] transition-colors duration-100 hover:bg-hover focus-within:bg-hover motion-safe:animate-[oa-rise_180ms_ease-out]', (rowMenu?.message.id === message.id || shownId === message.id) && 'bg-hover', shownId === message.id && 'ring-1 ring-accent', run ? 'py-0.5' : 'mt-2 py-1')}>
-                  {run ? <span className="w-6 shrink-0" /> : <span className="pt-0.5"><ChatAvatar at={placeOf(message.sender_id)} name={self ? ownName || name : name} agent={!self} /></span>}
+                  {...(gone ? {} : longPress((x, y) => setRowMenu({ message, x, y })))}
+                  className={cn('group relative -mx-2 flex gap-2.5 rounded-lg px-2 text-[13px] transition-colors duration-100 hover:bg-hover focus-within:bg-hover motion-safe:animate-[oa-rise_180ms_ease-out] [@media(hover:none)]:[-webkit-touch-callout:none]', (rowMenu?.message.id === message.id || shownId === message.id) && 'bg-hover', shownId === message.id && 'ring-1 ring-accent', run ? 'py-0.5' : 'mt-2 py-1')}>
+                  {run ? <time dateTime={message.sent_at} className="w-6 shrink-0 select-none pt-1 text-center text-[9px] tabular-nums leading-none text-fg-subtle opacity-0 transition-opacity duration-100 group-focus-within:opacity-100 group-hover:opacity-100">{clockTime(message.sent_at)}</time> : <span className="pt-0.5"><ChatAvatar at={placeOf(message.sender_id)} name={self ? ownName || name : name} agent={!self && !roster.participants.find((p) => p.id === message.sender_id)?.person} /></span>}
                   <div className="min-w-0 flex-1">
                     {run ? null : <div className="flex items-baseline gap-1.5">
                       <span className="min-w-0 truncate font-medium text-fg">{name}</span>
@@ -708,11 +736,11 @@ export function AskPane() {
                       {message.receipts.some((r) => r.ack_at) ? <Check aria-hidden className="size-3" /> : <Clock aria-hidden className="size-3" />}
                       {message.receipts.map((r) => {
                         const person = roster.participants.find((p) => p.id === r.recipient_id);
-                        return <ChatAvatar key={r.recipient_id} at={placeOf(r.recipient_id)} name={person?.alias ?? '?'} small faded={!r.ack_at} agent={r.recipient_id !== roster.self} />;
+                        return <ChatAvatar key={r.recipient_id} at={placeOf(r.recipient_id)} name={person?.alias ?? '?'} small faded={!r.ack_at} agent={r.recipient_id !== roster.self && !person?.person} />;
                       })}
                     </div> : null}
                   </div>
-                  {gone ? null : <div className="absolute right-1 top-1 flex rounded-control bg-surface opacity-0 shadow-sm transition-opacity duration-100 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+                  {gone ? null : <div className="absolute right-1 top-1 flex rounded-control bg-surface opacity-0 shadow-sm transition-opacity duration-100 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:not-focus-within:pointer-events-none">
                     <IconButton size="sm" label="Reagir" aria-haspopup="menu" icon={<SmilePlus className="size-3.5" />}
                       onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setRowMenu({ message, x: box.left, y: box.bottom }); }} />
                     {!self && from ? <IconButton size="sm" label="Responder" icon={<CornerUpLeft className="size-3.5" />} disabled={busy} onClick={() => startReply(message)} /> : null}

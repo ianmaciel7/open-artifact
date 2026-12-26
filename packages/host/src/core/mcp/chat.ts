@@ -65,7 +65,7 @@ export async function directedChat(
       caller.resource, roster.map((p) => ({ clientId: p.clientId, userId: p.userId, grantId: p.grantId, participantId: p.id })));
   if (!actor) throw httpError('not_granted', 'This connection is not an approved chat participant.', { status: 403 });
   if (args.action === 'participants') {
-    return { self: actor, participants: roster.map(({ id, alias, label }) => ({ id, alias, label })) };
+    return { self: actor, participants: roster.map(({ id, alias, label, clientId }) => ({ id, alias, label, ...(clientId ? {} : { person: true }) })) };
   }
   // Messages stored in one millisecond keep the order they were written in (rowid), not that of their random ids, in
   // both 'history' and 'pending'.

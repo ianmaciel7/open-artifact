@@ -1,8 +1,12 @@
-/** Owner's browser session enters the same artifact chat the agent MCP tool uses. */
+/**
+ * A person's browser session enters the same artifact chat the agent MCP tool uses: the owner, and anyone signed in
+ * who may comment on the artifact. Only the owner manages who takes part.
+ */
 import { authenticate } from '../auth/session.ts';
 import { assertSameOrigin, httpError, json, readJson, type BaseCtx, type Router } from '../http.ts';
 import type { AccessCache } from '../authz/access.ts';
-import { manageChatRoster } from './chat-roster.ts';
+import { roleAtLeast } from '../authz/roles.ts';
+import { joinChatAsPerson, manageChatRoster } from './chat-roster.ts';
 import { MCP_PATH } from '../mcp/config.ts';
 import { directedChat } from '../mcp/chat.ts';
 import { CHAT_IMAGE_MAX_BYTES } from '../mcp/chat-images.ts';
@@ -30,8 +34,18 @@ export function artifactChatRoutes<C extends ChatAppCtx>(router: Router<C>): voi
       throw httpError('invalid_argument', 'Choose an artifact.', { status: 400 });
     }
     const access = await ctx.access.role(body.id, { kind: 'user', id: userId });
-    if (!access || access.role !== 'owner' || access.artifact.trashedAt !== null) {
+    // The floor is the comments' own: a person who may only view, by a link or a share, reads the artifact and
+    // neither reads nor writes its chat. No access and too little access answer the same, so neither is told apart.
+    if (!access || !roleAtLeast(access.role, 'commenter') || access.artifact.trashedAt !== null) {
       throw httpError('not_found', 'No such artifact chat.', { status: 404 });
+    }
+    const owner = access.role === 'owner';
+    if (!owner) {
+      if (['roster_options', 'enable_chat', 'enroll_member', 'disable_member'].includes(String(body.action))) {
+        throw httpError('not_granted', 'Only the owner manages who takes part in the chat.', { status: 403 });
+      }
+      // Once the owner has turned the chat on, a person who may comment takes part under their own name.
+      await joinChatAsPerson(ctx.catalog.driver, access.artifact.id, userId, auth.principal.name, ctx.now().toISOString());
     }
     if (['roster_options', 'enable_chat', 'enroll_member', 'disable_member'].includes(String(body.action))) {
       return json(await manageChatRoster(ctx.catalog.driver, access.artifact.id, userId, auth.principal.name,

@@ -91,6 +91,8 @@ test('existing Ask pane sends, receives and marks as received through the real S
     await input.fill('@Cl');
     await input.press('ArrowDown');
     await page.getByRole('button', { name: '@Claude', exact: true }).press('Enter');
+    // The pick lands in the message box before the next text replaces it.
+    await page.waitForFunction(() => document.activeElement instanceof HTMLTextAreaElement && document.activeElement.value === '@Claude ');
     const group = '@Claude @ChatGPT @Gemini @Dot Teste de grupo';
     await input.fill(group);
     await send.click();
