@@ -1935,6 +1935,9 @@ export class LinkHub {
             state.retry = setTimeout(() => void this.syncNow(id), wait);
             state.retry.unref?.();
           }
+          // A joined request also sets again, but must not skip the failed pass's back-off or orphan its retry timer.
+          // The next pass scans the whole folder, including changes made while this one was running.
+          break;
         }
       } while (state.again && this.syncs.get(id) === state);
     })().finally(() => {
