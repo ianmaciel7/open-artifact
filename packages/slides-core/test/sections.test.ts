@@ -6,11 +6,11 @@ import { sectionsMap } from '../src/sections.ts';
 
 it('preserves section keys and cleans up boundaries before storing entries', () => {
   const sections = sectionsMap([
-    { key: 'constructor', description: 'first', start: 's1', before: 's2', seq: 2 },
+    { key: '__proto__', description: 'first', start: 's1', before: 's2', seq: 2 },
     { key: 'toString', description: 'last', before: null },
   ]);
   assert.deepEqual(JSON.parse(JSON.stringify(sections)), {
-    constructor: { description: 'first', start: 's1' },
+    ['__proto__']: { description: 'first', start: 's1' },
     toString: { description: 'last', before: null },
   });
 });
