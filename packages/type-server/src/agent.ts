@@ -347,8 +347,8 @@ export async function sendToAgent(options: {
   }
   try {
     await enqueue(root, request);
-  } catch (error) {
-    return { status: 'failed', id, reason: error instanceof Error ? error.message : String(error) };
+  } catch {
+    return { status: 'failed', id, reason: 'The request could not be saved to the local inbox.' };
   }
   if (request.deliver === 'stage') return { status: 'staged', id };
   return { status: (await isWaiterPresent(root)) ? 'delivered' : 'queued', id };
