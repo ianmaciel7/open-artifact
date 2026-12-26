@@ -11,6 +11,8 @@ localhost and prints this section. When nothing can be seen on screen, say so he
 ## How it was tested
 
 <!-- The commands you ran and what they reported, e.g. `npm run check`, `npm run e2e -- --only <type>`. -->
+<!-- A bug fix: name the test that fails without the fix, and say you saw it fail (AGENTS.md, "Bug fixes").
+Where no test can cover it, write a line `No regression test: <why>`. -->
 
 ## Screenshots
 

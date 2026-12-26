@@ -93,6 +93,22 @@ A pull request that changes one of them fails the **Sensitive change reviewed** 
 
 Do not merge a pull request while this check fails, whether or not the branch rules require it.
 
+## Bug fixes (mandatory)
+
+Every fixed bug becomes a test, so that it cannot come back unnoticed.
+
+1. **Reproduce it in a test first.** Write the test, run it without the fix and see it fail for the reason in the
+   report; then fix, and see it pass. A test that was never red proves nothing.
+2. **Test the rule, not the one example.** When the bug is a class of inputs (ordering, encoding, empty or huge
+   values, concurrency), assert what must hold for every one of them over many generated inputs, with a printed seed.
+3. **Say it in the pull request**: under "How it was tested", name the test and that it failed without the fix.
+4. **A mistake that repeats becomes a check.** When a person or an agent makes the same mistake twice, enforce it with
+   a test, a type or a workflow check whose message says what to do, and remove the prose that asked for it.
+
+The **Bug fix has a test** check (`pr-fix-has-test.yml`) fails a pull request that fixes a bug (its title says fix, or
+it or an issue it closes carries the `bug` label) and changes no test file. Where no test can cover the fix, a line
+`No regression test: <why>` in the description passes it, for the reviewer to judge.
+
 ## Documentation sync rule (mandatory)
 
 Whenever you **add, remove, or modify** a user-facing or agent-facing feature, you MUST update the corresponding

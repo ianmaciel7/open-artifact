@@ -1,0 +1,121 @@
+# Passes a pull request that fixes a bug only when it also changes a test, so that the bug cannot come back unnoticed.
+# A pull request fixes a bug when its title says fix, it carries the `bug` label, or an issue it closes does. It passes
+# when it adds or changes lines in a test file (a bare rename does not count), or when its description has a line "No regression test: <why>" for the reviewer
+# to judge. Any other pull request passes untouched. A forked or Dependabot pull request passes with a notice, and so
+# does one opened before RULE_START, in the script.
+#
+# The check sees that a test changed, not that it fails without the fix: the author runs it once without the fix and
+# says so under "How it was tested" (AGENTS.md, "Bug fixes").
+#
+# Read-only, and the logic is inline: no checkout, so no code from the pull request runs.
+# scripts/pr-fix-has-test.test.mjs runs the script below.
+name: Bug fix has a test
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review, labeled, unlabeled]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: fix-has-test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  fix-has-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    name: Bug fix has a test
+    steps:
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            // Pull requests opened before this moment predate the rule. Move it if the rule reaches main later.
+            const RULE_START = '2026-12-27T00:00:00Z';
+            const pr = context.payload.pull_request;
+            const { owner, repo } = context.repo;
+            if (pr.head.repo?.full_name !== `${owner}/${repo}`) {
+              core.notice('Pull request from a fork: no test is required.');
+              return;
+            }
+            if (pr.user.login === 'dependabot[bot]') {
+              core.notice('Dependabot pull request: no test is required.');
+              return;
+            }
+
+            const hasBugLabel = (labels) => (labels ?? []).some((label) => (label.name ?? label) === 'bug');
+            let why = '';
+            if (/\b(bug|hot)?fix(es|ed|ing)?\b(?!-)/i.test(pr.title)) why = 'its title says fix';
+            else if (hasBugLabel(pr.labels)) why = 'it carries the bug label';
+            else {
+              // GitHub records the issues a pull request closes a moment after an edit, so ask again once.
+              const fresh = ['opened', 'edited', 'reopened'].includes(context.payload.action);
+              for (let attempt = 1; attempt <= 2 && !why; attempt++) {
+                const data = await github.graphql(
+                  `query ($owner: String!, $repo: String!, $number: Int!) {
+                    repository(owner: $owner, name: $repo) {
+                      pullRequest(number: $number) {
+                        closingIssuesReferences(first: 50) {
+                          pageInfo { hasNextPage }
+                          nodes { number labels(first: 100) { pageInfo { hasNextPage } nodes { name } } }
+                        }
+                      }
+                    }
+                  }`,
+                  { owner, repo, number: pr.number },
+                );
+                const closing = data.repository.pullRequest.closingIssuesReferences;
+                const issue = closing.nodes.find((node) => hasBugLabel(node.labels.nodes));
+                if (issue) why = `it closes #${issue.number}, a bug`;
+                else if (closing.pageInfo.hasNextPage || closing.nodes.some((node) => node.labels.pageInfo.hasNextPage)) {
+                  // Not all of them could be read: ask for the test rather than pass a bug fix unseen.
+                  why = 'it closes more issues or labels than this check reads, so one may be a bug';
+                }
+                if (why || closing.nodes.length > 0 || !fresh) break;
+                if (attempt < 2) await new Promise((done) => setTimeout(done, 10000));
+              }
+            }
+            if (!why) {
+              core.info('Not a bug fix: no test is required.');
+              return;
+            }
+
+            // A test file: *.test.* or *.spec.*, or code under a test, tests, __tests__ or e2e folder. Notes, fixtures and
+            // images there are not tests.
+            const isTest = (path) =>
+              /\.(test|spec)\.[cm]?[jt]sx?$/.test(path) ||
+              (/(^|\/)(tests?|__tests__|e2e)\//.test(path) && /\.([cm]?[jt]sx?|rs)$/.test(path));
+            for (let page = 1; page <= 30; page++) {
+              const { data: files } = await github.rest.pulls.listFiles({
+                owner,
+                repo,
+                pull_number: pr.number,
+                per_page: 100,
+                page,
+              });
+              const found = files.find((file) => file.status !== 'removed' && file.changes > 0 && isTest(file.filename));
+              if (found) {
+                core.info(`Bug fix (${why}) with a test: ${found.filename}.`);
+                return;
+              }
+              if (files.length < 100) break;
+            }
+
+            const reason = /^[ \t]*No regression test:[ \t]*(\S.*)$/im.exec(pr.body ?? '');
+            if (reason) {
+              core.notice(`Bug fix (${why}) without a test. The author's reason: ${reason[1].trim()}`);
+              return;
+            }
+            if (Date.parse(pr.created_at) < Date.parse(RULE_START)) {
+              core.notice('Pull request opened before the rule: no test is required.');
+              return;
+            }
+
+            core.setFailed(
+              `This pull request fixes a bug (${why}) and changes no test. Add a test that fails without the fix and ` +
+                'passes with it, so that the bug cannot come back unnoticed. If no test can cover it, write a line ' +
+                '"No regression test: <why>" in the description.',
+            );
