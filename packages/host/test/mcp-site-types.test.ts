@@ -21,6 +21,7 @@ describe('MCP and the types published to the site', () => {
   let adaToken: string;
   let boToken: string;
   const scaffolded: Array<Record<string, unknown>> = [];
+  let skillReads = 0;
 
   const publish = async (by: UserRecord, o: Partial<SiteTypeCandidate>, visibility: 'private' | 'site' | 'link'): Promise<void> => {
     const types = new SiteTypes(host.catalog.driver);
@@ -39,7 +40,7 @@ describe('MCP and the types published to the site', () => {
     boToken = (await host.connect(b.cookie)).access_token;
     const create = host.services.create;
     host.services.siteTypes = {
-      skill: async (uid) => (uid === 'uid-poll' ? SKILL : null),
+      skill: async (uid) => { skillReads++; return uid === 'uid-poll' ? SKILL : null; },
       async scaffold(input) {
         scaffolded.push(input);
         // As the Node host: the folder with its `.artifact.json` naming the type's uid.
@@ -94,8 +95,8 @@ describe('MCP and the types published to the site', () => {
     assert.match(String(read.third_party_notice), /publisher/);
   });
 
-  it('discovers published actions under the same visibility and notice rules without reading SKILL.md', async (t) => {
-    const skill = t.mock.method(host.services.siteTypes!, 'skill');
+  it('discovers published actions under the same visibility and notice rules without reading SKILL.md', async () => {
+    const before = skillReads;
     const read = (token: string, id: string) => host.tool(token, 'Artifact', { action: 'read', type_url: 'open-artifacts://type/' + id, detail: 'actions' });
     const publicType = await read(boToken, 'poll-kit');
     assert.equal(publicType.error, undefined);
@@ -105,7 +106,7 @@ describe('MCP and the types published to the site', () => {
     assert.equal((await read(adaToken, 'secret-kit')).error, undefined);
     assert.partialDeepStrictEqual(await read(boToken, 'secret-kit'), { error: { code: 'type_missing' } });
     assert.equal((await read(boToken, 'link-kit')).error, undefined);
-    assert.equal(skill.mock.callCount(), 0);
+    assert.equal(skillReads, before);
   });
 
   it('makes one of a link type by its id; a private one not its publisher\'s is unknown', async () => {

@@ -479,7 +479,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
       type: 'string',
       description: 'publish without url: the type to create from (open-artifacts://type/<id>, from quickstart). read without url: the type to describe.',
     },
-    detail: { type: 'string', enum: ['actions'], description: 'read with type_url and no path or url: metadata and known action schemas only; not authorization to execute them.' },
+    detail: { type: 'string', enum: ['actions'], description: 'read with type_url and no path or url: actions for metadata and known action schemas only; not authorization to execute them.' },
     title: { type: 'string', description: "publish without url: the new artifact's name. quickstart: the name it will have, to find similar ones." },
     folder: {
       type: 'string',
