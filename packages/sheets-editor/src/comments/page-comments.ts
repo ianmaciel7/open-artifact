@@ -4,6 +4,7 @@ import type { AgentStatus, CommentsCapability, CommentThread } from '@openartifa
 import { create } from 'zustand';
 import { isNonNullObject } from '../utils/objects.ts';
 import { PARKED_DRAFT } from './anchors.ts';
+import { sheetCommentStateNote } from './comment-card-placement.ts';
 import { COMMENT_MODE_ATTRIBUTE } from './comment-mode.ts';
 import { AWAITS_KEYBOARD_ATTRIBUTE } from '../ui/keyboard-handoff.ts';
 
@@ -149,6 +150,7 @@ export const pageComments = createComments<CommentAnchor>({
   parse: (text) => ({ anchor: text, label: '' }),
   serialize: (anchor) => anchor.anchor,
   label: (anchor) => anchor.label || 'Comment',
+  stateNote: sheetCommentStateNote,
   detail: (anchor) => anchor.detail,
   location: (anchor): Record<string, boolean> => (anchor.area ? { area: true } : {}),
   canComment: () => abilities?.canComment ?? false,

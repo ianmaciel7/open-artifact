@@ -112,6 +112,13 @@ export function withOwnSelectionTold({ state, effects }: PageTransition, reads: 
 }
 /** The same selection with its rows taken in the other order: as the sheet shows them, or as they are stored. */
 export function selectionInRowOrder(order: RowOrderSide, selection: SelectionCorners, reads: WorkbookReads): SelectionCorners {
+  return selectionInRowOrderOrNull(order, selection, reads) ?? {
+    activeCell: selection.activeCell,
+    selectionCorner: selection.activeCell,
+  };
+}
+/** A non-contiguous span cannot be represented as a single SelectionCorners. */
+function selectionInRowOrderOrNull(order: RowOrderSide, selection: SelectionCorners, reads: WorkbookReads): SelectionCorners | null {
   let { activeCell, selectionCorner } = selection;
   let ownRowOrder = ownRowOrderOfSheet(reads, activeCell.sheetId);
   if (ownRowOrder === null || activeCell.rowId === selectionCorner.rowId) return selection;
@@ -122,11 +129,7 @@ export function selectionInRowOrder(order: RowOrderSide, selection: SelectionCor
     firstIndex: Math.min(activeIndex, cornerIndex),
     count: Math.abs(activeIndex - cornerIndex) + 1,
   });
-  if (span === null)
-    return {
-      activeCell,
-      selectionCorner: activeCell,
-    };
+  if (span === null) return null;
   let [firstRowId, lastRowId] = [ownRowOrder[order].idAt(span.firstIndex), ownRowOrder[order].idAt(span.firstIndex + span.count - 1)];
   if (firstRowId === null || lastRowId === null) return selection;
   return {
@@ -148,6 +151,18 @@ export function selectedAreaAsSeen(selection: SelectionCorners, reads: WorkbookR
     seen,
   });
   return cachedSelectedArea(seen, reads);
+}
+/** Unlike live selection, an anchored comment must not collapse to one cell when its range becomes disjoint. */
+export function commentSelectionAsSeen(selection: SelectionCorners, reads: WorkbookReads): SelectionCorners | null {
+  let cached = commentSelectionAsSeenCache.get(selection);
+  if (cached?.reads === reads) return cached.seen;
+  let seen = selectionInRowOrderOrNull('seen', selection, reads);
+  commentSelectionAsSeenCache.set(selection, { reads, seen });
+  return seen;
+}
+export function selectedCommentAreaAsSeen(selection: SelectionCorners, reads: WorkbookReads): CellArea | null {
+  let seen = commentSelectionAsSeen(selection, reads);
+  return seen === null ? null : cachedSelectedArea(seen, reads);
 }
 export function cachedSelectedArea(selection: SelectionToRead, reads: WorkbookReads): CellArea | null {
   let cached = selectedAreaCache.get(selection);
@@ -217,3 +232,4 @@ export const selectedAreaCache = new WeakMap<SelectionToRead, SelectedAreaCached
 export const peerFlagsCache = new WeakMap<PageState['selectionsOfOthers'], PeerFlagsCached>();
 export const NO_PEER_FLAGS: readonly PeerFlag[] = [];
 export const selectionAsSeenCache = new WeakMap<SelectionCorners, SelectionAsSeenCached>();
+const commentSelectionAsSeenCache = new WeakMap<SelectionCorners, { reads: WorkbookReads; seen: SelectionCorners | null }>();

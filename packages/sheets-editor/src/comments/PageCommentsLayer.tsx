@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AllComments, CommentComposer, CommentPopover, CommentsLayer, ThreadCard } from '@openartifactsai/editor-kit/react';
 import { useToasts } from '../kit/toast.tsx';
 import { COMMENT_CARD_WIDTH } from './card-places.ts';
+import { commentCardViewPlacement } from './comment-card-placement.ts';
 import {
   closeCommentCard,
   closeCommentComposer,
@@ -82,7 +83,6 @@ export function PageCommentsLayer(): ReactNode {
   const threads = useComments((state) => state.threads);
   const draft = useComments((state) => state.draft);
   const place = useCommentCards((cards) => (active === null ? undefined : cards.places[active]));
-  const cardShownAt = useCommentCards((cards) => cards.cardShownAt);
   const composerShownAt = useCommentCards((cards) => cards.composerShownAt);
   const agent = useCommentCards((cards) => cards.agent);
   const frame = useViewFrame();
@@ -90,7 +90,7 @@ export function PageCommentsLayer(): ReactNode {
   // One on the whole artifact opens by the list, as its composer is in the list (`AllComments`).
   const thread = active === null ? undefined : threads.find((listed) => listed.id === active && !pageComments.isWhole(listed));
   const composing = draft !== null && !pageComments.isWholeAnchor(draft);
-  const cardAt = place ?? cardShownAt;
+  const card = commentCardViewPlacement(place, frame);
   const viewport = { width: frame.width, height: frame.height };
   const closeTop = (): boolean => {
     if (useComments.getState().active !== null) closeCommentCard();
@@ -101,11 +101,11 @@ export function PageCommentsLayer(): ReactNode {
   return createPortal(
     <>
       <CommentsLayer mark={COMMENTS_LAYER_MARK} style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 45 }} onEscape={closeTop}>
-        {thread !== undefined && cardAt !== null ? (
-          <CommentPopover key={thread.id} corner={inView(cardAt, frame)} viewport={viewport} width={COMMENT_CARD_WIDTH} onEscape={closeCommentCard}>
+        {thread !== undefined ? (
+          <CommentPopover key={thread.id} corner={card.corner} viewport={viewport} width={COMMENT_CARD_WIDTH} onEscape={closeCommentCard}>
             {(maxHeight) => (
               <CardFrame>
-                <ThreadCard comments={pageComments} agent={agent} thread={thread} maxHeight={maxHeight} onClose={closeCommentCard} />
+                <ThreadCard comments={pageComments} agent={agent} thread={thread} state={card.state} maxHeight={maxHeight} onClose={closeCommentCard} />
               </CardFrame>
             )}
           </CommentPopover>
