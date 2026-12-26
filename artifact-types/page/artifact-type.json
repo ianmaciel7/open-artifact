@@ -2,7 +2,7 @@
   "slug": "page",
   "name": "Page",
   "title": "Page (free HTML pages)",
-  "description": "A free page: one complete HTML document the agent writes, index.html in the artifact's own folder with any files beside it, opened as a live local page. The page can keep a small shared database, upload and list files, hand the viewer a file to save, read who is viewing, broadcast to other open views, take comments, ask one of the person's model sources to write and call tools of the person's connectors (once the person allows it), through the runtime capabilities the agent declares when it creates or updates the artifact.",
+  "description": "A free page: one complete HTML document the agent writes, index.html in the artifact's own folder with any files beside it, opened as a live local page. People can comment on it by default (unless the agent declares comments: false); declaring comments: true also lets the page's own script use the threads. The page can keep a small shared database, upload and list files, hand the viewer a file to save, read who is viewing, broadcast to other open views, ask one of the person's model sources to write and call tools of the person's connectors (once the person allows it), through the runtime capabilities the agent declares when it creates or updates the artifact.",
   "summary": "A free HTML page with the runtime capabilities you declare: a tool, a mini game, an explainer page.",
   "artifactTitle": "Untitled page",
   "category": "Pages",

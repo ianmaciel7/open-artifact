@@ -14,6 +14,7 @@ import { loadProject } from './services/sync.ts';
 import { askAgentToFixIndex, startPresence } from './services/agent.ts';
 import { startFollow } from './services/follow.ts';
 import { startShowing } from './services/show.ts';
+import { startAgentPictures } from './services/agent-picture.ts';
 import { startShellBridge } from './services/shell.ts';
 import { installKeyboard } from './keyboard.ts';
 import { placeImages } from './services/images.ts';
@@ -81,6 +82,7 @@ async function boot(): Promise<void> {
   startPresence();
   startFollow();
   startShowing();
+  startAgentPictures();
   startCollab();
   startShellBridge();
   document.title = useDocument.getState().title || 'Design';

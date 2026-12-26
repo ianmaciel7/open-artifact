@@ -41,6 +41,16 @@ describe('ConnectorShares', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it('stores and removes connector records independently of inherited names', () => {
+    const owner = { id: 'owner', name: 'Ada' };
+    const shares = make();
+    assert.deepEqual(shares.list('constructor'), []);
+    shares.share('constructor', 'sales', [plainCall], owner);
+    assert.deepEqual(make().list('constructor').map(item => item.connector), ['sales']);
+    make().share('constructor', 'sales', [], owner);
+    assert.deepEqual(make().list('constructor'), []);
+  });
+
   it('runs an approved call with the filled value, and keeps the approval on disk', async () => {
     calls = [];
     const shares = make();

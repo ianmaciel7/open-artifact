@@ -22,7 +22,7 @@ import { frameActions } from '@openartifactsai/server-sdk/frame/core';
 import { localFrameActions } from '@openartifactsai/server-sdk/frame/snapshot-action';
 import { actionsOfType, TYPES, type TypeName } from '@openartifactsai/type-server';
 import { LINK_REFUSED_ACTIONS } from '../core/link/routes.ts';
-import { HOSTED_ARGS, HOSTED_REFUSALS, HOSTED_URL_ARGS, HostTools, MCP_WAIT_CAP_MS, SNAPSHOT_LINK_ACTION, SNAPSHOT_PAGE_ACTION, type HostedRefusal, type HostToolsOptions } from '../core/mcp/tools.ts';
+import { HOSTED_ARGS, HOSTED_REFUSALS, HOSTED_URL_ARGS, HostTools, MCP_WAIT_CAP_MS, SNAPSHOT_BOARD_NOTE, SNAPSHOT_LINK_ACTION, SNAPSHOT_PAGE_ACTION, type HostedRefusal, type HostToolsOptions } from '../core/mcp/tools.ts';
 import type { McpServices } from '../core/mcp/services.ts';
 import { mcpActionsOf } from './mcp.ts';
 
@@ -221,7 +221,7 @@ export function renderActionMatrix(): string {
   const typeRows = [...typeActions.entries()].map(([name, entry]) => {
     const hostedCellText = name === SNAPSHOT_LINK_ACTION.name ? 'yes, differs' : !entry.hosted.length ? `no (\`unsupported\`)` : entry.hosted.length === entry.local.length ? 'yes' : `${typeList(entry.hosted)}`;
     let diff = '';
-    if (name === SNAPSHOT_LINK_ACTION.name) diff = `Local: ${entry.title}. Hosted: ${SNAPSHOT_LINK_ACTION.title}; returns \`page_url\`, \`expires_at\` and \`read_only\`, no image.`;
+    if (name === SNAPSHOT_LINK_ACTION.name) diff = `Local: ${entry.title}. Hosted: ${SNAPSHOT_LINK_ACTION.title}; returns \`page_url\`, \`expires_at\` and \`read_only\`, no image. ${SNAPSHOT_BOARD_NOTE}`;
     else if (LINK_REFUSED_ACTIONS.has(name)) diff = `\`${name} is not available on a hosted server.\``;
     return [`\`${name}\``, typeList(entry.local), hostedCellText, diff];
   });

@@ -17,7 +17,7 @@ import { SHEET_API } from './sheet-api.ts';
 /** Page routes a commenter may write: the comment threads (not sending them to the agent). */
 export const COMMENT_WRITES: ReadonlySet<string> = new Set<string>([API.commentsCreate, API.commentsReply, API.commentsEdit, API.commentsReact, API.commentsResolve, API.commentsMove]);
 /** Page routes that change the artifact. */
-export const EDIT_WRITES: ReadonlySet<string> = new Set<string>([API.publish, API.assets, API.dbWrite, API.commentsRemove, API.roomEmit, API.historyRestore, API.historyDismiss, API.historyNote, DOC_API.restore, DOC_API.importFile, SHEET_API.send]);
+export const EDIT_WRITES: ReadonlySet<string> = new Set<string>([API.publish, API.assets, API.boardPicture, API.dbWrite, API.commentsRemove, API.roomEmit, API.historyRestore, API.historyDismiss, API.historyNote, DOC_API.restore, DOC_API.importFile, SHEET_API.send]);
 /** Page routes that answer with a POST: everyone's, as reads are (a Sheet's widget refuses a write by role itself). */
 export const POSTED_READS: ReadonlySet<string> = new Set<string>([API.dataShared, SHEET_API.read, SHEET_API.widget, DOC_API.session, DOC_API.read, DOC_API.history, DOC_API.version, DOC_API.call]);
 /** Page routes that act on this computer or reach the agent (or the person's model sources): the owner's alone. */

@@ -42,6 +42,21 @@ export const DESIGN_ACTIONS: readonly TypeAction[] = [
       },
     },
   },
+  {
+    name: 'inspect',
+    title:
+      'One artboard read by element: the tree of its elements, each with its address (as context gives a selection), tag, kind, words, class and written style, and, where a browser draws it, its box in artboard px; args.element adds that element\'s computed style. Returns {measured, tree, size, computed}; measured: false says why nothing was measured',
+    effect: 'read',
+    schema: {
+      type: 'object',
+      properties: {
+        board: { type: 'string', description: 'The path of one artboard under project/ (Main.dc.html).' },
+        element: { type: 'string', description: 'An address from context or from an earlier inspect (Main.dc.html#4:0/1): the tree starts there, with its computed style.' },
+        depth: { type: 'integer', description: 'Levels below the start to list, 0 to 12 (default 12). At most 400 elements are listed; more says how many children were left out.' },
+      },
+      required: ['board'],
+    },
+  },
 ];
 
 /** Strings given as one string or a list, each with its runs of white space made one space. */

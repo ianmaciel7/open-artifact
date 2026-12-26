@@ -23,9 +23,18 @@ anyone not signed in get no chat. `participants` marks a person's row with
 What shows when: the name, the time of a first row, reactions, the pinned and
 edited marks and the receipts are always visible. The row's action buttons, and
 the time of a row that continues another, show when the row is pointed at or
-holds the keyboard focus. Where nothing hovers (a touch screen), the buttons
-stay hidden and a long press on the message opens the same menu as a
-right-click.
+holds the keyboard focus. Where nothing hovers (a touch screen), each row shows
+its **Mais ações** button all the time, and a long press on the message opens
+the same menu, as a right-click does. With a coarse pointer the composer's
+buttons are 40 px and a reaction is 32 px high. The time, the day and the marks
+are in the muted text colour, which keeps 4.5:1 against the pane.
+
+By the keyboard: the row's menu opens on the first reaction; left and right
+walk the reactions, Home and End reach the ends, and down goes on to the menu's
+rows. In the emoji search the arrows move through what was found and Enter
+picks it. The question before deleting starts on **Cancelar**, and Escape
+answers the same. A screen reader hears the day and **Novas** dividers, and is
+told when mention suggestions open.
 
 The participants section lists the agents in the conversation like people (a
 square avatar, the name, the `@alias`, a remove button) and, under **Add
@@ -170,7 +179,10 @@ Two people have to say yes, and an agent can say neither:
    secret). Without both, no wake is offered, queued or sent. The address must
    be `https://api.anthropic.com/v1/claude_code/routines/<id>/fire`, so the
    token can go nowhere else. `OA_CHAT_WAKE_CLAUDE_PER_HOUR` (default 20, at
-   most 30) caps the wakes the site sends in any hour.
+   most 30) caps the wakes the site sends in any hour. A mistake in these
+   settings (only one of the two, another address, a bad limit) does not stop
+   the site: waking Claude stays off and the site's log says why at start
+   (`config: waking Claude from the chat is off: …`), without the token.
 2. **The artifact's owner** chooses "Pela tarefa do Claude na nuvem" under
    "Avisar na hora" for a participant in "Participantes do chat" (`set_wake`
    with `wake: "claude-routine"` on the owner's chat route). The choice is per

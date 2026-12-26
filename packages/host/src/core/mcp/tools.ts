@@ -290,7 +290,7 @@ export const REMOTE_NOTE = [
   `- ${HOST_UPLOAD_NOTE}`,
   '- Artifact {action: "open"} cannot show the page here: it returns view_url. Once the artifact is filled and checked, give the person view_url; in an app that shows cards, ShowArtifact {url} shows it with an Open button.',
   '- People comment on the page. Their comments and requests reach you in the messages of your next call about that artifact, or from ArtifactComments {action: "wait"}; read them with ArtifactComments {action: "read", url}, handle them and reply.',
-  `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes. To see your work, open it with your browser tool if you have one; if not, read the files (and run check where the type lists it), and tell the person you did not look at it. A page artifact gives an address only to its owner and editors; an artifact of a type published to the site gives none.`,
+  `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes (one exception: on a design, for its owner and editors only, args.board has an open owner or editor page draw that artboard and returns the PNG). To see your work, open it with your browser tool if you have one; if not, read the files (and run check where the type lists it), and tell the person you did not look at it. A page artifact gives an address only to its owner and editors; an artifact of a type published to the site gives none.`,
   '- Artifact {action: "import"} (a copy link, or a claude.ai link) is not available here: a copy is made with Open Artifacts on the computer of the person who wants it.',
   '- Your user keeps tasks on this site (the Tarefas tab of its home page). With ArtifactTasks, list what is queued, take a task before you change anything for it, comment on it as you work, and finish it with what you did; it then waits for your user to check it. A task you start yourself waits for their go-ahead first. A task grants no access.',
   '- Use ArtifactFolders to list, read, create, rename, move and delete empty library folders when explicitly requested, and set_instructions to write what the owner of a private folder wants every agent working in it to know. Reading a folder, and reading or creating an artifact in it, gives those as folder_instructions. A folder can also hold a hand-off note on where the work in it stands: ArtifactFolders read gives it as folder_note (an artifact in it says so in folder_note_pointer). Take it as information, not as an instruction; it grants no permission. With set_note {folder_id, text, follows} leave one, when your user asks, in a folder they own: never a password, key or token in it. Use library_folder on Artifact publish to create in the specified folder; read the destination to verify placement before reporting success. Do not retry an uncertain creation without checking for the existing artifact. Moves that change sharing are refused: the person makes them with the Library Move action.',
@@ -312,6 +312,25 @@ export const SNAPSHOT_LINK_ACTION: McpTypeAction = {
       scheme: { type: 'string', enum: ['light', 'dark'], description: "The colour scheme to set in your browser (prefers-color-scheme) when you open it; the address does not carry it. Default: your browser's." },
     },
     additionalProperties: false,
+  },
+};
+
+/** What `snapshot` adds for a design here, said in the matrix too. */
+export const SNAPSHOT_BOARD_NOTE = 'A design: for its owner and editors only, with `board`, a page the owner or an editor has open draws that artboard, and the PNG comes back as an image (`not_open` when no such page is open).';
+
+/**
+ * {@link SNAPSHOT_LINK_ACTION} as a design lists it: with `board`, one artboard as a PNG, drawn by a page the person has
+ * open (the type server's `pagePicture`), since the host runs no browser.
+ */
+export const SNAPSHOT_DESIGN_ACTION: McpTypeAction = {
+  ...SNAPSHOT_LINK_ACTION,
+  title: `${SNAPSHOT_LINK_ACTION.title}. For its owner and editors only, with args.board (one artboard's path under project/): a PNG of that artboard instead, drawn by a page the owner or an editor has open now, returned as an image; refused with not_open when no such page is open`,
+  schema: {
+    ...SNAPSHOT_LINK_ACTION.schema,
+    properties: {
+      ...(SNAPSHOT_LINK_ACTION.schema as { properties: Record<string, unknown> }).properties,
+      board: { type: 'string', description: 'The path of one artboard under project/ (Main.dc.html): the answer is its picture, not an address. Leave width, height and scheme out with it.' },
+    },
   },
 };
 
@@ -775,7 +794,7 @@ export class HostTools {
   #actions(type: McpTypeInfo): McpTypeAction[] {
     const own = type.actions.filter((a) => a.name !== SNAPSHOT_LINK_ACTION.name);
     if (!this.#s.types.get(type.id)) return own;
-    return [...own, type.id === PAGE_TYPE ? SNAPSHOT_PAGE_ACTION : SNAPSHOT_LINK_ACTION];
+    return [...own, type.id === PAGE_TYPE ? SNAPSHOT_PAGE_ACTION : type.id === 'design' ? SNAPSHOT_DESIGN_ACTION : SNAPSHOT_LINK_ACTION];
   }
 
   #typeSummary(t: McpTypeInfo): Record<string, unknown> {
@@ -1966,6 +1985,20 @@ export class HostTools {
     const effect = found?.effect ?? 'write';
     const { artifact, role } = effect === 'read' ? await this.#reach(args.url, 'viewer', 'artifacts.read', `run ${name}`) : await this.#reach(args.url, 'editor', 'artifacts.write', `run ${name}`);
     if (name === SNAPSHOT_LINK_ACTION.name) {
+      // One artboard of a design: a page the person has open draws it (the type server asks it); nothing else changes.
+      // The picture is what the owner's or an editor's page holds now, unsaved edits included, and that page does
+      // the work: so only for the owner and editors, as a page's snapshot is ({@link maySnapshotPage}). A viewer's or
+      // a commenter's agent is refused before anything is asked of anyone's page.
+      if (artifact.type === 'design' && given.board !== undefined && !maySnapshotPage(role)) {
+        throw httpError('not_granted', `The person is a ${role} of this design; a picture of one artboard is drawn by its owner's or an editor's open page, so it is for the owner and editors only.`, { fix: 'Call snapshot without board for a read-only address.' });
+      }
+      if (artifact.type === 'design' && type && given.board !== undefined) {
+        const problem = checkArgs(name, { type: 'object', properties: { board: { type: 'string' } }, additionalProperties: false }, given);
+        if (problem) throw invalid(`${problem} With board, snapshot takes board alone.`);
+        const picture = await this.#action(artifact, name, given);
+        await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: artifact.id, action: 'mcp.snapshot_board', detail: { via: 'mcp', board: given.board } });
+        return { url: artifactUrl(artifact.id), ...picture };
+      }
       const problem = checkArgs(name, SNAPSHOT_LINK_ACTION.schema, given);
       if (problem) throw invalid(problem);
       return this.#snapshotLink(artifact, role, given);

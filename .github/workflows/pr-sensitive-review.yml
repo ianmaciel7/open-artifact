@@ -1,0 +1,92 @@
+# Passes a pull request that changes no sensitive path. One that does (the paths that build, check and publish the
+# project, dependencies, sign-in and access code, storage migrations, the instructions every agent reads, compiled
+# binaries) fails until a review of its latest commit is on the pull request whose text has a line
+# "Sensitive review by <who>: <what was checked>". The reviewer is an agent, or a person, other than the one that wrote
+# the change (AGENTS.md, "Sensitive changes"). A new commit needs a new review: the check reads the commit the review
+# was made on. Adding or removing any label runs the check again, which is how a reviewer makes it look at the review.
+#
+# What it cannot tell: who wrote the review. Agents here work through one GitHub account, so the name in that line is
+# the reviewer's word. The check makes the second look a recorded step that cannot be skipped by accident.
+#
+# `pull_request_target` on purpose: the workflow and the list below are read from the base branch, so a pull request
+# cannot loosen the check that judges it. That is safe only while this file stays as it is: read-only, no checkout,
+# no step that runs code from the pull request. scripts/pr-sensitive-review.test.mjs holds it to that and runs the
+# script below.
+name: Sensitive change reviewed
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: sensitive-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  sensitive-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    name: Sensitive change reviewed
+    steps:
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            // A path is sensitive when one of these matches it. Keep the list short: each entry costs a second review.
+            const SENSITIVE = [
+              [/^\.github\//, 'checks, workflows and repository automation'],
+              [/^(deploy|scripts)\//, 'build, release and publishing scripts'],
+              [/^Dockerfile$|(^|\/)\.npmrc$/, 'build, release and publishing scripts'],
+              [/(^|\/)(package\.json|package-lock\.json|Cargo\.toml|Cargo\.lock)$/, 'dependencies'],
+              [/^packages\/host\/src\/core\/(auth|authz)\//, 'sign-in and access'],
+              [/^packages\/host\/src\/core\/(crypto|page-token)\.ts$/, 'sign-in and access'],
+              [/^packages\/host\/src\/core\/app\/security\.ts$/, 'sign-in and access'],
+              [/^packages\/host\/src\/core\/catalog\/schema\.ts$|^packages\/host-cloudflare\/src\/d1\.ts$/, 'storage migrations'],
+              [/^(AGENTS|CLAUDE)\.md$/, 'instructions every agent reads'],
+              [/\.wasm$/, 'compiled binaries'],
+            ];
+            const REVIEW = /^\s*Sensitive review by ([^:\n]*\S)\s*:\s*\S/im;
+            const pr = context.payload.pull_request;
+            const { owner, repo } = context.repo;
+            const reasonFor = (path) => SENSITIVE.find(([pattern]) => pattern.test(path))?.[1];
+
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number: pr.number, per_page: 100,
+            });
+            const found = new Map();
+            for (const file of files) {
+              for (const path of [file.filename, file.previous_filename]) {
+                const reason = path && reasonFor(path);
+                if (reason) found.set(path, reason);
+              }
+            }
+            // GitHub lists at most 3000 files. A pull request too large to read in full is treated as sensitive.
+            if (files.length < pr.changed_files) found.set(`(${pr.changed_files - files.length} files GitHub does not list)`, 'too large to read in full');
+            if (found.size === 0) {
+              core.info('This pull request changes no sensitive path.');
+              return;
+            }
+
+            const listed = [...found].slice(0, 50).map(([path, reason]) => `- ${path} (${reason})`).join('\n');
+            const more = found.size > 50 ? `\n- and ${found.size - 50} more` : '';
+            core.info(`Sensitive paths changed:\n${listed}${more}`);
+
+            const reviews = await github.paginate(github.rest.pulls.listReviews, {
+              owner, repo, pull_number: pr.number, per_page: 100,
+            });
+            const review = reviews.findLast((r) => r.commit_id === pr.head.sha && r.state !== 'DISMISSED' && REVIEW.test(r.body ?? ''));
+            if (review) {
+              core.notice(`Sensitive change reviewed by ${review.body.match(REVIEW)[1]} at ${pr.head.sha.slice(0, 7)}.`);
+              return;
+            }
+
+            const stale = reviews.some((r) => r.commit_id !== pr.head.sha && REVIEW.test(r.body ?? ''));
+            core.setFailed(
+              `This pull request changes sensitive paths${stale ? ', and its sensitive review is of an older commit' : ''}:\n${listed}${more}\n\n` +
+                'An agent or a person other than the one that wrote the change reads those files, then submits a review on ' +
+                'the pull request (Comment is enough) with a line "Sensitive review by <who>: <what was checked>", and adds ' +
+                'or removes a label to run this check again. See "Sensitive changes" in AGENTS.md.',
+            );

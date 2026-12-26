@@ -77,11 +77,20 @@ export function liveSystemList(
 /** The picker's options: the default, each installed system by its name (a copy that failed to read by its folder), and No design system. */
 export function systemChoiceOptions(systems: readonly InstalledSystem[], missing: readonly string[]): { value: string; label: string }[] {
   const named = new Set(systems.map((system) => system.namespace));
+  const unread = missing.filter((namespace) => !named.has(namespace));
+  const first = 'Default (all installed)';
+  const last = 'No design system';
+  // How a label reads: case, width and spacing apart, two names that read alike cannot be told apart in the list.
+  const reads = (label: string): string => label.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const shown = systems.map((system) => (system.title || system.namespace).trim() || system.namespace);
+  const count = new Map<string, number>();
+  for (const label of [first, last, ...shown, ...unread.map((namespace) => `ds/${namespace}`)]) count.set(reads(label), (count.get(reads(label)) ?? 0) + 1);
   return [
-    { value: DEFAULT_CHOICE, label: 'Default (all installed)' },
-    ...systems.map((system) => ({ value: `${SYSTEM_PREFIX}${system.namespace}`, label: system.title || system.namespace })),
-    ...missing.filter((namespace) => !named.has(namespace)).map((namespace) => ({ value: `${SYSTEM_PREFIX}${namespace}`, label: `ds/${namespace}` })),
-    { value: NO_SYSTEM_CHOICE, label: 'No design system' },
+    { value: DEFAULT_CHOICE, label: first },
+    // A name another option also shows gains its folder, the one thing that tells the copies apart.
+    ...systems.map((system, i) => ({ value: `${SYSTEM_PREFIX}${system.namespace}`, label: (count.get(reads(shown[i]!)) ?? 0) > 1 ? `${shown[i]} (ds/${system.namespace})` : shown[i]! })),
+    ...unread.map((namespace) => ({ value: `${SYSTEM_PREFIX}${namespace}`, label: `ds/${namespace}` })),
+    { value: NO_SYSTEM_CHOICE, label: last },
   ];
 }
 

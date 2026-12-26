@@ -244,6 +244,7 @@ export class Site {
     try {
       this.config = parseCloudflareConfig(env);
       this.pages = sitePagesOf(this.config, stringVars(env), build.frames);
+      if (this.config.chatWakeProblem) this.#log(`config: waking Claude from the chat is off: ${this.config.chatWakeProblem}`);
       this.catalog = new Catalog(this.driver, { signingKeys: this.config.signingKeys, now: this.#now });
       const started = startCloudflarePlugins({
         vars: stringVars(env),

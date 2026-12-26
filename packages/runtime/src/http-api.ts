@@ -83,6 +83,11 @@ export const API = {
   historyDismiss: '_api/history/dismiss',
   historyNote: '_api/history/note',
   systemCopy: '_api/design/system-copy',
+  /**
+   * `POST ?n=<request>&client=<id>` with a PNG as the body: the picture of an artboard this page was asked to draw
+   * ({@link BoardPictureRequest}); `?error=<why>` with no body when it could not draw it. Owner and editors.
+   */
+  boardPicture: '_api/design/board-picture',
   mcpTools: '_api/mcp/tools',
   mcpCall: '_api/mcp/call',
   /**
@@ -196,6 +201,8 @@ export interface SessionResponse {
   /** Stores the type keeps beside its files; absent ones are not offered (`db` / `comments` resolve `null`). */
   stores?: {
     systemCopy?: boolean;
+    /** This page may be asked to draw an artboard for the agent ({@link BoardPictureRequest}): a design's owner and editors. */
+    boardPicture?: boolean;
     db?: boolean;
     comments?: boolean;
     history?: boolean;
@@ -440,6 +447,15 @@ export interface ServerEvents {
   sheetWalkthrough: SheetWalkthrough;
   /** A write to a doc, its tabs or its dropdown lists (types with `store: "doc"`). */
   doc: DocFrame;
+  /** The agent asks this one page to draw an artboard and send the picture back (a design, where the server runs no browser). */
+  boardPicture: BoardPictureRequest;
+}
+
+/** An artboard to draw for the agent: answered once on {@link API.boardPicture} with the same `n`. */
+export interface BoardPictureRequest {
+  n: number;
+  /** The artboard's path under `project/`. */
+  board: string;
 }
 
 export type ServerEventName = keyof ServerEvents;
