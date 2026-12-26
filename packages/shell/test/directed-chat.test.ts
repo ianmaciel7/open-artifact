@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyChatMention, defaultAlias, directedRoute, holdsDirectedDrafts, mentionedRecipients, mentionPrefix, nextMentionFocus, showsDirectedChat } from '../src/shell/directed-chat.ts';
+import { applyChatMention, defaultAlias, draftEnterAction, directedRoute, holdsDirectedDrafts, mentionedRecipients, mentionPrefix, nextMentionFocus, showsDirectedChat } from '../src/shell/directed-chat.ts';
 const roster = { self: 'owner', participants: [
   { id: 'owner', alias: 'Ian', label: 'Ian' },
   { id: 'grant_a', alias: 'Dot', label: 'Dot' },
@@ -209,4 +209,17 @@ test('chatRequest passes artifact id in the query string for upload_image', asyn
     '/api/open-artifacts.artifacts.chat?upload=image&id=art_test%201',
     '/api/open-artifacts.artifacts.chat',
   ]);
+});
+test('Enter in the draft: a held key never picks a second time or sends, a new press does', () => {
+  const press = { key: 'Enter', shiftKey: false, repeat: false, composing: false };
+  assert.equal(draftEnterAction(press, true), 'pick');
+  assert.equal(draftEnterAction(press, false), 'send');
+  // The key still down after it picked a mention: the list is closed now, and the same gesture must not send.
+  for (const suggesting of [true, false]) assert.equal(draftEnterAction({ ...press, repeat: true }, suggesting), 'ignore');
+  // Shift+Enter is a line break and a composing Enter belongs to the IME: both are left to the field, held or not.
+  for (const repeat of [true, false]) {
+    assert.equal(draftEnterAction({ ...press, shiftKey: true, repeat }, false), null);
+    assert.equal(draftEnterAction({ ...press, composing: true, repeat }, true), null);
+  }
+  assert.equal(draftEnterAction({ ...press, key: 'a' }, true), null);
 });

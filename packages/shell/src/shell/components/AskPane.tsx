@@ -30,7 +30,7 @@ import { cloudAskLine } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
 import { clearDraft, leaveDraft, moveDraft, requestKey, takeDraft } from '../ask-draft.ts';
-import { DirectedChatError, applyChatMention, chatRequest, chatTimeline, clockTime, continuesRun, dayKey, dayLabel, defaultAlias, directedRoute, excerpt, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, receiptLine, showsDirectedChat, unreceivedIds, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
+import { DirectedChatError, applyChatMention, chatRequest, chatTimeline, clockTime, continuesRun, dayKey, dayLabel, defaultAlias, directedRoute, draftEnterAction, excerpt, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, receiptLine, showsDirectedChat, unreceivedIds, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
 import { QUICK_REACTIONS, oneEmoji, chatMessageLink, linkedChatMessage, pinnedMessages, reactionNames, replyPreview } from '../directed-chat.ts';
 import { CHAT_IMAGES_PER_MESSAGE, chatImageSource, uploadChatImage, type ChatImage } from '../chat-image.ts';
 import { openExternal } from '../bridge.ts';
@@ -845,11 +845,12 @@ export function AskPane() {
               if (event.key === 'ArrowDown' && suggestions.length && !isComposingKey(event.nativeEvent)) {
                 event.preventDefault(); document.getElementById(statusId + '-mention-0')?.focus(); return;
               }
-              if (event.key === 'Enter' && !event.shiftKey && !isComposingKey(event.nativeEvent)) {
+              const enter = draftEnterAction({ key: event.key, shiftKey: event.shiftKey, repeat: event.repeat, composing: isComposingKey(event.nativeEvent) }, Boolean(suggestions[0]));
+              if (enter) {
                 event.preventDefault();
                 // With a mention suggestion open, Enter accepts the first one and never sends the draft.
-                if (suggestions[0]) { choosePerson(suggestions[0]); return; }
-                send();
+                if (enter === 'pick') choosePerson(suggestions[0]!);
+                else if (enter === 'send') send();
               }
             }}
             className={chatEnabled
