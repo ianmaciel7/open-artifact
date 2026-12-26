@@ -75,6 +75,7 @@ jobs:
         run: |
           npm audit --audit-level=low
           npm --prefix deploy/cloudflare audit --audit-level=low
+          npm --prefix apps/desktop audit --audit-level=low
 
       - name: Bundle hosted release
         if: matrix.shard == 1
