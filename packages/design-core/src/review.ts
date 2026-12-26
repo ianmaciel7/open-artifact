@@ -116,7 +116,10 @@ export function checkBoardReview(path: string, entry: object, source: string | u
   if (typeof review.fingerprint !== 'string') {
     return [{ level: 'warning', message: `Board "${path}" is marked approved without the editor's record of what was approved; only a person approves, in the editor, so it shows as changed since approved. Set "ready" instead.` }];
   }
-  if (source !== undefined && boardReviewState(entry, source) === 'changed') {
+  if (source === undefined) {
+    return [{ level: 'warning', message: `Board "${path}" has an approval record, but its current file was not read; that approval cannot be verified.` }];
+  }
+  if (boardReviewState(entry, source) === 'changed') {
     return [{ level: 'warning', message: `Board "${path}" changed since it was approved; it shows as changed until a person approves it again in the editor.` }];
   }
   return [];

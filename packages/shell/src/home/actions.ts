@@ -30,16 +30,21 @@ export async function loadTrash(): Promise<void> {
 export async function restoreTrashed(item: { id: string; title: string }, restored: () => void): Promise<void> {
   const store = useHome.getState();
   const before = store.trash;
-  if (before) store.setTrash(before.filter((a) => a.id !== item.id));
+  const optimistic = before?.filter((a) => a.id !== item.id);
+  if (optimistic) store.setTrash(optimistic);
   store.setTrashNote(null);
   try {
     await api.restore(item.id);
+    const trash = useHome.getState().trash;
+    if (trash) useHome.getState().setTrash(trash.filter((a) => a.id !== item.id));
     useHome.getState().setTrashNote({ tone: 'success', said: { key: 'restoredTitle', vars: { title: item.title } } });
     restored();
     await loadTrash();
   } catch (error) {
-    if (before) useHome.getState().setTrash(before);
+    // Do not roll another mutation or a fresh list back to this request's old snapshot.
+    if (before && useHome.getState().trash === optimistic) useHome.getState().setTrash(before);
     useHome.getState().setTrashNote({ tone: 'danger', said: { key: 'couldNotRestore', vars: { error: errorText(error) } } });
+    void loadTrash();
   }
 }
 
@@ -103,6 +108,8 @@ export async function purgeTrashed(item: { id: string; title: string }): Promise
     const trash = useHome.getState().trash;
     if (trash) useHome.getState().setTrash(trash.filter((a) => a.id !== item.id));
     useHome.getState().setTrashNote({ tone: 'success', said: { key: 'purged', vars: { title: item.title } } });
+    // Start an authoritative read now, invalidating loads that began before the confirmed deletion.
+    void loadTrash();
   } catch (error) {
     const status = error instanceof ApiError ? error.status : 0;
     const outcome = purgeOutcome(status, errorText(error));

@@ -41,3 +41,30 @@ test('skill command: parses its flags; the bin dispatches to it', () => {
   const printed = execFileSync(process.execPath, [BIN, 'skill', 'render', '--command', 'oa', '--form', 'entry', '--json'], { encoding: 'utf8', env: process.env });
   assert.equal(JSON.parse(printed).name, 'oa');
 });
+
+test('skill install preserves foreign generated files and accepts actual OA version markers', () => {
+  const dir = tempDir('open-artifacts-skills-');
+  const options = { command: 'artifact', dir, cli: 'open-artifacts' };
+  const folder = join(dir, 'artifact');
+  const file = join(folder, 'SKILL.md');
+  mkdirSync(folder, { recursive: true });
+  for (const text of [
+    '---\nname: artifact\ngenerated-by: another-tool 1.2.3\netag: old\n---\n',
+    '---\nname: artifact\nmetadata:\n  generated-by: another-tool 1.2.3\n  etag: old\n---\n',
+    '---\nname: artifact\ngenerated-by: open-artifacts-copy 1.2.3\netag: old\n---\n',
+  ]) {
+    writeFileSync(file, text);
+    assert.throws(() => installSkillFile(options), /not written by Open Artifacts/);
+    assert.equal(readFileSync(file, 'utf8'), text);
+  }
+  for (const text of [
+    '---\nname: artifact\ngenerated-by: open-artifacts 0.29.0\netag: old\n---\n',
+    '---\nname: artifact\nmetadata:\n  generated-by: open-artifacts 0.29.0-beta.1+build\n  etag: old\n---\n',
+  ]) {
+    writeFileSync(file, text);
+    assert.equal(installSkillFile(options).written, true);
+    assert.match(String(skillFileKey(readFileSync(file, 'utf8'), 'generated-by')), /^open-artifacts \d/);
+  }
+  writeFileSync(file, '---\nname: artifact\ngenerated-by: another-tool 1.2.3\netag: old\n---\n');
+  assert.equal(installSkillFile({ ...options, force: true }).written, true, 'explicit force permits overwrite in a fixture');
+});

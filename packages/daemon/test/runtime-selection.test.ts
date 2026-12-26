@@ -125,3 +125,85 @@ test('versions and ranges', () => {
   assert.ok(satisfies('3.1.0', '>=1.2 <2 || 3.x'));
   assert.ok(!satisfies('2.0.0-rc.1', '>=1'));
 });
+
+test('a runtime whose bundle reports an older version does not restart into its own label again', async () => {
+  const actual = '0.26.2';
+  const label = '0.26.4-local';
+  const bad = makeRuntime(join(SHARED, label), label);
+  const alias = makeRuntime(tempDir('open-artifacts-bad-alias-'), label);
+  register([{ dir: alias, version: label, harness: 'app' }]);
+  const switched: string[] = [];
+  const makeManager = (dir?: string) => new RuntimeManager({
+    version: actual,
+    ...(dir ? { own: { dir, version: actual, protocols: P1 } } : {}),
+    log: () => undefined,
+    broadcast: () => undefined,
+    idle: () => true,
+    connected: () => [],
+    // No child process: the new RuntimeManager below models the daemon the switch brought up.
+    switchTo: (candidate) => { switched.push(candidate.version); },
+  });
+  const original = makeManager();
+  assert.equal(original.maybeSwitch(), true);
+  original.close();
+
+  // The candidate's package and folder name say 0.26.4-local, but every new process still reports 0.26.2.
+  const repeated: boolean[] = [];
+  for (let boot = 0; boot < 5; boot++) {
+    const restarted = makeManager(bad);
+    restarted.start();
+    await restarted.settled();
+    repeated.push(restarted.maybeSwitch());
+    restarted.close();
+  }
+  assert.deepEqual(switched, [label], 'only the first handoff, not five more restarts');
+  assert.deepEqual(repeated, [false, false, false, false, false]);
+  assert.ok(!readRuntimesFile(TEST_HOME).runtimes.some((entry) => entry.dir === bad), 'do not register mismatched own runtime');
+});
+
+test('a valid runtime above the mismatched runtime label remains eligible while idle', () => {
+  const actual = '0.26.2';
+  const label = '0.26.4-local';
+  const bad = makeRuntime(join(SHARED, label), label);
+  makeRuntime(join(SHARED, '0.26.3'), '0.26.3');
+  const switched: string[] = [];
+  let idle = false;
+  const manager = new RuntimeManager({
+    version: actual,
+    own: { dir: bad, version: actual, protocols: P1 },
+    log: () => undefined,
+    broadcast: () => undefined,
+    idle: () => idle,
+    connected: () => [],
+    switchTo: (candidate) => { switched.push(candidate.version); },
+  });
+  assert.equal(manager.pendingSwitch(), null, 'do not bounce through the same or an intermediate label');
+  makeRuntime(join(SHARED, '0.26.5'), '0.26.5');
+  assert.equal(manager.pendingSwitch()?.version, '0.26.5');
+  assert.equal(manager.maybeSwitch(), false, 'busy daemon still refuses');
+  idle = true;
+  assert.equal(manager.maybeSwitch(), true);
+  assert.deepEqual(switched, ['0.26.5']);
+  manager.close();
+});
+
+test('a coherent runtime still registers and switches to a newer compatible one', async () => {
+  const own = makeRuntime(join(SHARED, '0.26.2'), '0.26.2');
+  makeRuntime(join(SHARED, '0.26.3'), '0.26.3');
+  const switched: string[] = [];
+  const manager = new RuntimeManager({
+    version: '0.26.2',
+    own: { dir: own, version: '0.26.2', protocols: P1 },
+    log: () => undefined,
+    broadcast: () => undefined,
+    idle: () => true,
+    connected: () => [],
+    switchTo: (candidate) => { switched.push(candidate.version); },
+  });
+  manager.start();
+  await manager.settled();
+  assert.equal(readRuntimesFile(TEST_HOME).runtimes.find((entry) => entry.dir === own)?.version, '0.26.2');
+  assert.equal(manager.maybeSwitch(), true);
+  assert.deepEqual(switched, ['0.26.3']);
+  manager.close();
+});

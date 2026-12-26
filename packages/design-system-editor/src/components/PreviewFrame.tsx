@@ -25,7 +25,7 @@ import { useView } from '../state/view.ts';
 import { useFiles } from '../state/files.ts';
 import { useHostedFonts } from '../services/fonts.ts';
 import { liveScript, LivePropsLink } from '../lib/live-props.ts';
-import { previewErrorScript } from '../lib/preview-errors.ts';
+import { PreviewDocuments, PreviewErrorGate, previewErrorScript } from '../lib/preview-errors.ts';
 import { PREVIEW_FOCUS_HOLD } from '../lib/preview-focus.ts';
 import { previewFrameState, previewMarkup } from '../lib/preview-frame-state.ts';
 
@@ -154,18 +154,27 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
     };
   }, [eager]);
 
-  useEffect(() => {
+  // Each document the frame loads has its own id, so an error the replaced one posted late is not shown.
+  // The frame is only in the page while the card has a width: at width 0 there is no document (nor error),
+  // and the frame mounted again loads a new one; a resize keeps the document.
+  const documents = useMemo(() => new PreviewDocuments(id, previewDocument), [id]);
+  const doc = documents.current({ preview: preview && shouldMount ? preview : null, width, component, head });
+  const srcDoc = doc?.srcDoc ?? null;
+  const errors = useMemo(() => new PreviewErrorGate(), []);
+  // At commit, before any message the old document left queued is handled.
+  useLayoutEffect(() => {
+    errors.load(doc?.id ?? null);
+    setError(null);
+  }, [errors, doc]);
+  useLayoutEffect(() => {
     const onMessage = (event: MessageEvent): void => {
-      const data = event.data as { openArtifactsPreviewError?: string; id?: string } | null;
-      if (event.source !== frame.current?.contentWindow || !data || data.id !== id || typeof data.openArtifactsPreviewError !== 'string') return;
-      setError(data.openArtifactsPreviewError);
+      if (event.source !== frame.current?.contentWindow) return;
+      const failure = errors.receive(event.data);
+      if (failure !== null) setError(failure);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [id]);
-
-  const srcDoc = useMemo(() => (preview && shouldMount ? previewDocument(component, preview, head, id) : null), [preview, shouldMount, component, head, id]);
-  useEffect(() => setError(null), [srcDoc]);
+  }, [errors]);
   // Markup that is gone takes its measured height with it.
   useEffect(() => {
     if (hasPreview) return;
@@ -178,7 +187,7 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
 
   return (
     <div ref={box} className={cn('relative w-full overflow-hidden bg-surface', className)} style={{ height: rowHeight * scale }}>
-      {srcDoc && width ? (
+      {srcDoc ? (
         <iframe
           ref={frame}
           title={`${component} preview`}

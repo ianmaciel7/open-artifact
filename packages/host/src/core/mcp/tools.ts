@@ -583,7 +583,8 @@ export class HostTools {
         const { artifact } = await this.#reach(input.url, 'commenter', 'comments', 'use directed chat');
         return await directedChat(this.#ctx.catalog.driver,
           { kind: 'agent', agent: this.#agent, store: this.#store, resource: this.#config.resource },
-          artifact.id, input, this.#ctx.now);
+          artifact.id, input, this.#ctx.now,
+          this.#ctx.config.chatWake || this.#ctx.config.chatWakeWebhook ? { queued: () => this.#s.events.emit('chat-wake', { id: artifact.id }) } : undefined);
       }
       else if (name === 'ShowArtifact') result = await this.#show(input as unknown as ArtifactArgs);
       else if (name === 'ArtifactFolders') result = await this.#folders(input);
@@ -1532,6 +1533,8 @@ export class HostTools {
     if (args.if_match !== undefined) {
       if (!isRecord(args.if_match)) throw invalid('if_match: {"rel/path": sha256 | null | "*"}.');
       for (const [rel, expected] of Object.entries(args.if_match)) {
+        // Two spellings of one path (for example "a.txt" and "./a.txt") would leave only one of their guards.
+        if (expectations.has(checkedPath(rel)) || forced.has(checkedPath(rel))) throw invalid(`if_match names ${checkedPath(rel)} twice.`);
         if (expected === '*') {
           forced.add(checkedPath(rel));
           continue;
@@ -1552,6 +1555,11 @@ export class HostTools {
         implicit.add(clean);
       }
     }
+    // A guard on a file this publish does not write is a precondition too (the daemon checks it the same way). It is
+    // checked inside the artifact's write queue with the writes' own if_match, so no writer that goes through that
+    // queue lands between the check and the writes. (A change made to the folder outside the queue is not covered.)
+    const writing = new Set(plan.map(({ clean }) => clean));
+    const guards = [...expectations].filter(([path]) => !writing.has(path)).map(([path, if_match]) => ({ path, if_match }));
     const writes: LinkWrite[] = plan.map(({ clean, bytes }) => ({
       path: clean,
       content: bytes === null ? null : toBase64(bytes),
@@ -1559,7 +1567,7 @@ export class HostTools {
     }));
     // All or nothing: the checks and the writes run together in the artifact's own queue, so no other writer lands
     // between them and a refused batch leaves no half of itself behind.
-    const results = await this.#s.files.write(id, writes, MCP_AUTHOR, { atomic: true });
+    const results = await this.#s.files.write(id, writes, MCP_AUTHOR, { atomic: true, ...(guards.length ? { guards } : {}) });
     const raced = results.filter((r) => 'conflict' in r).map((r) => r.path);
     if (raced.length) return this.#conflict(id, raced, raced.filter((path) => implicit.has(path)));
     const written: Array<{ path: string; bytes?: number; sha256?: string; deleted?: boolean }> = [];

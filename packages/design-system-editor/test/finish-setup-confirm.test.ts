@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { finishSetupAllowed, finishSetupConfirmation, type ConfirmationState } from '../src/lib/finish-setup.ts';
+import { finishSetupAllowed, finishSetupConfirmation, finishSetupLabel, type ConfirmationState } from '../src/lib/finish-setup.ts';
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -22,7 +22,7 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve };
 }
 
-type Result = { status: string } | null;
+type Result = { status: string; drafted?: true } | null;
 
 /** A confirmation whose sends wait until the test answers them. */
 function harness(options: { allowed?: () => boolean } = {}) {
@@ -130,6 +130,29 @@ describe('Finish setting up confirmation', () => {
     // Nor does the dialog open again meanwhile.
     assert.equal(confirmation.open(), false);
   });
+
+  for (const [answer, expected, accepted] of [
+    [{ status: 'delivered' }, 'Sent to the agent', true],
+    [{ status: 'queued' }, 'Queued for the agent', true],
+    [{ status: 'staged' }, 'Request prepared', true],
+    [{ status: 'delivered', drafted: true }, 'In the conversation: send it there', true],
+    [{ status: 'failed' }, 'Finish setting up', false],
+    [null, 'Finish setting up', false],
+  ] as const) {
+    it(`shows ${expected} for ${JSON.stringify(answer)}, and keeps the confirmation guard`, async () => {
+      const { confirmation, answers } = harness();
+      assert.equal(finishSetupLabel(confirmation.state), 'Finish setting up');
+      confirmation.open();
+      const first = pressConfirm(confirmation);
+      assert.equal(finishSetupLabel(confirmation.state), 'Sending…');
+      assert.equal(confirmation.open(), false);
+      answers[0]!.resolve(answer);
+      assert.equal(await first, accepted ? 'sent' : 'failed');
+      assert.equal(finishSetupLabel(confirmation.state), expected);
+      assert.equal(confirmation.open(), !accepted);
+      assert.equal(answers.length, 1);
+    });
+  }
 
   it('reports each change of state, so the trigger is disabled while the request is pending', async () => {
     const { confirmation, answers, states } = harness();

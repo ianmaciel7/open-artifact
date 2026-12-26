@@ -1,7 +1,7 @@
 /**
  * The page's words for what a folder of this computer's library does besides being made, moved and deleted: its
- * description, home page and source, the artifacts suggested for it, and sharing it to a site. Kept beside the page's
- * own (i18n.ts merges them in), in the same two languages.
+ * description, home page and source, its references and handoff checkpoint, the artifacts suggested for it, and
+ * sharing it to a site. Kept beside the page's own (i18n.ts merges them in), in the same two languages.
  */
 
 /** Chinese. */
@@ -169,6 +169,32 @@ export const FOLDER_SHARE_ZH = {
   'move.site.only': '选“只移动”就先不发送：它会等你下次发送文件夹。',
   'move.share': '移动并分享',
   'move.only': '只移动',
+  'fh.title': '引用和交接',
+  'fh.refs': '引用',
+  'fh.role.memory': '记忆',
+  'fh.role.specification': '规格',
+  'fh.role.design_system': '设计系统',
+  'fh.role.implementation': '实现',
+  'fh.role.validation': '验证',
+  'fh.role.reference': '参考',
+  'fh.state.trashed': '在回收站里',
+  'fh.state.missing': '已不在作品库里',
+  'fh.checkpoint': '交接检查点，记录于{time}',
+  'fh.next': '下一个测试',
+  'fh.decisions': '决定',
+  'fh.questions': '未解决的问题',
+  'fh.none': '没有记录。',
+  'fh.sources': '按现在的样子打开（不固定版本）',
+  'fh.noSources': '没有选来源。',
+  'fh.notRef': '已不是引用',
+  'fh.unavailable': '不可用',
+  'fh.since.changed': '记录此检查点后已改动',
+  'fh.since.unchanged': '记录此检查点后未改动',
+  'fh.since.unknown': '无法得知是否改动',
+  'fh.hint': '它只记录写下的内容，不表示有人打开或读过这些来源。未改动仅指文件路径、大小和修改时间相同；没有比较文件内容。',
+  'fh.copy': '复制交接摘要',
+  'fh.copied': '交接摘要已复制。',
+  'fh.copyFailed': '没能复制交接摘要。',
 } as const;
 
 export type FolderShareKey = keyof typeof FOLDER_SHARE_ZH;
@@ -338,4 +364,30 @@ export const FOLDER_SHARE_EN: Record<FolderShareKey, string> = {
   'move.site.only': 'Move only sends nothing yet: it waits until you send the folder.',
   'move.share': 'Move and share',
   'move.only': 'Move only',
+  'fh.title': 'References & handoff',
+  'fh.refs': 'References',
+  'fh.role.memory': 'Memory',
+  'fh.role.specification': 'Specification',
+  'fh.role.design_system': 'Design system',
+  'fh.role.implementation': 'Implementation',
+  'fh.role.validation': 'Validation',
+  'fh.role.reference': 'Reference',
+  'fh.state.trashed': 'In the trash',
+  'fh.state.missing': 'No longer in the library',
+  'fh.checkpoint': 'Handoff checkpoint, recorded {time}',
+  'fh.next': 'Next test',
+  'fh.decisions': 'Decisions',
+  'fh.questions': 'Open questions',
+  'fh.none': 'None recorded.',
+  'fh.sources': 'Open these as they are now (no revision is pinned)',
+  'fh.noSources': 'No sources selected.',
+  'fh.notRef': 'No longer a reference',
+  'fh.unavailable': 'Not available',
+  'fh.since.changed': 'Changed since this checkpoint was recorded',
+  'fh.since.unchanged': 'Unchanged since this checkpoint was recorded',
+  'fh.since.unknown': 'Not known whether it changed since',
+  'fh.hint': 'It records what was written, not that anyone opened or read these sources. Unchanged means the same file paths, sizes and modification times; contents were not compared.',
+  'fh.copy': 'Copy handoff summary',
+  'fh.copied': 'Handoff summary copied.',
+  'fh.copyFailed': 'Couldn’t copy the handoff summary.',
 };

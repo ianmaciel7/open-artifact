@@ -80,8 +80,11 @@ An artifact of a type not installed here, or larger than 200 MB, is listed as no
 ## Cost on the site
 
 The daemon asks the site about an artifact only when something says it changed (an event, an edit here, Sync now, a
-reconnect) and otherwise at most every 10 minutes, instead of reading each artifact's manifest every 30 seconds. The
-offline copy reads the site's list of your artifacts once per pass. These keep a free-plan site's D1 and Workers use
+reconnect) and otherwise once an hour, instead of reading each artifact's manifest every 30 seconds. While the site's
+event stream is down, nothing says that an artifact changed there, so an artifact with nothing to send is asked every
+10 minutes instead, still not every 30 seconds; when the stream is back, every artifact is asked once. A sync that
+failed is tried again after its own wait (longer after each failure, or as long as the site says when its quota is
+spent), and the 30-second rescan does not cut that wait short. The offline copy reads the site's list of your artifacts once per pass. These keep a free-plan site's D1 and Workers use
 low; the [costs](hosting-cloudflare.md#costs) of a site are otherwise as before.
 
 ## Settings and commands
@@ -97,7 +100,8 @@ low; the [costs](hosting-cloudflare.md#costs) of a site are otherwise as before.
 | `open-artifacts remote status [--json]` | Per site: reachable, the quota pause, the offline copy (copies, deletes waiting, artifacts not copied), and per artifact what is pending and the conflicting copies. |
 
 Environment variables, for tests and unusual set-ups: `OPEN_ARTIFACTS_LINK_HOST_CHECK_MS` (how often an artifact
-nobody changed is checked on the site, default 3600000), `OPEN_ARTIFACTS_LINK_MIRROR_MS` (the offline copy's pass,
+nobody changed is checked on the site, default 3600000), `OPEN_ARTIFACTS_LINK_STREAM_DOWN_CHECK_MS` (the same while
+the site's event stream is down, default 600000), `OPEN_ARTIFACTS_LINK_MIRROR_MS` (the offline copy's pass,
 default 3600000), `OPEN_ARTIFACTS_MIRROR_MAX_BYTES` (the largest artifact copied, default 209715200).
 
 ## Install and update

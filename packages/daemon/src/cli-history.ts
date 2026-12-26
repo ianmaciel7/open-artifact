@@ -15,7 +15,7 @@ import * as nodeFs from 'node:fs';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { textOf, type StoredVersion } from '@openartifactsai/server-sdk/history';
-import { catchUpPage, pageHistory, restorePage, type PageReadFs, type RestoreFs } from './page-history.ts';
+import { catchUpPage, pageHistory, pageVersionBytesMatch, restorePage, type PageReadFs, type RestoreFs } from './page-history.ts';
 
 export const HISTORY_USAGE = 'history <page folder> [--all] [--json] | show <n> <path> | restore <n> [path…]';
 
@@ -89,6 +89,7 @@ export function historyCommand(args: string[], fs: RestoreFs & PageReadFs = node
       const sha = history.stateAt(n)?.get(paths[0]!);
       if (!sha) return fail(`${paths[0]} did not exist after version ${n}.`);
       const bytes = history.read(sha);
+      if (bytes && !pageVersionBytesMatch(bytes, sha)) return fail(`Version ${n} has corrupt content for ${paths[0]}; nothing was shown.`);
       const text = bytes ? textOf(bytes) : undefined;
       if (typeof text !== 'string') return fail(`${paths[0]} is not text (or no longer kept).`);
       return { code: 0, out: text, ...(behind ? { warning: behind } : {}) };

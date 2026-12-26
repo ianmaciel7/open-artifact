@@ -479,6 +479,12 @@ export class RuntimeManager {
 
   /** At start: registers the daemon's own runtime folder, when it runs from one. */
   start(): void {
+    const dir = this.options.own?.dir;
+    const declared = dir ? runtimeInfo(dir)?.version : null;
+    if (declared && compareVersions(declared, this.options.version) > 0) {
+      this.options.log(`runtime: installed ${declared} reports ${this.options.version}; not registering or switching back to this label`);
+      return;
+    }
     if (this.options.own?.dir) this.register({ dir: this.options.own.dir, version: this.options.own.version, harness: 'daemon' });
   }
 
@@ -558,7 +564,9 @@ export class RuntimeManager {
     const required = this.connectedProtocols();
     const usable = runtimeCandidates(home).filter((c) => required.every((range) => rangesMeet(c.protocols, range)));
     const best = rankRuntimes(usable, { protocols: { min: 1, max: Number.MAX_SAFE_INTEGER }, pin: readRuntimePin(home) })[0];
-    return best && compareVersions(best.version, this.options.version) > 0 ? best : null;
+    const declared = this.options.own?.dir ? runtimeInfo(this.options.own.dir)?.version : null;
+    const floor = declared && compareVersions(declared, this.options.version) > 0 ? declared : this.options.version;
+    return best && compareVersions(best.version, floor) > 0 ? best : null;
   }
 
   /** `runtime.status`. */

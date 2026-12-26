@@ -122,6 +122,31 @@ describe('a card or row: its handlers', () => {
     assert.deepEqual(said, ['open']);
   });
 
+  it('opens only once while Space is held, suppresses repeated defaults, and accepts a new press', () => {
+    const { said, element } = made();
+    const key = (repeat: boolean) => {
+      const event = { key: ' ', ctrlKey: false, metaKey: false, altKey: false, repeat, prevented: false, preventDefault() { event.prevented = true; } };
+      element.props.onKeyDown!(event);
+      assert.equal(event.prevented, true);
+    };
+    key(false);
+    key(true);
+    key(true);
+    assert.deepEqual(said, ['open']);
+    key(false);
+    assert.deepEqual(said, ['open', 'open']);
+  });
+
+  it('suppresses Space defaults but never opens a disabled link, including repeats', () => {
+    const { said, element } = made({ disabled: true });
+    for (const repeat of [false, true, true]) {
+      const event = { key: ' ', ctrlKey: false, metaKey: false, altKey: false, repeat, prevented: false, preventDefault() { event.prevented = true; } };
+      element.props.onKeyDown!(event);
+      assert.equal(event.prevented, true);
+    }
+    assert.deepEqual(said, []);
+  });
+
   it('does not open on Space while one is opening', () => {
     const { said, element } = made({ disabled: true });
     element.props.onKeyDown!({ key: ' ', ctrlKey: false, metaKey: false, altKey: false, preventDefault() {} });
