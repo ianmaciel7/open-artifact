@@ -8,12 +8,43 @@
  */
 
 import { normalizeCanvas, type Canvas } from '@openartifactsai/design-core';
-import { useCapability, type FileListing, type HistoryCapability } from '@openartifactsai/runtime';
+import { ArtifactError, useCapability, type FileListing, type HistoryCapability } from '@openartifactsai/runtime';
 import { toast } from '@openartifactsai/ui';
 import { createHistory } from '@openartifactsai/editor-kit';
 import { useDocument } from '../state/document.ts';
 import { artifactPath } from './session.ts';
 import { settle } from './sync.ts';
+
+const SHA256_HEX = /^[0-9a-f]{64}$/i;
+
+function cloneListing(files: FileListing): FileListing {
+  const copy: FileListing = {};
+  for (const [path, entry] of Object.entries(files)) {
+    copy[path] = { ...entry };
+  }
+  return copy;
+}
+
+function sameListing(a: FileListing, b: FileListing): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    const entryA = a[key];
+    const entryB = b[key];
+    if (!entryA || !entryB) return false;
+    if (typeof entryA.sha256 !== 'string' || typeof entryB.sha256 !== 'string') return false;
+    if (entryA.sha256.toLowerCase() !== entryB.sha256.toLowerCase() || entryA.size !== entryB.size) return false;
+  }
+  return true;
+}
+
+async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (typeof subtle?.digest !== 'function') throw new ArtifactError('unavailable', 'The browser cannot verify version file bytes.');
+  const digest = new Uint8Array(await subtle.digest('SHA-256', bytes));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
 /** A version loaded for preview. */
 export interface VersionPreview {
@@ -24,6 +55,8 @@ export interface VersionPreview {
   /** The same of what its artboards draw with: styles, fonts, pictures (`parts`: and one another). */
   assets: string;
   parts: string;
+  /** Exact file listing (path -> sha256/size) verified when this preview was loaded. */
+  files: FileListing;
   /** Artboard sources by project path. */
   boards: Record<string, string>;
 }
@@ -58,7 +91,23 @@ async function readVersion(history: HistoryCapability, n: number, files: FileLis
     boards[path] = texts[i]!;
   });
   const drawn = Object.entries(files).filter(([path]) => path.startsWith('project/') && path !== 'project/canvas.json');
-  return { n, state: JSON.stringify(files), assets: JSON.stringify(drawn.filter(([path]) => !path.endsWith('.dc.html'))), parts: JSON.stringify(drawn), canvas, boards };
+  return {
+    n,
+    state: JSON.stringify(files),
+    assets: JSON.stringify(drawn.filter(([path]) => !path.endsWith('.dc.html'))),
+    parts: JSON.stringify(drawn),
+    files: cloneListing(files),
+    canvas,
+    boards,
+  };
+}
+
+function verifiedListingFor(n: number): FileListing | undefined {
+  const state = useHistory.getState();
+  if (state.preview?.n === n) return state.preview.files;
+  if (state.compared?.after.n === n) return state.compared.after.preview.files;
+  if (state.compared?.before.n === n) return state.compared.before.preview.files;
+  return undefined;
 }
 
 /** The history store. */
@@ -78,13 +127,43 @@ export async function startHistory(): Promise<void> {
 }
 
 /**
- * Reads an artboard's source as version `n` left it (`<dc-import>`). One that version did not have is an error, as it
- * was then: the current file never stands in for it.
+ * Reads an artboard's source as version `n` left it (`<dc-import>`), bound to
+ * that preview's verified file listing and SHA-256 digest so files from
+ * different revisions can never mix. One that version did not have is an error,
+ * as it was then: the current file never stands in for it.
  */
-export async function versionSource(n: number, path: string): Promise<string> {
+export async function versionSource(n: number, path: string, expected?: FileListing): Promise<string> {
   const history = historyCapability();
   if (!history) throw new Error('The version history is not available.');
-  return history.read(n, artifactPath(path));
+  if (typeof history.readBytes !== 'function') {
+    throw new ArtifactError('unavailable', 'The version history cannot verify file bytes.');
+  }
+  const fullPath = artifactPath(path);
+  const expectedFiles = expected ? cloneListing(expected) : (verifiedListingFor(n) ?? cloneListing(await history.files(n)));
+  const entry = expectedFiles[fullPath];
+  if (!entry) throw new ArtifactError('not_found', `${path} did not exist in version ${n}.`);
+  if (typeof entry.sha256 !== 'string' || !SHA256_HEX.test(entry.sha256) || typeof entry.size !== 'number' || !Number.isInteger(entry.size) || entry.size < 0) {
+    throw new ArtifactError('conflict', `${path} in version ${n} has no verified digest.`);
+  }
+  const expectedSha = entry.sha256.toLowerCase();
+  const raw = await history.readBytes(n, fullPath);
+  const bytes = new Uint8Array(raw);
+  if (bytes.byteLength !== entry.size) {
+    throw new ArtifactError('conflict', `${path} changed while version ${n} was open.`);
+  }
+  const actualSha = await sha256Hex(bytes);
+  if (actualSha !== expectedSha) {
+    throw new ArtifactError('conflict', `${path} changed while version ${n} was open.`, [{ path: fullPath, expected: expectedSha, actual: actualSha }]);
+  }
+  const currentFiles = await history.files(n);
+  if (!sameListing(expectedFiles, currentFiles)) {
+    throw new ArtifactError('conflict', `Version ${n} changed while reading ${path}.`);
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new ArtifactError('unavailable', `${path} in version ${n} is not valid UTF-8.`);
+  }
 }
 
 /**
