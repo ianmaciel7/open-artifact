@@ -700,6 +700,34 @@ describe('rewire session hydration', () => {
     assert.equal(shell.button()?.shown, true, 'the current session still names the panel');
   });
 
+  for (const kind of ['matching', 'mismatched', 'http-error'] as const) {
+    it(`keeps a later files revision while a ${kind} type rewire read settles`, async () => {
+      const { shell, pending } = await deferredShell();
+      shell.event({ t: 'rewired', brokerGen: 4, caps: [], reason: 'type' });
+      await shell.until(() => pending.length === 1, 'the session read');
+      shell.event({ t: 'files', ver: 'v3', paths: ['index.html'] });
+      await shell.until(() => shell.frame.src.endsWith('/v3/'), 'the later files revision');
+      pending[0]!(kind === 'http-error' ? json({}, 503) : json({ ...shell.session, brokerGen: kind === 'matching' ? 4 : 3, ver: 'v2' }));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.ok(shell.frame.src.endsWith('/v3/'), 'the later files revision must not be replaced by a session snapshot or fallback');
+      shell.event({ t: 'rewired', brokerGen: 5, caps: [], reason: 'type' });
+      await shell.until(() => pending.length === 2, 'the next type rewire');
+      pending[1]!(json({ ...shell.session, brokerGen: 5, ver: 'v5' }));
+      await shell.until(() => shell.frame.src.endsWith('/v5/'), 'the next valid type revision');
+    });
+  }
+
+  it('uses the current page revision on a failed type refresh even if the old session was from an earlier revision', async () => {
+    const { shell, pending } = await deferredShell();
+    shell.event({ t: 'files', ver: 'v3', paths: ['index.html'] });
+    await shell.until(() => shell.frame.src.endsWith('/v3/'), 'the current page revision');
+    shell.event({ t: 'rewired', brokerGen: 4, caps: [], reason: 'type' });
+    await shell.until(() => pending.length === 1, 'the refresh');
+    pending[0]!(json({}, 503));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.ok(shell.frame.src.endsWith('/v3/'), 'failure keeps the page revision, not the earlier cached session revision');
+  });
+
   it('does not adopt a mismatched generation and accepts the next matching session', async () => {
     const { shell, pending } = await deferredShell();
     const original = shell.frame.src;
