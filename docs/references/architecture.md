@@ -1253,7 +1253,14 @@ at a file that exists in this repository.
   `shell.html` says "Loading the page…" (the Shell's cover is gone at the first report, before the page). Pictures go to
   `<root>/_agent/snapshots/`, which is never served, archived, duplicated, synced or counted as content.
   A hosted site takes no pictures; its MCP answers `snapshot` with an address (`core/mcp/tools.ts`, `#snapshotLink`: a
-  page token with `s: 1`). For a `page` artifact both frame engines place that token as `snapshotViewer()` (`core.ts`):
+  page token with `s: 1`). One picture is still made there, by a person's page: a design's `snapshot` with `board`
+  alone goes to the type server (`pagePicture` in `type-server/src/server.ts`), which sends the `boardPicture` event to
+  one client (the owner's before an editor's, the one used last) and waits 20 s for a PNG on
+  `_api/design/board-picture` (only that client, only while waited for; `EDIT_WRITES` in `runtime/roles.ts`). The editor
+  answers through `artifact.onBoardPicture` / `answerBoardPicture` (`session.stores.boardPicture`; under the Shell they
+  travel the broker as `BROKERED_EVENTS.artifact.onBoardPicture` and the `answerBoardPicture` method, granted with
+  `config.boardPicture`), drawing with its export (`design-editor/src/services/agent-picture.ts`). `toolCallContent`
+  (`protocol/src/mcp.ts`) returns the bytes as an MCP image block. For a `page` artifact both frame engines place that token as `snapshotViewer()` (`core.ts`):
   a made-up guest at `view`, a closed list of reads (`SITE_SNAPSHOT_READS`), no event stream (`session.events: false`),
   on a page host whose name covers the token's expiry (`snapshotHostOpaque`, `packages/host/src/core/page-host.ts`)
   and that is forgotten rather than worked out again. Whoever asked must still be an owner or editor on every request.

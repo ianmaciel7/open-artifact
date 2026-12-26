@@ -105,6 +105,7 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./landing   # 放
 | 校验 | `Artifact {action: "call", url, name: "check"}` | `open-artifacts check <root>` |
 | 查看选中项 | `Artifact {action: "call", url, name: "context"}` | `open-artifacts context <root>` |
 | 按元素读取画板 | `Artifact {action: "call", url, name: "inspect", args: {board: "Main.dc.html"}}`：返回画板的元素树，每个元素带有地址（与 `context` 给出的选中项地址相同）、标签、种类、文字、class 和写在元素上的样式。在装有 Chrome 的本机上会先绘制画板（`measured: true`）：每个元素有以画板像素计的 `box`，`args.element`（一个地址）还会返回该元素的计算样式。托管服务器或没有 Chrome 的电脑只返回元素树，并以 `measured: false` 说明原因。 | 无（仅 Artifact 工具） |
+| 在站点上获取单个画板的图片 | 在托管站点上调用 `Artifact {action: "call", url, name: "snapshot", args: {board: "Main.dc.html"}}`：服务器不运行浏览器，所以由所有者（否则是编辑者）已打开的页面按 PNG 导出的方式画出该画板，Agent 得到图片（`drawn_by: "page"`）。该页面上什么都不会改变。没有这样的页面打开时调用被拒绝（`not_open`）。不带 `board` 时站点返回只读地址而不是图片。 |
 
 ### Agent 关键规则
 1. 设计前先检查是否已有可复用的 `design-system`；如果它包含组件包（`window.<Ns>`），必须挂载其真实组件而不要手写仿制品，并将其文件复制到 `project/ds/<folder>/`。
