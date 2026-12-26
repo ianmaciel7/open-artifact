@@ -272,7 +272,12 @@ export class ChatWakes {
     const body = JSON.stringify({ eventId, name: CHAT_WAKE_EVENT, timestamp: row.sent_at, data: { url: artifactUrl(row.artifact_id), message_id: row.message_id }, cursor: null });
     const outcome = await signedPost(hook.deps, sub.url, secret, eventId, sub.id, body, this.#now());
     if (outcome.ok) return 'ok';
-    if (outcome.status === 410) await driver.run('DELETE FROM artifact_chat_wake_subscriptions WHERE id = ?', [sub.id]);
+    // The subscription id is stable across renewal and unsubscribe/re-subscribe at the same URL.
+    // A delayed 410 must only retire the generation whose encrypted secret was captured for this POST.
+    if (outcome.status === 410) await driver.run(
+      'DELETE FROM artifact_chat_wake_subscriptions WHERE id = ? AND token_id = ? AND secret_enc = ?',
+      [sub.id, sub.token_id, sub.secret_enc],
+    );
     const status = outcome.status;
     return status === undefined ? { retry: true, reason: 'network' } : { retry: status === 408 || status === 429 || status >= 500, reason: `http_${status}` };
   }
