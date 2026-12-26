@@ -159,8 +159,7 @@ export function sendError(res: ServerResponse, error: unknown): void {
     sendJson(res, error.status, { code: error.code, message: error.message, ...(error.extra ?? {}) });
     return;
   }
-  const message = error instanceof Error ? error.message : String(error);
-  sendJson(res, 500, { code: 'unavailable', message });
+  sendJson(res, 500, { code: 'unavailable', message: 'internal error' });
 }
 
 /** True when the Host header names this machine (blocks DNS-rebinding pages). */

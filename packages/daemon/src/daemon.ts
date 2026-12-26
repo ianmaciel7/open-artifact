@@ -53,6 +53,7 @@ import {
   artifactUrl,
   askRequestText,
   errorBody,
+  httpErrorBody,
   shellComputer,
   shellPath,
   taskMessage,
@@ -3560,7 +3561,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       try {
         return await this.typeApi(req, res, name.slice('type.'.length), url);
       } catch (error) {
-        if (!res.headersSent) sendJson(res, statusOf(error), errorBody(error));
+        if (!res.headersSent) sendJson(res, statusOf(error), httpErrorBody(error));
         return;
       }
     }
@@ -3574,7 +3575,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     try {
       await this.libraryCall(req, res, name, url, get);
     } catch (error) {
-      if (!res.headersSent) sendJson(res, statusOf(error), errorBody(error));
+      if (!res.headersSent) sendJson(res, statusOf(error), httpErrorBody(error));
     }
   }
 
