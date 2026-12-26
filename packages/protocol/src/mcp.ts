@@ -89,12 +89,25 @@ export function mcpError(code: number, message: string, id: string | number | nu
   return { jsonrpc: '2.0', id, error: { code, message, ...(data === undefined ? {} : { data }) } };
 }
 
-/** A tool result as `tools/call` answers it: the result as JSON text, then each waiting message as its own text. */
+/** A picture in a tool result (`image: {contentType, base64}`), or `null`. */
+function resultImage(value: unknown): { mimeType: string; data: string } | null {
+  if (!value || typeof value !== 'object') return null;
+  const { contentType, base64 } = value as { contentType?: unknown; base64?: unknown };
+  return typeof contentType === 'string' && /^image\/(png|jpeg|webp)$/.test(contentType) && typeof base64 === 'string' && base64.length > 0 ? { mimeType: contentType, data: base64 } : null;
+}
+
+/**
+ * A tool result as `tools/call` answers it: the result as JSON text, then each waiting message as its own text. A
+ * result's `image` (`{contentType, base64}`) goes out as an MCP image block after the text, which then names only its
+ * type: the bytes are not sent twice.
+ */
 export function toolCallContent(result: ToolCallResult | null | undefined, structured = false): Record<string, unknown> {
   const isError = !!result?.error && Object.keys(result).filter((k) => k !== 'messages').length === 1;
-  const { messages, ...rest } = result ?? {};
-  const content = [{ type: 'text', text: JSON.stringify(rest, null, 2) }];
-  for (const text of messages ?? []) content.push({ type: 'text', text });
+  const { messages, ...all } = result ?? {};
+  const image = isError ? null : resultImage((all as Record<string, unknown>).image);
+  const rest = image ? { ...all, image: { contentType: image.mimeType, in: 'the image block after this text' } } : all;
+  const content: Record<string, unknown>[] = [{ type: 'text', text: JSON.stringify(rest, null, 2) }];
+  if (image) content.push({ type: 'image', data: image.data, mimeType: image.mimeType });
   return { content, isError, ...(structured && !isError ? { structuredContent: rest } : {}) };
 }
 

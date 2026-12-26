@@ -292,6 +292,25 @@ export const SNAPSHOT_LINK_ACTION: McpTypeAction = {
   },
 };
 
+/** What `snapshot` adds for a design here, said in the matrix too. */
+export const SNAPSHOT_BOARD_NOTE = 'A design: with `board`, a page the owner or an editor has open draws that artboard, and the PNG comes back as an image (`not_open` when no such page is open).';
+
+/**
+ * {@link SNAPSHOT_LINK_ACTION} as a design lists it: with `board`, one artboard as a PNG, drawn by a page the person has
+ * open (the type server's `pagePicture`), since the host runs no browser.
+ */
+export const SNAPSHOT_DESIGN_ACTION: McpTypeAction = {
+  ...SNAPSHOT_LINK_ACTION,
+  title: `${SNAPSHOT_LINK_ACTION.title}. With args.board (one artboard's path under project/): a PNG of that artboard instead, drawn by a page the owner or an editor has open now, returned as an image; refused with not_open when no such page is open`,
+  schema: {
+    ...SNAPSHOT_LINK_ACTION.schema,
+    properties: {
+      ...(SNAPSHOT_LINK_ACTION.schema as { properties: Record<string, unknown> }).properties,
+      board: { type: 'string', description: 'The path of one artboard under project/ (Main.dc.html): the answer is its picture, not an address. Leave width, height and scheme out with it.' },
+    },
+  },
+};
+
 /** {@link SNAPSHOT_LINK_ACTION} as a `page` artifact lists it: who gets an address, and what it shows (`maySnapshotPage`). */
 export const SNAPSHOT_PAGE_ACTION: McpTypeAction = {
   ...SNAPSHOT_LINK_ACTION,
@@ -748,7 +767,7 @@ export class HostTools {
   #actions(type: McpTypeInfo): McpTypeAction[] {
     const own = type.actions.filter((a) => a.name !== SNAPSHOT_LINK_ACTION.name);
     if (!this.#s.types.get(type.id)) return own;
-    return [...own, type.id === PAGE_TYPE ? SNAPSHOT_PAGE_ACTION : SNAPSHOT_LINK_ACTION];
+    return [...own, type.id === PAGE_TYPE ? SNAPSHOT_PAGE_ACTION : type.id === 'design' ? SNAPSHOT_DESIGN_ACTION : SNAPSHOT_LINK_ACTION];
   }
 
   #typeSummary(t: McpTypeInfo): Record<string, unknown> {
@@ -1823,6 +1842,14 @@ export class HostTools {
     const effect = found?.effect ?? 'write';
     const { artifact, role } = effect === 'read' ? await this.#reach(args.url, 'viewer', 'artifacts.read', `run ${name}`) : await this.#reach(args.url, 'editor', 'artifacts.write', `run ${name}`);
     if (name === SNAPSHOT_LINK_ACTION.name) {
+      // One artboard of a design: a page the person has open draws it (the type server asks it); nothing else changes.
+      if (artifact.type === 'design' && type && given.board !== undefined) {
+        const problem = checkArgs(name, { type: 'object', properties: { board: { type: 'string' } }, additionalProperties: false }, given);
+        if (problem) throw invalid(`${problem} With board, snapshot takes board alone.`);
+        const picture = await this.#action(artifact, name, given);
+        await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: artifact.id, action: 'mcp.snapshot_board', detail: { via: 'mcp', board: given.board } });
+        return { url: artifactUrl(artifact.id), ...picture };
+      }
       const problem = checkArgs(name, SNAPSHOT_LINK_ACTION.schema, given);
       if (problem) throw invalid(problem);
       return this.#snapshotLink(artifact, role, given);

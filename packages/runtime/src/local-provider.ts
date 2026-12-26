@@ -316,6 +316,15 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
           systemCopy: (namespace: string, action: 'sync' | 'status', sourceToken?: string) =>
             json<import('./capabilities.ts').SystemCopyStatus>(API.systemCopy, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ namespace, action, ...(sourceToken ? { sourceToken } : {}) }) }),
         } : {}),
+        ...(stores?.boardPicture ? {
+          boardPictures: {
+            onRequest: (listener: (request: { n: number; board: string }) => void) => subscribe('boardPicture', listener),
+            answer: async (n: number, picture: Blob | { error: string }): Promise<void> => {
+              const failed = picture instanceof Blob ? null : picture.error.slice(0, 300);
+              await json<unknown>(API.boardPicture, { method: 'POST', ...(failed === null ? { headers: { 'content-type': 'image/png' }, body: picture as Blob } : {}) }, { n: String(n), client, ...(failed === null ? {} : { error: failed }) });
+            },
+          },
+        } : {}),
         title: async () => (await json<SessionResponse>(API.session)).artifact.title,
         list: async () => (await json<FilesResponse>(API.files)).files,
         readText: async (path) => new TextDecoder().decode(await readBytes(path)),

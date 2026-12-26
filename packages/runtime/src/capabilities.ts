@@ -191,6 +191,14 @@ export interface ArtifactCapability {
    * or its changes differ from the ones that status counted.
    */
   systemCopy?(namespace: string, action: 'status' | 'sync', sourceToken?: string): Promise<SystemCopyStatus>;
+  /**
+   * A design's owner and editors: the agent may ask this page to draw an artboard (where the server runs no browser).
+   * `onRequest` hears each request; `answer` sends its PNG back, or why it could not be drawn.
+   */
+  boardPictures?: {
+    onRequest(listener: (request: { n: number; board: string }) => void): () => void;
+    answer(n: number, picture: Blob | { error: string }): Promise<void>;
+  };
   /** Stable artifact id. */
   readonly id: string;
   /** Current title as recorded by the host. */
