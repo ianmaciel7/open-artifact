@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
@@ -179,7 +179,6 @@ describe('design system copy (Theme tab Sync)', () => {
     assert.equal(await copied('tokens.css'), ':root{--color:old}');
   });
 
-
   it('refuses an incomplete comparison without changing files or their provenance', async () => {
     // Both the copy and its source are local fictitious folders. Test a nested directory
     // so the traversal must carry the same limit through recursive calls.
@@ -204,6 +203,32 @@ describe('design system copy (Theme tab Sync)', () => {
       }
     } finally {
       await rm(extra, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses oversized files on either side without copying other changes or stamping the record', async () => {
+    const tooLarge = 64 * 1024 * 1024 + 1;
+    const copyFile = join(root, 'project', 'ds', 'acme', 'oversized.bin');
+    const sourceFile = join(acme, 'project', 'oversized.bin');
+    const before = await canvasJson();
+    try {
+      for (const side of ['copy', 'source'] as const) {
+        await writeFile(copyFile, '');
+        await writeFile(sourceFile, '');
+        await truncate(side === 'copy' ? copyFile : sourceFile, tooLarge);
+        for (const check of [true, false]) {
+          assert.throws(
+            () => syncSystems(root, 'design', { namespace: 'acme', check }),
+            new RegExp(`Design system ${side} file oversized\\.bin is larger than 64 MiB`),
+          );
+          assert.equal(await canvasJson(), before, 'the record is not stamped');
+          assert.equal(await copied(), '{"color":"old"}', 'other changed files must not be copied');
+          assert.equal(await copied('tokens.css'), ':root{--color:old}');
+        }
+      }
+    } finally {
+      await rm(copyFile, { force: true });
+      await rm(sourceFile, { force: true });
     }
   });
 

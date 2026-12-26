@@ -247,7 +247,10 @@ function compare(project: string, root: string, record: SystemRecord, from?: str
     files.push(rel);
     const a = statSync(mine);
     const b = statSync(theirs);
-    if (a.size > MAX_FILE_BYTES || b.size > MAX_FILE_BYTES) continue;
+    // A partial comparison could copy other files or stamp the record while missing changes or invalid JSON.
+    if (a.size > MAX_FILE_BYTES || b.size > MAX_FILE_BYTES) {
+      throw new Error(`Design system ${a.size > MAX_FILE_BYTES ? 'copy' : 'source'} file ${rel} is larger than ${MAX_FILE_BYTES / (1024 * 1024)} MiB; sync stopped before copying or stamping anything.`);
+    }
     const source = readFileSync(theirs);
     if (a.size === source.length && readFileSync(mine).equals(source)) continue;
     diff.changed.push(rel);
