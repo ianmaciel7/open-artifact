@@ -51,7 +51,8 @@ for (const kind of kinds) {
       fake.script({ text: ['Hel', 'lo', ' there'], chunkDelayMs: 5, usage: { input: 12, output: 3 } });
       const deltas: string[] = [];
       const result = await source(kind).round(request(), (d) => deltas.push(d), new AbortController().signal);
-      assert.deepEqual(deltas, ['Hel', 'lo', ' there']);
+      // (Empty deltas only say the source is alive: the contract of `round`.)
+      assert.deepEqual(deltas.filter(Boolean), ['Hel', 'lo', ' there']);
       assert.equal(result.text, 'Hello there');
       assert.equal(result.stop, 'end');
       assert.deepEqual(result.usage, { input: 12, output: 3 });
@@ -167,7 +168,7 @@ for (const kind of kinds) {
       const deltas: string[] = [];
       const failure = await failureOf(source(kind).round(request(), (d) => deltas.push(d), new AbortController().signal));
       assert.equal(failure.code, 'upstream_error');
-      assert.deepEqual(deltas, ['one ']);
+      assert.deepEqual(deltas.filter(Boolean), ['one ']);
     });
 
     test('cancel mid-stream aborts the request', async () => {
@@ -269,4 +270,95 @@ test('the fake answers CORS preflights and model lists', async () => {
   assert.equal(preflight.headers.get('access-control-allow-headers'), 'authorization,content-type');
   const list = (await (await fetch(`${fake.url}/v1/models`)).json()) as { data: Array<{ id: string }> };
   assert.deepEqual(list.data.map((m) => m.id), fake.models);
+});
+
+// A Claude source that thinks before it writes sends no text for a while: only `ping` events and the thinking block's
+// own events (its text is not streamed by default). The idle deadline must count those as life, or a healthy call is
+// cut with "The model source stopped sending." (the harness audit of 2026-12-26).
+describe('anthropic: thinking before the first text', () => {
+  const sseFrame = (event: string, data: unknown): string => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** A Messages endpoint whose reply sends `quiet` (a list of gaps in ms, a ping after each), then `text` if given. */
+  async function thinkingServer(quiet: number[], text: string | null): Promise<{ baseUrl: string; close(): Promise<void> }> {
+    const { createServer } = await import('node:http');
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on('end', async () => {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        const message = { id: 'msg_think', type: 'message', role: 'assistant', model: 'fake-default', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0 } };
+        res.write(sseFrame('message_start', { type: 'message_start', message }));
+        res.write(sseFrame('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } }));
+        for (const gap of quiet) {
+          await wait(gap);
+          if (res.destroyed) return;
+          res.write(sseFrame('ping', { type: 'ping' }));
+        }
+        if (text === null) return; // Goes silent for good: the socket stays open.
+        res.write(sseFrame('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig' } }));
+        res.write(sseFrame('content_block_stop', { type: 'content_block_stop', index: 0 }));
+        res.write(sseFrame('content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }));
+        res.write(sseFrame('content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text } }));
+        res.write(sseFrame('content_block_stop', { type: 'content_block_stop', index: 1 }));
+        res.write(sseFrame('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }));
+        res.end(sseFrame('message_stop', { type: 'message_stop' }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    return {
+      baseUrl: `http://127.0.0.1:${port}`,
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        }),
+    };
+  }
+
+  const rounds = (baseUrl: string, idleMs: number) =>
+    runRounds({
+      provider: createKeyProvider('anthropic', { baseUrl, apiKey: 'test-key', models }),
+      system: 'framing',
+      turns: [{ role: 'user', content: 'Think, then say hello.' }],
+      model: 'fake-default',
+      maxOutputTokens: 1000,
+      onDelta: () => {},
+      signal: new AbortController().signal,
+      idleMs,
+    });
+
+  test('silence longer than the idle limit is fine while the source keeps sending events', async () => {
+    // The rule, over generated schedules: whatever the gaps, as long as each is under the idle limit the answer comes,
+    // even when they add up to several times the limit.
+    const seed = Number(process.env.OA_TEST_SEED) || Date.now() % 1_000_000;
+    console.log(`thinking schedules seed: ${seed}`);
+    let state = seed;
+    const random = (): number => (state = (state * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648;
+    const idleMs = 400;
+    for (let run = 0; run < 4; run++) {
+      const quiet = Array.from({ length: 6 + Math.floor(random() * 6) }, () => 60 + Math.floor(random() * 120));
+      const total = quiet.reduce((a, b) => a + b, 0);
+      assert.ok(total > idleMs, 'the schedule outlasts the idle limit');
+      const server = await thinkingServer(quiet, 'Hello.');
+      try {
+        const result = await rounds(server.baseUrl, idleMs);
+        assert.equal(result.text, 'Hello.', `seed ${seed}, run ${run}, gaps ${quiet.join(',')}`);
+        assert.equal(result.truncated, false);
+      } finally {
+        await server.close();
+      }
+    }
+  });
+
+  test('a source that really goes silent still fails idle', async () => {
+    const server = await thinkingServer([20, 20], null);
+    try {
+      const failure = await failureOf(rounds(server.baseUrl, 150));
+      assert.equal(failure.code, 'upstream_error');
+      assert.match(failure.message, /stopped sending/);
+    } finally {
+      await server.close();
+    }
+  });
 });
