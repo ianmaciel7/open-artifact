@@ -163,7 +163,8 @@ export function swatchValue(color: SystemColor, conflicting?: ReadonlySet<string
 }
 
 /**
- * The color tokens two installed systems declare differently (any theme). Each
+ * The color tokens installed systems declare differently (any theme), including
+ * names also used by spacing or radius. Each
  * copy's `tokens.css` declares its variables on `:root` with no namespace, so
  * an artboard that links both resolves `var(--<token>)` to the copy linked
  * last, whichever system the swatch came from: a swatch of such a token
@@ -180,6 +181,12 @@ export function conflictingTokens(systems: readonly InstalledSystem[]): Set<stri
       const earlier = seen.get(color.name);
       if (earlier === undefined) seen.set(color.name, signature);
       else if (earlier !== signature) out.add(color.name);
+    }
+  }
+  // Spacing and radius also declare unscoped CSS custom properties.
+  for (const system of systems) {
+    for (const token of [...system.spacing, ...system.radius]) {
+      if (seen.has(token.name)) out.add(token.name);
     }
   }
   return out;
