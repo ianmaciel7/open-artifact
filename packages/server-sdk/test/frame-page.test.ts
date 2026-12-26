@@ -219,10 +219,41 @@ describe('frame-host page mode', () => {
     assert.equal(caps.key, 'page');
     for (const cap of ['artifact', 'permissions', 'db', 'assets']) assert.ok(caps.grants.includes(cap), cap);
     for (const cap of ['room', 'user', 'comments']) assert.ok(!caps.grants.includes(cap), `${cap} is not granted`);
+    assert.equal(caps.comments.available, false, '`comments: false`');
     assert.equal(caps.stubs.mcp, 'server_not_connected');
     const bare = await session(BARE);
     assert.deepEqual([...bare.grants].sort(), ['artifact', 'permissions']);
     assert.equal((await capCall(BARE, 'db', 'get', { path: 'a/b' })).error.code, 'not_granted');
+  });
+
+  it('people comment on a page that declares nothing; its script still gets no `comments`', async () => {
+    const bare = await session(BARE);
+    assert.deepEqual(bare.comments, { available: true, count: 0 });
+    assert.ok(!bare.grants.includes('comments'));
+    const shellCall = async (method: string, arg: unknown): Promise<any> => // eslint-disable-line @typescript-eslint/no-explicit-any
+      (await shellApi(BARE, 'cap', { cap: 'comments', method, args: [arg], client: 'testclient01', brokerGen: (await session(BARE)).brokerGen, shell: true })).json;
+    // The shell's own comments UI writes and reads a thread, with the element's place as its anchor.
+    const anchor = { path: 'body > p:nth-of-type(1)', x: 0.5, y: 0.25 };
+    const made = await shellCall('create', { anchor, label: 'p "hi"', text: 'Too small' });
+    assert.ok(!made.error, JSON.stringify(made));
+    const listed = await shellCall('list', { all: true });
+    assert.deepEqual(listed.result.threads.map((t: { anchor: unknown }) => t.anchor), [anchor]);
+    // The page's own calls stay refused, reading and writing.
+    for (const [method, arg] of [['list', {}], ['create', { text: 'x' }], ['sendToAgent', { text: 'x' }]] as const) {
+      assert.equal((await capCall(BARE, 'comments', method, arg)).error.code, 'not_granted', method);
+    }
+    // `comments: false` takes them away, for the shell too, and an open view is told.
+    marker(bareRoot, { comments: false });
+    assert.equal(sites.get(bareRoot)!.capabilitiesChanged(), true);
+    assert.equal((await session(BARE)).comments.available, false);
+    assert.equal((await shellCall('list', { all: true })).error.code, 'not_granted');
+    // `comments: true` gives the page's script the capability as well.
+    marker(bareRoot, { comments: true });
+    assert.ok((await session(BARE)).grants.includes('comments'));
+    assert.equal((await session(BARE)).comments.available, true);
+    assert.equal((await capCall(BARE, 'comments', 'list', {})).result.threads.length, 1);
+    marker(bareRoot);
+    assert.equal((await session(BARE)).comments.available, true);
   });
 
   it('a changed marker rewires the site with the new set', async () => {

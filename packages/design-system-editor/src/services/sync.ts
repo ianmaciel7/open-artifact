@@ -528,23 +528,36 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 /** Writes uploaded files into the project (fonts, assets kept as files). Not undoable. */
-export async function writeFiles(files: { path: string; data: Blob }[]): Promise<boolean> {
+export async function writeFiles(files: { path: string; data: Blob; createOnly?: boolean }[]): Promise<boolean> {
   const state = useFiles.getState();
   if (state.readOnly || !files.length) return false;
-  const batch: PublishBatch = {};
-  for (const file of files) {
-    batch[artifactPath(file.path)] = {
+  const payloads = await Promise.all(
+    files.map(async (file) => ({
+      file,
       content: toBase64(new Uint8Array(await file.data.arrayBuffer())),
+      ...(isTextPath(file.path) ? { text: await file.data.text() } : {}),
+    })),
+  );
+  const latest = useFiles.getState();
+  if (latest.readOnly) return false;
+  const batch: PublishBatch = {};
+  for (const { file, content } of payloads) {
+    if (file.createOnly && file.path in latest.listing) {
+      toast.add({ title: 'Upload failed', description: `${file.path} already exists.` });
+      return false;
+    }
+    batch[artifactPath(file.path)] = {
+      content,
       encoding: 'base64',
-      ifMatch: state.listing[file.path]?.hash ?? null,
+      ifMatch: file.createOnly ? null : (latest.listing[file.path]?.hash ?? null),
     };
   }
   try {
     const result = await session().artifact.publish(batch);
     const ack: Record<string, AckFile> = {};
-    for (const file of files) {
+    for (const { file, text } of payloads) {
       const hash = result.hashes[artifactPath(file.path)];
-      if (hash) ack[file.path] = { hash, size: file.data.size, ...(isTextPath(file.path) ? { text: await file.data.text() } : {}) };
+      if (hash) ack[file.path] = { hash, size: file.data.size, ...(text !== undefined ? { text } : {}) };
     }
     useFiles.getState().acknowledge(ack);
     return true;
