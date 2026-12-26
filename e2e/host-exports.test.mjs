@@ -656,6 +656,41 @@ describe('exports on a cloud host, made in the browser', { skip: skip() }, () =>
     }
   });
 
+  // #121: the host runs no browser, so the agent's picture of one artboard is drawn by the page the owner has open,
+  // with the editor's own export, and comes back over MCP as an image block.
+  it('an agent’s snapshot of one artboard is drawn by the owner’s open page and comes back as a PNG', T, async () => {
+    const token = await ownerMcpToken();
+    await mcp(token, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } });
+    const url = `open-artifacts://artifact/${ctx.ids.design}`;
+    const raw = args => mcp(token, 'tools/call', { name: 'Artifact', arguments: args });
+    const read = JSON.parse((await raw({ action: 'read', url })).content[0].text);
+    assert.ok(read.actions.find(a => a.name === 'snapshot')?.schema.properties.board, 'a design lists board for snapshot');
+    const page = await open(ctx.owner, 'design');
+    try {
+      const answer = await raw({ action: 'call', url, name: 'snapshot', args: { board: 'Main' } });
+      const text = JSON.parse(answer.content[0].text);
+      assert.ok(!text.error, JSON.stringify(text));
+      assert.deepEqual([text.board, text.width, text.height, text.drawn_by], ['Main.dc.html', 880, 560, 'page']);
+      assert.equal(text.image.data, '(in the image block that follows)', 'the bytes are in the image block, not twice');
+      const image = answer.content.find(block => block.type === 'image');
+      assert.equal(image?.mimeType, 'image/png');
+      const png = Buffer.from(image.data, 'base64');
+      assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG');
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [880, 560], 'the artboard at its own size');
+      assert.ok(png.length > 2000, `a drawn picture, not an empty one (${png.length} bytes)`);
+      ctx.made.push(`artboard picture drawn by the page (${png.length} bytes)`);
+      // Inspect on the host: the tree, and that nothing was measured.
+      const tree = JSON.parse((await raw({ action: 'call', url, name: 'inspect', args: { board: 'Main' } })).content[0].text);
+      assert.equal(tree.measured, false, JSON.stringify(tree).slice(0, 300));
+      assert.match(tree.unavailable, /A hosted server draws no page/);
+      assert.ok(tree.tree.length > 0);
+    } finally { await page.close(); }
+    // With the page closed nobody can draw it: refused, saying what to do.
+    await until(async () => JSON.parse((await raw({ action: 'call', url, name: 'snapshot', args: { board: 'Main' } })).content[0].text).error, 15000);
+    const refused = JSON.parse((await raw({ action: 'call', url, name: 'snapshot', args: { board: 'Main' } })).content[0].text);
+    assert.equal(refused.error?.code, 'not_open', JSON.stringify(refused));
+  });
+
   it('a viewer is refused while "Viewers can download and export" is off, and downloads once it is on', T, async () => {
     const page = await open(ctx.owner, 'whiteboard', "document.querySelector('#wb-e1')");
     // The owner: anyone with the link, and viewers may not export.

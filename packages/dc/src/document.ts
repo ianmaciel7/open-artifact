@@ -12,7 +12,9 @@ export const SUPPORT_SCRIPT_TAG = '<script src="./support.js"></script>';
 
 /** Finds the runtime tag in the head. Nested boards can address the project root. */
 export function supportScriptTag(source: string): string | null {
-  const head = /<head(?:\s[^>]*)?>([\s\S]*?)<\/head>/i.exec(source)?.[1];
+  const open = openTag(source, /<head/gi, true);
+  const close = open ? indexOfTag(source, /<\/head>/gi, open.end) : -1;
+  const head = open && close !== -1 ? source.slice(open.end, close) : undefined;
   return head?.match(/<script src="(?:\.\/|(?:\.\.\/)+)support\.js"><\/script>/)?.[0] ?? null;
 }
 
@@ -50,11 +52,39 @@ export interface DcDocument {
   head: (SourceRange & { text: string }) | null;
 }
 
+/**
+ * The first open tag `name` matches, read in one pass. A pattern such as `<head(\s[^>]*)?>` takes time that grows with
+ * the square of the source when a file repeats the tag's start and never closes it; this reads each character once.
+ * `name` is a global pattern for the tag's start (`/<head/gi`). With `spaced`, the name must be followed by white
+ * space or `>`, as `(\s[^>]*)?>` asks; without it, anything up to the next `>` belongs to the tag, as `[^>]*>` does.
+ */
+function openTag(source: string, name: RegExp, spaced: boolean): SourceRange | null {
+  name.lastIndex = 0;
+  for (let match = name.exec(source); match; match = name.exec(source)) {
+    const after = match.index + match[0].length;
+    if (spaced) {
+      const next = source[after];
+      if (next === '>') return { start: match.index, end: after + 1 };
+      if (next === undefined || !/\s/.test(next)) continue;
+    }
+    // No `>` after this start means none after any later start either.
+    const close = source.indexOf('>', after);
+    return close === -1 ? null : { start: match.index, end: close + 1 };
+  }
+  return null;
+}
+
+/** Where the global pattern `tag` first matches at or after `from`; -1 when it does not. */
+function indexOfTag(source: string, tag: RegExp, from: number): number {
+  tag.lastIndex = from;
+  return tag.exec(source)?.index ?? -1;
+}
+
 /** Finds the `<x-dc>` open tag and the last `</x-dc>`. */
 function findTemplate(source: string): DcDocument['template'] {
-  const open = /<x-dc(\s[^>]*)?>/i.exec(source);
+  const open = openTag(source, /<x-dc/gi, true);
   if (!open) return null;
-  const start = open.index + open[0].length;
+  const start = open.end;
   const end = source.toLowerCase().lastIndexOf('</x-dc>');
   if (end < start) return null;
   return { start, end, text: source.slice(start, end) };
@@ -105,16 +135,19 @@ export function parseDcDocument(source: string): DcDocument {
     else propsError = parsed.error;
   }
 
-  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(template ? source.slice(0, template.start) : source);
+  const beforeTemplate = template ? source.slice(0, template.start) : source;
+  const titleOpen = openTag(beforeTemplate, /<title/gi, false);
+  const titleClose = titleOpen ? indexOfTag(beforeTemplate, /<\/title>/gi, titleOpen.end) : -1;
+  const titleText = titleOpen && titleClose !== -1 ? beforeTemplate.slice(titleOpen.end, titleClose) : null;
   const langMatch = /<html\b[^>]*\blang\s*=\s*["']([^"']*)["']/i.exec(source);
-  const headOpen = /<head(\s[^>]*)?>/i.exec(source);
+  const headOpen = openTag(source, /<head/gi, true);
   const headClose = source.toLowerCase().indexOf('</head>');
   const head =
-    headOpen && headClose > headOpen.index
+    headOpen && headClose > headOpen.start
       ? {
-          start: headOpen.index + headOpen[0].length,
+          start: headOpen.end,
           end: headClose,
-          text: source.slice(headOpen.index + headOpen[0].length, headClose),
+          text: source.slice(headOpen.end, headClose),
         }
       : null;
 
@@ -124,7 +157,7 @@ export function parseDcDocument(source: string): DcDocument {
     script,
     props,
     propsError,
-    title: titleMatch ? decodeEntities(titleMatch[1]!.trim()) : null,
+    title: titleText === null ? null : decodeEntities(titleText.trim()),
     lang: langMatch ? langMatch[1]! : null,
     hasSupportScript: supportScriptTag(source) !== null,
     head,

@@ -179,7 +179,11 @@ export async function want(message: Extract<CapToShell, { openArtifacts: 'cap_wa
   const ns = await namespaceOf(target, cap as CapabilityName);
   if (!ns) return no();
   const config: Record<string, unknown> = {};
-  if (cap === 'artifact') config.id = ns.id;
+  if (cap === 'artifact') {
+    config.id = ns.id;
+    // The page's server asks this page for artboard pictures (a design, hosted): the page then listens and answers.
+    if (typeof ns.onBoardPicture === 'function' && typeof ns.answerBoardPicture === 'function') config.boardPicture = true;
+  }
   // A Shell that saves in the browser (cloud-provider.ts) says so: the page then sends its files here for every role.
   if (cap === 'downloads' && ns.browser === true) config.browser = true;
   // How large an upload the page's server takes, so the page knows what to shrink first.
