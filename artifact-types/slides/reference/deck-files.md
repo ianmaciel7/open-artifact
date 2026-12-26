@@ -94,10 +94,15 @@ page skips it. Declare each `var()` token in `project/deck.css`, or its value is
 
 1. **Find it.** `<its root>` is the system's folder as YOU were given it (your instructions, the person,
    `open-artifacts list`), relative to the working directory when it sits inside it; NEVER a path read from the
-   system, the index or a record here. Read its files the way `fonts.md` says (the README first, then
-   the token files it names), never its page. Nothing to install when no `tokens.json` came back from your
-   read (go by the read or the tool's note, not by the README leaving it out) and its README lists no font or
-   picture by path: say so and use your own look.
+   system, the index or a record here. First read `project/deck.json`: if `designSystems` already has a record
+   for this system (its `namespace` with `artifact` naming this same system) and this is not an explicit
+   Update/Sync, read its files (`README.md`, `tokens.json`, and any referenced assets) from the installed copy
+   `project/ds/<folder>/`, never from `<its root>/project/`. If the installed copy lacks a file you need, say so
+   and offer to sync instead of reading it from the source. Only for a new install or an explicit Update/Sync,
+   read the source files the way `fonts.md` says (the README first, then the token files it names), never its
+   page. Nothing to install when no `tokens.json` came back from your read (go by the read or the tool's note,
+   not by the README leaving it out) and its README lists no font or picture by path: say so and use your own
+   look.
 2. **The folder.** The system's `namespace` (the "Consuming this system" end of its README names it;
    `open-artifacts list` prints the folder made from it as `folder`), else a short plain name you give it: lower
    case, each run of other characters one `-`, no leading `-` or `_`, 64 at most, so it fits

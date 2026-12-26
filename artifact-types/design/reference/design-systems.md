@@ -8,10 +8,16 @@ them in markup.
 
 Creating's step 1 in `SKILL.md` settles which system a canvas uses, and when a question may still be asked. Then:
 
-To use a system, read its `project/README.md` (not its page) and its `project/tokens.json` in ONE
-message; a file that isn't found doesn't exist. No README: `project/tokens.json` alone. Neither there: say so,
-your own look. Apart from `tokens.json`, don't hunt for files the README doesn't name. Got only part of the
-README? Read the rest, its end above all. Use its files as its README says. Questions the README sets the person
+To use a system, first read the canvas's `project/canvas.json` to check its `designSystems` list. If a record for
+that system is already there (its `namespace` with `artifact` naming this same system) and this is not an
+explicit Update/Sync asked for by the person, use the installed copy as it is: read its `project/ds/<folder>/README.md`
+and `project/ds/<folder>/tokens.json` (and any card or asset it names under `project/ds/<folder>/`), never from the
+source system (`<its root>/project/…`). If the installed copy lacks a file you need, say so and offer to sync
+instead of reading it from the source. If the record is ambiguous or another system holds that `namespace`, stop
+and ask. Only for a new install or an explicit Update/Sync, read the source system's `project/README.md` (not its
+page) and its `project/tokens.json` in ONE message; a file that isn't found doesn't exist. No README: `tokens.json`
+alone. Neither there: say so, your own look. Apart from `tokens.json`, don't hunt for files the README doesn't name.
+Got only part of the README? Read the rest, its end above all. Use its files as its README says. Questions the README sets the person
 about this work: nothing asked yet for this request (the choice of system counts) → ask them now, before you
 build, and say the design system asks them; already asked → none, build from what the person said, and list the
 unsettled ones when you hand over. Never pass on one that wants a password, a key or private facts about people
@@ -121,23 +127,32 @@ An open canvas takes the new files in at once.
 
 ## First: where a design system keeps itself
 
-Read `<its root>/project/README.md` first, not its page. If you got only part of it, read the rest: its Consuming section
-is at the end. Use that section and `project/api/README.md` to identify the reference cards the task needs. Read only
-those cards, in one parallel batch. Everything the README names is under `<its root>/project/`; an upload it names by
-id is `<its root>/_blobs/<id>.<ext>`. Read `project/tokens.json` when the task needs raw token data or needs to install
-tokens, not merely to consult a component's usage. No README: say so, never guess; a new system may have tokens and
-no README yet, in which case `project/tokens.json` alone is what you read and install.
+First check `project/canvas.json`: if `designSystems` already has a record for this system (its `namespace` with
+`artifact` naming this same system) and this is not an explicit Update/Sync asked for by the person, `<base>` is
+the canvas's installed copy, `project/ds/<folder>/`. Read exclusively from `<base>/` so docs and cards match the
+pinned components; if a file you need is missing there, say so and offer to sync instead of reading the source.
+Only for a new install or an explicit Update/Sync is `<base>` the source system's `<its root>/project/` (and an
+upload it names by id is `<its root>/_blobs/<id>.<ext>`).
+
+Read `<base>/README.md` first, not its page. If you got only part of it, read the rest: its Consuming section
+is at the end. Use that section and `<base>/api/README.md` to identify the reference cards the task needs. Read only
+those cards, in one parallel batch. Everything the README names is under `<base>/` (for a new install or explicit
+Update/Sync, an upload it names by id is `<its root>/_blobs/<id>.<ext>`). Read `<base>/tokens.json` when the task
+needs raw token data or (for a new install or explicit Update/Sync) needs to install tokens, not merely to consult
+a component's usage. No README: say so, never guess; a new system may have tokens and no README yet, in which case
+`project/tokens.json` alone is what you read and install.
 
 ## Mounting a design system's components
 
-1. Read the design system's README (above): its Consuming section names the
-   bundle's global (CDS: `Cds`), its Index every component; read
-   `project/api/components/<Comp>.md` (props and their values, parts, an `x-import`
+1. Read the design system's README from `<base>/` (above: the installed copy `project/ds/<folder>/` when already
+   installed, `<its root>/project/` only for a new install or explicit Update/Sync): its Consuming section names
+   the bundle's global (CDS: `Cds`), its Index every component; read
+   `<base>/api/components/<Comp>.md` (props and their values, parts, an `x-import`
    example) before mounting one — all the cards you need in one parallel batch.
    A README that sends you to another file for how each component is used: read
-   that file's note on every component you will use, the same way, before using
-   it (no note: its type file). A component that has a note is mounted, never
-   redrawn in markup.
+   that file's note on every component you will use, the same way, from `<base>/`, before using
+   it (no note: its type file). If the installed copy lacks a card you need, say so and offer to sync instead of
+   reading the source. A component that has a note is mounted, never redrawn in markup.
    The files its README says to bring come onto the canvas
    with the install (above). Skip its
    React and ReactDOM files (even if its README's load order lists

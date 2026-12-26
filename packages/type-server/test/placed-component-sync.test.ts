@@ -193,5 +193,9 @@ describe('a placed design-system component waits for Sync (#71)', () => {
     const flat = ref.replace(/\s+/g, ' ');
     assert.match(flat, /even when you add a component/i);
     assert.match(flat, /Update, only when the person asks for it or presses Sync/i);
+    assert.match(flat, /first read the canvas's `project\/canvas\.json` to check its `designSystems` list/i);
+    assert.match(flat, /<base>\/api\/components\/<Comp>\.md/i);
+    assert.match(deck.replace(/\s+/g, ' '), /First read `project\/deck\.json`: if `designSystems` already has a record/i);
+    assert.doesNotMatch(flat, /Read `<its root>\/project\/README\.md` first/i);
   });
 });
