@@ -545,12 +545,12 @@ export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu, href
   const [folded, setFolded] = useState(false);
   const [more, setMore] = useState<HTMLElement | null>(null);
   const ids = path.map((f) => f.id).join('/');
+  useLayoutEffect(() => setFolded(false), [ids, folder.name]);
   // Measured with every ancestor shown: folded when they do not fit, unfolded again when the room changes.
   useLayoutEffect(() => {
     const node = nav.current;
     if (node && !folded && path.length > 0 && node.scrollWidth > node.clientWidth + 1) setFolded(true);
   });
-  useLayoutEffect(() => setFolded(false), [ids, folder.name]);
   useEffect(() => {
     const node = nav.current;
     if (!node || typeof ResizeObserver === 'undefined') return;
@@ -558,11 +558,11 @@ export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu, href
     const observer = new ResizeObserver(() => {
       if (node.clientWidth === width) return;
       width = node.clientWidth;
-      setFolded(false);
+      setFolded(path.length > 0 && node.scrollWidth > width + 1);
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [path.length]);
   const crumb = (id: string | null, label: string) => (
     <li key={id ?? ''} className="oa-crumb" {...drag.target(id)}>
       <FolderCrumb id={id} label={label} href={id === null ? null : (hrefFor?.(id) ?? null)} onGo={onGo} />
@@ -609,19 +609,20 @@ export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu, href
       {more !== null && (
         <Menu anchor={more} label={t('folder.moreFolders')} onClose={() => setMore(null)}>
           {path.map((f) => (
-            <button
+            <ItemLink
               key={f.id}
-              type="button"
+              href={hrefFor?.(f.id)}
+              disabled={false}
               className="oa-menu-item"
               role="menuitem"
-              onClick={() => {
+              onOpen={() => {
                 setMore(null);
                 onGo(f.id);
               }}
             >
               <Icon d={ICON.folder} />
               <span className="oa-menu-label">{folderLabel(f, t)}</span>
-            </button>
+            </ItemLink>
           ))}
         </Menu>
       )}
