@@ -14,6 +14,7 @@ export { folderPagePath, folderShareRoutes } from './folder-share.ts';
 export { folderPageRoutes } from './folder-page.ts';
 export * from './stream.ts';
 export * from './routes.ts';
+export { ACCOUNT_CONVERSATION_ROUTES, accountConversationRoutes } from './account-conversations.ts';
 export { artifactChatPath, artifactChatRoutes } from './chat.ts';
 export * from './error-page.ts';
 export * from './audit.ts';

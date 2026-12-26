@@ -866,27 +866,38 @@ export function indexedUploads(index: SystemIndex): Map<string, AssetRecord> {
 /** Lists asset groups and their items: index records first (in `order`), then files. */
 export function listAssets(index: SystemIndex, paths: Iterable<string>): { name: string; tile: TileSize; items: AssetItem[] }[] {
   const groups = new Map<string, AssetItem[]>();
+  // The names each group already lists, so a large group is not scanned once per item.
+  const listed = new Map<string, Set<string>>();
   const add = (item: AssetItem): void => {
     const list = groups.get(item.group) ?? [];
-    if (!list.some((existing) => existing.name === item.name)) list.push(item);
+    let names = listed.get(item.group);
+    if (!names) listed.set(item.group, (names = new Set()));
+    if (!names.has(item.name)) {
+      names.add(item.name);
+      list.push(item);
+    }
     groups.set(item.group, list);
   };
   // A folder exported with both a file and its old upload record uses the file.
+  const physicalNotes = new Set<string>();
   for (const path of paths) {
     if (!path.startsWith('assets/')) continue;
     const { group, name } = assetGroupOf(path);
-    if (name.toLowerCase() === 'readme.md') groups.set(group, groups.get(group) ?? []);
-    else add({ group, name, path });
+    if (name.toLowerCase() === 'readme.md') {
+      physicalNotes.add(path);
+      groups.set(group, groups.get(group) ?? []);
+    } else add({ group, name, path });
   }
-  const keys = [...new Set([...index.groups, ...Object.keys(index.assetGroups)])];
+  const explicitKeys = new Set(index.groups);
+  const keys = [...new Set([...explicitKeys, ...Object.keys(index.assetGroups)])];
   const orderedNames = new Set<string>();
   for (const key of keys) {
     const group = index.assetGroups[key];
     const name = group?.name ?? decodeAssetKey(key);
-    orderedNames.add(name);
+    if (explicitKeys.has(key)) orderedNames.add(name);
     groups.set(name, groups.get(name) ?? []);
     for (const record of Object.values(group?.files ?? {})) {
-      if (typeof record?.name === 'string' && typeof record.blob === 'string') {
+      if (typeof record?.name === 'string' && typeof record.blob === 'string' && !physicalNotes.has(`assets/${name}/${record.name}`)) {
         add({ group: name, name: record.name, blob: record.blob, type: record.type, size: record.size });
       }
     }
@@ -895,12 +906,14 @@ export function listAssets(index: SystemIndex, paths: Iterable<string>): { name:
   return order.map((name) => {
     const items = groups.get(name)!;
     const metadata = index.assetGroups[assetGroupKey(index.assetGroups, name)];
-    const tileOrder = metadata?.order ?? [];
-    items.sort((a, b) => {
-      const ia = tileOrder.indexOf(a.name);
-      const ib = tileOrder.indexOf(b.name);
-      return (ia === -1 ? Infinity : ia) - (ib === -1 ? Infinity : ib) || a.name.localeCompare(b.name);
-    });
+    if (items.length > 1) {
+      // Each name's first place in the tile order, read once rather than per comparison.
+      const place = new Map<string, number>();
+      (metadata?.order ?? []).forEach((entry, i) => {
+        if (!place.has(entry)) place.set(entry, i);
+      });
+      items.sort((a, b) => (place.get(a.name) ?? Infinity) - (place.get(b.name) ?? Infinity) || a.name.localeCompare(b.name));
+    }
     return { name, tile: isAssetTileSize(metadata?.tile) ? metadata.tile : 'm', items };
   });
 }

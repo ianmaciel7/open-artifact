@@ -1,0 +1,34 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.45; }
+body { margin: 0 auto; max-width: 64rem; padding: 1.5rem; }
+h1 { font-size: 1.6rem; }
+code { font-size: 0.9em; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); padding: 0.35rem 0.5rem; text-align: left; vertical-align: top; }
+.demos { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); margin-top: 1.5rem; }
+.demos > section { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 0.6rem; padding: 0 1rem 0.5rem; }
+.stage { padding: 0.5rem 0; }
+[data-chart] { display: block; max-width: 100%; height: auto; }
+[data-chart] rect { fill: #5b4bd6; }
+[data-chart] rect:focus { outline: none; stroke: CanvasText; stroke-width: 2; }
+[data-chart] rect[aria-pressed="true"] { fill: #c2410c; }
+.panel { border-radius: 0.5rem; background: color-mix(in srgb, #5b4bd6 25%, Canvas); padding: 1rem; width: 8rem; }
+td:nth-child(4) { overflow-wrap: anywhere; }
+.demos > section { min-width: 0; }
+[aria-disabled="true"] { opacity: 0.55; cursor: progress; }
+output[data-status] { font-weight: 700; }
+output[data-status="PASS"] { color: #15803d; }
+output[data-status="FAIL"] { color: #b91c1c; }
+output[data-status="BLOCKED"] { color: #a16207; }
+@media (prefers-color-scheme: dark) {
+  [data-chart] rect { fill: #a59bf5; }
+  output[data-status="PASS"] { color: #4ade80; }
+  output[data-status="FAIL"] { color: #f87171; }
+  output[data-status="BLOCKED"] { color: #facc15; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { scroll-behavior: auto; transition: none; }
+}
+@media (max-width: 480px) {
+  table { font-size: 0.85rem; }
+  th, td { padding: 0.35rem 0.25rem; }
+}

@@ -8,7 +8,9 @@ tool call.
 
 It uses the MCP Events extension (`io.modelcontextprotocol/events`) on MCP revision `2026-07-28`. Both are new, so this
 is **Beta**: it is off unless your client asks for it, and the wire format follows the extension as it stands now.
-There is one event type, `artifact.feedback`.
+There is one event type, `artifact.feedback`. (A site with webhook delivery also lists `artifact.chat_message`, a
+webhook-only wake for the artifact chat with its own subscription; see
+[Waking another connected app](artifact-chat.md#waking-another-connected-app-the-artifactchat_message-event).)
 
 ## When to use it
 

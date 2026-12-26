@@ -411,3 +411,49 @@ test('a restore whose staging folder cannot be removed afterwards is still a res
   assert.equal(json.version, 5);
   assert.match(json.warning ?? '', /\.history-restore-/);
 });
+
+test('show rejects a corrupted content object instead of printing it as the version', () => {
+  const root = tempDir('open-artifacts-page-history-integrity-show-');
+  writeFileSync(join(root, '.artifact.json'), JSON.stringify({ type: 'page' }));
+  const history = pageHistory(root);
+  version(root, { 'index.html': 'old markup' }, history);
+  version(root, { 'index.html': 'new markup' }, history);
+  const sha = history.stateAt(1)!.get('index.html')!;
+  const object = join(root, 'history', 'objects', sha);
+  writeFileSync(object, 'damaged');
+  const storedIndex = readFileSync(join(root, 'history', 'index.json'));
+  const result = historyCommand([root, 'show', '1', 'index.html']);
+  assert.equal(result.code, 1);
+  assert.match(result.out, /corrupt content.*index\.html/);
+  assert.equal(readFileSync(join(root, 'index.html'), 'utf8'), 'new markup');
+  assert.deepEqual(readFileSync(join(root, 'history', 'index.json')), storedIndex);
+});
+
+test('restore rejects corrupted content before changing any page file, data, comment or history', () => {
+  const root = tempDir('open-artifacts-page-history-integrity-restore-');
+  writeFileSync(join(root, '.artifact.json'), JSON.stringify({ type: 'page' }));
+  const history = pageHistory(root);
+  version(root, { 'index.html': 'old markup', 'app.js': 'old script' }, history);
+  version(root, { 'index.html': 'new markup', 'app.js': 'new script' }, history);
+  mkdirSync(join(root, 'db'));
+  writeFileSync(join(root, 'db', 'notes'), 'keep data');
+  writeFileSync(join(root, 'comments.json'), 'keep comments');
+  const sha = history.stateAt(1)!.get('app.js')!;
+  const object = join(root, 'history', 'objects', sha);
+  writeFileSync(object, 'damaged');
+  const before = readFileSync(join(root, 'history', 'index.json'));
+  const head = [...history.head()];
+  const count = history.versions().length;
+  const result = historyCommand([root, 'restore', '1']);
+  assert.equal(result.code, 1);
+  assert.match(result.out, /corrupt content.*app\.js/);
+  assert.equal(readFileSync(join(root, 'index.html'), 'utf8'), 'new markup');
+  assert.equal(readFileSync(join(root, 'app.js'), 'utf8'), 'new script');
+  assert.equal(readFileSync(join(root, 'db', 'notes'), 'utf8'), 'keep data');
+  assert.equal(readFileSync(join(root, 'comments.json'), 'utf8'), 'keep comments');
+  assert.equal(readFileSync(object, 'utf8'), 'damaged');
+  assert.deepEqual(readFileSync(join(root, 'history', 'index.json')), before);
+  assert.deepEqual([...pageHistory(root).head()], head);
+  assert.equal(pageHistory(root).versions().length, count);
+  assert.deepEqual(readdirSync(root).filter(name => name.startsWith('.history-restore-')), []);
+});

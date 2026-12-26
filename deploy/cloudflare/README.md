@@ -157,6 +157,7 @@ The other settings have the names and meanings of the Node host's (`packages/hos
 | `OA_OWNERS`, `OA_OWNER_NAME`, `OA_SIGNUP`, `OA_PUBLIC_ACCESS`, `OA_LINK_MAX_ROLE`, `OA_SITE_NAME`, `OA_SITE_ICON` | As on Node. |
 | `OA_OAUTH_CLIENTS`, `OA_MCP_ORIGINS` | Remote MCP's pre-registered clients and browser origins, as on Node. |
 | `OA_MCP_EVENTS` | Feedback as MCP events (Beta), as on Node: unset off; `1` for `poll,push`; or a list that may name `webhook`. Event streams and webhook POSTs run in the site hub (`docs/hosting-cloudflare.md`, "Feedback as MCP events"). |
+| `OA_CHAT_WAKE_CLAUDE_URL`, `OA_CHAT_WAKE_CLAUDE_TOKEN`, `OA_CHAT_WAKE_CLAUDE_PER_HOUR` | Waking Claude from the artifact chat, as on Node (off without the first two). Set the token as a secret (`wrangler secret put OA_CHAT_WAKE_CLAUDE_TOKEN`), never in `wrangler.jsonc`. The site hub sends the wakes from its alarm; the hourly cron also asks for a run. |
 | `OA_TRASH_DAYS` | Days an artifact stays in the trash before the hourly upkeep deletes it for good (default 30, `0` never). |
 | `OA_ROOM_IDLE_CLOSE_MS` | How long an artifact's object keeps the artifact open with no page and no request, in ms (default 60000, `0` never). After that the stores are flushed and every timer stops; the next request opens it again. |
 | `OA_SSE_HEARTBEAT_MS` | How often an idle event stream of a page gets an SSE comment, in ms (default 1000, `0` never). The write is how the object notices a page that left. See [Going quiet](#going-quiet) before you change it. |
