@@ -83,4 +83,16 @@ describe('font stylesheets', () => {
     assert.notEqual(faceKey({ family: 'A', unicodeRange: 'U+0-FF' }), faceKey({ family: 'A' }));
     assert.equal(familyName(undefined), '');
   });
+
+  it('distinguishes variable and fixed widths while matching equivalent font-stretch descriptors', () => {
+    const face = (stretch?: string) => faceKey({ family: 'A', weight: '400', style: 'normal', stretch });
+    assert.equal(face(), face('100%'));
+    assert.equal(face('normal'), face('100% 100%'));
+    assert.equal(face('condensed'), face('75%'));
+    assert.equal(face('semi-expanded'), face('112.50%'));
+    assert.equal(face('75% 125%'), face('75.0% 125.0%'));
+    assert.notEqual(face('condensed'), face());
+    assert.notEqual(face('75% 125%'), face('75%'));
+    assert.notEqual(face('semi-expanded'), face('expanded'));
+  });
 });
