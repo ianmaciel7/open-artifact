@@ -463,14 +463,14 @@ impl Scene {
 
     /// Handles whose bounds intersect `r`.
     pub fn query(&self, r: &Rect) -> Vec<u32> {
-        self.tree.locate_in_envelope_intersecting(&aabb(r)).map(|e| e.handle).collect()
+        self.tree.locate_in_envelope_intersecting(aabb(r)).map(|e| e.handle).collect()
     }
 
     /// The topmost visible, hittable item at world (x, y), within `tol`.
     pub fn hit(&self, x: f64, y: f64, tol: f64) -> Option<u32> {
         let probe = Rect::new(x - tol, y - tol, 2.0 * tol, 2.0 * tol);
         let mut best: Option<(u32, f64, f64, u64)> = None;
-        for e in self.tree.locate_in_envelope_intersecting(&aabb(&probe)) {
+        for e in self.tree.locate_in_envelope_intersecting(aabb(&probe)) {
             let Some(it) = self.get(e.handle) else { continue };
             if !it.visible() || !it.has(F_HITTABLE) {
                 continue;
@@ -529,6 +529,19 @@ mod tests {
         }
         s.apply(&ops, &[], 1.0);
         s
+    }
+
+    #[test]
+    fn spatial_queries_and_hits_agree_after_index_splits() {
+        let items: Vec<_> = (0..128).map(|id| (id, Rect::new(id as f64 * 20.0, 0.0, 10.0, 10.0))).collect();
+        let scene = scene_with(&items);
+        for (id, _) in items {
+            let x = id as f64 * 20.0 + 5.0;
+            assert_eq!(scene.query(&Rect::new(x, 5.0, 1.0, 1.0)), vec![id]);
+            assert_eq!(scene.hit(x, 5.0, 0.0), Some(id));
+            assert!(scene.query(&Rect::new(x + 10.0, 5.0, 1.0, 1.0)).is_empty());
+            assert_eq!(scene.hit(x + 10.0, 5.0, 0.0), None);
+        }
     }
 
     #[test]
