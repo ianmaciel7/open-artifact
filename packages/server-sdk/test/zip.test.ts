@@ -3,6 +3,8 @@
  * from anyone can try to write outside its folder, pass for something else, or unpack to more than it says.
  */
 import assert from 'node:assert/strict';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -303,5 +305,42 @@ describe('archiveEntries and a page’s kept versions', () => {
   it('keeps an editor’s history/, which its import brings back', async () => {
     const root = make('a-design', 'design');
     assert.deepEqual(inner(root, await archiveEntries(root)), ['.artifact.json', 'history/blobs/ab', 'history/index.json', 'index.html']);
+  });
+});
+
+describe('archiveEntries when a file cannot be looked at', () => {
+  /** Runs `run` while `stat` of `failing` fails with `code`, as the disk would give it. */
+  const withStatError = async <T>(failing: string, code: string, run: () => Promise<T>): Promise<T> => {
+    const original = fsPromises.stat;
+    fsPromises.stat = ((path: Parameters<typeof original>[0], ...rest: unknown[]) =>
+      String(path) === failing ? Promise.reject(Object.assign(new Error(`${code}: stat '${String(path)}'`), { code })) : (original as (...args: unknown[]) => unknown)(path, ...rest)) as typeof original;
+    syncBuiltinESMExports();
+    try {
+      return await run();
+    } finally {
+      fsPromises.stat = original;
+      syncBuiltinESMExports();
+    }
+  };
+  const make = (name: string): string => {
+    const root = join(tmp, name);
+    mkdirSync(join(root, '_blobs'), { recursive: true });
+    writeFileSync(join(root, 'index.html'), '<p>x</p>');
+    writeFileSync(join(root, '_blobs', 'b1.png'), 'png');
+    writeFileSync(join(root, '_blobs', 'b1.json'), '{}');
+    return root;
+  };
+
+  it('fails, rather than leave the file out of the zip, when the disk refuses it (EACCES, EIO)', async () => {
+    for (const [code, file] of [['EACCES', join('_blobs', 'b1.png')], ['EIO', join('_blobs', 'b1.json')]] as const) {
+      const root = make(`unreadable-${code}`);
+      await assert.rejects(withStatError(join(root, file), code, () => archiveEntries(root)), (error: NodeJS.ErrnoException) => error.code === code, `${code} on ${file}`);
+    }
+  });
+
+  it('still leaves out a file removed while the folder is read (ENOENT)', async () => {
+    const root = make('removed-meanwhile');
+    const entries = await withStatError(join(root, 'index.html'), 'ENOENT', () => archiveEntries(root));
+    assert.deepEqual(entries.map((e) => e.name), ['removed-meanwhile/_blobs/b1.json', 'removed-meanwhile/_blobs/b1.png']);
   });
 });

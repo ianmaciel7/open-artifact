@@ -8,11 +8,14 @@
 
 import type { FolderCheckpointSourceView, FolderView } from './folders.ts';
 
+/** Keep text supplied by the owner inside the field it belongs to; line breaks don't start new summary sections. */
+const continuation = (text: string, indent: string): string => text.replace(/\r\n|[\n\r\u2028\u2029]/g, '\n' + indent);
+
 /** One checkpoint source as text: one that is not available shows by id only, and says it is not. */
 function sourceLine(source: FolderCheckpointSourceView, at: number): string {
   const role = source.role ? `, ${source.role}` : ', no longer a reference';
   const since = source.sinceCheckpoint === 'changed' ? ', changed since this checkpoint was recorded' : source.sinceCheckpoint === 'unchanged' ? ', unchanged since this checkpoint was recorded' : ', not known whether it changed since';
-  if (source.state === 'available') return `  ${at}. ${source.title ?? source.artifact} (${source.artifact})${role}${since}`;
+  if (source.state === 'available') return `  ${at}. ${continuation(source.title ?? source.artifact, '     ')} (${source.artifact})${role}${since}`;
   return `  ${at}. ${source.artifact}${role}: ${source.state === 'trashed' ? 'in the trash' : 'no longer in the library'}, not available`;
 }
 
@@ -24,10 +27,10 @@ function sourceLine(source: FolderCheckpointSourceView, at: number): string {
 export function folderHandoffText(view: Pick<FolderView, 'id' | 'name' | 'checkpoint'>): string {
   const c = view.checkpoint;
   if (!c) return `No checkpoint is recorded for ${view.name} (${view.id}): open-artifacts folder checkpoint ${view.id} --next <text>.`;
-  const list = (title: string, items: string[]) => (items.length ? [`${title}:`, ...items.map((item) => `  - ${item}`)] : [`${title}: none recorded.`]);
+  const list = (title: string, items: string[]) => (items.length ? [`${title}:`, ...items.map((item) => `  - ${continuation(item, '    ')}`)] : [`${title}: none recorded.`]);
   return [
     `Handoff for ${view.name} (${view.id}), recorded ${c.at}.`,
-    `Next test: ${c.next}`,
+    `Next test: ${continuation(c.next, '  ')}`,
     ...list('Decisions', c.decisions),
     ...list('Open questions', c.questions),
     ...(c.sources.length ? ['Open these as they are now (no revision is pinned):', ...c.sources.map((s, i) => sourceLine(s, i + 1))] : ['Sources: none selected.']),

@@ -2,13 +2,13 @@
 // a second run, a version mismatch, --all and --skip-unauthenticated, and WorkBuddy's skill at the plugin's root.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { skillPathOf } from './plugin-wrappers.mjs';
-import { PLUGIN_REPOS, rewriteReadmeLinks, rootMarketplace } from './publish-plugin-repo.mjs';
+import { PLUGIN_REPOS, rewriteReadmeLinks, rootMarketplace, pluginVersion, publishStagedPlugin } from './publish-plugin-repo.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./publish-plugin-repo.mjs', import.meta.url));
 const MARKETPLACES = fileURLToPath(new URL('../plugins/_marketplace/', import.meta.url));
@@ -107,8 +107,104 @@ test('a plugin goes to the root of its repository and is tagged; a second run ch
 
   const next = publish('devin', '--from', plugin('two', 'devin', '1.3.0'), '--remote', remote);
   assert.equal(next.status, 0, next.stderr);
-  assert.equal(JSON.parse(git(['show', 'v1.3.0:plugin.json'], bare)).version, '1.3.0');
+  assert.equal(JSON.parse(git(['show', 'v1.3.0:plugin.json'], bare)).version, '1.3.0', `${next.stdout}\n${next.stderr}`);
+  assert.equal(JSON.parse(git(['show', 'v1.3.0:skills/open-artifacts/vendor/runtime.json'], bare)).version, '1.3.0', `${next.stdout}\n${next.stderr}`);
   assert.equal(git(['rev-list', '--count', 'main'], bare), '2');
+});
+
+test('the whole staged publication refuses a stale runtime or manifest before any commit, push or tag', () => {
+  const runtime = 'skills/open-artifacts/vendor/runtime.json';
+  const cfg = { app: 'devin', runtime, manifest: 'plugin.json', version: '1.3.0', tag: 'v1.3.0', branch: 'main', dryRun: false, log() {} };
+  const simulate = (versions, overrides = {}) => {
+    const calls = [];
+    const opts = { ...cfg, ...overrides };
+    const fakeGit = (args) => {
+      calls.push(args);
+      const [command, path] = args;
+      if (command === 'show') {
+        const file = path.slice(path.indexOf(':') + 1);
+        if (!Object.hasOwn(versions, file)) throw new Error('missing staged file');
+        return { stdout: versions[file] };
+      }
+      if (command === 'rev-parse') return { stdout: 'a'.repeat(40) };
+      if (command === 'ls-files') return { stdout: 'plugin.json\0' };
+      if (command === 'status') return { stdout: 'M  plugin.json' };
+      return { stdout: '' };
+    };
+    return { calls, execute: () => publishStagedPlugin(fakeGit, 'fixture', opts) };
+  };
+  const good = JSON.stringify({ version: '1.3.0' });
+  const old = JSON.stringify({ version: '1.2.3' });
+  for (const bad of [
+    { [runtime]: old, 'plugin.json': good },
+    { [runtime]: good, 'plugin.json': old },
+    { [runtime]: good, 'plugin.json': '{' },
+    { [runtime]: good },
+  ]) {
+    const attempt = simulate(bad);
+    assert.throws(attempt.execute);
+    assert.ok(attempt.calls.some(([verb]) => verb === 'add'));
+    assert.ok(!attempt.calls.some(([verb]) => ['commit', 'push', 'tag'].includes(verb)), JSON.stringify(attempt.calls));
+  }
+  const yaml = simulate({ [runtime]: good, 'plugin.yaml': 'version: 1.2.3\n' }, { manifest: 'plugin.yaml', app: 'hermes' });
+  assert.throws(yaml.execute, /staged plugin.yaml/);
+  assert.ok(!yaml.calls.some(([verb]) => ['commit', 'push', 'tag'].includes(verb)));
+  const current = simulate({ [runtime]: good, 'plugin.json': good });
+  current.execute();
+  assert.deepEqual(current.calls.slice(0, 4), [['ls-files', '-z'], ['add', '-A'], ['add', '--renormalize', '.'], ['add', '-A']]);
+  assert.deepEqual(current.calls.filter(([verb]) => verb === 'push'), [['push', 'origin', `${'a'.repeat(40)}:refs/heads/main`], ['push', 'origin', 'v1.3.0']]);
+  const dry = simulate({ [runtime]: good, 'plugin.json': good }, { dryRun: true });
+  dry.execute();
+  assert.ok(!dry.calls.some(([verb]) => ['commit', 'push', 'tag'].includes(verb)));
+});
+
+test('staging the temporary clone re-reads same-size tracked files with old timestamps and handles add/delete', () => {
+  const work = join(root, 'same-stat');
+  mkdirSync(work);
+  git(['init', '-q', '-b', 'main'], work);
+  git(['config', 'core.trustctime', 'false'], work);
+  git(['config', 'core.checkStat', 'minimal'], work);
+  const runtime = 'skills/open-artifacts/vendor/runtime.json';
+  const manifest = 'plugin.json';
+  const stamp = new Date('2000-01-01T00:00:00Z');
+  const write = (file, text) => {
+    const path = join(work, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+    utimesSync(path, stamp, stamp);
+  };
+  const old = JSON.stringify({ version: '1.2.3' });
+  const next = JSON.stringify({ version: '1.3.0' });
+  for (const file of [runtime, manifest]) write(file, old);
+  write('removed.txt', 'old');
+  git(['add', '-A'], work);
+  git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'old'], work);
+  for (const file of [runtime, manifest]) write(file, next);
+  rmSync(join(work, 'removed.txt'));
+  write('added.txt', 'new');
+  const calls = [];
+  const actualGit = (args, cwd) => {
+    calls.push(args);
+    return { stdout: git(args, cwd) };
+  };
+  publishStagedPlugin(actualGit, work, { app: 'devin', runtime, manifest, version: '1.3.0', tag: 'v1.3.0', branch: 'main', dryRun: true, log() {} });
+  assert.equal(JSON.parse(git(['show', ':' + runtime], work)).version, '1.3.0');
+  assert.equal(JSON.parse(git(['show', ':' + manifest], work)).version, '1.3.0');
+  assert.deepEqual(git(['ls-files'], work).split(/\r?\n/).sort(), ['added.txt', manifest, runtime].sort());
+  assert.equal(git(['rev-list', '--count', 'HEAD'], work), '1');
+  assert.equal(git(['tag'], work), '');
+  assert.ok(!calls.some(([verb]) => ['commit', 'push', 'tag'].includes(verb)));
+});
+
+test('the staged version reader handles the current Hermes YAML scalar and rejects ambiguity', () => {
+  assert.equal(pluginVersion('plugin.yaml', 'name: fixture\nversion: 1.3.0\n'), '1.3.0');
+  assert.equal(pluginVersion('plugin.yaml', 'name: fixture\r\nversion: "1.3.0" # current\r\n'), '1.3.0');
+  assert.equal(pluginVersion('plugin.yaml', 'version: 1.2.3\nversion: 1.3.0\n'), undefined);
+  assert.equal(pluginVersion('plugin.yaml', 'nested:\n  version: 1.3.0\n'), undefined);
+  assert.equal(pluginVersion('plugin.yaml', 'version: 1.3.0#not-comment\n'), undefined);
+  assert.equal(pluginVersion('plugin.yaml', 'version: 1.3.0\n"version": 1.2.3\n'), undefined);
+  assert.equal(pluginVersion('plugin.yaml', 'version: 1.3.0\n---\nname: another\n'), undefined);
+  assert.equal(pluginVersion('plugin.toml', 'version = "1.3.0"'), undefined);
 });
 
 test('an app that installs from a marketplace gets a catalog whose plugin is the root', () => {
@@ -172,6 +268,12 @@ test("a release whose version is not the build's is refused before anything is p
   assert.notEqual(manifest.status, 0);
   assert.match(manifest.stderr, /plugin\.json says 0\.9\.0, the release is 1\.0\.0/);
   assert.equal(git(['tag'], bare), '');
+
+  const yamlRepo = bareRepo('mismatch-yaml.git');
+  const yaml = publish('hermes', '--from', plugin('four-yaml', 'hermes', '1.0.0', { manifestVersion: '0.9.0' }), '--remote', yamlRepo.remote);
+  assert.notEqual(yaml.status, 0);
+  assert.match(yaml.stderr, /plugin\.yaml says 0\.9\.0/);
+  assert.equal(git(['tag'], yamlRepo.bare), '');
 });
 
 test('--dry-run says what would change and pushes nothing', () => {
@@ -206,4 +308,47 @@ test('an unknown app, or neither an app nor --all, is refused', () => {
   assert.match(publish('nope').stderr, /no plugin repository for "nope"/);
   assert.match(publish().stderr, /name one app/);
   assert.match(publish('--all', '--remote', 'x').stderr, /not with --all/);
+});
+
+test('a local commit hook that changes the checked version cannot publish it; an unchanged checked commit can still be tagged', () => {
+  const isolation = join(root, 'post-commit-guard');
+  mkdirSync(isolation);
+  const home = join(isolation, 'home');
+  mkdirSync(home);
+  const env = { ...process.env, ...identity, ...noCredentials, HOME: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(home, 'empty.gitconfig'), GIT_ALLOW_PROTOCOL: 'file' };
+  const localGit = (args, cwd, { allowFailure = false } = {}) => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', env });
+    if (!allowFailure) assert.equal(r.status, 0, r.stderr);
+    return r;
+  };
+  const make = (name) => {
+    const bare = join(isolation, name + '.git'), work = join(isolation, name);
+    mkdirSync(work);
+    localGit(['init', '-q', '--bare', '-b', 'main', bare], isolation);
+    localGit(['init', '-q', '-b', 'main'], work);
+    localGit(['remote', 'add', 'origin', pathToFileURL(bare).href], work);
+    const runtime = 'vendor/runtime.json';
+    mkdirSync(join(work, 'vendor'));
+    writeFileSync(join(work, runtime), '{"version":"1.3.0"}\n');
+    writeFileSync(join(work, 'plugin.json'), '{"version":"1.3.0"}\n');
+    return { bare, work, cfg: { app: 'fixture', runtime, manifest: 'plugin.json', version: '1.3.0', tag: 'v1.3.0', branch: 'main', dryRun: false, log() {} } };
+  };
+  const bad = make('bad');
+  const hooks = join(bad.work, 'fixture-hooks');
+  mkdirSync(hooks);
+  writeFileSync(join(hooks, 'pre-commit'), '#!/bin/sh\nprintf "%s\\n" \'{"version":"1.2.3"}\' > vendor/runtime.json\ngit add vendor/runtime.json\n', { mode: 0o755 });
+  localGit(['config', 'core.hooksPath', hooks], bad.work);
+  writeFileSync(join(bad.work, '.git', 'info', 'exclude'), 'fixture-hooks/\n');
+  assert.throws(() => publishStagedPlugin(localGit, bad.work, bad.cfg), /committed vendor\/runtime.json/);
+  assert.equal(JSON.parse(localGit(['show', 'HEAD:vendor/runtime.json'], bad.work).stdout).version, '1.2.3');
+  assert.equal(localGit(['show-ref'], bad.bare, { allowFailure: true }).stdout.trim(), '');
+  const good = make('good');
+  publishStagedPlugin(localGit, good.work, good.cfg);
+  const head = localGit(['rev-parse', 'HEAD'], good.work).stdout.trim();
+  assert.equal(localGit(['rev-parse', 'main'], good.bare).stdout.trim(), head);
+  assert.equal(localGit(['rev-parse', 'v1.3.0^{}'], good.bare).stdout.trim(), head);
+  for (const file of ['vendor/runtime.json', 'plugin.json']) assert.equal(JSON.parse(localGit(['show', 'v1.3.0:' + file], good.bare).stdout).version, '1.3.0');
+  publishStagedPlugin(localGit, good.work, good.cfg);
+  assert.equal(localGit(['rev-parse', 'main'], good.bare).stdout.trim(), head);
+  assert.equal(localGit(['rev-parse', 'v1.3.0^{}'], good.bare).stdout.trim(), head);
 });

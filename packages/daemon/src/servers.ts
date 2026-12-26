@@ -94,6 +94,22 @@ export function parseActions(raw: unknown): TypeAction[] {
   return out;
 }
 
+/**
+ * Parses a `GET /__open-artifacts/actions` JSON body strictly: the answer must be a plain object with an `actions`
+ * array whose entries are all plain objects with string `name` fields; otherwise returns `null` so callers do not
+ * cache a malformed response as an empty action list.
+ */
+export function parseActionsResponse(raw: unknown): TypeAction[] | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const actions = (raw as { actions?: unknown }).actions;
+  if (!Array.isArray(actions)) return null;
+  for (const item of actions) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    if (typeof (item as { name?: unknown }).name !== 'string') return null;
+  }
+  return parseActions(actions);
+}
+
 /** What {@link serverFiles.actions} holds. */
 interface ActionCache {
   stamp: string;
@@ -103,6 +119,8 @@ interface ActionCache {
    */
   pid: number | string | null;
   actions: TypeAction[];
+  /** Set when written from a validated `GET /__open-artifacts/actions` response; unverified legacy empty caches are re-queried. */
+  verified?: boolean;
 }
 
 /** Fills a URL template's `{id}`, `{lang}` and `{root}`. */
@@ -396,16 +414,23 @@ export class TypeServers {
     if (!entry || entry.kind === 'static' || !entry.actions) return [];
     const stamp = stampOf(type);
     const kept = readJson<ActionCache | null>(serverFiles.actions(type.id), null);
-    const cached = kept && kept.stamp === stamp && Array.isArray(kept.actions) ? kept : null;
+    const cached =
+      kept && kept.stamp === stamp && Array.isArray(kept.actions) && (kept.actions.length > 0 || kept.verified === true)
+        ? kept
+        : null;
     const pid = (): number | string | null => this.byType.get(type.id)?.child?.instance ?? null;
     const ready = entry.kind === 'url' || this.isReady(type.id);
     if (cached && (!ready || cached.pid === pid())) return cached.actions;
     if (!ready && options.start === false) return null;
     try {
-      const out = await this.call<{ actions?: unknown }>(type, 'GET', TYPE_SERVER_ROUTES.actions.slice(0, -1));
-      const actions = parseActions(out?.actions);
+      const out = await this.call<unknown>(type, 'GET', TYPE_SERVER_ROUTES.actions.slice(0, -1));
+      const actions = parseActionsResponse(out);
+      if (actions === null) {
+        this.options.log(`server ${type.id}: ${TYPE_SERVER_ROUTES.actions.slice(0, -1)} returned malformed actions payload`);
+        return cached?.actions ?? null;
+      }
       try {
-        writeJson(serverFiles.actions(type.id), { stamp, pid: pid(), actions } satisfies ActionCache);
+        writeJson(serverFiles.actions(type.id), { stamp, pid: pid(), actions, verified: true } satisfies ActionCache);
       } catch {
         /* kept in memory only for this call */
       }

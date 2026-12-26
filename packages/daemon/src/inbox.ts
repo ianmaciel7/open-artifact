@@ -235,21 +235,27 @@ export class Inbox {
 
   /** The messages that are there, or the next ones to come, or `[]` after `timeoutMs`. */
   wait(key: string, timeoutMs = 600_000, signal?: AbortSignal): Promise<InboxMessage[]> {
+    if (signal?.aborted) return Promise.resolve([]);
     const now = this.take(key);
     if (now.length) return Promise.resolve(now);
     return new Promise((resolveWait) => {
       let set = this.waiters.get(key);
       if (!set) this.waiters.set(key, (set = new Set()));
       const waiters = set;
+      let settled = false;
+      const onAbort = (): void => done([]);
       const done: Waiter = (messages) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
         waiters.delete(done);
-        if (!waiters.size) this.waiters.delete(key);
+        if (!waiters.size && this.waiters.get(key) === waiters) this.waiters.delete(key);
         resolveWait(messages);
       };
       const timer = setTimeout(() => done([]), timeoutMs);
       timer.unref?.();
-      signal?.addEventListener('abort', () => done([]), { once: true });
+      signal?.addEventListener('abort', onAbort, { once: true });
       waiters.add(done);
     });
   }

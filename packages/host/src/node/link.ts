@@ -25,6 +25,7 @@ import { startLinkFeed } from '../core/link/outbox.ts';
 import { LinkPresenceCounter } from '../core/link/presence.ts';
 import type { LinkServices } from '../core/link/services.ts';
 import { createArtifactFiles } from './files.ts';
+import { readBoundedPageSource } from './page-source.ts';
 import { scaffoldArtifact } from './mcp.ts';
 import { importInto } from './host.ts';
 import type { HostRooms } from './rooms.ts';
@@ -73,7 +74,7 @@ export function nodeLinkServices(input: {
   const { rooms, catalog, events } = input;
   const stopFeed = startLinkFeed({ catalog, events, ...(input.log ? { log: input.log } : {}) });
   return {
-    files: createArtifactFiles((id) => rooms.rootOf(id), { afterWrite: (id, paths) => rooms.frames?.noteChanges(id, paths) }),
+    files: { ...createArtifactFiles((id) => rooms.rootOf(id), { afterWrite: (id, paths) => rooms.frames?.noteChanges(id, paths) }), readPageSource: (id) => readBoundedPageSource(rooms.rootOf(id)) },
     importArchive: (id, bytes) => importInto(rooms.rootOf(id), id, bytes, { pages: !!rooms.frames, siteTypes: rooms.siteTypes ?? null }),
     removeArtifact: (id) => removeArtifactFolder(rooms, id),
     archive: input.archive,

@@ -14,4 +14,5 @@ export * from './oauth.ts';
 export * from './tools.ts';
 export * from './events.ts';
 export * from './webhooks.ts';
+export * from './chat-wake.ts';
 export * from './routes.ts';

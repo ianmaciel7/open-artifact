@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addBoardPage, appendRawBoardPage, changeBoardPageElements, DEFAULT_BOARD_PAGE_ID, elementPageId, elementsForBoardPage, MAX_BOARD_PAGES, moveBoardPage, readBoardPages, renameBoardPage, reorderRawBoardPages } from '../src/pages.ts';
+import { addBoardPage, appendRawBoardPage, changeBoardPageElements, DEFAULT_BOARD_PAGE_ID, editableNotesForBoardPage, elementPageId, elementsForBoardPage, MAX_BOARD_PAGES, moveBoardPage, readBoardPages, renameBoardPage, reorderRawBoardPages } from '../src/pages.ts';
 
 test('legacy boards have an independent virtual default and do not require a store rewrite', () => {
   const legacy = readBoardPages(undefined)!;
@@ -74,6 +74,28 @@ test('page projection preserves order and shows elements of a missing page on th
   assert.equal(elementPageId({ pageId: 'review' }, pages), 'review');
   assert.equal(elementPageId({ pageId: 'missing' }, pages), DEFAULT_BOARD_PAGE_ID);
   assert.equal(elementPageId({}), DEFAULT_BOARD_PAGE_ID);
+});
+
+test('editable preview notes are only the unlocked notes stored on the chosen page, never another page or an orphan', () => {
+  const pages = addBoardPage(readBoardPages(undefined)!, 'review', 'Review');
+  const parsed = parseBoardContent({
+    pages,
+    elements: [
+      { id: 'legacy', type: 'note', x: 0, y: 0, text: 'Legacy' },
+      { id: 'right', type: 'note', x: 0, y: 0, text: 'Review note' },
+      { id: 'orphan', type: 'note', x: 0, y: 0, text: 'Orphan' },
+      { id: 'locked', type: 'note', x: 0, y: 0, text: 'Locked', locked: true },
+    ],
+  });
+  const owner: Record<string, string> = { right: 'review', orphan: 'missing' };
+  const content = { ...parsed, elements: parsed.elements.map((e) => (owner[e.id] ? { ...e, pageId: owner[e.id] } : e)) };
+  // The orphan is still shown on the default page, but a save refuses it, so it is not offered for editing.
+  assert.deepEqual(elementsForBoardPage(content, DEFAULT_BOARD_PAGE_ID).map((e) => e.id), ['legacy', 'orphan', 'locked']);
+  assert.deepEqual(editableNotesForBoardPage(content, DEFAULT_BOARD_PAGE_ID).map((e) => e.id), ['legacy']);
+  assert.deepEqual(editableNotesForBoardPage(content, 'review').map((e) => e.id), ['right']);
+  assert.deepEqual(editableNotesForBoardPage(content, 'missing'), []);
+  // Without pages metadata, a note that names another page is shown on the default page but still not editable there.
+  assert.deepEqual(editableNotesForBoardPage({ ...content, pages: undefined }, DEFAULT_BOARD_PAGE_ID).map((e) => e.id), ['legacy']);
 });
 
 test('scoped edits preserve inactive elements, prevent id collisions and keep legacy ownership untouched', () => {

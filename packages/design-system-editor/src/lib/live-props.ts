@@ -65,6 +65,25 @@ export function controlFor(prop: Pick<PropInfo, 'name' | 'type'>): PropControl |
   return null;
 }
 
+/** Stable, typed select values: empty string is reserved for an omitted optional prop. */
+export function literalSelectOptions(control: Extract<PropControl, { kind: 'select' }>, optional: boolean): { value: string; label: string }[] {
+  const values = control.options.map((option) => {
+    const label = String(option);
+    const ambiguous = label === '' || control.options.some((other) => other !== option && String(other) === label);
+    return { value: JSON.stringify(option), label: ambiguous ? JSON.stringify(option) : label };
+  });
+  return optional ? [{ value: '', label: '—' }, ...values] : values;
+}
+
+export function literalSelectValue(control: Extract<PropControl, { kind: 'select' }>, value: unknown): string {
+  const option = control.options.find((candidate) => Object.is(candidate, value));
+  return option === undefined ? '' : JSON.stringify(option);
+}
+
+export function literalSelectRead(control: Extract<PropControl, { kind: 'select' }>, value: string): string | number | boolean | undefined {
+  return control.options.find((option) => JSON.stringify(option) === value);
+}
+
 /** A `@default` value as the control holds it. */
 export function parseDefault(control: PropControl, text: string | undefined): unknown {
   if (text === undefined) return undefined;

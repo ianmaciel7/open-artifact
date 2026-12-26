@@ -463,6 +463,22 @@ describe('a copy of a Claude design canvas', () => {
     await assert.rejects(fetchClaudeCopy(await serve(same)), (error: any) => error.code === 'checksum_mismatch' && /sha256/.test(error.message));
   });
 
+  test('a listing that gives a size or sha256 it cannot mean is refused, not copied unchecked', async () => {
+    const main = 'project/Main.dc.html';
+    const bad: Array<[string, unknown]> = [['sha256', 'zz'], ['sha256', 'A'.repeat(64)], ['sha256', 7], ['size', '9'], ['size', -1], ['size', 1.5], ['size', null]];
+    for (const [field, value] of bad) {
+      const artifact = canvas({ detailed: true, listing: (body) => ({ ...body, files: { ...(body.files as object), [main]: { ...(body.files as any)[main], [field]: value } } }) });
+      await assert.rejects(
+        fetchClaudeCopy(await serve(artifact)),
+        (error: any) => error.code === 'download_failed' && error.message.includes(main) && error.message.includes(field),
+        `${field} ${JSON.stringify(value)}`,
+      );
+    }
+    // A listing that leaves a size or sha256 out is still copied: there is nothing to check it against.
+    const without = canvas({ detailed: true, listing: (body) => ({ ...body, files: { ...(body.files as object), [main]: {} } }) });
+    assert.equal((await fetchClaudeCopy(await serve(without))).files, 6);
+  });
+
   test('another kind of claude.ai artifact is unsupported, and says what it is', async () => {
     const other = canvas();
     delete other.files['project/canvas.json'];

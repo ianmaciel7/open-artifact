@@ -31,7 +31,7 @@ const task = (): InboxMessage => {
 };
 
 /** A hub over a real inbox, with what the inbox reports and what each stream was sent. */
-function setup(options: { heartbeat?: { minMs: number; maxMs: number; defaultMs: number }; owner?: SessionRef } = {}) {
+function setup(options: { heartbeat?: { minMs: number; maxMs: number; defaultMs: number }; owner?: SessionRef; limits?: { entries: number; ageMs: number } } = {}) {
   const reports: Array<[string, string, number]> = [];
   const inbox = new Inbox({
     queued: (key, messages) => reports.push(['queued', key, messages.length]),
@@ -39,7 +39,7 @@ function setup(options: { heartbeat?: { minMs: number; maxMs: number; defaultMs:
     returned: (key, messages) => reports.push(['returned', key, messages.length]),
   });
   const dir = tempDir('open-artifacts-mcp-events-');
-  const log = new EventLog({ dir: () => dir });
+  const log = new EventLog({ dir: () => dir, ...(options.limits ? { limits: options.limits } : {}) });
   const hub = new McpEventsHub({ inbox, log, ownerOf: () => options.owner ?? null, ...(options.heartbeat ? { heartbeat: options.heartbeat } : {}) });
   return { inbox, hub, reports };
 }
@@ -282,9 +282,54 @@ test('feedback put back with an `at` that is no time is still sent from the log 
   const first = hub.poll(me, request(cursor, { maxEvents: 1 }));
   assert.deepEqual(first.events.map((e) => e.eventId), [feedbackEventId(messages[0]!)]);
   assert.equal(first.hasMore, true);
-  assert.equal(inbox.count(key), 0, 'both were taken');
+  assert.equal(inbox.count(key), 1, 'the second stays pending until its page');
   const second = hub.poll(me, request(first.cursor));
   assert.deepEqual(second.events.map((e) => e.eventId), [feedbackEventId(messages[1]!)]);
   assert.ok(Number.isFinite(Date.parse(second.events[0]!.timestamp)));
   assert.deepEqual(hub.poll(me, request(cursor)).events, [...first.events, ...second.events], 'the same again from the first cursor');
+});
+
+test('polls a burst larger than retention without taking events before their page', () => {
+  const { inbox, hub } = setup({ limits: { entries: 5, ageMs: 60_000 } });
+  const me = session('burst');
+  const key = sessionKeyOf(me)!;
+  const messages = Array.from({ length: 12 }, (_, i) => comment(`burst ${i}`));
+  for (const message of messages) inbox.append(key, message);
+  let page = hub.poll(me, request());
+  const got: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    assert.equal(page.hasMore, true);
+    page = hub.poll(me, request(page.cursor, { maxEvents: 2 }));
+    assert.equal(page.truncated, false);
+    got.push(...page.events.map((e) => e.eventId));
+    assert.equal(inbox.count(key), 12 - (i + 1) * 2);
+  }
+  assert.equal(page.hasMore, false);
+  assert.deepEqual(got, messages.map(feedbackEventId));
+});
+
+test('a zero-size poll leaves feedback waiting, and replay fills the page first', () => {
+  const { inbox, hub } = setup();
+  const me = session('zero');
+  const key = sessionKeyOf(me)!;
+  const start = hub.poll(me, request()).cursor;
+  const one = comment('one');
+  const two = comment('two');
+  inbox.append(key, one);
+  const zero = hub.poll(me, request(start, { maxEvents: 0 }));
+  assert.deepEqual(zero.events, []);
+  assert.equal(zero.cursor, start);
+  assert.equal(zero.hasMore, true);
+  assert.equal(inbox.count(key), 1);
+  const first = hub.poll(me, request(start, { maxEvents: 1 }));
+  assert.deepEqual(first.events.map((e) => e.eventId), [feedbackEventId(one)]);
+  inbox.append(key, two);
+  const replay = hub.poll(me, request(start, { maxEvents: 1 }));
+  assert.deepEqual(replay.events, first.events);
+  assert.equal(replay.hasMore, true);
+  assert.equal(inbox.count(key), 1);
+  const second = hub.poll(me, request(replay.cursor, { maxEvents: 1 }));
+  assert.deepEqual(second.events.map((e) => e.eventId), [feedbackEventId(two)]);
+  assert.equal(second.hasMore, false);
+  assert.equal(inbox.count(key), 0);
 });
