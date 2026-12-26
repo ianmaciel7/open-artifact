@@ -81,6 +81,24 @@ describe('projects in the catalog', () => {
     assert.equal((await catalog.getProject(id))?.kind, 'free');
   });
 
+  it('an edit of a project that was taken off never makes one, nor lands on the one that replaced it', async () => {
+    const id = await folder();
+    const first = await catalog.markProject({ folderId: id, owner });
+    await catalog.removeProject(id, owner);
+    await assert.rejects(catalog.markProject({ folderId: id, owner, kind: 'docs', etag: String(first.etag) }), refused(PROJECT_ERRORS.stale));
+    await assert.rejects(catalog.markProject({ folderId: id, owner, kind: 'docs', id: first.id }), refused(PROJECT_ERRORS.stale));
+    assert.equal(await catalog.getProject(id), undefined);
+    const second = await catalog.markProject({ folderId: id, owner });
+    assert.notEqual(second.id, first.id);
+    assert.equal(second.etag, first.etag, 'a new project starts at the same etag: the id tells them apart');
+    const old = { etag: String(first.etag), id: first.id };
+    await assert.rejects(catalog.markProject({ folderId: id, owner, kind: 'docs', ...old }), refused(PROJECT_ERRORS.stale));
+    await assert.rejects(catalog.archiveProject(id, owner, old), refused(PROJECT_ERRORS.stale));
+    await assert.rejects(catalog.removeProject(id, owner, old), refused(PROJECT_ERRORS.stale));
+    assert.deepEqual(await catalog.getProject(id), second);
+    assert.equal((await catalog.markProject({ folderId: id, owner, kind: 'docs', etag: String(second.etag), id: second.id })).kind, 'docs');
+  });
+
   it('an archived project is kept, and marking it again takes it out of the archive', async () => {
     const id = await folder();
     const made = await catalog.markProject({ folderId: id, owner, kind: 'spec_first' });

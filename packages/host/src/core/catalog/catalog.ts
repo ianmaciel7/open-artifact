@@ -1640,17 +1640,20 @@ export class Catalog {
 
   /**
    * Marks a top-level folder of `owner`'s as a project, or changes the kind and view of the one it is (an archived one
-   * is taken out of the archive). Idempotent: marking again with the same kind and view writes nothing. With `etag`,
-   * refused (`project_stale`) when the project has changed since. A folder under another is refused
+   * is taken out of the archive). Idempotent: marking again with the same kind and view writes nothing. With `etag`
+   * or `id` it is an edit of the project that was read and never makes one: refused (`project_stale`) when that
+   * project has changed since, is gone, or was replaced by another (a new project starts at etag 1 again, so the
+   * `id` is what tells them apart). A folder under another is refused
    * (`project_not_top_level`); so is one that is not `owner`'s (`folder_not_found`). Grants nothing.
    */
-  async markProject(input: { folderId: string; owner: string; kind?: ProjectKind; view?: ProjectView; etag?: unknown }): Promise<ProjectRecord> {
+  async markProject(input: { folderId: string; owner: string; kind?: ProjectKind; view?: ProjectView; etag?: unknown; id?: string }): Promise<ProjectRecord> {
     const folder = await this.#ownFolder(input.folderId, input.owner);
     const tree = await this.listFoldersOf(folder.ownerUser);
     if (parentIn(new Map(tree.map((f) => [f.id, f])), folder) !== null) throw projectRefused(PROJECT_ERRORS.notTopLevel, 'Only a folder at the top level is a project.');
     const now = this.#iso();
     const existing = await this.getProject(folder.id);
     if (!existing) {
+      if (input.etag !== undefined || input.id !== undefined) throw projectRefused(PROJECT_ERRORS.stale, 'The project that was read is not there any more.');
       // `SELECT … FROM folders`: no project of a folder deleted, handed over, or moved under a parent since the read
       // above. `ON CONFLICT`: of two marks at once one makes the project, and the other reads it below.
       await this.driver.run(
@@ -1670,7 +1673,7 @@ export class Catalog {
       }
       return made;
     }
-    if (staleProject(existing, input.etag)) throw projectRefused(PROJECT_ERRORS.stale, 'The project has changed since it was read.', existing.etag);
+    if (staleProject(existing, input.etag) || (input.id !== undefined && input.id !== existing.id)) throw projectRefused(PROJECT_ERRORS.stale, 'The project has changed since it was read.', existing.etag);
     const kind = input.kind ?? existing.kind;
     const view = input.view ?? existing.view;
     if (kind === existing.kind && view === existing.view && existing.archivedAt === null) return existing;
@@ -1678,8 +1681,8 @@ export class Catalog {
   }
 
   /** Archives the project `owner`'s folder is: kept and read as before. Archiving an archived one writes nothing. */
-  async archiveProject(folderId: string, owner: string, options: { etag?: unknown } = {}): Promise<ProjectRecord> {
-    const existing = await this.#ownProject(folderId, owner, options.etag);
+  async archiveProject(folderId: string, owner: string, options: { etag?: unknown; id?: string } = {}): Promise<ProjectRecord> {
+    const existing = await this.#ownProject(folderId, owner, options.etag, options.id);
     if (existing.archivedAt !== null) return existing;
     const now = this.#iso();
     return this.#writeProject(existing, 'UPDATE projects SET archived_at = ?, etag = etag + 1, updated_at = ? WHERE id = ? AND etag = ?', [now, now]);
@@ -1689,8 +1692,8 @@ export class Catalog {
    * Takes the project mark off `owner`'s folder; the folder and all in it stay. Nothing hangs from a project yet: what
    * comes to (tasks, memory, conversations) has this refuse while it holds any.
    */
-  async removeProject(folderId: string, owner: string, options: { etag?: unknown } = {}): Promise<void> {
-    const existing = await this.#ownProject(folderId, owner, options.etag);
+  async removeProject(folderId: string, owner: string, options: { etag?: unknown; id?: string } = {}): Promise<void> {
+    const existing = await this.#ownProject(folderId, owner, options.etag, options.id);
     const { changes } = await this.driver.run('DELETE FROM projects WHERE id = ? AND etag = ?', [existing.id, existing.etag]);
     if (changes === 0) throw projectRefused(PROJECT_ERRORS.stale, 'The project has changed since it was read.');
   }
@@ -1701,11 +1704,11 @@ export class Catalog {
     return folder;
   }
 
-  async #ownProject(folderId: string, owner: string, etag: unknown): Promise<ProjectRecord> {
+  async #ownProject(folderId: string, owner: string, etag: unknown, id?: string): Promise<ProjectRecord> {
     const folder = await this.#ownFolder(folderId, owner);
     const existing = await this.getProject(folder.id);
     if (!existing) throw projectRefused(PROJECT_ERRORS.notFound, 'That folder is not a project.');
-    if (staleProject(existing, etag)) throw projectRefused(PROJECT_ERRORS.stale, 'The project has changed since it was read.', existing.etag);
+    if (staleProject(existing, etag) || (id !== undefined && id !== existing.id)) throw projectRefused(PROJECT_ERRORS.stale, 'The project has changed since it was read.', existing.etag);
     return existing;
   }
 
