@@ -75,10 +75,11 @@ export function currentViewContext(): DesignViewContext {
   const errored = Object.entries(view.frames)
     .filter(([, frame]) => frame.errors.length > 0)
     .map(([board, frame]) => ({ board, message: frame.errors[0]!.message }));
-  const visible = view.mode === 'focused' && view.focused ? [view.focused] : visibleBoards();
-  const selectedBoards = selectedBoardsOf(view.selection);
-  const elements = selectedElements();
-  const targets = [...new Set([...selectedBoards, ...elements.map(e => e.board), ...visible])].slice(0, 5);
+  const focused = view.mode === 'focused';
+  const visible = focused ? (view.focused ? [view.focused] : []) : visibleBoards();
+  const selectedBoards = focused ? [] : selectedBoardsOf(view.selection);
+  const elements = focused ? [] : selectedElements();
+  const targets = focused ? visible : [...new Set([...selectedBoards, ...elements.map(e => e.board), ...visible])].slice(0, 5);
   return buildViewContext({
     mode: view.mode,
     page: page ? { id: page.id, name: page.name } : null,
