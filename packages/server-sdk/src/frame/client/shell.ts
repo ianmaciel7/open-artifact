@@ -1696,6 +1696,8 @@ type Any = any;
     threads: [] as PageThread[],
     /** The threads were listed at least once. */
     listed: false,
+    /** Bumped on every capability switch and thread-list fetch so stale responses are dropped. */
+    refreshSeq: 0,
     /** The page registered custom anchors (`customAnchors`). */
     custom: false,
     /** …and wants its pins drawn outside comment mode too (`pinsOutsideMode`). */
@@ -1778,6 +1780,7 @@ type Any = any;
    * the page the pins again). On: the threads are read.
    */
   function commentsSwitched(): void {
+    comments.refreshSeq += 1;
     const available = !!session?.comments?.available;
     if (!available) {
       comments.threads = [];
@@ -1864,16 +1867,18 @@ type Any = any;
 
   async function refreshThreads(): Promise<void> {
     if (!session?.comments?.available) return;
+    const seq = ++comments.refreshSeq;
+    let nextThreads: PageThread[];
     try {
       const r = await cap('comments', 'list', { all: true }, true);
-      // Turned off while the list was on its way.
-      if (!session?.comments?.available) return;
-      comments.threads = r.threads || [];
-      comments.listed = true;
+      // Stale (superseded by a newer read or capability switch) or turned off while the list was on its way.
+      if (seq !== comments.refreshSeq || !session?.comments?.available) return;
+      nextThreads = r.threads || [];
     } catch {
       return;
     }
-    
+    comments.threads = nextThreads;
+    comments.listed = true;
     setCount(comments.threads.reduce((n, t) => (t.resolved ? n : n + (t.messages?.length || 0)), 0));
     if (comments.threads.length) ui()?.setThreads(comments.threads);
     else views?.setThreads(comments.threads);

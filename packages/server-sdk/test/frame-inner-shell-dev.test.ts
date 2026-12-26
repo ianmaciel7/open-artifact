@@ -3403,6 +3403,76 @@ describe('inner shell: comments on a page that declares none', () => {
       turn(shell, true, 5);
       await shell.until(() => views.host!.hidden === false, 'the button to come back');
     });
+
+    it('a list of threads started before turning off and back on does not replace the newer list', async () => {
+      const views = fakeViews();
+      const STALE = { ...THREAD, id: 'stale', messages: [{ ...THREAD.messages[0]!, text: 'Old' }] };
+      const FRESH = { ...THREAD, id: 'fresh', messages: [{ ...THREAD.messages[0]!, text: 'New' }] };
+      let step = 0;
+      let releaseStale: (() => void) | undefined;
+      const shell = await open(views, {
+        cap: () => {
+          step += 1;
+          if (step === 1) return { threads: [THREAD] };
+          if (step === 2) return new Promise((resolve) => { releaseStale = () => resolve({ threads: [STALE, STALE] }); });
+          return { threads: [FRESH] };
+        },
+      });
+      // Fetch #2 starts while comments are on and hangs.
+      shell.event({ t: 'comments' });
+      await shell.until(() => !!releaseStale, 'the stale read');
+      // Turn off, then back on (fetch #3 resolves with FRESH).
+      turn(shell, false, 4);
+      await shell.until(() => reported(shell).available === false, 'the button to go');
+      turn(shell, true, 5);
+      await shell.until(() => reported(shell).available === true && views.threads.some((t) => t.id === 'fresh'), 'the fresh read');
+      // Late arrival of fetch #2 must be ignored.
+      releaseStale!();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepEqual(views.threads.map((t) => t.id), ['fresh']);
+      assert.equal(lists(shell).at(-1), 1);
+      assert.equal(reported(shell).count, 1);
+      const lastThreads = shell.toPage.filter((m) => m.__open_artifacts_comments && m.op === 'threads').at(-1)?.threads;
+      assert.deepEqual(lastThreads, [{ id: 'fresh', anchor: ANCHOR, resolved: false, active: false }]);
+    });
+
+    it('a newer fetch (empty list or error) is not overwritten by an older in-flight list', async () => {
+      const views = fakeViews();
+      const STALE = { ...THREAD, id: 'stale' };
+      const pending: (() => void)[] = [];
+      let mode: 'init' | 'hold' | 'empty' | 'fail' = 'init';
+      const shell = await open(views, {
+        cap: () => {
+          if (mode === 'init') return { threads: [THREAD] };
+          if (mode === 'hold') return new Promise((resolve) => pending.push(() => resolve({ threads: [STALE] })));
+          if (mode === 'empty') return { threads: [] };
+          return Promise.reject(new Error('network error'));
+        },
+      });
+      // Case 1: older fetch held, newer fetch fails -> older must not overwrite current THREAD.
+      mode = 'hold';
+      shell.event({ t: 'comments' });
+      await shell.until(() => pending.length === 1, 'the first held read');
+      mode = 'fail';
+      shell.event({ t: 'comments' });
+      await new Promise((r) => setTimeout(r, 30));
+      pending.shift()!();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepEqual(views.threads.map((t) => t.id), ['t1']);
+      assert.equal(reported(shell).count, 1);
+      // Case 2: older fetch held, newer fetch returns legitimate empty list -> empty list stays.
+      mode = 'hold';
+      shell.event({ t: 'comments' });
+      await shell.until(() => pending.length === 1, 'the second held read');
+      mode = 'empty';
+      shell.event({ t: 'comments' });
+      await shell.until(() => views.threads.length === 0, 'the empty list');
+      pending.shift()!();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepEqual(views.threads, []);
+      assert.equal(lists(shell).at(-1), 0);
+      assert.equal(reported(shell).count, 0);
+    });
   });
 });
 
