@@ -35,7 +35,10 @@ import { createFileReader } from '../lib/read-retry.ts';
 import { createRemoteChanges, listingChanges } from '../lib/remote-changes.ts';
 import { savedView } from '../lib/saved-view.ts';
 import { readListedText } from '../lib/listed-text.ts';
+import { isTextPath } from '../lib/text-path.ts';
 import { artifactPath, projectPath, session } from './session.ts';
+
+export { isTextPath };
 
 /** Delay between the last change and the save, ms. */
 const SAVE_DELAY = 700;
@@ -60,11 +63,6 @@ function isEager(path: string): boolean {
   return ['index', 'tokens', 'tokens-css', 'manifest', 'readme', 'section', 'bundle', 'types', 'component-preview', 'component-readme', 'component-types'].includes(
     fileRole(path),
   );
-}
-
-/** Files the page can show and edit as text. */
-export function isTextPath(path: string): boolean {
-  return /\.(md|mdx|json|html?|css|js|mjs|ts|tsx|jsx|txt|svg|xml|csv|ya?ml)$/i.test(path);
 }
 
 /** Loads the project. */
