@@ -286,7 +286,9 @@ export function compareSystems(project: string, root: string, indexFile: string,
 
 /**
  * A warning for each installed copy that has fallen behind its source (for
- * `check`). Nothing for a source that cannot be found.
+ * `check`). Nothing for a source that cannot be found. It only reports: what
+ * was placed from the copy stays as it is until someone syncs it (#71), so
+ * the note leaves the sync to the person rather than asking for it.
  */
 export function staleCopyFindings(root: string, type: TypeName): CheckFinding[] {
   const indexFile = SYSTEM_RECORD_INDEX[type];
@@ -301,7 +303,7 @@ export function staleCopyFindings(root: string, type: TypeName): CheckFinding[] 
     findings.push({
       file: `ds/${diff.namespace}/`,
       level: 'warning',
-      message: `Stale copy: ds/${diff.namespace}/ is behind its source system ${diff.source}: ${parts.join(', ')}. A copy never changes by itself: run \`open-artifacts-type-server ds-sync <dir> ${diff.namespace}\` to copy the changed files again (add --check to list them).`,
+      message: `Stale copy: ds/${diff.namespace}/ is behind its source system ${diff.source}: ${parts.join(', ')}. A copy never changes by itself, and the ${type === 'slides' ? 'deck' : 'canvas'} keeps showing this version until someone syncs it: when the person asks for the update, run \`open-artifacts-type-server ds-sync <dir> ${diff.namespace}\` to copy the changed files again (add --check to list them).`,
     });
   }
   return findings;
