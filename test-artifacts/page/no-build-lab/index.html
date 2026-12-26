@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>No-build lab: native browser APIs</title>
+<link rel="stylesheet" href="./lab.css">
+</head>
+<body>
+<header>
+  <h1>No-build lab: native browser APIs</h1>
+  <p>Each demo below uses one browser API directly, with no library, no build and nothing loaded from another site.
+    When the page opens, the browser runs every demo and fills in its result: <strong>PASS</strong> when the API did
+    what the demo checks, <strong>FAIL</strong> when it is there but did something else, <strong>BLOCKED</strong> when
+    this browser or its settings do not offer it. Nothing here is a result until this browser has run it.</p>
+  <p>Libraries come in later slices of issue #114, each with its exact version, licence and a copy kept beside the
+    page.</p>
+</header>
+
+<section class="matrix" aria-labelledby="matrix-title">
+  <h2 id="matrix-title">Results in this browser</h2>
+  <p data-environment>Not run yet.</p>
+  <table>
+    <thead><tr><th scope="col">Demo</th><th scope="col">API</th><th scope="col">Result</th><th scope="col">What happened</th></tr></thead>
+    <tbody data-matrix></tbody>
+  </table>
+  <p><button type="button" data-run-all>Run every demo again</button></p>
+</section>
+
+<main class="demos">
+  <section data-demo="dialog" data-api="HTMLDialogElement.showModal()">
+    <h2>Modal dialog</h2>
+    <p>An accessible modal: focus moves into it, Escape or Close shuts it, focus comes back to the button.</p>
+    <div class="stage">
+      <button type="button" data-open-dialog>Open the dialog</button>
+      <dialog data-dialog aria-labelledby="dialog-title">
+        <h3 id="dialog-title">A native dialog</h3>
+        <p>Nothing here comes from a library.</p>
+        <form method="dialog"><button value="close" data-close-dialog>Close</button></form>
+      </dialog>
+    </div>
+    <p data-fallback>Fallback: a plain section shown in the page, with a link back.</p>
+    <p><a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Element/dialog">MDN: &lt;dialog&gt;</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+
+  <section data-demo="popover" data-api="HTMLElement.showPopover()">
+    <h2>Popover</h2>
+    <p>A menu shown in the top layer with the popover attribute; a click outside or Escape closes it.</p>
+    <div class="stage">
+      <button type="button" popovertarget="lab-popover">Show the popover</button>
+      <div id="lab-popover" popover data-popover><p>In the top layer, no positioning library.</p></div>
+    </div>
+    <p data-fallback>Fallback: a details element that opens in place.</p>
+    <p><a href="https://developer.mozilla.org/en-US/docs/Web/API/Popover_API">MDN: Popover API</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+
+  <section data-demo="container-queries" data-api="@container (inline-size)">
+    <h2>Container queries</h2>
+    <p>The card lays itself out from the width of its box, not of the window. Resize the box from its corner.</p>
+    <div class="stage">
+      <div class="cq-box" data-cq-box><div class="cq-card" data-cq-card><span>Card</span><span>Its layout follows its box</span></div></div>
+    </div>
+    <p data-fallback>Fallback: the narrow layout, which works at any width.</p>
+    <p><a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries">MDN: Container queries</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+
+  <section data-demo="oklch" data-api="oklch() colour">
+    <h2>OKLCH colours</h2>
+    <p>Five steps of one hue at even lightness, written in oklch().</p>
+    <div class="stage swatches" data-swatches><span></span><span></span><span></span><span></span><span></span></div>
+    <p data-fallback>Fallback: the same steps in sRGB hex, set before the oklch() values.</p>
+    <p><a href="https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/oklch">MDN: oklch()</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+
+  <section data-demo="subgrid" data-api="grid-template-columns: subgrid">
+    <h2>Grid and subgrid</h2>
+    <p>Each row's label and value line up with the columns of the grid around them.</p>
+    <div class="stage">
+      <dl class="sg-grid" data-subgrid>
+        <div class="sg-row"><dt>Name</dt><dd>Lab</dd></div>
+        <div class="sg-row"><dt>A much longer label</dt><dd>Lined up</dd></div>
+      </dl>
+    </div>
+    <p data-fallback>Fallback: a two-column grid on each row, which may not line up across rows.</p>
+    <p><a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout/Subgrid">MDN: Subgrid</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+
+  <section data-demo="waapi" data-api="Element.animate()">
+    <h2>Reversible panel (Web Animations)</h2>
+    <p>The panel slides open and, pressed again mid-way, turns back from where it is. With reduced motion it opens at once.</p>
+    <div class="stage">
+      <button type="button" aria-expanded="false" data-waapi-toggle>Open the panel</button>
+      <div class="waapi-panel" data-waapi-panel><p>An animated panel with no motion library.</p></div>
+    </div>
+    <p data-fallback>Fallback: the panel opens and closes without animation.</p>
+    <p><a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Animations_API">MDN: Web Animations API</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+
+  <section data-demo="view-transition" data-api="document.startViewTransition()">
+    <h2>View transition</h2>
+    <p>Switching the list between two orders cross-fades from the old state to the new one.</p>
+    <div class="stage">
+      <button type="button" data-vt-toggle>Change the order</button>
+      <ol class="vt-list" data-vt-list><li>First</li><li>Second</li><li>Third</li></ol>
+    </div>
+    <p data-fallback>Fallback: the list changes at once, with no transition.</p>
+    <p><a href="https://developer.mozilla.org/en-US/docs/Web/API/View_Transition_API">MDN: View Transition API</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+
+  <section data-demo="reorder" data-api="Drag and drop + keyboard">
+    <h2>Drag to reorder</h2>
+    <p>Drag an item, or focus it and press Alt with the up or down arrow, to move it in the list.</p>
+    <div class="stage">
+      <ul class="reorder" data-reorder aria-label="Reorderable list">
+        <li draggable="true" tabindex="0">Alpha</li><li draggable="true" tabindex="0">Beta</li><li draggable="true" tabindex="0">Gamma</li>
+      </ul>
+      <p class="sr-only" aria-live="polite" data-reorder-live></p>
+    </div>
+    <p data-fallback>Fallback: the keyboard moves work where drag and drop does not, as on touch screens.</p>
+    <p><a href="https://developer.mozilla.org/en-US/docs/Web/API/HTML_Drag_and_Drop_API">MDN: HTML Drag and Drop API</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+
+  <section data-demo="svg" data-api="SVG DOM">
+    <h2>SVG chart</h2>
+    <p>A small bar chart drawn as SVG from data in the script; each bar has a title for screen readers.</p>
+    <div class="stage" data-svg-chart></div>
+    <p data-fallback>Fallback: the same data as a table.</p>
+    <p><a href="https://developer.mozilla.org/en-US/docs/Web/SVG">MDN: SVG</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+
+  <section data-demo="canvas" data-api="CanvasRenderingContext2D">
+    <h2>Canvas 2D</h2>
+    <p>A gradient drawn on a canvas, then read back pixel by pixel.</p>
+    <div class="stage"><canvas width="240" height="80" data-canvas aria-label="A gradient drawn on a canvas" role="img"></canvas></div>
+    <p data-fallback>Fallback: the same gradient in CSS.</p>
+    <p><a href="https://developer.mozilla.org/en-US/docs/Web/API/CanvasRenderingContext2D">MDN: CanvasRenderingContext2D</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+
+  <section data-demo="webgl" data-api="WebGL2RenderingContext / WebGLRenderingContext">
+    <h2>WebGL shader</h2>
+    <p>A fragment shader paints the canvas; the script reads a pixel back to check it ran.</p>
+    <div class="stage"><canvas width="240" height="80" data-webgl aria-label="A colour field painted by a shader" role="img"></canvas></div>
+    <p data-fallback>Fallback: a flat colour where WebGL is off.</p>
+    <p><a href="https://developer.mozilla.org/en-US/docs/Web/API/WebGL_API">MDN: WebGL API</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+
+  <section data-demo="webgpu" data-api="navigator.gpu.requestAdapter()">
+    <h2>WebGPU</h2>
+    <p>Asks the browser for a GPU adapter, the first step of any WebGPU drawing. Many browsers and settings offer none.</p>
+    <div class="stage"><p data-webgpu-info>Not asked yet.</p></div>
+    <p data-fallback>Fallback: WebGL, then Canvas 2D.</p>
+    <p><a href="https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API">MDN: WebGPU API</a></p>
+    <p class="result"><output data-status>NOT RUN</output> <span data-detail></span> <button type="button" data-run>Run again</button></p>
+  </section>
+</main>
+<script type="module" src="./lab.js"></script>
+</body>
+</html>
