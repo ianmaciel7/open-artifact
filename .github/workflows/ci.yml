@@ -21,7 +21,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.ref }}
+  # A push is in a group of its own commit: runs of one group wait for each other, and GitHub drops the older one that
+  # waits. The site is published only for a commit whose own run passed (deploy/cloudflare/release-checks.mjs).
+  group: check-${{ github.event_name == 'push' && github.sha || github.ref }}
   # A new push to a pull request replaces its older run; every commit on main is checked.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 

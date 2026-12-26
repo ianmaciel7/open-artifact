@@ -14,9 +14,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-windows-${{ github.ref }}
-  # Only the newest commit's result is of use here: a new push replaces the run before it, on main too.
-  cancel-in-progress: true
+  # A push is in a group of its own commit, as in ci.yml: the site is published only for a commit whose own Windows
+  # run passed, so a newer push to main must not cancel it.
+  group: check-windows-${{ github.event_name == 'push' && github.sha || github.ref }}
+  # A new push to a pull request replaces its older run; every commit on main is checked.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check-windows-shard:
