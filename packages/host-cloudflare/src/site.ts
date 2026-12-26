@@ -513,8 +513,9 @@ export class Site {
       ...(plugins ? { onPurged: (artifact: ArtifactRow) => emitEvent({ plugins }, 'artifact.deleted', { artifact: artifactRef(artifact), by: { kind: 'system', id: null }, reason: 'expired' }) } : {}),
     });
     if (this.pluginRegistry) await purgeExpiredPluginKv(catalog.driver, this.#now());
-    // MCP webhook delivery is the hub's: expired subscriptions removed, and a run for everyone.
-    const expired = this.#webhooksOn() ? await this.hub.sweepWebhooks() : 0;
+    // MCP webhook delivery is the hub's: expired subscriptions removed, and a run for everyone. Chat wakes are the
+    // hub's too: the same call asks for a run, for a `chat-wake` event that was lost.
+    const expired = this.#webhooksOn() || this.config.chatWake ? await this.hub.sweepWebhooks() : 0; // webhooks on covers the chat's webhook route
     if (expired) this.#log(`upkeep: removed ${expired} expired MCP webhook subscription(s)`);
     // The cron's own waitUntil holds this answer: what the plugins still do in the background is waited for here.
     await plugins?.idle();

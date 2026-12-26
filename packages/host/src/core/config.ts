@@ -22,6 +22,7 @@
  * | `OA_ALLOW_HTTP` | `false`: `true` allows plain http for any host name, not only this computer and a private network |
  * | `OA_CONTENT_SAME_SITE` | `false`: `true` lets the content origin be on the app origin's registrable domain (one domain for both) |
  * | `OA_TYPES_PUBLISH` | `admins` (`off`, `admins`, `members`): who may publish artifact types to the site; always `off` with `OA_CONTENT_SAME_SITE` |
+ * | `OA_CHAT_WAKE_CLAUDE_URL`, `OA_CHAT_WAKE_CLAUDE_TOKEN` | none (both or neither): the Fire URL and token of the owner's scheduled task in Claude's cloud; with them, a directed chat message wakes the participants the artifact's owner chose (`mcp/chat-wake.ts`). `OA_CHAT_WAKE_CLAUDE_PER_HOUR` (default 20, at most 30) caps the wakes sent in an hour |
  * | `OA_GUESTS` | `true`: `false` lets a share link in only for people signed in (no guests by name; existing guests get nothing) |
  * | `OA_SHARE_PEOPLE` | `email,domain,group`: the kinds of people an artifact may be shared with by name (empty or `none`: nobody by name; existing shares of a kind that is off give nothing) |
  *
@@ -37,7 +38,7 @@
  */
 
 import { isHttpsOrigin, isPrivateNetworkHostName, PRIVATE_NETWORK_HTTP_RULE, TYPES_PUBLISH_POLICIES, type TypesPublishPolicy } from '@openartifactsai/protocol';
-import type { AccountLinking, AuthConfig, HostConfig, SharePeopleKind, ShareRole, SignupPolicy, SiteSampleSetting } from './types.ts';
+import type { AccountLinking, AuthConfig, ChatWakeConfig, HostConfig, SharePeopleKind, ShareRole, SignupPolicy, SiteSampleSetting } from './types.ts';
 import { MAX_LABEL_SUFFIX } from './page-host.ts';
 
 export const DEFAULT_APP_ORIGIN = 'http://localhost:4900';
@@ -105,6 +106,8 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   const sample = parseSample(value('OA_SAMPLE'), value('OA_SAMPLE_ENDPOINTS'), allowHttp);
   const pageCdnOrigins = parsePageCdnOrigins(value('OA_PAGE_CDN_ORIGINS'));
 
+  const chatWake = parseChatWake(value('OA_CHAT_WAKE_CLAUDE_URL'), value('OA_CHAT_WAKE_CLAUDE_TOKEN'), value('OA_CHAT_WAKE_CLAUDE_PER_HOUR'), allowHttp);
+
   return {
     appOrigin,
     contentOrigin,
@@ -123,9 +126,48 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
     ...(siteIcon !== undefined ? { siteIcon } : {}),
     ...(ownerKey !== undefined ? { ownerKey } : {}),
     ...(ownerName !== undefined ? { ownerName } : {}),
+    ...(chatWake ? { chatWake } : {}),
+    // Only whether the word is there: `parseMcpConfig` refuses a list it does not know.
+    ...((value('OA_MCP_EVENTS') ?? '').toLowerCase().split(',').some((mode) => mode.trim() === 'webhook') ? { chatWakeWebhook: true } : {}),
     ...(contentSameSite ? { contentSameSite: true } : {}),
     ...(pageCdnOrigins.length ? { pageCdnOrigins } : {}),
   };
+}
+
+/** The path of a scheduled task's API trigger in Claude's cloud. */
+const CLAUDE_FIRE_PATH = /^\/v1\/claude_code\/routines\/[A-Za-z0-9_-]{1,128}\/fire$/;
+/** Most wakes an hour a site may be set to: the task's own limit is 30 an hour. */
+export const CHAT_WAKE_MAX_PER_HOUR = 30;
+
+/**
+ * `OA_CHAT_WAKE_CLAUDE_URL` and `OA_CHAT_WAKE_CLAUDE_TOKEN` (both or neither), and `OA_CHAT_WAKE_CLAUDE_PER_HOUR`.
+ * The address must be a task's `/fire` endpoint on `https://api.anthropic.com`, so that the token can go nowhere
+ * else; with `OA_ALLOW_HTTP` (development and tests) any http(s) address is taken.
+ */
+export function parseChatWake(url: string | undefined, token: string | undefined, perHour: string | undefined, allowHttp: boolean): ChatWakeConfig | undefined {
+  if (url === undefined && token === undefined) {
+    if (perHour !== undefined) throw new ConfigError('OA_CHAT_WAKE_CLAUDE_PER_HOUR', 'is set without OA_CHAT_WAKE_CLAUDE_URL and OA_CHAT_WAKE_CLAUDE_TOKEN.');
+    return undefined;
+  }
+  if (url === undefined) throw new ConfigError('OA_CHAT_WAKE_CLAUDE_URL', 'is required with OA_CHAT_WAKE_CLAUDE_TOKEN.');
+  if (token === undefined) throw new ConfigError('OA_CHAT_WAKE_CLAUDE_TOKEN', 'is required with OA_CHAT_WAKE_CLAUDE_URL.');
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new ConfigError('OA_CHAT_WAKE_CLAUDE_URL', 'is not an absolute URL.');
+  }
+  const official = parsed.protocol === 'https:' && parsed.host === 'api.anthropic.com' && CLAUDE_FIRE_PATH.test(parsed.pathname) && !parsed.search && !parsed.hash && !parsed.username && !parsed.password;
+  if (!official && !(allowHttp && /^https?:$/.test(parsed.protocol) && !parsed.username && !parsed.password)) {
+    throw new ConfigError('OA_CHAT_WAKE_CLAUDE_URL', 'must be the Fire URL of a scheduled task: https://api.anthropic.com/v1/claude_code/routines/<id>/fire.');
+  }
+  if (/\s/.test(token) || token.length > 512) throw new ConfigError('OA_CHAT_WAKE_CLAUDE_TOKEN', 'is not a token (no spaces, at most 512 characters).');
+  let limit = 20;
+  if (perHour !== undefined) {
+    limit = Number(perHour);
+    if (!Number.isInteger(limit) || limit < 1 || limit > CHAT_WAKE_MAX_PER_HOUR) throw new ConfigError('OA_CHAT_WAKE_CLAUDE_PER_HOUR', `must be a whole number from 1 to ${CHAT_WAKE_MAX_PER_HOUR}.`);
+  }
+  return { url: parsed.href, token, perHour: limit };
 }
 
 /** Every kind of people an artifact may be shared with by name, in the order the discovery document lists them. */
