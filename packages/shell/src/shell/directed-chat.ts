@@ -9,6 +9,8 @@ export type ChatMessage = {
   reactions?: Array<{ emoji: string; by: string[] }>;
   edited_at?: string;
   deleted_at?: string;
+  pinned_at?: string;
+  pinned_by?: string;
 };
 export class DirectedChatError extends Error {
   readonly status: number;
@@ -166,6 +168,27 @@ export function continuesRun(before: ChatMessage | undefined, message: ChatMessa
   if (!before || before.sender_id !== message.sender_id || message.reply_to) return false;
   const gap = new Date(message.sent_at).getTime() - new Date(before.sent_at).getTime();
   return gap >= 0 && gap < 5 * 60_000 && dayKey(before.sent_at) === dayKey(message.sent_at);
+}
+
+/** The address parameter that names one message of the chat: a link with it opens the chat on that message. */
+export const CHAT_LINK_PARAM = 'chat';
+
+/** The page's address with one message named, whatever else the address carries (the fragment stays). */
+export function chatMessageLink(href: string, messageId: string): string {
+  const url = new URL(href);
+  url.searchParams.set(CHAT_LINK_PARAM, messageId);
+  return url.toString();
+}
+
+/** The message an address names, if it names one. */
+export function linkedChatMessage(href: string): string | null {
+  const id = new URL(href).searchParams.get(CHAT_LINK_PARAM);
+  return id && /^[A-Za-z0-9_-]{1,96}$/.test(id) ? id : null;
+}
+
+/** Pinned messages, the most recently pinned first. */
+export function pinnedMessages(chat: readonly ChatMessage[]): ChatMessage[] {
+  return chat.filter((m) => m.pinned_at && !m.deleted_at).sort((a, b) => (a.pinned_at! < b.pinned_at! ? 1 : -1));
 }
 
 /** The reactions offered first, as in the chat apps people know. */

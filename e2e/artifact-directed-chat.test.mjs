@@ -167,6 +167,18 @@ test('existing Ask pane sends, receives and marks as received through the real S
     await picture.click();
     await page.getByRole('dialog', { name: 'Imagem' }).getByRole('button', { name: 'Fechar' }).click();
     await page.getByRole('dialog', { name: 'Imagem' }).waitFor({ state: 'hidden' });
+    // Pinned from the menu, a message shows at the top; its link is copied; unpinned, it leaves the top.
+    const toPin = page.getByTestId('directed-message').filter({ hasText: 'Recebido na mesma conversa' }).last();
+    await toPin.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Fixar' }).click();
+    const pinned = page.getByRole('region', { name: 'Mensagens fixadas' });
+    await pinned.getByRole('button', { name: /Recebido na mesma conversa/ }).click();
+    await toPin.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Copiar link' }).click();
+    await page.getByText('Link da mensagem copiado.').waitFor();
+    await toPin.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Desafixar' }).click();
+    await pinned.waitFor({ state: 'hidden' });
     // Own message: a reaction from the menu, then edited, then deleted after a yes.
     const mine = page.getByTestId('directed-message').filter({ hasText: 'Recebido na mesma conversa' }).last();
     await mine.click({ button: 'right' });

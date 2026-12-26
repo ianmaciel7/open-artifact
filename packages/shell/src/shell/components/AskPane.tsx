@@ -19,7 +19,7 @@
  * artifact there with what is in the box (`move`). So a request is never stuck with a session that is gone.
  */
 
-import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, ImagePlus, MoreHorizontal, Pencil, Send, SmilePlus, Trash2, Users, X } from 'lucide-react';
+import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, ImagePlus, MoreHorizontal, Link2, Pencil, Pin, PinOff, Send, SmilePlus, Trash2, Users, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
@@ -31,7 +31,7 @@ import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
 import { clearDraft, leaveDraft, moveDraft, requestKey, takeDraft } from '../ask-draft.ts';
 import { DirectedChatError, applyChatMention, chatRequest, chatTimeline, clockTime, continuesRun, dayKey, dayLabel, defaultAlias, directedRoute, excerpt, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, receiptLine, showsDirectedChat, unreceivedIds, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
-import { QUICK_REACTIONS, reactionNames } from '../directed-chat.ts';
+import { QUICK_REACTIONS, chatMessageLink, linkedChatMessage, pinnedMessages, reactionNames } from '../directed-chat.ts';
 import { CHAT_IMAGES_PER_MESSAGE, chatImageSource, uploadChatImage, type ChatImage } from '../chat-image.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
@@ -471,6 +471,20 @@ export function AskPane() {
     chatRequest(boot.id, 'react', { message_id: message.id, emoji, ...(mine ? { remove: true } : {}) })
       .then(() => setReload((n) => n + 1), () => setChatStatus('Não foi possível reagir. Tente de novo.'));
   };
+  const pin = (message: ChatMessage): void => {
+    chatRequest(boot.id, 'pin', { message_id: message.id, ...(message.pinned_at ? { remove: true } : {}) })
+      .then(() => { setChatStatus(message.pinned_at ? 'Mensagem desafixada.' : 'Mensagem fixada.'); setReload((n) => n + 1); },
+        () => setChatStatus('Não foi possível fixar. Tente de novo.'));
+  };
+  /** The message the pane was last taken to (a link, or a click on a pinned one): it flashes once. */
+  const [shownId, setShownId] = useState<string | null>(null);
+  const goTo = (id: string): void => {
+    const row = [...(log.current?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])].find((el) => el.dataset.messageId === id);
+    if (!row) return;
+    row.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    setShownId(id);
+    window.setTimeout(() => setShownId((now) => (now === id ? null : now)), 1600);
+  };
   const startEdit = (message: ChatMessage): void => {
     setEditing(message); setDeleting(null); setText(message.text);
     requestAnimationFrame(() => input.current?.focus());
@@ -530,7 +544,15 @@ export function AskPane() {
     if (useShell.getState().askByPerson) input.current?.focus();
   }, []);
   const lastReply = sent.at(-1)?.reply ?? '';
+  // A link that names a message takes the pane to it once, when the conversation first holds it.
+  const linked = useRef(linkedChatMessage(location.href));
   useEffect(() => {
+    if (linked.current && chat.some((m) => m.id === linked.current)) {
+      const id = linked.current;
+      linked.current = null;
+      requestAnimationFrame(() => goTo(id));
+      return;
+    }
     log.current?.lastElementChild?.scrollIntoView({ block: 'end' });
   }, [sent.length, lastReply, chat.length]);
 
@@ -593,6 +615,18 @@ export function AskPane() {
         {chatOff && !people ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">
           Para conversar aqui com outros agentes, <button type="button" className="rounded-sm text-accent underline underline-offset-2 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent" onClick={() => setPeople(true)}>ative as menções</button>.
         </p> : null}
+        {chatEnabled && pinnedMessages(chat).length ? <section aria-label="Mensagens fixadas" className="sticky top-0 z-10 -mx-1 mb-2 rounded-lg border border-line bg-surface px-1 py-1 shadow-sm motion-safe:animate-[oa-rise_180ms_ease-out]">
+          <ul className="m-0 flex max-h-24 list-none flex-col overflow-y-auto p-0">
+            {pinnedMessages(chat).map((m) => <li key={m.id}>
+              <button type="button" onClick={() => goTo(m.id)} title="Ir para a mensagem"
+                className="flex w-full items-center gap-1.5 rounded-control px-1.5 py-1 text-left text-xs text-fg-muted transition-colors duration-100 hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">
+                <Pin aria-hidden className="size-3 shrink-0" />
+                <span className="shrink-0 font-medium text-fg">{m.sender_id === roster?.self ? 'Você' : nameOf(m)}</span>
+                <span className="min-w-0 truncate">{excerpt(m.text, 80) || 'Imagem'}</span>
+              </button>
+            </li>)}
+          </ul>
+        </section> : null}
         <ol ref={log} className={cn('m-0 flex list-none flex-col p-0', chatEnabled ? 'gap-0' : 'gap-2.5')}>
           {entries.map((entry, at) => {
             if (entry.kind === 'ask') {
@@ -638,8 +672,8 @@ export function AskPane() {
                 {firstNew ? <li role="separator" className="my-1 flex items-center gap-2 text-[11px] font-medium text-accent">
                   <span className="h-px flex-1 bg-accent opacity-40" />Novas
                 </li> : null}
-                <li data-testid="directed-message" onContextMenu={(event) => { if (gone) return; event.preventDefault(); setRowMenu({ message, x: event.clientX, y: event.clientY }); }}
-                  className={cn('group relative -mx-2 flex gap-2.5 rounded-lg px-2 text-[13px] transition-colors duration-100 hover:bg-hover focus-within:bg-hover motion-safe:animate-[oa-rise_180ms_ease-out]', rowMenu?.message.id === message.id && 'bg-hover', run ? 'py-0.5' : 'mt-2 py-1')}>
+                <li data-testid="directed-message" data-message-id={message.id} onContextMenu={(event) => { if (gone) return; event.preventDefault(); setRowMenu({ message, x: event.clientX, y: event.clientY }); }}
+                  className={cn('group relative -mx-2 flex gap-2.5 rounded-lg px-2 text-[13px] transition-colors duration-100 hover:bg-hover focus-within:bg-hover motion-safe:animate-[oa-rise_180ms_ease-out]', (rowMenu?.message.id === message.id || shownId === message.id) && 'bg-hover', shownId === message.id && 'ring-1 ring-accent', run ? 'py-0.5' : 'mt-2 py-1')}>
                   {run ? <span className="w-6 shrink-0" /> : <span className="pt-0.5"><ChatAvatar at={placeOf(message.sender_id)} name={self ? ownName || name : name} agent={!self} /></span>}
                   <div className="min-w-0 flex-1">
                     {run ? null : <div className="flex items-baseline gap-1.5">
@@ -650,6 +684,7 @@ export function AskPane() {
                       <CornerUpLeft aria-hidden className="size-3 shrink-0" />
                       <span className="min-w-0 truncate">{parent ? `${nameOf(parent)}: ${excerpt(parent.text) || 'Imagem'}` : 'Resposta'}</span>
                     </div> : null}
+                    {message.pinned_at && !gone ? <div className="flex items-center gap-1 text-[11px] text-fg-subtle"><Pin aria-hidden className="size-3" />Fixada</div> : null}
                     {gone ? <div className="italic leading-relaxed text-fg-subtle">Mensagem apagada</div> : null}
                     {message.text ? <div className="whitespace-pre-wrap break-words leading-relaxed text-fg">{message.text}
                       {message.edited_at ? <span className="ml-1 text-[11px] text-fg-subtle" title={'Editada em ' + new Date(message.edited_at).toLocaleString('pt-BR')}>(editada)</span> : null}
@@ -702,6 +737,8 @@ export function AskPane() {
           {rowMenu && rowMenu.message.sender_id !== roster?.self && aliasOf(rowMenu.message.sender_id)
             ? <MenuItem icon={<AtSign className="size-4" />} disabled={busy} onSelect={() => mention(aliasOf(rowMenu.message.sender_id)!)}>Mencionar @{aliasOf(rowMenu.message.sender_id)}</MenuItem> : null}
           <MenuItem icon={<Copy className="size-4" />} onSelect={() => { if (rowMenu) void copyText(rowMenu.message.text).then(() => setChatStatus('Texto copiado.')); }}>Copiar texto</MenuItem>
+          <MenuItem icon={<Link2 className="size-4" />} onSelect={() => { if (rowMenu) void copyText(chatMessageLink(location.href, rowMenu.message.id)).then(() => setChatStatus('Link da mensagem copiado.')); }}>Copiar link</MenuItem>
+          {rowMenu ? <MenuItem icon={rowMenu.message.pinned_at ? <PinOff className="size-4" /> : <Pin className="size-4" />} onSelect={() => pin(rowMenu.message)}>{rowMenu.message.pinned_at ? 'Desafixar' : 'Fixar'}</MenuItem> : null}
           {rowMenu && rowMenu.message.sender_id === roster?.self && rowMenu.message.text
             ? <MenuItem icon={<Pencil className="size-4" />} disabled={busy} onSelect={() => startEdit(rowMenu.message)}>Editar</MenuItem> : null}
           {rowMenu && rowMenu.message.sender_id === roster?.self

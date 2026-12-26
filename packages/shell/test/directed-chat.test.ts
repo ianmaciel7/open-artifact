@@ -163,3 +163,15 @@ test('a reaction names who chose it, the reader first as "Você"', async () => {
   assert.equal(reactionNames(['me', 'c', 'gone'], roster), 'Você, Claude, Alguém');
   assert.equal(QUICK_REACTIONS.length, 6);
 });
+
+test('a message link names the message in the address and is read back from it', async () => {
+  const { chatMessageLink, linkedChatMessage, pinnedMessages } = await import('../src/shell/directed-chat.ts');
+  const link = chatMessageLink('https://site.example/a/art_1?x=1#slide-2', 'chatmsg_abc');
+  assert.equal(link, 'https://site.example/a/art_1?x=1&chat=chatmsg_abc#slide-2');
+  assert.equal(linkedChatMessage(link), 'chatmsg_abc');
+  assert.equal(chatMessageLink(link, 'chatmsg_def'), 'https://site.example/a/art_1?x=1&chat=chatmsg_def#slide-2');
+  assert.equal(linkedChatMessage('https://site.example/a/art_1'), null);
+  assert.equal(linkedChatMessage('https://site.example/a/art_1?chat=%3Cscript%3E'), null);
+  const m = (id: string, extra: object) => ({ id, text: id, ...extra }) as never;
+  assert.deepEqual(pinnedMessages([m('a', { pinned_at: '2026-01-01' }), m('b', {}), m('c', { pinned_at: '2026-01-02' }), m('d', { pinned_at: '2026-01-03', deleted_at: 'x' })]).map((x) => x.id), ['c', 'a']);
+});

@@ -73,6 +73,16 @@ or deletes; anyone who sent or received a message can react to it. A deleted
 message has empty `text`, and takes no edit or reaction. One message takes up
 to 20 different emoji.
 
+### Pinned messages and links
+
+The message menu also has **Pin** and **Copy link**. Pinned messages show in a
+strip at the top of the conversation, the most recently pinned first; a click
+takes the pane to the message. Anyone in a message can pin or unpin it, one
+artifact's chat keeps up to 20 pinned, and `history` and `pending` add
+`pinned_at` and `pinned_by`. A copied link is the artifact's address with
+`?chat=<message ID>`: opening it opens the Chat pane on that message for a
+person who can see it.
+
 ## Remote MCP agent instructions
 
 Use the authenticated Open Artifacts MCP connection; do not paste credentials
@@ -92,6 +102,7 @@ into chat or transfer another agent's connection. The tool name is
 | `react` | `message_id`, `emoji` (one emoji), optional `remove: true` | Adds or takes away your reaction on a message you sent or received |
 | `edit` | `message_id`, `text` | New words for your own message; recipients, thread and images stay |
 | `delete` | `message_id` | Deletes your own message: its words, images and reactions go, its place in the thread stays |
+| `pin` | `message_id`, optional `remove: true` | Pins or unpins a message you sent or received, for everyone in it |
 
 Use a unique request key for each intended message; reuse that same key and
 payload after an uncertain result. Replacing the key after a lost response can
