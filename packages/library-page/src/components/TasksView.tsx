@@ -17,11 +17,11 @@ import type { TasksApi } from '../api.ts';
 import { TASK_DISPLAY, TASK_DISPLAY_KEY, TASK_MARKS, TASK_ORDERS, TASK_FILTER_FIELDS, TASK_VIEWS, filterTasks, orderTasks, readTaskDisplay, taskFilterValues, type TaskDisplay, type TaskFilter, type TaskFilterField, type TaskMark, type TaskOrder } from '../task-display.ts';
 import { usePageEnv } from '../env.tsx';
 import type { Key, Translate } from '../i18n.ts';
-import { actorName, createTaskListGuard, holderName, mergeTaskView } from '../tasks-view.ts';
+import { actorName, createTaskListGuard, holderName, mergeTaskList, mergeTaskView } from '../tasks-view.ts';
 import { since, useNow } from '../time.ts';
 import { Dialog } from './Dialog.tsx';
 
-export { actorName, createTaskListGuard, holderName, mergeTaskView };
+export { actorName, createTaskListGuard, holderName, mergeTaskList, mergeTaskView };
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -234,7 +234,7 @@ export function TasksView({ api }: { api: TasksApi }) {
   }, [load]);
 
   const put = useCallback((task: SiteTask) => {
-    setList((before) => (before ? { ...before, tasks: before.tasks.some((one) => one.id === task.id) ? before.tasks.map((one) => (one.id === task.id ? task : one)) : [task, ...before.tasks] } : before));
+    setList((before) => (before ? { ...before, tasks: mergeTaskList(before.tasks, task) } : before));
     load();
   }, [load]);
   const ask = (event: FormEvent) => {

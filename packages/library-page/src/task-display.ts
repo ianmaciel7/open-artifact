@@ -2,7 +2,7 @@
  * What the Tasks tab's Display panel holds, and the order it puts the tasks in. The browser keeps the choice under
  * {@link TASK_DISPLAY_KEY}.
  */
-import type { SiteTask } from '@openartifactsai/protocol';
+import { SITE_TASK_PRIORITIES, type SiteTask } from '@openartifactsai/protocol';
 import { holderName } from './tasks-view.ts';
 
 /** What the Display panel holds. */
@@ -57,6 +57,7 @@ function readFilters(kept: unknown): TaskFilter[] {
   for (const one of kept as Partial<TaskFilter>[]) {
     if (!one || typeof one !== 'object' || typeof one.value !== 'string') continue;
     if (!TASK_FILTER_FIELDS.includes(one.field as TaskFilterField) || filters.some((filter) => filter.field === one.field)) continue;
+    if (one.field === 'priority' && one.value !== '' && !(SITE_TASK_PRIORITIES as readonly string[]).includes(one.value)) continue;
     filters.push({ field: one.field as TaskFilterField, not: one.not === true, value: one.value.slice(0, 200) });
   }
   return filters;

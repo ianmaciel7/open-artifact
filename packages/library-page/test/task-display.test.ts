@@ -11,6 +11,8 @@ describe("the Tasks tab's Display choice", () => {
     assert.deepEqual(readTaskDisplay('not json'), TASK_DISPLAY);
     assert.deepEqual(readTaskDisplay('"board"'), TASK_DISPLAY);
     assert.deepEqual(readTaskDisplay(JSON.stringify({ view: 'board', order: 'due', done: true, empty: false, hide: ['when', 'nothing', 'holder'], filters: [{ field: 'priority', not: true, value: 'high' }, { field: 'priority', value: 'low' }, { field: 'colour', value: 'red' }, { field: 'folder', value: 7 }] })), { view: 'board', order: 'due', done: true, empty: false, hide: ['when', 'holder'], filters: [{ field: 'priority', not: true, value: 'high' }] });
+    assert.deepEqual(readTaskDisplay(JSON.stringify({ filters: [{ field: 'priority', value: 'critical' }, { field: 'priority', value: 'x'.repeat(250) }, { field: 'priority', value: 'urgent' }] })), { ...TASK_DISPLAY, filters: [{ field: 'priority', not: false, value: 'urgent' }] });
+    assert.deepEqual(readTaskDisplay(JSON.stringify({ filters: [{ field: 'priority', value: '' }] })), { ...TASK_DISPLAY, filters: [{ field: 'priority', not: false, value: '' }] });
     assert.deepEqual(readTaskDisplay(JSON.stringify({ view: 'timeline', order: 7, done: 'yes', hide: 'when' })), TASK_DISPLAY);
   });
 

@@ -3,9 +3,11 @@
  * closed-task history preservation across background polls, and top-level error styling.
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import type { SiteTask, SiteTaskList } from '@openartifactsai/protocol';
-import { actorName, createTaskListGuard, holderName, mergeTaskView } from '../src/tasks-view.ts';
+import { actorName, createTaskListGuard, holderName, mergeTaskList, mergeTaskView } from '../src/tasks-view.ts';
 import { PAGE_CSS } from '../src/styles.ts';
 
 const taskOf = (over: Partial<SiteTask> = {}): SiteTask => ({
@@ -108,5 +110,78 @@ describe('TaskDialog history merge', () => {
     assert.equal(mergeTaskView(current, reopened), reopened);
     const other = taskOf({ id: 'tsk_2', etag: 1, history: undefined });
     assert.equal(mergeTaskView(current, other), other);
+  });
+
+  it('TasksView.put merges through mergeTaskList instead of blindly replacing matching rows', () => {
+    const source = readFileSync(fileURLToPath(new URL('../src/components/TasksView.tsx', import.meta.url)), 'utf8');
+    assert.match(source, /const put = useCallback\(\(task: SiteTask\) => \{[\s\S]*?mergeTaskList\(before\.tasks, task\)/);
+  });
+
+  it('ignores a deferred mutation response with a lower etag after a list poll already showed a newer version', async () => {
+    const guard = createTaskListGuard();
+    const mutation = deferred<SiteTask>();
+    const poll = deferred<SiteTaskList>();
+    const followUp = deferred<SiteTaskList>();
+    const history = [{ seq: 1, at: '2026-12-26T00:00:00.000Z', by: { kind: 'owner' as const, name: 'Ada' }, type: 'created' as const }];
+    const other = taskOf({ id: 'tsk_2', etag: 1, title: 'Other task' });
+    let list: SiteTaskList = { tasks: [taskOf({ id: 'tsk_1', etag: 1, title: 'v1' }), other], counts: { voce: 0, fazendo: 0, fila: 0, feito_today: 2 } };
+    let error = '';
+
+    const load = (promise: Promise<SiteTaskList>) => {
+      const seq = guard.next();
+      return promise.then(
+        (answer) => {
+          if (!guard.isCurrent(seq)) return;
+          list = answer;
+          error = '';
+        },
+        (failure: unknown) => {
+          if (!guard.isCurrent(seq)) return;
+          error = String(failure);
+        },
+      );
+    };
+
+    const put = (task: SiteTask, refresh: Promise<SiteTaskList>) => {
+      list = { ...list, tasks: mergeTaskList(list.tasks, task) };
+      return load(refresh);
+    };
+
+    // Poll completes first with etag 3; the in-flight mutation then resolves late with etag 2; follow-up load fails.
+    const mutationDone = mutation.promise.then((task) => put(task, followUp.promise));
+    const pollDone = load(poll.promise);
+    poll.resolve({
+      tasks: [taskOf({ id: 'tsk_1', etag: 3, title: 'v3', history }), other],
+      counts: { voce: 0, fazendo: 0, fila: 0, feito_today: 2 },
+    });
+    await pollDone;
+    assert.equal(list.tasks[0]!.etag, 3);
+
+    mutation.resolve(taskOf({ id: 'tsk_1', etag: 2, title: 'v2', history: undefined }));
+    followUp.reject(new Error('offline'));
+    await mutationDone;
+
+    assert.equal(list.tasks[0]!.etag, 3);
+    assert.equal(list.tasks[0]!.title, 'v3');
+    assert.deepEqual(list.tasks[0]!.history, history);
+    assert.equal(list.tasks[1], other);
+    assert.match(error, /offline/);
+
+    // Equal etag preserves existing history when incoming omits it, and accepts incoming history when current lacks it.
+    list = { ...list, tasks: mergeTaskList(list.tasks, taskOf({ id: 'tsk_1', etag: 3, title: 'v3', history: undefined })) };
+    assert.deepEqual(list.tasks[0]!.history, history);
+
+    const noHistory = taskOf({ id: 'tsk_1', etag: 4, title: 'v4', history: undefined });
+    list = { ...list, tasks: mergeTaskList(list.tasks, noHistory) };
+    assert.equal(list.tasks[0], noHistory);
+
+    const withHistory4 = taskOf({ id: 'tsk_1', etag: 4, title: 'v4', history });
+    list = { ...list, tasks: mergeTaskList(list.tasks, withHistory4) };
+    assert.deepEqual(list.tasks[0]!.history, history);
+
+    // A brand-new task is prepended.
+    const created = taskOf({ id: 'tsk_3', etag: 1, title: 'new' });
+    list = { ...list, tasks: mergeTaskList(list.tasks, created) };
+    assert.deepEqual(list.tasks.map((t) => t.id), ['tsk_3', 'tsk_1', 'tsk_2']);
   });
 });

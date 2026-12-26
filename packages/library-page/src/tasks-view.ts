@@ -36,3 +36,14 @@ export function mergeTaskView(current: SiteTask, incoming: SiteTask): SiteTask {
   }
   return incoming;
 }
+
+/**
+ * Inserts a new task at the front or merges into the matching row by `id` via {@link mergeTaskView},
+ * so a stale lower-`etag` mutation response never regresses a newer row already on screen and equal-`etag`
+ * updates keep already-fetched history.
+ */
+export function mergeTaskList(tasks: readonly SiteTask[], incoming: SiteTask): SiteTask[] {
+  return tasks.some((one) => one.id === incoming.id)
+    ? tasks.map((one) => (one.id === incoming.id ? mergeTaskView(one, incoming) : one))
+    : [incoming, ...tasks];
+}
