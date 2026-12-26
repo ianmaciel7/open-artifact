@@ -2048,7 +2048,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         pictureWaits.set(n, { artifact: opened, client: asked.id, done, fail: (why) => fail(new HttpError(500, 'failed', `snapshot: the open page could not draw ${shot.board}: ${why}. ${fix}`)) });
         asked.client.send('boardPicture', { n, board: shot.board });
       });
-      return { image: { contentType: 'image/png', base64: png.toString('base64') }, board: shot.board, width: png.readUInt32BE(16), height: png.readUInt32BE(20), bytes: png.length, drawn_by: 'page', note: PAGE_PICTURE_NOTE };
+      return { image: { type: 'image/png', data: png.toString('base64') }, board: shot.board, width: png.readUInt32BE(16), height: png.readUInt32BE(20), bytes: png.length, drawn_by: 'page', note: PAGE_PICTURE_NOTE };
     } finally {
       clearTimeout(timer);
       pictureWaits.delete(n);

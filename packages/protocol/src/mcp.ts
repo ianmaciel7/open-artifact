@@ -89,27 +89,28 @@ export function mcpError(code: number, message: string, id: string | number | nu
   return { jsonrpc: '2.0', id, error: { code, message, ...(data === undefined ? {} : { data }) } };
 }
 
-/** A picture in a tool result (`image: {contentType, base64}`), or `null`. */
-function resultImage(value: unknown): { mimeType: string; data: string } | null {
+function pictureOf(value: unknown): { type: string; data: string; rest: Record<string, unknown> } | null {
   if (!value || typeof value !== 'object') return null;
-  const { contentType, base64 } = value as { contentType?: unknown; base64?: unknown };
-  return typeof contentType === 'string' && /^image\/(png|jpeg|webp)$/.test(contentType) && typeof base64 === 'string' && base64.length > 0 ? { mimeType: contentType, data: base64 } : null;
+  const { data, ...rest } = value as Record<string, unknown>;
+  const type = rest.type;
+  if (typeof data !== 'string' || typeof type !== 'string' || !/^image\/(png|jpeg|webp|gif)$/.test(type) || !/^[A-Za-z0-9+/]+=*$/.test(data)) return null;
+  return { type, data, rest };
 }
 
 /**
  * A tool result as `tools/call` answers it: the result as JSON text, then each waiting message as its own text. A
- * result's `image` (`{contentType, base64}`) goes out as an MCP image block after the text, which then names only its
- * type: the bytes are not sent twice.
+ * result that is one stored picture (`image: {type: 'image/…', data: base64}`, as the chat's `image` action gives)
+ * goes as an MCP image block, so that the agent sees the picture; the JSON text keeps the rest and says so.
  */
 export function toolCallContent(result: ToolCallResult | null | undefined, structured = false): Record<string, unknown> {
   const isError = !!result?.error && Object.keys(result).filter((k) => k !== 'messages').length === 1;
-  const { messages, ...all } = result ?? {};
-  const image = isError ? null : resultImage((all as Record<string, unknown>).image);
-  const rest = image ? { ...all, image: { contentType: image.mimeType, in: 'the image block after this text' } } : all;
-  const content: Record<string, unknown>[] = [{ type: 'text', text: JSON.stringify(rest, null, 2) }];
-  if (image) content.push({ type: 'image', data: image.data, mimeType: image.mimeType });
+  const { messages, ...rest } = result ?? {};
+  const picture = isError ? null : pictureOf((rest as Record<string, unknown>).image);
+  const shown = picture ? { ...rest, image: { ...picture.rest, data: '(in the image block that follows)' } } : rest;
+  const content: Array<Record<string, string>> = [{ type: 'text', text: JSON.stringify(shown, null, 2) }];
+  if (picture) content.push({ type: 'image', data: picture.data, mimeType: picture.type });
   for (const text of messages ?? []) content.push({ type: 'text', text });
-  return { content, isError, ...(structured && !isError ? { structuredContent: rest } : {}) };
+  return { content, isError, ...(structured && !isError ? { structuredContent: shown } : {}) };
 }
 
 /** Where MCP `tools/list` puts each tool's action kinds (`ToolDefinition.actions`): MCP has no field of its own for them. */

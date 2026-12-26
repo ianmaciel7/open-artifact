@@ -165,7 +165,7 @@ describe('snapshot of one artboard, drawn by an open page (hosted)', () => {
       const { status, body } = await pending;
       assert.equal(status, 200, JSON.stringify(body));
       assert.deepEqual([body.board, body.width, body.height, body.bytes, body.drawn_by], ['Main.dc.html', 300, 200, picture.length, 'page']);
-      assert.deepEqual(body.image, { contentType: 'image/png', base64: picture.toString('base64') });
+      assert.deepEqual(body.image, { type: 'image/png', data: picture.toString('base64') });
       // Answered once: the same number is waited for no more.
       assert.equal((await answer('v1.owner', 'co', asked.n, picture)).status, 404);
     } finally {

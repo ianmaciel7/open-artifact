@@ -671,7 +671,7 @@ describe('exports on a cloud host, made in the browser', { skip: skip() }, () =>
       const text = JSON.parse(answer.content[0].text);
       assert.ok(!text.error, JSON.stringify(text));
       assert.deepEqual([text.board, text.width, text.height, text.drawn_by], ['Main.dc.html', 880, 560, 'page']);
-      assert.equal(text.image.base64, undefined, 'the bytes are in the image block, not twice');
+      assert.equal(text.image.data, '(in the image block that follows)', 'the bytes are in the image block, not twice');
       const image = answer.content.find(block => block.type === 'image');
       assert.equal(image?.mimeType, 'image/png');
       const png = Buffer.from(image.data, 'base64');
