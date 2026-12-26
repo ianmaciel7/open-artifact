@@ -1093,7 +1093,10 @@ at a file that exists in this repository.
 
 - **Page artifacts**: `Artifact publish` takes `capabilities` for a `page` artifact only (omitted keeps, `{}` clears,
   an object is the whole set), kept in the record (`ArtifactRecord.capabilities`) and `.artifact.json`; frame-host in
-  page mode grants exactly those (plus `artifact` and `permissions`). The frame runtime defines `window.claude` as a
+  page mode grants exactly those (plus `artifact` and `permissions`) to the page's script. The frame's own Comments
+  button (`Declaration.commentsUi`, checked by `FrameCore.commentsUiFor`) is on by default for every page unless
+  `comments: false` is declared; declaring `comments: true` also grants the page's script the `comments` capability
+  (`use("comments")`). The frame runtime defines `window.claude` as a
   read-only alias of `window.openArtifacts` unless the page already has one. `LinkHub` publishes a page only to a site
   whose `hello` says `features.pages` (`PAGE_NO_SITE` otherwise; custom static and page-style types stay
   `CUSTOM_NO_SITE`; a custom frame type, `isSiteKindType`, goes to a site whose catalog has it: see Site types). The declaration does not travel with files (`.artifact.json` is not `linkSynced`): after a
@@ -1280,7 +1283,8 @@ at a file that exists in this repository.
     threads a page gets (`list` and every answer that carries a thread) name an author only under the `profile` scope
     and carry its `principal` only when `user` is declared; the viewer's own messages carry `author.mine`. The inner
     shell's own comments UI marks its calls `shell: true` in the `/api/frame/cap` envelope (a call it relays from the
-    page never does) and gets the threads as stored.
+    page never does), gets the threads as stored, and on a page is authorized by `commentsUiFor` without declaring
+    `comments` (unless `comments: false` is declared; the page's own script still needs `comments: true`).
   - `user`: where `FrameEnv.withholdIdentity` (a site), name and avatar only under the `profile` scope, email only
     under `email` (in `session.me` too); `profiles`, `search` (only under `profile`, for a viewer who edits or
     comments) and `access` answer only about `FrameEnv.people()`. Locally as before: names, no email, an empty search.

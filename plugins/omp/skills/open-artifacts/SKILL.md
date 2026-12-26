@@ -3,7 +3,7 @@ name: open-artifacts
 description: Make and change Open Artifacts, live local pages the person views, edits, comments on and exports. Use when the person types `/open-artifacts <type> <what to make>`, or wants something to keep, change, comment on or present - a presentation, slide or pitch deck; app screens, a mockup, a landing page, a poster, flyer, graphic or design options; a design system or brand kit; a brainstorm or retro board, a flowchart or an architecture sketch; a spreadsheet, budget or tracker; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes; a short video, explainer, promo, motion graphics or GIF; a widget or mini game. Use also to keep or share a diagram you drew, or when a comment or request arrives from one of these pages. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type> <what to make>
 generated-by: open-artifacts 0.26.2
-etag: 587421a77dd4b1cb
+etag: c717e8cccf5b3e89
 ---
 
 # Make an artifact: `/open-artifacts <type> <what to make>`
@@ -96,7 +96,8 @@ that alone is no reason to refuse an artifact they asked for.
    workbook of cells, formulas, tables and charts), `data` (a dashboard
    or report of charts, numbers and tables from their data), `docs` (a doc of tabs: headings, text, lists, tables,
    pictures, with comments and suggestions), `motion` (a short animated film, played in the page and exported as MP4
-   or GIF), `page` (a free HTML page you write whole: a tool, mini game or explainer, with the runtime capabilities you
+   or GIF), `page` (a free HTML page you write whole: a tool, mini game or explainer, with comments on by default —
+   `comments: false` turns them off, `comments: true` grants script access — and the runtime capabilities you
    declare) and `design-system` (a brand book of tokens, type,
    components and assets that designs and decks install). Words like "deck" or "presentation" mean `slides`;
    "canvas", "UI" or "mockup" mean `design`; "board" means `whiteboard`; "dashboard", "report", "metrics" or "chart"

@@ -54,7 +54,7 @@ Open Artifacts 内部有三种存储模式，外加自由页面，了解它们�
    - 内容以结构化修订和操作流存储（Sheets 为 `sheet/edits.jsonl`；Docs 为带块/字符 ID 的标签页树）。
    - Agent 绝不直接手改底层 JSON，而是通过 `Artifact {action: "call", url, name: "read" | "update" | "batch" | ...}`（或独立 CLI 的 `read` / `update` / `batch`）操作。
 4. **自由页面（`page`）**
-   - 就是文件夹本身：`<root>/index.html` 是 Agent 整张写好的页面，旁边放它要用的文件。它没有自己的编辑器，数据通过声明的运行时能力保存（`db/`、`_blobs/`、`comments.json`）。
+   - 就是文件夹本身：`<root>/index.html` 是 Agent 整张写好的页面，旁边放它要用的文件。它没有自己的编辑器，评论默认开启（`comments.json`，声明 `comments: false` 可关闭；`comments: true` 还会让页面自己的脚本使用评论线程），其他数据通过声明的运行时能力保存（`db/`、`_blobs/`）。
    - Agent 用文件工具（或 `Artifact {action: "publish", url, files}`）写 `index.html`，用 `publish` 的 `capabilities` 参数声明能力。
 
 所有类型共用 `<root>/_blobs/`（通过 `upload` 写入的内容寻址附件）、`<root>/comments.json` 和 `<root>/history/`。
@@ -99,7 +99,7 @@ Open Artifacts 只凭确定的迹象判断「另一台设备」：运行它的�
 - [Data（数据看板）](types/data.zh-CN.md) — 连接 MCP 数据源/本地文件/实时计算的交互看板、Sources 溯源与 Remix 重构
 - [Docs（协作文档）](types/docs.zh-CN.md) — 多标签页活文档、智能芯片、修订建议、Mermaid 图表、Word/PDF 导入导出
 - [Motion（短动画）](types/motion.zh-CN.md) — 按时间渲染的 HTML/CSS/JS 动画短片、合成配乐、旁白字幕、手动微调、MP4/GIF 导出
-- [Page（自由页面）](types/page.zh-CN.md) — Agent 自己写的 HTML 页面，按声明开放运行时能力（数据库、上传、评论、实时消息、模型、连接器工具）
+- [Page（自由页面）](types/page.zh-CN.md) — Agent 自己写的 HTML 页面，评论默认开启（`comments: false` 可关闭；`comments: true` 允许脚本访问），其余按声明开放运行时能力（数据库、上传、实时消息、模型、连接器工具）
 
 设计画布会在各自页面的画板后方显示原生分区框。可通过画布右键菜单创建和管理分区，或关联与解除画板的分区。拖动分区标题可移动分区框及其画板，拖动右下角只会调整分区框大小。
 

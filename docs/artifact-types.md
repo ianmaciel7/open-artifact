@@ -78,7 +78,7 @@ Open Artifacts uses three storage styles, plus the free page—knowing which sty
    - Agents never edit the JSON files by hand; instead they call type actions via `Artifact {action: "call", url, name: "read" | "update" | "batch" | ...}` (or standalone `open-artifacts read` / `update` / `batch`).
 
 4. **A free page (`page`)**
-   - The folder itself: `<root>/index.html` is the page, written whole by the agent, with files beside it. It has no editor of its own; it keeps data through the runtime capabilities it declares (`db/`, `_blobs/`, `comments.json`).
+   - The folder itself: `<root>/index.html` is the page, written whole by the agent, with files beside it. It has no editor of its own; comments are on by default (`comments.json`, turned off with `comments: false`; `comments: true` also lets the page's script use the threads), and other data is kept through the runtime capabilities it declares (`db/`, `_blobs/`).
    - Agents write `index.html` with their file tools (or `Artifact {action: "publish", url, files}`) and declare capabilities with `publish`'s `capabilities` argument.
 
 All types share `<root>/_blobs/` (content-addressed uploads via `upload`), `<root>/comments.json`, and `<root>/history/`.
@@ -140,7 +140,7 @@ An export an agent makes (`export`, a snapshot) is not a page's: it goes where t
 - [Data](types/data.md) — Live dashboards & reports from MCP connectors, CSV/JSON uploads, calculations, Sources & Remix
 - [Docs](types/docs.md) — Tabbed living documents with smart chips, tracked suggestions, Mermaid diagrams, Word/PDF import & export
 - [Motion](types/motion.md) — Deterministic HTML/CSS/JS animated films with score, voiceover, by-hand editing, MP4/GIF export
-- [Page](types/page.md) — A free HTML page the agent writes, with the runtime capabilities it declares (database, uploads, comments, live messages, a model, connector tools)
+- [Page](types/page.md) — A free HTML page the agent writes, with comments on by default (`comments: false` turns them off; `comments: true` grants script access) and the runtime capabilities it declares (database, uploads, live messages, a model, connector tools)
 
 Design displays native section frames behind artboards on their own canvas page. The canvas context menu can create and manage sections or attach and detach artboards. Drag a section title to move its frame and members, or drag the corner to resize just the frame.
 
