@@ -167,3 +167,8 @@ export function errorBody(error: unknown): OpenArtifactsErrorBody {
     ...(current !== undefined ? { current } : {}),
   };
 }
+
+/** HTTP handlers expose explicit protocol errors only. Keep unexpected diagnostics local. */
+export function httpErrorBody(error: unknown): OpenArtifactsErrorBody {
+  return error instanceof OpenArtifactsError ? error.toJSON() : { code: 'error', message: 'internal error' };
+}

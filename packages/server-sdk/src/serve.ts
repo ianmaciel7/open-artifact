@@ -26,6 +26,7 @@ import {
   adoptLegacyRequest,
   currentActionName,
   errorBody,
+  httpErrorBody,
   withLegacyMarker,
   type ArtifactTypeManifest,
   type CloseRequest,
@@ -575,7 +576,7 @@ export class TypeServer {
       this.onRequest(req, res).catch((error: unknown) => {
         if (res.headersSent) return void res.destroy();
         const status = (error as { status?: unknown } | null)?.status;
-        sendJson(res, typeof status === 'number' ? status : 500, errorBody(error));
+        sendJson(res, typeof status === 'number' ? status : 500, httpErrorBody(error));
       });
     });
     server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => this.onUpgrade(req, socket, head));
