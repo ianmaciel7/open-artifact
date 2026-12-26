@@ -550,6 +550,7 @@ export class FrameCore {
 
   /** Files changed on disk, not by this page's own publish: a new manifest rewires and reloads open pages. */
   filesChanged(paths: string[] = []): boolean {
+    if (this.pageMode) this.files.invalidateExternalChanges(paths);
     const m = this.files.manifest();
     if (m.ver === this.ver) return false;
     this.ver = m.ver;
