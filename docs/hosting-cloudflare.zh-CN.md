@@ -248,7 +248,11 @@ env.OA_CONTENT_ORIGIN ("http://{id}.content.localhost:8787")      Environment Va
 `https://open-artifacts.<your-subdomain>.workers.dev`。Durable Object 的类由这次部署里的 `v1` 迁移创建。记下这个地址。
 
 为什么要部署两次：`workers.dev` 地址要第一次部署后才知道，而 secret（下一步）只能在 Worker 存在之后设置（两点都是
-2026-11-22 看到的）。secret 设好（第 7 步）之前，Worker 对每个请求（包括 `/__open-artifacts/health`）都回 500，并说明
+2026-11-22 看到的）。请保持启用 `workers.dev` 并关闭版本/预览 URL（`wrangler.jsonc` 中的 `"preview_urls": false`）。
+从此前开启 `preview_urls: true` 的现有部署升级时，`wrangler versions upload`/`deploy` 不会自行修改子域名路由：
+`deploy/cloudflare/deploy-existing.mjs` 会在推送检查通过、上传版本之前检查并通过 Worker subdomain API 关闭
+`previews_enabled`，并在激活前后再次校验。如果部署令牌无权更新子域名设置，请先在 Cloudflare 控制台（**Worker > Settings >
+Domains & Routes**）中关闭 Preview/version URL 后再发布。secret 设好（第 7 步）之前，Worker 对每个请求（包括 `/__open-artifacts/health`）都回 500，并说明
 缺的第一样东西。一个 secret 都没有时（在这里用 `wrangler dev` 运行过）：
 
 ```

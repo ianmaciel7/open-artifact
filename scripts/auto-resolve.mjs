@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -209,7 +210,7 @@ function issuePriorityScore(issue) {
   return 3;
 }
 
-export function selectWorkQueue({ prs, issues, mode, target, maxItems, nowMs = Date.now(), cooldownHours = DEFAULT_COOLDOWN_HOURS }) {
+export function selectWorkQueue({ prs, linkedPrs = prs, issues, mode, target, maxItems, nowMs = Date.now(), cooldownHours = DEFAULT_COOLDOWN_HOURS }) {
   const queue = [];
 
   if (target !== null) {
@@ -241,7 +242,7 @@ export function selectWorkQueue({ prs, issues, mode, target, maxItems, nowMs = D
   }
 
   if (mode === 'auto' || mode === 'issues') {
-    const linkedIssues = extractLinkedIssueNumbers(prs);
+    const linkedIssues = extractLinkedIssueNumbers(linkedPrs);
     const eligibleIssues = issues
       .filter((issue) => !linkedIssues.has(issue.number))
       .filter((issue) => !hasSkipLabel(issue))
@@ -260,15 +261,20 @@ export function selectWorkQueue({ prs, issues, mode, target, maxItems, nowMs = D
   return queue.slice(0, maxItems);
 }
 
-export function buildPrPrompt(pr, attention) {
+export function buildPrPrompt(pr, attention, { conflictedFiles = [] } = {}) {
   const failingList = attention.failingChecks.length
-    ? attention.failingChecks.map((c) => `- ${c.name}: ${c.conclusion} ${c.url}`).join('\n')
+    ? attention.failingChecks.map((c) => `- ${c.name}: ${c.conclusion}${c.url ? ` ${c.url}` : ''}`).join('\n')
     : '(none)';
 
   const recentComments = (pr.comments || [])
+    .filter(c => c.author?.login !== 'github-actions')
     .slice(-5)
     .map((c) => `Author: ${c.author?.login || 'unknown'}\n${c.body || ''}`)
     .join('\n---\n');
+
+  const conflictInstruction = conflictedFiles.length > 0
+    ? `1. The runner has already started merging \`origin/${pr.baseRefName}\`. Resolve all merge conflict markers (\`<<<<<<<\`, \`=======\`, \`>>>>>>>\`) in these conflicted files, preserving intent from both sides:\n${conflictedFiles.map((file) => `   - \`${file}\``).join('\n')}`
+    : `1. If merge conflicts are present in working-tree files, resolve their conflict markers (\`<<<<<<<\`, \`=======\`, \`>>>>>>>\`) preserving intent. Do NOT run git commands; the runner handles merge, commit, and push.`;
 
   return [
     `You are an autonomous maintenance engineer working on the repository in the current working directory.`,
@@ -287,16 +293,17 @@ export function buildPrPrompt(pr, attention) {
     recentComments || '(none)',
     ``,
     `Instructions:`,
-    `1. If there are merge conflicts with origin/${pr.baseRefName}, merge origin/${pr.baseRefName} cleanly and resolve all conflicts preserving intent.`,
+    conflictInstruction,
     `2. Fix any failing build, typecheck, or unit tests.`,
     `3. Address any requested review changes if clearly specified in comments.`,
-    `4. Run \`npm run build && npm run check\` and verify both exit 0.`,
-    `5. Do NOT push to git and do NOT merge the PR; leave your clean, tested changes committed or staged in the working tree.`,
+    `4. Edit files only. The runner executes \`npm run build && npm run check\` after your edits.`,
+    `5. Do NOT push to git and do NOT merge the PR; leave changes uncommitted in the working tree.`,
   ].join('\n');
 }
 
 export function buildIssuePrompt(issue) {
   const recentComments = (issue.comments || [])
+    .filter(c => c.author?.login !== 'github-actions')
     .slice(-8)
     .map((c) => `Author: ${c.author?.login || 'unknown'}\n${c.body || ''}`)
     .join('\n---\n');
@@ -318,13 +325,57 @@ export function buildIssuePrompt(issue) {
     `2. Implement a clean, complete, minimal-risk solution that satisfies the issue requirements.`,
     `3. Add or update unit tests covering your changes.`,
     `4. Update EN and zh-CN documentation if required by AGENTS.md.`,
-    `5. Run \`npm run build && npm run check\` and verify both pass with exit code 0.`,
+    `5. Edit files only. The runner executes \`npm run build && npm run check\` after your edits.`,
     `6. Do NOT push to git and do NOT open a PR yourself; leave your clean, tested changes in the working tree.`,
   ].join('\n');
 }
 
+// Treat public submissions as read-only. Apply before selection, including --target.
+export function trustedInputs(items, owner, isPr = false) {
+  if (!owner) return [];
+  return items.filter(item => {
+    if (item.author?.login !== owner || hasSkipLabel(item)) return false;
+    if (!isPr) return true;
+    return item.isCrossRepository === false && item.baseRefName === 'main' &&
+      item.headRefName !== 'main' && /^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/.test(item.headRefName || '') &&
+      /^[a-f0-9]{40}$/.test(item.headRefOid || '');
+  }).map(item => ({
+    ...item,
+    comments: (item.comments || []).filter(c => c.author?.login === owner || (
+      c.author?.login === 'github-actions' && c.body?.startsWith('<!-- auto-resolve:')
+    )),
+    // Keep the conclusion for triage, never put third-party text/links in the agent prompt.
+    statusCheckRollup: (item.statusCheckRollup || []).map(({ conclusion, state }) => ({
+      name: 'check (name omitted)',
+      conclusion,
+      state,
+    })),
+  }));
+}
+
+// Intentionally require verified owner-authored history on every commit since main.
+// Unsigned commits pushed by github-actions[bot] (including Draft PRs on auto-resolve/issue-N
+// and follow-up automated fixes) are excluded so the workflow cannot recursively rewrite
+// unverified or spoofed bot history.
+export function trustedHistory(comparison, owner, sha) {
+  const commits = comparison.commits;
+  return Boolean(owner && Array.isArray(commits) && commits.length > 0 &&
+    commits.length === comparison.total_commits && commits.at(-1).sha === sha &&
+    commits.every(c => c.author?.login === owner && c.commit?.verification?.verified === true &&
+      [owner, 'web-flow'].includes(c.committer?.login)));
+}
+
 function runCmd(cmd, args, { allowFailure = false, timeout = 15 * 60 * 1000, stdio = 'pipe' } = {}) {
+  // Checkout does not persist credentials. Only gh and authenticated git operations need the token.
+  const { GH_TOKEN, GEMINI_API_KEY, GITHUB_TOKEN, ...env } = process.env;
+  if (cmd === 'gemini' && GEMINI_API_KEY) env.GEMINI_API_KEY = GEMINI_API_KEY;
+  const authenticatedGit = cmd === 'git' && ['push', 'fetch'].includes(args[0]);
+  if (cmd === 'gh' || authenticatedGit) env.GH_TOKEN = GH_TOKEN || GITHUB_TOKEN;
+  if (authenticatedGit && env.GH_TOKEN) {
+    args = ['-c', 'credential.helper=', '-c', 'credential.https://github.com.helper=!gh auth git-credential', ...args];
+  }
   const res = spawnSync(cmd, args, {
+    env,
     encoding: 'utf8',
     timeout,
     stdio,
@@ -364,7 +415,7 @@ function fetchOpenPrs() {
     '--limit',
     '50',
     '--json',
-    'number,title,body,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,mergeable,reviewDecision,labels,statusCheckRollup,comments,updatedAt',
+    'number,author,title,body,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,mergeable,reviewDecision,labels,statusCheckRollup,comments,updatedAt',
   ]);
 }
 
@@ -377,13 +428,13 @@ function fetchOpenIssues() {
     '--limit',
     '50',
     '--json',
-    'number,title,body,labels,comments,createdAt,updatedAt',
+    'number,author,title,body,labels,comments,createdAt,updatedAt',
   ]);
 }
 
 function runGemini(prompt, model) {
   console.log(`[auto-resolve] Running Gemini CLI with model=${model}...`);
-  return runCmd('gemini', ['--yolo', '--model', model, '-p', prompt], {
+  return runCmd('gemini', ['--approval-mode', 'auto_edit', '--model', model, '-p', prompt], {
     allowFailure: true,
     timeout: GEMINI_TIMEOUT_MS,
     stdio: 'inherit',
@@ -423,7 +474,17 @@ function commitCountAhead(baseRef) {
   return Number.parseInt(res.stdout.trim(), 10) || 0;
 }
 
+export function hasConflictMarkers(content) {
+  return /^(<{7}|={7}|>{7})(?: |$)/m.test(content);
+}
+
+function listConflictedFiles() {
+  const res = runCmd('git', ['diff', '--name-only', '--diff-filter=U'], { allowFailure: true });
+  return res.ok ? res.stdout.split('\n').map((line) => line.trim()).filter(Boolean) : [];
+}
+
 function resetToMain() {
+  runCmd('git', ['merge', '--abort'], { allowFailure: true });
   runCmd('git', ['reset', '--hard'], { allowFailure: true });
   runCmd('git', ['clean', '-fd'], { allowFailure: true });
   runCmd('git', ['checkout', 'main'], { allowFailure: true });
@@ -442,7 +503,30 @@ function processPr(pr, attention, model) {
   runCmd('git', ['checkout', '-B', pr.headRefName, `origin/${pr.headRefName}`]);
 
   const startSha = runCmd('git', ['rev-parse', 'HEAD']).stdout.trim();
-  const prompt = buildPrPrompt(pr, attention);
+  if (startSha !== pr.headRefOid) throw new Error('PR changed since triage. Retry on the next run.');
+
+  let conflictedFiles = [];
+  if (pr.mergeable === 'CONFLICTING') {
+    const merge = runCmd('git', ['merge', '--no-edit', `origin/${pr.baseRefName}`], { allowFailure: true });
+    if (!merge.ok) {
+      conflictedFiles = listConflictedFiles();
+      if (conflictedFiles.length === 0) {
+        commentOnGithub(
+          'pr',
+          pr.number,
+          [
+            `<!-- auto-resolve:pr-failed:${pr.headRefOid} -->`,
+            `Automated resolution could not start merging \`origin/${pr.baseRefName}\` (status ${merge.status}). No commits were pushed.`,
+            'Review the workflow logs for details.',
+          ].join('\n\n'),
+        );
+        resetToMain();
+        return;
+      }
+    }
+  }
+
+  const prompt = buildPrPrompt(pr, attention, { conflictedFiles });
   const geminiResult = runGemini(prompt, model);
 
   if (!geminiResult.ok) {
@@ -459,6 +543,21 @@ function processPr(pr, attention, model) {
     return;
   }
 
+  const unresolvedFiles = conflictedFiles.filter((file) => existsSync(file) && hasConflictMarkers(readFileSync(file, 'utf8')));
+  if (unresolvedFiles.length > 0) {
+    commentOnGithub(
+      'pr',
+      pr.number,
+      [
+        `<!-- auto-resolve:pr-failed:${pr.headRefOid} -->`,
+        `Automated resolution left unresolved merge conflict markers in ${unresolvedFiles.length} file(s), so nothing was pushed.`,
+        'Review the workflow logs for details.',
+      ].join('\n\n'),
+    );
+    resetToMain();
+    return;
+  }
+
   const gate = runQualityGate();
   if (!gate.ok) {
     commentOnGithub(
@@ -467,17 +566,14 @@ function processPr(pr, attention, model) {
       [
         `<!-- auto-resolve:pr-failed:${pr.headRefOid} -->`,
         `Automated resolution attempted to fix this PR (${attention.reasons.join(', ')}), but \`${gate.step}\` failed so nothing was pushed.`,
-        '',
-        '```text',
-        gate.tail,
-        '```',
+        'Review the workflow logs for details.',
       ].join('\n'),
     );
     resetToMain();
     return;
   }
 
-  if (hasWorkingTreeChanges()) {
+  if (conflictedFiles.length > 0 || hasWorkingTreeChanges()) {
     runCmd('git', ['add', '-A']);
     runCmd('git', ['commit', '-m', `chore(auto-resolve): fix PR #${pr.number}`]);
   }
@@ -559,10 +655,7 @@ function processIssue(issue, model) {
       [
         `<!-- auto-resolve:issue-failed:${new Date().toISOString()} -->`,
         `Automated resolution attempted Issue #${issue.number}, but \`${gate.step}\` failed so no PR was opened.`,
-        '',
-        '```text',
-        gate.tail,
-        '```',
+        'Review the workflow logs for details.',
       ].join('\n'),
     );
     resetToMain();
@@ -626,17 +719,40 @@ function main() {
   const options = parseArgs(process.argv.slice(2));
   console.log(`[auto-resolve] Options: ${JSON.stringify(options)}`);
 
-  const prs = fetchOpenPrs();
-  const issues = fetchOpenIssues();
+  const owner = process.env.GITHUB_REPOSITORY_OWNER;
+  const allPrs = fetchOpenPrs();
+  const allIssues = fetchOpenIssues();
+  if (!options.dryRun && !owner) throw new Error('GITHUB_REPOSITORY_OWNER is required for write mode.');
+  const prs = options.dryRun ? allPrs : trustedInputs(allPrs, owner, true);
+  const issues = options.dryRun ? allIssues : trustedInputs(allIssues, owner);
 
-  const queue = selectWorkQueue({
+  let queue = selectWorkQueue({
     prs,
+    linkedPrs: allPrs,
     issues,
     mode: options.mode,
     target: options.target,
-    maxItems: options.maxItems,
+    maxItems: options.dryRun ? options.maxItems : Infinity,
     cooldownHours: options.cooldownHours,
   });
+
+  // A same-repository branch can have other contributors. Check all commits added since main.
+  if (!options.dryRun) {
+    const selected = [];
+    for (const entry of queue) {
+      if (entry.kind === 'pr') {
+        const sha = entry.item.headRefOid;
+        const comparison = ghJson(['api', `repos/{owner}/{repo}/compare/main...${sha}`]);
+        if (!trustedHistory(comparison, owner, sha)) {
+          console.log(`[auto-resolve] Skipping PR #${entry.item.number}: requires signed owner-only history (unsigned/bot commits are excluded).`);
+          continue;
+        }
+      }
+      selected.push(entry);
+      if (selected.length >= options.maxItems) break;
+    }
+    queue = selected;
+  }
 
   if (queue.length === 0) {
     console.log('[auto-resolve] Nothing actionable found in this run.');

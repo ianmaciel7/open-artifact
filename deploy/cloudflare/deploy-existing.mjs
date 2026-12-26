@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { releaseCheckState, releaseDeadline, waitForReleaseChecks } from './release-checks.mjs';
 import { assertManualPromotionMain, manualPromotionReader } from './promotion-main-guard.mjs';
 
+import { assertProductionRouting, ensureProductionRouting } from './route-policy.mjs';
+
 const here = fileURLToPath(new URL('.', import.meta.url));
 // The fifth argument is optional and no longer a gate: older build settings still pass a version ID there.
 const [accountId, databaseId, appOrigin, contentOrigin, legacyPin] = process.argv.slice(2);
@@ -22,8 +24,15 @@ const manualGithub = process.env.OA_MANUAL_PROMOTION === '1' ? manualPromotionRe
 const config = JSON.parse(readFileSync(join(here, 'wrangler.jsonc'), 'utf8').split('\n').filter(line => !line.trimStart().startsWith('//')).join('\n'));
 if (config.name !== 'open-artifacts' || config.d1_databases.length !== 1 || config.d1_databases[0].binding !== 'DB' || config.migrations.at(-1)?.tag !== 'v1') throw new Error('Unexpected deployment template.');
 const account = 'https://api.cloudflare.com/client/v4/accounts/' + accountId;
-const api = async (path) => {
-  const response = await fetch(account + path, { headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(30000) });
+const api = async (path, init = {}) => {
+  const headers = { Authorization: 'Bearer ' + token, ...init.headers };
+  if (init.body !== undefined) headers['content-type'] = 'application/json';
+  const response = await fetch(account + path, {
+    method: init.method ?? 'GET',
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    signal: AbortSignal.timeout(30000),
+  });
   const body = await response.json();
   if (!response.ok || !body.success) throw new Error('Cloudflare preflight failed: ' + response.status + ' ' + path);
   return body.result;
@@ -70,7 +79,7 @@ config.d1_databases[0].database_id = databaseId;
 config.vars = { OA_APP_ORIGIN: appOrigin, OA_CONTENT_ORIGIN: contentOrigin };
 config.keep_vars = true;
 config.workers_dev = true;
-config.preview_urls = true;
+config.preview_urls = false;
 // Versions upload/deploy do not change route or cron settings. Do not deploy triggers.
 delete config.triggers;
 delete config.routes;
@@ -90,6 +99,7 @@ const run = (...args) => {
 try {
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: here, encoding: 'utf8' }).trim();
   await assertTestsPassed(sha);
+  await ensureProductionRouting({ api, script });
   run('versions', 'upload', '--dry-run', '--keep-vars');
   // Capture the structured version ID, never infer it from other deployments.
   writeFileSync(outputFile, '');
@@ -111,8 +121,10 @@ try {
     await assertTestsPassed(sha);
     await assertManualPromotionMain({ github: manualGithub, repo: repository(), sha, env: process.env });
   }
+  assertProductionRouting(await api(script + '/subdomain'));
   await assertActiveVersion();
   run('versions', 'deploy', version + '@100%', '--yes');
+  assertProductionRouting(await api(script + '/subdomain'));
   console.log('Activated version ' + version + ' for commit ' + sha + ' (was ' + baseline + ')');
 } finally {
   rmSync(temp, { recursive: true, force: true });
