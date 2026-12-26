@@ -18,6 +18,35 @@ const ready = 'document.querySelector(\'[aria-label="Board tools"]\')';
 const webCardHref = 'https://example.org/diagram';
 const localArtifactHref = 'open-artifacts://artifact/art_0123456789';
 
+// Send fixture values as CDP arguments, separate from the function source.
+async function inBoard(page, fn, ...args) {
+  const { result: { objectId } } = await page.cdp('Runtime.evaluate', { expression: 'document' });
+  try {
+    const { result, exceptionDetails } = await page.cdp('Runtime.callFunctionOn', {
+      objectId, functionDeclaration: fn.toString(), arguments: args.map(value => ({ value })), returnByValue: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+    return result.value;
+  } finally {
+    await page.cdp('Runtime.releaseObject', { objectId });
+  }
+}
+
+function boardCenter(page, selector) {
+  return inBoard(page, sel => {
+    const r = document.querySelector(sel).getBoundingClientRect();
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  }, selector);
+}
+
+function pasteOnBoard(page, type, value) {
+  return inBoard(page, (mime, text) => {
+    const d = new DataTransfer();
+    d.setData(mime, text);
+    document.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, clipboardData: d }));
+  }, type, value);
+}
+
 describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   let run, root, url, browser;
 
@@ -934,7 +963,6 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       const box = document.querySelector('.wb-elements [data-wb-id="${id}"]')?.getBoundingClientRect();
       return !!box && box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
     })()`;
-    const centre = sel => `(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
     const back = '[data-wb-jump-back]';
     const p = await browser.load(opened.url + '?open_artifacts_bench=1', { ready });
     try {
@@ -947,7 +975,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
 
       // Opening the card takes the view there and rings it; Back returns.
       const start = await p.evaluate(`${state}.camera`);
-      await p.clickTimes(...await p.evaluate(centre('[data-wb-id=card]')), 2);
+      await p.clickTimes(...await boardCenter(p, '[data-wb-id=card]'), 2);
       assert.ok(await p.waitFor(`${inView('s2')} && !!document.querySelector('[data-wb-jump-flash="s2"]')`, 4000),
         `the card did not go to "Payment DB": ${JSON.stringify(await p.evaluate(`${state}.camera`))}`);
       assert.ok(await p.waitFor(`!!document.querySelector('${back}')`, 2000), 'no Back after going to it');
@@ -956,7 +984,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         `Back did not return: ${JSON.stringify(await p.evaluate(`${state}.camera`))}`);
 
       // A text link to an element: its card offers Go to.
-      const link = await p.evaluate(centre('[data-wb-id=words] a[data-wb-link]'));
+      const link = await boardCenter(p, '[data-wb-id=words] a[data-wb-link]');
       await p.hover(link[0] - 4, link[1]);
       await p.hover(...link);
       assert.ok(await p.waitFor("document.querySelector('[data-wb-link-card]')?.innerText.includes('Payment DB')", 3000), 'the text link card names its target');
@@ -1091,8 +1119,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     try {
       const count = "document.querySelectorAll('[data-wb-type=link]').length";
       const before = await reader.evaluate(count);
-      const transfer = `const d = new DataTransfer(); d.setData('text/plain', ${JSON.stringify(localArtifactHref)});`;
-      await writer.evaluate(`(() => { ${transfer} document.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, clipboardData: d })); })()`);
+      await pasteOnBoard(writer, 'text/plain', localArtifactHref);
       assert.ok(await reader.waitFor(`${count} === ${before + 1}`, 5000));
       const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
       await writer.press('z', mod);
@@ -1509,7 +1536,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       assert.match(html, /data-appifact-object=/);
       const stores = () => fs.readdirSync(destination).map(n => JSON.parse(fs.readFileSync(path.join(destination, n)))).filter(el => el.type === 'shape' && el.text === 'Store').length;
       const before = stores();
-      await to.evaluate(`(() => {const d = new DataTransfer(); d.setData('text/html', ${JSON.stringify(html)}); document.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, clipboardData: d}));})()`);
+      await pasteOnBoard(to, 'text/html', html);
       assert.ok(await until(() => stores() === before + 1), 'the pasted shape reached the destination board');
     };
     try {
@@ -1553,13 +1580,12 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       type, x, y, pointerType: 'pen', button: type === 'mouseMoved' ? 'none' : 'left',
       buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, force: 0.5, ...extra,
     });
-    const centre = (p, selector) => p.evaluate(`(() => {const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2];})()`);
     const box = (p, id) => p.evaluate(`(() => {const r = document.querySelector('[data-wb-id="${id}"]').getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height};})()`);
 
     it('stores the widths of a stroke drawn with pressure', async () => {
       const p = await open();
       try {
-        await p.click(...await centre(p, '[aria-label="Board tools"] button[aria-label="Draw"]'));
+        await p.click(...await boardCenter(p, '[aria-label="Board tools"] button[aria-label="Draw"]'));
         const before = stored().filter(el => el.type === 'stroke').length;
         const far = await box(p, 'far');
         const x = far.x - 160, y = far.y + far.h + 40;
@@ -1579,7 +1605,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       const p = await open();
       try {
         await p.evaluate(`window.__penClicks = 0; document.addEventListener('click', e => { if (e.target.closest('[aria-label="Board tools"] button')) window.__penClicks++; }, true)`);
-        const [x, y] = await centre(p, '[aria-label="Board tools"] button[aria-label="Text"]');
+        const [x, y] = await boardCenter(p, '[aria-label="Board tools"] button[aria-label="Text"]');
         await pen(p, 'mouseMoved', x, y, { buttons: 0 });
         await pen(p, 'mousePressed', x, y);
         await pen(p, 'mouseReleased', x, y);
@@ -2172,7 +2198,6 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       assert.ok(await p.waitFor("document.querySelector('[data-wb-layer-frame]')", 3000), 'the sun is picked');
       return { p, img };
     };
-    const center = (p, selector) => p.evaluate(`(() => {const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2];})()`);
 
     before(async () => {
       ({ dir: board, url: boardUrl } = await openScene('whiteboard-layers'));
@@ -2240,7 +2265,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       const order = () => [...read().matchAll(/<g\b[^>]*?\bid=["']([^"']+)/g)].map(m => m[1]).join();
       const { p, img } = await pickSun(url);
       try {
-        await p.click(...await center(p, '[data-wb-layer-action="backward"]'));
+        await p.click(...await boardCenter(p, '[data-wb-layer-action="backward"]'));
         assert.ok(await until(() => order() === 'sky_wash,sun,green-hill'), `saved order ${order()}`);
         await p.evaluate(`window.__beforeDisk = ${img}.src`);
         // Another hand hides the sky on disk while the move is the page's last step.
@@ -2265,7 +2290,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       const { p } = await pickSun(url);
       const onBoard = "document.activeElement?.classList.contains('wb-surface') === true";
       try {
-        await p.click(...await center(p, '[data-wb-layer-action="backward"]'));
+        await p.click(...await boardCenter(p, '[data-wb-layer-action="backward"]'));
         assert.ok(await p.waitFor("document.activeElement?.closest('[data-wb-region=\"selection\"]') != null", 3000), 'Move keeps the keyboard on its button');
         await p.evaluate("document.querySelector('.wb-announcer').textContent = ''");
         await p.press('Escape');
@@ -2277,7 +2302,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
 
         await p.press('Enter');
         assert.ok(await p.waitFor("!!document.querySelector('[data-wb-layer-action=\"hide\"]')", 3000));
-        await p.click(...await center(p, '[data-wb-layer-action="hide"]'));
+        await p.click(...await boardCenter(p, '[data-wb-layer-action="hide"]'));
         assert.ok(await p.waitFor("!document.querySelector('[data-wb-layer-frame]')", 3000), 'Hide ends picking');
         assert.ok(await p.waitFor(onBoard, 3000), 'Hide sends the keyboard back to the drawing');
         await p.press('Escape');
