@@ -30,7 +30,8 @@ import { deriveModel } from '../state/model.ts';
 import { session } from './session.ts';
 import { deleteFiles, flush, moveFile, publishAssetMove, writeFiles } from './sync.ts';
 import { addFontFiles, ensureFamily, guessFontFace, removeFontFile } from '../lib/type-edit.ts';
-import { prepareFontImport } from '../lib/font-import.ts';
+import { confirmFontImport, readFontCandidates } from '../lib/font-import.ts';
+import { fontLicenseAsk } from '../lib/license-ask.ts';
 
 const INDEX = 'design-system.json';
 
@@ -370,7 +371,13 @@ const FONT = /\.(woff2?|ttf|otf|ttc)$/i;
  * weight and style read from the file name), adding a family stack for
  * each new family. Each file is read first (lib/font-import.ts): one that is
  * no loadable font, or whose licence forbids embedding, is refused with the
- * reason, and one already in `fonts/` (same bytes) is not added again.
+ * reason, and one already in `fonts/` (same bytes) is not added again. One
+ * whose licence cannot be read (WOFF2) is added only once the person
+ * confirms its licence in the page's dialog (lib/license-ask.ts); the yes
+ * covers only the files the dialog named (their place and SHA-256), and a
+ * file that needs confirming only after the listing changed is asked about in
+ * turn (`confirmFontImport`). Its `type.fonts` entry then records
+ * `licenseConfirmed` and `licenseConfirmedSha256` bound to the written bytes.
  * Returns the families added.
  */
 export async function uploadFonts(files: readonly File[], added?: ImportedFile[]): Promise<string[]> {
@@ -380,7 +387,20 @@ export async function uploadFonts(files: readonly File[], added?: ImportedFile[]
     toast.add({ title: 'Choose .woff2, .woff, .ttf or .otf files' });
     return [];
   }
-  const plan = await prepareFontImport(fonts, useFiles.getState().listing);
+  const candidates = await readFontCandidates(fonts);
+  const plan = await confirmFontImport(
+    candidates,
+    () => useFiles.getState().listing,
+    (names) => fontLicenseAsk.ask(names),
+    () => useFiles.getState().readOnly,
+  );
+  if (useFiles.getState().readOnly) return [];
+  if (plan.unconfirmed.length) {
+    toast.add({
+      title: plan.unconfirmed.length === 1 ? `${plan.unconfirmed[0]!.name} was not added` : `${plan.unconfirmed.length} font files were not added`,
+      description: `${plan.unconfirmed.length === 1 ? 'Its licence was' : 'Their licences were'} not confirmed.`,
+    });
+  }
   if (plan.rejected.length) {
     toast.add({
       title: plan.rejected.length === 1 ? `${plan.rejected[0]!.name} was not added` : `${plan.rejected.length} font files were not added`,
@@ -394,14 +414,27 @@ export async function uploadFonts(files: readonly File[], added?: ImportedFile[]
     });
   }
   if (!plan.add.length) return [];
-  const entries = plan.add.map(({ name, path, index }) => ({ path, file: fonts[index]!, face: guessFontFace(name) }));
-  if (!(await writeFiles(entries.map((entry) => ({ path: entry.path, data: entry.file }))))) return [];
+  const entries = plan.add.map(({ name, path, index, sha256, licenseConfirmed }) => ({
+    path,
+    file: fonts[index]!,
+    data: new Blob([new Uint8Array(candidates[index]!.bytes)]),
+    sha256,
+    face: guessFontFace(name),
+    licenseConfirmed,
+  }));
+  if (!(await writeFiles(entries.map((entry) => ({ path: entry.path, data: entry.data, createOnly: true }))))) return [];
   for (const { file, path } of entries) added?.push({ file, fontPath: path });
   const families = [...new Set(entries.map((entry) => entry.face.family))];
   editTokens((raw) => {
     let next = addFontFiles(
       raw,
-      entries.map((entry) => ({ family: entry.face.family, file: entry.path, weight: entry.face.weight, style: entry.face.style })),
+      entries.map((entry) => ({
+        family: entry.face.family,
+        file: entry.path,
+        weight: entry.face.weight,
+        style: entry.face.style,
+        ...(entry.licenseConfirmed ? { licenseConfirmed: true as const, licenseConfirmedSha256: entry.sha256 } : {}),
+      })),
     );
     for (const family of families) next = ensureFamily(next, family, `"${family}", sans-serif`).raw;
     return next;

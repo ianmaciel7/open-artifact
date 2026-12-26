@@ -355,6 +355,10 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   cannot be given another role. Any other word is a configuration error that names the setting.
 - General access is **restricted**, **anyone with the link** (a link that gives a role; people without an account
   join as a named guest) or **public** (anyone with the address can view, if the site allows it).
+- **Your agents.** Under the people, the owner's Share panel lists the agent apps connected to this artifact with the
+  owner's own account (one row per app, with when it connected and its chat mention names). An agent acts as the
+  owner, so it is not a person with a role: the list is there so the owner can see who can reach the artifact. Only
+  the owner sees it; a connection whose tokens are revoked or expired is left out.
 - **Guests** (`OA_GUESTS`, on by default): with `OA_GUESTS=false` a link works only for people who are signed in.
   Someone without a session who opens a link is sent to sign in and comes back to the
   link afterwards; nobody joins by giving a name. Guests who joined before give nobody anything any more: they stay

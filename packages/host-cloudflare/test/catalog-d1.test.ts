@@ -82,6 +82,22 @@ test('hand-off notes of folders: the conditional write, its concurrent writers, 
   }
 });
 
+test('account conversations: account scoping, idempotent writes, cursor paging and delete hold on D1', async (t) => {
+  const real = existsSync(join(repo, 'deploy/cloudflare/node_modules/wrangler'));
+  for (const d1 of ['fake', 'miniflare'] as const) {
+    await t.test(d1, { skip: d1 === 'miniflare' && !real && 'deploy/cloudflare has no node_modules' }, () => {
+      const child = spawnSync(process.execPath, ['--import', hooks, '--test', '--test-reporter=tap', join(repo, 'packages/host/test/account-conversations.test.ts')],
+        { cwd: repo, encoding: 'utf8', env: { ...withoutTestContext(process.env), OA_TEST_D1: d1 }, timeout: 120_000 });
+      const output = `${child.stdout}\n${child.stderr}`;
+      assert.equal(child.status, 0, output.slice(-4000));
+      const passed = Number(/^# pass (\d+)/m.exec(output)?.[1] ?? 0);
+      const total = Number(/^# tests (\d+)/m.exec(output)?.[1] ?? 0);
+      assert.ok(total >= 8, output.slice(-4000));
+      assert.equal(passed, total, output.slice(-4000));
+    });
+  }
+});
+
 /** Every scenario but the SQLite-only ones ran and passed. */
 function check({ passed, failed, total, output }: { passed: number; failed: number; total: number; output: string }): void {
   assert.equal(failed, 0, output.slice(-4000));

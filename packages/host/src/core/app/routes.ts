@@ -35,6 +35,7 @@ import { folderShareRoutes } from './folder-share.ts';
 import { folderRequestsRoutes } from './folder-requests.ts';
 import { folderRoutes } from './folders.ts';
 import { libraryRoutes } from './library.ts';
+import { accountConversationRoutes } from './account-conversations.ts';
 import { artifactChatRoutes } from './chat.ts';
 import { folderPageRoutes } from './folder-page.ts';
 import { pageRoutes } from './pages.ts';
@@ -126,6 +127,7 @@ export function appRouter(options: { providers?: ProviderDeps } = {}): Router<Ap
   folderPageRoutes(router);
   libraryRoutes(router);
   artifactChatRoutes(router);
+  accountConversationRoutes(router);
   folderRoutes(router);
   folderRequestsRoutes(router);
   taskRoutes(router);

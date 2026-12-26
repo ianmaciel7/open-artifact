@@ -36,6 +36,11 @@ unrelated to your changes.
 [AGENTS.md](AGENTS.md) lists every command (partial builds, `npm run e2e`, the desktop app) and what lives where. The
 references in [`docs/references/`](docs/references/) explain the architecture, the artifact types, and the build.
 
+### Fixing a bug
+
+A bug fix comes with a test that fails without the fix and passes with it; the **Bug fix has a test** check looks for
+one. The rule and its one exception are under "Bug fixes" in [AGENTS.md](AGENTS.md).
+
 ### See a pull request running
 
 ```bash

@@ -268,7 +268,7 @@ test('chat wake by webhook: a connection subscribes, the owner chooses it, and t
     const HOOK = 'https://hooks.example/chat';
     const SECRET = `whsec_${Buffer.alloc(32, 7).toString('base64')}`;
     const got: Array<{ url: string; headers: Record<string, string>; text: string; body: Record<string, any> }> = [];
-    const answers: Array<() => Response> = [];
+    const answers: Array<() => Response | Promise<Response>> = [];
     const deps = {
       async fetch(url: string, init: RequestInit) {
         assert.equal(init.redirect, 'manual');
@@ -368,5 +368,50 @@ test('chat wake by webhook: a connection subscribes, the owner chooses it, and t
     await owner({ action: 'send', to: ['@codex'], text: 'person speaks', request_id: 'owner-hook-1' });
     await wakes.run();
     assert.equal(got.length, before);
+
+    // An old in-flight 410 must not delete a newer generation, even when the stable subscription id is unchanged.
+    const subscription = () => host.catalog.driver.get<{ id: string; secret_enc: string }>(
+      'SELECT id, secret_enc FROM artifact_chat_wake_subscriptions WHERE token_id = ?', [grant(CIMD_ID)],
+    );
+    await subscribe(HOOK);
+    for (const mode of ['refresh', 'resubscribe'] as const) {
+      const old = await subscription();
+      assert.ok(old);
+      let entered!: () => void;
+      const posting = new Promise<void>((resolve) => { entered = resolve; });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      answers.push(async () => {
+        entered();
+        await held;
+        return new Response(null, { status: 410 });
+      });
+      await owner({ action: 'send', to: ['@codex'], text: 'person speaks', request_id: 'old-410-' + mode });
+      const running = wakes.run();
+      // A completed/failed run before the fake POST is an explicit error, not a hung test.
+      await Promise.race([posting, running.then(() => { throw new Error('expected the held fixture POST'); })]);
+      let renewed: Awaited<ReturnType<typeof subscription>>;
+      try {
+        if (mode === 'resubscribe') {
+          await post(codex, modern('events/unsubscribe', { name: 'artifact.chat_message', arguments: {}, delivery: { url: HOOK } }));
+        }
+        const result = await subscribe(HOOK);
+        assert.ok(result.result);
+        renewed = await subscription();
+        assert.ok(renewed);
+        assert.equal(renewed.id, old.id);
+        assert.notEqual(renewed.secret_enc, old.secret_enc);
+      } finally {
+        release();
+        await running;
+      }
+      assert.deepEqual(await subscription(), renewed, mode + ': preserve new generation');
+    }
+
+    // Conversely, a 410 from the current generation still retires that subscription.
+    answers.push(() => new Response(null, { status: 410 }));
+    await owner({ action: 'send', to: ['@codex'], text: 'person speaks', request_id: 'current-410' });
+    await wakes.run();
+    assert.equal(await subscription(), undefined);
   });
 });

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { releaseCheckState, releaseDeadline, waitForReleaseChecks } from './release-checks.mjs';
 
@@ -152,4 +153,18 @@ test('the wait is counted from the start of the build, which Cloudflare ends at 
   for (const reached of [2, 8, 12, 17]) assert.equal(releaseDeadline(start, start + reached * MINUTE), start + 17.5 * MINUTE);
   // A checkout time that cannot be this build's.
   for (const wrong of [-5, 25, 60 * 24]) assert.equal(releaseDeadline(start, start + wrong * MINUTE), start + (wrong + 8) * MINUTE);
+});
+
+// The gate above needs both workflows to succeed for the exact commit. On 26 December 2026 nothing was published for
+// hours: a newer push cancelled the Windows run of each commit, and the Linux run waited behind the one before it.
+test('a push to main is checked on its own: no other commit cancels its run or keeps it waiting', () => {
+  for (const file of ['ci.yml', 'ci-windows.yml']) {
+    const text = readFileSync(new URL('../../.github/workflows/' + file, import.meta.url), 'utf8');
+    const block = /^concurrency:\n((?:[ \t]+.*\n|\n)+)/m.exec(text)?.[1] ?? '';
+    const group = /^\s+group:\s*(.+)$/m.exec(block)?.[1] ?? '';
+    const cancel = /^\s+cancel-in-progress:\s*(.+)$/m.exec(block)?.[1] ?? '';
+    // Runs of one group wait for each other, and GitHub drops the older one that waits: a push needs its commit in the group.
+    assert.match(group, /github\.event_name == 'push' && github\.sha/, file + ': the group of a push must name its commit');
+    assert.equal(cancel, "${{ github.event_name == 'pull_request' }}", file + ': only a pull request replaces its older run');
+  }
 });

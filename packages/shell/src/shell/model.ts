@@ -908,7 +908,7 @@ export function followedPeer(report: ChromeReport): ChromePeer | null {
 }
 
 /** Peer colours, as the pages pick them (editor-kit's palette), for a peer the page gave none. */
-const PEER_COLORS = ['#dc3c3d', '#019c7f', '#fbb315', '#ce447d', '#10a122', '#257de0', '#d25f25', '#785ee8'];
+export const PEER_COLORS = ['#dc3c3d', '#019c7f', '#fbb315', '#ce447d', '#10a122', '#257de0', '#d25f25', '#785ee8'];
 
 /** A peer's colour: theirs, else one picked from their key. */
 export function peerColorOf(peer: Pick<ChromePeer, 'key' | 'color'>): string {

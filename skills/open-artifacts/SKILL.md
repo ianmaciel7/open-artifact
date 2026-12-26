@@ -204,13 +204,15 @@ A library folder can hold instructions its owner wrote for every artifact in it.
 ## Later
 
 - To change an artifact made earlier, find it with `Artifact {action: "list"}` and change that one; do not make a
-  second artifact for a new version.
+  second artifact for a new version. `Artifact {action: "waiting"}` says what people left for you meanwhile (comments,
+  notes, questions for the person); reading an artifact shows it as `waiting_for_you`.
 - **Read before you change.** The person may have edited the artifact in its page. `list` marks such artifacts
   `changed`, `read` lists the files they touched in `changed_files`, and `notes` say so: read those files again
   before writing. When you write through the tools, pass the `sha256` you read as `if_match`
   (`Artifact {action: "publish", url, files, if_match}`; `ArtifactData` `set` and `delete` of an existing document
   need it). On a hosted server, a file you leave out of `if_match` is written only over the version you last read or
-  wrote there, so read before you write: other agents may be working on the same artifact. On a `conflict`, merge your
+  wrote there, so read before you write: other agents may be working on the same artifact. Nothing is locked or
+  leased: `if_match` is the only guard, and a write over an old base is refused. On a `conflict`, merge your
   change into `current` and write again (`"*"` replaces a file whatever it holds, on purpose only);
   `executionStatus: "not_executed"` on it means nothing was written.
 - Some apps keep you to your workspace: there a folder or a file path outside it (an action's `file` or `out`,
@@ -293,7 +295,7 @@ On a site that lists `ArtifactTasks`, work through a task: `take` a queued one (
 
 ### Hosted MCP folder operations
 
-Use `ArtifactFolders` only when requested, and discover the actual server schema. For hosted creation, send the explicit private `library_folder` and a stable `idempotency_key` for retries. Verify placement with a separate read; reconcile an incomplete ID rather than making a duplicate. Use the Library UI for shared placements and never approve an access-changing move without explicit approval. `set_instructions {folder_id, instructions, etag}` replaces the instructions of a private folder the person owns, with the `etag` of the read you based them on; a shared folder's are written on its page.
+Use `ArtifactFolders` only when requested, and discover the actual server schema. For hosted creation, send the explicit private `library_folder` and a stable `idempotency_key` for retries. Verify placement with a separate read; reconcile an incomplete ID rather than making a duplicate. Use the Library UI for shared placements and never approve an access-changing move without explicit approval. `set_instructions {folder_id, instructions, etag}` replaces the instructions of a private folder the person owns, with the `etag` of the read you based them on; a shared folder's are written on its page. A top-level folder its owner marked as a project reads with `project` (`kind`, `view`, the reader's `role`) for the people in it; no tool action marks one.
 
 ### Hand-off notes on a site's folder
 

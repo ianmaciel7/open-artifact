@@ -156,7 +156,7 @@ test that needs one gives the daemon a stand-in (`DaemonOptions.hostStarters`, o
 
 The Linux job also reuses its built workspace output for a shadow hosted-release gate: install the locked Cloudflare tooling, audit both dependency trees, bundle the Worker, fingerprint the deployment inputs and exact checkout SHA, run Wrangler dry-run, and verify the same files. This step does not upload an artifact, create resources, or deploy. The production Workers Builds trigger and release-check gate remain unchanged.
 
-The Check workflows run four parallel exhaustive shards per OS on Node 24, with independent builds, the original `npm test` globs and native `--test-shard` before the globs; no tests removed. The first shard typechecks and Linux also performs the same hosted shadow validation and optional visual audit exactly once. All Linux shards install the Cloudflare dependencies before tests, matching production validation. The original `Node 24` / `Node 24 (Windows)` named aggregate gates fail unless their four jobs succeed. Local `npm run check` remains unchanged. Windows uses LF checkout, has its own concurrency group so a slow Windows run does not block Linux, cancels obsolete runs, and has a 20-minute timeout per shard. Neither workflow runs the full E2E suites automatically, which require Chrome. Run other suites yourself for the types a change touches. The Cloudflare
+The Check workflows run four parallel exhaustive shards per OS on Node 24, with independent builds, the original `npm test` globs and native `--test-shard` before the globs; no tests removed. The first shard typechecks and Linux also performs the same hosted shadow validation and optional visual audit exactly once. All Linux shards install the Cloudflare dependencies before tests, matching production validation. The original `Node 24` / `Node 24 (Windows)` named aggregate gates fail unless their four jobs succeed. Local `npm run check` remains unchanged. Windows uses LF checkout, has its own concurrency group so a slow Windows run does not block Linux, and has a 20-minute timeout per shard. In both workflows a new push to a pull request cancels that pull request's older run, while a push to `main` is in a group of its own commit: no other commit cancels its run or keeps it waiting, because the site is published only for a commit whose own Linux and Windows runs passed (`deploy/cloudflare/release-checks.test.mjs` checks this). Neither workflow runs the full E2E suites automatically, which require Chrome. Run other suites yourself for the types a change touches. The Cloudflare
 suites also need `cd deploy/cloudflare && npm ci`; without it they skip, and `npm run e2e` lists them after its totals
 with the reason.
 
@@ -171,6 +171,14 @@ Two more workflows keep issues and pull requests tied together (the rule is in `
 the owner, a member or a collaborator opens an issue, or by hand for any issue number. Linked issue
 (`.github/workflows/pr-linked-issue.yml`) is a read-only check that fails their pull requests that are linked to no issue.
 Forks, Dependabot, other authors and unlinked pull requests opened before `RULE_START` (in that file) pass with a notice.
+
+Bug fix has a test (`.github/workflows/pr-fix-has-test.yml`) is a read-only check of the same kind, for the rule under
+"Bug fixes" in `AGENTS.md`. A pull request counts as a bug fix when its title says fix, it carries the `bug` label, or an
+issue it closes does; it then has to add or change lines in a test file (`*.test.*`, `*.spec.*`, or code under a `test`,
+`tests`, `__tests__` or `e2e` folder; notes, fixtures and a bare rename do not count), or carry a line `No regression test: <why>` in its description, which passes with
+a notice. Forks, Dependabot and pull requests opened before its `RULE_START` pass with a notice. It sees that a test
+changed, not that the test fails without the fix: the author runs that once and reports it. `scripts/pr-fix-has-test.test.mjs`
+runs the workflow's script.
 
 #### Tests that also run on Windows
 

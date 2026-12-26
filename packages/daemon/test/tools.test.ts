@@ -8,6 +8,7 @@ import { after, before, test } from 'node:test';
 import { artifactIdOf, LOCAL_REFUSALS, localRefusalOf, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
+import { sessionKeyOf } from '../src/store.ts';
 import { parseActions } from '../src/servers.ts';
 import { checkArgs, inFolder } from '../src/tools.ts';
 
@@ -305,6 +306,36 @@ test('publish refuses one file given under two spellings, before anything is wri
   assert.equal(readFileSync(join(root, 'sub', 'a.txt'), 'utf8'), 'three');
 });
 
+// #136, the owner's decision (2026-12-24): agents writing at once rely on the per-file if_match alone, no leases.
+test('publish refuses an old base revision once another writer moved on, writing nothing, and takes the current one', async () => {
+  const url = await createGreeter('Old base card');
+  const root = String((await tool('Artifact', { action: 'read', url })).root);
+  await tool('Artifact', { action: 'publish', url, files: { 'a.txt': 'base', 'b.txt': 'bee' } });
+  const base = sha('base');
+  // Two agents read the same base; the first one writes over it.
+  const first = await tool('Artifact', { action: 'publish', url, files: { 'a.txt': 'agent one' }, if_match: { 'a.txt': base } });
+  assert.equal(first.error, undefined, JSON.stringify(first.error));
+  // The second still holds the old base: refused whole, its other file too, with what is there now.
+  const late = await tool('Artifact', { action: 'publish', url, files: { 'a.txt': 'agent two', 'b.txt': 'two too' }, if_match: { 'a.txt': base } });
+  assert.equal(late.error?.code, 'conflict');
+  assert.equal(late.executionStatus, 'not_executed');
+  assert.equal((late.current as Record<string, { content: string }>)['a.txt']!.content, 'agent one');
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'agent one');
+  assert.equal(readFileSync(join(root, 'b.txt'), 'utf8'), 'bee');
+  // A guard on a file the publish does not write is checked too.
+  const guarded = await tool('Artifact', { action: 'publish', url, files: { 'c.txt': 'new' }, if_match: { 'a.txt': base } });
+  assert.equal(guarded.error?.code, 'conflict');
+  assert.throws(() => readFileSync(join(root, 'c.txt')));
+  // "*" skips the check, never the path's: a guard outside the artifact is refused before anything is written.
+  const outside = await tool('Artifact', { action: 'publish', url, files: { 'c.txt': 'new' }, if_match: { '../elsewhere.txt': '*' } });
+  assert.equal(outside.error?.code, 'bad_path', JSON.stringify(outside));
+  assert.throws(() => readFileSync(join(root, 'c.txt')));
+  // Once it has read the current version, the second agent's merged write goes through.
+  const merged = await tool('Artifact', { action: 'publish', url, files: { 'a.txt': 'agent one + two' }, if_match: { 'a.txt': sha('agent one') } });
+  assert.equal(merged.error, undefined, JSON.stringify(merged.error));
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'agent one + two');
+});
+
 test('publish with if_match writes only what is unchanged; read gives sha256', async () => {
   const url = await createGreeter('Hash card');
   const root = String((await tool('Artifact', { action: 'read', url })).root);
@@ -546,6 +577,40 @@ test('read with type_url describes a type before creating one', async () => {
   assert.match(String(type.next), /type_url: "open-artifacts:\/\/type\/greeter"/);
   assert.equal((await tool('Artifact', { action: 'read' })).error?.code, 'invalid_argument');
   assert.equal((await tool('Artifact', { action: 'read', type_url: 'open-artifacts://type/nothing' })).error?.code, 'type_missing');
+});
+
+test('type action discovery preserves the inbox, default instructions and workspace visibility', async () => {
+  const input = { action: 'read', type_url: 'open-artifacts://type/greeter' };
+  const full = await tool('Artifact', input);
+  const key = sessionKeyOf(caller)!;
+  daemon.inbox.append(key, { kind: 'fixture', text: 'Still waiting' });
+  const meta = await tool('Artifact', { ...input, detail: 'actions' });
+  assert.equal(meta.error, undefined);
+  assert.equal(Object.hasOwn(meta, 'instructions'), false);
+  assert.equal(meta.messages, undefined);
+  assert.deepEqual(meta.actions, full.actions);
+  assert.match(String(meta.next), /not permission/);
+  assert.equal(daemon.inbox.peek(key).at(-1)?.text, 'Still waiting');
+  const ordinary = await tool('Artifact', input);
+  assert.match(String(ordinary.instructions), /has no SKILL.md/);
+  assert.equal(ordinary.messages?.includes('Still waiting'), true);
+  for (const invalid of [{ ...input, detail: 'bad' }, { ...input, detail: 'actions', path: 'reference/no.md' }, { ...input, detail: 'actions', paths: [] }, { ...input, action: 'publish', detail: 'actions' }]) {
+    assert.equal((await tool('Artifact', invalid)).error?.code, 'invalid_argument');
+  }
+  daemon.inbox.append(key, { kind: 'fixture', text: 'Ordinary error feedback' });
+  const invalid = await tool('Artifact', { ...input, detail: 'actions', url: 'open-artifacts://artifact/nope' });
+  assert.equal(invalid.error?.code, 'invalid_argument');
+  assert.equal(invalid.messages?.includes('Ordinary error feedback'), true);
+  const privateWorkspace = tempDir('discovery-private-workspace-');
+  const local = join(privateWorkspace, '.agents', 'artifact-types', 'discovery-private-fixture');
+  mkdirSync(local, { recursive: true });
+  writeFileSync(join(local, 'index.html'), '<!doctype html><p>fixture</p>');
+  writeFileSync(join(local, 'artifact-type.json'), JSON.stringify({ name: 'Private fixture', description: 'Synthetic project-scoped type.', entry: 'index.html' }));
+  const localInput = { action: 'read', type_url: 'open-artifacts://type/discovery-private-fixture', detail: 'actions' };
+  const own = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: localInput, caller: { ...caller, workspace: privateWorkspace } });
+  assert.equal(own.id, 'discovery-private-fixture');
+  const hidden = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: localInput, caller: { ...caller, workspace: tempDir('discovery-other-workspace-') } });
+  assert.equal(hidden.error?.code, 'type_missing');
 });
 
 test('checkArgs and parseActions', () => {

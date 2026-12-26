@@ -44,7 +44,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { FRAME_DEV_CAPABILITY } from '@openartifactsai/protocol';
+import { FRAME_DEV_CAPABILITY, isDevAnswer as isAnswer, isOpenDevQuestion as isOpen } from '@openartifactsai/protocol';
 import type { FrameViewer } from './env.ts';
 import { FrameError } from './files.ts';
 import type { DevAndamento, DevCard, DevCardStatus, DevDecided, DevDuvida, DevDuvidasPage, DevPlanNode, DevPlano, DevPlanState } from './wire.ts';
@@ -84,20 +84,8 @@ export function mayUseDev(viewer: Pick<FrameViewer, 'level' | 'guest' | 'readOnl
 /** A document's `order`: its number, or 0. */
 const orderOf = (data: Record<string, unknown>): number => (typeof data.order === 'number' && Number.isFinite(data.order) ? data.order : 0);
 
-/**
- * Whether a document's `answer` is one (see the file's note): text that is not blank, a boolean, or a finite number.
- * `false` and `0` are answers; `''`, spaces only, `null`, an object or a list are not.
- */
-export function isAnswer(value: unknown): boolean {
-  if (typeof value === 'string') return value.trim() !== '';
-  if (typeof value === 'boolean') return true;
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
-/** Whether a question still waits: it asks something and holds no answer. */
-export function isOpen(data: Record<string, unknown>): boolean {
-  return typeof data.q === 'string' && data.q.trim() !== '' && !isAnswer(data.answer);
-}
+/** Whether a document's `answer` is one, and whether a question still waits (see the file's note): the agent tools count the same ones. */
+export { isAnswer, isOpen };
 
 /** The longest answer the panel records, in characters. */
 export const DEV_ANSWER_MAX = 4000;
@@ -243,6 +231,12 @@ const timeOf = (value: unknown): number | null => (typeof value === 'number' && 
  * every card, and `counts` those of each status.
  */
 export function cardsOf(docs: readonly { id: string; data: unknown }[]): Pick<DevAndamento, 'items' | 'total' | 'counts'> {
+  const { items, total, counts } = allCardsOf(docs);
+  return { items: items.slice(0, DEV_CARDS_MAX), total, counts };
+}
+
+/** Every card among a collection's documents, in the board's order, uncut (see {@link cardsOf}). */
+function allCardsOf(docs: readonly { id: string; data: unknown }[]): Pick<DevAndamento, 'items' | 'total' | 'counts'> {
   const out: DevCard[] = [];
   const counts: DevAndamento['counts'] = { voce: 0, fazendo: 0, fila: 0, feito: 0 };
   for (const doc of docs) {
@@ -263,7 +257,7 @@ export function cardsOf(docs: readonly { id: string; data: unknown }[]): Pick<De
     });
   }
   out.sort((a, b) => CARD_STATUS.indexOf(a.status) - CARD_STATUS.indexOf(b.status) || before(a, b));
-  return { items: out.slice(0, DEV_CARDS_MAX), total: out.length, counts };
+  return { items: out, total: out.length, counts };
 }
 
 /** The path of the Plano, from what is done to what is not started: a card's status, and the state it is shown in. */
@@ -291,6 +285,20 @@ function decidedOf(docs: readonly { id: string; data: unknown }[]): DevDecided[]
 }
 
 /**
+ * The cards a plan shows, at most {@link DEV_CARDS_MAX}. Past the limit, what waits for the owner and what is done stay,
+ * and what is in progress or planned is cut first (the board's own cut, {@link cardsOf}, would drop what is done). When
+ * what waits for the owner alone fills the plan, one place is still kept for the newest finished card, so the path never
+ * loses what is done; with more finished cards than places, the newest stay.
+ */
+function planCardsOf(all: readonly DevCard[]): DevCard[] {
+  if (all.length <= DEV_CARDS_MAX) return [...all];
+  const waiting = all.filter((card) => card.status === 'voce');
+  const finished = all.filter((card) => card.status === 'feito').sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const rest = all.filter((card) => card.status === 'fazendo' || card.status === 'fila');
+  return [...waiting.slice(0, finished.length ? DEV_CARDS_MAX - 1 : DEV_CARDS_MAX), ...finished, ...rest].slice(0, DEV_CARDS_MAX);
+}
+
+/**
  * The plan, from the documents of `andamento` and `duvidas` and nothing else. Every card is one point, in the state its
  * `status` says, in the board's own order (what is done last comes first among what is done). No document says which
  * card a question is about, so the questions are not put under one: they are all in a point of their own, `perguntas`,
@@ -298,7 +306,8 @@ function decidedOf(docs: readonly { id: string; data: unknown }[]): DevDecided[]
  * `confirmado`). `openCount` is the number the panel says beside "Para você".
  */
 export function planOf(cardDocs: readonly { id: string; data: unknown }[], askDocs: readonly { id: string; data: unknown }[]): DevPlano {
-  const { items, total, counts } = cardsOf(cardDocs);
+  const { items: all, total, counts } = allCardsOf(cardDocs);
+  const items = planCardsOf(all);
   const open = openDuvidas(askDocs);
   const decided = decidedOf(askDocs);
   const none = { questions: [], asked: 0, decided: [], answered: 0 };

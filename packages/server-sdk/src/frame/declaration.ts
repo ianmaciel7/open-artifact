@@ -24,6 +24,12 @@ export interface Declaration {
   /** cap → declared config. */
   capabilities: Record<string, CapabilityDecl>;
   monitoring: Record<string, unknown>;
+  /**
+   * A page artifact alone: whether the frame's own Comments button is there. It is unless the artifact declares
+   * `comments: false`. The page itself gets the `comments` capability only by declaring it. Absent (a type's
+   * declaration): the button follows the capability.
+   */
+  commentsUi?: boolean;
 }
 
 /**

@@ -449,6 +449,40 @@ test('with the event stream down and nothing to send, the host is asked on a slo
   await waitFor(async () => (await status())?.connected === true);
 });
 
+test('a coalesced sync does not retry a quota refusal before Retry-After, and keeps the pending edit', async () => {
+  const id = await create('Coalesced quota card');
+  await publish(id);
+  // Finish the initial sync before starting the two callers in the same turn.
+  await daemon.link.syncNow(id, true);
+  const path = 'queued-coalesced.txt';
+  const content = 'keep this edit';
+  const asked = (): number => host.manifests.filter((asked) => asked === id).length;
+  const before = asked();
+  const previousQuota = host.quotaUntil;
+  try {
+    host.quotaUntil = Date.now() + 5000;
+    writeFileSync(join(rootOf(id), path), content);
+    const first = daemon.link.syncNow(id, true);
+    const joined = daemon.link.syncNow(id, true);
+    assert.equal(joined, first, 'the second caller joins the pass');
+    await first;
+    assert.equal(asked() - before, 1, 'a joined caller must not cause an immediate second host pass after a quota refusal');
+    assert.equal(host.text(id, path), null);
+    assert.equal(local(id, path), content);
+    const waiting = (await status())?.artifacts.find((a) => a.id === id);
+    assert.equal(waiting?.code, 'quota');
+    assert.ok(waiting?.pending.includes(path), 'the edit stays queued');
+  } finally {
+    host.quotaUntil = previousQuota;
+    // The LinkClient also remembers Retry-After; wait for the automatic retry rather than bypassing that pause.
+    await waitFor(() => host.text(id, path) === content);
+  }
+  await waitFor(async () => {
+    const entry = (await status())?.artifacts.find((a) => a.id === id);
+    return entry && !entry.lastError && !entry.pending.includes(path);
+  });
+});
+
 test('a wake reaches the owner’s inbox as a page’s does, once, and the stream resumes after the last acknowledged event', async () => {
   const id = await create('Wake card');
   await publish(id);
