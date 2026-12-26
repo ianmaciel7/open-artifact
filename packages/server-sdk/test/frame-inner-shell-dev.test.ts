@@ -125,6 +125,7 @@ class El {
     return at.doc;
   }
   replaceChildren(...nodes: (El | string)[]): void {
+    for (const c of this.children) if (typeof c !== 'string' && c.parent === this) c.parent = null;
     this.children = [];
     this.append(...nodes);
   }
@@ -176,7 +177,12 @@ class El {
     for (let at = other as El | null; at; at = at.parent) if (at === this) return true;
     return false;
   }
-  remove(): void {}
+  remove(): void {
+    if (!this.parent) return;
+    const i = this.parent.children.indexOf(this);
+    if (i >= 0) this.parent.children.splice(i, 1);
+    this.parent = null;
+  }
   /**
    * The nearest of itself and its ancestors that is a field, or a dialog, menu or list (what the shell's shortcuts
    * stay out of): all the selectors the shell asks about.
@@ -1211,7 +1217,7 @@ describe('the Dev panel: answering a question', () => {
   it('the card: what it is, the question, how sure the agent is, then the answers and the field, in the order of the Tab key', async () => {
     const shell = await opened({ now: [ask(1, { sha256: SHA(1) }), ask(2, { sha256: SHA(2), options: [], conf: 'talvez', why: '' })] });
     const [row, bare] = asks(shell) as [El, El];
-    assert.deepEqual((row.children as El[]).map((e) => e.className || e.tagName), ['dev-kind', 'H3', 'dev-about', 'dev-why', 'dev-opts', 'dev-wait', 'dev-answer', 'dev-said']);
+    assert.deepEqual((row.children as El[]).map((e) => e.className || e.tagName), ['dev-kind', 'H3', 'dev-about', 'dev-why', 'dev-opts', 'dev-wait', 'dev-answer', 'dev-limit', 'dev-answer-more', 'dev-said']);
     assert.equal(row.byClass('dev-kind')[0]!.textContent, 'Pergunta');
     assert.equal(row.getAttribute('aria-labelledby'), row.all().find((e) => e.tagName === 'H3')!.id);
     assert.deepEqual(row.all().filter((e) => e.shown && (e.tagName === 'BUTTON' || e.tagName === 'TEXTAREA')).map((e) => e.className || e.tagName), ['dev-toggle', 'dev-pick', 'dev-pick', 'TEXTAREA', 'dev-send']);
@@ -1221,7 +1227,7 @@ describe('the Dev panel: answering a question', () => {
     field(row).type_('x');
     assert.equal(sendButton(row).getAttribute('aria-disabled'), 'false');
     // No sure word, no reason, no ready answer: none of them leaves an empty place.
-    assert.deepEqual((bare.children as El[]).map((e) => e.className || e.tagName), ['dev-kind', 'H3', 'dev-answer', 'dev-said']);
+    assert.deepEqual((bare.children as El[]).map((e) => e.className || e.tagName), ['dev-kind', 'H3', 'dev-answer', 'dev-limit', 'dev-answer-more', 'dev-said']);
     assert.equal((field(bare) as Any).placeholder, 'Sua resposta');
   });
 
@@ -3684,5 +3690,399 @@ describe('the Dev panel in a browser window of its own', () => {
     assert.equal(panel.shown, true);
     assert.equal(panel.style.width, '');
     assert.equal(dock(shell), '0px');
+  });
+});
+
+describe('the Dev panel: pictures in an answer, and texts over the limit', () => {
+  const LIMIT = 40_000;
+  const ID = (n: number): string => String(n).repeat(32);
+  const png = (name: string): File => new File([name], `${name}.png`, { type: 'image/png' });
+  const notes = (photos: boolean): Response => json({ open: [], history: [], total: { open: 0, history: 0 }, write: 'yes', photos });
+  const inPanel = (shell: Shell): El => shell.panel() ?? shell.popups.at(-1)!.panel()!;
+  const cardOf = (shell: Shell, id: string): El => inPanel(shell).all().find((e) => e.dataset.devKey === `card:${id}`)!;
+  const keyed = (shell: Shell, key: string): El | undefined => inPanel(shell).all().find((e) => e.dataset.devKey === key);
+  const field = (shell: Shell, id = 'q1'): El => keyed(shell, `field:${id}`)!;
+  const send = (shell: Shell, id = 'q1'): El => keyed(shell, `send:${id}`)!;
+  const said = (shell: Shell, id = 'q1'): string => cardOf(shell, id).byClass('dev-said')[0]!.textContent;
+  const limit = (shell: Shell, id = 'q1'): El => cardOf(shell, id).byClass('dev-limit')[0]!;
+  const photos = (shell: Shell, id = 'q1'): El[] => cardOf(shell, id).byClass('dev-photo');
+  const posts = (shell: Shell): string[] => shell.fetched.filter((f) => f.method === 'POST').map((f) => f.path.split('?')[0]!);
+  const paste = (shell: Shell, files: File[], id = 'q1', types = ['Files']): boolean => {
+    let prevented = false;
+    cardOf(shell, id).byClass('dev-answer')[0]!.fire('paste', { clipboardData: { files, types }, preventDefault: () => (prevented = true) });
+    return prevented;
+  };
+  /** Open on questions q1 and q2, which can be answered, with the notes read (so it is known whether pictures are taken). */
+  async function opened(more: ShellOptions = {}, photosOn = true): Promise<Shell & { list: Ask[] }> {
+    const list = [ask(1, { sha256: 'a'.repeat(64) }), ask(2, { sha256: 'b'.repeat(64) })];
+    const answer = (b: Any): Response => {
+      list.splice(list.findIndex((q) => q.id === b.id), 1);
+      return json({ id: b.id, answeredAt: 1 });
+    };
+    const shell = await innerShell({ dev: { duvidas: true }, duvidas: (url) => pagesOf(() => list, 50)(url), notes: () => notes(photosOn), answer, ...more });
+    shell.button()!.click();
+    await shell.until(() => !!cardOf(shell, 'q2') && shell.fetched.some((f) => f.path === 'dev/notes'), 'the questions');
+    await new Promise((r) => setTimeout(r, 20));
+    return Object.assign(shell, { list });
+  }
+  /** The agent changes something: the list is drawn again. */
+  async function redrawn(shell: Shell): Promise<void> {
+    const was = cardOf(shell, 'q2');
+    shell.event({ t: 'db', paths: ['duvidas/q2'] });
+    await shell.until(() => cardOf(shell, 'q2') !== was, 'the list drawn again');
+  }
+
+  for (const where of ['beside the page', 'in a window of its own'] as const) {
+    it(`${where}: pictures picked, pasted and dropped stay while the list is drawn again, and go with the answer`, async () => {
+      const up: string[] = [];
+      const shell = await opened({ upload: async (file) => (up.push(await file.text()), json({ result: { id: ID(up.length) } })) });
+      if (where !== 'beside the page') inPanel(shell).all().find((e) => e.id === 'devAway')!.click();
+      const add = keyed(shell, 'photo:q1')!;
+      assert.deepEqual([add.textContent, add.shown, add.getAttribute('aria-label')], ['Adicionar foto', true, 'Adicionar foto à resposta para: Question 1?']);
+      const pick = cardOf(shell, 'q1').all().find((e) => e.tagName === 'INPUT')! as El & { files: File[] };
+      pick.files = [png('a')];
+      pick.fire('change');
+      assert.equal(paste(shell, [png('b')]), true);
+      assert.equal(paste(shell, []), false, 'text pastes as ever');
+      assert.equal(paste(shell, [png('sheet')], 'q1', ['text/plain', 'Files']), false, 'text that comes with its picture too');
+      inPanel(shell).fire('drop', { dataTransfer: { files: [png('c')], types: ['Files'] }, target: field(shell), preventDefault: () => undefined });
+      assert.deepEqual([photos(shell).length, photos(shell, 'q2').length], [3, 0]);
+      photos(shell)[1]!.all().find((e) => e.tagName === 'BUTTON')!.click();
+      field(shell).type_('This one');
+      await redrawn(shell);
+      assert.deepEqual([photos(shell).length, field(shell).value], [2, 'This one']);
+      assert.deepEqual(posts(shell), [], 'nothing goes before it is sent');
+      send(shell).click();
+      await shell.until(() => shell.answers.length === 1, 'the answer');
+      assert.deepEqual(up, ['a', 'c']);
+      assert.deepEqual(shell.answers, [{ id: 'q1', answer: 'This one', if_match: 'a'.repeat(64), photos: [ID(1), ID(2)] }]);
+      await shell.until(() => !cardOf(shell, 'q1'), 'the question gone');
+      assert.equal(inPanel(shell).byClass('dev-left').length, 0, 'sent: nothing is left over');
+    });
+  }
+
+  it('a picture that fails, or that the server refuses, stops the answer and keeps everything for the next try', async () => {
+    let up = 0;
+    let refuse = false;
+    const shell = await opened({
+      upload: () => (++up === 1 ? json({ error: { code: 'quota_exceeded', message: 'full' } }) : json({ result: { id: ID(up) } })),
+      answer: () => (refuse ? json({ error: { code: 'photo_refused', message: 'no' } }, 400) : json({ id: 'q1', answeredAt: 1 })),
+    });
+    paste(shell, [png('a')]);
+    send(shell).click();
+    assert.match(said(shell), /Escreva também a resposta/);
+    field(shell).type_('Look');
+    send(shell).click();
+    await shell.until(() => /Não foi possível enviar a foto 1\. A resposta ainda não foi gravada/.test(said(shell)), 'the failure');
+    assert.deepEqual([shell.answers.length, field(shell).value, photos(shell).length, field(shell).disabled, keyed(shell, 'photo:q1')!.disabled], [0, 'Look', 1, false, false]);
+    refuse = true;
+    send(shell).click();
+    await shell.until(() => /Uma foto não foi aceita/.test(said(shell)), 'the refusal');
+    refuse = false;
+    send(shell).click();
+    await shell.until(() => shell.answers.length === 2, 'the answer');
+    assert.deepEqual(shell.answers.map((a) => a.photos), [[ID(2)], [ID(3)]], 'refused, it goes up again');
+  });
+
+  it('the list drawn again while a picture goes up: the card still says so and takes nothing, and the answer goes once', async () => {
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const shell = await opened({ upload: async () => (await held, json({ result: { id: ID(1) } })) });
+    paste(shell, [png('a')]);
+    field(shell).type_('Look');
+    send(shell).click();
+    await redrawn(shell);
+    assert.equal(said(shell), 'Gravando…');
+    assert.deepEqual([field(shell).value, field(shell).disabled, send(shell).disabled, keyed(shell, 'photo:q1')!.disabled, photos(shell).length], ['Look', true, true, true, 1]);
+    paste(shell, [png('b')]);
+    assert.equal(photos(shell).length, 1);
+    release();
+    await shell.until(() => !cardOf(shell, 'q1'), 'the question gone');
+    assert.deepEqual(shell.answers.map((a) => a.photos), [[ID(1)]]);
+  });
+
+  it('beginning to add a picture stops a ready answer about to go; chosen again, it takes the picture along', async () => {
+    const shell = await opened({ upload: () => json({ result: { id: ID(1) } }) });
+    const pick = (): void => keyed(shell, 'pick:0:q1')!.click();
+    pick();
+    assert.equal(shell.waits(), 1);
+    keyed(shell, 'photo:q1')!.click();
+    assert.equal(shell.waits(), 0);
+    assert.match(said(shell), /ainda não foi enviada/);
+    pick();
+    paste(shell, [png('a')]);
+    assert.equal(shell.waits(), 0);
+    pick();
+    assert.match(cardOf(shell, 'q1').byClass('dev-wait')[0]!.textContent, /com 1 foto/);
+    shell.elapse();
+    await shell.until(() => shell.answers.length === 1, 'the answer');
+    assert.deepEqual(shell.answers[0].photos, [ID(1)]);
+  });
+
+  it('where the artifact keeps no files there is no button, a picture pasted is answered in words, and the text still goes', async () => {
+    const shell = await opened({}, false);
+    assert.equal(keyed(shell, 'photo:q1')!.shown, false);
+    paste(shell, [png('a')]);
+    assert.match(said(shell), /A resposta vai só com o texto/);
+    field(shell).type_('Words');
+    send(shell).click();
+    await shell.until(() => shell.answers.length === 1, 'the answer');
+    assert.deepEqual(shell.answers[0], { id: 'q1', answer: 'Words', if_match: 'a'.repeat(64) });
+  });
+
+  it('an answer over the limit stays whole, says how much to take out, and is not sent until it fits', async () => {
+    const shell = await opened({ upload: () => json({ result: { id: ID(1) } }) });
+    assert.equal((field(shell) as Any).maxLength, undefined, 'the field itself cuts nothing');
+    // There from the start and empty, so a screen reader reads what comes.
+    assert.deepEqual([limit(shell).shown, limit(shell).textContent, limit(shell).all().some((e) => e.getAttribute('role') === 'status')], [true, '', true]);
+    const long = 'a'.repeat(LIMIT + 1234);
+    paste(shell, [png('a')]);
+    field(shell).type_(`${long}  `);
+    const check = (): void => {
+      assert.equal(limit(shell).textContent, 'O texto está longo demais para enviar. Ele está inteiro aqui: nada foi cortado. São 41.234 caracteres, e cabem 40.000: tire 1.234.');
+      assert.equal(field(shell).value, `${long}  `);
+      assert.equal(field(shell).getAttribute('aria-invalid'), 'true');
+      const about = limit(shell).all().find((e) => e.id === field(shell).getAttribute('aria-describedby'))!;
+      assert.match(about.textContent, /tire 1\.234/);
+      assert.equal(send(shell).getAttribute('aria-disabled'), 'true');
+    };
+    check();
+    send(shell).click();
+    field(shell).fire('keydown', { key: 'Enter', ctrlKey: true, preventDefault: () => undefined });
+    assert.match(said(shell), /Nada foi enviado\. Tire 1\.234 caracteres/);
+    await redrawn(shell);
+    check();
+    assert.deepEqual(posts(shell), [], 'neither the text nor its picture went');
+    field(shell).type_('a'.repeat(LIMIT));
+    assert.deepEqual([limit(shell).textContent, field(shell).getAttribute('aria-invalid')], ['', null]);
+    send(shell).click();
+    await shell.until(() => shell.answers.length === 1, 'the answer');
+    assert.equal(shell.answers[0].answer.length, LIMIT);
+  });
+
+  it('a comment over the limit is kept and refused the same way', async () => {
+    const sent: Any[] = [];
+    const shell = await opened({ note: (b) => (sent.push(b), json({ id: 'n1', createdAt: 1 })) });
+    shell.panel()!.all().find((e) => e.id === 'devTab-notas')!.click();
+    await shell.until(() => shell.panel()!.byClass('dev-compose').length === 1, 'the form');
+    const form = shell.panel()!.byClass('dev-compose')[0]!;
+    const area = form.all().find((e) => e.tagName === 'TEXTAREA')!;
+    const button = form.all().find((e) => e.textContent === 'Enviar comentário')!;
+    assert.equal((area as Any).maxLength, undefined);
+    area.type_('b'.repeat(LIMIT + 1));
+    assert.match(form.byClass('dev-limit')[0]!.textContent, /São 40\.001 caracteres, e cabem 40\.000: tire 1\./);
+    button.click();
+    assert.match(form.byClass('dev-said')[0]!.textContent, /Tire 1 caractere /);
+    assert.deepEqual([posts(shell).length, area.value.length], [0, LIMIT + 1]);
+    area.type_('b'.repeat(LIMIT));
+    assert.equal(form.byClass('dev-limit')[0]!.textContent, '');
+    button.click();
+    await shell.until(() => sent.length === 1, 'the comment');
+    assert.equal(sent[0].text.length, LIMIT);
+  });
+
+  it('a document with no room for the answer says it is too long, not that the question changed', async () => {
+    const shell = await opened({ answer: () => json({ error: { code: 'too_large', message: 'big' } }, 409) });
+    field(shell).type_('Long');
+    send(shell).click();
+    await shell.until(() => /longa demais/.test(said(shell)), 'the reason');
+    assert.equal(field(shell).value, 'Long');
+  });
+
+  it('a question that leaves the list leaves what was written for it, until it is let go', async () => {
+    const shell = await opened();
+    field(shell).type_('Half a page');
+    paste(shell, [png('a')]);
+    field(shell).focus();
+    const gone = shell.list.shift()!;
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => shell.panel()!.byClass('dev-left').length === 1, 'what is left');
+    const left = shell.panel()!.byClass('dev-left')[0]!;
+    assert.match(left.textContent, /Não enviado.*Question 1\?/);
+    assert.deepEqual([field(shell).value, (field(shell) as Any).readOnly, left.byClass('dev-photo').length], ['Half a page', true, 1]);
+    assert.equal(shell.doc.activeElement, field(shell), 'the focus did not jump');
+    // Asked again: the words are back in its field.
+    shell.list.unshift({ ...gone, sha256: 'c'.repeat(64) });
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => !!cardOf(shell, 'q1'), 'the question again');
+    assert.deepEqual([field(shell).value, photos(shell).length, shell.panel()!.byClass('dev-left').length], ['Half a page', 1, 0]);
+    // The last question gone too, and it is let go.
+    shell.list.length = 0;
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => shell.panel()!.byClass('dev-left').length === 1, 'what is left');
+    keyed(shell, 'left:q1')!.click();
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(shell.panel()!.byClass('dev-left').length, 0);
+  });
+
+  it('a long answer being written stays scrolled, and as tall, while the list is drawn again', async () => {
+    const shell = await opened();
+    field(shell).type_('line\n'.repeat(500));
+    field(shell).scrollTop = 420;
+    field(shell).style.height = '200px';
+    await redrawn(shell);
+    assert.deepEqual([field(shell).scrollTop, field(shell).style.height], [420, '200px']);
+  });
+
+  it('dropping or pasting a picture during a text-only send is ignored instead of silently lost on 200', async () => {
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const shell = await opened({
+      answer: async (b) => {
+        await held;
+        shell.list.splice(shell.list.findIndex((q) => q.id === b.id), 1);
+        return json({ id: b.id, answeredAt: 1 });
+      },
+    });
+    field(shell).type_('hello');
+    send(shell).click();
+    try {
+      assert.equal(said(shell), 'Gravando…');
+      assert.equal(keyed(shell, 'photo:q1')!.disabled, true);
+      inPanel(shell).fire('drop', { dataTransfer: { files: [png('late')], types: ['Files'] }, target: field(shell), preventDefault: () => undefined });
+      paste(shell, [png('late2')]);
+      assert.equal(photos(shell).length, 0, 'neither drop nor paste is accepted while sending');
+    } finally {
+      release();
+    }
+    await shell.until(() => !cardOf(shell, 'q1'), 'the question gone');
+    assert.deepEqual(shell.answers, [{ id: 'q1', answer: 'hello', if_match: 'a'.repeat(64) }]);
+    assert.equal(inPanel(shell).byClass('dev-left').length, 0);
+  });
+
+  for (const outcome of ['200', '409-conflict', '409-too_large'] as const) {
+    it(`transient omission during an in-flight upload disables Descartar and guards stale clicks (${outcome})`, async () => {
+      let releaseUpload = (): void => undefined;
+      const uploadHeld = new Promise<void>((resolve) => (releaseUpload = resolve));
+      const shell = await opened({
+        upload: async () => (await uploadHeld, json({ result: { id: ID(1) } })),
+        answer: (b) => {
+          if (outcome === '200') {
+            shell.list.splice(shell.list.findIndex((q) => q.id === b.id), 1);
+            return json({ id: b.id, answeredAt: 1 });
+          }
+          if (outcome === '409-too_large') return json({ error: { code: 'too_large', message: 'big' } }, 409);
+          return json({ error: { code: 'conflict', message: 'changed' } }, 409);
+        },
+      });
+      try {
+        // q2 leaves the list with a draft before q1 starts uploading: q2 must still be discardable while q1 uploads.
+        field(shell, 'q2').type_('Other draft');
+        shell.list.pop();
+        field(shell, 'q1').type_('With photo');
+        paste(shell, [png('a')], 'q1');
+        send(shell, 'q1').click();
+        await shell.until(() => said(shell, 'q1') === 'Gravando…' || /Enviando/.test(said(shell, 'q1')), 'upload started');
+
+        // q1 is transiently omitted from the list while its upload is still in flight.
+        shell.list.shift();
+        shell.event({ t: 'db', paths: ['duvidas/q1', 'duvidas/q2'] });
+        await shell.until(() => inPanel(shell).byClass('dev-left').length === 2, 'both left-over cards');
+
+        const drop1 = keyed(shell, 'left:q1')!;
+        const drop2 = keyed(shell, 'left:q2')!;
+        assert.equal(drop1.disabled, true, 'q1 Descartar is disabled while uploading');
+        assert.equal(drop2.disabled, false, 'q2 Descartar stays enabled');
+        const left1 = inPanel(shell).byClass('dev-left').find((c) => c.all().includes(drop1))!;
+        assert.match(left1.byClass('dev-said')[0]?.textContent ?? '', /Gravando…/);
+
+        // Firing a stale click listener on q1 must not wipe its draft or photo.
+        drop1.fire('click');
+        assert.equal(field(shell, 'q1').value, 'With photo');
+        assert.equal(left1.byClass('dev-photo').length, 1);
+
+        // A different question (q2) can still be discarded normally.
+        drop2.click();
+        assert.equal(inPanel(shell).byClass('dev-left').length, 1);
+        assert.ok(keyed(shell, 'left:q1'));
+      } finally {
+        // Now finish the upload and let the POST complete.
+        releaseUpload();
+      }
+      await shell.until(() => shell.answers.length === 1, 'answer posted');
+      assert.deepEqual(shell.answers[0], { id: 'q1', answer: 'With photo', if_match: 'a'.repeat(64), photos: [ID(1)] });
+
+      if (outcome === '200') {
+        await shell.until(() => inPanel(shell).byClass('dev-left').length === 0, 'cleared once after 200');
+      } else {
+        await shell.until(() => keyed(shell, 'left:q1')?.disabled === false, 'Descartar re-enabled after 409');
+        const settled1 = inPanel(shell).byClass('dev-left')[0]!;
+        assert.equal(settled1.byClass('dev-said').length, 0, 'Gravando… cleared after 409');
+        assert.equal(field(shell, 'q1').value, 'With photo', 'text preserved after 409');
+        assert.equal(settled1.byClass('dev-photo').length, 1, 'photo preserved after 409');
+        // After settle, the owner can discard q1 cleanly.
+        keyed(shell, 'left:q1')!.click();
+        assert.equal(inPanel(shell).byClass('dev-left').length, 0);
+      }
+    });
+  }
+
+  it('removing a photo inside a Não enviado card keeps focus in the panel', async () => {
+    const shell = await opened();
+    field(shell).type_('Draft with photo');
+    paste(shell, [png('a')]);
+    shell.list.shift();
+    shell.event({ t: 'db', paths: ['duvidas/q1'] });
+    await shell.until(() => inPanel(shell).byClass('dev-left').length === 1, 'left-over card');
+    const left = inPanel(shell).byClass('dev-left')[0]!;
+    const remove = left.byClass('dev-photo')[0]!.all().find((e) => e.tagName === 'BUTTON')!;
+    remove.focus();
+    remove.click();
+    assert.equal(left.byClass('dev-photo').length, 0);
+    assert.equal(shell.doc.activeElement, shell.panel(), 'focus moved to the panel instead of a detached button');
+  });
+
+  it('removing a photo cancels a ready answer countdown so its count cannot go stale (2→1, 1→0, cancel, confirm)', async () => {
+    let up = 0;
+    const shell = await opened({ upload: () => json({ result: { id: ID(++up) } }) });
+    const pick = (): void => keyed(shell, 'pick:0:q1')!.click();
+    const waitText = (): string => cardOf(shell, 'q1').byClass('dev-wait')[0]!.textContent;
+    const removeFirst = (): void => photos(shell)[0]!.all().find((e) => e.tagName === 'BUTTON')!.click();
+
+    field(shell).type_('Draft kept');
+    paste(shell, [png('a'), png('b')]);
+    pick();
+    assert.equal(shell.waits(), 1);
+    assert.match(waitText(), /com 2 fotos/);
+
+    // 2 → 1: wait cancelled, draft and remaining photo kept, notice asks to choose again.
+    removeFirst();
+    assert.equal(shell.waits(), 0);
+    assert.equal(photos(shell).length, 1);
+    assert.equal(field(shell).value, 'Draft kept');
+    assert.match(said(shell), /removeu uma foto/);
+
+    // Picking again with 1 photo and cancelling keeps everything unsent.
+    pick();
+    assert.match(waitText(), /com 1 foto/);
+    keyed(shell, 'cancel:q1')!.click();
+    assert.equal(shell.waits(), 0);
+    assert.equal(photos(shell).length, 1);
+    assert.equal(shell.answers.length, 0);
+
+    // 1 → 0: wait cancelled again, draft kept.
+    pick();
+    assert.match(waitText(), /com 1 foto/);
+    removeFirst();
+    assert.equal(shell.waits(), 0);
+    assert.equal(photos(shell).length, 0);
+    assert.equal(field(shell).value, 'Draft kept');
+    assert.match(said(shell), /removeu uma foto/);
+
+    // Choosing again with 0 photos sends without photos and without "com X foto".
+    pick();
+    assert.doesNotMatch(waitText(), /com \d+ foto/);
+    shell.elapse();
+    await shell.until(() => shell.answers.length === 1, 'answer sent with 0 photos');
+    assert.equal(shell.answers[0].photos, undefined);
+
+    // Control: unchanged confirmation with 1 photo sends that photo.
+    paste(shell, [png('c')], 'q2');
+    keyed(shell, 'pick:0:q2')!.click();
+    assert.match(cardOf(shell, 'q2').byClass('dev-wait')[0]!.textContent, /com 1 foto/);
+    shell.elapse();
+    await shell.until(() => shell.answers.length === 2, 'answer sent with 1 photo');
+    assert.deepEqual(shell.answers[1].photos, [ID(1)]);
   });
 });

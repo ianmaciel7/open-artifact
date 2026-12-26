@@ -61,6 +61,8 @@ export interface CommentSlots {
   card?(thread: CommentThread): ReactNode;
   /** Under the field of a new comment, inside its box. */
   composer?: ReactNode;
+  /** The field of a new comment takes text of any length, and the host says what is too long (else it stops at the usual limit). */
+  anyLength?: boolean;
   /** Around that box (to take what is pasted or dropped on it). */
   wrapComposer?(box: ReactNode): ReactNode;
   /** How a comment's time is said. */
@@ -1062,6 +1064,7 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, slots }: CommentCo
       {...(prompt ? { placeholder: prompt, label: prompt } : {})}
       submitLabel={slots?.words?.send}
       extra={slots?.composer}
+      maxLength={slots?.anyLength ? null : undefined}
       value={text}
       onChange={(next) => comments.store.getState().setDraftText(next)}
       sendBox={sendable ? { label: `Send to ${agent.name}`, checked: send, onCheckedChange: (on) => comments.store.getState().setSendNew(on) } : undefined}

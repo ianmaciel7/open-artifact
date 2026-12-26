@@ -23,7 +23,7 @@
 
 
 
-import type { ChromeAction, ChromeCommand, ChromeExportItem, ChromeFormat, ChromeReport, ChromeWhy, PageToShell, ShellToPage, TranslateStatus } from '@openartifactsai/protocol';
+import type { ChromeAction, ChromeCommand, ChromeExportItem, ChromeFormat, ChromeReport, ChromeWhy, DEV_TEXT_MAX, PageToShell, ShellToPage, TranslateStatus } from '@openartifactsai/protocol';
 import type { CapErrorBody, DevAndamento, DevCard, DevCardStatus, DevDuvida, DevDuvidasPage, DevNote, DevNotePlace, DevNotes, DevNoteStatus, DevPlanNode, DevPlano, DevPlanState, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
 import type { FrameCommentsUi, PageThread } from './comments-ui/main.tsx';
 import type { McpShellHost, McpShellModule } from './mcp-shell.ts';
@@ -2090,8 +2090,8 @@ type Any = any;
    * `stale_cursor`): past this many, the list says it could not be read.
    */
   const DEV_RESTARTS = 3;
-  /** The longest answer the field takes (the server's limit, dev.ts). */
-  const DEV_ANSWER_MAX = 4000;
+  /** The longest answer or comment that is sent: the server's limit, under its own type, so another number does not compile. */
+  const DEV_TEXT_MOST: typeof DEV_TEXT_MAX = 40_000;
   /** How long what an answer got (written, or why not) is said above the list, however often it is drawn again. */
   const DEV_NOTICE_MS = 8000;
   /** While the panel is closed, how long changes are gathered before the button's number is read again: the agent may write many. */
@@ -2118,14 +2118,15 @@ type Any = any;
   const DEV_ANDAMENTO = 'andamento' as const;
   const DEV_LEITURA = 'meta/leitura';
   const DEV_NOTES = 'dev_notes';
-  /** The longest note the field takes (the server's limit, dev-notes.ts). */
-  const DEV_NOTE_MAX = 4000;
-  /** The pictures a note takes: how many, of what kinds and how big (the server's limits, dev-notes.ts and files.ts). */
+  /** The pictures a note or an answer takes: how many, of what kinds and how big (the server's limits, dev-notes.ts and files.ts). */
   const DEV_PHOTOS_MAX = 10;
   const DEV_PHOTO_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
   const DEV_PHOTO_BYTES = 20 * 1024 * 1024;
-  /** Said when a picture is put where none can be kept. */
-  const DEV_NO_PHOTOS = 'Aqui ainda não dá para juntar fotos. O comentário vai só com o texto.';
+  /** What is said of the pictures of a comment, and of an answer (`none`: put where none can be kept). */
+  const DEV_PICTURE_WORDS = {
+    comment: { none: 'Aqui ainda não dá para juntar fotos. O comentário vai só com o texto.', list: 'Fotos do comentário', most: `Um comentário leva no máximo ${DEV_PHOTOS_MAX} fotos.`, unsent: 'O comentário ainda não foi gravado' },
+    answer: { none: 'Aqui ainda não dá para juntar fotos. A resposta vai só com o texto.', list: 'Fotos da resposta', most: `Uma resposta leva no máximo ${DEV_PHOTOS_MAX} fotos.`, unsent: 'A resposta ainda não foi gravada' },
+  };
   /** The longest of each of a place's texts (the server's limits, dev-notes.ts). */
   const DEV_PLACE_MAX = { path: 1000, label: 200, detail: 1500 };
   const DEV_FAILED: Record<DevTab, string> = {
@@ -2252,6 +2253,9 @@ type Any = any;
     reported: '',
     /** What was typed and not sent yet, by question: kept while the list is drawn again, never in the document once closed. */
     drafts: new Map<string, string>(),
+    /** The pictures chosen for an answer and not sent yet, by question, kept the same way; and the questions themselves. */
+    pictures: new Map<string, DevPictures>(),
+    asked: new Map<string, string>(),
     /** The questions whose explanation is open, while the panel is. */
     whys: new Set<string>(),
     /** The cards drawn now, by question, in order; and what can take the focus in the list, by name ({@link devKeep}). */
@@ -2612,8 +2616,11 @@ type Any = any;
     panel.addEventListener('drop', (ev) => {
       if (!holdsFiles(ev)) return;
       ev.preventDefault();
+      const files = [...((ev as DragEvent).dataTransfer?.files ?? [])];
       const made = dev.compose;
-      if (dev.tab === 'notas' && made && dev.body?.contains(made.form)) addDevPhotos(made, [...((ev as DragEvent).dataTransfer?.files ?? [])]);
+      if (dev.tab === 'notas' && made && dev.body?.contains(made.form)) addDevPhotos(made, files);
+      // On a question's card, its answer's.
+      for (const [id, { row, field }] of dev.rows) if (field && row.contains(ev.target as Node | null)) addDevPhotos(dev.pictures.get(id)!, files);
     });
 
     document.body.append(button, panel);
@@ -3091,6 +3098,8 @@ type Any = any;
     const busy = dev.sending === item.id;
     const said = devEl('p', 'dev-said');
     said.setAttribute('role', 'alert');
+    // Drawn again while its pictures go up: it goes on saying so.
+    if (busy) said.textContent = 'Gravando…';
     const wait = devEl('span', '');
     wait.setAttribute('role', 'status');
     const cancel = devKeep(devEl('button', '', 'Desfazer') as HTMLButtonElement, `cancel:${item.id}`);
@@ -3183,7 +3192,7 @@ type Any = any;
       const form = devEl('div', 'dev-answer');
       const field = devKeep(devEl('textarea', '') as HTMLTextAreaElement, `field:${item.id}`);
       field.rows = 1;
-      field.maxLength = DEV_ANSWER_MAX;
+      dev.asked.set(item.id, item.q);
       field.value = dev.drafts.get(item.id) ?? '';
       field.disabled = busy;
       field.placeholder = item.options.length ? 'Outra resposta (se quiser)' : 'Sua resposta';
@@ -3193,7 +3202,8 @@ type Any = any;
       submit.disabled = busy;
       submit.title = 'Enviar (Ctrl+Enter)';
       // Looks off while there is nothing to send, and still says why when pressed.
-      const written = (): void => submit.setAttribute('aria-disabled', String(!field.value.trim()));
+      const limit = makeDevLimit(field, `devLimit-${at}`);
+      const written = (): void => submit.setAttribute('aria-disabled', String(limit.over(field.value) > 0 || !field.value.trim()));
       written();
       const send = (): void => void answerDev(item, field.value, out);
       field.addEventListener('input', () => {
@@ -3216,10 +3226,15 @@ type Any = any;
         }
       });
       submit.addEventListener('click', send);
+      const pictures = devAnswerPictures(item.id, said);
+      pictures.add.disabled = busy || pictures.sending;
+      hearDevPaste(form, pictures);
       out.field = field;
-      out.controls.push(field, submit);
+      out.controls.push(field, submit, pictures.add);
       form.append(field, submit);
-      row.append(form);
+      const extra = devEl('div', 'dev-answer-more');
+      extra.append(pictures.strip, pictures.add, pictures.file);
+      row.append(form, limit.line, extra);
     }
     if (canAnswer) row.append(said);
     drawDevWait(item.id, out);
@@ -3290,7 +3305,8 @@ type Any = any;
     if (made) made.said.textContent = '';
     const stays = dev.keyboard && !!made?.row.contains(devActive());
     // Said in words that stay true: they change once at most, when the keyboard comes to the card.
-    const instead = dev.drafts.get(item.id)?.trim() ? ' no lugar do que você escreveu' : '';
+    const pictures = dev.pictures.get(item.id)?.photos.length ?? 0;
+    const instead = `${pictures ? ` com ${pictures === 1 ? '1 foto' : `${pictures} fotos`}` : ''}${dev.drafts.get(item.id)?.trim() ? ' no lugar do que você escreveu' : ''}`;
     dev.waiting.set(item.id, { item, at, text, instead, how: devHow(text, instead, stays), byKey: stays, timer: null });
     drawDevWait(item.id);
     if (!devCancelSeen(item.id)) made?.cancel.scrollIntoView({ block: 'nearest' });
@@ -3346,6 +3362,57 @@ type Any = any;
     return !messages ? questions : !asked ? said : `${questions} e ${said}`;
   }
 
+  /**
+   * What was written for questions that are no longer in the list (answered elsewhere, or taken back by the agent) and
+   * not sent: it is there to be copied until the person lets it go.
+   */
+  function makeDevLeft(items: readonly DevDuvida[]): HTMLElement[] {
+    const ids = new Set([...dev.drafts].filter(([, text]) => text.trim()).map(([id]) => id));
+    for (const [id, { photos }] of dev.pictures) if (photos.length) ids.add(id);
+    return [...ids]
+      .filter((id) => !items.some((item) => item.id === id))
+      .map((id) => {
+        const card = devEl('section', 'dev-ask dev-left');
+        const asked = dev.asked.get(id) ?? '';
+        const field = devKeep(devEl('textarea', '') as HTMLTextAreaElement, `field:${id}`);
+        field.value = dev.drafts.get(id) ?? '';
+        field.readOnly = true;
+        field.setAttribute('aria-label', `O que você escreveu para: ${asked}`);
+        const busy = dev.sending === id;
+        const drop = devKeep(devEl('button', '', 'Descartar') as HTMLButtonElement, `left:${id}`);
+        drop.type = 'button';
+        drop.disabled = busy;
+        drop.setAttribute('aria-label', `Descartar o que você escreveu para: ${asked}`);
+        drop.addEventListener('click', () => {
+          if (dev.sending === id) return;
+          forgetDevAnswer(id);
+          card.remove();
+          dev.panel?.focus();
+        });
+        const form = devEl('div', 'dev-answer');
+        form.append(field, drop);
+        const title = devEl('h3', '', asked);
+        card.append(devEl('p', 'dev-kind', 'Não enviado'), title, devEl('p', 'dev-why', 'Esta pergunta saiu da lista: já foi respondida ou retirada. O que você escreveu continua aqui, para copiar.'), form);
+        if (busy) {
+          const said = devEl('p', 'dev-said', 'Gravando…');
+          said.setAttribute('role', 'alert');
+          card.append(said);
+        }
+        const pictures = dev.pictures.get(id);
+        if (pictures?.photos.length) card.append(pictures.strip);
+        return card;
+      });
+  }
+
+  /** What was written for a question, and its pictures, went or are not wanted any more. */
+  function forgetDevAnswer(id: string): void {
+    if (dev.sending === id) return;
+    dev.drafts.delete(id);
+    const pictures = dev.pictures.get(id);
+    if (pictures) dropDevPhotos(pictures);
+    dev.pictures.delete(id);
+  }
+
   /** Draws the questions (`more`: there are others, not in `items`); `place` puts the line that says how many, and their list (none: no question), in the panel. */
   function drawDev(
     items: DevDuvida[],
@@ -3377,12 +3444,12 @@ type Any = any;
     dev.next = [];
     // Only what the list does not show by itself: that none of these can be answered here.
     if (dev.note) dev.note.textContent = items.length && !items.some((item) => !!item.sha256) ? DEV_NOTE_READ : '';
-    // A list that is cut does not say that a question is gone: what was written for it is kept.
-    if (!more) for (const id of [...dev.drafts.keys()]) if (!items.some((item) => item.id === id)) dev.drafts.delete(id);
+    // A long answer being written stays as tall, and scrolled, as it was.
+    const fields = [...dev.rows].flatMap(([id, { field }]) => (field ? [{ id, top: field.scrollTop, height: field.style.height }] : []));
     dev.keys.clear();
     dev.rows.clear();
     if (!items.length) {
-      place(devState(`${said}Nenhuma pergunta agora.`));
+      place(devState(`${said}Nenhuma pergunta agora.`), ...makeDevLeft(items));
       devRefocus(was);
       return;
     }
@@ -3392,10 +3459,13 @@ type Any = any;
       dev.rows.set(item.id, made);
       list.append(made.row);
     });
-    place(devState(said + devWaiting(items, total, more)), list);
+    for (const { id, height } of fields) if (height && dev.rows.get(id)?.field) dev.rows.get(id)!.field!.style.height = height;
+    // Of a list that is cut, one that is not here may only be further on.
+    place(devState(said + devWaiting(items, total, more)), ...(more ? [] : makeDevLeft(items)), list);
     // The list stays where it is: the next card came up to the place of the one answered.
     if (next) dev.rows.get(next)?.row.focus({ preventScroll: true });
     else devRefocus(was);
+    for (const { id, top } of fields) if (top && dev.rows.get(id)?.field) dev.rows.get(id)!.field!.scrollTop = top;
     for (const [id, { timer }] of dev.waiting) {
       // The list moved under the person, not they over it: the way to take the answer back stays in view.
       if (seen.includes(id) && !devCancelSeen(id)) dev.rows.get(id)?.cancel.scrollIntoView({ block: 'nearest' });
@@ -3748,7 +3818,7 @@ type Any = any;
       const list = devEl('ul', 'dev-cards');
       for (const { q, answer, answeredAt } of node.decided) {
         const row = devEl('li', 'dev-card');
-        row.append(devEl('h4', '', q), devEl('p', 'dev-detail', answer), ...(answeredAt ? [devFacts(devTime(answeredAt))] : []));
+        row.append(devEl('h4', '', q), devEl('p', 'dev-detail dev-words', answer), ...(answeredAt ? [devFacts(devTime(answeredAt))] : []));
         list.append(row);
       }
       const cut = node.answered - node.decided.length;
@@ -3805,31 +3875,148 @@ type Any = any;
 
   // ---- the owner's notes ----
 
-  /**
-   * The new comment's form, in the panel (on no place in particular); and, for one put on the page, what its box there
-   * has under its field (`spot`: the field is then the box's own, and this one only carries its words). Its field, its button and the line that says what became of it. */
-  interface DevCompose {
-    form: HTMLElement;
-    field: HTMLTextAreaElement;
-    submit: HTMLButtonElement;
-    said: HTMLElement;
-    /** The pictures chosen so far, their list, and the button that adds one (with the file field it opens). */
+  /** The pictures that go with a comment or an answer being written: those chosen so far, their list, and the button that adds one (with the file field it opens). */
+  interface DevPictures {
     photos: DevPhoto[];
     strip: HTMLElement;
     add: HTMLButtonElement;
     file: HTMLInputElement;
+    /** Where it is said what became of them. */
+    said: HTMLElement;
+    words: (typeof DEV_PICTURE_WORDS)['comment'];
+    /** The server's word on whether pictures are taken here. */
+    photosOn: boolean;
+    /** What they go with is on its way: none is added or taken out meanwhile. */
+    sending: boolean;
+    /** The person began to add one (the button, a paste, a drop); true: something was said of it in `said`. */
+    began?: () => boolean;
+    /** The person removed one with its button. */
+    removed?: () => void;
+  }
+
+  function makeDevPictures(said: HTMLElement, words: DevPictures['words']): DevPictures {
+    const strip = devEl('ul', 'dev-photos');
+    strip.setAttribute('aria-label', words.list);
+    strip.hidden = true;
+    const add = devEl('button', '', 'Adicionar foto') as HTMLButtonElement;
+    add.type = 'button';
+    const file = devEl('input', '') as HTMLInputElement;
+    file.type = 'file';
+    file.accept = DEV_PHOTO_TYPES.join(',');
+    file.multiple = true;
+    // Opened by the button, which is what the keyboard and a screen reader reach.
+    file.hidden = true;
+    const out: DevPictures = { photos: [], strip, add, file, said, words, photosOn: notes.last?.photos === true, sending: false };
+    add.hidden = !out.photosOn;
+    add.addEventListener('click', () => {
+      if (out.sending) return;
+      out.began?.();
+      file.click();
+    });
+    file.addEventListener('change', () => {
+      addDevPhotos(out, [...(file.files ?? [])]);
+      // The same file can be chosen again after it is removed.
+      file.value = '';
+    });
+    return out;
+  }
+
+  /** The pictures of a question's answer: the same ones, and the same elements, each time its card is drawn. */
+  function devAnswerPictures(id: string, said: HTMLElement): DevPictures {
+    let made = dev.pictures.get(id);
+    if (!made) {
+      made = makeDevPictures(said, DEV_PICTURE_WORDS.answer);
+      dev.pictures.set(id, made);
+      const pictures = made;
+      made.began = () => {
+        // As when one is written: the ready answer chosen before does not go while its picture is being found.
+        if (dropDevWait(id)) {
+          pictures.said.textContent = 'A resposta pronta ainda não foi enviada. Depois de juntar a foto, escolha a resposta de novo.';
+          return true;
+        }
+        if (dev.kept.delete(id)) {
+          pictures.said.textContent = '';
+          drawDevWait(id);
+        }
+        return false;
+      };
+      made.removed = () => {
+        // As when one is added: the ready answer chosen before was promised with the photos that were here.
+        if (dropDevWait(id)) pictures.said.textContent = 'A resposta pronta não foi enviada, porque você removeu uma foto. Escolha a resposta de novo.';
+      };
+    }
+    made.said = said;
+    devKeep(made.add, `photo:${id}`).setAttribute('aria-label', `Adicionar foto à resposta para: ${dev.asked.get(id) ?? ''}`);
+    return made;
+  }
+
+  /** Pictures pasted in `form` join what is written there. */
+  function hearDevPaste(form: HTMLElement, made: DevPictures): void {
+    form.addEventListener('paste', (ev) => {
+      // Text pastes as ever, also when it comes with a picture of itself (copied from a document or a sheet).
+      const data = (ev as ClipboardEvent).clipboardData;
+      const files = [...(data?.files ?? [])];
+      if (!files.length || [...(data?.types ?? [])].includes('text/plain')) return;
+      ev.preventDefault();
+      addDevPhotos(made, files);
+    });
+  }
+
+  /**
+   * What is said under a field while its text is over the limit. The field takes all of it (cut without a word, the end
+   * of a pasted document would be lost), and it is not sent until it fits.
+   */
+  interface DevLimit {
+    line: HTMLElement;
+    /** How many characters of `text` are too many, as the server counts them (0: it fits); the line says so. */
+    over(text: string): number;
+  }
+  function makeDevLimit(field: HTMLElement | null, id = ''): DevLimit {
+    const line = devEl('p', 'dev-limit');
+    // Always there, empty while the text fits: a line that came with its words in it would not be read out. It is read
+    // once, when the limit is passed; the numbers, which change with each key, are the field's description.
+    const what = devEl('span', '');
+    what.setAttribute('role', 'status');
+    const count = devEl('span', '');
+    line.append(what, count);
+    if (field) {
+      count.id = id;
+      field.setAttribute('aria-describedby', id);
+    }
+    return {
+      line,
+      over: (text) => {
+        const length = text.trim().length;
+        const over = Math.max(0, length - DEV_TEXT_MOST);
+        const says = over ? 'O texto está longo demais para enviar. Ele está inteiro aqui: nada foi cortado.' : '';
+        if (what.textContent !== says) what.textContent = says;
+        count.textContent = over ? ` São ${devNumber(length)} caracteres, e cabem ${devNumber(DEV_TEXT_MOST)}: tire ${devNumber(over)}.` : '';
+        if (over) field?.setAttribute('aria-invalid', 'true');
+        else field?.removeAttribute('aria-invalid');
+        return over;
+      },
+    };
+  }
+  const devNumber = (n: number): string => n.toLocaleString('pt-BR');
+  /** Said when a text over the limit was to be sent. */
+  const devTooLong = (over: number): string => `Nada foi enviado. Tire ${over === 1 ? '1 caractere' : `${devNumber(over)} caracteres`} do texto e envie de novo.`;
+
+  /**
+   * The new comment's form, in the panel (on no place in particular); and, for one put on the page, what its box there
+   * has under its field (`spot`: the field is then the box's own, and this one only carries its words). Its field, its button and the line that says what became of it. */
+  interface DevCompose extends DevPictures {
+    form: HTMLElement;
+    field: HTMLTextAreaElement;
+    submit: HTMLButtonElement;
+    limit: DevLimit;
     /** The place on the page the comment is about; none for one written in the panel. */
     place: DevNotePlace | null;
-    /** The server's word on whether a note may hold pictures here. */
-    photosOn: boolean;
-    /** A note is on its way: no other is sent meanwhile. */
-    sending: boolean;
     /** The last try and its key: the same note sent again keeps it, so the server writes it once. */
     tried: { note: string; key: string } | null;
   }
 
   /**
-   * A picture chosen for the note being written, uploaded only when the note is sent. One removed after a try that
+   * A picture chosen for the note or the answer being written, uploaded only when that is sent. One removed after a try that
    * uploaded it stays among the artifact's assets: the panel deletes no file.
    */
   interface DevPhoto {
@@ -3846,42 +4033,22 @@ type Any = any;
     const field = devEl('textarea', '') as HTMLTextAreaElement;
     field.id = 'devNoteText';
     field.rows = 3;
-    field.maxLength = DEV_NOTE_MAX;
     field.placeholder = 'O que está errado?';
     field.setAttribute('aria-label', 'O que está errado?');
     const submit = devEl('button', 'dev-send', 'Enviar comentário') as HTMLButtonElement;
     submit.type = 'button';
     const said = devEl('p', 'dev-said');
     said.setAttribute('role', 'alert');
-    const strip = devEl('ul', 'dev-photos');
-    strip.setAttribute('aria-label', 'Fotos do comentário');
-    strip.hidden = true;
-    const add = devEl('button', '', 'Adicionar foto') as HTMLButtonElement;
-    add.type = 'button';
+    const pictures = makeDevPictures(said, DEV_PICTURE_WORDS.comment);
+    const { strip, add, file } = pictures;
     if (!spot) add.id = 'devPhotoAdd';
-    const file = devEl('input', '') as HTMLInputElement;
-    file.type = 'file';
-    file.accept = DEV_PHOTO_TYPES.join(',');
-    file.multiple = true;
-    // Opened by the button, which is what the keyboard and a screen reader reach.
-    file.hidden = true;
-    const out: DevCompose = { form, field, submit, said, photos: [], strip, add, file, place: null, photosOn: false, sending: false, tried: null };
-    add.addEventListener('click', () => file.click());
-    file.addEventListener('change', () => {
-      addDevPhotos(out, [...(file.files ?? [])]);
-      // The same file can be chosen again after it is removed.
-      file.value = '';
-    });
-    form.addEventListener('paste', (ev) => {
-      // Text pastes as ever, also when it comes with a picture of itself (copied from a document or a sheet).
-      const data = (ev as ClipboardEvent).clipboardData;
-      const files = [...(data?.files ?? [])];
-      if (!files.length || [...(data?.types ?? [])].includes('text/plain')) return;
-      ev.preventDefault();
-      addDevPhotos(out, files);
-    });
+    // The box on the page has a field of its own ({@link noteViews}).
+    const limit = makeDevLimit(spot ? null : field, 'devNoteLimit');
+    const out: DevCompose = Object.assign(pictures, { form, field, submit, limit, place: null, tried: null });
+    hearDevPaste(form, out);
     field.addEventListener('input', () => {
       said.textContent = '';
+      limit.over(field.value);
     });
     field.addEventListener('keydown', (ev) => {
       // As an answer's field: Enter alone is a new line; with Ctrl or ⌘ it sends.
@@ -3896,12 +4063,11 @@ type Any = any;
     if (spot) {
       row.append(add);
       form.lang = 'pt-BR';
-      form.append(strip, row, file, said);
+      form.append(limit.line, strip, row, file, said);
     } else {
       row.append(add, submit);
-      form.append(field, strip, row, file, said);
+      form.append(field, limit.line, strip, row, file, said);
     }
-    out.photosOn = notes.last?.photos === true;
     syncDevCompose(out);
     return out;
   }
@@ -3970,6 +4136,10 @@ type Any = any;
           card: devNoteCard,
           composer: () => noteSpot().form,
           files: (files) => addDevPhotos(noteSpot(), files),
+          typed: (text) => {
+            noteSpot().said.textContent = '';
+            noteSpot().limit.over(text);
+          },
           time: (iso) => (Number.isFinite(Date.parse(iso)) ? devWhen(Date.parse(iso)) : ''),
           words: { prompt: 'O que está errado?', send: 'Enviar comentário', close: 'Fechar', draft: 'Novo comentário', pin: 'Comentário', missing: 'O lugar deste comentário não aparece na página agora.', edge: { more: 'Mais comentários', jump: (count, side) => `Mais comentários: ir para ${count === 1 ? '1 comentário' : `${count} comentários`} ${{ above: 'acima', below: 'abaixo', left: 'à esquerda', right: 'à direita' }[side]}` } },
         },
@@ -4234,6 +4404,7 @@ type Any = any;
       made.photosOn = !made.photosOn;
       syncDevCompose(made);
     }
+    for (const made of dev.pictures.values()) made.add.hidden = !(made.photosOn = out.photos === true);
     const all = [...out.open, ...out.history].filter((note) => note.place);
     if (all.length || notes.views) {
       noteViews()?.setThreads(
@@ -4310,25 +4481,26 @@ type Any = any;
     if (!noteViews()?.reveal(id)) toast('Não foi possível mostrar o comentário na página.');
   }
 
-  /** Adds pictures to the note being written. One that cannot be taken is left out, and it is said why. */
-  function addDevPhotos(made: DevCompose, files: readonly File[]): void {
+  /** Adds pictures to the note or the answer being written. One that cannot be taken is left out, and it is said why. */
+  function addDevPhotos(made: DevPictures, files: readonly File[]): void {
     if (made.sending || !files.length) return;
     if (!made.photosOn) {
-      made.said.textContent = DEV_NO_PHOTOS;
+      made.said.textContent = made.words.none;
       return;
     }
+    const told = made.began?.();
     let why = '';
     for (const file of files) {
       if (!DEV_PHOTO_TYPES.includes(file.type)) why = 'Só entram fotos PNG, JPEG, GIF ou WebP.';
       else if (file.size > DEV_PHOTO_BYTES) why = 'Uma foto pode ter no máximo 20 MB.';
-      else if (made.photos.length >= DEV_PHOTOS_MAX) why = `Um comentário leva no máximo ${DEV_PHOTOS_MAX} fotos.`;
+      else if (made.photos.length >= DEV_PHOTOS_MAX) why = made.words.most;
       else made.photos.push({ file, url: URL.createObjectURL(file), id: '', state: '' });
     }
-    made.said.textContent = why;
+    if (why || !told) made.said.textContent = why;
     drawDevPhotos(made);
   }
 
-  function drawDevPhotos(made: DevCompose): void {
+  function drawDevPhotos(made: DevPictures): void {
     made.strip.hidden = !made.photos.length;
     made.strip.replaceChildren(
       ...made.photos.map((photo, i) => {
@@ -4345,8 +4517,10 @@ type Any = any;
           URL.revokeObjectURL(photo.url);
           made.photos.splice(made.photos.indexOf(photo), 1);
           drawDevPhotos(made);
-          // The button pressed is gone: the focus stays in the form.
-          made.add.focus();
+          made.removed?.();
+          // The button pressed is gone: the focus stays in the form (or the panel, when a left-over card has no add button).
+          if (dev.panel?.contains(made.add) || notes.spot?.form.contains(made.add)) made.add.focus();
+          else dev.panel?.focus();
         });
         item.append(img, photo.state ? devEl('span', 'dev-meta', photo.state) : remove);
         return item;
@@ -4355,14 +4529,14 @@ type Any = any;
   }
 
   /** Empties the form's pictures. */
-  function dropDevPhotos(made: DevCompose): void {
+  function dropDevPhotos(made: DevPictures): void {
     for (const photo of made.photos) URL.revokeObjectURL(photo.url);
     made.photos = [];
     drawDevPhotos(made);
   }
 
-  /** Uploads the pictures not uploaded yet, one after the other. False when one failed: which one is said. */
-  async function uploadDevPhotos(made: DevCompose): Promise<boolean> {
+  /** Uploads the pictures not uploaded yet, one after the other. What to say when one failed, or ''. */
+  async function uploadDevPhotos(made: DevPictures): Promise<string> {
     for (const [i, photo] of made.photos.entries()) {
       if (photo.id) continue;
       photo.state = 'Enviando…';
@@ -4379,10 +4553,18 @@ type Any = any;
       }
       photo.state = photo.id ? 'Enviada' : '';
       if (photo.id) continue;
-      made.said.textContent = `Não foi possível enviar a foto ${i + 1}. O comentário ainda não foi gravado: tente de novo ou remova a foto.`;
-      return false;
+      return `Não foi possível enviar a foto ${i + 1}. ${made.words.unsent}: tente de novo ou remova a foto.`;
     }
-    return true;
+    return '';
+  }
+
+  /** What the pictures went with was answered. `refused`: the server no longer has one of them (it does not say which), so the next try uploads them again. */
+  function settleDevPhotos(made: DevPictures, refused: boolean): void {
+    made.sending = false;
+    for (const photo of made.photos) {
+      photo.state = '';
+      if (refused) photo.id = '';
+    }
   }
 
   /** Writes the comment; its id, or null. What the server refuses is said below the field, and nothing typed is lost. */
@@ -4391,6 +4573,12 @@ type Any = any;
     const text = made.field.value.trim();
     if (!text) {
       made.said.textContent = 'Escreva o que está errado antes de enviar.';
+      made.field.focus();
+      return null;
+    }
+    const over = made.limit.over(made.field.value);
+    if (over) {
+      made.said.textContent = devTooLong(over);
       made.field.focus();
       return null;
     }
@@ -4403,10 +4591,11 @@ type Any = any;
     // A disabled control keeps no focus: it stays in the panel, where Esc still closes it.
     if (hadFocus) dev.panel?.focus();
     made.said.textContent = 'Enviando…';
-    const uploaded = await uploadDevPhotos(made);
+    const failed = await uploadDevPhotos(made);
     let status = 0;
     let code = '';
-    if (uploaded) {
+    if (failed) made.said.textContent = failed;
+    else {
       const photos = made.photos.map((photo) => photo.id);
       const words = { text, ...(photos.length ? { photos } : {}), ...(made.place ? { place: made.place } : {}) };
       const note = JSON.stringify(words);
@@ -4420,12 +4609,7 @@ type Any = any;
         status = 0;
       }
     }
-    made.sending = false;
-    for (const photo of made.photos) {
-      photo.state = '';
-      // The server no longer has one of them (it does not say which): the next try uploads them again.
-      if (code === 'photo_refused') photo.id = '';
-    }
+    settleDevPhotos(made, code === 'photo_refused');
     if (status === 200) made.place = null;
     if (status === 200 || status === 409) made.tried = null;
     syncDevCompose(made);
@@ -4437,9 +4621,10 @@ type Any = any;
     }
     if (status === 200) {
       made.field.value = '';
+      made.limit.over('');
       dropDevPhotos(made);
     } else drawDevPhotos(made);
-    if (!uploaded) {
+    if (failed) {
       if (hadFocus && devActive() === dev.panel) made.field.focus();
       return null;
     }
@@ -4450,7 +4635,7 @@ type Any = any;
           ? 'Você não pode escrever comentários aqui.'
           : code === 'photo_refused'
             ? 'Uma foto não foi aceita, e o comentário ainda não foi gravado. Tente de novo (as fotos sobem outra vez) ou remova a foto.'
-          : status === 400 || status === 413
+          : status === 400 || status === 413 || code === 'too_large'
             ? 'Esse comentário não pôde ser gravado: está vazio ou é longo demais.'
             : 'Não foi possível enviar o comentário. Tente de novo.';
     // The box on the page reads them again itself.
@@ -4467,7 +4652,7 @@ type Any = any;
     // One time: the last that something happened to it.
     const at = note.statusAt || note.createdAt;
     const head = devFacts(devEl('b', `dev-status dev-status-${note.status}`, DEV_NOTE_STATUS[note.status] ?? DEV_NOTE_STATUS.new), at ? devTime(at) : null);
-    row.append(head, devEl('p', 'dev-detail', note.text));
+    row.append(head, devEl('p', 'dev-detail dev-words', note.text));
     if (note.place) {
       row.append(devWhere(note.id, note.place.label, () => showNote(note.id), row));
     }
@@ -4629,7 +4814,13 @@ type Any = any;
     const say = (what: string): void => {
       if (made) made.said.textContent = what;
     };
-    if (!answer) return say('Escreva a resposta antes de enviar.');
+    const pictures = dev.pictures.get(item.id);
+    if (!answer) return say(pictures?.photos.length ? 'Escreva também a resposta: a foto vai junto com ela.' : 'Escreva a resposta antes de enviar.');
+    // Before anything is sent, a picture included.
+    if (answer.length > DEV_TEXT_MOST) {
+      say(devTooLong(answer.length - DEV_TEXT_MOST));
+      return void made?.field?.focus();
+    }
     // The text is what the person sends: a ready answer chosen before does not go in its place.
     if (at < 0) {
       dropDevWait(item.id);
@@ -4652,31 +4843,51 @@ type Any = any;
     say('Gravando…');
     let status = 0;
     let code = '';
-    try {
-      const r = await fetch(api('dev/duvidas/answer'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        // Sent already: the page being left does not stop it.
-        keepalive: true,
-        body: JSON.stringify({ id: item.id, answer, if_match: item.sha256 }),
-      });
-      status = r.status;
-      if (!r.ok) code = String(((await r.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code ?? '');
-    } catch {
-      status = 0;
+    let failed = '';
+    if (pictures) {
+      pictures.sending = pictures.add.disabled = true;
+      drawDevPhotos(pictures);
+      if (pictures.photos.length) failed = await uploadDevPhotos(pictures);
+    }
+    if (!failed) {
+      const photos = pictures?.photos.map((photo) => photo.id) ?? [];
+      const body = JSON.stringify({ id: item.id, answer, if_match: item.sha256, ...(photos.length ? { photos } : {}) });
+      try {
+        const r = await fetch(api('dev/duvidas/answer'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          // Sent already: the page being left does not stop it. A browser refuses to do that for a body over 64 KiB
+          // (a character takes three bytes at the most): a long one goes as any other request.
+          keepalive: body.length * 3 < 60_000,
+          body,
+        });
+        status = r.status;
+        if (!r.ok) code = String(((await r.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code ?? '');
+      } catch {
+        status = 0;
+      }
     }
     dev.sending = null;
+    if (pictures) {
+      settleDevPhotos(pictures, code === 'photo_refused');
+      pictures.add.disabled = false;
+      drawDevPhotos(pictures);
+    }
     if (status === 403 && code !== 'not_granted') return devRefused();
-    if (status === 200) dev.drafts.delete(item.id);
-    const why =
-      status === 403
+    if (status === 200) forgetDevAnswer(item.id);
+    const refused = status === 403 || status === 413 || code === 'too_large' || (status === 400 && code !== 'photo_refused');
+    const why = failed
+      ? failed
+      : code === 'photo_refused'
+        ? 'Uma foto não foi aceita, e a resposta ainda não foi gravada. Tente de novo (as fotos sobem outra vez) ou remova a foto.'
+      : status === 403
         ? 'Você não pode responder por aqui. Responda no painel da página.'
-        : status === 400
+        : refused
           ? 'Essa resposta não pôde ser gravada: está vazia ou é longa demais.'
           : 'Não foi possível gravar a resposta. Tente de novo.';
     // Kept with the choice, so its card says it whenever it is drawn, and offers another try where one may help.
-    if (status !== 200) dev.kept.set(item.id, { item, at: status === 403 || status === 400 ? -1 : at, text: answer, why, failed: true });
+    if (status !== 200) dev.kept.set(item.id, { item, at: refused ? -1 : at, text: answer, why, failed: true });
     // Its list is not shown now (the panel closed, or another tab): a failure is there when it is.
     if (!dev.open || !(dev.tab === 'voce' || dev.point === DEV_PLAN_ASKS)) return;
     if (status === 200) {
@@ -4684,7 +4895,7 @@ type Any = any;
       devSay('Resposta gravada.');
       return void loadDev();
     }
-    if (status === 409 || status === 404) {
+    if ((status === 409 && !refused) || status === 404) {
       // Someone else answered or changed it meanwhile: nothing was written over it.
       dev.kept.delete(item.id);
       devSay('Uma pergunta mudou antes de a resposta chegar, e nada foi gravado. Confira a lista.');

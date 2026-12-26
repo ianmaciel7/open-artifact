@@ -14,17 +14,17 @@
  * nor a site admin, who holds the owner's level. Pure functions, as dev.ts: nothing here reads or writes a store.
  */
 
-import { DEV_NOTES_COLLECTION } from '@openartifactsai/protocol';
+import { DEV_NOTES_COLLECTION, DEV_TEXT_MAX } from '@openartifactsai/protocol';
 import { FrameError } from './files.ts';
 import type { DevNote, DevNotePlace, DevNotes, DevNoteStatus } from './wire.ts';
 
 /** The collection the notes are kept in. */
 export const DEV_NOTES = DEV_NOTES_COLLECTION;
 /** The longest note, in characters, and the most pictures one holds. */
-export const DEV_NOTE_MAX = 4000;
+export const DEV_NOTE_MAX = DEV_TEXT_MAX;
 export const DEV_NOTE_PHOTOS_MAX = 10;
 /** The largest body of a note's request, in bytes: a note at every limit fits, whatever its characters are. */
-export const DEV_NOTE_BODY_MAX = 48 * 1024;
+export const DEV_NOTE_BODY_MAX = 6 * DEV_TEXT_MAX + 24 * 1024;
 /** The most notes one read gives of each list (the totals still count them all). */
 export const DEV_NOTES_MAX = 200;
 /** The kinds of picture a note takes: what a browser draws, and nothing that can hold a script. */
@@ -46,6 +46,13 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const isShare = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1;
 const textOf = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const timeOf = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+
+/** The pictures of a note or of an answer, as sent: asset ids, each once. `bad` makes the refusal. */
+export function photosAsk(photos: unknown, bad: (what: string) => FrameError): string[] {
+  if (!Array.isArray(photos) || photos.length > DEV_NOTE_PHOTOS_MAX) throw bad(`photos is a list of at most ${DEV_NOTE_PHOTOS_MAX}`);
+  if (photos.some((id) => typeof id !== 'string' || !PHOTO_ID.test(id))) throw bad('each photo is an asset’s id');
+  return [...new Set(photos as string[])];
+}
 
 /** A note as the panel sends it, checked. */
 export interface DevNoteAsk {
@@ -80,9 +87,7 @@ export function noteAsk(body: unknown): DevNoteAsk {
   const said = text.trim();
   if (!said) throw bad('text is not blank');
   if (said.length > DEV_NOTE_MAX) throw bad(`text is at most ${DEV_NOTE_MAX} characters`);
-  if (!Array.isArray(photos) || photos.length > DEV_NOTE_PHOTOS_MAX) throw bad(`photos is a list of at most ${DEV_NOTE_PHOTOS_MAX}`);
-  if (photos.some((id) => typeof id !== 'string' || !PHOTO_ID.test(id))) throw bad('each photo is an asset’s id');
-  return { key, text: said, photos: [...new Set(photos as string[])], place: place === undefined || place === null ? null : placeAsk(place, bad) };
+  return { key, text: said, photos: photosAsk(photos, bad), place: place === undefined || place === null ? null : placeAsk(place, bad) };
 }
 
 /** The document of a new note: only what the owner wrote, and the server's time. */
