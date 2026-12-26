@@ -25,7 +25,7 @@ import { ARTIFACT_ID, OpenArtifactsError, type LinkFile, type LinkWrite, type Li
 import { PAGE_SOURCE_MAX_BYTES, type PageSourceRead, type PrincipalRef } from '@openartifactsai/host';
 import { createHash } from 'node:crypto';
 import type { ImportLimits } from '@openartifactsai/type-server';
-import type { ArtifactRoom, RoomStats } from './room.ts';
+import type { ArtifactRoom, RoomStats, RoomWriteOptions } from './room.ts';
 
 /** Marks a request as the Worker's call to an object (never forwarded from a browser). */
 export const ROOM_CALL_HEADER = 'x-open-artifacts-room-call';
@@ -108,8 +108,9 @@ export async function handleRoomCall(room: ArtifactRoom, host: RoomCallHost, req
       }
       case 'files': {
         await room.ready(id);
-        const body = (await request.json()) as { writes: LinkWrite[]; author: string; atomic?: boolean };
-        return Response.json(await room.writeFiles(body.writes, body.author, body.atomic ? { atomic: true } : undefined));
+        const body = (await request.json()) as { writes: LinkWrite[]; author: string; atomic?: boolean; guards?: NonNullable<RoomWriteOptions>['guards'] };
+        const options = { ...(body.atomic ? { atomic: true } : {}), ...(body.guards !== undefined ? { guards: body.guards } : {}) };
+        return Response.json(await room.writeFiles(body.writes, body.author, Object.keys(options).length ? options : undefined));
       }
       case 'copy-page': {
         const body = (await request.json()) as { source?: unknown; title?: unknown; type?: unknown };
@@ -270,8 +271,9 @@ export class RoomClient {
     return {bytes,etag};
   }
 
-  async writeFiles(writes: LinkWrite[], author: string, options?: { atomic?: boolean }): Promise<LinkWriteResult[]> {
-    return (await this.call('files', { method: 'POST', json: { writes, author, ...(options?.atomic ? { atomic: true } : {}) } })).json() as Promise<LinkWriteResult[]>;
+  async writeFiles(writes: LinkWrite[], author: string, options?: RoomWriteOptions): Promise<LinkWriteResult[]> {
+    const json = { writes, author, ...(options?.atomic ? { atomic: true } : {}), ...(options?.guards?.length ? { guards: options.guards } : {}) };
+    return (await this.call('files', { method: 'POST', json })).json() as Promise<LinkWriteResult[]>;
   }
 
   /**

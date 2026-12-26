@@ -50,6 +50,8 @@ function fakeWindow(boot: Partial<ShellBoot> | null | undefined, options: { href
   const skeleton = element(false);
   const error = element(true);
   let reloads = 0;
+  let clock = 12.34;
+  const documentListeners = new Map<string, Set<() => void>>();
   const document = {
     title: 'Artifact',
     visibilityState: 'visible' as DocumentVisibilityState,
@@ -58,7 +60,8 @@ function fakeWindow(boot: Partial<ShellBoot> | null | undefined, options: { href
       removeAttribute: (name: string) => attributes.delete(name),
     },
     getElementById: (id: string) => (id === 'oa-preboot' && !skeleton.removed ? skeleton : id === 'oa-preboot-error' && !error.removed ? error : null),
-    addEventListener: () => undefined,
+    addEventListener: (type: string, fn: () => void) => { let set = documentListeners.get(type); if (!set) documentListeners.set(type, (set = new Set())); set.add(fn); },
+    removeEventListener: (type: string, fn: () => void) => documentListeners.get(type)?.delete(fn),
     querySelector: () => null,
   };
   const win = {
@@ -67,7 +70,7 @@ function fakeWindow(boot: Partial<ShellBoot> | null | undefined, options: { href
     location: { href: options.href ?? 'http://127.0.0.1:4800/a/art_1', reload: () => void reloads++ },
     navigator: { language: options.language ?? 'en-US' },
     performance: {
-      now: () => 12.34,
+      now: () => clock,
       mark: (name: string) => void marks.push({ name, startTime: 12.34 + marks.length }),
       getEntriesByName: (name: string) => marks.filter((m) => m.name === name),
     },
@@ -87,8 +90,15 @@ function fakeWindow(boot: Partial<ShellBoot> | null | undefined, options: { href
   const dispatch = (type: string, target: unknown): void => {
     for (const fn of listeners.get(type) ?? []) fn({ target });
   };
-  const tick = (times: number): void => {
-    for (let i = 0; i < times; i++) for (const interval of intervals) if (!interval.cleared) interval.fn();
+  const tick = (times: number, elapsed = 1000): void => {
+    for (let i = 0; i < times; i++) {
+      clock += elapsed;
+      for (const interval of intervals) if (!interval.cleared) interval.fn();
+    }
+  };
+  const setVisibility = (state: DocumentVisibilityState): void => {
+    document.visibilityState = state;
+    for (const fn of documentListeners.get('visibilitychange') ?? []) fn();
   };
   return {
     win: win as unknown as Window,
@@ -101,6 +111,9 @@ function fakeWindow(boot: Partial<ShellBoot> | null | undefined, options: { href
     error,
     dispatch,
     tick,
+    setVisibility,
+    advance: (ms: number) => void (clock += ms),
+    visibilityListeners: () => documentListeners.get('visibilitychange')?.size ?? 0,
     reloads: () => reloads,
     watchdog: () => win[WATCHDOG_GLOBAL] as Watchdog,
   };
@@ -188,15 +201,37 @@ describe('preboot', () => {
   it('shows the error block after the visible time runs out, not counting hidden time', () => {
     const f = fakeWindow(pendingBoot);
     preboot(f.win);
-    f.document.visibilityState = 'hidden';
+    f.setVisibility('hidden');
     f.tick(WATCHDOG_MS / 1000 + 5);
     assert.equal(f.error.hidden, true, 'a background tab waits');
-    f.document.visibilityState = 'visible';
+    f.setVisibility('visible');
     f.tick(WATCHDOG_MS / 1000 - 1);
     assert.equal(f.error.hidden, true);
     f.tick(1);
     assert.equal(f.error.hidden, false);
     assert.equal(f.error.message.textContent, 'This page could not load.');
+  });
+
+  it('uses elapsed visible time after a delayed foreground timer callback', () => {
+    const f = fakeWindow(pendingBoot);
+    preboot(f.win);
+    f.tick(1, WATCHDOG_MS - 1);
+    assert.equal(f.error.hidden, true);
+    f.tick(1, 1);
+    assert.equal(f.error.hidden, false);
+  });
+
+  it('preserves partial visible time across hide/show and ignores hidden time', () => {
+    const f = fakeWindow(pendingBoot);
+    preboot(f.win);
+    f.advance(550);
+    f.setVisibility('hidden');
+    f.advance(WATCHDOG_MS * 2);
+    f.setVisibility('visible');
+    f.tick(1, WATCHDOG_MS - 551);
+    assert.equal(f.error.hidden, true);
+    f.tick(1, 1);
+    assert.equal(f.error.hidden, false);
   });
 
   it('takeOver disarms the watchdog and removes the skeleton and the error block', () => {
@@ -208,6 +243,7 @@ describe('preboot', () => {
     assert.equal(f.error.removed, true);
     assert.equal(f.attributes.has(BAR_ATTRIBUTE), false);
     f.tick(WATCHDOG_MS / 1000);
+    assert.equal(f.visibilityListeners(), 0, 'the visibility listener was removed');
     assert.equal(f.error.hidden, true, 'the watchdog stopped');
   });
 });

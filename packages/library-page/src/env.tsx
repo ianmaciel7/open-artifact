@@ -3,7 +3,7 @@
  * the host's update offer, release notes and settings routes when it has them.
  */
 import { createContext, useCallback, useContext, useSyncExternalStore, type ReactNode } from 'react';
-import type { ChangelogReader, ExternalStore, PageApi, PageUpdates, SessionsSnapshot, SettingsApi, UpdateState } from './api.ts';
+import type { ChangelogReader, ExternalStore, PageApi, PageUpdates, SessionsSnapshot, SettingsApi, TasksApi, UpdateState } from './api.ts';
 import type { Translate } from './i18n.ts';
 
 /** The page's surroundings. */

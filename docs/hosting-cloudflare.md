@@ -269,7 +269,13 @@ Ask first.
 classes are created by the `v1` migration on this first deploy. Note the address.
 
 Why two deploys: the `workers.dev` address is only known after the first, and the secrets (next step) can only be put
-once the Worker exists (both seen on 2026-11-22). Until the secrets are in (step 7) the Worker answers every request,
+once the Worker exists (both seen on 2026-11-22). Keep `workers.dev` enabled with version/preview URLs disabled
+(`"preview_urls": false` in `wrangler.jsonc`). When upgrading an existing deployment that previously had
+`preview_urls: true`, `wrangler versions upload`/`deploy` does not change subdomain routing on its own:
+`deploy/cloudflare/deploy-existing.mjs` checks and disables `previews_enabled` via the Worker subdomain API after push
+checks pass (and re-verifies before and after activation). If your deploy token cannot update Worker subdomain
+settings, disable Preview/version URLs in Cloudflare (**Worker > Settings > Domains & Routes**) before running the
+next release. Until the secrets are in (step 7) the Worker answers every request,
 `/__open-artifacts/health` included, with a 500 that names the first thing missing. With no secrets at all (run here
 under `wrangler dev`):
 

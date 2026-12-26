@@ -45,6 +45,7 @@ import {
   contentOriginOf,
   connectedAppRoutes,
   artifactChatRoutes,
+  accountConversationRoutes,
   adminPluginRoutes,
   createAppHandler,
   guardAppOrigin,
@@ -65,6 +66,7 @@ import {
   shareRoutes,
   folderRoutes,
   folderRequestsRoutes,
+  taskRoutes,
   folderShareRoutes,
   folderPageRoutes,
   signPageToken,
@@ -172,11 +174,13 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
   libraryRoutes(router);
   folderRoutes(router);
   folderRequestsRoutes(router);
+  taskRoutes(router);
   shareRoutes(router);
   folderShareRoutes(router);
   linkRoutes(router);
   connectedAppRoutes(router);
   artifactChatRoutes(router);
+  accountConversationRoutes(router);
   cloudflareLinkRoutes(router, site);
   adminRoutes(router);
   adminPluginRoutes(router);
@@ -454,7 +458,7 @@ export class Site {
   /** The Worker's `fetch`. */
   async fetch(request: Request, exec: ExecutionContext): Promise<Response> {
     if (this.configError) {
-      return new Response(`Open Artifacts is not configured: ${this.configError.message}\n`, { status: 500, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+      return withSiteDefaults(new Response(`Open Artifacts is not configured: ${this.configError.message}\n`, { status: 500, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } }));
     }
     // A daemon or page from before the rename asks `/api/open-artifact.*`, `/__open-artifact/*`, `/_open-artifact/*`.
     request = adoptLegacyFetchPath(request);
@@ -467,16 +471,27 @@ export class Site {
       headers.delete(ARTIFACT_HEADER);
       request = new Request(request, { headers });
     }
-    if (url.pathname === HEALTH_PATH && (request.method === 'GET' || request.method === 'HEAD')) return this.#health(request);
+    if (url.pathname === HEALTH_PATH && (request.method === 'GET' || request.method === 'HEAD')) return withSiteDefaults(await this.#health(request));
     const before = this.driver.counters();
     let response: Response;
     // The app answers only on its own host, in every mode: a wildcard route on the content domain sends every other
     // name of the zone here too (`login.example.com`), and a Custom Domain or `workers.dev` name that is not the app
     // origin's is no better. A content host goes to its room; anything else is refused before any handler.
+    let servedContent = false;
     const host = hostKindOf(this.config, url.host, url.protocol.slice(0, -1));
-    if (host.kind === 'content') response = await this.#content(request, host.id);
+    if (host.kind === 'content') {
+      servedContent = true;
+      response = await this.#content(request, host.id);
+    }
     // A page host: the page artifact's object, which checks the opaque part; a name this site does not answer without pages.
-    else if (host.kind === 'page') response = this.pages ? await this.#content(request, host.id) : wrongHostResponse({ kind: 'stray', host: url.host });
+    else if (host.kind === 'page') {
+      if (this.pages) {
+        servedContent = true;
+        response = await this.#content(request, host.id);
+      } else {
+        response = wrongHostResponse({ kind: 'stray', host: url.host });
+      }
+    }
     else if (host.kind !== 'app') response = wrongHostResponse(host);
     else if (url.pathname === STATS_PATH && this.#statsOn()) response = await this.#stats(url);
     else response = await this.#app(request, exec);
@@ -484,7 +499,8 @@ export class Site {
       const after = this.driver.counters();
       response = withHeader(response, 'x-open-artifacts-d1', `queries=${after.queries - before.queries};read=${after.rowsRead - before.rowsRead};written=${after.rowsWritten - before.rowsWritten}`);
     }
-    return response;
+    // User-authored pages and previews have their own response policies.
+    return servedContent ? response : withSiteDefaults(response);
   }
 
   /** Whether `OA_MCP_EVENTS` names `webhook` (settings it refuses: no). */
@@ -532,9 +548,10 @@ export class Site {
     try {
       await this.ready();
       await this.driver.get('SELECT 1 AS ok');
-    } catch (error) {
+    } catch {
+      // Health is public on every host. Keep catalog and migration diagnostics out of the response.
       status = 503;
-      body = { ...body, code: 'unavailable', message: `The catalog does not answer: ${error instanceof Error ? error.message : String(error)}` };
+      body = { ...body, code: 'unavailable', message: 'The catalog does not answer.' };
     }
     // Both markers: a daemon from before the rename checks `openArtifact === 1`.
     return new Response(request.method === 'HEAD' ? null : JSON.stringify(withLegacyMarker(body)), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
@@ -632,3 +649,12 @@ function withHeader(response: Response, name: string, value: string): Response {
   }
 }
 
+
+/** Fill in gaps on Worker-owned responses, including MCP and errors, without replacing route-specific policies. */
+function withSiteDefaults(response: Response): Response {
+  if (response.status === 101) return response;
+  if (!response.headers.has('x-content-type-options')) response = withHeader(response, 'x-content-type-options', 'nosniff');
+  if (!response.headers.has('referrer-policy')) response = withHeader(response, 'referrer-policy', 'same-origin');
+  if (response.headers.has('set-cookie') && !response.headers.has('cache-control')) response = withHeader(response, 'cache-control', 'no-store');
+  return response;
+}

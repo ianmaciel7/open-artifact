@@ -463,7 +463,10 @@ at a file that exists in this repository.
   (`HostFeedbackEvents`: one agent token with `comments`, wakes on artifacts in its `mcp_seen` (the manifest each token
   last read or wrote, which is also the implicit `if_match` of a hosted publish: a file left out of `if_match` is
   written only over the etag the token last saw, and the write is all or nothing, `ArtifactFiles.write` with
-  `atomic`, checked in the artifact's write queue); a claim marks outbox
+  `atomic`, checked in the artifact's write queue; a guard on a file the publish does not write goes with it as
+  `guards` and is checked in that same queue, on Node and in the Cloudflare room (`node/files.ts`), so a writer that
+  goes through the queue cannot land in between; a change made to the folder outside the queue is not covered; there
+  are no leases or locks, #136); a claim marks outbox
   rows delivered and acked with `events_token`/`events_seq`, migration 16, and those rows are the replay log; cursor
   `<seq>.<id>`, `eventId` `fb_<outbox id>`), `core/mcp/webhooks.ts` (`McpWebhooks`: subscriptions and deliveries in
   `mcp_event_subscriptions`/`mcp_event_deliveries` and `outbox.events_pending`, migration 17; reserve, then a 2xx
@@ -721,7 +724,18 @@ at a file that exists in this repository.
   `folder_note_stale` with the note there now. The author, app and time come from the token and the clock. MCP
   `ArtifactFolders` (`set_note`, `list_notes`, `read`) and the Link's `folder.note` (`hello.features.folderNotes`, the
   `link` scope: it changes nobody's access) share it; the daemon's `folders.note` relays `open-artifacts folder note`.
-  `plainCredential` (protocol `credentials.ts`) refuses a text that plainly holds a token or private key. Both routers register all of it
+  `plainCredential` (protocol `credentials.ts`) refuses a text that plainly holds a token or private key. **Projects**
+  (migration 33's `projects`, protocol `projects.ts`; no write route, marking tool action or page yet): a record of
+  its own that points at a top-level folder its owner marked (`folder_id` unique), with a kind, the view its work list
+  opens in, an `etag` and `archived_at`. `Catalog.markProject` is idempotent and writes only for the folder's own owner
+  (`INSERT … SELECT … FROM folders … ON CONFLICT DO NOTHING`, so of two marks at once one project is made);
+  `archiveProject` keeps it, `removeProject` takes the mark off, `listProjectsOf` lists a person's across their folders. A
+  folder that is a project is neither deleted (`deleteFolder`, `deleteEmptyPrivateFolder`) nor moved under another
+  (`moveFolder`): `folder_is_project`. A mark changes no folder row and grants nothing. Who is in a project is `projectRole`
+  (`core/authz/projects.ts`, pure): the folder's own owner and the people a share of that folder names; a link gives
+  nothing there, and a site admin is in none by being one. `projectFor` (`core/app/projects.ts`) is the read built on it:
+  `ArtifactFolders` `read` of a folder that is a project adds `project` (`id`, `folder_id`, `kind`, `view`, `etag`, the dates,
+  and the reader's `role`) for the people in it, and nothing for anyone else; no tool action marks one. Both routers register all of it
   (`app/routes.ts`, `packages/host-cloudflare/src/site.ts`, `AGENT_ROUTES` in `host-cloudflare/src/agents.ts`). The site's home page is
   the library page: `SiteHome` (`packages/shell/src/home/components/SiteHome.tsx`) mounts the whole `ArtifactsPage` on
   `siteApi` (the page's routes over the Library API, `site-library.ts`) and `siteHost` (opening, `folderLink`, `shareFolder`),
@@ -1692,7 +1706,7 @@ storage is keyed by that id (the whiteboard keeps its camera, saved copy, load m
 
 ### Hosted MCP folder operations
 
-Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders, set_instructions, set_note, list_notes) only when requested. A folder's instructions (its owner's text for every artifact in it) come with folder and artifact reads and creates as `folder_instructions`, labelled with who wrote them (`packages/protocol/src/folder-instructions.ts`); `set_instructions` writes those of a private folder. The hand-off note of a site's folder comes with a folder read as `folder_note` and with an artifact's answers as `folder_note_pointer` (`packages/protocol/src/folder-notes.ts`); `set_note` writes it over the note it names (`follows`). Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
+Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders, set_instructions, set_note, list_notes) only when requested. A folder's instructions (its owner's text for every artifact in it) come with folder and artifact reads and creates as `folder_instructions`, labelled with who wrote them (`packages/protocol/src/folder-instructions.ts`); `set_instructions` writes those of a private folder. A top-level folder its owner marked as a project reads with `project` (`kind`, `view`, the reader's `role`) for the people in it. The hand-off note of a site's folder comes with a folder read as `folder_note` and with an artifact's answers as `folder_note_pointer` (`packages/protocol/src/folder-notes.ts`); `set_note` writes it over the note it names (`follows`). Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
 
 The hosted shadow gate in Linux Check reuses the compiled workspace and creates a deterministic SHA-256 manifest of the Worker, WASM, assets, lockfiles and deployment template. Wrangler dry-run consumes that bundle; the manifest is checked again afterward. This is not yet an authenticated production handoff; current deployment safeguards still apply.
 
