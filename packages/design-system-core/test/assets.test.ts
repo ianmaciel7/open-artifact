@@ -5,6 +5,7 @@ import {
   addAssetRecord,
   assetKey,
   buildManifest,
+  checkDesignSystem,
   emptySystemIndex,
   findAssetRecordKey,
   indexedUploads,
@@ -120,5 +121,71 @@ describe('asset records in older indexes', () => {
     const removed = { ...index, assetGroups: { Logos: removeAssetRecord(group(index), NFD) } };
     assert.deepEqual([...indexedUploads(removed).keys()], ['assets/Logos/mark.svg']);
     assert.deepEqual(buildManifest(removed, new Map()).assetGroups[0]?.files, [{ path: 'assets/Logos/mark.svg', id: OTHER }]);
+  });
+});
+
+describe('asset tile size metadata', () => {
+  it('uses the default for malformed sizes and omits them from the generated manifest, without erasing the source', () => {
+    for (const tile of ['large', 'constructor', '', 0, null, ['m'], { value: 'm' }]) {
+      const raw = { ...emptySystemIndex('Acme'), groups: ['Logos'], assetGroups: { Logos: { name: 'Logos', order: [], files: { 'mark.svg': record('mark.svg') }, tile } } };
+      const index = normalizeSystemIndex(raw);
+      assert.equal(listAssets(index, [])[0]?.tile, 'm');
+      assert.ok(!Object.hasOwn(buildManifest(index, new Map()).assetGroups[0]!, 'tile'));
+      assert.deepEqual(index.assetGroups.Logos?.tile, tile);
+      const errors = checkDesignSystem(new Map([['design-system.json', JSON.stringify(raw)], ['tokens.json', '{}']]));
+      assert.ok(errors.some((error) => error.level === 'error' && /Invalid tile size in Logos/.test(error.message)));
+    }
+  });
+
+  it('keeps every supported size and does not add a tile property when none was set', () => {
+    for (const tile of ['xs', 's', 'm', 'l', 'xl', undefined]) {
+      const raw = { ...emptySystemIndex('Acme'), groups: ['Logos'], assetGroups: { Logos: { name: 'Logos', order: [], files: { 'mark.svg': record('mark.svg') }, tile } } };
+      const index = normalizeSystemIndex(raw);
+      assert.equal(listAssets(index, [])[0]?.tile, tile ?? 'm');
+      assert.equal(buildManifest(index, new Map()).assetGroups[0]?.tile, tile);
+    }
+  });
+});
+
+describe('the asset catalog of a large group', () => {
+  /** An `order` that counts how many of its entries are read. */
+  function countingOrder(names: string[]): { order: string[]; reads: () => number } {
+    let reads = 0;
+    const order = new Proxy(names, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    return { order, reads: () => reads };
+  }
+
+  it('reads the tile order a bounded number of times per item, not once per comparison', () => {
+    const count = 500;
+    const names = Array.from({ length: count }, (_, i) => `logo-${String(i).padStart(4, '0')}.svg`);
+    // Tile order is the reverse of name order, so the sort has to use it.
+    const { order, reads } = countingOrder([...names].reverse());
+    const files = Object.fromEntries(names.map((name) => [assetKey(name), record(name)]));
+    const index = { ...emptySystemIndex('Acme'), groups: ['Logos'], assetGroups: { Logos: { name: 'Logos', order, files } } };
+    // Every upload also exists as a file: each one is listed once, from its file.
+    const paths = names.map((name) => `assets/Logos/${name}`);
+
+    const [logos] = listAssets(index, paths);
+    assert.deepEqual(logos?.items.map((item) => item.name), [...names].reverse());
+    assert.ok(logos?.items.every((item) => item.path && !item.blob));
+    assert.ok(reads() <= 2 * count, `read the tile order ${reads()} times for ${count} items`);
+  });
+
+  it('keeps the first place of a repeated name and sorts unordered names after, by name', () => {
+    const files = Object.fromEntries(['b.svg', 'a.svg', 'c.svg', 'd.svg'].map((name) => [assetKey(name), record(name)]));
+    const index = {
+      ...emptySystemIndex('Acme'),
+      groups: ['Logos'],
+      assetGroups: { Logos: { name: 'Logos', order: ['c.svg', 'a.svg', 'c.svg', 'missing.svg'], files } },
+    };
+    const [logos] = listAssets(index, ['assets/Logos/a.svg', 'assets/Logos/README.md']);
+    assert.deepEqual(logos?.items.map((item) => item.name), ['c.svg', 'a.svg', 'b.svg', 'd.svg']);
+    assert.equal(logos?.items.find((item) => item.name === 'a.svg')?.path, 'assets/Logos/a.svg');
+    assert.equal(logos?.items.find((item) => item.name === 'c.svg')?.blob, BLOB);
   });
 });

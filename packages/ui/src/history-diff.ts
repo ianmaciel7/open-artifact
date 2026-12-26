@@ -251,6 +251,12 @@ export function isSameNameEdit(current: NameEdit | null, edit: NameEdit): boolea
   return current !== null && current.id === edit.id && current.n === edit.n;
 }
 
+/** Whether a focused control belongs to the version-name editor (it handles Escape before Preview/Compare). */
+export function inVersionNameEditor(target: unknown): boolean {
+  const element = target as { closest?: (selector: string) => unknown } | null;
+  return typeof element?.closest === 'function' && element.closest('[data-history-name-editor]') != null;
+}
+
 /**
  * What a key in the name field does. `saving`: this field's own save is running, so Enter and Escape do nothing, as
  * Save and Cancel are disabled. `held`: another field's save is running, so Enter waits (Save is disabled) but Escape

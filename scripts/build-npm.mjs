@@ -35,6 +35,7 @@ import { fileURLToPath } from 'node:url';
 import { relativeTsSpecifiers, rewriteDeclarationSpecifiers } from './declaration-specifiers.mjs';
 import { LEGACY_RUNTIME_FILES, legacyPackageField, toBridge } from './legacy-runtime.mjs';
 import { missingSkillVendorFiles } from './vendor-types.mjs';
+import { assertRuntimePackageVersion } from './runtime-version.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const LEGACY = process.argv.includes('--legacy');
@@ -290,11 +291,16 @@ function stageCli() {
   const missing = missingSkillVendorFiles(skill, { repo: ROOT });
   if (missing.length > 0)
     fail(`skills/open-artifacts is incomplete (missing ${missing.join(', ')}); run npm run build, then node scripts/build-skill.mjs`);
+  const daemon = readJson(join(ROOT, 'packages', 'daemon', 'package.json'));
+  const { version: runtimeVersion, protocols } = readJson(join(skill, 'vendor', 'runtime.json'));
+  try {
+    assertRuntimePackageVersion(join(skill, 'vendor', 'open-artifacts.mjs'), daemon.version, runtimeVersion);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
   const out = join(OUT, 'cli');
   rmSync(out, { recursive: true, force: true });
   cpSync(skill, out, { recursive: true });
-  const daemon = readJson(join(ROOT, 'packages', 'daemon', 'package.json'));
-  const { protocols } = readJson(join(skill, 'vendor', 'runtime.json'));
   const published = {
     name: '@openartifactsai/cli',
     version: daemon.version,

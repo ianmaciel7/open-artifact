@@ -3,6 +3,11 @@
  * (`project/ds/<folder>/` plus a `designSystems` record in canvas.json),
  * each with its colors, type styles, font families and scales.
  *
+ * With a system installed, a picker says which one the agent should use
+ * (#60): the default (no pick), one system, or No design system. It is kept
+ * on this device for this canvas and only goes into what is sent to the
+ * agent; this tab and the pickers keep listing every installed system.
+ *
  * Picking a color or a type style applies it to the selected elements
  * (colors as `var(--token, literal)`, styles as plain declarations). Each
  * system's copied README opens read-only.
@@ -18,10 +23,11 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { styleSelection } from '../services/commands.ts';
-import { conflictingTokens, readmePath, swatchValue, syncConfirmation, systemStylePatch, useDesignSystems, type InstalledSystem } from '../services/design-systems.ts';
+import { confirmationStands, conflictingTokens, copyStatusLine, copyStatusView, currentSystemChoice, installedRecords, latestRequest, pickSystemChoice, readmePath, swatchValue, syncConfirmation, systemStylePatch, useDesignSystems, useSystemChoice, type CopyStatusError, type InstalledSystem } from '../services/design-systems.ts';
+import { choiceFromValue, choiceValue, liveSystemList, systemChoiceOptions } from '../lib/system-choice.ts';
 import { session } from '../services/session.ts';
 import { announce } from '../services/announce.ts';
-import { PButton, PNote, PRow, PSection, PSegments } from './fields.tsx';
+import { PButton, PNote, PRow, PSection, PSegments, PSelect } from './fields.tsx';
 import { Tip } from '@openartifactsai/editor-kit/react';
 import { boardsReached, elementGroupsOf } from '../lib/selection.ts';
 
@@ -69,54 +75,73 @@ function CopyStatus({ system }: { system: InstalledSystem }) {
   const [status, setStatus] = useState<SystemCopyStatus | null>(null);
   const [confirm, setConfirm] = useState<SystemCopyStatus | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<CopyStatusError>('');
+  // Checks, asks and syncs can overlap (a focus check while another runs): only the newest one's answer is shown.
+  const [begin] = useState(latestRequest);
   const readOnly = useDocument(s => s.readOnly);
   useEffect(() => {
     if (!copy) return;
     let active = true;
-    const refresh = () => copy(system.namespace, 'status').then(value => {
-      if (active) { setStatus(value); setError(''); }
-    }, () => active && setError('Could not check the source.'));
+    const refresh = () => {
+      const current = begin();
+      return copy(system.namespace, 'status').then(value => {
+        if (!active || !current()) return;
+        setStatus(value);
+        setError('');
+        // An open confirmation closes when this check finds the source held or changed since it asked.
+        setConfirm(asked => asked && confirmationStands(asked, value) ? asked : null);
+      }, () => { if (active && current()) setError('check'); });
+    };
     void refresh();
     window.addEventListener('focus', refresh);
     return () => { active = false; window.removeEventListener('focus', refresh); };
-  }, [copy, system.namespace, system.copiedAt]);
+  }, [copy, begin, system.namespace, system.copiedAt]);
   if (!copy) return null;
   // Sync asks first: it checks the source again and names the folder and the changes it would copy.
   const ask = async () => {
     setBusy(true);
+    const current = begin();
     try {
       const value = await copy(system.namespace, 'status');
+      if (!current()) return;
       setStatus(value);
       setError('');
-      if (value.changed && syncConfirmation(system.namespace, value)) setConfirm(value);
-    } catch { setError('Could not check the source.'); }
+      // A held copy (a source .json that does not parse) asks nothing: its sync would copy nothing.
+      if (copyStatusLine(value).canSync && syncConfirmation(system.namespace, value)) setConfirm(value);
+    } catch { if (current()) setError('check'); }
     finally { setBusy(false); }
   };
   const sync = async (confirmed: SystemCopyStatus) => {
     setConfirm(null);
     setBusy(true);
+    const current = begin();
     try {
       await flush();
-      setStatus(await copy(system.namespace, 'sync', confirmed.sourceToken));
-      setError('');
+      const value = await copy(system.namespace, 'sync', confirmed.sourceToken);
+      if (current()) { setStatus(value); setError(''); }
     } catch (e) {
-      setError((e as { code?: unknown }).code === 'conflict' ? 'The source changed since it was checked. Sync again to check it.' : 'Could not sync this copy.');
-      copy(system.namespace, 'status').then(setStatus, () => undefined);
+      if (current()) {
+        setError((e as { code?: unknown }).code === 'conflict' ? 'conflict' : 'sync');
+        // The check after a failed sync is a request of its own: a held source it finds shows over the conflict.
+        const after = begin();
+        copy(system.namespace, 'status').then(value => { if (after()) setStatus(value); }, () => undefined);
+      }
     }
     finally { setBusy(false); }
   };
-  const text = confirm ? syncConfirmation(system.namespace, confirm) : null;
+  // The dialog shows (and its Sync sends) only a confirmation the newest check still bears out.
+  const pending = confirm && confirmationStands(confirm, status) ? confirm : null;
+  const text = pending ? syncConfirmation(system.namespace, pending) : null;
+  const line = copyStatusView(status, error);
   return <div className="flex items-center justify-between gap-2 px-3 py-1 text-[12px] text-chrome-secondary">
-    <span role="status">{error || (status?.state === 'behind' ? [status.changed ? 'Behind source' : '', status.removed ? `${status.removed} removed from source` : ''].filter(Boolean).join(' · ')
-      : status?.state === 'current' ? 'Up to date' : status?.state === 'missing' ? 'Installed copy missing' : status ? 'Source not found' : 'Checking source…')}</span>
-    {status?.changed && !readOnly ? <PButton disabled={busy} onClick={() => void ask()}>{busy ? 'Syncing…' : 'Sync'}</PButton> : null}
+    <span role="status">{line.text}</span>
+    {line.canSync && !readOnly ? <PButton disabled={busy} onClick={() => void ask()}>{busy ? 'Syncing…' : 'Sync'}</PButton> : null}
     <Dialog
-      open={confirm !== null}
+      open={pending !== null}
       onOpenChange={(open) => !open && setConfirm(null)}
       title={text?.title ?? ''}
       description={text?.description}
-      footer={<><Button onClick={() => setConfirm(null)}>Cancel</Button><Button variant="primary" onClick={() => confirm && void sync(confirm)}>Sync</Button></>}
+      footer={<><Button onClick={() => setConfirm(null)}>Cancel</Button><Button variant="primary" onClick={() => pending && void sync(pending)}>Sync</Button></>}
     >
       {text ? <div className="rounded-[8px] bg-surface-2 p-3">
         <p className="text-[13px]">{text.system}</p>
@@ -259,6 +284,30 @@ function SystemCard({ system, target, onReadme, conflicting }: { system: Install
   );
 }
 
+/** Which installed system the agent should use, kept on this device for this canvas. */
+function AgentSystemPicker({ systems, missing }: { systems: readonly InstalledSystem[]; missing: readonly string[] }) {
+  // One pick shared with what is sent to the agent, so this shows what the agent receives.
+  const { choice, unsaved } = useSystemChoice();
+  const options = useMemo(() => systemChoiceOptions(systems, missing), [systems, missing]);
+  return (
+    <PSection title="Design system for the agent">
+      <PRow label="Use">
+        <PSelect
+          className="flex-1"
+          aria-label="Design system the agent uses"
+          value={choiceValue(choice)}
+          options={options}
+          onChange={(value) => {
+            pickSystemChoice(choiceFromValue(value));
+          }}
+        />
+      </PRow>
+      <PNote className="py-0.5">Tells the agent which system to use. Kept in this browser, for this canvas.</PNote>
+      {unsaved ? <PNote className="py-0.5">This browser could not save the pick. It applies until you close this page.</PNote> : null}
+    </PSection>
+  );
+}
+
 /** The Theme tab body. */
 export function ThemePanel() {
   const systems = useDesignSystems((s) => s.systems);
@@ -269,12 +318,33 @@ export function ThemePanel() {
   const [target, setTarget] = useState<Target>('fill');
   const [readme, setReadme] = useState<InstalledSystem | null>(null);
   const conflicting = useMemo(() => conflictingTokens(systems), [systems]);
+  const docRecords = useDocument((s) => s.canvas.designSystems);
+  const liveRecords = useMemo(() => installedRecords(docRecords), [docRecords]);
+  const liveNamespaces = useMemo(() => new Set(liveRecords.map((record) => record.namespace)), [liveRecords]);
+  const { systems: pickerSystems, missing: pickerMissing } = useMemo(
+    () => liveSystemList(liveRecords, systems, missing),
+    [liveRecords, systems, missing],
+  );
+  const shownSystems = useMemo(() => {
+    const byNamespace = new Map(liveRecords.map((record) => [record.namespace, record]));
+    return systems.flatMap((system) => {
+      const record = byNamespace.get(system.namespace);
+      if (!record) return [];
+      const title = record.title || system.title;
+      return [title === system.title ? system : { ...system, title }];
+    });
+  }, [liveRecords, systems]);
+  const shownMissing = useMemo(() => missing.filter((ns) => liveNamespaces.has(ns)), [missing, liveNamespaces]);
+  const hasInstalled = pickerSystems.length > 0 || pickerMissing.length > 0;
+  // Read the agent's pick again whenever what is installed changes: a pick whose system went is dropped. It is read
+  // here, not in the picker, because the picker is gone once the last system is removed and would never drop it.
+  useEffect(() => void currentSystemChoice(), [liveRecords, loaded]);
 
   if (!loaded) return <PNote className="py-3">Reading design systems…</PNote>;
 
   return (
     <div className="flex min-w-0 flex-col">
-      {systems.length ? (
+      {shownSystems.length ? (
         <PSection title="Apply colors to">
           <PRow label="Target">
             <PSegments
@@ -290,7 +360,7 @@ export function ThemePanel() {
           </PRow>
           <PNote className="py-0.5">Select elements on an artboard, then pick a color or a text style.</PNote>
         </PSection>
-      ) : (
+      ) : !hasInstalled ? (
         <PSection title="Design systems">
           <PNote className="py-1">No design system is installed on this canvas. Installed systems offer their colors and text styles here and in the properties panel.</PNote>
           {agent.available && !readOnly ? (
@@ -301,11 +371,12 @@ export function ThemePanel() {
             </div>
           ) : null}
         </PSection>
-      )}
-      {systems.map((system) => (
+      ) : null}
+      {hasInstalled ? <AgentSystemPicker systems={pickerSystems} missing={pickerMissing} /> : null}
+      {shownSystems.map((system) => (
         <SystemCard key={system.namespace} system={system} target={target} conflicting={conflicting} onReadme={() => setReadme(system)} />
       ))}
-      {missing.length ? <PNote className="py-2">{missing.map((ns) => `ds/${ns}`).join(', ')}: listed in canvas.json, but its tokens.json is missing or unreadable.</PNote> : null}
+      {shownMissing.length ? <PNote className="py-2">{shownMissing.map((ns) => `ds/${ns}`).join(', ')}: listed in canvas.json, but its tokens.json is missing or unreadable.</PNote> : null}
       <ReadmeDialog system={readme} onClose={() => setReadme(null)} />
     </div>
   );

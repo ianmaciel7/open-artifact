@@ -17,6 +17,7 @@
     "./frame": "./src/frame/index.ts",
     "./frame/imports": "./src/frame/page-imports.ts",
     "./frame/page-api": "./src/frame/page-api.ts",
+    "./frame/page-text-witness": "./src/frame/page-text-witness.ts",
     "./frame/core": "./src/frame/core.ts",
     "./frame/env": "./src/frame/env.ts",
     "./frame/snapshot-action": "./src/frame/snapshot-action.ts",
@@ -30,10 +31,12 @@
     "./zip": "./src/zip.ts",
     "./type-package": "./src/type-package.ts",
     "./snapshot": "./src/snapshot.ts",
+    "./history": "./src/history.ts",
     "./chrome": "./src/chrome.ts"
   },
   "dependencies": {
-    "@openartifactsai/protocol": "0.26.2"
+    "@openartifactsai/protocol": "0.26.2",
+    "parse5": "8.1.1"
   },
   "devDependencies": {
     "@openartifactsai/editor-kit": "0.26.2",

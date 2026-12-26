@@ -458,6 +458,45 @@ describe('type server', () => {
     await assert.rejects(cli('design-section-move', folder, 'flow', '1', '1'), /design-section-move <dir> <id> <x> <y> <sha256>/);
   });
 
+  it('changes section membership without materializing unchanged normalized coordinates', async () => {
+    const folder = join(dir, 'Section raw coordinates');
+    const opened = await server.open({ root: folder, type: 'design' });
+    const canvasPath = join(folder, 'project', 'canvas.json');
+    const seed = JSON.parse(await readFile(canvasPath, 'utf8'));
+    seed.boards = {
+      'a.dc.html': { w: 100, h: 80, y: null, extra: 'keep' },
+      'b.dc.html': { w: 100, h: 80, x: 'legacy', section: 'missing' },
+    };
+    seed.order = ['a.dc.html', 'b.dc.html'];
+    seed.sections = { v: 1, items: { flow: { title: 'Flow', x: 0, y: 0, w: 400, h: 200 } } };
+    await writeFile(canvasPath, JSON.stringify(seed));
+    const expected = structuredClone(seed);
+    const change = async (kind: string, args: Record<string, unknown>) => {
+      const response = await fetch(new URL('/__open-artifacts/actions/design-section-' + kind, opened.url), {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}` },
+        body: JSON.stringify({ id: opened.id, root: folder, args: { ...args, expectedSha: sha256(await readFile(canvasPath)) } }),
+      });
+      const message = await response.text();
+      assert.equal(response.status, 200, message);
+      assert.deepEqual(JSON.parse(await readFile(canvasPath, 'utf8')), expected);
+    };
+    expected.boards['a.dc.html'].section = 'flow';
+    delete expected.boards['b.dc.html'].section;
+    await change('add', { id: 'flow', artboard: 'a.dc.html' });
+    delete expected.boards['a.dc.html'].section;
+    await change('detach', { artboard: 'a.dc.html' });
+    expected.boards['a.dc.html'].section = 'flow';
+    await change('add', { id: 'flow', artboard: 'a.dc.html' });
+
+    // Horizontal and vertical movement change just the intended coordinate.
+    expected.sections.items.flow.x = 8;
+    expected.boards['a.dc.html'].x = 8;
+    await change('move', { id: 'flow', x: 8, y: 0 });
+    expected.sections.items.flow.y = 16;
+    expected.boards['a.dc.html'].y = 16;
+    await change('move', { id: 'flow', x: 8, y: 16 });
+  });
+
   it('creates a section through the local CLI on a page, without moving or adopting artboards', async () => {
     const folder = join(dir, 'Section create');
     const opened = await server.open({ root: folder, type: 'design' });

@@ -277,13 +277,18 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     }
     if (d.__frame_room_ev === true) return onRoomEvent(d);
     if (d.__open_artifacts_inspect === true) return setInspect(d.on === true, d.grid === true);
-    if (d.__open_artifacts_notes === true) return onNotes(d);
+    if (d.__open_artifacts_notes === true) {
+      // A synthetic MessageEvent must not enter the owner-local draft feedback mode.
+      if ((d.draft === true || d.clearDraftHighlight === true) && !ev.isTrusted) return;
+      return onNotes(d);
+    }
     if (d.__open_artifacts_comments === true) onCommentsEvent(d);
   });
 
   
   function onRewired(d: Record<string, unknown>): void {
     const changed = typeof d.brokerGen === 'number' && brokerGen !== undefined && d.brokerGen !== brokerGen;
+    if (changed) clearDraftHighlight();
     if (typeof d.brokerGen === 'number') brokerGen = d.brokerGen;
     const caps: string[] | null = Array.isArray(d.caps) && d.caps.every((c: unknown) => typeof c === 'string') ? d.caps : null;
     const gone = (cap: string): boolean => !!caps && caps.indexOf(cap) < 0 && !(cap === 'artifact' && caps.indexOf('self') >= 0);
@@ -1405,6 +1410,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
 
   /** The shell's name for the placing under way, given back with each answer; null: none. */
   let noting: string | null = null;
+  let pickingDraft = false;
   let notePins: { id: string; anchor: unknown }[] = [];
   let noteCursor: HTMLStyleElement | null = null;
   let notesFrame = 0;
@@ -1424,8 +1430,10 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     post({ __open_artifacts_notes_placed: true, map });
   }
   function onNotes(d: Record<string, unknown>): void {
+    if (d.clearDraftHighlight === true || (d.on === true && d.nonce !== noting)) clearDraftHighlight();
     const pins: unknown[] = Array.isArray(d.pins) ? d.pins : [];
     notePins = pins.filter(isRecord).map((pin) => ({ id: String(pin.id), anchor: pin.anchor }));
+    pickingDraft = d.on === true && d.draft === true;
     setNoting(d.on === true && typeof d.nonce === 'string' ? d.nonce : null);
     watchLayout();
     if (typeof d.reveal === 'string') revealAnchor(notePins.find((pin) => pin.id === d.reveal)?.anchor);
@@ -1457,9 +1465,124 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     }
     syncHover();
   }
+  /** Only explicit stable leaf text, not raw HTML or form values, in a visual sample. */
+  function pickedDraft(el: Element | null): unknown {
+    const target = el?.closest('[data-oa-edit-id]');
+    if (!(target instanceof HTMLElement) || target.getRootNode() !== document ||
+        !/^(P|SPAN|LABEL|BUTTON|H[1-6]|DIV|SMALL|STRONG|EM)$/.test(target.tagName) ||
+        target.closest('input,textarea,select,[contenteditable],[aria-hidden=true],[inert]') ||
+        target.childNodes.length !== 1 || target.firstChild?.nodeType !== 3) return null;
+    const id = target.getAttribute('data-oa-edit-id') ?? '';
+    const text = target.firstChild.nodeValue ?? '';
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || !text || text.length > 4096 ||
+        [...document.querySelectorAll('[data-oa-edit-id]')].filter(n => n.getAttribute('data-oa-edit-id') === id).length !== 1) return null;
+    const rgb = /^rgb\((\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})\)$/.exec(getComputedStyle(target).color);
+    if (!rgb) return null;
+    const values = rgb.slice(1).map(Number);
+    if (values.some(v => v > 255)) return null;
+    return { id, tag: target.tagName, text, color: '#' + values.map(v => v.toString(16).padStart(2,'0')).join('') };
+  }
+  /** Selection feedback only: never mutate the selected node, its children, author CSS, or source. */
+  let draftHighlight: (() => void) | null = null;
+  function clearDraftHighlight(): void { draftHighlight?.(); }
+  function markDraftHighlight(target: HTMLElement, nonce: string): void {
+    clearDraftHighlight();
+    const id = target.getAttribute('data-oa-edit-id');
+    const text = target.firstChild;
+    const value = text?.nodeValue;
+    const rect = target.getBoundingClientRect();
+    const left = Math.max(0, rect.left), top = Math.max(0, rect.top);
+    const right = Math.min(window.innerWidth, rect.right), bottom = Math.min(window.innerHeight, rect.bottom);
+    if (!id || !text || ![left,top,right,bottom].every(Number.isFinite) || right <= left || bottom <= top) return;
+    const host = document.createElement('div');
+    host.setAttribute('aria-hidden', 'true');
+    host.setAttribute('data-open-artifacts-draft-selection', '');
+    const style = host.style;
+    for (const [key, val] of Object.entries({
+      all: 'initial', display: 'block', position: 'fixed', 'z-index': '2147483647',
+      'pointer-events': 'none', 'box-sizing': 'border-box', left: left+'px', top: top+'px',
+      width: (right-left)+'px', height: (bottom-top)+'px', overflow: 'hidden',
+    })) style.setProperty(key, val, 'important');
+    const shadow = host.attachShadow({ mode: 'closed' });
+    const rim = document.createElement('div');
+    Object.assign(rim.style, { boxSizing: 'border-box', width: '100%', height: '100%',
+      border: '2px solid #0d99ff', borderRadius: '2px', boxShadow: 'inset 0 0 0 1px rgba(255,255,255,.95)',
+      pointerEvents: 'none' });
+    shadow.append(rim);
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let animation: Animation | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let observer: MutationObserver | null = null;
+    let raf = 0;
+    const clear = (): void => {
+      if (draftHighlight !== clear) return;
+      draftHighlight = null;
+      if (timer !== null) clearTimeout(timer);
+      if (raf) cancelAnimationFrame(raf);
+      observer?.disconnect(); animation?.cancel(); host.remove();
+      document.removeEventListener('scroll', clear, true);
+      window.removeEventListener('resize', clear);
+      window.removeEventListener('pagehide', clear);
+      document.removeEventListener('visibilitychange', clear);
+      reduced.removeEventListener('change', clear);
+      document.removeEventListener('pointerdown', interrupt, true);
+      document.removeEventListener('keydown', interrupt, true);
+    };
+    const interrupt = (ev: Event): void => {
+      if (!ev.isTrusted || draftHighlight !== clear) return;
+      clear();
+      // A new user action during the short selection feedback cancels only this sample.
+      post({ __open_artifacts_note_at: true, nonce, draft: null, cancelled: true });
+    };
+    draftHighlight = clear;
+    document.documentElement.append(host);
+    // A receipt can arrive before the first paint. Keep the marker until its deadline or explicit invalidation.
+    observer = new MutationObserver(() => {
+      if (!host.isConnected || !target.isConnected || target.getRootNode() !== document ||
+          target.firstChild !== text || target.childNodes.length !== 1 || text.nodeValue !== value ||
+          target.getAttribute('data-oa-edit-id') !== id ||
+          target.closest('input,textarea,select,[contenteditable],[aria-hidden=true],[inert]') ||
+          [...document.querySelectorAll('[data-oa-edit-id]')].filter(n => n.getAttribute('data-oa-edit-id') === id).length !== 1) clear();
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: ['data-oa-edit-id','class','style','hidden','aria-hidden','inert','contenteditable'] });
+    document.addEventListener('scroll', clear, true);
+    window.addEventListener('resize', clear);
+    window.addEventListener('pagehide', clear);
+    document.addEventListener('visibilitychange', clear);
+    reduced.addEventListener('change', clear);
+    document.addEventListener('pointerdown', interrupt, true);
+    document.addEventListener('keydown', interrupt, true);
+    if (!reduced.matches) {
+      try { animation = rim.animate([{opacity:1},{opacity:1,offset:.55},{opacity:0}], {duration:700,easing:'ease-out',fill:'forwards'}); }
+      catch { /* Static marker until the same timeout. */ }
+    }
+    const checkPosition = (): void => {
+      if (draftHighlight !== clear) return;
+      const now = target.getBoundingClientRect();
+      if (!host.isConnected || !target.isConnected || now.left !== rect.left || now.top !== rect.top || now.width !== rect.width || now.height !== rect.height) return clear();
+      raf = requestAnimationFrame(checkPosition);
+    };
+    raf = requestAnimationFrame(checkPosition);
+    timer = setTimeout(clear, 700);
+  }
   /** The answer: the element (with the point in it), or null when the person gave up. The shell ends the placing. */
   function answerNote(el: Element | null, ev?: MouseEvent): void {
     if (noting === null) return;
+    if (pickingDraft) {
+      const nonce = noting;
+      const draft = pickedDraft(el);
+      pickingDraft = false;
+      setNoting(null);
+      if (draft && el) {
+        const selected = el.closest('[data-oa-edit-id]');
+        if (selected instanceof HTMLElement) {
+          try { markDraftHighlight(selected, nonce); } catch { clearDraftHighlight(); }
+        }
+      } else clearDraftHighlight();
+      post({ __open_artifacts_note_at: true, nonce, draft, cancelled: el === null });
+      return;
+    }
     const anchor = el ? anchorFor(el, ev) : null;
     fallbackLeave();
     post({
@@ -1473,7 +1596,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     // The page does not get this click: a link is not followed, a button does nothing.
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    answerNote(fallbackTarget(ev), ev);
+    if (!pickingDraft || ev.isTrusted) answerNote(fallbackTarget(ev), ev);
   }
   function notePress(ev: Event): void {
     ev.stopImmediatePropagation();
@@ -1487,7 +1610,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     if (!pick && ev.key !== 'Escape') return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    answerNote(pick ? at : null);
+    if (!pickingDraft || ev.isTrusted) answerNote(pick ? at : null);
   }
 
   function onCommentsEvent(d: Record<string, unknown>): void {

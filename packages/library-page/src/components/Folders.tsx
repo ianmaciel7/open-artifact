@@ -24,6 +24,8 @@ import { bulkMoveOptions, type SelectionSubject } from '../selection.ts';
 import { usePage } from '../store.ts';
 import { since } from '../time.ts';
 import { Dialog } from './Dialog.tsx';
+import { FolderCrumb } from '../folder-crumb.ts';
+import { ItemLink } from '../item-link.ts';
 import { sourceName } from '../folder-sharing.ts';
 import { contextMenuAnchor, ITEMS, Menu, NewTabItem, SubMenu, type MenuPoint } from './Menu.tsx';
 
@@ -251,6 +253,8 @@ export interface FolderItemProps {
   selected?: boolean;
   onSelect?(event: ReactMouseEvent<HTMLElement>): void;
   onToggleSelect?(): void;
+  /** Its address for a browser tab (the host's `newTabLink`): the card is a real link to it. None: a button. */
+  href?: string | null;
 }
 
 function folderMeta({ at, place, status, now, t }: Pick<FolderItemProps, 'at' | 'place' | 'status' | 'now' | 't'>): string {
@@ -294,7 +298,7 @@ const folderAria = (folder: PageFolder, place: string | undefined, t: Translate)
   place ? t('folder.labelIn', { name: folderLabel(folder, t), place }) : t('folder.label', { name: folderLabel(folder, t) });
 
 export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
-  const { folder, place, t, menuOpen, onOpen, onMenu, drag, cells, selected = false, onSelect, onToggleSelect } = props;
+  const { folder, place, t, menuOpen, onOpen, onMenu, drag, cells, selected = false, onSelect, onToggleSelect, href } = props;
   const name = folderLabel(folder, t);
   return (
     <li
@@ -307,18 +311,13 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
       {...drag.target(folder.id)}
       onContextMenu={(event) => onMenu(folder, ...contextMenuAnchor(event))}
     >
-      <button
-        type="button"
+      <ItemLink
+        href={href}
         className="oa-card oa-folder-card"
         aria-label={folderAria(folder, place, t)}
-        onClick={(event) => {
-          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
-            event.preventDefault();
-            onSelect(event);
-            return;
-          }
-          onOpen(folder);
-        }}
+        disabled={false}
+        onOpen={() => onOpen(folder)}
+        {...(onSelect ? { onSelect } : {})}
       >
         <span className="oa-folder-cells" aria-hidden="true">
           {cells.map((cell, i) => (
@@ -335,7 +334,7 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
             </span>
           </span>
         </span>
-      </button>
+      </ItemLink>
       {onToggleSelect && (
         <button
           type="button"
@@ -359,7 +358,7 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
 }
 
 export function FolderRow(props: FolderItemProps) {
-  const { folder, place, t, menuOpen, onOpen, onMenu, drag, selected = false, onSelect, onToggleSelect } = props;
+  const { folder, place, t, menuOpen, onOpen, onMenu, drag, selected = false, onSelect, onToggleSelect, href } = props;
   const name = folderLabel(folder, t);
   return (
     <li
@@ -372,18 +371,13 @@ export function FolderRow(props: FolderItemProps) {
       {...drag.target(folder.id)}
       onContextMenu={(event) => onMenu(folder, ...contextMenuAnchor(event))}
     >
-      <button
-        type="button"
+      <ItemLink
+        href={href}
         className="oa-row"
         aria-label={folderAria(folder, place, t)}
-        onClick={(event) => {
-          if (onSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
-            event.preventDefault();
-            onSelect(event);
-            return;
-          }
-          onOpen(folder);
-        }}
+        disabled={false}
+        onOpen={() => onOpen(folder)}
+        {...(onSelect ? { onSelect } : {})}
       >
         <FolderMark />
         <span className="oa-name">{name}</span>
@@ -391,7 +385,7 @@ export function FolderRow(props: FolderItemProps) {
           {folderMeta(props)}
           <AccessMark access={props.access} status={props.status} t={t} />
         </span>
-      </button>
+      </ItemLink>
       <div className="oa-row-tools">
         {onToggleSelect && (
           <button
@@ -537,7 +531,7 @@ export function FolderMenu({ anchor, point, folder, t, pinToSidebar, links, shar
  * `Artifacts / ancestors… / current ▾`: the ancestors and Artifacts go there (and take a drop: Artifacts is the top
  * level), the current one opens its menu. When the row has no room, the ancestors fold into one "…" button.
  */
-export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu }: {
+export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu, hrefFor }: {
   folder: PageFolder;
   path: readonly PageFolder[];
   t: Translate;
@@ -545,6 +539,7 @@ export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu }: {
   menuOpen: boolean;
   onGo(id: string | null): void;
   onMenu(folder: PageFolder, anchor: HTMLElement, point?: MenuPoint): void;
+  hrefFor?(id: string): string | null;
 }) {
   const nav = useRef<HTMLElement>(null);
   const [folded, setFolded] = useState(false);
@@ -570,9 +565,7 @@ export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu }: {
   }, []);
   const crumb = (id: string | null, label: string) => (
     <li key={id ?? ''} className="oa-crumb" {...drag.target(id)}>
-      <button type="button" className="oa-crumb-link" data-move-to={id ?? ''} onClick={() => onGo(id)}>
-        {label}
-      </button>
+      <FolderCrumb id={id} label={label} href={id === null ? null : (hrefFor?.(id) ?? null)} onGo={onGo} />
     </li>
   );
   const slash = (key: string) => (

@@ -279,7 +279,7 @@ describe('the cards of the Dev panel', { skip }, () => {
   it('what waits for the person is under the questions and counted with them, and the work has its own tab', T, async () => {
     await open();
     assert.equal(await run("document.querySelectorAll('.dev-count').length"), 0);
-    assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 5', 'Comentários', 'Andamento']);
+    assert.deepEqual(await run("[...document.querySelectorAll('.dev-tab')].map(b => b.textContent)"), ['Para você 5', 'Comentários', 'Andamento', 'Plano']);
     assert.deepEqual(await run("[...document.querySelectorAll('.dev-group h3')].map(h => h.textContent)"), ['Esperando você (1)']);
     assert.ok(await run("document.querySelector('.dev-waits').getBoundingClientRect().top >= document.querySelector('.dev-list').getBoundingClientRect().bottom"), 'under the questions');
     await press('.dev-waits .dev-card');
@@ -662,4 +662,53 @@ describe('the Chat pane that closes for the Dev panel', { skip }, () => {
     await shots(ctx.page, 'chat-least-directed.png');
     assert.deepEqual(await run(OUT), []);
   });
+});
+
+// Actual shell in Chrome, with synthetic identity/session responses only.
+// This proves UI exclusion, not hosted ACL or token authorization.
+describe('the draft preview control is absent outside a trusted local owner Page', { skip }, () => {
+  let server, browser;
+  let mode = 'hosted';
+  before(async () => {
+    const { outputFiles } = await build({ entryPoints: [path.join(repoRoot, 'packages/server-sdk/src/frame/client/shell.ts')], write: false, target: 'es2022', logLevel: 'silent' });
+    const source = name => fs.readFileSync(path.join(repoRoot, 'packages/server-sdk/src/frame/client', name), 'utf8');
+    const files = {
+      '/f/art_x/': ['text/html', source('shell.html')], '/f/art_x/shell.css': ['text/css', source('shell.css')],
+      '/f/art_x/shell.js': ['text/javascript', outputFiles[0].text], '/f/art_x/comments.css': ['text/css', ''], '/f/art_x/comments.js': ['text/javascript', ''],
+      '/_f/v1/': ['text/html', '<!doctype html><p>Fixture</p>'],
+    };
+    server = await serve(files, async pathname => {
+      const name = pathname.split('/api/frame/')[1];
+      if (name === 'session') return { json: {
+        id: 'art_x', title: 'Fixture', key: 'page', ver: 'v1', contract: '0.2.92',
+        contentOrigin: server.origin, shellOrigin: mode === 'hosted-origin' ? 'https://site.example.invalid' : server.origin,
+        brokerGen: 1, grants: [], stubs: {}, configs: {}, capabilities: {}, flags: {}, readyTimeoutS: 600,
+        me: { id: mode === 'hosted' ? 'site-owner' : 'local', isOwner: mode !== 'viewer', canEdit: mode !== 'viewer', name: 'Fixture', avatarUrl: null, color: '#000' },
+        comments: { available: false, count: 0 }, agent: { available: false, name: null }, dev: { duvidas: true },
+        ...(mode === 'snapshot' ? { snapshot: true, events: false } : {}),
+        ...(mode === 'restricted' ? { sandbox: 'allow-scripts allow-same-origin' } : {}),
+      } };
+      if (name === 'dev/duvidas') return { json: { items: [], total: 0, documents: 0 } };
+      if (name === 'dev/andamento') return { json: { items: [], total: 0, counts: { voce: 0, fazendo: 0, fila: 0, feito: 0 }, documents: 0, read: null } };
+      if (name === 'dev/notes') return { json: { open: [], history: [], total: { open: 0, history: 0 }, write: 'yes', photos: false } };
+      return { status: 404, json: { error: { code: 'not_found', message: name } } };
+    });
+    browser = await launch({ width: 1280, height: 800 });
+  });
+  after(async () => { try { await browser?.close(); } finally { await server?.close(); } });
+  for (const state of ['hosted', 'hosted-origin', 'snapshot', 'viewer', 'restricted']) {
+    it(`does not expose a draft action for ${state}`, T, async () => {
+      mode = state;
+      const page = await browser.load(`${server.origin}/f/art_x/`, { ready: "window === top && !!document.querySelector('#stage iframe')", ignore: [/favicon\.ico/, /WebSocket/, /Failed to load resource/] });
+      try {
+        if (state !== 'snapshot') {
+          assert.ok(await page.waitFor("window === top && !!document.getElementById('devDraft')", WAIT));
+          assert.equal(await page.evaluate("document.getElementById('devDraft').hidden"), true);
+        } else {
+          assert.equal(await page.evaluate("!!document.getElementById('devDraft')"), false);
+        }
+        assert.equal(await page.evaluate("!!document.querySelector('dialog')"), false);
+      } finally { await page.close(); }
+    });
+  }
 });

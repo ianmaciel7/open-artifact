@@ -37,6 +37,9 @@
  *   ({@link lastRead}, from `meta/leitura`). The panel only reads them (`GET /api/frame/dev/andamento`), for the same
  *   viewer and under the same db rules as the questions.
  *
+ * - the plan ({@link planOf}): those cards and questions as one path, for the Plano tab (`GET /api/frame/dev/plano`,
+ *   read only, same viewer, same db rules).
+ *
  * Nothing here reads or writes a store: the core's routes do, and only the answer writes.
  */
 
@@ -44,7 +47,7 @@ import { createHash } from 'node:crypto';
 import { FRAME_DEV_CAPABILITY } from '@openartifactsai/protocol';
 import type { FrameViewer } from './env.ts';
 import { FrameError } from './files.ts';
-import type { DevAndamento, DevCard, DevCardStatus, DevDuvida, DevDuvidasPage } from './wire.ts';
+import type { DevAndamento, DevCard, DevCardStatus, DevDecided, DevDuvida, DevDuvidasPage, DevPlanNode, DevPlano, DevPlanState } from './wire.ts';
 
 /** The name a page artifact declares among its capabilities to turn its Dev panel on. */
 export const DEV_CAPABILITY = FRAME_DEV_CAPABILITY;
@@ -240,6 +243,12 @@ const timeOf = (value: unknown): number | null => (typeof value === 'number' && 
  * every card, and `counts` those of each status.
  */
 export function cardsOf(docs: readonly { id: string; data: unknown }[]): Pick<DevAndamento, 'items' | 'total' | 'counts'> {
+  const { items, total, counts } = allCardsOf(docs);
+  return { items: items.slice(0, DEV_CARDS_MAX), total, counts };
+}
+
+/** Every card among a collection's documents, in the board's order, uncut (see {@link cardsOf}). */
+function allCardsOf(docs: readonly { id: string; data: unknown }[]): Pick<DevAndamento, 'items' | 'total' | 'counts'> {
   const out: DevCard[] = [];
   const counts: DevAndamento['counts'] = { voce: 0, fazendo: 0, fila: 0, feito: 0 };
   for (const doc of docs) {
@@ -260,7 +269,80 @@ export function cardsOf(docs: readonly { id: string; data: unknown }[]): Pick<De
     });
   }
   out.sort((a, b) => CARD_STATUS.indexOf(a.status) - CARD_STATUS.indexOf(b.status) || before(a, b));
-  return { items: out.slice(0, DEV_CARDS_MAX), total: out.length, counts };
+  return { items: out, total: out.length, counts };
+}
+
+/** The path of the Plano, from what is done to what is not started: a card's status, and the state it is shown in. */
+const PLAN_ORDER: readonly (readonly [DevCardStatus, DevPlanState])[] = [
+  ['feito', 'confirmado'],
+  ['voce', 'duvida'],
+  ['fazendo', 'execucao'],
+  ['fila', 'planejado'],
+];
+/** The point that holds the questions: a card's key has a prefix, so none can be this one. */
+export const DEV_PLAN_ASKS = 'perguntas';
+/** The most answered questions a point lists (`answered` still counts them all). */
+export const DEV_DECIDED_MAX = 50;
+
+/** The answered questions among a collection's documents, the last answered first. */
+function decidedOf(docs: readonly { id: string; data: unknown }[]): DevDecided[] {
+  const out: (DevDecided & { order: number })[] = [];
+  for (const { id, data } of docs) {
+    if (!isObject(data) || typeof data.q !== 'string' || !data.q.trim() || !isAnswer(data.answer)) continue;
+    const answer = typeof data.answer === 'boolean' ? (data.answer ? 'Sim' : 'Não') : String(data.answer).trim().slice(0, DEV_ANSWER_MAX);
+    out.push({ id, order: orderOf(data), q: data.q, answer, answeredAt: timeOf(data.answeredAt) });
+  }
+  out.sort((a, b) => (b.answeredAt ?? 0) - (a.answeredAt ?? 0) || before(a, b));
+  return out.map(({ order: _, ...item }) => item);
+}
+
+/**
+ * The cards a plan shows, at most {@link DEV_CARDS_MAX}. Past the limit, what waits for the owner and what is done stay,
+ * and what is in progress or planned is cut first (the board's own cut, {@link cardsOf}, would drop what is done). When
+ * what waits for the owner alone fills the plan, one place is still kept for the newest finished card, so the path never
+ * loses what is done; with more finished cards than places, the newest stay.
+ */
+function planCardsOf(all: readonly DevCard[]): DevCard[] {
+  if (all.length <= DEV_CARDS_MAX) return [...all];
+  const waiting = all.filter((card) => card.status === 'voce');
+  const finished = all.filter((card) => card.status === 'feito').sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const rest = all.filter((card) => card.status === 'fazendo' || card.status === 'fila');
+  return [...waiting.slice(0, finished.length ? DEV_CARDS_MAX - 1 : DEV_CARDS_MAX), ...finished, ...rest].slice(0, DEV_CARDS_MAX);
+}
+
+/**
+ * The plan, from the documents of `andamento` and `duvidas` and nothing else. Every card is one point, in the state its
+ * `status` says, in the board's own order (what is done last comes first among what is done). No document says which
+ * card a question is about, so the questions are not put under one: they are all in a point of their own, `perguntas`,
+ * between what is done and what is not, there while there is any question (`duvida` while one is open, then
+ * `confirmado`). `openCount` is the number the panel says beside "Para você".
+ */
+export function planOf(cardDocs: readonly { id: string; data: unknown }[], askDocs: readonly { id: string; data: unknown }[]): DevPlano {
+  const { items: all, total, counts } = allCardsOf(cardDocs);
+  const items = planCardsOf(all);
+  const open = openDuvidas(askDocs);
+  const decided = decidedOf(askDocs);
+  const none = { questions: [], asked: 0, decided: [], answered: 0 };
+  const nodes: DevPlanNode[] = [];
+  for (const [status, state] of PLAN_ORDER) {
+    const cards = items.filter((card) => card.status === status);
+    if (status === 'feito') cards.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+    for (const { id, title, detail, who, updatedAt } of cards) nodes.push({ key: `trabalho:${id}`, state, title, draft: detail, who, updatedAt, ...none });
+    if (status !== 'feito' || !(open.length || decided.length)) continue;
+    nodes.push({
+      key: DEV_PLAN_ASKS,
+      state: open.length ? 'duvida' : 'confirmado',
+      title: 'Perguntas',
+      draft: '',
+      who: '',
+      updatedAt: null,
+      questions: open.slice(0, DEV_PAGE_MAX),
+      asked: open.length,
+      decided: decided.slice(0, DEV_DECIDED_MAX),
+      answered: decided.length,
+    });
+  }
+  return { nodes, openCount: open.length + counts.voce, left: total - items.length };
 }
 
 /** When an agent last read what the owner wrote, from the `meta/leitura` document: `{at, by}`, or null when it holds no time. */

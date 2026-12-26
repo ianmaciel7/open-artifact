@@ -21,6 +21,23 @@ export async function chatRequest<T>(id: string, action: string, args: Record<st
 export function mentionPrefix(text: string, cursor: number): string | null {
   return text.slice(0, cursor).match(/^\s*(?:@[a-z][a-z0-9_-]*[,.:;!?]?\s+)*@([a-z0-9_-]*)$/i)?.[1] ?? null;
 }
+/** Replaces the whole alias at the caret, not just the part to its left. Existing separators and the body stay as written. */
+export function applyChatMention(text: string, cursor: number, alias: string): { text: string; caret: number } | null {
+  if (!Number.isInteger(cursor) || cursor < 0 || cursor > text.length || !/^[a-z][a-z0-9_-]{0,31}$/i.test(alias)) return null;
+  const prefix = mentionPrefix(text, cursor);
+  if (prefix === null) return null;
+  const start = cursor - prefix.length - 1;
+  const suffix = text.slice(cursor).match(/^[a-z0-9_-]*/i)![0];
+  const rest = text.slice(cursor + suffix.length);
+  // The address parser accepts a separator or one punctuation mark before whitespace/end. Do not turn a malformed
+  // adjacent address into a new recipient merely by picking this alias.
+  if (rest && !/^(?:\s|[,.:;!?](?:\s|$))/.test(rest)) return null;
+  const word = '@' + alias;
+  const separator = rest === '' ? ' ' : '';
+  const after = separator + rest;
+  const boundary = after.match(/^[,.:;!?]?\s?/)![0].length;
+  return { text: text.slice(0, start) + word + after, caret: start + word.length + boundary };
+}
 /** Where an arrow key moves from suggestion `current` of `total`: an option's index, -1 for the text field, or null for any other key. */
 export function nextMentionFocus(key: string, current: number, total: number): number | null {
   if (key === 'ArrowDown') return Math.min(current + 1, total - 1);

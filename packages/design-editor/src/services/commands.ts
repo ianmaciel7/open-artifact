@@ -27,7 +27,9 @@ import {
   stepNotes,
   unlockedObjects,
   withoutLock,
+  withoutReview,
   type BoardEntry,
+  type BoardReviewStatus,
   type Canvas,
   type CanvasNote,
   type Rect,
@@ -51,6 +53,8 @@ import {
 } from '@openartifactsai/dc';
 import { withRectRadius } from '../lib/note-look.ts';
 import { placedPx } from '../lib/placed-px.ts';
+import { reviewUndoLabel } from '../lib/board-review.ts';
+import { applyArtboardReview } from '../lib/review-command.ts';
 import { recalledRadius } from './radius-memory.ts';
 import { toast } from '@openartifactsai/ui';
 import { detachMarkup, detachRefusal, instanceProps } from '../lib/detach.ts';
@@ -212,7 +216,8 @@ function duplicateObjects(doc: ReturnType<typeof useDocument.getState>, boards: 
     taken.add(name);
     const at = by ? { x: Math.round(entry.x + by.dx), y: Math.round(entry.y + by.dy) } : { x: entry.x + entry.w + 80 };
     // The copy stays on this page, so it keeps a section that is still there.
-    const { linkId: _linkId, ...copy } = withoutLock(entry);
+    // Copies start unlocked and without a review status.
+    const { linkId: _linkId, ...copy } = withoutReview(withoutLock(entry));
     useDocument.getState().createBoard(name, sourceForArtboardCopy(source), { ...copiedBoardMembership(doc.canvas, copy), ...at });
     newBoards.push(name);
   }
@@ -1200,6 +1205,24 @@ export function updateBoard(path: string, patch: Partial<BoardEntry>): void {
     for (const [key, value] of Object.entries(patch)) if (value === undefined) delete next[key];
     return { ...canvas, boards: { ...canvas.boards, [path]: next } };
   });
+}
+
+/**
+ * Sets an artboard's review status (null clears it), as one undo step. An
+ * approval records the artboard as it is now, so a later edit shows as changed since.
+ */
+export function setArtboardReview(path: string, status: BoardReviewStatus | null): void {
+  const result = applyArtboardReview(useDocument.getState, path, status, reviewUndoLabel(status));
+  if (result === 'unavailable-canvas' || result === 'missing-artboard') {
+    toast.add({ title: 'Couldn’t change review status', description: result === 'unavailable-canvas' ? 'The canvas could not be read.' : 'The artboard is no longer on the canvas.' });
+    return;
+  }
+  if (result === 'unloaded-artboard') {
+    toast.add({ title: 'Couldn’t approve', description: 'The artboard hasn’t loaded yet.' });
+    return;
+  }
+  if (result !== 'changed') return;
+  announce(status === null ? 'Review status cleared' : status === 'ready' ? 'Marked ready for review' : 'Approved');
 }
 
 /** Moves artboards and notes by a world offset, as one undo step (a finished canvas drag). */

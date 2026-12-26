@@ -102,6 +102,73 @@ test('which requests may be sent again, and which failures show that a request n
   assert.equal(unknownResult(7).error.code, -32002);
 });
 
+test('neverSent: requires every branch to prove pre-connect failure and rejects ambiguous or cyclic errors', () => {
+  const coded = (code: unknown, extra?: Record<string, unknown>) => Object.assign(new Error(String(code)), { code, ...extra });
+  const refused = coded('ECONNREFUSED');
+  const connectTimeout = coded('UND_ERR_CONNECT_TIMEOUT');
+  const notFound = coded('ENOTFOUND');
+  const reset = coded('ECONNRESET');
+  const socketClosed = coded('UND_ERR_SOCKET');
+
+  // Single leaf pre-connect codes.
+  assert.equal(neverSent(refused), true);
+  assert.equal(neverSent(connectTimeout), true);
+  assert.equal(neverSent(notFound), true);
+
+  // Wrapped AggregateError and nested all-pre-connect AggregateError.
+  assert.equal(neverSent(new TypeError('fetch failed', { cause: new AggregateError([refused, refused]) })), true);
+  assert.equal(neverSent(new TypeError('fetch failed', { cause: new AggregateError([refused, new AggregateError([connectTimeout, notFound])]) })), true);
+
+  // Shared DAG leaf referenced twice in an AggregateError.
+  assert.equal(neverSent(new AggregateError([refused, refused])), true);
+
+  // Mixed AggregateError with and without outer pre-connect code.
+  for (const second of [reset, socketClosed, new Error('unknown')]) {
+    assert.equal(neverSent(new AggregateError([refused, second])), false);
+    assert.equal(neverSent(Object.assign(new AggregateError([refused, second]), { code: 'ECONNREFUSED' })), false);
+  }
+
+  // Empty AggregateError with and without outer pre-connect code.
+  assert.equal(neverSent(new AggregateError([])), false);
+  assert.equal(neverSent(Object.assign(new AggregateError([]), { code: 'ECONNREFUSED' })), false);
+
+  // Sparse errors arrays: holes must not be skipped as Array.prototype.every does.
+  const sparse = (errors: unknown[]) => Object.assign(new AggregateError([]), { errors });
+  const allHoles = sparse(new Array(2));
+  const leadingHole = sparse([, refused]);
+  const middleHole = sparse([refused, , refused]);
+  assert.equal(0 in allHoles.errors, false);
+  assert.equal(0 in leadingHole.errors, false);
+  assert.equal(1 in middleHole.errors, false);
+  assert.equal(neverSent(allHoles), false);
+  assert.equal(neverSent(leadingHole), false);
+  assert.equal(neverSent(middleHole), false);
+  assert.equal(neverSent(Object.assign(sparse([refused, , refused]), { code: 'ECONNREFUSED' })), false);
+  assert.equal(neverSent(new TypeError('fetch failed', { cause: allHoles })), false);
+  assert.equal(neverSent(new TypeError('fetch failed', { cause: leadingHole })), false);
+  assert.equal(neverSent(new TypeError('fetch failed', { cause: middleHole })), false);
+  assert.equal(neverSent(sparse([refused, new TypeError('fetch failed', { cause: middleHole })])), false);
+
+  // Conflicting outer/cause codes and non-string code.
+  assert.equal(neverSent({ code: 'ECONNRESET', cause: { code: 'ECONNREFUSED' } }), false);
+  assert.equal(neverSent({ code: 'ECONNREFUSED', cause: { code: 'ECONNRESET' } }), false);
+  assert.equal(neverSent({ code: 500, cause: { code: 'ECONNREFUSED' } }), false);
+
+  // Cyclic cause and cyclic errors.
+  const cyclicCause: { cause?: unknown } = {};
+  cyclicCause.cause = cyclicCause;
+  assert.equal(neverSent(cyclicCause), false);
+
+  const cyclicErrors: { errors: unknown[] } = { errors: [] };
+  cyclicErrors.errors = [refused, cyclicErrors];
+  assert.equal(neverSent(cyclicErrors), false);
+
+  // Primitives, null, undefined, and plain empty object.
+  for (const value of ['ECONNREFUSED', 42, true, false, null, undefined, {}]) {
+    assert.equal(neverSent(value), false);
+  }
+});
+
 for (const fault of ['break', 'cut'] as const) {
   test(`mcp bridge: a tool call whose connection ${fault === 'break' ? 'broke before its answer' : 'broke midway through its answer'} is not repeated`, { timeout: 30_000 }, async () => {
     const fake = await fakeDaemon((method) => (method === 'tools/call' ? fault : 'none'));

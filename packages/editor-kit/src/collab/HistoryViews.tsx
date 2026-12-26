@@ -13,7 +13,8 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { Columns2, History, Loader2, RotateCcw, X } from 'lucide-react';
-import { Button, cn, ConfirmDialog, HistoryPanel, isComposingKey, SelectInput, versionLabel } from '@openartifactsai/ui';
+import { Button, cn, ConfirmDialog, HistoryPanel, inVersionNameEditor, isComposingKey, SelectInput, versionLabel } from '@openartifactsai/ui';
+import { isComparedSideReady, type CompareSide } from './compare-guard.ts';
 import type { HistoryController } from './history.ts';
 import type { Box, Camera } from './pins.ts';
 
@@ -132,7 +133,7 @@ export function VersionPreview<P>({ history, readOnly, bounds, renderWorld, rend
   useEffect(() => {
     if (previewing === null) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !confirm && !isComposingKey(event)) {
+      if (event.key === 'Escape' && !confirm && !isComposingKey(event) && !inVersionNameEditor(event.target)) {
         event.stopPropagation();
         void history.preview(null);
       }
@@ -194,7 +195,7 @@ export function VersionPreview<P>({ history, readOnly, bounds, renderWorld, rend
 }
 
 /** Which side of a comparison: the older version, or the newer one. */
-export type CompareSide = 'before' | 'after';
+export type { CompareSide };
 
 export interface VersionCompareProps<P> {
   history: HistoryController<P>;
@@ -288,7 +289,7 @@ function CompareView<P>({ history, viewerId, bounds, renderWorld, renderOverlay,
   // Esc goes back to the current version; in an open list of versions it only closes the list.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || isComposingKey(event)) return;
+      if (event.key !== 'Escape' || isComposingKey(event) || inVersionNameEditor(event.target)) return;
       // A list that was closed stays in the page, hidden: only one that shows takes the key. A dialog takes it while the
       // focus is in it: one on the canvas under the comparison does not.
       const lists = [...document.querySelectorAll('[role="listbox"]')];
@@ -344,6 +345,7 @@ function CompareView<P>({ history, viewerId, bounds, renderWorld, renderOverlay,
                   <SelectInput
                     aria-label={`${SIDE_TITLE[side]} version`}
                     className="min-w-0 max-w-80 flex-1"
+                    truncate
                     value={String(n)}
                     placeholder={`Version ${n}`}
                     options={choices.map((version) => ({ value: String(version.n), label: versionLabel(version, viewerId) }))}
@@ -351,7 +353,7 @@ function CompareView<P>({ history, viewerId, bounds, renderWorld, renderOverlay,
                   />
                 </div>
                 <CompareSurface surface={side === 'before' ? first : undefined} label={`Version ${n}, read-only. Arrow keys move both versions, plus and minus zoom, 0 fits.`} camera={camera} setCamera={setCamera} onKeyDown={onSurfaceKey}>
-                  {compared?.[side].n !== n ? (
+                  {!isComparedSideReady(comparing, compared, side) ? (
                     <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-[13px] text-fg-muted">
                       {error ? (n === unread ? `Version ${n} could not be read: ${error}` : `Not shown, since version ${unread} could not be read.`) : <Loader2 className="size-5 animate-spin" aria-label="Loading the version" />}
                     </div>

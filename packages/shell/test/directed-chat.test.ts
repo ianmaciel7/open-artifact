@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultAlias, directedRoute, holdsDirectedDrafts, mentionedRecipients, mentionPrefix, nextMentionFocus, showsDirectedChat } from '../src/shell/directed-chat.ts';
+import { applyChatMention, defaultAlias, directedRoute, holdsDirectedDrafts, mentionedRecipients, mentionPrefix, nextMentionFocus, showsDirectedChat } from '../src/shell/directed-chat.ts';
 const roster = { self: 'owner', participants: [
   { id: 'owner', alias: 'Ian', label: 'Ian' },
   { id: 'grant_a', alias: 'Dot', label: 'Dot' },
@@ -84,4 +84,31 @@ test('directed history is shown only while directed chat is available and its ro
   assert.equal(showsDirectedChat(true, roster), true);
   assert.equal(showsDirectedChat(false, roster), false);
   assert.equal(showsDirectedChat(true, null), false);
+});
+
+test('a mention pick replaces the whole alias around the caret, preserving punctuation and message text', () => {
+  for (const [marked, expected, caret] of [
+    ['@Do|', '@Dot ', 5],
+    ['@ChatGPT @Do|', '@ChatGPT @Dot ', 14],
+    ['@Do|t oi', '@Dot oi', 5],
+    ['@D|ot, oi', '@Dot, oi', 6],
+    ['@|Dot  oi', '@Dot  oi', 5],
+    ['@Do|t', '@Dot ', 5],
+    ['@ChatGPT; @D|ot!\nOi', '@ChatGPT; @Dot!\nOi', 16],
+    ['@D|ot, @ChatGPT oi', '@Dot, @ChatGPT oi', 6],
+    ['@Do|t.', '@Dot.', 5],
+  ] as const) {
+    const i = marked.indexOf('|');
+    assert.deepEqual(applyChatMention(marked.replace('|', ''), i, 'Dot'), { text: expected, caret }, marked);
+  }
+});
+test('a mention pick refuses a stale caret, invalid alias or malformed adjacent address', () => {
+  for (const [text, caret, alias] of [
+    ['oi @Do', 6, 'Dot'],
+    ['@Do', -1, 'Dot'],
+    ['@Do', 4, 'Dot'],
+    ['@Do', 3, '@Dot'],
+    ['@Dot@ChatGPT oi', 3, 'Dot'],
+    ['@Dot,ChatGPT oi', 3, 'Dot'],
+  ] as const) assert.equal(applyChatMention(text, caret, alias), null, text);
 });

@@ -1173,3 +1173,9 @@ suite becomes a source and the first dialog has none.
 - (ii) Someone in only through a whiteboard's viewer link; the whiteboard is set to restricted while the object sleeps. The site hub's refresh queue and alarm wake the room, and that person's socket is closed (1000) within seconds; the owner's stays, and is the only one the new instance took over.
 - (iii) Two pages say where they are; the object hibernates; a third page joins and hears both states as they were said.
 - A case whose object did not hibernate in its tries skips and says so. When the room closes a hibernatable socket, the Close frame comes at once but `wrangler dev` ends the connection under it 10–13 s later, so the cases wait for the client to leave OPEN (the room acted), then for the close event's code.
+
+`no-build-labs.test.mjs` opens the two no-build labs of `test-artifacts/page/` (`no-build-lab`, `no-build-libs`) in Chrome, from a
+local server of its own that sends a Content-Security-Policy without `unsafe-eval`: no daemon and no build. No demo may
+FAIL, with motion on and with reduced motion (BLOCKED is a result: a build machine may have no GPU), a 320 px or 390 px
+screen gets no sideways scroll, and a demo run again changes what the page publishes (`globalThis.noBuildLab`,
+`globalThis.noBuildLibs`, `data-lab-done`).

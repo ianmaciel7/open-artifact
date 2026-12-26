@@ -3,11 +3,13 @@
  * from anyone can try to write outside its folder, pass for something else, or unpack to more than it says.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { checkZip, entryBytes, moveIntoPlace, readZip, unpackEntry, unpackEntrySync, unpackZip, ZipError, ZipRefusal, zipBytes, zipEntries, type ZipRules } from '../src/zip.ts';
+import { archiveEntries, checkZip, entryBytes, moveIntoPlace, readZip, unpackEntry, unpackEntrySync, unpackZip, ZipError, ZipRefusal, zipBytes, zipEntries, type ZipRules } from '../src/zip.ts';
 import { rawZip, type RawEntry } from './zip-builder.ts';
 
 const RULES: ZipRules = { noun: 'a test zip', maxFiles: 10, maxBytes: 1 << 20, maxFileBytes: 1 << 19 };
@@ -275,5 +277,70 @@ describe('unpackZip', () => {
     const out = await unpackZip(bytes, files, join(tmp, 'memory', 'pkg'), RULES.maxBytes);
     assert.equal(readFileSync(join(out.temp, 'a.txt'), 'utf8'), text.toString('utf8'));
     assert.deepEqual([...readFileSync(join(out.temp, 'b.png'))], [1, 2, 3]);
+  });
+});
+
+describe('archiveEntries and a page’s kept versions', () => {
+  const make = (name: string, type: string): string => {
+    const root = join(tmp, name);
+    for (const [path, text] of Object.entries({ '.artifact.json': JSON.stringify({ type, id: name, release: null }), 'index.html': '<p>now</p>', 'history/index.json': '{}', 'history/blobs/ab': '<p>removed text</p>' })) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+    return root;
+  };
+  const inner = (root: string, entries: { name: string }[]): string[] => entries.map((e) => e.name.slice(basename(root).length + 1));
+
+  it('leaves a page’s history/ out of its zip, the download and the publish alike', async () => {
+    const root = make('a-page', 'page');
+    assert.deepEqual(inner(root, await archiveEntries(root)), ['.artifact.json', 'index.html']);
+    const zipped = readZip(await zipBytes(await archiveEntries(root)), 1 << 20);
+    assert.deepEqual([...zipped.keys()].sort(), ['a-page/.artifact.json', 'a-page/index.html']);
+    // A page's file that is only named like the folder, deeper down, is the page's own and stays.
+    mkdirSync(join(root, 'docs', 'history'), { recursive: true });
+    writeFileSync(join(root, 'docs', 'history', 'notes.html'), 'x');
+    assert.ok(inner(root, await archiveEntries(root)).includes('docs/history/notes.html'));
+  });
+
+  it('keeps an editor’s history/, which its import brings back', async () => {
+    const root = make('a-design', 'design');
+    assert.deepEqual(inner(root, await archiveEntries(root)), ['.artifact.json', 'history/blobs/ab', 'history/index.json', 'index.html']);
+  });
+});
+
+describe('archiveEntries when a file cannot be looked at', () => {
+  /** Runs `run` while `stat` of `failing` fails with `code`, as the disk would give it. */
+  const withStatError = async <T>(failing: string, code: string, run: () => Promise<T>): Promise<T> => {
+    const original = fsPromises.stat;
+    fsPromises.stat = ((path: Parameters<typeof original>[0], ...rest: unknown[]) =>
+      String(path) === failing ? Promise.reject(Object.assign(new Error(`${code}: stat '${String(path)}'`), { code })) : (original as (...args: unknown[]) => unknown)(path, ...rest)) as typeof original;
+    syncBuiltinESMExports();
+    try {
+      return await run();
+    } finally {
+      fsPromises.stat = original;
+      syncBuiltinESMExports();
+    }
+  };
+  const make = (name: string): string => {
+    const root = join(tmp, name);
+    mkdirSync(join(root, '_blobs'), { recursive: true });
+    writeFileSync(join(root, 'index.html'), '<p>x</p>');
+    writeFileSync(join(root, '_blobs', 'b1.png'), 'png');
+    writeFileSync(join(root, '_blobs', 'b1.json'), '{}');
+    return root;
+  };
+
+  it('fails, rather than leave the file out of the zip, when the disk refuses it (EACCES, EIO)', async () => {
+    for (const [code, file] of [['EACCES', join('_blobs', 'b1.png')], ['EIO', join('_blobs', 'b1.json')]] as const) {
+      const root = make(`unreadable-${code}`);
+      await assert.rejects(withStatError(join(root, file), code, () => archiveEntries(root)), (error: NodeJS.ErrnoException) => error.code === code, `${code} on ${file}`);
+    }
+  });
+
+  it('still leaves out a file removed while the folder is read (ENOENT)', async () => {
+    const root = make('removed-meanwhile');
+    const entries = await withStatError(join(root, 'index.html'), 'ENOENT', () => archiveEntries(root));
+    assert.deepEqual(entries.map((e) => e.name), ['removed-meanwhile/_blobs/b1.json', 'removed-meanwhile/_blobs/b1.png']);
   });
 });

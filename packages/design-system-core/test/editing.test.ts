@@ -187,6 +187,20 @@ describe('generated files', () => {
     assert.equal(withUsageBlock(next, 'Fresh'), next);
   });
 
+  it('keeps the indentation of the first line of notes after a generated block (an indented code block stays code)', () => {
+    const current = `${USAGE_START}\nStale\n${USAGE_END}`;
+    for (const indent of ['    ', '\t']) {
+      const notes = `${indent}npm run build\n${indent}npm test\n\nAfter.`;
+      const readme = `# Acme\n\nRules.\n\n${current}\n\n${notes}\n`;
+      assert.equal(stripUsageBlock(readme), `# Acme\n\nRules.\n\n${notes}\n`);
+      const once = withUsageBlock(readme, 'Fresh');
+      assert.ok(once.includes(`\n\n${notes}\n\n${USAGE_START}`), 'the notes keep their indentation before the new block');
+      assert.equal(withUsageBlock(once, 'Fresh'), once);
+    }
+    const crlf = `# Acme\r\n\r\n${USAGE_START}\r\nStale\r\n${USAGE_END}\r\n\r\n    code\r\n`;
+    assert.equal(stripUsageBlock(crlf), '# Acme\r\n\r\n    code\r\n');
+  });
+
   it('leaves a README whose code fence never closes as written, every time, and check says why', () => {
     const readme = '# Acme\n\n```md\nexample\n';
     assert.equal(stripUsageBlock(readme), readme);

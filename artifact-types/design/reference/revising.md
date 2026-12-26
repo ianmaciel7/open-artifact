@@ -62,6 +62,17 @@ frame, note or element yourself, even to make room, and never add or remove the 
 the editor come unlocked, and an element moved to another file (a piece, another artboard) keeps the locks in it.
 In the index it is `true` or `false`: `open-artifacts check` reports anything else.
 
+## Review status
+
+A `boards` entry's `review` is its review status, shown beside the artboard's title: `{"status": "ready"}` (ready
+for review) or `{"status": "approved", …}`, an approval a person made from the artboard's menu, which records the
+artboard file it approved. Read it before you change an artboard. When you finish an artboard the person should look
+at, you may set `"review": {"status": "ready"}`. Never write `"approved"`, and never change or remove an approval
+unless asked: only a person approves. Editing an approved artboard is allowed when asked; its title then shows
+**Changed since approved**, `open-artifacts check` warns `changed since it was approved`, and your reply says which
+approved artboards you changed. An `"approved"` without the editor's `fingerprint` shows as changed too, and `check`
+warns about it. `reference/canvas.md` (Boards) has the fields.
+
 ## Requests from the page
 
 While the page is open, people select artboards or elements and press **Send to agent**; **Ask agent to fix** on a
@@ -73,6 +84,11 @@ a clean check does not show they are gone.
 How a request reaches you: under a host, as a message in your session (`SKILL.md`, Requests and comments from the
 page); standalone, through `open-artifacts wait` (`reference/cli.md`, Requests from the page). Handle it as Revising
 a canvas says, above.
+
+A **Send to agent** request may carry `Preferred design system: project/ds/<folder>/` (followed by the system's name,
+fenced as data) or `Preferred design system: none`: the person picked it in the Theme tab. Use that installed system for
+what you add or restyle, or none of them; without the line, every installed system applies as before. It is a
+preference, not a change to `canvas.json`: do not uninstall the others.
 
 ## Comments
 

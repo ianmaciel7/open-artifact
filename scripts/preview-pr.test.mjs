@@ -11,11 +11,14 @@ import { addExamples, checkFolder, childEnv, claimCheckout, claimFolder, freePor
 const PR = { number: 7, title: 'A change', body: '', headRefOid: 'abcdef0123456789', isCrossRepository: false, files: [] };
 
 test('parseArgs takes a number, with or without #, and the flags', () => {
-  assert.deepEqual(parseArgs(['#7', '--no-open', '--port', '4900']), { number: 7, open: false, clean: false, allowFork: false, port: 4900 });
+  assert.deepEqual(parseArgs(['#7', '--no-open', '--port', '4900']), { number: 7, open: false, clean: false, allowFork: false, port: 4900, commit: null });
   assert.throws(() => parseArgs([]), /Usage/);
   assert.equal(parseArgs(['--clean']).clean, true);
   assert.throws(() => parseArgs(['7', '--port', 'x']), /--port/);
   assert.throws(() => parseArgs(['7; rm']), /Unknown argument/);
+  assert.equal(parseArgs(['7', '--commit', 'a'.repeat(40)]).commit, 'a'.repeat(40));
+  assert.throws(() => parseArgs(['7', '--commit', 'abc']), /--commit/);
+  assert.throws(() => parseArgs(['7', '--commit']), /--commit/);
 });
 
 test('howToSee reads its section only, without the template comments', () => {
@@ -23,6 +26,7 @@ test('howToSee reads its section only, without the template comments', () => {
   assert.equal(howToSee(body), '1. Open Sheets.\n2. Click A1.');
   assert.equal(howToSee('## How to see it\n<!-- hint -->\n'), '');
   assert.equal(howToSee(null), '');
+  assert.equal(howToSee('## Como ver\n1. Abra.\n\n## Testes'), '1. Abra.');
 });
 
 test('report refuses a fork, and says when the section is missing or the change is hosted', () => {
@@ -108,7 +112,7 @@ function world() {
   const harness = path.join(base, 'harness.mjs');
   writeFileSync(
     harness,
-    `import { main, step } from ${JSON.stringify(pathToFileURL(SCRIPT).href)};
+    `import { fail, main, step } from ${JSON.stringify(pathToFileURL(SCRIPT).href)};
 const pr = { number: 7, title: 't', body: '', headRefOid: ${JSON.stringify(head)}, isCrossRepository: false, files: [] };
 const run = async (command, args, cwd, started) => {
   // A build as npm runs one: a process whose own child does the writing.
@@ -127,7 +131,7 @@ const run = async (command, args, cwd, started) => {
   if (process.env.T_STEP === 'interrupt') { process.emit('SIGINT'); await new Promise((done) => setTimeout(done, 30000)); }
   if (process.env.T_STEP === 'wait') { console.log('BUILDING'); await new Promise((done) => setTimeout(done, 60000)); }
 };
-main(process.argv.slice(2), { repo: ${JSON.stringify(repo)}, view: () => pr, run }).catch((error) => { console.error(error.message); process.exit(1); });
+main(process.argv.slice(2), { repo: ${JSON.stringify(repo)}, view: () => pr, run }).catch(fail);
 `,
   );
   const env = (folder, more) => ({ ...childEnv(), OA_PREVIEW_DIR: folder, ...more });
@@ -153,6 +157,20 @@ main(process.argv.slice(2), { repo: ${JSON.stringify(repo)}, view: () => pr, run
         child.once('exit', (code) => fail(new Error(`ended with ${code}:\n${output}`)));
       });
       return child;
+    },
+    /** Starts a preview as the hub does, with an IPC channel, and keeps what it says of its state. */
+    listen(folder, more = {}, args = ['7', '--no-open']) {
+      const child = spawn(process.execPath, [harness, ...args], { env: env(folder, more), stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+      running.push({ child, folder });
+      const states = [];
+      const gone = new Promise((done) => child.once('exit', done));
+      const reached = (state) =>
+        new Promise((done, failed) => {
+          child.on('message', () => states.at(-1)?.state === state && done(states.at(-1)));
+          child.once('exit', (code) => failed(new Error(`ended with ${code}: ${JSON.stringify(states)}`)));
+        });
+      child.on('message', (message) => states.push(message));
+      return { child, states, gone, reached };
     },
     async remove() {
       for (const { child, folder } of running) {
@@ -204,6 +222,52 @@ function someonesWork(folder) {
     assert.deepEqual(readdirSync(folder).sort(), ['built', 'checkout']);
   };
 }
+
+test('a parent with an IPC channel is told each state, and its stop ends the server and frees the folder', async () => {
+  const w = world();
+  try {
+    for (const end of [(child) => child.send({ type: 'stop' }), (child) => child.disconnect()]) {
+      const preview = w.listen(w.folder);
+      const { url } = await preview.reached('ready');
+      assert.equal((await fetch(url)).status, 200);
+      end(preview.child);
+      await preview.gone;
+      await assert.rejects(fetch(url));
+      assert.ok(!existsSync(path.join(w.folder, 'lock')));
+      assert.equal(preview.states[0].state, preview.states.length === 4 ? 'installing' : 'starting');
+    }
+  } finally {
+    await w.remove();
+  }
+});
+
+test('a parent can stop a build, and is told why one failed', async () => {
+  const w = world();
+  try {
+    const building = w.listen(w.folder, { T_STEP: 'real' });
+    await building.reached('installing');
+    building.child.send({ type: 'stop' });
+    await building.gone;
+    assert.ok(!existsSync(path.join(w.folder, 'lock')));
+    const failing = w.listen(w.folder, { T_STEP: 'fail' });
+    await failing.gone;
+    assert.deepEqual(failing.states.at(-1), { type: 'state', state: 'failed', reason: 'the build broke' });
+  } finally {
+    await w.remove();
+  }
+});
+
+test('--commit refuses a pull request that has moved on', async () => {
+  const w = world();
+  try {
+    const result = w.run(w.folder, ['7', '--no-open', '--commit', 'f'.repeat(40)]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /is now at commit/);
+    assert.ok(!existsSync(path.join(w.folder, 'checkout')));
+  } finally {
+    await w.remove();
+  }
+});
 
 test('a folder the script did not mark is refused, and nothing in it changes', async () => {
   const w = world();

@@ -47,6 +47,11 @@ The browser's Back button works too. The current folder's name in the path opens
 A folder has an address, `#folder/<id>` after the page's own (for example `http://127.0.0.1:4900/#folder/fld_…`), so
 you can bookmark it or reload the page and stay in it. A folder's menu has **Copy link** for that address.
 
+In a browser, a folder's card and an artifact's card (or row) are links to their own addresses, so the browser's own
+ways of opening a link work on them: a middle click opens one in a new tab and leaves this page as it is. A click, Enter
+or Space opens it here. Ctrl-click, Cmd-click and Shift-click still select cards, and a right click still opens the
+page's own menu. Inside another app that frames the page, and in Open Artifacts Desktop, cards are not links.
+
 The top level lists the folders at the top and the artifacts that are in none, together, in the order of the filter
 menu; pinned folders come first.
 
@@ -179,6 +184,12 @@ On the library page:
 - **Edit description…** in a folder's menu sets its description, which shows under the folder's name on its page.
 - **Edit instructions…**, next to it, sets its instructions. The folder's page shows the ones that apply under
   **Instructions**, naming the folder above when they come from there.
+- A folder with references or a checkpoint shows **References & handoff** on its page, closed to one line, under its
+  instructions. Open, it lists the references by role, each by its title, or by its id alone with **In the trash** or
+  **No longer in the library**; then the checkpoint: the next test, the decisions, the open questions, and each source
+  with its role and whether it **changed since this checkpoint was recorded**, is **unchanged**, is not known, or is not
+  available. **Copy handoff summary** copies the same text `folder handoff` prints. It only shows them: references and
+  the checkpoint are set with the commands above, and nothing here opens or reads a source.
 - **Set as folder home page** in the menu of an artifact on a folder's page makes it the home page, marked **Home page**
   on its card; **Remove as home page** takes the mark off.
 - The filter menu, with one project chosen, offers **File this project’s artifacts in a folder**: a folder named after

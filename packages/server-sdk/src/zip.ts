@@ -6,7 +6,8 @@
  * static types), so one archive shape and one set of path rules hold everywhere.
  *
  * The archive of an artifact folder holds one folder, named as the artifact folder is, with what makes the artifact:
- * `project/` (or `db/`), `_blobs/`, `comments.json`, `history/` and `.artifact.json`. Left out is what belongs to this
+ * `project/` (or `db/`), `_blobs/`, `comments.json`, `history/` (an editor's, not a page's: a page keeps its versions on
+ * this computer only) and `.artifact.json`. Left out is what belongs to this
  * computer or to nobody: the agent channel (`_agent/`: inbox, waiting, view context), dot files (a server's state and
  * log, share links, temp files of atomic writes), `node_modules`, `.git` and the OS's `.DS_Store` / `Thumbs.db`.
  * Symbolic links are not followed. At most 65 535 files and 4 GiB, and no two names that one disk or another would
@@ -281,11 +282,30 @@ export function checkArchiveNames(entries: readonly ArchiveEntry[]): void {
   }
 }
 
-/** The files to zip, sorted by path. `skip`: absolute paths to leave out too (the zip itself, written inside the folder). */
+/**
+ * Whether the folder is a page artifact (its `.artifact.json` says `page`). A page keeps its versions in `history/` on
+ * this computer only (the daemon's page-history.ts): they are left out of its zip, the download and the one a publish
+ * sends, which would otherwise grow with every version and carry text the person removed from the page.
+ */
+async function isPageFolder(top: string): Promise<boolean> {
+  try {
+    const marker = JSON.parse(await readFile(join(top, '.artifact.json'), 'utf8')) as { type?: unknown } | null;
+    return marker?.type === 'page';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The files to zip, sorted by path. `skip`: absolute paths to leave out too (the zip itself, written inside the
+ * folder). A page's `history/` is left out ({@link isPageFolder}); an editor's is the artifact's and stays. A file the
+ * disk will not show (other than one removed meanwhile) throws, rather than leave the zip without it.
+ */
 export async function archiveEntries(root: string, skip: string[] = []): Promise<ArchiveEntry[]> {
   const top = resolve(root);
   const folder = basename(top) || 'artifact';
   const skipped = new Set(skip.map((file) => resolve(file)));
+  if (await isPageFolder(top)) skipped.add(join(top, 'history'));
   const entries: ArchiveEntry[] = [];
   const walk = async (dir: string, rel: string): Promise<void> => {
     let names: Dirent[];
@@ -303,7 +323,11 @@ export async function archiveEntries(root: string, skip: string[] = []): Promise
       if (skipped.has(file)) continue;
       if (dirent.isDirectory()) await walk(file, inner);
       else if (dirent.isFile()) {
-        const info = await stat(file).catch(() => null);
+        // A file removed meanwhile is left out; any other refusal (EACCES, EIO) fails, so no zip comes out short.
+        const info = await stat(file).catch((error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+          throw error;
+        });
         if (info?.isFile()) entries.push({ name: `${folder}/${inner}`, file, size: info.size, mode: info.mode & 0o777, mtime: info.mtime });
       }
     }
@@ -330,7 +354,7 @@ export async function withoutDevNotes(entries: readonly ArchiveEntry[]): Promise
   }
   for (const entry of kept) {
     if (!ids.size) break;
-    // Not the page: other uploads, and kept versions (a page artifact, the only one with a Dev panel, keeps none).
+    // Not the page: other uploads, and kept versions (a page's own `history/` is never in its zip, see archiveEntries).
     if (uploadIdOfPath(inner(entry)) || inner(entry).startsWith('history/')) continue;
     const bytes = await bytesOf(entry);
     for (const id of ids) if (bytes.includes(id)) ids.delete(id);

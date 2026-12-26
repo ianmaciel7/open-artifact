@@ -36,6 +36,8 @@ Windows 上的 CLI 模型调用需要已安装的 .NET Framework 4 编译器。�
 
 通过本地桥接（`open-artifacts mcp`）和 ChatGPT 连接器，同一个工具调用绝不会发给 daemon 两次。调用发出后、回复到达前或到达途中连接断开时，这次调用可能已经执行，你会收到说明这一点的错误 `-32002`，而不是它的结果。再次调用之前，先检查它本该做出的改动，例如用 `Artifact {action: "list"}` 或 `ArtifactComments {action: "read"}`。daemon 根本没收到的调用（当时没有 daemon 在运行）仍会在 daemon 启动后再发送一次。
 
+在本机上，`page` 每次执行 `Artifact publish` 都会保存一份页面文件的版本（在 `<root>/history/` 里；从不包括它 `db/` 下的数据和评论）。被要求撤销对页面的改写或回到之前的样子时：`open-artifacts history <root> [--json]` 从新到旧列出版本，`open-artifacts history <root> show <n> <path>` 打印某个文件在版本 `n` 时的内容，`open-artifacts history <root> restore <n> [path…]` 把它恢复成一个新版本。托管站点不保存页面的版本。
+
 托管 MCP（包括 Cloudflare 与 Node 宿主）还提供仅托管端的 `Artifact` 动作 `copy`（必填 `url` 和 `copy_key`——8–128 位 `[A-Za-z0-9_-]` 操作键，可选 `library_folder` 和 `title`），用于复制登录用户自己拥有的任意作品，覆盖全部 9 种内置类型（`page`、`design`、`design-system`、`slides`、`whiteboard`、`data`、`motion`、`docs`、`sheets`）以及已发布的自定义 `SiteTypes`（并在 `.artifact.json` 中保留 `typeUid` 和 `typeSource`）。服务器内部最多传输 500 个文件、总计 128 MiB、单文件 16 MiB，逐文件校验 SHA-256 并在写入前后校验源清单签名（源内容在复制期间变化时返回 `409 conflict`）；写入采用原子暂存，若校验或目录注册失败会自动回滚清理目标文件。每次复制请使用唯一的 `copy_key`，且仅在重试完全相同的请求时复用同一个键（已完成时返回 `reused: true`，参数不一致则返回 `conflict`）。`library_folder` 必须是自己拥有的私有库文件夹（不存在返回 `not_found`，已共享或归他人所有返回 `not_granted`）；省略时放在库顶层。不复制共享授权、邀请令牌、密钥、运行时能力审批（`page` 的 `capabilities` 重置为 `{}`）、`comments.json`、`history/**`、`_agent/**` 以及临时/单用户状态（`db/board/claim-*`、`db/board/timer.json`、`db/data/**`、`doc/history/**`、`doc/tabs/.deleted/**`、`doc/.people.json`）；`doc/doc.json` 与 `sheet/sheet.json` 会重写为新的 UUID 和新标题（同时移除 `doc/doc.json` 的 `deleted` 与 `locked` 标记）。上传的素材（`_blobs/`）保留由内容派生的 ID 与字节，所有 `/_blob/<id>` 引用照常显示；但每条素材记录（`_blobs/<id>.json`）会去掉上传者声明（`uploaders` 以及旧版的 `uploader`）：这些声明指向源作品中的人，因此在副本中所有素材都归副本所有者，与没有声明的素材相同；记录的其余字段保留，没有声明的记录逐字节复制。本地 daemon 的 MCP 不提供此动作。
 
 托管 MCP 还支持 `move`（明确指定源和目标私有文件夹 ID，顶层用 `top`）、`rename`（库标题）、`pin`、`unpin`、`list {trashed: true}` 和 `restore`。改变共享权限的移动必须通过库界面完成。恢复时重新应用已有访问设置。这些操作不修改内容文件。
@@ -118,7 +120,7 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
    - **自由页面（`page`）**：写 `<root>/index.html`（一份完整的 HTML 文档，带 `<title>`）和它旁边要用的文件。用 `publish` 的 `capabilities` 参数声明页面可用的能力，创建时或之后都可以：`{"db": true}` 是从此以后的完整集合，`{}` 表示不声明（只剩 `artifact` 和 `permissions`），不传则保留当前声明。只有 page 接受 `capabilities`，其他类型会返回 `invalid_argument`。页面里用 `await window.openArtifacts.use("db")` 获取每个能力（`window.claude` 是同一个对象，为 claude.ai 写的页面可以照常运行）。页面可以发布到运行页面的站点（Node 或 Cloudflare）（不运行页面的站点，也就是旧版站点或单域名站点，会拒绝发布，页面留在本机）；能力声明会跟着同步过去，所有者也可以在站点上修改。页面要请模型写文字，就声明 `sample`（要发图片就写 `{"sample": {"images": true}}`）；要调用用户的连接器，就声明每个连接器和它调用的每个工具（`{"mcp": {"servers": [{"server": "github", "tools": ["search_issues"]}]}}`；Agent 应用借出的服务器写成 `host:<名字>`）。用哪个模型来源、允不允许这个页面，由用户在对话框里决定；你发什么都替代不了这一步，所以页面要能处理调用以 `not_granted` 拒绝的情况（说明需要模型或这个连接器，并给一个再问一次的按钮）。所有选项、上限和错误码见 `page` 类型的 `reference/capabilities.md`。
 5. **校验**
    - 对支持校验的类型运行 `Artifact {action: "call", url, name: "check"}`，修复所有报错。
-   - 需要视觉检查且环境支持看图时，可调用 `Artifact {action: "call", url, name: "snapshot"}`（Motion 支持 `stills`）。自由页面和所有页面型类型可以带 `args: {width, height, scheme}`（`scheme` 为 `light` 或 `dark`），该操作只读。请查看本地截图，或在获准的情况下用浏览器打开临时只读预览链接。不要公开该链接。在站点上，page 作品只把该链接给所有者和编辑者，以匿名查看者的身份显示，写入一律拒绝，也没有可以代替的 `check`。若无法查看，请明确说明未进行视觉验证。
+   - 需要视觉检查且环境支持看图时，可调用 `Artifact {action: "call", url, name: "snapshot"}`（Motion 支持 `stills`）。自由页面和所有页面型类型可以带 `args: {width, height, scheme}`（`scheme` 为 `light` 或 `dark`），该操作只读。本机上的设计（design）可以带 `args: {board, width, height}`：`board`（`project/` 下的画板路径，例如 `Main.dc.html`）让截图只包含这一个画板，并让它适配视图（结果中的 `clip` 给出实际截取的区域；若截图时画板不在视图中，或截图过程中画板移动，调用会失败，而不会返回整个视图）；不存在的画板会被拒绝，并列出现有的画板；其他类型一律拒绝 `board`。请查看本地截图，或在获准的情况下用浏览器打开临时只读预览链接。不要公开该链接。在站点上，page 作品只把该链接给所有者和编辑者，以匿名查看者的身份显示，写入一律拒绝，也没有可以代替的 `check`。若无法查看，请明确说明未进行视觉验证。
    - 说做完之前，如果该类型有 `check`，且它的说明没有另作规定，在最后一次写入（包括返工）之后再运行一次。
 6. **向用户展示页面**
    - 若创建结果已返回 `open: "after_first_write"`，写入后宿主会自动打开页面。
@@ -139,6 +141,8 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
 - **带上版本校验（`if_match` / revision）**：
   - `Artifact {action: "publish", url, files, if_match}`：传入上次读取得到的各文件 `sha256`。每个文件只给一次：同一路径的两种写法（`a.txt` 和 `./a.txt`）会被拒绝，什么都不写。
   - 在托管服务器（站点的 MCP）上，没有写进 `if_match` 的文件，只会覆盖你这个连接上次在那里读取或写入的版本；它从未见过的文件必须还不存在。这样多个 Agent 可以同时处理同一个作品，而不会互相覆盖。`"*"` 表示不管当前内容如何都替换，只在确实需要时使用。只要有一个文件被拒绝，这一批就什么都没写。
+  - `if_match` 里写了、但这次 publish 不写的文件也会检查：那里的 sha256 过时，整次 publish 都会被拒绝。
+  - 没有锁、没有预留，也没有租约（lease）：多个 Agent 和人同时写时，`if_match` 是唯一的保护。基于旧版本的写入会以 `conflict` 被拒绝，不管是多久以前读取的。
   - `ArtifactData` 对已有文档执行 `set` / `delete` 时传入 `if_match: "<sha256>"`。
   - `sheets` / `docs` 执行 `update` 时传入当前版本号（`base` / `ifRev`）。
   - 遇到冲突（`conflict`）时，重新读取最新版本、合并修改后再写。冲突结果里的 `executionStatus: "not_executed"` 表示什么都没写。

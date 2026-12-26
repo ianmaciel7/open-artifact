@@ -1461,6 +1461,72 @@ dash.draw('no-filter', el => { const d = dash.data('signups_count'); el.textCont
     }
   });
 
+  it('leaves a Data comment unplaced when its selector is ambiguous or no longer commentable, and restores it without rewriting the anchor', T, async () => {
+    const { dir } = install(typePath(TYPE), 'data-anchor-type');
+    const anchors = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('data-anchor-state'), 'state'), OPEN_ARTIFACTS_USER: 'E2E' });
+    const root = path.join(tmpDir('data-anchor'), 'dashboard');
+    let page;
+    try {
+      const load = await run(path.join(fixtures, 'data', 'load.mjs'), [anchors.script, root], { env: anchors.env() });
+      assert.equal(load.code, 0, `the fixture did not load: ${load.stderr}`);
+      const at = new Date(0).toISOString();
+      const file = path.join(root, 'comments.json');
+      fs.writeFileSync(file, JSON.stringify({
+        version: 1,
+        threads: [{
+          id: 'c_anchor', anchor: '#oa-qa-target', label: 'Text', location: { file: 'files/index.html', selector: '#oa-qa-target' }, status: 'open', createdAt: at, updatedAt: at,
+          messages: [{ id: 'm_anchor', author: { kind: 'person', name: 'Ana' }, text: 'Check only this target', at }],
+        }],
+      }));
+      const opened = await anchors.json(['open', root, '--json']);
+      page = await browser.load(opened.url, { ready: "document.querySelector('#dash-root [data-source]')", timeout: 60000, settle: 1000, ignore: [/\/favicon\.ico$/, /\/_api\/mcp\/call$/] });
+      const layer = "document.querySelector('[data-comment-layer]')?.shadowRoot";
+      const count = `(${layer}?.querySelectorAll('[data-comment-pin]').length ?? 0)`;
+      const parent = "document.getElementById('oa-qa-parent')";
+      const target = "document.getElementById('oa-qa-target')";
+      const mutate = async (code, expected, label) => {
+        await page.evaluate(code);
+        assert.ok(await page.waitFor(`${count} === ${expected}`, 5000), `${label}: expected ${expected} pins, got ${await page.evaluate(count)}`);
+      };
+      await mutate(`(() => {
+        const parent = document.createElement('div');
+        parent.id = 'oa-qa-parent';
+        const target = document.createElement('p');
+        target.id = 'oa-qa-target';
+        target.textContent = 'The original target';
+        target.style.cssText = 'position: fixed; top: 100px; left: 100px; width: 120px; height: 30px';
+        parent.append(target);
+        document.getElementById('dash-root').append(parent);
+      })()`, 1, 'unique visible target');
+      const stored = fs.readFileSync(file, 'utf8');
+      const addDuplicate = (container, method = 'prepend') => `(() => {
+        const duplicate = document.createElement('p');
+        duplicate.id = 'oa-qa-target';
+        duplicate.setAttribute('data-qa-duplicate', '');
+        duplicate.textContent = 'Not the original';
+        ${container}.${method}(duplicate);
+      })()`;
+      const removeDuplicate = "document.querySelector('[data-qa-duplicate]').remove()";
+      await mutate(addDuplicate(parent), 0, 'duplicate inside root');
+      await mutate(removeDuplicate, 1, 'unique again');
+      await mutate(addDuplicate('document.body', 'append'), 0, 'duplicate outside root');
+      await mutate(removeDuplicate, 1, 'outside duplicate removed');
+      for (const attribute of ['data-uncommentable', 'data-comment-pass']) {
+        for (const [element, where] of [[target, 'target'], [parent, 'ancestor']]) {
+          await mutate(`${element}.setAttribute('${attribute}', '')`, 0, `${attribute} on ${where}`);
+          await mutate(`${element}.removeAttribute('${attribute}')`, 1, `${attribute} removed from ${where}`);
+        }
+      }
+      await mutate(`window.__qaDetached = ${target}; window.__qaDetached.remove()`, 0, 'target removed');
+      await mutate(`${parent}.append(window.__qaDetached); delete window.__qaDetached`, 1, 'same target restored');
+      assert.equal(fs.readFileSync(file, 'utf8'), stored, 're-resolving a comment rewrote its stored thread');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page?.close();
+      await anchors.run(['stop']).catch(() => {});
+    }
+  });
+
   it('writes a comment on the whole dashboard from All comments, and tags a message sent to the agent', T, async () => {
     const { dir } = install(typePath(TYPE), 'data-whole-type');
     const whole = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('data-whole-state'), 'state'), OPEN_ARTIFACTS_USER: 'E2E' });

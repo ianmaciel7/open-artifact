@@ -9,7 +9,7 @@ import { componentProps, type ComponentInfo, type PropInfo } from '@openartifact
 import { Button, cn, CommitInput, Popover, Segmented, SelectInput, SwitchInput, TextInput } from '@openartifactsai/ui';
 import { collapsedGroups, groupComponents } from '../lib/component-groups.ts';
 import { useGroups } from '../state/groups.ts';
-import { controlFor, initialProps, type PropControl } from '../lib/live-props.ts';
+import { controlFor, initialProps, literalSelectOptions, literalSelectRead, literalSelectValue, type PropControl } from '../lib/live-props.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { useFiles } from '../state/files.ts';
 import { useModel } from '../state/model.ts';
@@ -42,9 +42,9 @@ function PropField({ prop, control, value, onChange }: { prop: PropInfo; control
       field = (
         <SelectInput
           aria-label={prop.name}
-          value={value === undefined ? '' : String(value)}
-          onChange={(text) => onChange(text === '' ? undefined : control.options.find((option) => String(option) === text))}
-          options={[...(prop.optional ? [{ value: '', label: '—' }] : []), ...control.options.map((option) => ({ value: String(option), label: String(option) }))]}
+          value={literalSelectValue(control, value)}
+          onChange={(text) => onChange(literalSelectRead(control, text))}
+          options={literalSelectOptions(control, prop.optional)}
         />
       );
       break;

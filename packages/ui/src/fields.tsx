@@ -18,7 +18,7 @@ import { announceFromField, prepareFieldAnnounce } from './field-announce.ts';
 import { holdNumberTextOnWheel } from './number-wheel.ts';
 import { useEscapeHandoffRef } from './escape-to-popup.ts';
 import { isMinusSign, limitsKept, numberLimitMessage, refusesMinus, settleTypedText, startsWithMinus, stepTypedText, type NumberLimit } from './number-entry.ts';
-import { createSelectAnnouncer } from './select-announce.ts';
+import { createSelectAnnouncer, selectOptionText } from './select-announce.ts';
 import { DRAG_ENDS, endsDrag, isContextClick, largeStepOf, sliderValueText } from './slider-session.ts';
 import { onApplePlatform } from './key-chord.ts';
 
@@ -297,6 +297,11 @@ export interface SelectInputProps<T extends string> {
   onChange: (value: T) => void;
   placeholder?: string;
   className?: string;
+  /**
+   * Keep the picked option on one line in the trigger: a label too long for it is cut with an ellipsis, and the whole
+   * text is the trigger's title. The list still shows each option whole.
+   */
+  truncate?: boolean;
   'aria-label'?: string;
 }
 
@@ -315,19 +320,21 @@ export function useSelectAnnouncement(label: string): { onFocus(event: FocusEven
 }
 
 /** A dropdown select. Its new value is said while its trigger has the focus. */
-export function SelectInput<T extends string>({ value, options, onChange, placeholder = '—', className, ...aria }: SelectInputProps<T>) {
+export function SelectInput<T extends string>({ value, options, onChange, placeholder = '—', className, truncate = false, ...aria }: SelectInputProps<T>) {
   const current = options.find((option) => option.value === value);
-  const announce = useSelectAnnouncement(current ? (typeof current.label === 'string' ? current.label : (current.title ?? current.value)) : '');
+  const text = selectOptionText(current);
+  const announce = useSelectAnnouncement(text);
   const handoffRef = useEscapeHandoffRef();
   return (
     <BaseSelect.Root value={value} onValueChange={(next) => next !== null && onChange(next as T)}>
       <BaseSelect.Trigger
         {...announce}
         aria-label={aria['aria-label']}
+        title={truncate ? text || undefined : undefined}
         data-ui-field=""
         className={cn(INPUT_CLASS, 'flex items-center justify-between gap-1 text-left', className)}
       >
-        <BaseSelect.Value>
+        <BaseSelect.Value className={truncate ? 'min-w-0 truncate' : undefined}>
           {(current: T | null) => options.find((option) => option.value === current)?.label ?? <span className="text-fg-subtle">{placeholder}</span>}
         </BaseSelect.Value>
         <BaseSelect.Icon>

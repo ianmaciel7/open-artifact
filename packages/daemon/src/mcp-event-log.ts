@@ -131,7 +131,8 @@ export class EventLog {
     try {
       const text = readFileSync(file, 'utf8');
       if (text && !text.endsWith('\n')) tail = '\n';
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') throw error;
       /* removed meanwhile: appended to a new file, read as one with no header */
     }
     appendFileSync(file, tail + added.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
@@ -145,7 +146,9 @@ export class EventLog {
     let text: string;
     try {
       text = readFileSync(this.fileOf(key), 'utf8');
-    } catch {
+    } catch (error) {
+      // Unreadable is not missing: never rewrite a retained log on a read error.
+      if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') throw error;
       return null;
     }
     let epoch: string | null = null;

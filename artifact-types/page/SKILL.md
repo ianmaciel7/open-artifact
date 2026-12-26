@@ -77,6 +77,28 @@ you had to choose, say in one line what you chose and why.
    Fix what is visibly broken, in one pass, not a loop. Then tell the person in a line what you tried and what you
    could not.
 
+## Edit an existing Page incrementally
+
+- Read the current file manifest and only the relevant source files/regions (plus affected dependencies). Use stable
+  identifiers from the selection or comment; confirm the artifact, base hash and target before changing. Do not replace
+  all of index.html for a single text, color or component change. When using files publish, send only changed files,
+  use their exact if_match hashes and preserve unrelated bytes, data, comments, capabilities and history.
+- Explain the scope if shared styling, structure or JavaScript affects other regions. Never assume matching CSS
+  selector is unique. A local patch is not proof of a local rendered change; inspect and compare the same state.
+- The experimental #389 draft patch primitive is **not** a hosted MCP action or a replacement for publish. Only in a
+  separate authorized sandboxed preview may a supported, complete inert operation (leaf text/hex color on a stable
+  target) apply without reloading; reject unknown operations, scripts, ambiguous targets and stale versions.
+  The static preview host accepts only reviewed inert body fragments with explicit unique data-oa-edit-id targets; it refuses scripts, external assets, unsupported elements and ambiguous targets. It is not a live Page and is not wired to user or agent actions. Show applied/rejected/cancelled states. Draft confirmation/cancel must be explicit. Until a real draft capability is
+  advertised, do not call invented tools or claim hot updates: the existing Page publish/reload contract remains.
+- Document the actual scope and keep preview, committed version, history/Undo and user review distinct. Reuse
+  the domain-native actions for other artifact types. Measure first usable update and total completion separately;
+  preserve input, focus, scroll and reduced-motion behavior, report untested runtime/host cases.
+
+References: [Figma Make engineering](https://www.figma.com/blog/how-we-brought-code-to-the-figma-platform/),
+[Figma MCP selection context](https://developers.figma.com/docs/figma-mcp-server/trigger-specific-tools/),
+[Claude Artifacts](https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them),
+[Agentation AFS](https://www.agentation.com/schema). These support the workflow, not an assertion of identical implementation.
+
 ## Design it
 
 Nothing styles a page for you: what you leave undecided shows as a browser default. Before you write `index.html`,
@@ -169,6 +191,10 @@ What each capability does here, and what does not work on this computer, is in
 - `<root>/comments.json`: comment threads (`comments`); answer them with `ArtifactComments`.
 - `.artifact.json`, names starting with `.` or `_`, `db/`, `history/` and `comments.json` belong to Open Artifacts:
   never write them yourself.
+- `<root>/history/`: on this computer, each `Artifact publish` keeps a version of the page's files (never `db/`).
+  Asked to undo or go back: `open-artifacts history <root>` lists them, `open-artifacts history <root> show <n>
+  <path>` prints a file as version `n` left it, and `open-artifacts history <root> restore <n> [path…]` brings it back
+  as a new version. A hosted site keeps no versions of a page.
 
 ## Rules for the page
 

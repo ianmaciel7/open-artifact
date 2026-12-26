@@ -31,7 +31,7 @@ import { cloudAskLine } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
 import { clearDraft, leaveDraft, moveDraft, requestKey, takeDraft } from '../ask-draft.ts';
-import { DirectedChatError, chatRequest, defaultAlias, directedRoute, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, showsDirectedChat, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
+import { DirectedChatError, applyChatMention, chatRequest, defaultAlias, directedRoute, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, showsDirectedChat, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
 import { takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
@@ -41,7 +41,9 @@ import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices } from './
 
 type RosterOptions = {
   enabled: boolean;
-  members: ChatPerson[];
+  members: Array<ChatPerson & { wake?: string | false }>;
+  /** The routes by which the site can wake agents: only with one is the choice shown. */
+  wake_routes?: string[];
   candidates: Array<{ ref: string; label: string; created_at: string }>;
 };
 
@@ -74,6 +76,13 @@ function ChatParticipants({ artifactId, onChanged }: { artifactId: string; onCha
       {options.enabled ? <p>Adicionar uma conexão permite ler e responder somente às mensagens que ela receber neste artefato.</p> : null}
       {options.members.map((p) => <div key={p.id} className="flex items-center justify-between gap-2">
         <span>@{p.alias}</span>
+        {options.wake_routes?.length ? <label className="flex items-center gap-1">Avisar na hora
+          <select className="border border-line bg-surface p-1" value={p.wake || ''} disabled={busy}
+            onChange={(e) => void change('set_wake', { member_id: p.id, wake: e.target.value || false })}>
+            <option value="">Não avisar</option>
+            {options.wake_routes.map((route) => <option key={route} value={route}>{route === 'webhook' ? 'Pelo app conectado' : 'Pela tarefa do Claude na nuvem'}</option>)}
+          </select>
+        </label> : null}
         <Button size="sm" disabled={busy} onClick={() => void change('disable_member', { member_id: p.id })}>Remover @{p.alias}</Button>
       </div>)}
       {options.enabled ? <label className="block">Conexão autorizada
@@ -368,10 +377,11 @@ export function AskPane() {
     .sort((a, b) => Number(b.alias.toLowerCase() === prefix.toLowerCase()) - Number(a.alias.toLowerCase() === prefix.toLowerCase()))
     .slice(0, 8);
   function choosePerson(person: ChatPerson) {
-    const from = cursor - (prefix?.length ?? 0) - 1;
-    const next = text.slice(0, from) + '@' + person.alias + ' ' + text.slice(cursor);
-    setText(next); setMenu(false);
-    requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(from + person.alias.length + 2, from + person.alias.length + 2); });
+    if (prefix === null || draft.getState().text !== text) return;
+    const next = applyChatMention(text, cursor, person.alias);
+    if (!next) return;
+    setText(next.text); setMenu(false);
+    requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(next.caret, next.caret); });
   }
   function startReply(message: ChatMessage) {
     const person = roster?.participants.find((p) => p.id === message.sender_id);
