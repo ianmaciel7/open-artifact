@@ -168,10 +168,17 @@ export class SiteTasks {
 
   /** The names of the folders the rows are filed under, among those that still exist and are the owner's. */
   async #folders(owner: string, rows: readonly TaskDbRow[]): Promise<Map<string, string>> {
+    const needed = new Set(rows.map((row) => row.folder_id).filter((id): id is string => !!id));
     const names = new Map<string, string>();
-    for (const id of new Set(rows.map((row) => row.folder_id).filter((id): id is string => !!id))) {
-      const folder = await this.#ctx.catalog.getFolder(id);
-      if (folder && folder.ownerUser === owner) names.set(id, folder.name);
+    if (needed.size === 0) return names;
+    if (needed.size === 1) {
+      const [id] = needed;
+      const folder = await this.#ctx.catalog.getFolder(id!);
+      if (folder && folder.ownerUser === owner) names.set(folder.id, folder.name);
+      return names;
+    }
+    for (const folder of await this.#ctx.catalog.listFoldersOf(owner)) {
+      if (needed.has(folder.id)) names.set(folder.id, folder.name);
     }
     return names;
   }
@@ -217,9 +224,10 @@ export class SiteTasks {
 
   /**
    * A person's tasks: every one that is not closed, what waits for them first, then the newest closed ones. Without
-   * histories. `filter` narrows it (the agents' list). `utcOffsetMinutes`: where the person's day begins, for `feito_today`.
+   * histories unless `includeOpenHistory` asks for open tasks' histories in a single query. `filter` narrows it (the
+   * agents' list). `utcOffsetMinutes`: where the person's day begins, for `feito_today`.
    */
-  async list(asker: Actor, filter: { status?: SiteTaskStatus; folderId?: string; utcOffsetMinutes?: number } = {}): Promise<SiteTaskList> {
+  async list(asker: Actor, filter: { status?: SiteTaskStatus; folderId?: string; utcOffsetMinutes?: number; includeOpenHistory?: boolean } = {}): Promise<SiteTaskList> {
     const owner = ownerOf(asker);
     const open = await this.#db.all<TaskDbRow>("SELECT * FROM tasks WHERE owner_user = ? AND status <> 'feito' ORDER BY updated_at DESC, id", [owner]);
     const closed = await this.#db.all<TaskDbRow>("SELECT * FROM tasks WHERE owner_user = ? AND status = 'feito' ORDER BY closed_at DESC, id LIMIT ?", [owner, SITE_TASK_CLOSED_LISTED]);
@@ -232,7 +240,25 @@ export class SiteTasks {
       .filter((row) => (filter.status === undefined || row.status === filter.status) && (filter.folderId === undefined || row.folder_id === filter.folderId))
       .sort((a, b) => order[a.status]! - order[b.status]!);
     const folders = await this.#folders(owner, rows);
-    return { tasks: rows.map((row) => this.#view(row, folders, asker)), counts };
+    const historyByTask = new Map<string, EventDbRow[]>();
+    if (filter.includeOpenHistory && rows.some((row) => row.status !== 'feito')) {
+      const events = await this.#db.all<EventDbRow>(
+        `SELECT e.* FROM task_events e
+         INNER JOIN tasks t ON t.id = e.task_id
+         WHERE t.owner_user = ? AND t.status <> 'feito'
+         ORDER BY e.task_id, e.seq`,
+        [owner],
+      );
+      for (const event of events) {
+        const bucket = historyByTask.get(event.task_id);
+        if (bucket) bucket.push(event);
+        else historyByTask.set(event.task_id, [event]);
+      }
+    }
+    return {
+      tasks: rows.map((row) => this.#view(row, folders, asker, filter.includeOpenHistory && row.status !== 'feito' ? (historyByTask.get(row.id) ?? []) : undefined)),
+      counts,
+    };
   }
 
   // ---- Writing ------------------------------------------------------------------------------------------------------
@@ -276,9 +302,8 @@ export class SiteTasks {
     const before = await again();
     if (before) return { task: await this.#one(before, actor), created: false };
     const open = await this.#db.get<{ n: number }>("SELECT COUNT(*) AS n FROM tasks WHERE owner_user = ? AND status <> 'feito'", [owner]);
-    if (Number(open?.n ?? 0) >= SITE_TASK_OPEN_MAX) {
-      throw httpError('too_large', `There are already ${SITE_TASK_OPEN_MAX} tasks that are not closed: nothing was added.`, { status: 409, fix: 'Close some first: the owner checks or stops them on the Tarefas tab.' });
-    }
+    const tooMany = () => httpError('too_large', `There are already ${SITE_TASK_OPEN_MAX} tasks that are not closed: nothing was added.`, { status: 409, fix: 'Close some first: the owner checks or stops them on the Tarefas tab.' });
+    if (Number(open?.n ?? 0) >= SITE_TASK_OPEN_MAX) throw tooMany();
     const id = randomId('tsk', 12);
     const writeId = randomId('w', 9);
     const at = this.#ctx.now().toISOString();
@@ -287,8 +312,9 @@ export class SiteTasks {
       await this.#db.batch([
         {
           sql: `INSERT INTO tasks (id, owner_user, folder_id, title, detail, status, priority, due_on, reason, opened_kind, opened_label, opened_says, request_key, etag, write_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-          params: [id, owner, folderId, title, detail, status, priority, dueOn, actor.kind === 'owner' ? null : 'aprovar', actor.kind, actorLabel(actor), actorSays(actor), requestKey, writeId, at, at],
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?
+            WHERE (SELECT COUNT(*) FROM tasks WHERE owner_user = ? AND status <> 'feito') < ?`,
+          params: [id, owner, folderId, title, detail, status, priority, dueOn, actor.kind === 'owner' ? null : 'aprovar', actor.kind, actorLabel(actor), actorSays(actor), requestKey, writeId, at, at, owner, SITE_TASK_OPEN_MAX],
         },
         this.#event(id, writeId, actor, at, 'created', null, null, status),
       ]);
@@ -298,7 +324,13 @@ export class SiteTasks {
       if (raced) return { task: await this.#one(raced, actor), created: false };
       throw error;
     }
-    return { task: await this.read(actor, id), created: true };
+    const created = await this.#db.get<TaskDbRow>('SELECT * FROM tasks WHERE id = ? AND owner_user = ?', [id, owner]);
+    if (!created) {
+      const raced = await again();
+      if (raced) return { task: await this.#one(raced, actor), created: false };
+      throw tooMany();
+    }
+    return { task: await this.#one(created, actor), created: true };
   }
 
   /**
@@ -324,53 +356,88 @@ export class SiteTasks {
     return this.#one(after, actor);
   }
 
-  /** A comment: an entry, and the task's `updated_at`. Refused on a closed task and past {@link SITE_TASK_EVENTS_MAX}. */
-  async comment(actor: Actor, id: unknown, raw: unknown): Promise<SiteTask> {
+  /** A comment: an entry, and the task's `updated_at`. Refused on a closed task, on a stale `etag`, and past {@link SITE_TASK_EVENTS_MAX}. */
+  async comment(actor: Actor, id: unknown, raw: unknown, expectedEtag?: unknown): Promise<SiteTask> {
     const row = await this.#row(ownerOf(actor), id);
     const text = textOf(raw, 'text');
     if (row.status === 'feito') throw httpError('conflict', 'The task is closed: it takes no comment.', { status: 409, current: await this.#one(row, actor) });
+    if (expectedEtag !== undefined && Number(expectedEtag) !== Number(row.etag)) {
+      throw httpError('conflict', 'The task changed since the page read it: nothing was written.', { status: 409, current: await this.#one(row, actor) });
+    }
+    const tooMany = () => httpError('too_large', `The task already has ${SITE_TASK_EVENTS_MAX} history entries: it takes no more comments.`, { status: 409 });
     const count = await this.#db.get<{ n: number }>('SELECT COUNT(*) AS n FROM task_events WHERE task_id = ?', [row.id]);
-    if (Number(count?.n ?? 0) >= SITE_TASK_EVENTS_MAX) throw httpError('too_large', `The task already has ${SITE_TASK_EVENTS_MAX} history entries: it takes no more comments.`, { status: 409 });
+    if (Number(count?.n ?? 0) >= SITE_TASK_EVENTS_MAX) throw tooMany();
     const writeId = randomId('w', 9);
     const at = this.#ctx.now().toISOString();
+    const hasEtag = expectedEtag !== undefined;
+    const etagSql = hasEtag ? ' AND etag = ?' : '';
+    const etagValue = Number(expectedEtag);
+    const guardParams: SqlValue[] = hasEtag ? [row.id, row.owner_user, Number.isInteger(etagValue) ? etagValue : -1] : [row.id, row.owner_user];
     await this.#db.batch([
-      { sql: "UPDATE tasks SET updated_at = ?, write_id = ?, etag = etag + 1 WHERE id = ? AND owner_user = ? AND status <> 'feito'", params: [at, writeId, row.id, row.owner_user] },
+      {
+        sql: `UPDATE tasks SET updated_at = ?, write_id = ?, etag = etag + 1 WHERE id = ? AND owner_user = ? AND status <> 'feito'${etagSql} AND (SELECT COUNT(*) FROM task_events WHERE task_id = ?) < ?`,
+        params: [at, writeId, ...guardParams, row.id, SITE_TASK_EVENTS_MAX],
+      },
       this.#event(row.id, writeId, actor, at, 'comment', text, null, null),
     ]);
     const after = await this.#row(row.owner_user, row.id);
-    if (after.write_id !== writeId) throw httpError('conflict', 'The task changed meanwhile: the comment was not written.', { status: 409, current: await this.#one(after, actor) });
+    if (after.write_id !== writeId) {
+      const afterCount = await this.#db.get<{ n: number }>('SELECT COUNT(*) AS n FROM task_events WHERE task_id = ?', [row.id]);
+      if (Number(afterCount?.n ?? 0) >= SITE_TASK_EVENTS_MAX) throw tooMany();
+      throw httpError('conflict', 'The task changed meanwhile: the comment was not written.', { status: 409, current: await this.#one(after, actor) });
+    }
     return this.#one(after, actor);
   }
 
   /**
-   * Changes what a task says about itself (title, detail, priority, day): the state stays, and each mark that changes
-   * gets its own `changed` entry, so the history shows who rewrote what. A field left out stays. The owner and their
-   * agents have the same hand here; a closed task takes none.
+   * Changes what a task says about itself (title, detail, priority, day) atomically in one transaction: the state stays,
+   * and each mark that changes gets its own `changed` entry, so the history shows who rewrote what. A field left out
+   * stays. The owner and their agents have the same hand here; a closed task or one past {@link SITE_TASK_EVENTS_MAX}
+   * takes none.
    */
   async edit(actor: Actor, seen: TaskDbRow | unknown, input: { title?: unknown; detail?: unknown; priority?: unknown; dueOn?: unknown }): Promise<SiteTask> {
-    let row = typeof seen === 'object' && seen !== null ? (seen as TaskDbRow) : await this.#row(ownerOf(actor), seen);
+    const row = typeof seen === 'object' && seen !== null ? (seen as TaskDbRow) : await this.#row(ownerOf(actor), seen);
     if (row.status === 'feito') throw httpError('conflict', 'The task is closed: it takes no change.', { status: 409, current: await this.#one(row, actor) });
     const changes: [column: string, value: string | null][] = [];
     if (input.title !== undefined) changes.push(['title', textOf(input.title, 'title', SITE_TASK_TITLE_MAX).replace(/\s*\n\s*/g, ' ')]);
     if (input.detail !== undefined) changes.push(['detail', optionalText(input.detail, 'detail')]);
     if (input.priority !== undefined) changes.push(['priority', priorityOf(input.priority)]);
     if (input.dueOn !== undefined) changes.push(['due_on', dayOf(input.dueOn)]);
-    let task: SiteTask | undefined;
-    for (const [column, value] of changes) {
-      if ((row as unknown as Record<string, unknown>)[column] === value) continue;
-      // The old text of a title or a detail is not copied into the history: the entry says which one changed.
-      const text = column === 'title' || column === 'detail' ? column : `${column}=${value ?? ''}`;
-      task = await this.#move(row, actor, 'changed', row.status as SiteTaskStatus, { [column]: value }, text, {}, true);
-      row = await this.#row(row.owner_user, row.id);
+    const actual = changes.filter(([column, value]) => (row as unknown as Record<string, unknown>)[column] !== value);
+    if (actual.length === 0) return this.#one(row, actor);
+    const tooMany = () => httpError('too_large', `The task already has ${SITE_TASK_EVENTS_MAX} history entries: it takes no more changes.`, { status: 409 });
+    const count = await this.#db.get<{ n: number }>('SELECT COUNT(*) AS n FROM task_events WHERE task_id = ?', [row.id]);
+    if (Number(count?.n ?? 0) + actual.length > SITE_TASK_EVENTS_MAX) throw tooMany();
+    const writeId = randomId('w', 9);
+    const at = this.#ctx.now().toISOString();
+    const sets: Record<string, SqlValue> = { updated_at: at, write_id: writeId };
+    for (const [column, value] of actual) sets[column] = value;
+    const guards: Record<string, SqlValue> = { id: row.id, owner_user: row.owner_user, status: row.status, etag: Number(row.etag) };
+    await this.#db.batch([
+      {
+        sql: `UPDATE tasks SET ${Object.keys(sets).map((name) => `${name} = ?`).join(', ')}, etag = etag + 1 WHERE ${Object.keys(guards).map((name) => `${name} = ?`).join(' AND ')} AND (SELECT COUNT(*) FROM task_events WHERE task_id = ?) + ? <= ?`,
+        params: [...Object.values(sets), ...Object.values(guards), row.id, actual.length, SITE_TASK_EVENTS_MAX],
+      },
+      ...actual.map(([column, value]) => {
+        // The old text of a title or a detail is not copied into the history: the entry says which one changed.
+        const text = column === 'title' || column === 'detail' ? column : `${column}=${value ?? ''}`;
+        return this.#event(row.id, writeId, actor, at, 'changed', text, null, null);
+      }),
+    ]);
+    const after = await this.#row(row.owner_user, row.id);
+    if (after.write_id !== writeId) {
+      const afterCount = await this.#db.get<{ n: number }>('SELECT COUNT(*) AS n FROM task_events WHERE task_id = ?', [row.id]);
+      if (Number(afterCount?.n ?? 0) + actual.length > SITE_TASK_EVENTS_MAX) throw tooMany();
+      throw httpError('conflict', 'The task changed meanwhile: nothing was written.', { status: 409, current: await this.#one(after, actor), fix: 'Read the task in current, and act on it as it is now.' });
     }
-    return task ?? this.#one(row, actor);
+    return this.#one(after, actor);
   }
 
   /** What the owner does from their page ({@link siteTaskOwnerMay} says which action fits which state). */
   async ownerAct(person: UserPrincipal, input: { id: unknown; action: unknown; text?: unknown; etag?: unknown; title?: unknown; detail?: unknown; priority?: unknown; dueOn?: unknown }): Promise<SiteTask> {
     const actor: Actor = { kind: 'owner', person };
     const action = input.action as SiteTaskOwnerAction;
-    if (action === 'comment') return this.comment(actor, input.id, input.text);
+    if (action === 'comment') return this.comment(actor, input.id, input.text, input.etag);
     const row = await this.#row(person.id, input.id);
     const now = { status: row.status as SiteTaskStatus, ...(row.reason ? { reason: row.reason as SiteTaskReason } : {}) };
     const stale = input.etag !== undefined && Number(input.etag) !== Number(row.etag);

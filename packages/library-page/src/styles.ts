@@ -346,7 +346,8 @@ a.oa-crumb-link{box-sizing:border-box;text-decoration:none}
 .oa-access-badge{flex:none;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:10px;background:var(--oa-page-hover-bg);color:var(--oa-page-text-tertiary);font-size:12px;line-height:20px;white-space:nowrap}
 .oa-field-label{display:block;margin:14px 0 6px;color:var(--oa-page-text-secondary);font-size:13px;font-weight:500;line-height:18px}
 .oa-dialog h2+.oa-field-label{margin-top:0}
-.oa-dialog .oa-field-error{margin-top:6px;color:var(--oa-page-danger);font-size:13px;line-height:18px}
+.oa-dialog .oa-field-error,.oa-tasks>.oa-field-error{margin-top:6px;color:var(--oa-page-danger);font-size:13px;line-height:18px}
+.oa-tasks>.oa-field-error{margin:0}
 .oa-move-box{box-sizing:border-box;max-height:240px;margin-top:8px;padding:4px;overflow:auto;border:1px solid var(--oa-page-border);border-radius:10px}
 .oa-move-option{display:flex;align-items:center;gap:10px;min-height:32px;padding:4px 10px 4px calc(10px + var(--oa-level,0) * 14px);border-radius:8px;cursor:pointer}
 .oa-move-option:hover,.oa-move-option[data-active=true]{background:var(--oa-page-hover-bg)}

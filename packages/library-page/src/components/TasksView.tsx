@@ -7,13 +7,16 @@
  * who has it. Opening one shows the request, the result, the marks the person may change (the same ones an agent may),
  * what they can do to it in its state, and its history with a box to comment.
  */
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { SITE_TASK_PRIORITIES, SITE_TASK_STATUSES, SITE_TASK_TITLE_MAX, siteTaskOwnerMay, type SiteTask, type SiteTaskEvent, type SiteTaskList, type SiteTaskOwnerAction, type SiteTaskPriority, type SiteTaskStatus } from '@openartifactsai/protocol';
 import type { TasksApi } from '../api.ts';
 import { usePageEnv } from '../env.tsx';
 import type { Key, Translate } from '../i18n.ts';
+import { actorName, createTaskListGuard, holderName, mergeTaskView } from '../tasks-view.ts';
 import { since, useNow } from '../time.ts';
 import { Dialog } from './Dialog.tsx';
+
+export { actorName, createTaskListGuard, holderName, mergeTaskView };
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -35,9 +38,6 @@ function PriorityMark({ priority, t }: { priority?: SiteTaskPriority; t: Transla
     </span>
   );
 }
-
-/** Who has a task, as the row says it: the agent's own name first, the connection's otherwise. */
-const holderName = (task: SiteTask): string => task.holder?.says || task.holder?.name || '';
 
 /** A day (`2026-12-30`) in the page's words. */
 function dayWords(day: string, t: Translate): string {
@@ -74,14 +74,25 @@ function TaskDialog({ task, api, onChange, onClose, returnFocus }: { task: SiteT
   const [error, setError] = useState('');
   const [comment, setComment] = useState('');
   const [full, setFull] = useState<SiteTask>(task);
-  useEffect(() => setFull(task), [task]);
-  // A closed task comes off the list without its history: read it once.
   useEffect(() => {
-    if (task.history !== undefined) return;
+    setFull((current) => mergeTaskView(current, task));
+  }, [task]);
+  // A closed task comes off the list without its history: read it once per task version.
+  const needsHistory = full.history === undefined;
+  useEffect(() => {
+    if (!needsHistory) return;
     let active = true;
-    void api.read(task.id).then((read) => { if (active) setFull(read); }).catch(() => undefined);
+    const targetId = task.id;
+    const targetEtag = task.etag;
+    void api.read(targetId).then((read) => {
+      if (!active) return;
+      setFull((current) => {
+        if (current.id !== targetId || read.etag < targetEtag) return current;
+        return mergeTaskView(current, read);
+      });
+    }).catch(() => undefined);
     return () => { active = false; };
-  }, [api, task.id, task.history]);
+  }, [api, needsHistory, task.id, task.etag]);
 
   const run = async (body: Parameters<TasksApi['act']>[0]): Promise<boolean> => {
     setBusy(true);
@@ -126,7 +137,7 @@ function TaskDialog({ task, api, onChange, onClose, returnFocus }: { task: SiteT
           <dt><label htmlFor="oa-task-due">{t('tasks.prop.due')}</label></dt>
           <dd><input id="oa-task-due" type="date" value={full.due_on ?? ''} disabled={!open || busy} onChange={(event) => void run({ id: full.id, action: 'set', due_on: event.target.value || null })} /></dd>
           <dt>{t('tasks.prop.opened')}</dt>
-          <dd>{full.opened_by.says || full.opened_by.name}</dd>
+          <dd>{actorName(full.opened_by)}</dd>
           <dt>{t('tasks.prop.folder')}</dt>
           <dd>{full.folder?.name ?? t('tasks.folder.none')}</dd>
         </dl>
@@ -151,7 +162,7 @@ function TaskDialog({ task, api, onChange, onClose, returnFocus }: { task: SiteT
         <ol className="oa-task-history">
           {(full.history ?? []).map((entry) => (
             <li key={entry.seq} data-type={entry.type}>
-              <span className="oa-task-who">{entry.by.says || entry.by.name}</span>
+              <span className="oa-task-who">{actorName(entry.by)}</span>
               <span className="oa-task-entry">{entryWords(entry, t)}</span>
               <time dateTime={entry.at}>{since(entry.at, now, t)}</time>
             </li>
@@ -178,9 +189,21 @@ export function TasksView({ api }: { api: TasksApi }) {
   const [busy, setBusy] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const listGuard = useRef(createTaskListGuard());
 
   const load = useCallback(() => {
-    api.list().then((answer) => { setList(answer); setError(''); }).catch((failure: unknown) => setError(message(failure)));
+    const seq = listGuard.current.next();
+    api.list().then(
+      (answer) => {
+        if (!listGuard.current.isCurrent(seq)) return;
+        setList(answer);
+        setError('');
+      },
+      (failure: unknown) => {
+        if (!listGuard.current.isCurrent(seq)) return;
+        setError(message(failure));
+      },
+    );
   }, [api]);
   useEffect(() => {
     load();
@@ -188,7 +211,11 @@ export function TasksView({ api }: { api: TasksApi }) {
     const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30_000);
     const seen = () => { if (document.visibilityState === 'visible') load(); };
     document.addEventListener('visibilitychange', seen);
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', seen); };
+    return () => {
+      listGuard.current.invalidate();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', seen);
+    };
   }, [load]);
 
   const put = useCallback((task: SiteTask) => {
@@ -236,7 +263,7 @@ export function TasksView({ api }: { api: TasksApi }) {
           )}
         </section>
       ))}
-      {opened && <TaskDialog task={opened} api={api} onChange={put} onClose={() => setOpenId(null)} returnFocus={opener} />}
+      {opened && <TaskDialog key={opened.id} task={opened} api={api} onChange={put} onClose={() => setOpenId(null)} returnFocus={opener} />}
     </section>
   );
 }

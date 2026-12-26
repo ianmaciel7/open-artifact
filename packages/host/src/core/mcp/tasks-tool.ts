@@ -6,7 +6,7 @@
  * | --- | --- | --- |
  * | `list`, `read` | `artifacts.read` | The person's tasks; one task with its history |
  * | `start` | `artifacts.write` | Opens a task that waits for the person's go-ahead |
- * | `take`, `comment`, `finish`, `release` | `artifacts.write` | Takes a queued task, says something on one, hands it back to be checked, gives it up |
+ * | `take`, `comment`, `edit`, `finish`, `release` | `artifacts.write` | Takes a queued task, says something on one, rewrites an open one, hands it back to be checked, gives it up |
  *
  * No action here allows a task, closes one as done, or stops one: those are the person's, in their browser.
  */
@@ -25,7 +25,7 @@ export const artifactTasksTool = {
   description:
     'The tasks your user keeps on this site: what they asked for, who is on it, and what waits for them. Work through a task: before you change anything for a request, take its task (or start one), say on it why you do what you do, and finish it with what you did. ' +
     'list {status?, folder_id?}: their tasks, what waits for them first; status is voce (waits for your user), fazendo (an agent has it), fila (queued, free to take) or feito (closed). read {task}: one task with its whole history. ' +
-    'start {title, detail?, folder_id?, priority?, due_on?, request_key?}: open a task of your own; it waits for your user\'s go-ahead (voce, aprovar) and you do not work on it until it is queued and you took it: tell your user it waits for them. request_key (8 to 128 characters) makes a retry answer with the same task. ' +
+    'start {title, detail?, folder_id?, priority?, due_on?, request_key?}: open a task of your own; it waits for your user\'s go-ahead (voce, aprovar) and you do not work on it until it is queued and you took it: tell your user it waits for them. request_key (8 to 128 letters, digits, or . _ : -) makes a retry answer with the same task. ' +
     'take {task}: take a queued task; it is fazendo and yours. If another connection took it first, the call is refused with the task as it is: pick another. ' +
     'comment {task, text}: a question, a finding, or why; other agents and your user read it there. Say only what the history does not: the site records each change of state by itself. ' +
     'edit {task, title?, detail?, priority?, due_on?}: rewrite what an open task says about itself; what you leave out stays, and null clears a priority, a day or a detail. Your user has the same hand on their page, and the history shows who changed what. ' +
@@ -71,8 +71,8 @@ const ALLOWED: Record<string, readonly string[]> = {
 
 /** Runs one `ArtifactTasks` call for `agent`. The caller has checked nothing: the scope is checked here. */
 export async function artifactTasks(ctx: BaseCtx, agent: AgentPrincipal, args: Record<string, unknown>): Promise<ToolCallResult> {
-  const action = String(args.action);
-  const allowed = ALLOWED[action];
+  const action = typeof args.action === 'string' ? args.action : '';
+  const allowed = Object.hasOwn(ALLOWED, action) ? ALLOWED[action] : undefined;
   if (!allowed) throw httpError('invalid_argument', `action is one of ${SITE_TASK_AGENT_ACTIONS.join(', ')}.`);
   for (const [key, value] of Object.entries(args)) {
     if (value !== undefined && key !== 'action' && !allowed.includes(key)) throw httpError('invalid_argument', `${key} is not supported for ${action}.`);
