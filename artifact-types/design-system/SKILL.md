@@ -16,6 +16,8 @@ A design system is a folder, `<root>`, that keeps its content in ITS OWN FILES u
 images are files under `project/assets/` or uploads (`<root>/_blobs/`) named by the index. The page reads those files
 and saves the user's edits back into them; a file you write shows on the page within a second.
 
+The Files view treats project `.csv` and `.tsv` files (case-insensitive) as plain text, not as spreadsheets; it preserves the usual edit permissions.
+
 **Write only under `<root>/project/`**: a file elsewhere never shows. `<root>/_blobs/` (uploads), `<root>/_agent/`
 (requests from the page) and `<root>/.artifact.json` belong to the local server: never write inside them. (A file
 you draft only to upload it sits in `<root>/src/`: Creating, step 2.)
