@@ -22,7 +22,11 @@ export function stashFresh(at: number, now: number): boolean {
  * that is missing or threw on the read (`unavailable`), which says nothing about
  * what is stored.
  */
-export type StoredJsonRead<T> = { kind: 'value'; value: T } | { kind: 'absent' } | { kind: 'invalid' } | { kind: 'unavailable' };
+export type StoredJsonRead<T> =
+  | { kind: 'value'; value: T; raw?: string }
+  | { kind: 'absent' }
+  | { kind: 'invalid'; raw?: string }
+  | { kind: 'unavailable' };
 
 /** A stored JSON value under one key, every access guarded. */
 export interface StoredJson<T> {
@@ -32,8 +36,8 @@ export interface StoredJson<T> {
   readResult(): StoredJsonRead<T>;
   /** Writes `value`; `null` clears. `false`: storage is missing, full or blocked, so nothing changed there. */
   write(value: T | null): boolean;
-  /** `false`: storage is missing or blocked. */
-  clear(): boolean;
+  /** `false`: storage is missing, blocked, or (with `expectedRaw`) no longer held that value. */
+  clear(expectedRaw?: string): boolean;
 }
 
 /**
@@ -42,10 +46,11 @@ export interface StoredJson<T> {
  * missing, full or blocked reads as empty and ignores writes.
  */
 export function storedJson<T>(key: string, parse: (value: unknown) => T | null, storage: () => Storage | undefined = () => globalThis.localStorage): StoredJson<T> {
-  const clear = (): boolean => {
+  const clear = (expectedRaw?: string): boolean => {
     try {
       const device = storage();
       if (!device) return false;
+      if (expectedRaw !== undefined && device.getItem(key) !== expectedRaw) return false;
       device.removeItem(key);
       return true;
     } catch {
@@ -67,9 +72,9 @@ export function storedJson<T>(key: string, parse: (value: unknown) => T | null, 
     if (raw === null) return { kind: 'absent' };
     try {
       const value = raw ? parse(JSON.parse(raw)) : null;
-      return value === null ? { kind: 'invalid' } : { kind: 'value', value };
+      return value === null ? { kind: 'invalid', raw } : { kind: 'value', value, raw };
     } catch {
-      return { kind: 'invalid' };
+      return { kind: 'invalid', raw };
     }
   };
   return {

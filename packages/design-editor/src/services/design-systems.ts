@@ -14,11 +14,11 @@
 
 import { useMemo, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
-import { createSystemsLoader, systemChoiceMemory, type SystemChoice } from '@openartifactsai/editor-kit';
+import { createSystemsLoader, systemChoiceKey, systemChoiceMemory, type SystemChoice } from '@openartifactsai/editor-kit';
 import type { DesignSystemRecord } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { DS_DIR, conflictingTokens, installedRecords, swatchValue, systemFromTokens, type InstalledSystem, type SystemColor, type SystemTextStyle } from '../lib/design-systems.ts';
-import { installedNamespaces, systemChoiceSource, type SystemChoiceState } from '../lib/system-choice.ts';
+import { liveSystemList, systemChoiceSource, type SystemChoiceState } from '../lib/system-choice.ts';
 import { session } from './session.ts';
 
 export * from '../lib/design-systems.ts';
@@ -74,9 +74,35 @@ const loader = createSystemsLoader<DesignSystemRecord, InstalledSystem>({
   loaded: ({ systems, missing }) => useDesignSystems.setState({ systems, missing, loaded: true }),
 });
 
+let watching = false;
+
 /** Loads the installed systems and keeps them current (`createSystemsLoader`, `@openartifactsai/editor-kit`). Call once the canvas is loaded. */
 export function startDesignSystems(): void {
   loader.start();
+  if (watching) return;
+  watching = true;
+  // Drop a pick whose system left canvas.json even while the Theme tab is closed.
+  let previous = useDocument.getState().canvas.designSystems;
+  useDocument.subscribe((state) => {
+    if (state.canvas.designSystems === previous) return;
+    previous = state.canvas.designSystems;
+    if (!state.canvasError) currentSystemChoice();
+  });
+  // Refresh the Theme tab when another tab changes or clears this artifact's pick.
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (event) => {
+      const doc = useDocument.getState();
+      if (doc.status !== 'ready' || doc.canvasError) return;
+      try {
+        if (event.storageArea && event.storageArea !== window.localStorage) return;
+      } catch {
+        return;
+      }
+      const key = systemChoiceKey(session().artifact.id);
+      if (event.key !== key && event.key !== null) return;
+      choices.sync(session().artifact.id, installedNow());
+    });
+  }
 }
 
 /** The address of an installed copy's README (shown read-only in the Theme tab). */
@@ -89,19 +115,26 @@ export const readmePath = (namespace: string): string => `${DS_DIR}${namespace}/
 // One pick per artifact, shared by the Theme tab and what is sent to the agent: storage only tries to keep it.
 const choices = systemChoiceSource((artifactId) => systemChoiceMemory(artifactId));
 
-const installedNow = (): string[] => {
+const liveRecords = (): DesignSystemRecord[] => installedRecords(useDocument.getState().canvas.designSystems);
+
+const installedNow = (): string[] => liveRecords().map((record) => record.namespace);
+
+/** The installed systems and missing namespaces, reconciled against live `canvas.designSystems`. */
+export function liveDesignSystems(): { systems: InstalledSystem[]; missing: string[] } {
   const { systems, missing } = useDesignSystems.getState();
-  return installedNamespaces(systems, missing);
-};
+  return liveSystemList(liveRecords(), systems, missing);
+}
 
 /**
- * This artifact's pick, checked against the systems installed now (a pick
+ * This artifact's pick, checked against the live systems in `canvas.json` (a pick
  * whose system is no longer installed is dropped). `null`: no pick, or the
- * systems are not read yet (nothing is dropped before they are). The Theme tab
- * is told of any change, so it shows what this returns.
+ * document is not ready yet or `canvas.json` could not be parsed (nothing is
+ * dropped before it is). The Theme tab is told of any change, so it shows what
+ * this returns.
  */
 export function currentSystemChoice(): SystemChoice | null {
-  if (!useDesignSystems.getState().loaded) return null;
+  const doc = useDocument.getState();
+  if ((doc.status !== 'ready' && !useDesignSystems.getState().loaded) || doc.canvasError) return null;
   return choices.current(session().artifact.id, installedNow());
 }
 

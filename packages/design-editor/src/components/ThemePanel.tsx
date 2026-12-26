@@ -23,8 +23,8 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { styleSelection } from '../services/commands.ts';
-import { confirmationStands, conflictingTokens, copyStatusLine, copyStatusView, currentSystemChoice, latestRequest, pickSystemChoice, readmePath, swatchValue, syncConfirmation, systemStylePatch, useDesignSystems, useSystemChoice, type CopyStatusError, type InstalledSystem } from '../services/design-systems.ts';
-import { choiceFromValue, choiceValue, systemChoiceOptions } from '../lib/system-choice.ts';
+import { confirmationStands, conflictingTokens, copyStatusLine, copyStatusView, currentSystemChoice, installedRecords, latestRequest, pickSystemChoice, readmePath, swatchValue, syncConfirmation, systemStylePatch, useDesignSystems, useSystemChoice, type CopyStatusError, type InstalledSystem } from '../services/design-systems.ts';
+import { choiceFromValue, choiceValue, liveSystemList, systemChoiceOptions } from '../lib/system-choice.ts';
 import { session } from '../services/session.ts';
 import { announce } from '../services/announce.ts';
 import { PButton, PNote, PRow, PSection, PSegments, PSelect } from './fields.tsx';
@@ -318,15 +318,33 @@ export function ThemePanel() {
   const [target, setTarget] = useState<Target>('fill');
   const [readme, setReadme] = useState<InstalledSystem | null>(null);
   const conflicting = useMemo(() => conflictingTokens(systems), [systems]);
+  const docRecords = useDocument((s) => s.canvas.designSystems);
+  const liveRecords = useMemo(() => installedRecords(docRecords), [docRecords]);
+  const liveNamespaces = useMemo(() => new Set(liveRecords.map((record) => record.namespace)), [liveRecords]);
+  const { systems: pickerSystems, missing: pickerMissing } = useMemo(
+    () => liveSystemList(liveRecords, systems, missing),
+    [liveRecords, systems, missing],
+  );
+  const shownSystems = useMemo(() => {
+    const byNamespace = new Map(liveRecords.map((record) => [record.namespace, record]));
+    return systems.flatMap((system) => {
+      const record = byNamespace.get(system.namespace);
+      if (!record) return [];
+      const title = record.title || system.title;
+      return [title === system.title ? system : { ...system, title }];
+    });
+  }, [liveRecords, systems]);
+  const shownMissing = useMemo(() => missing.filter((ns) => liveNamespaces.has(ns)), [missing, liveNamespaces]);
+  const hasInstalled = pickerSystems.length > 0 || pickerMissing.length > 0;
   // Read the agent's pick again whenever what is installed changes: a pick whose system went is dropped. It is read
   // here, not in the picker, because the picker is gone once the last system is removed and would never drop it.
-  useEffect(() => void currentSystemChoice(), [systems, missing, loaded]);
+  useEffect(() => void currentSystemChoice(), [liveRecords, loaded]);
 
   if (!loaded) return <PNote className="py-3">Reading design systems…</PNote>;
 
   return (
     <div className="flex min-w-0 flex-col">
-      {systems.length ? (
+      {shownSystems.length ? (
         <PSection title="Apply colors to">
           <PRow label="Target">
             <PSegments
@@ -342,7 +360,7 @@ export function ThemePanel() {
           </PRow>
           <PNote className="py-0.5">Select elements on an artboard, then pick a color or a text style.</PNote>
         </PSection>
-      ) : (
+      ) : !hasInstalled ? (
         <PSection title="Design systems">
           <PNote className="py-1">No design system is installed on this canvas. Installed systems offer their colors and text styles here and in the properties panel.</PNote>
           {agent.available && !readOnly ? (
@@ -353,12 +371,12 @@ export function ThemePanel() {
             </div>
           ) : null}
         </PSection>
-      )}
-      {systems.length || missing.length ? <AgentSystemPicker systems={systems} missing={missing} /> : null}
-      {systems.map((system) => (
+      ) : null}
+      {hasInstalled ? <AgentSystemPicker systems={pickerSystems} missing={pickerMissing} /> : null}
+      {shownSystems.map((system) => (
         <SystemCard key={system.namespace} system={system} target={target} conflicting={conflicting} onReadme={() => setReadme(system)} />
       ))}
-      {missing.length ? <PNote className="py-2">{missing.map((ns) => `ds/${ns}`).join(', ')}: listed in canvas.json, but its tokens.json is missing or unreadable.</PNote> : null}
+      {shownMissing.length ? <PNote className="py-2">{shownMissing.map((ns) => `ds/${ns}`).join(', ')}: listed in canvas.json, but its tokens.json is missing or unreadable.</PNote> : null}
       <ReadmeDialog system={readme} onClose={() => setReadme(null)} />
     </div>
   );

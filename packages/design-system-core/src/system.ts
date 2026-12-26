@@ -906,12 +906,14 @@ export function listAssets(index: SystemIndex, paths: Iterable<string>): { name:
   return order.map((name) => {
     const items = groups.get(name)!;
     const metadata = index.assetGroups[assetGroupKey(index.assetGroups, name)];
-    // Each name's first place in the tile order, read once rather than per comparison.
-    const place = new Map<string, number>();
-    (metadata?.order ?? []).forEach((entry, i) => {
-      if (!place.has(entry)) place.set(entry, i);
-    });
-    items.sort((a, b) => (place.get(a.name) ?? Infinity) - (place.get(b.name) ?? Infinity) || a.name.localeCompare(b.name));
+    if (items.length > 1) {
+      // Each name's first place in the tile order, read once rather than per comparison.
+      const place = new Map<string, number>();
+      (metadata?.order ?? []).forEach((entry, i) => {
+        if (!place.has(entry)) place.set(entry, i);
+      });
+      items.sort((a, b) => (place.get(a.name) ?? Infinity) - (place.get(b.name) ?? Infinity) || a.name.localeCompare(b.name));
+    }
     return { name, tile: isAssetTileSize(metadata?.tile) ? metadata.tile : 'm', items };
   });
 }

@@ -21,7 +21,7 @@ import { visibleBoards } from './viewport.ts';
 import { errorsKey, fixRequest, type BoardProblem } from '../lib/board-errors.ts';
 import { designSelectionSnapshot } from '../lib/selection-snapshot.ts';
 import { preferredSystemParts } from '../lib/system-choice.ts';
-import { currentSystemChoice, useDesignSystems } from './design-systems.ts';
+import { currentSystemChoice, liveDesignSystems } from './design-systems.ts';
 import { elementGroupsOf, selectedBoardsOf } from '../lib/selection.ts';
 
 /** Live agent status. */
@@ -150,7 +150,7 @@ export async function sendToAgent(message: string): Promise<AgentSendResult | nu
     parts.push(`Selected artboards: ${context.selectedArtboards.join(', ')}`);
   }
   // The design system the viewer picked in the Theme tab, if any: it only tells the agent which one to use.
-  const { systems, missing } = useDesignSystems.getState();
+  const { systems, missing } = liveDesignSystems();
   parts.push(...preferredSystemParts(currentSystemChoice(), systems, missing));
   try {
     const result = await agent.send({

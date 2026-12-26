@@ -15,11 +15,12 @@
  * fails (storage blocked for a moment) never drops the key, so the choice is
  * back once storage reads again.
  *
- * Each memory also holds the current choice for the page (storage is only an
- * attempt to keep it for the next visit): once a choice is read or written,
- * that is what every later read returns, even where storage refused the write,
- * so whatever shows the choice and whatever sends it always agree. A read that
- * failed holds nothing, so the stored choice is read once storage recovers.
+ * Each memory holds an unpersisted choice when storage refuses a write, so the
+ * page keeps showing and sending what the user picked until the page closes.
+ * Persisted reads re-check `localStorage` and compare-and-clear against the raw
+ * value just read, so a stale tab or an unpersisted pick never wipes a newer
+ * pick written in another tab. A read that fails holds nothing new and never
+ * drops the key, so the stored choice is read once storage recovers.
  * Pure (no DOM).
  */
 
@@ -53,8 +54,9 @@ export interface SystemChoiceMemory {
    * `designSystems` records, including a copy that failed to read, so a copy
    * that is being fixed keeps its choice). Call it once those records are
    * loaded. `null`: nothing chosen, or the chosen system is no longer installed
-   * or the stored value is not a choice (its key is then dropped), or storage
-   * cannot be read (its key is kept); the default applies.
+   * or the stored value is not a choice (its key is then dropped only if it
+   * still holds that raw value), or storage cannot be read (its key is kept);
+   * the default applies.
    */
   read(installed: readonly string[]): SystemChoice | null;
   /**
@@ -62,6 +64,11 @@ export interface SystemChoiceMemory {
    * `false`: storage did not take it, so it holds only until the page closes.
    */
   write(choice: SystemChoice | null): boolean;
+  /**
+   * Drops any unpersisted local pick so the next read adopts what storage now
+   * holds (for example after a `storage` event from another tab).
+   */
+  sync?(): void;
 }
 
 /** The remembered choice of the artifact `artifactId` on this device. */
@@ -69,31 +76,58 @@ export function systemChoiceMemory(artifactId: string, storage: () => Storage | 
   const stored = storedJson(systemChoiceKey(artifactId), parseSystemChoice, storage);
   // The current choice for this page, once known (read from storage, or written); `undefined`: not known yet.
   let held: SystemChoice | null | undefined;
-  const fromStorage = (): SystemChoice | null | undefined => {
+  // True only when the last write() on this page failed to persist to storage.
+  let unpersisted = false;
+  const isInstalled = (choice: SystemChoice | null, installed: readonly string[]): boolean =>
+    !choice || choice.kind === 'none' || installed.includes(choice.namespace);
+  const readFromStorage = (installed: readonly string[]): SystemChoice | null => {
     const result = stored.readResult();
-    // Storage that cannot be read right now: the default applies, nothing is held and the key stays as it is,
-    // so a choice behind a read that failed for a moment comes back once storage reads again.
-    if (result.kind === 'unavailable') return undefined;
-    if (result.kind === 'absent') return null;
-    if (result.kind === 'value') return result.value;
-    // A value that is not a choice goes, so it cannot come back later.
-    stored.clear();
-    return null;
+    if (result.kind === 'unavailable') {
+      // Storage cannot be read right now: keep a previously known valid choice in memory,
+      // drop one whose system is gone locally, and never touch the stored key.
+      if (held !== undefined && !isInstalled(held, installed)) held = undefined;
+      return held ?? null;
+    }
+    if (result.kind === 'absent') {
+      held = null;
+      return null;
+    }
+    if (result.kind === 'invalid') {
+      // A value that is not a choice goes (if unchanged), so it cannot come back later.
+      stored.clear(result.raw);
+      held = null;
+      return null;
+    }
+    if (!isInstalled(result.value, installed)) {
+      // Drop only the stale raw value we just read, never a newer pick from another tab.
+      stored.clear(result.raw);
+      held = null;
+      return null;
+    }
+    held = result.value;
+    return result.value;
   };
   return {
     read(installed) {
-      if (held === undefined) held = fromStorage();
-      if (held === undefined) return null;
-      // A choice that names a system no longer installed goes, from the page and from storage, so it cannot come back.
-      if (held && held.kind === 'system' && !installed.includes(held.namespace)) {
-        held = null;
-        stored.clear();
+      if (unpersisted) {
+        // Keep the unpersisted pick while it is valid; if its system went, drop it locally
+        // without clearing storage and re-read whatever storage actually holds.
+        if (isInstalled(held ?? null, installed)) return held ?? null;
+        held = undefined;
+        unpersisted = false;
       }
-      return held;
+      return readFromStorage(installed);
     },
     write(choice) {
-      held = choice ? parseSystemChoice(choice) : null;
-      return stored.write(held);
+      const next = choice ? parseSystemChoice(choice) : null;
+      const saved = stored.write(next);
+      held = next;
+      unpersisted = !saved;
+      return saved;
+    },
+    sync() {
+      unpersisted = false;
+      held = undefined;
     },
   };
 }

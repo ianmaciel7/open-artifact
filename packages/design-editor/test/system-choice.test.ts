@@ -2,10 +2,12 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import type { DesignSystemRecord } from '@openartifactsai/design-core';
 import { systemChoiceKey, systemChoiceMemory } from '@openartifactsai/editor-kit';
 import type { InstalledSystem } from '../src/lib/design-systems.ts';
-import { swatchesOf } from '../src/services/design-systems.ts';
-import { choiceFromValue, choiceValue, installedNamespaces, preferredSystemParts, systemChoiceOptions, systemChoiceSource } from '../src/lib/system-choice.ts';
+import { liveDesignSystems, swatchesOf, useDesignSystems } from '../src/services/design-systems.ts';
+import { useDocument } from '../src/state/document.ts';
+import { choiceFromValue, choiceValue, installedNamespaces, liveSystemList, preferredSystemParts, systemChoiceOptions, systemChoiceSource } from '../src/lib/system-choice.ts';
 
 function system(namespace: string, title: string): InstalledSystem {
   return { namespace, title, artifact: '', version: null, copiedAt: '', colors: [{ name: `${namespace}-ink`, value: '#111111' }], looks: [], styles: [], families: [], spacing: [], radius: [] };
@@ -169,5 +171,104 @@ describe('the picker and the agent share one pick', () => {
     assert.equal(shown(source, 'art-2'), 'default');
     assert.equal(shown(source, 'art-1'), 'ds:acme');
     assert.deepEqual(source.current('art-1', installed), { kind: 'system', namespace: 'acme' });
+  });
+
+  it('clears unsaved when a stale unpersisted pick is dropped back to default or synced from another tab', () => {
+    const storage = flakyStorage();
+    const source = systemChoiceSource((id) => systemChoiceMemory(id, () => storage));
+    storage.failWrites = true;
+    assert.equal(source.pick('art-1', ['acme', 'brand'], { kind: 'system', namespace: 'acme' }), false);
+    assert.equal(source.getState('art-1').unsaved, true);
+    assert.equal(shown(source, 'art-1'), 'ds:acme');
+    // acme is removed: the stale unpersisted pick drops and unsaved clears.
+    assert.equal(source.current('art-1', ['brand']), null);
+    assert.equal(shown(source, 'art-1'), 'default');
+    assert.equal(source.getState('art-1').unsaved, false);
+
+    // Another tab writes brand while this tab has an unpersisted pick: sync() adopts brand and clears unsaved.
+    assert.equal(source.pick('art-1', ['acme', 'brand'], { kind: 'none' }), false);
+    assert.equal(source.getState('art-1').unsaved, true);
+    storage.failWrites = false;
+    systemChoiceMemory('art-1', () => storage).write({ kind: 'system', namespace: 'brand' });
+    assert.deepEqual(source.sync('art-1', ['acme', 'brand']), { kind: 'system', namespace: 'brand' });
+    assert.equal(shown(source, 'art-1'), 'ds:brand');
+    assert.equal(source.getState('art-1').unsaved, false);
+  });
+});
+
+describe('live canvas.designSystems reconciliation during async reload', () => {
+  const rec = (namespace: string, title: string, version: string | null = 'v1'): DesignSystemRecord => ({
+    namespace,
+    title,
+    artifact: 'oa://ds/1',
+    version,
+    copiedAt: '2026-12-01T00:00:00Z',
+  });
+
+  it('uses the new record title immediately on same-folder rename while reload is in flight', () => {
+    const loaded: InstalledSystem = { ...system('acme', 'Acme v1'), artifact: 'oa://ds/1', version: 'v1', copiedAt: '2026-12-01T00:00:00Z' };
+    const live = liveSystemList([rec('acme', 'Acme Renamed', 'v2')], [loaded], []);
+    assert.equal(live.missing.length, 0);
+    assert.equal(live.systems[0]?.title, 'Acme Renamed');
+    assert.equal(live.systems[0]?.version, 'v2');
+    assert.deepEqual(
+      systemChoiceOptions(live.systems, live.missing).map((o) => [o.value, o.label]),
+      [
+        ['default', 'Default (all installed)'],
+        ['ds:acme', 'Acme Renamed'],
+        ['none', 'No design system'],
+      ],
+    );
+    const parts = preferredSystemParts({ kind: 'system', namespace: 'acme' }, live.systems, live.missing);
+    assert.match(parts[1]!, /\nAcme Renamed\n/);
+  });
+
+  it('does not reuse stale tokens.name when a same-folder copy changes with an empty record title', () => {
+    const loaded: InstalledSystem = { ...system('acme', 'Old Tokens Name'), artifact: 'oa://ds/1', version: 'v1', copiedAt: '2026-12-01T00:00:00Z' };
+    const live = liveSystemList([rec('acme', '', 'v2')], [loaded], []);
+    assert.deepEqual(live.systems, []);
+    assert.deepEqual(live.missing, ['acme']);
+    assert.deepEqual(
+      preferredSystemParts({ kind: 'system', namespace: 'acme' }, live.systems, live.missing),
+      ['Preferred design system: project/ds/acme/ (the viewer picked it in the Theme tab).'],
+    );
+    // When copy metadata is unchanged, an empty record title still keeps the loaded tokens.name.
+    const unchanged = liveSystemList([rec('acme', '', 'v1')], [loaded], []);
+    assert.equal(unchanged.systems[0]?.title, 'Old Tokens Name');
+    assert.deepEqual(unchanged.missing, []);
+  });
+
+  it('drops removed systems immediately and treats newly added records as pending until reload completes', () => {
+    const loaded: InstalledSystem = { ...system('acme', 'Acme'), artifact: 'oa://ds/1', version: 'v1', copiedAt: '2026-12-01T00:00:00Z' };
+    const removed = liveSystemList([], [loaded], ['broken']);
+    assert.deepEqual(removed, { systems: [], missing: [] });
+    assert.deepEqual(preferredSystemParts({ kind: 'system', namespace: 'acme' }, removed.systems, removed.missing), []);
+
+    const added = liveSystemList([rec('fresh', 'Fresh')], [loaded], []);
+    assert.deepEqual(added, { systems: [], missing: ['fresh'] });
+    assert.deepEqual(
+      preferredSystemParts({ kind: 'system', namespace: 'fresh' }, added.systems, added.missing),
+      ['Preferred design system: project/ds/fresh/ (the viewer picked it in the Theme tab).'],
+    );
+  });
+
+  it('liveDesignSystems reads live useDocument.canvas.designSystems ahead of cached useDesignSystems', () => {
+    const prevDoc = useDocument.getState().canvas;
+    const prevDs = useDesignSystems.getState();
+    try {
+      const loaded: InstalledSystem = { ...system('acme', 'Acme Old'), artifact: 'oa://ds/1', version: 'v1', copiedAt: '2026-12-01T00:00:00Z' };
+      useDesignSystems.setState({ systems: [loaded], missing: ['broken'], loaded: true });
+      useDocument.setState({ canvas: { ...prevDoc, designSystems: [rec('acme', 'Acme Live', 'v2')] } });
+      const live = liveDesignSystems();
+      assert.equal(live.systems[0]?.title, 'Acme Live');
+      assert.deepEqual(live.missing, []);
+
+      // Remove acme from canvas.json while useDesignSystems still holds it.
+      useDocument.setState({ canvas: { ...prevDoc, designSystems: [] } });
+      assert.deepEqual(liveDesignSystems(), { systems: [], missing: [] });
+    } finally {
+      useDocument.setState({ canvas: prevDoc });
+      useDesignSystems.setState(prevDs);
+    }
   });
 });

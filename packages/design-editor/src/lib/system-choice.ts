@@ -10,6 +10,7 @@
  * (`systemChoiceSource`), so what the picker shows is what the agent receives.
  */
 
+import type { DesignSystemRecord } from '@openartifactsai/design-core';
 import { DS_FOLDER_PATTERN, type SystemChoice, type SystemChoiceMemory } from '@openartifactsai/editor-kit';
 import { fenceUntrusted } from '@openartifactsai/runtime';
 import type { InstalledSystem } from './design-systems.ts';
@@ -39,6 +40,38 @@ export function choiceFromValue(value: string): SystemChoice | null {
 /** Every namespace the canvas installs: the copies that read and those that failed to (so a copy being fixed keeps its pick). */
 export function installedNamespaces(systems: readonly InstalledSystem[], missing: readonly string[]): string[] {
   return [...new Set([...systems.map((system) => system.namespace), ...missing])];
+}
+
+/**
+ * Reconciles live `canvas.json` records against the last completed token read
+ * so the picker and `sendToAgent` never keep a removed system or a stale name
+ * while `tokens.json` reloads asynchronously.
+ */
+export function liveSystemList(
+  records: readonly DesignSystemRecord[],
+  loadedSystems: readonly InstalledSystem[],
+  loadedMissing: readonly string[],
+): { systems: InstalledSystem[]; missing: string[] } {
+  const byNamespace = new Map(loadedSystems.map((system) => [system.namespace, system]));
+  const missingSet = new Set(loadedMissing);
+  const systems: InstalledSystem[] = [];
+  const missing: string[] = [];
+  for (const record of records) {
+    const cached = byNamespace.get(record.namespace);
+    const version = typeof record.version === 'string' ? record.version : null;
+    const artifact = typeof record.artifact === 'string' ? record.artifact : '';
+    const copiedAt = typeof record.copiedAt === 'string' ? record.copiedAt : '';
+    if (cached && !missingSet.has(record.namespace)) {
+      const sameCopy = cached.version === version && cached.artifact === artifact && cached.copiedAt === copiedAt;
+      if (record.title || sameCopy) {
+        const title = record.title || cached.title;
+        systems.push(title === cached.title && sameCopy ? cached : { ...cached, title, version, artifact, copiedAt });
+        continue;
+      }
+    }
+    missing.push(record.namespace);
+  }
+  return { systems, missing };
 }
 
 /** The picker's options: the default, each installed system by its name (a copy that failed to read by its folder), and No design system. */
@@ -81,6 +114,8 @@ export interface SystemChoiceSource {
   current(artifactId: string, installed: readonly string[]): SystemChoice | null;
   /** Makes `choice` the pick. `false`: kept for this page only (the browser refused to store it). */
   pick(artifactId: string, installed: readonly string[], choice: SystemChoice | null): boolean;
+  /** Adopts a newer external storage change (e.g. from another tab's `storage` event). */
+  sync(artifactId: string, installed: readonly string[]): SystemChoice | null;
   /** What the Theme tab shows for `artifactId`: the pick last read or made. */
   getState(artifactId: string): SystemChoiceState;
   subscribe(listener: () => void): () => void;
@@ -107,14 +142,23 @@ export function systemChoiceSource(memoryFor: (artifactId: string) => SystemChoi
   };
   return {
     current(artifactId, installed) {
+      const before = getState(artifactId);
       const choice = memory(artifactId).read(installed);
-      publish(artifactId, choice, getState(artifactId).unsaved);
+      const unsaved = before.unsaved && choiceValue(before.choice) === choiceValue(choice);
+      publish(artifactId, choice, unsaved);
       return choice;
     },
     pick(artifactId, installed, choice) {
       const saved = memory(artifactId).write(choice);
       publish(artifactId, memory(artifactId).read(installed), !saved);
       return saved;
+    },
+    sync(artifactId, installed) {
+      const target = memory(artifactId);
+      target.sync?.();
+      const choice = target.read(installed);
+      publish(artifactId, choice, false);
+      return choice;
     },
     getState,
     subscribe(listener) {

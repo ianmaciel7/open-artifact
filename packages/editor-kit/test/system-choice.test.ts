@@ -195,3 +195,119 @@ test('one memory: a read that fails is not held, so the stored pick is read once
   assert.equal(device.entries.has(systemChoiceKey('art_1')), false);
   assert.equal(memory.read(['acme']), null, 'it does not come back');
 });
+
+test('multi-tab: Tab A sees Tab B changes and never wipes Tab B pick when Tab A old pick is uninstalled', () => {
+  const device = deviceStorage();
+  const tabA = systemChoiceMemory('art_1', () => device);
+  const tabB = systemChoiceMemory('art_1', () => device);
+  const brand: SystemChoice = { kind: 'system', namespace: 'brand' };
+
+  tabA.write(acme);
+  assert.deepEqual(tabA.read(['acme', 'brand']), acme);
+  // Tab B picks brand in the same browser profile.
+  tabB.write(brand);
+  // Tab A picks up brand on its next read.
+  assert.deepEqual(tabA.read(['acme', 'brand']), brand);
+  // Even if acme is later uninstalled, Tab A must keep Tab B's valid brand pick.
+  assert.deepEqual(tabA.read(['brand']), brand);
+  assert.deepEqual(JSON.parse(device.getItem(systemChoiceKey('art_1'))!), brand);
+
+  // If Tab B clears the key, Tab A sees default.
+  tabB.write(null);
+  assert.equal(tabA.read(['brand']), null);
+});
+
+test('multi-tab: an unpersisted failed write never wipes another tab valid pick when its system is uninstalled', () => {
+  const device = deviceStorage();
+  const tabA = systemChoiceMemory('art_1', () => device);
+  const tabB = systemChoiceMemory('art_1', () => device);
+  const brand: SystemChoice = { kind: 'system', namespace: 'brand' };
+
+  tabB.write(brand);
+  const setItem = device.setItem;
+  const removeItem = device.removeItem;
+  let removed = false;
+  device.setItem = () => {
+    throw new DOMException('quota', 'QuotaExceededError');
+  };
+  device.removeItem = (key) => {
+    removed = true;
+    removeItem(key);
+  };
+  // Tab A tries to pick acme, fails to persist it.
+  assert.equal(tabA.write(acme), false);
+  assert.deepEqual(tabA.read(['acme', 'brand']), acme, 'still held locally while acme is installed');
+
+  // acme is uninstalled: Tab A drops its unpersisted pick without clearing storage and adopts Tab B's brand.
+  assert.deepEqual(tabA.read(['brand']), brand);
+  assert.equal(removed, false, 'did not call removeItem blindly');
+  assert.deepEqual(JSON.parse(device.getItem(systemChoiceKey('art_1'))!), brand);
+
+  // If Tab A has a failed write and receives a storage sync signal, it adopts Tab B's value immediately.
+  assert.equal(tabA.write({ kind: 'none' }), false);
+  assert.deepEqual(tabA.read(['brand']), { kind: 'none' });
+  tabA.sync?.();
+  assert.deepEqual(tabA.read(['brand']), brand);
+  device.setItem = setItem;
+  device.removeItem = removeItem;
+});
+
+test('multi-tab: dropping an unpersisted pick still cleans storage when storage actually holds that uninstalled system', () => {
+  const device = deviceStorage();
+  const tabA = systemChoiceMemory('art_1', () => device);
+  // Storage already holds acme (which will be uninstalled).
+  tabA.write(acme);
+  const setItem = device.setItem;
+  device.setItem = () => {
+    throw new DOMException('quota', 'QuotaExceededError');
+  };
+  // Unpersisted write of acme again.
+  assert.equal(tabA.write(acme), false);
+  device.setItem = setItem;
+  assert.equal(tabA.read(['brand']), null);
+  assert.equal(device.entries.has(systemChoiceKey('art_1')), false, 'removed because storage actually held acme');
+});
+
+test('compare-and-clear does not remove a newer pick written between getItem and removeItem', () => {
+  const device = deviceStorage();
+  const key = systemChoiceKey('art_1');
+  const brand: SystemChoice = { kind: 'system', namespace: 'brand' };
+  device.setItem(key, JSON.stringify(acme));
+  let swapped = false;
+  const origGetItem = device.getItem;
+  const origRemoveItem = device.removeItem;
+  let removed = false;
+  device.getItem = (k) => {
+    const val = origGetItem(k);
+    // Simulate Tab B writing brand right after Tab A's first read sees acme.
+    if (!swapped && k === key && val === JSON.stringify(acme)) {
+      swapped = true;
+      device.setItem(key, JSON.stringify(brand));
+    }
+    return val;
+  };
+  device.removeItem = (k) => {
+    removed = true;
+    origRemoveItem(k);
+  };
+  assert.equal(systemChoiceMemory('art_1', () => device).read(['brand']), null);
+  assert.equal(removed, false, 'compare-and-clear aborted because storage changed');
+  assert.deepEqual(JSON.parse(origGetItem(key)!), brand);
+});
+
+test('transient getItem failure after a persisted read keeps the valid pick and drops an uninstalled pick without clearing storage', () => {
+  const device = deviceStorage();
+  const memory = systemChoiceMemory('art_1', () => device);
+  memory.write(acme);
+  const getItem = device.getItem;
+  device.getItem = () => {
+    throw new DOMException('denied', 'SecurityError');
+  };
+  assert.deepEqual(memory.read(['acme']), acme, 'kept locally while still installed');
+  assert.equal(memory.read(['other']), null, 'dropped locally once uninstalled');
+  assert.equal(device.entries.has(systemChoiceKey('art_1')), true, 'storage key was not cleared during unreadable window');
+  device.getItem = getItem;
+  // Once readable again, storage is checked and the uninstalled acme key is dropped.
+  assert.equal(memory.read(['other']), null);
+  assert.equal(device.entries.has(systemChoiceKey('art_1')), false);
+});
