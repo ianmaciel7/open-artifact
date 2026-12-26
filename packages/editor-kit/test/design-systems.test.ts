@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { ArtifactCapability } from '@openartifactsai/runtime';
-import { DS_DIR, createSystemsLoader, type SystemsRead } from '../src/design-systems.ts';
+import { DS_DIR, createSystemsLoader, settleStyleMatch, type SystemsRead } from '../src/design-systems.ts';
 
 const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
@@ -93,5 +93,29 @@ describe('createSystemsLoader', () => {
     // The first record of a folder is the one offered; the second names the same copy.
     assert.deepEqual(reads, [{ systems: ['Brand', 'Other'], missing: [] }]);
     assert.deepEqual(asked.sort(), [`${DS_DIR}brand/tokens.json`, `${DS_DIR}other/tokens.json`]);
+  });
+});
+
+describe('settleStyleMatch', () => {
+  const style = (family: string, italic = false) => ({ declarations: { 'font-size': '40px', 'font-family': family, ...(italic ? { 'font-style': 'italic' } : {}) } });
+  const inter = style('"Inter", sans-serif');
+  const lora = style('Lora, serif');
+
+  it('names the only match, whatever its typeface', () => {
+    assert.equal(settleStyleMatch([inter], { 'font-family': 'Georgia' }), inter);
+    assert.equal(settleStyleMatch([], { 'font-family': 'Georgia' }), undefined);
+  });
+
+  it('settles a tie by typeface and slant, quotes and case aside', () => {
+    assert.equal(settleStyleMatch([lora, inter], { 'font-family': 'inter, Sans-Serif' }), inter);
+    const interItalic = style('Inter, sans-serif', true);
+    assert.equal(settleStyleMatch([inter, interItalic], { 'font-family': 'Inter, sans-serif', 'font-style': 'italic' }), interItalic);
+  });
+
+  it('names none when a tie is left, in either order', () => {
+    const twin = style('Inter, sans-serif');
+    assert.equal(settleStyleMatch([inter, twin], { 'font-family': 'Inter, sans-serif' }), undefined);
+    assert.equal(settleStyleMatch([twin, inter], { 'font-family': 'Inter, sans-serif' }), undefined);
+    assert.equal(settleStyleMatch([inter, lora], { 'font-family': 'Georgia' }), undefined);
   });
 });

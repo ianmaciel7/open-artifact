@@ -57,6 +57,12 @@
  *   all in D1, so an evicted hub or a run cut short loses nothing: a delivery held by an attempt is due again after
  *   its lease.
  *
+ * - Chat wakes (while the site has `OA_CHAT_WAKE_CLAUDE_URL` and its token; the core's `ChatWakes`): a `chat-wake`
+ *   event (a directed chat message queued a wake in D1, in the Worker's own batch) sets a run due now in the hub's
+ *   SQLite and the alarm; the alarm makes the run, at most {@link CHAT_WAKE_POSTS_PER_ALARM} POSTs, and keeps when
+ *   the next wake is due (a retry, the hourly limit). No timer of its own: the hourly sweep above also asks for a
+ *   run, for an event that was lost. The queue is all in D1, as webhook deliveries are.
+ *
  * Eviction or a redeploy ends the hub's instance: its streams close, and browsers' `EventSource` reconnects (the
  * Library then reads its list again, as after any reconnect). Nothing is lost that matters: wakes are in the D1 outbox,
  * the presence registry refills as Links reconnect (a Link whose stream closed reconnects too), and an MCP client
@@ -74,6 +80,9 @@ import {
   errorResponse,
   httpError,
   linkApiRoutes,
+  CHAT_WAKE_LEASE_MS,
+  CHAT_WAKE_RUN_RETRY_MS,
+  ChatWakes,
   MCP_PATH,
   McpWebhooks,
   WEBHOOK_LEASE_MS,
@@ -85,6 +94,7 @@ import {
   type HostEventMap,
   type HostEventName,
   type LinkServices,
+  type ChatWakeFetch,
   type McpConfig,
   type WebhookFetch,
 } from '@openartifactsai/host';
@@ -119,6 +129,8 @@ export const WEBHOOK_USERS_TABLE = 'oa_webhook_users';
 export const HUB_DUE_TABLE = 'oa_hub_due';
 /** Most webhook POSTs one alarm makes (each is a subrequest); more due set the alarm again at once. */
 export const WEBHOOK_POSTS_PER_ALARM = 10;
+/** Most chat wake POSTs one alarm makes; more due set the alarm again at once. */
+export const CHAT_WAKE_POSTS_PER_ALARM = 5;
 
 /** Ids bound in one statement (the platform's limit on bound parameters is 100). */
 const IDS_PER_QUERY = 90;
@@ -130,7 +142,7 @@ export interface HubStorage {
   setAlarm(at: number): Promise<void>;
 }
 
-const EVENT_NAMES: ReadonlySet<string> = new Set<HostEventName>(['artifact-touched', 'artifact-changed', 'access-changed', 'folders-changed', 'outbox', 'agent-changed', 'request-state']);
+const EVENT_NAMES: ReadonlySet<string> = new Set<HostEventName>(['artifact-touched', 'artifact-changed', 'access-changed', 'folders-changed', 'outbox', 'agent-changed', 'request-state', 'chat-wake']);
 
 export interface SiteHubOptions {
   config: HostConfig;
@@ -163,6 +175,8 @@ export interface SiteHubOptions {
   refreshTimeoutMs?: number;
   /** Webhook delivery's requests (default the Workers `fetch`, with no DNS lookup: see `agents.ts`). */
   webhookFetch?: WebhookFetch;
+  /** Chat wakes' requests (default the Workers `fetch`). */
+  chatWakeFetch?: ChatWakeFetch;
 }
 
 /** What the hub reports. */
@@ -187,6 +201,8 @@ export interface HubStats {
   queuedRefreshes: number;
   /** When webhook delivery is next due (ms), or null. */
   webhooksDue: number | null;
+  /** When a run of chat wakes is next due (ms), or null. */
+  chatWakesDue: number | null;
 }
 
 export class SiteHub {
@@ -219,6 +235,10 @@ export class SiteHub {
   readonly #webhooks: Promise<McpWebhooks> | null;
   /** Without storage: the runs of webhook delivery, one after another. */
   #webhookRuns: Promise<void> = Promise.resolve();
+  /** Chat wakes, while the site has `OA_CHAT_WAKE_CLAUDE_URL` and its token. */
+  readonly #chatWakes: Promise<ChatWakes> | null;
+  /** Without storage: the runs of chat wakes, one after another. */
+  #chatWakeRuns: Promise<void> = Promise.resolve();
 
   constructor(options: SiteHubOptions) {
     this.#options = options;
@@ -254,6 +274,26 @@ export class SiteHub {
       : null;
     this.#webhooks?.catch(() => undefined);
     if (this.#webhooks) this.events.on('outbox', ({ userId }) => this.#wantWebhooks(userId));
+    const chatWake = options.config.chatWake;
+    const chatWebhook = options.mcp?.events?.delivery.includes('webhook')
+      ? { signingKeys: options.config.signingKeys, local: options.mcp.local, deps: options.webhookFetch ?? { fetch: (url: string, init: RequestInit) => fetch(url, init) } }
+      : undefined;
+    this.#chatWakes =
+      chatWake || chatWebhook
+        ? options.catalog().then(
+            (catalog) =>
+              new ChatWakes({
+                catalog,
+                ...(chatWake ? { config: chatWake } : {}),
+                ...(chatWebhook ? { webhook: chatWebhook } : {}),
+                ...(options.chatWakeFetch ? { deps: options.chatWakeFetch } : {}),
+                now: options.now ?? (() => new Date(this.#now())),
+                log,
+              }),
+          )
+        : null;
+    this.#chatWakes?.catch(() => undefined);
+    if (this.#chatWakes) this.events.on('chat-wake', () => this.#wantChatWakes());
   }
 
   /** Whether the hub serves MCP event streams. */
@@ -485,14 +525,14 @@ export class SiteHub {
     return rooms.length;
   }
 
-  /** The hub's alarm: one batch of the queue and, when due, a run of webhook delivery; then the alarm again for what is left. */
+  /** The hub's alarm: one batch of the queue and, when due, a run of webhook delivery and one of chat wakes; then the alarm again for what is left. */
   async alarm(): Promise<void> {
     const sql = this.#sql;
     if (!sql) return;
     const now = this.#now();
     const due = sql.exec<{ room: string; due: number; attempts: number }>(`SELECT room, due, attempts FROM ${REFRESH_QUEUE_TABLE} WHERE due <= ? ORDER BY due LIMIT ?`, now, REFRESH_BATCH).toArray();
     try {
-      await Promise.all([this.#refreshEach(due, now), this.#webhooksDue(now)]);
+      await Promise.all([this.#refreshEach(due, now), this.#webhooksDue(now), this.#chatWakesDue(now)]);
     } finally {
       await this.#schedule();
     }
@@ -557,8 +597,69 @@ export class SiteHub {
     }
   }
 
-  /** The hourly sweep (the cron): expired subscriptions removed, then a run for everyone. Nothing while webhooks are off. */
+  // ---- chat wakes (see the module comment) -------------------------------------------------------------------------
+
+  /** A run of chat wakes is wanted now: kept in SQLite and the alarm set, or run now without storage. */
+  #wantChatWakes(): void {
+    const sql = this.#sql;
+    if (!sql) {
+      this.#chatWakeRuns = this.#chatWakeRuns.then(() => this.#runChatWakes().then(() => undefined));
+      return;
+    }
+    sql.exec(`INSERT INTO ${HUB_DUE_TABLE} (name, at) VALUES ('chat-wakes', ?) ON CONFLICT (name) DO UPDATE SET at = MIN(at, excluded.at)`, this.#now());
+    this.#schedule().catch((error: unknown) => this.#options.log?.(`hub: setting the alarm failed: ${error instanceof Error ? error.message : String(error)}`));
+  }
+
+  /**
+   * The alarm's part: when chat wakes are due, one run. Before it the due time moves to a fallback (a hub evicted
+   * mid-run runs again then); after it, the due time is the next wake's, or the earlier one asked for meanwhile.
+   */
+  async #chatWakesDue(now: number): Promise<void> {
+    const sql = this.#sql;
+    if (!sql || !this.#chatWakes) return;
+    const read = (): number | undefined => sql.exec<{ at: number }>(`SELECT at FROM ${HUB_DUE_TABLE} WHERE name = 'chat-wakes'`).toArray()[0]?.at;
+    const at = read();
+    if (at === undefined || Number(at) > now) return;
+    const fallback = now + CHAT_WAKE_LEASE_MS;
+    sql.exec(`UPDATE ${HUB_DUE_TABLE} SET at = ? WHERE name = 'chat-wakes'`, fallback);
+    const next = await this.#runChatWakes();
+    const current = read();
+    if (current !== undefined && Number(current) !== fallback) {
+      // Wanted again meanwhile: that earlier time stays.
+      if (next !== null && next < Number(current)) sql.exec(`UPDATE ${HUB_DUE_TABLE} SET at = ? WHERE name = 'chat-wakes'`, next);
+    } else if (next === null) sql.exec(`DELETE FROM ${HUB_DUE_TABLE} WHERE name = 'chat-wakes'`);
+    else sql.exec(`INSERT INTO ${HUB_DUE_TABLE} (name, at) VALUES ('chat-wakes', ?) ON CONFLICT (name) DO UPDATE SET at = excluded.at`, next);
+  }
+
+  /** One run of chat wakes (at most {@link CHAT_WAKE_POSTS_PER_ALARM} POSTs): when the next is wanted (ms), or null. */
+  async #runChatWakes(): Promise<number | null> {
+    try {
+      const run = await (await this.#chatWakes!).run({ maxPosts: CHAT_WAKE_POSTS_PER_ALARM });
+      if (!this.#sql && run.more) this.#wantChatWakes();
+      return run.more ? this.#now() : run.next;
+    } catch (error) {
+      this.#options.log?.(`hub: chat wakes failed: ${error instanceof Error ? error.message : String(error)}`);
+      return this.#now() + CHAT_WAKE_RUN_RETRY_MS;
+    }
+  }
+
+  /** Settles once the runs of chat wakes made without storage are done (tests). */
+  async chatWakesIdle(): Promise<void> {
+    for (let runs = this.#chatWakeRuns; ; runs = this.#chatWakeRuns) {
+      await runs;
+      if (runs === this.#chatWakeRuns) return;
+    }
+  }
+
+  /**
+   * The hourly sweep (the cron): expired subscriptions removed, then a run for everyone; and, while the site wakes
+   * agents, old finished wakes removed and a run asked for. Nothing while both are off.
+   */
   async sweepWebhooks(): Promise<number> {
+    if (this.#chatWakes) {
+      await (await this.#chatWakes).purge();
+      this.#wantChatWakes();
+    }
     if (!this.#webhooks) return 0;
     const expired = await (await this.#webhooks).purgeExpired();
     this.#wantWebhooks('*');
@@ -615,13 +716,13 @@ export class SiteHub {
     }
   }
 
-  /** Sets the alarm for what is next due, the queue's refresh or webhook delivery (now, when one is due), unless one is set earlier. */
+  /** Sets the alarm for what is next due, the queue's refresh, webhook delivery or chat wakes (now, when one is due), unless one is set earlier. */
   async #schedule(): Promise<void> {
     const storage = this.#options.storage;
     const sql = this.#sql;
     if (!storage || !sql) return;
     const next = sql
-      .exec<{ due: number | null }>(`SELECT MIN(due) AS due FROM (SELECT MIN(due) AS due FROM ${REFRESH_QUEUE_TABLE} UNION ALL SELECT at AS due FROM ${HUB_DUE_TABLE} WHERE name = 'webhooks')`)
+      .exec<{ due: number | null }>(`SELECT MIN(due) AS due FROM (SELECT MIN(due) AS due FROM ${REFRESH_QUEUE_TABLE} UNION ALL SELECT at AS due FROM ${HUB_DUE_TABLE} WHERE name IN ('webhooks', 'chat-wakes'))`)
       .toArray()[0]?.due;
     if (next === null || next === undefined) return;
     const at = Math.max(Number(next), this.#now());
@@ -650,6 +751,7 @@ export class SiteHub {
       liveRooms: this.#sql ? Number(this.#sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${LIVE_ROOMS_TABLE}`).toArray()[0]?.n ?? 0) : this.#liveMemory.size,
       queuedRefreshes: this.#sql ? Number(this.#sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${REFRESH_QUEUE_TABLE}`).toArray()[0]?.n ?? 0) : 0,
       webhooksDue: ((at) => (at === undefined ? null : Number(at)))(this.#sql?.exec<{ at: number }>(`SELECT at FROM ${HUB_DUE_TABLE} WHERE name = 'webhooks'`).toArray()[0]?.at),
+      chatWakesDue: ((at) => (at === undefined ? null : Number(at)))(this.#sql?.exec<{ at: number }>(`SELECT at FROM ${HUB_DUE_TABLE} WHERE name = 'chat-wakes'`).toArray()[0]?.at),
     };
   }
 

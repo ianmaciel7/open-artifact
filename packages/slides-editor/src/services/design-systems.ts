@@ -14,7 +14,7 @@
  */
 
 import { styleDeclarations, styleTag, type NormalizedStyle, type NormalizedTokens } from '@openartifactsai/design-system-core';
-import { createSystemsLoader, type SystemsRead } from '@openartifactsai/editor-kit';
+import { createSystemsLoader, settleStyleMatch, type SystemsRead } from '@openartifactsai/editor-kit';
 import {
   parseColor,
   parseFontFamily,
@@ -129,15 +129,14 @@ export function systemStyleDeclarations(style: SystemTextStyle, faces: ReadonlyS
 /** Declarations compared when telling which style a text element has. */
 const MATCHED = ['font-size', 'font-weight', 'line-height', 'text-transform', 'letter-spacing'] as const;
 
-/** The installed style a text element matches, if any. */
+/**
+ * The installed style a text element matches, if any. Where styles of its tag share their measures (two systems with
+ * a 64 px heading), the one in the element's typeface and slant is meant; where that still leaves none or more than
+ * one, no style is named: the install order never decides (`settleStyleMatch`, `@openartifactsai/editor-kit`).
+ */
 export function matchSystemStyle(systems: readonly InstalledSystem[], tag: string, style: StyleMap): SystemTextStyle | undefined {
-  for (const system of systems) {
-    for (const candidate of system.styles) {
-      if (candidate.tag !== tag) continue;
-      if (MATCHED.every((key) => (style[key] ?? undefined) === candidate.declarations[key])) return candidate;
-    }
-  }
-  return undefined;
+  const matches = systems.flatMap((system) => system.styles).filter((candidate) => candidate.tag === tag && MATCHED.every((key) => (style[key] ?? undefined) === candidate.declarations[key]));
+  return settleStyleMatch(matches, style);
 }
 
 /** Finds an installed style by its menu id. */

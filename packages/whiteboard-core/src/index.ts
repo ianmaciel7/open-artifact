@@ -83,4 +83,4 @@ export * from './clipboard.ts';
 export * from './board-file.ts';
 export * from './check.ts';
 
-export { appendRawBoardPage, BOARD_PAGES_PATH, DEFAULT_BOARD_PAGE_ID, elementsForBoardPage, MAX_BOARD_PAGES, MAX_BOARD_PAGE_TITLE_LENGTH, readBoardPages, renameBoardPage, reorderRawBoardPages, type BoardPage } from './pages.ts';
+export { appendRawBoardPage, BOARD_PAGES_PATH, DEFAULT_BOARD_PAGE_ID, editableNotesForBoardPage, elementsForBoardPage, MAX_BOARD_PAGES, MAX_BOARD_PAGE_TITLE_LENGTH, readBoardPages, renameBoardPage, reorderRawBoardPages, type BoardPage } from './pages.ts';

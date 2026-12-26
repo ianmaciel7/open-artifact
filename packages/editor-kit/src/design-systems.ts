@@ -116,3 +116,28 @@ export function createSystemsLoader<R extends InstalledRecord, S>(adapter: Syste
 
   return { reload, start };
 }
+
+/** A font stack as compared: quotes, spaces and case aside. */
+const stackKey = (value: string | undefined): string =>
+  (value ?? '')
+    .split(',')
+    .map((name) => name.trim().replace(/^["']|["']$/g, '').toLowerCase())
+    .join(',');
+
+/**
+ * Which of the installed styles whose measures a text carries is named (Design, Slides): the only one, or, when
+ * several share their measures (two systems with a 40 px heading), the only one in the text's typeface and slant.
+ * Where that still leaves none or more than one, none is named: the install order never decides (#69).
+ */
+export function settleStyleMatch<S extends { readonly declarations: Readonly<Record<string, string | undefined>> }>(
+  matches: readonly S[],
+  inline: Readonly<Record<string, string | undefined>>,
+): S | undefined {
+  if (matches.length <= 1) return matches[0];
+  const alike = matches.filter(
+    (candidate) =>
+      stackKey(inline['font-family']) === stackKey(candidate.declarations['font-family']) &&
+      (inline['font-style'] ?? 'normal') === (candidate.declarations['font-style'] ?? 'normal'),
+  );
+  return alike.length === 1 ? alike[0] : undefined;
+}

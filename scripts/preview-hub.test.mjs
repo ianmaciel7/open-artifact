@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
+import vm from 'node:vm';
 import { checks, createHub, createHubServer, describe, distrust, listen, parseArgs, steps, summary } from './preview-hub.mjs';
 
 const A = 'a'.repeat(40);
@@ -138,6 +140,7 @@ test('a start goes through each state to a preview that can be opened, then stop
   const w = world();
   await w.hub.start({ number: 1, commit: A });
   assert.deepEqual(w.launched[0].change, { number: 1, commit: A, fork: false });
+  assert.equal(w.hub.state().current.commit, A);
   assert.equal(w.hub.state().current.state, 'preparing');
   for (const state of ['installing', 'building', 'starting']) {
     w.launched[0].say(state);
@@ -299,6 +302,161 @@ test('the page answers its own origin only, and commands need its token', async 
   } finally {
     server.close();
   }
+});
+
+/** Minimal DOM + VM harness that runs the inline script from `preview-hub.html` without a browser. */
+function loadHubPage(getState) {
+  const html = readFileSync(new URL('./preview-hub.html', import.meta.url), 'utf8');
+  const script = /<script nonce="\{\{nonce\}\}">([\s\S]*?)<\/script>/.exec(html)?.[1];
+  assert.ok(script, 'inline script found in preview-hub.html');
+  class FakeElement {
+    constructor(tagName) {
+      this.tagName = tagName;
+      this.children = [];
+      this.attributes = new Map();
+      this.className = '';
+      this.textContent = '';
+      this.id = '';
+      this.hidden = false;
+      this.disabled = false;
+      this.open = false;
+      this.tabIndex = -1;
+      this.title = '';
+      this.href = '';
+      this.onclick = null;
+      this.modalOpen = false;
+    }
+    setAttribute(name, value) {
+      this.attributes.set(name, String(value));
+    }
+    append(...nodes) {
+      this.children.push(...nodes);
+    }
+    replaceChildren(...nodes) {
+      this.children = [...nodes];
+    }
+    focus() {}
+    showModal() {
+      this.modalOpen = true;
+    }
+    close() {
+      this.modalOpen = false;
+    }
+  }
+  const elements = new Map();
+  const get = (id) => {
+    if (!elements.has(id)) {
+      const node = new FakeElement('div');
+      node.id = id;
+      elements.set(id, node);
+    }
+    return elements.get(id);
+  };
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : null;
+    calls.push({ method: init.method ?? 'GET', url, body });
+    return { ok: true, json: async () => getState() };
+  };
+  const context = vm.createContext({
+    document: { activeElement: null, hidden: false, getElementById: get, createElement: (tag) => new FakeElement(tag), querySelectorAll: () => [] },
+    fetch,
+    setTimeout: () => 0,
+    Date,
+    Map,
+    JSON,
+  });
+  vm.runInContext(script, context);
+  const all = (node) => [node, ...(node?.children ?? []).flatMap((child) => (typeof child === 'object' && child ? all(child) : []))];
+  const findById = (root, id) => all(root).find((node) => node.id === id);
+  const setState = (next) => vm.runInContext(`state = ${JSON.stringify(next)}; render();`, context);
+  const flush = () => new Promise((done) => setImmediate(done));
+  return { get, all, findById, calls, setState, flush };
+}
+
+test('page shows running commit SHA, flags moved heads, enables reopening, and preserves distrust confirmation', async () => {
+  const shortA = A.slice(0, 10);
+  const shortB = B.slice(0, 10);
+  const w = world({ pulls: [pull(1), pull(2, { isCrossRepository: true })] });
+  await w.hub.refresh();
+  await w.hub.start({ number: 1, commit: A });
+  w.launched[0].say('ready', { url: 'http://127.0.0.1:4800/' });
+
+  const page = loadHubPage(() => w.hub.state());
+  await page.flush();
+  assert.equal(w.hub.state().current.commit, A);
+
+  // Same head A: shows running SHA, no moved warning, card button disabled as Aberta.
+  page.setState(w.hub.state());
+  assert.ok(page.all(page.get('current')).some((node) => node.className === 'muted small' && node.textContent === `Versão ${shortA}`));
+  assert.equal(page.all(page.get('current')).some((node) => node.className === 'warn small'), false);
+  const sameBtn = page.findById(page.get('list'), 'open-1');
+  assert.equal(sameBtn.textContent, 'Aberta');
+  assert.equal(sameBtn.disabled, true);
+
+  // PR 1 moves A -> B while preview A is still running.
+  w.pulls[0] = pull(1, { headRefOid: B });
+  await w.hub.refresh();
+  page.setState(w.hub.state());
+  assert.ok(page.all(page.get('current')).some((node) => node.className === 'muted small' && node.textContent === `Versão ${shortA}`));
+  assert.ok(page.all(page.get('current')).some((node) => node.className === 'warn small' && node.textContent.includes(shortB)));
+  const outdatedLine = page.all(page.get('list')).find((node) => node.className === 'warn small' && node.textContent.includes(shortA) && node.textContent.includes(shortB));
+  assert.ok(outdatedLine, 'card warns with both short SHAs');
+  const openNew = page.findById(page.get('list'), 'open-1');
+  assert.equal(openNew.textContent, 'Abrir nova versão');
+  assert.equal(openNew.disabled, false);
+
+  page.calls.length = 0;
+  openNew.onclick();
+  await page.flush();
+  assert.deepEqual(page.calls.map((call) => [call.method, call.url, call.body]), [['POST', '/api/start', { number: 1, commit: B, confirmed: false }]]);
+
+  // While a preview is building at A and head moved to B, button stays disabled until ready/failed.
+  const buildingState = w.hub.state();
+  buildingState.current.state = 'building';
+  page.setState(buildingState);
+  assert.equal(page.findById(page.get('list'), 'open-1').textContent, 'Abrir nova versão');
+  assert.equal(page.findById(page.get('list'), 'open-1').disabled, true);
+
+  // Missing current.commit never fabricates a version line or outdated warning.
+  const withoutCommit = w.hub.state();
+  delete withoutCommit.current.commit;
+  page.setState(withoutCommit);
+  assert.equal(page.all(page.get('current')).some((node) => node.textContent?.startsWith('Versão ')), false);
+  assert.equal(page.all(page.get('current')).some((node) => node.className === 'warn small'), false);
+  assert.equal(page.findById(page.get('list'), 'open-1').textContent, 'Abrir prévia');
+
+  // Failed preview still shows failed commit SHA and moved warning, while card offers Abrir prévia.
+  const failedState = w.hub.state();
+  failedState.current.state = 'failed';
+  failedState.current.url = null;
+  failedState.current.failure = { during: 'building', reason: 'exit 2' };
+  failedState.current.log = '';
+  page.setState(failedState);
+  assert.ok(page.all(page.get('current')).some((node) => node.className === 'muted small' && node.textContent === `Versão ${shortA}`));
+  assert.ok(page.all(page.get('current')).some((node) => node.className === 'warn small' && node.textContent.includes(shortB)));
+  assert.equal(page.findById(page.get('list'), 'open-1').textContent, 'Abrir prévia');
+  assert.equal(page.findById(page.get('list'), 'open-1').disabled, false);
+
+  // Distrusted fork PR moves A -> B: clicking Abrir nova versão opens confirmation first.
+  await w.hub.start({ number: 2, commit: A, confirmed: true });
+  w.launched[1].say('ready', { url: 'http://127.0.0.1:4801/' });
+  w.pulls[1] = pull(2, { isCrossRepository: true, headRefOid: B });
+  await w.hub.refresh();
+  page.setState(w.hub.state());
+  page.calls.length = 0;
+  const openForkNew = page.findById(page.get('list'), 'open-2');
+  assert.equal(openForkNew.textContent, 'Abrir nova versão');
+  assert.equal(openForkNew.disabled, false);
+  openForkNew.onclick();
+  await page.flush();
+  assert.equal(page.calls.length, 0, 'does not start before explicit confirmation');
+  assert.equal(page.get('confirm').modalOpen, true);
+  assert.match(page.get('confirm-commit').textContent, new RegExp(shortB));
+  page.get('confirm-yes').onclick();
+  await page.flush();
+  assert.equal(page.get('confirm').modalOpen, false);
+  assert.deepEqual(page.calls.map((call) => [call.method, call.url, call.body]), [['POST', '/api/start', { number: 2, commit: B, confirmed: true }]]);
 });
 
 test('parseArgs', () => {

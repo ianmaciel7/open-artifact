@@ -41,4 +41,31 @@ describe('which installed style an element has', () => {
     assert.equal(matchSystemStyle(systems, { ...inline, 'font-family': 'Arial' })?.id, 'ds:alpha:0');
     assert.equal(matchSystemStyle(systems, { ...inline, 'font-size': '41px' }), undefined);
   });
+
+  it('names no style where two match alike in every way, in either order', () => {
+    const alpha = system('alpha', '"Harbor Sans", sans-serif');
+    const beta = system('beta', '"Harbor Sans", sans-serif');
+    for (const systems of [[alpha, beta], [beta, alpha]]) {
+      assert.equal(matchSystemStyle(systems, applied(alpha.styles[0]!)), undefined);
+    }
+  });
+
+  it('names no style where the measures tie and the typeface matches neither', () => {
+    const systems = [system('alpha', 'Harbor'), system('beta', '"Meadow Serif", serif')];
+    assert.equal(matchSystemStyle(systems, { ...applied(systems[0]!.styles[0]!), 'font-family': 'Arial' }), undefined);
+  });
+
+  it('lets the typeface settle a tie among three, and names none where it leaves two', () => {
+    const alpha = system('alpha', 'Harbor');
+    const beta = system('beta', '"Meadow Serif", serif');
+    const gamma = system('gamma', 'Harbor');
+    assert.equal(matchSystemStyle([alpha, beta, gamma], applied(beta.styles[0]!))?.id, 'ds:beta:0');
+    assert.equal(matchSystemStyle([alpha, beta, gamma], applied(alpha.styles[0]!)), undefined);
+  });
+
+  it('keeps a single match as it was, alongside a system whose style differs', () => {
+    const systems = [system('alpha', 'Harbor'), system('beta', 'Harbor', { fontSize: '32px' })];
+    for (const { styles } of systems) assert.equal(matchSystemStyle(systems, applied(styles[0]!))?.id, styles[0]!.id);
+    assert.equal(matchSystemStyle(systems, { ...applied(systems[1]!.styles[0]!), 'font-family': 'Arial' })?.id, 'ds:beta:0');
+  });
 });
