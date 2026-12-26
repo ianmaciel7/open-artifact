@@ -138,15 +138,45 @@ export interface FontFileEntry {
   file: string;
   weight: string;
   style: 'normal' | 'italic';
+  /** The person confirmed the licence of a font whose own cannot be read (a WOFF2 file); see lib/font-import.ts. */
+  licenseConfirmed?: true;
+  /** The SHA-256 (lowercase hex) of the exact bytes the person confirmed. */
+  licenseConfirmedSha256?: string;
 }
 
-/** Adds font files (one per file, weight and style; existing ones are kept). */
+const SHA256_HEX = /^[a-f0-9]{64}$/i;
+
+/**
+ * Adds font files (one per file, weight and style; existing ones are kept).
+ * When an incoming entry carries an explicit hash-bound licence confirmation
+ * (`licenseConfirmed: true` and a 64-character hex `licenseConfirmedSha256`), a
+ * matching existing entry is explicitly rebound to that confirmed digest so a
+ * re-upload cannot leave a stale unconfirmed or old-hash record behind.
+ */
 export function addFontFiles(raw: RawTokens, entries: readonly FontFileEntry[]): RawTokens {
   const node = typeNode(raw);
-  const key = (font: { file?: unknown; weight?: unknown; style?: unknown }): string => `${String(font.file)}|${String(font.weight ?? '400')}|${String(font.style ?? 'normal')}`;
-  const seen = new Set(node.fonts.filter(isObject).map(key));
-  const added = entries.filter((entry) => !seen.has(key(entry)));
-  return withType(raw, { fonts: [...node.fonts, ...added] });
+  const normFile = (file: unknown): string => {
+    const text = String(file);
+    return text.includes('/') ? text : `fonts/${text}`;
+  };
+  const key = (font: { file?: unknown; weight?: unknown; style?: unknown }): string => `${normFile(font.file)}|${String(font.weight ?? '400')}|${String(font.style ?? 'normal')}`;
+  const incomingByKey = new Map<string, FontFileEntry>();
+  for (const entry of entries) incomingByKey.set(key(entry), entry);
+  const seen = new Set<string>();
+  const updated = node.fonts.map((font) => {
+    if (!isObject(font)) return font;
+    const k = key(font);
+    seen.add(k);
+    const incoming = incomingByKey.get(k);
+    if (incoming && incoming.licenseConfirmed === true && typeof incoming.licenseConfirmedSha256 === 'string' && SHA256_HEX.test(incoming.licenseConfirmedSha256)) {
+      return { ...font, licenseConfirmed: true as const, licenseConfirmedSha256: incoming.licenseConfirmedSha256.toLowerCase() };
+    }
+    return font;
+  });
+  const added = entries
+    .filter((entry) => !seen.has(key(entry)))
+    .map((entry) => (entry.licenseConfirmedSha256 ? { ...entry, licenseConfirmedSha256: entry.licenseConfirmedSha256.toLowerCase() } : entry));
+  return withType(raw, { fonts: [...updated, ...added] });
 }
 
 /** Removes the font file entries of a path. */
