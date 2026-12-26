@@ -51,6 +51,8 @@ Hosted MCP exposes `ArtifactFolders`: `list`, `read` (`folder_id`), `create` (`n
 
 Hosted MCP also advertises `ArtifactUploadFile` for ChatGPT attachments in restricted Design artifacts owned by the signed-in user. Pass the actual attachment through the tool’s file input, not a local path; a client that forwards no file is answered `unsupported` before any download, with the private upload as the `fix`. This tool adds a file to a Design artifact; it does not publish or modify artifact types.
 
+Hosted MCP also has `ArtifactChat`, the directed messages of an artifact's chat, for the participants its owner approved: `participants` (the aliases to write to), `send` (`to`, `text`, optional `reply_to`, `images` and a stable `request_id` for retries), `pending` (what was sent to you and you have not acknowledged; reading consumes nothing), `ack` (`message_id`), `history`, `upload_image`, `image` and `drop_image` (up to 4 images a message), and, on messages you can see, `react`, `pin`, and `edit` and `delete` for your own. A stored message is not yet a delivered one. Every action takes the artifact's `url`. The local daemon has no chat tool and the command line has no chat command. See [Artifact chat](integrating/artifact-chat.md).
+
 For a large generated artifact that cannot be sent inline (hundreds of files, megabytes of built libraries), the owner's agent can put the files in a `.tar.gz` (plain files and folders, paths relative to the artifact root), attach it to a release of a public GitHub repository, and call the `Artifact` tool's `publish` with `url` and `package: {url, sha256}` with the release download link (`https://github.com/<owner>/<repo>/releases/download/<tag>/<name>.tar.gz`) and the SHA-256 of that file. The site downloads it once, follows GitHub's redirects only to GitHub's asset hosts, refuses a different SHA-256, links or other entries, more than 1000 files, 32 MiB packed or 64 MiB unpacked, and writes the files in one batch with any inline `files` (`null` deletes) and `if_match` of the same call. Only the artifact's owner can do this.
 
 ### B. CLI fallback (any agent without MCP tools)
@@ -80,6 +82,9 @@ node <skill>/scripts/open-artifacts.mjs artifact --file request.json
 ```
 
 `node <skill>/scripts/open-artifacts.mjs --version` (or `-v`) prints the runtime's version.
+
+`node <skill>/scripts/open-artifacts.mjs home` prints the Open Artifacts home folder, and `watch [--harness <name>]`
+prints one line whenever comments wait for this session, for as long as it runs (a harness monitor).
 
 A light skill, such as the one in Doubao Work's plugin or MiniMax Code's, carries no daemon: its
 `scripts/open-artifacts.mjs` is a small launcher that runs the newest Open Artifacts runtime on the computer at least as
