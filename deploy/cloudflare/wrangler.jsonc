@@ -4,6 +4,7 @@
 // there, and run wrangler with -c wrangler.local.jsonc.
 {
   "name": "open-artifacts",
+  "preview_urls": false,
   "main": "dist/site/worker.js",
   "compatibility_date": "2026-11-01",
   // nodejs_compat: node:http, node:stream, node:crypto… for the type server. enable_request_signal and
