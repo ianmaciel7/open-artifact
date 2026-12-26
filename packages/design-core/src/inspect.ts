@@ -202,6 +202,13 @@ export function inspectResult(plan: InspectPlan, read: unknown, unavailable?: st
     return { ...base, measured: false, unavailable: unavailable ?? 'The artboard was not running when it was read, so nothing was measured. The tree is from its source.', tree: plan.tree };
   }
   const rects = read.rects;
+  // An answer that is not whole measures nothing: the board gives a list for every element asked (empty when it is
+  // not drawn), each entry a box of finite numbers, and its own size. Anything less is not passed off as measured.
+  const sized = [read.width, read.height].every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0);
+  const whole = sized && plan.tids.every((tid) => Object.hasOwn(rects, tid) && Array.isArray(rects[tid]) && (rects[tid] as unknown[]).every((entry) => boxOf(entry) !== null));
+  if (!whole) {
+    return { ...base, measured: false, unavailable: 'The artboard answered with incomplete measures, so none are given. The tree is from its source; call again.', tree: plan.tree };
+  }
   let next = 0;
   const measure = (node: InspectNode): InspectNode => {
     const tid = plan.tids[next++]!;
@@ -216,10 +223,7 @@ export function inspectResult(plan: InspectPlan, read: unknown, unavailable?: st
     return out;
   };
   const tree = plan.tree.map(measure);
-  const result: InspectResult = { ...base, measured: true, tree };
-  if (typeof read.width === 'number' && typeof read.height === 'number' && Number.isFinite(read.width) && Number.isFinite(read.height)) {
-    result.size = { width: round(read.width), height: round(read.height) };
-  }
+  const result: InspectResult = { ...base, measured: true, tree, size: { width: round(read.width as number), height: round(read.height as number) } };
   if (plan.target !== null && isRecord(read.computed)) {
     const computed: Record<string, string> = {};
     for (const [name, value] of Object.entries(read.computed)) {

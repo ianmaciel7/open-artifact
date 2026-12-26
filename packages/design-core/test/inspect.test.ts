@@ -69,7 +69,7 @@ test('measured: boxes by element, loops counted, and the computed style of the e
   assert.equal(result.tree[0]!.drawn, undefined);
   assert.deepEqual(result.computed, { display: 'block', 'font-size': '32px' });
 
-  const all = inspectResult(whole, { rects: { [whole.tids[0]!]: [{ x: 0, y: 0, width: 5, height: 5 }, { x: 0, y: 9, width: 5, height: 5 }] }, width: 1, height: 1 });
+  const all = inspectResult(whole, { rects: { ...Object.fromEntries(whole.tids.map((tid) => [tid, []])), [whole.tids[0]!]: [{ x: 0, y: 0, width: 5, height: 5 }, { x: 0, y: 9, width: 5, height: 5 }] }, width: 1, height: 1 });
   assert.equal(all.tree[0]!.drawn, 2);
   assert.equal(all.tree[1]!.drawn, 0);
   assert.equal(all.tree[1]!.box, undefined);
@@ -85,6 +85,35 @@ test('not measured: the tree alone, and why', () => {
   const asleep = inspectResult(plan, null);
   assert.equal(asleep.measured, false);
   assert.match(asleep.unavailable!, /not running/);
+});
+
+test('an incomplete answer from the artboard measures nothing', () => {
+  const plan = planInspect(board, source);
+  const box = { x: -4, y: 0, width: 0, height: 0 };
+  const full = (): Record<string, unknown[]> => Object.fromEntries(plan.tids.map((tid) => [tid, [box]]));
+  const first = plan.tids[0]!;
+  // Whole: every element has its list (an empty one is "not drawn"), a 0 × 0 box and a negative place are real.
+  const ok = inspectResult(plan, { rects: { ...full(), [first]: [] }, width: 880, height: 560 });
+  assert.equal(ok.measured, true);
+  assert.equal(ok.tree[0]!.drawn, 0);
+  assert.deepEqual(ok.size, { width: 880, height: 560 });
+  const { [first]: _gone, ...missing } = full();
+  const cases: Array<[string, unknown]> = [
+    ['an element with no list', { rects: missing, width: 880, height: 560 }],
+    ['no lists at all', { rects: {}, width: 880, height: 560 }],
+    ['a place that is not a number', { rects: { ...full(), [first]: [{ ...box, x: Number.NaN }] }, width: 880, height: 560 }],
+    ['a second place that is not a box', { rects: { ...full(), [first]: [box, { x: 1 }] }, width: 880, height: 560 }],
+    ['a list that is not one', { rects: { ...full(), [first]: box }, width: 880, height: 560 }],
+    ['no artboard size', { rects: full() }],
+    ['a negative artboard size', { rects: full(), width: -1, height: 560 }],
+  ];
+  for (const [what, read] of cases) {
+    const result = inspectResult(plan, read);
+    assert.equal(result.measured, false, what);
+    assert.match(result.unavailable!, /incomplete measures/, what);
+    assert.deepEqual(result.tree, plan.tree, what);
+    assert.equal(result.size, undefined, what);
+  }
 });
 
 test('the page expression names the artboard and the elements as data', () => {
