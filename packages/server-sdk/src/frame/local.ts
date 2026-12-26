@@ -236,6 +236,14 @@ function protocolSampleFile(): string {
   return fileURLToPath(import.meta.resolve('@openartifactsai/protocol/sample'));
 }
 
+/**
+ * The shape the Dev panel shares with the Shell's Chat pane (packages/ui panel.css), which a build puts at the start of
+ * shell.css: from source, the two are joined here.
+ */
+function panelStyles(): string {
+  return readFileSync(fileURLToPath(import.meta.resolve('@openartifactsai/ui/panel.css')), 'utf8');
+}
+
 /** The client folder: the built scripts, or, from source, the .ts with its types stripped. */
 function localClientFile(name: string): FrameFile | null {
   if (name === 'sample.js') {
@@ -259,6 +267,10 @@ function localClientFile(name: string): FrameFile | null {
     return { size: body.length, mtimeMs: null, body };
   }
   if (name === 'comments.js' || name === 'comments.css') return storedFile(builtClientFile(name));
+  if (name === 'shell.css' && existsSync(join(CLIENT_DIR, 'shell.ts'))) {
+    const body = Buffer.from(`${panelStyles()}\n${readFileSync(join(CLIENT_DIR, name), 'utf8')}`, 'utf8');
+    return { size: body.length, mtimeMs: null, body };
+  }
   return storedFile(join(CLIENT_DIR, name));
 }
 

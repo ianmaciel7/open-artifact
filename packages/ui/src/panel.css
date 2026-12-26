@@ -1,0 +1,62 @@
+/*
+ * The shape of a panel that stands beside the page: its width and edge, its head, the strip under it, its cards, its
+ * field and send button, and what it says when it is empty.
+ *
+ * Two panels have it, and this is the only place that says it: the Dev panel (`.dev-*`, drawn by the frame's own shell,
+ * packages/server-sdk/src/frame/client/shell.ts) and the Chat pane (`.chat-*`, packages/shell AskPane.tsx). The frame
+ * serves these rules at the start of its shell.css (`panelStyles` in server-sdk frame/local.ts from source,
+ * scripts/build.mjs when built); the Shell imports them in its styles.css. What only one of them has stays with it.
+ *
+ * Plain CSS, with no Tailwind in it, since the frame has none. Each panel gives the short colour names below their
+ * values. 1em is the kit's 13px: 0.9231em its 12px, 2.4615em its 32px button.
+ */
+.dev-panel, .chat-panel {
+  width: 420px; max-width: 100%; padding-left: 9px; display: flex; flex-direction: column;
+  background: var(--card); color: var(--fg); font-size: 13px; line-height: 1.5; container-type: inline-size;
+  /* The text follows the panel's width by itself: 13px up to the usual width, 15px at the most there is. */
+  --dev-text: clamp(13px, 10.26px + 0.667cqi, 15px);
+}
+.dev-panel > *, .chat-panel > * { font-size: var(--dev-text); }
+/* On a narrow window there is no room beside the page: the panel takes the whole width, over it, and has no edge. */
+.dev-panel[data-narrow], .chat-panel[data-narrow] { left: 0; right: 0; width: auto; padding: 0; }
+
+/* The edge between the page and the panel: dragged, or moved with the keyboard. */
+.dev-edge, .chat-edge {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 9px; display: grid; place-items: center; cursor: col-resize; touch-action: none;
+  background: var(--card); border: solid var(--line); border-width: 0 1px;
+}
+.dev-edge::before, .chat-edge::before { content: ""; width: 3px; height: 34px; border-radius: 2px; background: var(--muted); opacity: 0.6; }
+.dev-edge:hover::before, .dev-edge:focus-visible::before, [data-dev-dragging] .dev-edge::before,
+.chat-edge:hover::before, .chat-edge:focus-visible::before, .chat-edge[data-dragging]::before { background: var(--accent); opacity: 1; }
+.dev-edge:focus-visible, .chat-edge:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* The head: the title, the actions, and the way out. */
+.dev-head, .chat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-height: 44px; padding: 5px 6px 5px 14px; border-bottom: 1px solid var(--line); }
+.dev-head h2, .chat-head h2 { flex: 1; margin: 0; font-size: 1em; font-weight: 500; }
+
+/* The strip under it: what the panel says of itself now. */
+.dev-note, .dev-told, .chat-note { margin: 0; padding: 8px 14px; font-size: calc(0.9231 * var(--dev-text)); color: var(--muted); border-bottom: 1px solid var(--line); }
+
+/* What scrolls, and in it the cards: what one is, in small, then what it says. */
+.dev-body, .chat-body { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
+.dev-list, .chat-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.dev-ask, .dev-card, .chat-card { border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px; }
+.dev-kind, .chat-kind { display: flex; align-items: center; gap: 0.4em; margin: 0 0 4px; font-size: 0.9231em; color: var(--muted); }
+/* One quiet line where there is nothing to list. */
+.dev-state, .chat-state { margin: 0 0 10px; font-size: 0.9231em; color: var(--muted); }
+
+/* A field. */
+.dev-panel textarea, .chat-panel .chat-field { background: var(--soft); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; outline: none; }
+.dev-panel textarea::placeholder, .chat-panel .chat-field::placeholder { color: var(--muted); opacity: 1; }
+.dev-panel textarea:focus, .chat-panel .chat-field:focus { border-color: var(--accent); }
+@media (forced-colors: active) {
+  .dev-panel textarea:focus, .chat-panel .chat-field:focus { outline: 2px solid; }
+}
+/* The one an answer or a message is written in: a line that grows with what is written, and its button beside it. */
+.dev-answer, .chat-answer { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.dev-answer textarea, .chat-answer textarea {
+  flex: 1 1 11em; min-width: 0; min-height: 2.4615em; max-height: 40vh; field-sizing: content; resize: vertical; font: inherit; color: inherit;
+}
+.dev-panel .dev-answer textarea, .chat-panel .chat-answer .chat-field { padding: 0.4em 12px; }
+.dev-panel .dev-send, .chat-panel .chat-send { min-height: 2.4615em; padding: 0 0.9231em; border-color: transparent; background: var(--accent); color: var(--accent-fg); }
+.dev-panel .dev-send:hover, .dev-panel .dev-send:disabled:hover, .chat-panel .chat-send:hover { background: var(--accent); filter: brightness(1.1); }

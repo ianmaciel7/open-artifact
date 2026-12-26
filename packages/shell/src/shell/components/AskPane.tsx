@@ -1,7 +1,8 @@
 /**
  * The "Ask agent" pane beside the page: the owner session's state, what was
  * sent from here, and a box whose messages go to that session
- * (`artifacts.ask`).
+ * (`artifacts.ask`). It has the shape of the page's Dev panel, which stands in the same place: both take it from
+ * packages/ui panel.css (`.chat-*` here).
  *
  * On a cloud host no session owns the artifact: the pane says what the host says of the owner's agent (a linked
  * computer connected or away, an MCP client used lately, or none), and, once sent, whether it has the request now.
@@ -19,12 +20,12 @@
  * artifact there with what is in the box (`move`). So a request is never stuck with a session that is gone.
  */
 
-import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, ImagePlus, MoreHorizontal, Link2, Pencil, Pin, PinOff, Plus, Send, SmilePlus, Trash2, Users, X } from 'lucide-react';
+import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, ImagePlus, MoreHorizontal, Link2, Pencil, Pin, PinOff, Plus, SmilePlus, Trash2, Users, X } from 'lucide-react';
 import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
 import { Button, IconButton, Menu, MenuItem, cn, isComposingKey } from '@openartifactsai/ui';
-import { OwnerBadge } from '../../components/OwnerBadge.tsx';
+import { StatusDot } from '../../components/OwnerBadge.tsx';
 import { ago, copyText } from '../../lib/format.ts';
 import { cloudAskLine } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
@@ -37,6 +38,7 @@ import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
 import { PEER_COLORS, inkOnColor, peerColorOf, peerInitials, takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
 import { useBoot, useShell } from '../store.ts';
+import { ChatEdge, useChatWidth } from './ChatEdge.tsx';
 import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices } from './HandOver.tsx';
 
 type RosterOptions = {
@@ -221,7 +223,7 @@ function renderInline(line: string, artifactId: string): ReactNode[] {
     if (at > last) nodes.push(line.slice(last, at));
     if (match[1] !== undefined) {
       nodes.push(
-        <code key={key++} className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[12px]">
+        <code key={key++} className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[0.9231em]">
           {match[1]}
         </code>,
       );
@@ -328,7 +330,7 @@ function TakeOverPrompt({ choices }: { choices: HandOverChoices }) {
   return (
     <div data-testid="assign-none" className="mb-3.5">
       <p className="mb-1.5 mt-0 text-xs text-fg-muted">{t('noSessionsOnline')}</p>
-      <textarea readOnly value={prompt} aria-label={t('copyTakeOver')} className="block min-h-20 w-full resize-y rounded-lg border border-line bg-surface-2 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-fg outline-none focus:border-accent" />
+      <textarea readOnly value={prompt} aria-label={t('copyTakeOver')} className="chat-field block min-h-20 w-full resize-y font-mono text-[11px] leading-relaxed" />
       <div className="mt-1.5 flex items-center gap-2">
         <Button
           size="md"
@@ -346,6 +348,16 @@ function TakeOverPrompt({ choices }: { choices: HandOverChoices }) {
       </div>
       <IdleApps choices={choices} />
     </div>
+  );
+}
+
+/** One message: whose it is, when, and where it stands, in small; then its words. */
+function MessageCard({ said, children, ...rest }: { said: ReactNode; children: ReactNode; 'data-testid'?: string }) {
+  return (
+    <li className="chat-card" {...rest}>
+      <p className="chat-kind">{said}</p>
+      {children}
+    </li>
   );
 }
 
@@ -369,8 +381,8 @@ export function AskPane() {
   const picks = local && offersHandOver(choices);
   const handsOver = picks && !owner;
   const { state, note } = useStateLines(agent, handsOver);
-  // A cloud host's agent: its own words for the dot, and "waiting for the agent" (there is no session to wait for).
-  const badgeLabel = cloudAgent && ownerStatus !== 'working' ? t(cloudAgent.state === 'online' ? 'statusConnected' : cloudAgent.state === 'none' ? 'statusNoAgent' : 'statusOffline') : undefined;
+  const size = useChatWidth(boot.id);
+  const paneId = useId();
   // The draft is not the pane's own: with a Dev panel there it outlives the pane (ask-draft.ts).
   const [draft] = useState(() => takeDraft(boot.id));
   const { text, busy, replyTo, offeredFor, note: chatStatus, handing } = useStore(draft);
@@ -384,6 +396,7 @@ export function AskPane() {
   const directedAvailable = !!boot.cloud?.user && (role === 'owner' || role === 'editor' || role === 'commenter');
   const [roster, setRoster] = useState<ChatRoster | null>(null);
   const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [chatLoadedFor, setChatLoadedFor] = useState<string | null>(null);
   const [cursor, setCursor] = useState(0);
   const [menu, setMenu] = useState(true);
   const [reload, setReload] = useState(0);
@@ -400,7 +413,7 @@ export function AskPane() {
   const held = holdsDirectedDrafts(offeredFor, boot.id, directedAvailable);
   const readingChat = useRef<AbortController | null>(null);
   useEffect(() => {
-    setRoster(null); setChat([]); setChatOff(false); setPeople(false); setFresh(new Set());
+    setRoster(null); setChat([]); setChatLoadedFor(null); setChatOff(false); setPeople(false); setFresh(new Set());
     setEditing(null); setDeleting(null); setPictures([]); setUploading(0); setRowMenu(null); setAllEmoji(false); setShownId(null);
     marking.current.clear(); moveDraft(draft, boot.id);
   }, [boot.id]);
@@ -409,16 +422,20 @@ export function AskPane() {
   }, [boot.id, directedAvailable]);
   useEffect(() => {
     // Losing the role (or the host) while the pane is open takes the directed history and its actions away.
-    if (!directedAvailable) { setRoster(null); setChat([]); setChatOff(false); setPeople(false); return; }
+    if (!directedAvailable) { setRoster(null); setChat([]); setChatLoadedFor(null); setChatOff(false); setPeople(false); return; }
     const controller = new AbortController();
     readingChat.current = controller;
     void chatRequest<ChatRoster>(boot.id, 'participants', {}, controller.signal).then(async (next) => {
       if (controller.signal.aborted) return;
       setRoster(next); setChatOff(false);
       const history = await chatRequest<{ items: ChatMessage[] }>(boot.id, 'history', {}, controller.signal);
-      if (!controller.signal.aborted) setChat(history.items);
+      if (!controller.signal.aborted) {
+        setChat(history.items);
+        setChatLoadedFor(boot.id);
+      }
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
+      setChatLoadedFor(null);
       if (error instanceof DirectedChatError && [401, 403, 404].includes(error.status)) { setRoster(null); setChat([]); setChatOff(error.status === 403); return; }
       setChatStatus('Não foi possível consultar as mensagens dirigidas.');
     }).finally(() => {
@@ -637,22 +654,32 @@ export function AskPane() {
   const sendLabel = t(owner?.wakeMode === 'draft' ? 'sendToConversation' : 'sendToAgent', { agent });
   const placeholder = t(boot.empty && !owner ? 'emptyBrief' : 'askPlaceholder');
 
+  const takesOver = assignable && !!choices && !handsOver && !boot.empty;
+  const chatEmpty = !sent.length && !chat.length && !takesOver && (!directedAvailable || chatLoadedFor === boot.id);
   return (
     <aside
+      id={paneId}
       aria-label={t('messageAgent', { agent })}
-      className="flex w-[360px] max-w-full shrink-0 flex-col border-l border-line bg-surface max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-10 max-md:shadow-popup"
+      className="chat-panel"
+      data-narrow={size.width === null ? '' : undefined}
+      style={size.width === null ? undefined : { width: size.width }}
     >
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line pl-3.5 pr-1.5">
-        <span className="min-w-0 flex-1 truncate font-medium">{chatEnabled ? 'Conversa' : agent}</span>
-        {chatEnabled ? null : <OwnerBadge state={ownerStatus} {...(badgeLabel ? { label: badgeLabel } : {})} />}
+      {size.width === null ? null : <ChatEdge key={boot.id} controls={paneId} size={size} width={size.width} />}
+      <div className="chat-head">
+        <h2>{chatEnabled ? 'Conversa' : t('ask')}</h2>
         {ownsChat ? <IconButton label="Participantes do chat" active={people} icon={<Users className="size-4" />} size="lg" onClick={() => setPeople((open) => !open)} /> : null}
         <IconButton label={t('hideAsk')} icon={<X className="size-4" />} size="lg" onClick={() => showAsk(false)} />
       </div>
       {ownsChat && people ? <ChatParticipants key={boot.id} artifactId={boot.id} ownName={boot.cloud?.user?.name ?? ''} onChanged={() => setReload((n) => n + 1)} /> : null}
-      <div className="min-h-0 flex-1 overflow-auto p-3.5">
-        {chatEnabled ? null : <p className="mb-1 mt-0 font-medium">{state}</p>}
-        {chatEnabled ? null : note ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">{note}</p> : <div className="mb-3.5" />}
-        {assignable && choices && !handsOver && !boot.empty ? <TakeOverPrompt choices={choices} /> : null}
+      {chatEnabled ? null : (
+        <p className="chat-note">
+          <StatusDot state={ownerStatus} className="mr-1.5" />
+          <span className="text-fg">{state}</span>
+          {note ? <> · {note}</> : null}
+        </p>
+      )}
+      <div className="chat-body">
+        {takesOver ? <TakeOverPrompt choices={choices} /> : null}
         {chatOff && ownsChat && !people ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">
           Para conversar aqui com outros agentes, <button type="button" className="rounded-sm text-accent underline underline-offset-2 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent" onClick={() => setPeople(true)}>ative as menções</button>.
         </p> : null}
@@ -668,10 +695,26 @@ export function AskPane() {
             </li>)}
           </ul>
         </section> : null}
-        <ol ref={log} className={cn('m-0 flex list-none flex-col p-0', chatEnabled ? 'gap-0' : 'gap-2.5')}>
+        {/* Outside the list: it is no message. */}
+        {chatEmpty ? <p className="chat-state">{t('chatEmpty')}</p> : null}
+        <ol ref={log} className={chatEnabled ? 'm-0 flex list-none flex-col gap-0 p-0' : 'chat-list'}>
           {entries.map((entry, at) => {
             if (entry.kind === 'ask') {
               const message = entry.ask;
+              if (!chatEnabled) {
+                return (
+                  <Fragment key={message.id ?? `${message.at}-${entry.index}`}>
+                    <MessageCard said={`${t('youAlone')} · ${ago(message.at)} · ${t(deliveryKey(message, !!cloudAgent))}`}>
+                      <div className="whitespace-pre-wrap break-words">{message.text}</div>
+                    </MessageCard>
+                    {message.reply ? (
+                      <MessageCard data-testid="ask-reply" said={`${agent}${message.repliedAt ? ` · ${ago(message.repliedAt)}` : ''}`}>
+                        <AskReplyBody text={message.reply} artifactId={boot.id} />
+                      </MessageCard>
+                    ) : null}
+                  </Fragment>
+                );
+              }
               return (
                 <Fragment key={message.id ?? `${message.at}-${entry.index}`}>
                   <li className="max-w-[92%] self-end whitespace-pre-wrap break-words rounded-2xl bg-surface-2 px-3 py-2 text-[13px]">
@@ -796,7 +839,7 @@ export function AskPane() {
           {fresh.size > 0 ? (fresh.size === 1 ? '1 mensagem nova' : fresh.size + ' mensagens novas') : ''}
         </span>
       </div>
-      <div className="p-3">
+      <div className="chat-foot">
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -817,85 +860,137 @@ export function AskPane() {
             <span className="min-w-0 flex-1 truncate">Respondendo a {nameOf(replyTo)}: {excerpt(replyTo.text) || 'Imagem'}</span>
             <IconButton size="sm" noTooltip label="Sair da resposta encadeada" icon={<X className="size-3.5" />} onClick={() => { setReplyTo(null); input.current?.focus(); }} />
           </div> : null}
-          <div className={chatEnabled ? 'rounded-xl border border-line bg-surface-2 focus-within:border-accent' : undefined}
-            onDragOver={chatEnabled ? (event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); } : undefined}
-            onDrop={chatEnabled ? (event) => { if (event.dataTransfer.files.length) { event.preventDefault(); addPictures(event.dataTransfer.files); } } : undefined}>
-          {chatEnabled && (pictures.length || uploading) ? <div className="flex flex-wrap gap-2 px-3 pt-3">
-            {pictures.map((image) => <ChatPicture key={image.id} artifactId={boot.id} image={image} onRemove={() => removePicture(image.id)} />)}
-            {uploading ? <span role="status" className="grid h-14 place-items-center px-1 text-[11px] text-fg-muted">Enviando imagem…</span> : null}
-          </div> : null}
-          <textarea
-            ref={input}
-            rows={chatEnabled ? 1 : 3}
-            value={text}
-            placeholder={chatEnabled ? 'Mensagem… use @ para mencionar' : placeholder}
-            aria-label={chatEnabled ? 'Mensagem' : placeholder}
-            aria-invalid={tooLong || undefined}
-            aria-describedby={tooLong ? statusId : undefined}
-            // A draft that outlives the pane is not added to on its way: it goes whole once it is sent.
-            readOnly={busy && (directed || keeps)}
-            onChange={(event) => { setText(event.target.value); setCursor(event.target.selectionStart); setMenu(true); setChatStatus(''); }}
-            onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
-            onPaste={chatEnabled ? (event) => {
-              const files = [...event.clipboardData.files].filter((file) => file.type.startsWith('image/'));
-              if (files.length) { event.preventDefault(); addPictures(files); }
-            } : undefined}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && suggestions.length && !isComposingKey(event.nativeEvent)) { event.preventDefault(); setMenu(false); return; }
-              if (event.key === 'ArrowDown' && suggestions.length && !isComposingKey(event.nativeEvent)) {
-                event.preventDefault(); document.getElementById(statusId + '-mention-0')?.focus(); return;
-              }
-              if (event.key === 'Enter' && !event.shiftKey && !isComposingKey(event.nativeEvent)) {
-                event.preventDefault();
-                // With a mention suggestion open, Enter accepts the first one and never sends the draft.
-                if (suggestions[0]) { choosePerson(suggestions[0]); return; }
-                send();
-              }
-            }}
-            className={chatEnabled
-              ? 'block max-h-[40vh] min-h-9 w-full resize-none border-0 bg-transparent px-3 pb-1 pt-2.5 text-[13px] text-fg outline-none [field-sizing:content] placeholder:text-fg-subtle'
-              : 'block max-h-[40vh] min-h-[72px] w-full resize-y rounded-xl border border-line bg-surface-2 px-3 py-2.5 text-[13px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent'}
-          />
-          {chatEnabled ? <div className="flex items-center gap-1 px-1.5 pb-1.5">
-            <IconButton size="md" label="Mencionar alguém" icon={<AtSign className="size-4" />} disabled={busy} onClick={() => {
-              const el = input.current; const start = el?.selectionStart ?? text.length;
-              const next = text.slice(0, start) + (start > 0 && !/\s$/.test(text.slice(0, start)) ? ' @' : '@') + text.slice(start);
-              const caret = next.length - (text.length - start);
-              setText(next); setCursor(caret); setMenu(true); setChatStatus('');
-              requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(caret, caret); });
-            }} />
-            <IconButton size="md" label="Anexar imagem" icon={<ImagePlus className="size-4" />} disabled={busy || pictures.length + uploading >= CHAT_IMAGES_PER_MESSAGE}
-              onClick={() => filePick.current?.click()} />
-            <input ref={filePick} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden tabIndex={-1}
-              onChange={(event) => { if (event.target.files) addPictures(event.target.files); event.target.value = ''; }} />
-            <span className="flex-1" />
-            <IconButton type="submit" size="md" label={directed ? 'Enviar para mencionados' : sendLabel} icon={<ArrowUp className="size-4" />} disabled={!canSend}
-              className="rounded-full bg-accent text-white hover:bg-accent hover:text-white hover:opacity-90 disabled:bg-hover disabled:text-fg-subtle disabled:opacity-100" />
-          </div> : null}
-          </div>
-          {suggestions.length ? <ul aria-label="Sugestões de menção" className="m-0 mt-1.5 max-h-40 list-none overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-popup">
-            {suggestions.map((p, i) => <li key={p.id}><Button size="md" variant="ghost" className="w-full justify-start" type="button" id={statusId + '-mention-' + i}
-              onClick={() => choosePerson(p)} onKeyDown={(event) => {
-                if (event.key === 'Escape') { event.preventDefault(); setMenu(false); input.current?.focus(); return; }
-                const next = nextMentionFocus(event.key, i, suggestions.length);
-                if (next === null) return;
-                event.preventDefault();
-                if (next < 0) input.current?.focus();
-                else document.getElementById(statusId + '-mention-' + next)?.focus();
-              }}>
-              <span className="font-medium">@{p.alias}</span>
-              {p.label.toLowerCase() === p.alias.toLowerCase() ? null : <span className="min-w-0 truncate text-fg-muted">{p.label}</span>}
-            </Button></li>)}
-          </ul> : null}
-          {picks && !directed ? null : (
-            <div className={chatEnabled ? 'mt-1 flex min-h-4 items-center gap-2' : 'mt-2 flex items-center gap-2'}>
-              <span role="status" className={`min-w-0 flex-1 text-xs ${tooLong ? 'text-danger' : 'text-fg-muted'}`}>
-                {tooLong ? <span id={statusId}>{t('askTooLong')}</span> : chatStatus || (directed && !destinations?.length ? (directedAvailable ? 'Escolha uma @menção autorizada.' : 'Mensagens dirigidas indisponíveis. O rascunho foi mantido; tire a @menção para perguntar ao agente.') : status)}
-              </span>
-              {chatEnabled ? null : <Button type="submit" size="lg" variant="primary" disabled={!canSend} icon={<Send className="size-3.5" />}>
-                {directed ? 'Enviar para mencionados' : sendLabel}
-              </Button>}
-            </div>
+          {chatEnabled ? (
+            <>
+              <div className="rounded-xl border border-line bg-surface-2 focus-within:border-accent"
+                onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
+                onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); addPictures(event.dataTransfer.files); } }}>
+                {pictures.length || uploading ? <div className="flex flex-wrap gap-2 px-3 pt-3">
+                  {pictures.map((image) => <ChatPicture key={image.id} artifactId={boot.id} image={image} onRemove={() => removePicture(image.id)} />)}
+                  {uploading ? <span role="status" className="grid h-14 place-items-center px-1 text-[11px] text-fg-muted">Enviando imagem…</span> : null}
+                </div> : null}
+                <textarea
+                  ref={input}
+                  rows={1}
+                  value={text}
+                  placeholder="Mensagem… use @ para mencionar"
+                  aria-label="Mensagem"
+                  aria-invalid={tooLong || undefined}
+                  aria-describedby={tooLong ? statusId : undefined}
+                  // A draft that outlives the pane is not added to on its way: it goes whole once it is sent.
+                  readOnly={busy && (directed || keeps)}
+                  onChange={(event) => { setText(event.target.value); setCursor(event.target.selectionStart); setMenu(true); setChatStatus(''); }}
+                  onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
+                  onPaste={(event) => {
+                    const files = [...event.clipboardData.files].filter((file) => file.type.startsWith('image/'));
+                    if (files.length) { event.preventDefault(); addPictures(files); }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && suggestions.length && !isComposingKey(event.nativeEvent)) { event.preventDefault(); setMenu(false); return; }
+                    if (event.key === 'ArrowDown' && suggestions.length && !isComposingKey(event.nativeEvent)) {
+                      event.preventDefault(); document.getElementById(statusId + '-mention-0')?.focus(); return;
+                    }
+                    if (event.key === 'Enter' && !event.shiftKey && !isComposingKey(event.nativeEvent)) {
+                      event.preventDefault();
+                      // With a mention suggestion open, Enter accepts the first one and never sends the draft.
+                      if (suggestions[0]) { choosePerson(suggestions[0]); return; }
+                      send();
+                    }
+                  }}
+                  className="block max-h-[40vh] min-h-9 w-full resize-none border-0 bg-transparent px-3 pb-1 pt-2.5 text-[13px] text-fg outline-none [field-sizing:content] placeholder:text-fg-subtle"
+                />
+                <div className="flex items-center gap-1 px-1.5 pb-1.5">
+                  <IconButton size="md" label="Mencionar alguém" icon={<AtSign className="size-4" />} disabled={busy} onClick={() => {
+                    const el = input.current; const start = el?.selectionStart ?? text.length;
+                    const next = text.slice(0, start) + (start > 0 && !/\s$/.test(text.slice(0, start)) ? ' @' : '@') + text.slice(start);
+                    const caret = next.length - (text.length - start);
+                    setText(next); setCursor(caret); setMenu(true); setChatStatus('');
+                    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(caret, caret); });
+                  }} />
+                  <IconButton size="md" label="Anexar imagem" icon={<ImagePlus className="size-4" />} disabled={busy || pictures.length + uploading >= CHAT_IMAGES_PER_MESSAGE}
+                    onClick={() => filePick.current?.click()} />
+                  <input ref={filePick} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden tabIndex={-1}
+                    onChange={(event) => { if (event.target.files) addPictures(event.target.files); event.target.value = ''; }} />
+                  <span className="flex-1" />
+                  <IconButton type="submit" size="md" label={directed ? 'Enviar para mencionados' : sendLabel} icon={<ArrowUp className="size-4" />} disabled={!canSend}
+                    className="rounded-full bg-accent text-white hover:bg-accent hover:text-white hover:opacity-90 disabled:bg-hover disabled:text-fg-subtle disabled:opacity-100" />
+                </div>
+              </div>
+              {suggestions.length ? <ul aria-label="Sugestões de menção" className="m-0 mt-1.5 max-h-40 list-none overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-popup">
+                {suggestions.map((p, i) => <li key={p.id}><Button size="md" variant="ghost" className="w-full justify-start" type="button" id={statusId + '-mention-' + i}
+                  onClick={() => choosePerson(p)} onKeyDown={(event) => {
+                    if (event.key === 'Escape') { event.preventDefault(); setMenu(false); input.current?.focus(); return; }
+                    const next = nextMentionFocus(event.key, i, suggestions.length);
+                    if (next === null) return;
+                    event.preventDefault();
+                    if (next < 0) input.current?.focus();
+                    else document.getElementById(statusId + '-mention-' + next)?.focus();
+                  }}>
+                  <span className="font-medium">@{p.alias}</span>
+                  {p.label.toLowerCase() === p.alias.toLowerCase() ? null : <span className="min-w-0 truncate text-fg-muted">{p.label}</span>}
+                </Button></li>)}
+              </ul> : null}
+              {picks && !directed ? null : (
+                <p role="status" className={`mb-0 mt-1 min-h-4 text-xs ${tooLong ? 'text-danger' : 'text-fg-muted'}`}>
+                  {tooLong ? <span id={statusId}>{t('askTooLong')}</span> : chatStatus || (directed && !destinations?.length ? (directedAvailable ? 'Escolha uma @menção autorizada.' : 'Mensagens dirigidas indisponíveis. O rascunho foi mantido; tire a @menção para perguntar ao agente.') : status)}
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="chat-answer">
+                <textarea
+                  ref={input}
+                  rows={1}
+                  value={text}
+                  placeholder={placeholder}
+                  aria-label={placeholder}
+                  aria-invalid={tooLong || undefined}
+                  aria-describedby={tooLong ? statusId : undefined}
+                  // A draft that outlives the pane is not added to on its way: it goes whole once it is sent.
+                  readOnly={busy && (directed || keeps)}
+                  onChange={(event) => { setText(event.target.value); setCursor(event.target.selectionStart); setMenu(true); setChatStatus(''); }}
+                  onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && suggestions.length && !isComposingKey(event.nativeEvent)) { event.preventDefault(); setMenu(false); return; }
+                    if (event.key === 'ArrowDown' && suggestions.length && !isComposingKey(event.nativeEvent)) {
+                      event.preventDefault(); document.getElementById(statusId + '-mention-0')?.focus(); return;
+                    }
+                    if (event.key === 'Enter' && !event.shiftKey && !isComposingKey(event.nativeEvent)) {
+                      event.preventDefault();
+                      // With a mention suggestion open, Enter accepts the first one and never sends the draft.
+                      if (suggestions[0]) { choosePerson(suggestions[0]); return; }
+                      send();
+                    }
+                  }}
+                  className="chat-field"
+                />
+                {suggestions.length ? <ul aria-label="Sugestões de menção" className="m-0 max-h-40 list-none overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-popup">
+                  {suggestions.map((p, i) => <li key={p.id}><Button size="md" variant="ghost" className="w-full justify-start" type="button" id={statusId + '-mention-' + i}
+                    onClick={() => choosePerson(p)} onKeyDown={(event) => {
+                      if (event.key === 'Escape') { event.preventDefault(); setMenu(false); input.current?.focus(); return; }
+                      const next = nextMentionFocus(event.key, i, suggestions.length);
+                      if (next === null) return;
+                      event.preventDefault();
+                      if (next < 0) input.current?.focus();
+                      else document.getElementById(statusId + '-mention-' + next)?.focus();
+                    }}>
+                    <span className="font-medium">@{p.alias}</span>
+                    {p.label.toLowerCase() === p.alias.toLowerCase() ? null : <span className="min-w-0 truncate text-fg-muted">{p.label}</span>}
+                  </Button></li>)}
+                </ul> : null}
+                {picks && !directed ? null : (
+                  <Button type="submit" size="lg" variant="primary" className="chat-send" disabled={!canSend}>
+                    {directed ? 'Enviar para mencionados' : sendLabel}
+                  </Button>
+                )}
+              </div>
+              {picks && !directed ? null : (
+                <p role="status" className={`m-0 text-xs not-empty:mt-1.5 ${tooLong ? 'text-danger' : 'text-fg-muted'}`}>
+                  {tooLong ? <span id={statusId}>{t('askTooLong')}</span> : chatStatus || (directed && !destinations?.length ? (directedAvailable ? 'Escolha uma @menção autorizada.' : 'Mensagens dirigidas indisponíveis. O rascunho foi mantido; tire a @menção para perguntar ao agente.') : status)}
+                </p>
+              )}
+            </>
           )}
           {/* Someone to pick: who gets it is chosen beside the button. Nobody owns it: sending is handing it over. */}
           {picks && !directed ? (
@@ -907,6 +1002,7 @@ export function AskPane() {
               ) : null}
               {owner ? null : <p className="mb-1.5 mt-0 text-xs font-medium">{t('assignTo')}</p>}
               <HandOverPicker
+                inChat
                 choices={choices}
                 testid="assign"
                 request={handOverRequest}

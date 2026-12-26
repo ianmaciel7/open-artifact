@@ -1,3 +1,6 @@
+/* The shape the Dev panel shares with the outer Shell's Chat pane (its width, edge, head, strip, cards, field, send button)
+   is in packages/ui/src/panel.css, which is served before this file, as one stylesheet with it (panelStyles in
+   frame/local.ts, scripts/build.mjs). Here is what is the Dev panel's alone, and the rest of the frame. */
 :root {
   color-scheme: light dark;
   /* The room the Dev panel takes from the page, at its right (shell.ts, layoutDev). */
@@ -60,9 +63,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .sample-ask:hover { border-color: var(--accent); color: var(--accent); }
 /* The Dev panel (the owner's only): docked beside the page, right or left, as wide as shell.ts sets it; its own button at
    the bottom left only where the outer Shell's bar has none. Its sizes are in em: the person sets its text size.
-   It looks as the outer Shell's Chat pane does, so the two read as one place: these are the Shell's own values, copied
-   (packages/ui/src/styles.css and button.tsx, packages/shell AskPane.tsx), since that package's styles are not loaded
-   here. 1em is the Shell's 13px: 0.9231em its 12px, 2.1538em its 28px button, 2.4615em its 32px one. */
+   It looks as the outer Shell's Chat pane does, so the two read as one place: the shape is one stylesheet (panel.css, see
+   the top). The colours are the Shell's own values, copied (packages/ui/src/styles.css), and so are the buttons' sizes
+   (button.tsx), since those are not loaded here. 1em is the Shell's 13px: 0.9231em its 12px, 2.1538em its 28px button,
+   2.4615em its 32px one. */
 .dev-open, .dev-panel, .dev-point, .dev-slot {
   --card: #ffffff;
   --soft: #f7f7f5;
@@ -103,13 +107,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-open[hidden], .dev-panel[hidden] { display: none; }
 .dev-open:focus-visible, .dev-panel button:focus-visible, .dev-slot button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .dev-panel {
-  position: fixed; top: 0; bottom: 0; right: 0; z-index: 20; width: 420px; max-width: 100%; padding-left: 9px; display: flex; flex-direction: column;
-  background: var(--card); color: var(--fg); font-size: 13px; container: dev-panel / inline-size;
-  /* The text follows the panel's width by itself: the Chat pane's 13px up to the usual width, 15px at the most there is. */
-  --dev-text: clamp(13px, 10.26px + 0.667cqi, 15px);
+  position: fixed; top: 0; bottom: 0; right: 0; z-index: 20;
 }
-.dev-panel > * { font-size: var(--dev-text); }
-.dev-panel[data-narrow] { left: 0; right: 0; width: auto; padding: 0; }
 /* In a browser window of its own (shell.ts, openDevWindow) it fills the window. On a wide screen what it shows keeps to a
    column in the middle, and what stands in one line beside the page stands in columns: no line of text runs from one
    side of the screen to the other. */
@@ -120,23 +119,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-panel[data-window] .dev-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 34em), 1fr)); align-items: start; }
 .dev-panel[data-window] .dev-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 24em), 1fr)); }
 .dev-panel[data-window] :is(.dev-compose, .dev-locked) { max-width: 52em; }
-/* The edge between the page and the panel: dragged, or moved with the keyboard. */
-.dev-edge {
-  position: absolute; top: 0; bottom: 0; left: 0; width: 9px; display: grid; place-items: center; cursor: col-resize; touch-action: none;
-  background: var(--card); border: solid var(--line); border-width: 0 1px;
-}
 .dev-edge[hidden], .dev-tool[hidden] { display: none; }
-.dev-edge::before { content: ""; width: 3px; height: 34px; border-radius: 2px; background: var(--muted); opacity: 0.6; }
-.dev-edge:hover::before, .dev-edge:focus-visible::before, [data-dev-dragging] .dev-edge::before { background: var(--accent); opacity: 1; }
-.dev-edge:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* While the edge is dragged the page's frame takes no pointer (it would swallow the drag), and no text is selected. */
 [data-dev-dragging], [data-dev-dragging] * { cursor: col-resize !important; user-select: none; }
 [data-dev-dragging] #stage iframe { pointer-events: none; }
 .dev-panel:focus { outline: none; }
 .dev-panel:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .dev-panel[data-pointer]:focus-visible { outline: none; }
-.dev-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-height: 44px; padding: 5px 6px 5px 14px; border-bottom: 1px solid var(--line); }
-.dev-head h2 { flex: 1; margin: 0; font-size: 1em; font-weight: 500; }
 /* What the panel adds to a comment on the page, inside its box or card there (a shadow root with this sheet). */
 .dev-slot { color: var(--fg); font-size: 13px; }
 .dev-slot > p:last-child { margin-bottom: 0; }
@@ -187,7 +176,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-none { margin: 0; color: var(--muted); font-size: 0.9231em; }
 /* One beside the other as soon as the panel has room for two. */
 .dev-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20em), 1fr)); align-items: start; gap: 10px; }
-.dev-card { border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px; }
 .dev-card h4 { margin: 0; font-size: 1em; font-weight: 500; overflow-wrap: anywhere; }
 .dev-detail { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dev-meta { margin: 4px 0 0; font-size: 0.8462em; color: var(--muted); overflow-wrap: anywhere; }
@@ -252,30 +240,17 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .dev-compose textarea {
   display: block; width: 100%; min-height: 72px; max-height: 40vh; field-sizing: content; resize: vertical; font: inherit; color: inherit;
 }
-/* Every field, as the Chat pane's is. */
-.dev-panel textarea { background: var(--soft); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; outline: none; }
-.dev-panel textarea::placeholder { color: var(--muted); opacity: 1; }
-.dev-panel textarea:focus { border-color: var(--accent); }
-@media (forced-colors: active) {
-  .dev-panel textarea:focus { outline: 2px solid; }
-}
 .dev-compose textarea:disabled { opacity: 0.55; }
 .dev-compose-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .dev-locked { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 16px; }
 .dev-status { color: var(--fg); }
 .dev-reply { padding-left: 8px; border-left: 2px solid var(--line); }
 .dev-panel .dev-more { margin-top: 6px; font-size: 0.9231em; }
-.dev-note, .dev-told { margin: 0; padding: 8px 14px; font-size: calc(0.9231 * var(--dev-text)); color: var(--muted); border-bottom: 1px solid var(--line); }
 .dev-told { color: var(--fg); background: var(--accent-soft); }
 .dev-note:empty, .dev-told:empty { display: none; }
-.dev-body { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
-.dev-state { margin: 0 0 10px; font-size: 0.9231em; color: var(--muted); }
-.dev-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 /* One question's card: what it is, the question, how sure the agent is, its answers side by side, and a field. */
-.dev-ask { border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px; }
 .dev-ask:focus { outline: none; }
 .dev-ask:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.dev-kind { display: flex; align-items: center; gap: 0.4em; margin: 0 0 4px; font-size: 0.9231em; color: var(--muted); }
 .dev-ask h3 { margin: 0; font-size: 1em; font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dev-about { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
 .dev-conf {
@@ -311,13 +286,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 /* Nothing said: it takes no room beside the buttons (still there, so what comes is read out). */
 .dev-wait span:empty { margin-right: -8px; }
 .dev-wait span:not(:empty), .dev-panel .dev-wait button { margin-top: 8px; }
-.dev-answer { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 8px; margin-top: 8px; }
-.dev-answer textarea {
-  flex: 1 1 11em; min-width: 0; min-height: 2.4615em; max-height: 40vh; field-sizing: content; resize: vertical; font: inherit; color: inherit;
-}
-.dev-panel .dev-answer textarea { padding: 0.4em 12px; }
-.dev-panel .dev-send { min-height: 2.4615em; padding: 0 0.9231em; border-color: transparent; background: var(--accent); color: var(--accent-fg); }
-.dev-panel .dev-send:hover, .dev-panel .dev-send:disabled:hover { background: var(--accent); filter: brightness(1.1); }
 .dev-panel button:disabled, .dev-panel .dev-send[aria-disabled="true"], .dev-panel textarea:disabled { opacity: 0.45; cursor: default; }
 .dev-panel .dev-send:disabled:hover, .dev-panel .dev-send[aria-disabled="true"]:hover { filter: none; }
 .dev-panel .dev-pick:disabled:hover { background: var(--card); }

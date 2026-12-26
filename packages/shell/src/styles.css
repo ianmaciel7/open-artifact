@@ -1,6 +1,8 @@
 @import "@openartifactsai/ui/styles.css";
 /* The face the shared chrome stack asks for first (`--font-sans`), as the editor pages bundle it (editor-kit). */
 @import "@fontsource-variable/inter/wght.css";
+/* The shape the Chat pane shares with the page's Dev panel. */
+@import "@openartifactsai/ui/panel.css";
 @source "./";
 
 html,
@@ -9,6 +11,29 @@ body,
   height: 100%;
   margin: 0;
 }
+
+/* The Chat pane: what panel.css leaves to it. Its colours are the kit's, under the short names that sheet uses. */
+.chat-panel {
+  --card: var(--open-artifacts-surface);
+  --soft: var(--open-artifacts-surface-2);
+  --line: var(--open-artifacts-line);
+  --fg: var(--open-artifacts-fg);
+  --muted: var(--open-artifacts-fg-muted);
+  --accent: var(--open-artifacts-accent);
+  --accent-fg: var(--open-artifacts-accent-fg);
+  position: relative;
+  flex-shrink: 0;
+}
+.chat-panel[data-narrow] { position: absolute; top: 0; bottom: 0; z-index: 10; }
+/* A long word or a wide block of code stays in its card: `break-words` alone lets it widen the list. */
+.chat-card { min-width: 0; overflow-wrap: anywhere; }
+.chat-foot { padding: 0 14px 14px; }
+/* The kit's button, at the size of the text around it. */
+.chat-panel .chat-send { height: auto; border: 1px solid transparent; font-size: inherit; }
+/* A list or a short field, as high as the button beside it. */
+.chat-panel :is(select, input).chat-field { min-width: 0; height: 2.4615em; padding: 0 0.7692em; font: inherit; color: inherit; }
+/* The names an @ offers come after the box for the keyboard, and stand under it and its button. */
+.chat-answer > ul { flex: 1 1 100%; order: 1; }
 
 /* The chat pane's entrances: a row or a section rises a few pixels as it fades in. Used with motion-safe only. */
 @keyframes oa-rise {

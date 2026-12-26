@@ -27,7 +27,7 @@
 
 import { build as esbuild } from 'esbuild';
 import { execFileSync } from 'node:child_process';
-import { chmod, cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -192,7 +192,10 @@ async function buildFrame() {
       logLevel: 'warning',
     });
   }
-  for (const file of ['shell.html', 'shell.css']) await cp(join(src, 'src/frame/client', file), join(out, 'client', file));
+  await cp(join(src, 'src/frame/client/shell.html'), join(out, 'client/shell.html'));
+  // The shape the Dev panel shares with the Shell's Chat pane comes first (panelStyles in frame/local.ts does this from source).
+  const styles = [join(ROOT, 'packages/ui/src/panel.css'), join(src, 'src/frame/client/shell.css')];
+  await writeFile(join(out, 'client/shell.css'), (await Promise.all(styles.map((file) => readFile(file, 'utf8')))).join('\n'));
   // The comment views (React and the editor kit's): comments.js and comments.css beside them.
   runVite(join(src, 'vite.frame.config.ts'));
 }

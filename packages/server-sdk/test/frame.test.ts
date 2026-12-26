@@ -183,6 +183,12 @@ describe('frame-host', () => {
     assert.equal(js.status, 200);
     assert.match(String(js.headers['content-type']), /javascript/);
     assert.doesNotMatch(js.text, /^import /m, 'served as a classic script');
+    // One stylesheet, from source as built: the shape the Dev panel shares with the Shell's Chat pane, then the frame's own.
+    const css = await http(port, { path: `${page}shell.css` });
+    assert.equal(css.status, 200);
+    assert.match(String(css.headers['content-type']), /css/);
+    const shape = css.text.indexOf('.dev-panel, .chat-panel {');
+    assert.ok(shape >= 0 && shape < css.text.indexOf('.dev-open, .dev-panel, .dev-point, .dev-slot {'), 'the shared rules come first');
     const s = await shellApi('session');
     assert.equal(s.status, 200, s.text);
     const session = s.json as FrameSession;
