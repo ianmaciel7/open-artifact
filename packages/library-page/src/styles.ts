@@ -49,6 +49,37 @@ export const PAGE_CSS = `
 .oa-task-priority i:nth-child(1){height:5px}.oa-task-priority i:nth-child(2){height:9px}.oa-task-priority i:nth-child(3){height:13px}
 .oa-task-priority[data-priority=low] i:nth-child(1),.oa-task-priority[data-priority=medium] i:nth-child(-n+2),.oa-task-priority[data-priority=high] i{opacity:1;background:var(--oa-page-text-secondary)}
 .oa-task-priority[data-priority=urgent] i{opacity:1;background:var(--oa-page-danger)}
+.oa-task-bar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.oa-task-views{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--oa-page-border);border-radius:10px}
+.oa-task-views button{min-height:30px;padding:0 12px;border:0;border-radius:7px;background:none;color:var(--oa-page-text-secondary);font:inherit;font-size:13px;cursor:pointer}
+.oa-task-views button[aria-pressed=true]{background:var(--oa-page-hover-bg);color:var(--oa-page-text-primary);font-weight:600}
+.oa-task-views button:focus-visible,.oa-task-marks button:focus-visible,.oa-task-switch:focus-visible,.oa-task-card:focus-visible{outline:2px solid var(--oa-page-accent);outline-offset:1px}
+.oa-task-display{align-self:flex-end;box-sizing:border-box;width:100%;max-width:360px;padding:12px 14px;border:1px solid var(--oa-page-border);border-radius:12px;font-size:14px}
+.oa-task-display p{margin:10px 0 6px;color:var(--oa-page-text-tertiary);font-size:12px}
+.oa-task-display-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px}
+.oa-task-display-row select{box-sizing:border-box;height:32px;padding:0 8px;border:1px solid var(--oa-page-border);border-radius:8px;background:var(--oa-page-bg);color:var(--oa-page-text-primary);font:inherit;font-size:13px}
+.oa-task-switch{flex:none;width:36px;height:22px;padding:2px;border:0;border-radius:999px;background:var(--oa-page-border);cursor:pointer}
+.oa-task-switch i{display:block;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .15s}
+.oa-task-switch[aria-checked=true]{background:var(--oa-page-accent)}
+.oa-task-switch[aria-checked=true] i{transform:translateX(14px)}
+@media (prefers-reduced-motion:reduce){.oa-task-switch i{transition:none}}
+.oa-task-marks{display:flex;flex-wrap:wrap;gap:6px}
+.oa-task-marks button{min-height:30px;padding:0 9px;border:1px solid var(--oa-page-border);border-radius:6px;background:none;color:var(--oa-page-text-caption);font:inherit;font-size:12px;cursor:pointer}
+.oa-task-marks button[aria-pressed=true]{background:var(--oa-page-hover-bg);color:var(--oa-page-text-primary)}
+.oa-task-board{display:grid;grid-auto-flow:column;justify-content:start;grid-auto-columns:minmax(260px,348px);gap:12px;overflow-x:auto;padding-bottom:8px}
+.oa-task-column{min-width:0;border:1px solid var(--oa-page-border);border-radius:12px;overflow:hidden}
+.oa-task-column h2{display:flex;align-items:center;gap:8px;margin:0;padding:12px;background:color-mix(in srgb,var(--oa-task-tint,var(--oa-page-text-tertiary)) 10%,transparent);font-size:14px;font-weight:600;line-height:20px}
+.oa-task-column h2 span:last-child{color:var(--oa-page-text-tertiary);font-weight:400}
+.oa-task-column[data-status=voce]{--oa-task-tint:#d9a520}.oa-task-column[data-status=fazendo]{--oa-task-tint:#6f8be0}.oa-task-column[data-status=feito]{--oa-task-tint:#4fae7d}
+.oa-task-column ul{display:flex;flex-direction:column;gap:8px;margin:0;padding:8px;list-style:none}
+.oa-task-column .oa-task-empty{padding:6px 4px}
+.oa-task-card{display:flex;flex-direction:column;gap:8px;box-sizing:border-box;width:100%;padding:12px;border:1px solid var(--oa-page-border);border-radius:8px;background:var(--oa-page-bg);color:var(--oa-page-text-primary);font:inherit;font-size:14px;text-align:left;cursor:pointer}
+.oa-task-card:hover{background:var(--oa-page-hover-bg)}
+.oa-task-card-line{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:18px}
+.oa-task-card-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-weight:600;line-height:20px;overflow-wrap:anywhere}
+.oa-task-card-chips{display:flex;flex-wrap:wrap;gap:6px}
+.oa-task-card .oa-task-holder{width:auto;max-width:60%;text-align:right}
+.oa-task-more{margin:0;font-size:14px}
 .oa-task-sheet{overflow-y:auto;min-height:0}
 .oa-task-sheet h3{margin:18px 0 6px;color:var(--oa-page-text-tertiary);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
 .oa-task-props{display:grid;grid-template-columns:110px 1fr;gap:8px 12px;align-items:center;margin:0;font-size:14px}

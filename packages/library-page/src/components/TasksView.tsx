@@ -6,10 +6,15 @@
  * A row says, from the left: how much it matters, where it stands, the title, its folder, the day it is wanted by and
  * who has it. Opening one shows the request, the result, the marks the person may change (the same ones an agent may),
  * what they can do to it in its state, and its history with a box to comment.
+ *
+ * The same tasks show as a list or as a board (one column a state). The Display panel says which, the order, whether
+ * done tasks and empty groups show, and which marks a row or a card carries; the browser keeps the choice. The panel,
+ * the order of a row's marks and the board's card follow ln-dev7/circle (MIT, see NOTICE), rewritten for this page.
  */
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { SITE_TASK_PRIORITIES, SITE_TASK_STATUSES, SITE_TASK_TITLE_MAX, siteTaskOwnerMay, type SiteTask, type SiteTaskEvent, type SiteTaskList, type SiteTaskOwnerAction, type SiteTaskPriority, type SiteTaskStatus } from '@openartifactsai/protocol';
 import type { TasksApi } from '../api.ts';
+import { TASK_DISPLAY, TASK_DISPLAY_KEY, TASK_MARKS, TASK_ORDERS, TASK_VIEWS, orderTasks, readTaskDisplay, type TaskDisplay, type TaskMark, type TaskOrder } from '../task-display.ts';
 import { usePageEnv } from '../env.tsx';
 import type { Key, Translate } from '../i18n.ts';
 import { since, useNow } from '../time.ts';
@@ -178,6 +183,14 @@ export function TasksView({ api }: { api: TasksApi }) {
   const [busy, setBusy] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const [display, setDisplay] = useState<TaskDisplay>(() => { try { return readTaskDisplay(localStorage.getItem(TASK_DISPLAY_KEY)); } catch { return TASK_DISPLAY; } });
+  const [panel, setPanel] = useState(false);
+  const show = (next: Partial<TaskDisplay>) => setDisplay((before) => {
+    const made = { ...before, ...next };
+    try { localStorage.setItem(TASK_DISPLAY_KEY, JSON.stringify(made)); } catch { /* A browser that keeps nothing: the choice lasts while the page is open. */ }
+    return made;
+  });
+  const marks = (mark: TaskMark) => !display.hide.includes(mark);
 
   const load = useCallback(() => {
     api.list().then((answer) => { setList(answer); setError(''); }).catch((failure: unknown) => setError(message(failure)));
@@ -202,7 +215,14 @@ export function TasksView({ api }: { api: TasksApi }) {
     setBusy(true);
     api.create({ title: clean }).then((task) => { setTitle(''); setError(''); put(task); }).catch((failure: unknown) => setError(message(failure))).finally(() => setBusy(false));
   };
-  const groups = useMemo(() => SITE_TASK_STATUSES.map((status) => ({ status, tasks: (list?.tasks ?? []).filter((task) => task.status === status) })), [list]);
+  const locale = t('time.locale');
+  const groups = useMemo(() => {
+    const ordered = orderTasks(list?.tasks ?? [], display.order, locale);
+    return SITE_TASK_STATUSES.map((status) => ({ status, tasks: ordered.filter((task) => task.status === status) }))
+      .filter(({ status, tasks }) => (status !== 'feito' || display.done) && (tasks.length > 0 || display.empty));
+  }, [list, display.order, display.done, display.empty, locale]);
+  const doneCount = (list?.tasks ?? []).filter((task) => task.status === 'feito').length;
+  const open = (task: SiteTask, from: HTMLElement) => { setOpener(from); setOpenId(task.id); };
   const opened = openId === null ? undefined : list?.tasks.find((task) => task.id === openId);
 
   return (
@@ -213,22 +233,50 @@ export function TasksView({ api }: { api: TasksApi }) {
       </form>
       {error && <p className="oa-field-error" role="alert">{error}</p>}
       {list === null && !error && <p className="oa-task-empty" role="status">{t('tasks.loading')}</p>}
-      {list !== null && groups.map(({ status, tasks }) => (
+      <div className="oa-task-bar">
+        <div className="oa-task-views" role="group" aria-label={t('tasks.view')}>
+          {TASK_VIEWS.map((view) => (
+            <button key={view} type="button" data-testid={`task-view-${view}`} aria-pressed={display.view === view} onClick={() => show({ view })}>{t(`tasks.view.${view}` as Key)}</button>
+          ))}
+        </div>
+        <button type="button" className="oa-btn" data-testid="task-display" aria-expanded={panel} aria-controls="oa-task-display" onClick={() => setPanel((before) => !before)}>{t('tasks.display')}</button>
+      </div>
+      {panel && (
+        <section id="oa-task-display" className="oa-task-display" data-testid="task-display-panel" aria-label={t('tasks.display')}>
+          <label className="oa-task-display-row"><span>{t('tasks.display.order')}</span>
+            <select value={display.order} data-testid="task-order" onChange={(event) => show({ order: event.target.value as TaskOrder })}>
+              {TASK_ORDERS.map((order) => <option key={order} value={order}>{t(`tasks.display.order.${order}` as Key)}</option>)}
+            </select>
+          </label>
+          {(['done', 'empty'] as const).map((key) => (
+            <div key={key} className="oa-task-display-row"><span id={`oa-task-display-${key}`}>{t(`tasks.display.${key}` as Key)}</span>
+              <button type="button" role="switch" className="oa-task-switch" data-testid={`task-show-${key}`} aria-checked={display[key]} aria-labelledby={`oa-task-display-${key}`} onClick={() => show({ [key]: !display[key] })}><i /></button>
+            </div>
+          ))}
+          <p>{t('tasks.display.marks')}</p>
+          <div className="oa-task-marks">
+            {TASK_MARKS.map((mark) => (
+              <button key={mark} type="button" data-testid={`task-mark-${mark}`} aria-pressed={marks(mark)} onClick={() => show({ hide: marks(mark) ? [...display.hide, mark] : display.hide.filter((one) => one !== mark) })}>{t(`tasks.display.mark.${mark}` as Key)}</button>
+            ))}
+          </div>
+        </section>
+      )}
+      {list !== null && display.view === 'list' && groups.map(({ status, tasks }) => (
         <section key={status} className="oa-task-group" data-status={status}>
           <h2><StatusMark status={status} />{t(`tasks.status.${status}` as Key)}<span>{tasks.length}</span></h2>
           {tasks.length === 0 ? <p className="oa-task-empty">{t('tasks.empty')}</p> : (
             <ul>
               {tasks.map((task) => (
                 <li key={task.id}>
-                  <button type="button" className="oa-task-row" data-testid="task-row" onClick={(event) => { setOpener(event.currentTarget); setOpenId(task.id); }}>
-                    <PriorityMark {...(task.priority ? { priority: task.priority } : {})} t={t} />
-                    <StatusMark status={task.status} />
+                  <button type="button" className="oa-task-row" data-testid="task-row" onClick={(event) => open(task, event.currentTarget)}>
+                    {marks('priority') && <PriorityMark {...(task.priority ? { priority: task.priority } : {})} t={t} />}
+                    {marks('status') && <StatusMark status={task.status} />}
                     <span className="oa-task-title">{task.title}</span>
                     {task.status === 'voce' && <span className="oa-task-chip" data-wait="true">{t(`tasks.reason.${task.reason ?? 'conferir'}` as Key)}</span>}
-                    {task.due_on && task.status !== 'feito' && <span className="oa-task-due">{t('tasks.due', { day: dayWords(task.due_on, t) })}</span>}
-                    {task.folder && <span className="oa-task-chip">{task.folder.name}</span>}
-                    <span className="oa-task-when">{since(task.updated_at, now, t)}</span>
-                    <span className="oa-task-holder" data-none={holderName(task) ? undefined : 'true'}>{holderName(task) || t('tasks.holder.none')}</span>
+                    {marks('due') && task.due_on && task.status !== 'feito' && <span className="oa-task-due">{t('tasks.due', { day: dayWords(task.due_on, t) })}</span>}
+                    {marks('folder') && task.folder && <span className="oa-task-chip">{task.folder.name}</span>}
+                    {marks('when') && <span className="oa-task-when">{since(task.updated_at, now, t)}</span>}
+                    {marks('holder') && <span className="oa-task-holder" data-none={holderName(task) ? undefined : 'true'}>{holderName(task) || t('tasks.holder.none')}</span>}
                   </button>
                 </li>
               ))}
@@ -236,6 +284,44 @@ export function TasksView({ api }: { api: TasksApi }) {
           )}
         </section>
       ))}
+      {list !== null && display.view === 'board' && (
+        <div className="oa-task-board" data-testid="task-board">
+          {groups.map(({ status, tasks }) => (
+            <section key={status} className="oa-task-column" data-status={status} aria-label={t(`tasks.status.${status}` as Key)}>
+              <h2><StatusMark status={status} />{t(`tasks.status.${status}` as Key)}<span>{tasks.length}</span></h2>
+              <ul>
+                {tasks.length === 0 && <li className="oa-task-empty">{t('tasks.empty')}</li>}
+                {tasks.map((task) => (
+                  <li key={task.id}>
+                    <button type="button" className="oa-task-card" data-testid="task-card" onClick={(event) => open(task, event.currentTarget)}>
+                      {(marks('priority') || marks('status')) && (
+                        <span className="oa-task-card-line">
+                          {marks('priority') ? <PriorityMark {...(task.priority ? { priority: task.priority } : {})} t={t} /> : <span />}
+                          {marks('status') && <StatusMark status={task.status} />}
+                        </span>
+                      )}
+                      <span className="oa-task-card-title">{task.title}</span>
+                      {(task.status === 'voce' || (marks('folder') && task.folder)) && (
+                        <span className="oa-task-card-chips">
+                          {task.status === 'voce' && <span className="oa-task-chip" data-wait="true">{t(`tasks.reason.${task.reason ?? 'conferir'}` as Key)}</span>}
+                          {marks('folder') && task.folder && <span className="oa-task-chip">{task.folder.name}</span>}
+                        </span>
+                      )}
+                      <span className="oa-task-card-line">
+                        <span className="oa-task-due">{marks('due') && task.due_on && task.status !== 'feito' ? t('tasks.due', { day: dayWords(task.due_on, t) }) : marks('when') ? since(task.updated_at, now, t) : ''}</span>
+                        {marks('holder') && <span className="oa-task-holder" data-none={holderName(task) ? undefined : 'true'}>{holderName(task) || t('tasks.holder.none')}</span>}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+      {list !== null && !display.done && doneCount > 0 && (
+        <p className="oa-task-more"><button type="button" className="oa-link" data-testid="task-show-done-link" onClick={() => show({ done: true })}>{t(doneCount === 1 ? 'tasks.done.show.one' : 'tasks.done.show', { count: String(doneCount) })}</button></p>
+      )}
       {opened && <TaskDialog task={opened} api={api} onChange={put} onClose={() => setOpenId(null)} returnFocus={opener} />}
     </section>
   );

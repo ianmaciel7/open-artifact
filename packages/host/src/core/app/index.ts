@@ -10,6 +10,7 @@ export * from './library.ts';
 export * from './share.ts';
 export { folderRoutes } from './folders.ts';
 export { folderRequestsRoutes, FOLDER_REQUESTS_DEFAULT, FOLDER_REQUESTS_MAX, FOLDER_REQUESTS_ROUTE, type FolderRequestCounts, type FolderRequestsResponse } from './folder-requests.ts';
+export { taskRoutes } from './tasks.ts';
 export { folderPagePath, folderShareRoutes } from './folder-share.ts';
 export { folderPageRoutes } from './folder-page.ts';
 export * from './stream.ts';
