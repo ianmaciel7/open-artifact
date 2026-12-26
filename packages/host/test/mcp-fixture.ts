@@ -1,3 +1,4 @@
+import { accountConversationRoutes } from '../src/core/app/account-conversations.ts';
 import { artifactChatRoutes } from '../src/core/app/chat.ts';
 /**
  * A host for the remote MCP tests: a fresh catalog (node:sqlite in a temp folder) on a movable clock, the MCP handler
@@ -255,6 +256,7 @@ export async function makeMcpHost(
   });
   const apps = connectedAppRoutes(new Router<BaseCtx & { access: AccessCache }>());
   artifactChatRoutes(apps);
+  accountConversationRoutes(apps);
   const session = sessionCookie(config).name;
 
   const host: McpHost = {
@@ -329,7 +331,7 @@ export async function makeMcpHost(
       if (status !== 200) throw new Error(`tools/call ${name}: HTTP ${status} ${JSON.stringify(body)}`);
       const result = body.result as { content: Array<{ type: string; text: string }>; isError?: boolean };
       const parsed = JSON.parse(result.content[0]!.text) as Record<string, unknown>;
-      const rest = result.content.slice(1).map((c) => c.text);
+      const rest = result.content.slice(1).filter((c) => c.type === 'text').map((c) => c.text);
       return rest.length && !parsed.messages ? { ...parsed, messages: rest } : parsed;
     },
     async artifact(owner, files = { 'project/board.json': '{"title":"Board"}' }, patch = {}) {

@@ -109,6 +109,25 @@ export function createArtifactFiles(rootOf: (artifactId: string) => string, opti
     }
   };
 
+  /**
+   * The etag a guard compares, as `read` sees the file: null only when there is no file to read there (none, a folder,
+   * a symbolic link, or a real path outside the folder). Any other failure to look or hash is thrown, never taken for
+   * an absent file.
+   */
+  const guardEtag = async (root: string, file: string): Promise<string | null> => {
+    let info;
+    try {
+      info = await lstat(file);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+      throw error;
+    }
+    if (!info.isFile()) return null;
+    if (!within(root, await realpath(file))) return null;
+    return etagOf(file, info.size, info.mtimeMs);
+  };
+
   /** Checks that `file`'s nearest existing parent is inside `root` (no symbolic link leads out) and `file` is no link. */
   const assertContained = async (root: string, path: string): Promise<string> => {
     const file = resolve(root, ...path.split('/'));
@@ -208,6 +227,30 @@ export function createArtifactFiles(rootOf: (artifactId: string) => string, opti
           planned.push({ write, file: await assertContained(root, write.path), bytes });
         }
 
+        // Guards: preconditions on files this request does not write, read as `read` would (null = absent).
+        const guards: Array<{ path: string; if_match: string | null; file: string }> = [];
+        for (const guard of writeOptions?.guards ?? []) {
+          if (!guard || typeof guard.path !== 'string') throw httpError('invalid_argument', 'A guard needs a path.');
+          const refusal = linkReadRefusal(guard.path);
+          if (refusal) throw httpError('invalid_argument', `The guard on ${guard.path}: ${refusal}.`);
+          if (guard.if_match !== null && (typeof guard.if_match !== 'string' || !/^[0-9a-f]{64}$/.test(guard.if_match))) {
+            throw httpError('invalid_argument', `The guard on ${guard.path} needs an etag (lower-case sha256) or null.`);
+          }
+          if (seen.has(guard.path)) throw httpError('invalid_argument', `${guard.path} is guarded twice, or both guarded and written, in one request.`);
+          seen.add(guard.path);
+          const file = resolve(root, ...guard.path.split('/'));
+          if (!within(root, file) || file === root) throw httpError('invalid_argument', `The guard on ${guard.path} climbs out of the artifact folder.`);
+          guards.push({ path: guard.path, if_match: guard.if_match, file });
+        }
+        const guardConflicts = async (): Promise<LinkWriteResult[]> => {
+          const stale: LinkWriteResult[] = [];
+          for (const { path, if_match, file } of guards) {
+            const current = await guardEtag(root, file);
+            if (current !== if_match) stale.push({ path, conflict: true, etag: current });
+          }
+          return stale;
+        };
+
         const fidelity = await fidelityPreflight(async path => {
           const absolute = await assertContained(root, path);
           try {
@@ -222,6 +265,7 @@ export function createArtifactFiles(rootOf: (artifactId: string) => string, opti
         }, new Map(planned.map(({ write, bytes }) => [write.path, bytes])));
         if (fidelity !== null) {
           // An enforced revision must not partially land because a single etag is stale.
+          if ((await guardConflicts()).length) throw httpError('conflict', 'FID-003: a file changed; reread before publishing.');
           for (const { write, file } of planned) {
             if (write.if_match !== undefined && write.if_match !== await currentEtag(file)) {
               throw httpError('conflict', 'FID-003: a file changed; reread before publishing.');
@@ -232,9 +276,9 @@ export function createArtifactFiles(rootOf: (artifactId: string) => string, opti
           });
         }
 
-        if (writeOptions?.atomic) {
-          // All or nothing: one stale etag refuses the whole request, before any file changes.
-          const conflicts: LinkWriteResult[] = [];
+        if (writeOptions?.atomic || guards.length) {
+          // All or nothing: one stale etag (of a write or a guard) refuses the whole request, before any file changes.
+          const conflicts: LinkWriteResult[] = await guardConflicts();
           for (const { write, file } of planned) {
             if (write.if_match === undefined) continue;
             const current = await currentEtag(file);

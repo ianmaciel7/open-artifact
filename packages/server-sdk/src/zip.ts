@@ -298,7 +298,8 @@ async function isPageFolder(top: string): Promise<boolean> {
 
 /**
  * The files to zip, sorted by path. `skip`: absolute paths to leave out too (the zip itself, written inside the
- * folder). A page's `history/` is left out ({@link isPageFolder}); an editor's is the artifact's and stays.
+ * folder). A page's `history/` is left out ({@link isPageFolder}); an editor's is the artifact's and stays. A file the
+ * disk will not show (other than one removed meanwhile) throws, rather than leave the zip without it.
  */
 export async function archiveEntries(root: string, skip: string[] = []): Promise<ArchiveEntry[]> {
   const top = resolve(root);
@@ -322,7 +323,11 @@ export async function archiveEntries(root: string, skip: string[] = []): Promise
       if (skipped.has(file)) continue;
       if (dirent.isDirectory()) await walk(file, inner);
       else if (dirent.isFile()) {
-        const info = await stat(file).catch(() => null);
+        // A file removed meanwhile is left out; any other refusal (EACCES, EIO) fails, so no zip comes out short.
+        const info = await stat(file).catch((error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+          throw error;
+        });
         if (info?.isFile()) entries.push({ name: `${folder}/${inner}`, file, size: info.size, mode: info.mode & 0o777, mtime: info.mtime });
       }
     }

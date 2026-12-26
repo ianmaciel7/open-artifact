@@ -2144,18 +2144,22 @@ describe('the Dev panel’s plan (Plano): a path of points the owner goes into',
     await shell.until(() => shell.panel()!.byClass('dev-plan').length === 1, 'the plan');
     return shell;
   }
-  const WORK = (): Any[] => [point('f1', 'confirmado', 'Draft'), point('v1', 'duvida', 'Colour', { draft: 'Two choices.', who: 'agent-a' }), point('g1', 'execucao', 'List'), point('q1', 'planejado', 'Tests')];
+  const WORK = (): Any[] => [point('f1', 'confirmado', 'Draft', { draft: 'Checks pending.' }), point('v1', 'duvida', 'Colour', { draft: 'Two choices.', who: 'agent-a' }), point('g1', 'execucao', 'List'), point('q1', 'planejado', 'Tests')];
 
   it('every point is a button with a mark and its state in words, in the order given; the notice counts what is open, and is not there for none', async () => {
     let open = 2;
     const shell = await opened(() => plan(WORK(), open));
     assert.deepEqual(nodes(shell).map((n) => [n.tagName, n.type, n.textContent]), [
-      ['BUTTON', 'button', 'Draft Confirmado'],
+      ['BUTTON', 'button', 'Draft Feito'],
       ['BUTTON', 'button', 'Colour Dúvida'],
       ['BUTTON', 'button', 'List Em execução'],
       ['BUTTON', 'button', 'Tests Planejado'],
     ]);
     assert.ok(nodes(shell).every((n) => n.byClass('dev-mark').length === 1));
+    node(shell, 'Draft').click();
+    assert.equal(shell.doc.activeElement!.textContent, 'Draft Feito');
+    assert.equal(parts(shell)['Rascunho do que o agente entendeu'], 'Checks pending.');
+    back(shell).click();
     assert.equal(state(shell), 'Atenção · 2 pontos em aberto');
     for (const [count, says] of [[1, 'Atenção · 1 ponto em aberto'], [0, '']] as const) {
       open = count;
@@ -2194,7 +2198,7 @@ describe('the Dev panel’s plan (Plano): a path of points the owner goes into',
       assert.equal(body(shell).dataset.go, 'in');
       assert.deepEqual(parts(shell), {
         'Dúvida do agente': 'Este trabalho espera você, mas não tem pergunta ligada a ele.',
-        'Já decidido': 'Nenhuma decisão ligada a este ponto.',
+        'Respostas registradas': 'Nenhuma resposta ligada a este ponto.',
         'Rascunho do que o agente entendeu': 'Two choices.',
       });
       assert.equal(shell.panel()!.byClass('dev-meta')[0]!.textContent, 'agent-a');
@@ -2218,7 +2222,7 @@ describe('the Dev panel’s plan (Plano): a path of points the owner goes into',
     now = now.map((n) => (n.title === 'List' ? { ...n, state: 'confirmado', draft: 'Done now.' } : n));
     shell.event({ t: 'db', paths: ['andamento/g1'] });
     await shell.until(() => parts(shell)['Rascunho do que o agente entendeu'] === 'Done now.', 'the point as it is now');
-    assert.equal(shell.doc.activeElement!.textContent, 'List Confirmado');
+    assert.equal(shell.doc.activeElement!.textContent, 'List Feito');
     assert.equal(body(shell).dataset.go, undefined, 'it does not come in again');
     now = now.filter((n) => n.title !== 'List');
     shell.event({ t: 'db', paths: ['andamento/g1'] });
@@ -2243,7 +2247,7 @@ describe('the Dev panel’s plan (Plano): a path of points the owner goes into',
     shell.elapse();
     await shell.until(() => asks(shell).length === 1, 'one question less');
     assert.equal(state(shell), 'Resposta gravada. 1 pergunta aberta');
-    assert.equal(parts(shell)['Já decidido'], 'Question q1?Yes 1');
+    assert.equal(parts(shell)['Respostas registradas'], 'Question q1?Yes 1');
     const field = asks(shell)[0]!.all().find((e) => e.tagName === 'TEXTAREA')!;
     field.type_('My own words');
     asks(shell)[0]!.byClass('dev-send')[0]!.click();
@@ -2252,7 +2256,7 @@ describe('the Dev panel’s plan (Plano): a path of points the owner goes into',
     assert.equal(trail(shell), 'Plano › Perguntas');
     assert.equal(state(shell), 'Resposta gravada. Nenhuma pergunta agora.');
     back(shell).click();
-    assert.equal(nodes(shell)[0]!.textContent, 'Perguntas Confirmado');
+    assert.equal(nodes(shell)[0]!.textContent, 'Perguntas Sem perguntas pendentes');
   });
 
   it('a failed answer says so and can be tried again; leaving the point holds the one that waits, and keeps what was typed', async () => {

@@ -310,6 +310,36 @@ test('publish refuses one file given under two spellings, before anything is wri
   assert.equal(readFileSync(join(root, 'sub', 'a.txt'), 'utf8'), 'three');
 });
 
+// #136, the owner's decision (2026-12-24): agents writing at once rely on the per-file if_match alone, no leases.
+test('publish refuses an old base revision once another writer moved on, writing nothing, and takes the current one', async () => {
+  const url = await createGreeter('Old base card');
+  const root = String((await tool('Artifact', { action: 'read', url })).root);
+  await tool('Artifact', { action: 'publish', url, files: { 'a.txt': 'base', 'b.txt': 'bee' } });
+  const base = sha('base');
+  // Two agents read the same base; the first one writes over it.
+  const first = await tool('Artifact', { action: 'publish', url, files: { 'a.txt': 'agent one' }, if_match: { 'a.txt': base } });
+  assert.equal(first.error, undefined, JSON.stringify(first.error));
+  // The second still holds the old base: refused whole, its other file too, with what is there now.
+  const late = await tool('Artifact', { action: 'publish', url, files: { 'a.txt': 'agent two', 'b.txt': 'two too' }, if_match: { 'a.txt': base } });
+  assert.equal(late.error?.code, 'conflict');
+  assert.equal(late.executionStatus, 'not_executed');
+  assert.equal((late.current as Record<string, { content: string }>)['a.txt']!.content, 'agent one');
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'agent one');
+  assert.equal(readFileSync(join(root, 'b.txt'), 'utf8'), 'bee');
+  // A guard on a file the publish does not write is checked too.
+  const guarded = await tool('Artifact', { action: 'publish', url, files: { 'c.txt': 'new' }, if_match: { 'a.txt': base } });
+  assert.equal(guarded.error?.code, 'conflict');
+  assert.throws(() => readFileSync(join(root, 'c.txt')));
+  // "*" skips the check, never the path's: a guard outside the artifact is refused before anything is written.
+  const outside = await tool('Artifact', { action: 'publish', url, files: { 'c.txt': 'new' }, if_match: { '../elsewhere.txt': '*' } });
+  assert.equal(outside.error?.code, 'bad_path', JSON.stringify(outside));
+  assert.throws(() => readFileSync(join(root, 'c.txt')));
+  // Once it has read the current version, the second agent's merged write goes through.
+  const merged = await tool('Artifact', { action: 'publish', url, files: { 'a.txt': 'agent one + two' }, if_match: { 'a.txt': sha('agent one') } });
+  assert.equal(merged.error, undefined, JSON.stringify(merged.error));
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'agent one + two');
+});
+
 test('publish with if_match writes only what is unchanged; read gives sha256', async () => {
   const url = await createGreeter('Hash card');
   const root = String((await tool('Artifact', { action: 'read', url })).root);

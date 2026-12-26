@@ -19,7 +19,8 @@
     "check": "npm run typecheck && npm test",
     "e2e": "node e2e/run.mjs",
     "test:sea": "node --test e2e/sea/sea.test.mjs",
-    "test-artifacts": "node test-artifacts/home.mjs"
+    "test-artifacts": "node test-artifacts/home.mjs",
+    "previews": "node scripts/preview-hub.mjs"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",
@@ -35,6 +36,8 @@
   "dependencies": {
     "@base-ui/react": "1.8.0",
     "clsx": "2.1.1",
+    "emojibase-data": "18.0.0",
+    "frimousse": "0.4.0",
     "lucide-react": "1.65.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",

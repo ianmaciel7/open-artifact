@@ -89,13 +89,28 @@ export function mcpError(code: number, message: string, id: string | number | nu
   return { jsonrpc: '2.0', id, error: { code, message, ...(data === undefined ? {} : { data }) } };
 }
 
-/** A tool result as `tools/call` answers it: the result as JSON text, then each waiting message as its own text. */
+function pictureOf(value: unknown): { type: string; data: string; rest: Record<string, unknown> } | null {
+  if (!value || typeof value !== 'object') return null;
+  const { data, ...rest } = value as Record<string, unknown>;
+  const type = rest.type;
+  if (typeof data !== 'string' || typeof type !== 'string' || !/^image\/(png|jpeg|webp|gif)$/.test(type) || !/^[A-Za-z0-9+/]+=*$/.test(data)) return null;
+  return { type, data, rest };
+}
+
+/**
+ * A tool result as `tools/call` answers it: the result as JSON text, then each waiting message as its own text. A
+ * result that is one stored picture (`image: {type: 'image/…', data: base64}`, as the chat's `image` action gives)
+ * goes as an MCP image block, so that the agent sees the picture; the JSON text keeps the rest and says so.
+ */
 export function toolCallContent(result: ToolCallResult | null | undefined, structured = false): Record<string, unknown> {
   const isError = !!result?.error && Object.keys(result).filter((k) => k !== 'messages').length === 1;
   const { messages, ...rest } = result ?? {};
-  const content = [{ type: 'text', text: JSON.stringify(rest, null, 2) }];
+  const picture = isError ? null : pictureOf((rest as Record<string, unknown>).image);
+  const shown = picture ? { ...rest, image: { ...picture.rest, data: '(in the image block that follows)' } } : rest;
+  const content: Array<Record<string, string>> = [{ type: 'text', text: JSON.stringify(shown, null, 2) }];
+  if (picture) content.push({ type: 'image', data: picture.data, mimeType: picture.type });
   for (const text of messages ?? []) content.push({ type: 'text', text });
-  return { content, isError, ...(structured && !isError ? { structuredContent: rest } : {}) };
+  return { content, isError, ...(structured && !isError ? { structuredContent: shown } : {}) };
 }
 
 /** Where MCP `tools/list` puts each tool's action kinds (`ToolDefinition.actions`): MCP has no field of its own for them. */
@@ -151,9 +166,24 @@ export interface McpEndpoint {
   };
 }
 
+/** The wire shape of a tool call, before a tool's own argument validation. */
+function toolCallParams(params: McpMessage['params']): { name: string; args: Record<string, unknown> } | null {
+  if (!params || typeof params !== 'object' || Array.isArray(params) || typeof params.name !== 'string' || !params.name) return null;
+  const args = params.arguments;
+  if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args))) return null;
+  return { name: params.name, args: args ?? {} };
+}
+
 /** One JSON-RPC message → its answer (`null` for a notification). */
 export async function serveMcp(message: McpMessage, endpoint: McpEndpoint): Promise<McpReply | null> {
   const { id, method, params } = message ?? {};
+  // A tool call is a request, not a notification. Never run a tool that cannot return its result.
+  if (method === 'tools/call') {
+    if (id === undefined) return null;
+    if (typeof id !== 'string' && !(typeof id === 'number' && Number.isInteger(id))) {
+      return mcpError(-32600, 'tools/call requires a string or integer request id.', null);
+    }
+  }
   if (endpoint.modern && method !== 'initialize') {
     const era = requestEra(message, MCP_PROTOCOL_VERSIONS);
     if (era.era === 'modern') return serveModern(message, endpoint, era);
@@ -189,9 +219,10 @@ export async function serveMcp(message: McpMessage, endpoint: McpEndpoint): Prom
       return reply({ contents: [{ ...contents, uri: params!.uri }] });
     }
     case 'tools/call': {
-      const name = String(params?.name ?? '');
-      const result = await endpoint.call(name, params?.arguments ?? {}, params?._meta ?? {});
-      return reply(toolCallContent(result, !!endpoint.structured?.(name)));
+      const call = toolCallParams(params);
+      if (!call) return fail(RPC_ERRORS.invalidParams, 'tools/call requires a non-empty string name and optional object arguments.');
+      const result = await endpoint.call(call.name, call.args, params?._meta ?? {});
+      return reply(toolCallContent(result, !!endpoint.structured?.(call.name)));
     }
     default:
       if (id === undefined) return null;
@@ -256,9 +287,10 @@ async function serveModern(message: McpMessage, endpoint: McpEndpoint, era: { ve
       return complete({ contents: [{ ...contents, uri: params!.uri }] }, true);
     }
     case 'tools/call': {
-      const name = String(params?.name ?? '');
-      const result = await endpoint.call(name, params?.arguments ?? {}, meta);
-      return complete(toolCallContent(result, !!endpoint.structured?.(name)));
+      const call = toolCallParams(params);
+      if (!call) return fail(RPC_ERRORS.invalidParams, 'tools/call requires a non-empty string name and optional object arguments.');
+      const result = await endpoint.call(call.name, call.args, meta);
+      return complete(toolCallContent(result, !!endpoint.structured?.(call.name)));
     }
     case 'events/list':
       if (!endpoint.events) break;

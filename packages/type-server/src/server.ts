@@ -317,8 +317,10 @@ function patchDesignSections(raw: Record<string, unknown>, before: Canvas, next:
   for (const [path, board] of Object.entries(next.boards)) {
     const target = Object.hasOwn(rawBoards, path) ? rawBoards[path] : undefined;
     if (board === before.boards[path] || !record(target)) continue;
-    if (target.x !== board.x) target.x = board.x;
-    if (target.y !== board.y) target.y = board.y;
+    // The edit works on the normalized canvas. Membership-only changes must not
+    // rewrite legacy or omitted raw coordinates that normalized to the same value.
+    if (before.boards[path]?.x !== board.x) target.x = board.x;
+    if (before.boards[path]?.y !== board.y) target.y = board.y;
     if (board.section === undefined) delete target.section;
     else target.section = board.section;
   }

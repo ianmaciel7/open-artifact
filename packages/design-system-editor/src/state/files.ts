@@ -215,7 +215,7 @@ export const useFiles = create<FilesState>()((set, get) => ({
     const state = get();
     const entry = state.undo[state.undo.length - 1];
     if (!entry || state.readOnly || state.preview !== null) return 'empty';
-    const planned = replay(state.texts, entry.changes.map((change) => ({ path: change.path, from: change.after, to: change.before })));
+    const planned = replay(state.texts, state.listing, entry.changes.map((change) => ({ path: change.path, from: change.after, to: change.before })));
     if (!planned) return 'conflict';
     // The step now on top takes no more edits: the next one starts a step of its own (`at: 0`), as after a redo.
     const rest = state.undo.slice(0, -1);
@@ -229,7 +229,7 @@ export const useFiles = create<FilesState>()((set, get) => ({
     const state = get();
     const entry = state.redo[state.redo.length - 1];
     if (!entry || state.readOnly || state.preview !== null) return 'empty';
-    const planned = replay(state.texts, entry.changes.map((change) => ({ path: change.path, from: change.before, to: change.after })), true);
+    const planned = replay(state.texts, state.listing, entry.changes.map((change) => ({ path: change.path, from: change.before, to: change.after })), true);
     if (!planned) return 'conflict';
     set({ texts: planned.texts, redo: state.redo.slice(0, -1), undo: [...state.undo, { ...entry, changes: planned.changes, at: 0 }], edits: state.edits + 1 });
     return 'done';
@@ -256,7 +256,10 @@ export const useFiles = create<FilesState>()((set, get) => ({
       listing[path] = { hash, size: size ?? (typeof text === 'string' ? new TextEncoder().encode(text).length : state.listing[path]?.size ?? 0) };
       if (typeof text === 'string') {
         server[path] = text;
-        if (adopt || clean || texts[path] === undefined) texts[path] = fromDisk(path, text);
+        if (adopt || clean || (!keep && texts[path] === undefined)) texts[path] = fromDisk(path, text);
+        // Undo removed a new file while its save was on the way. Now that it is on the server,
+        // retain the viewer's absence as a deletion to save, rather than bringing the file back.
+        else if (keep && texts[path] === undefined) texts[path] = null;
       }
     }
     set({ listing, server, texts });
@@ -294,7 +297,7 @@ interface Move {
  * before the edit, `after`: the text it leaves), so that the opposite move later starts from these texts; `forward`
  * says the moves redo the step rather than undo it.
  */
-function replay(current: Record<string, string | null>, moves: Move[], forward = false): { texts: Record<string, string | null>; changes: FileChange[] } | null {
+function replay(current: Record<string, string | null>, listing: Readonly<Record<string, ListedFile>>, moves: Move[], forward = false): { texts: Record<string, string | null>; changes: FileChange[] } | null {
   const texts = { ...current };
   const changes: FileChange[] = [];
   for (const { path, from, to } of moves) {
@@ -306,8 +309,10 @@ function replay(current: Record<string, string | null>, moves: Move[], forward =
       if (merged === null) return null;
       next = merged;
     } else return null;
-    if (next === undefined) delete texts[path];
-    else texts[path] = next;
+    // Undoing a saved creation must still be a deletion to save. For a file not on the server,
+    // leave it absent rather than making a deletion that could take a later remote creation.
+    if (next === undefined && !(path in listing)) delete texts[path];
+    else texts[path] = next ?? null;
     // An undo records the step for redo as it was (before → after); a redo records it again the same way for undo.
     changes.push(forward ? { path, before: now ?? null, after: next ?? null } : { path, before: next, after: now ?? null });
   }

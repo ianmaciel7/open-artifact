@@ -211,7 +211,8 @@ A library folder can hold instructions its owner wrote for every artifact in it.
   before writing. When you write through the tools, pass the `sha256` you read as `if_match`
   (`Artifact {action: "publish", url, files, if_match}`; `ArtifactData` `set` and `delete` of an existing document
   need it). On a hosted server, a file you leave out of `if_match` is written only over the version you last read or
-  wrote there, so read before you write: other agents may be working on the same artifact. On a `conflict`, merge your
+  wrote there, so read before you write: other agents may be working on the same artifact. Nothing is locked or
+  leased: `if_match` is the only guard, and a write over an old base is refused. On a `conflict`, merge your
   change into `current` and write again (`"*"` replaces a file whatever it holds, on purpose only);
   `executionStatus: "not_executed"` on it means nothing was written.
 - Some apps keep you to your workspace: there a folder or a file path outside it (an action's `file` or `out`,

@@ -1,5 +1,5 @@
-# The Check workflow's steps on Windows: `npm ci`, `npm run build`, then `npm run check`, on Node 24, for every pull
-# request and every push to main.
+# The Check workflow's four exhaustive test shards on Windows, each with its own build; typecheck once on shard 1.
+# Runs for every pull request and push to main. The final check requires all four shards.
 #
 # A workflow of its own, so that a slow or stuck run here never keeps the Check workflow's next run waiting.
 name: Check (Windows)
@@ -19,11 +19,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check-windows:
+  check-windows-shard:
     runs-on: windows-latest
-    # The steps take under ten minutes; a test that never ends is stopped here.
     timeout-minutes: 20
-    name: Node 24 (Windows)
+    name: Node 24 (Windows shard ${{ matrix.shard }}/4)
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       # Some tests compare generated text with files on disk, so check out with LF line endings, not CRLF.
       - run: |
@@ -41,4 +45,21 @@ jobs:
 
       - run: npm run build
 
-      - run: npm run check
+      - run: npm run typecheck
+        if: matrix.shard == 1
+
+      - name: Run test shard
+        run: node scripts/test-shard.mjs ${{ matrix.shard }}/4
+
+  # This gate does not need Windows; its success still requires all four Windows jobs to pass.
+  check-windows:
+    name: Node 24 (Windows)
+    needs: check-windows-shard
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all Windows shards
+        env:
+          SHARD_RESULT: ${{ needs.check-windows-shard.result }}
+        run: test "$SHARD_RESULT" = success

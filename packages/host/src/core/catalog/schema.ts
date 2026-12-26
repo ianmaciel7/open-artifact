@@ -560,6 +560,82 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE TABLE folder_notes (id TEXT PRIMARY KEY, folder_id TEXT NOT NULL, seq INTEGER NOT NULL, text TEXT, author_user TEXT NOT NULL, agent TEXT, via TEXT NOT NULL, written_at TEXT NOT NULL, UNIQUE (folder_id, seq))',
     ],
   },
+  {
+    version: 27,
+    name: 'account-conversations',
+    // A conversation of an account, tied to no artifact (#137): `account-conversations.ts`. Its messages and receipts
+    // have the artifact chat's shape (migration 22) with `conversation_id` in place of `artifact_id`. New tables only:
+    // an earlier release does not know them and leaves them alone.
+    statements: [
+      'CREATE TABLE account_conversations (id TEXT PRIMARY KEY, owner_user TEXT NOT NULL, request_id TEXT NOT NULL, title TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (owner_user, request_id))',
+      'CREATE INDEX account_conversations_owner ON account_conversations (owner_user, created_at)',
+      'CREATE TABLE account_conversation_messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, thread_id TEXT NOT NULL, reply_to TEXT, sender_id TEXT NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL, text TEXT NOT NULL, sent_at TEXT NOT NULL, UNIQUE (conversation_id, sender_id, request_id))',
+      'CREATE INDEX account_conversation_messages_sent ON account_conversation_messages (conversation_id, sent_at)',
+      'CREATE TABLE account_conversation_deliveries (message_id TEXT NOT NULL, recipient_id TEXT NOT NULL, ack_at TEXT, PRIMARY KEY (message_id, recipient_id))',
+      'CREATE INDEX account_conversation_pending ON account_conversation_deliveries (recipient_id, message_id) WHERE ack_at IS NULL',
+    ],
+  },
+  {
+    version: 28,
+    name: 'account-conversation-members',
+    // The roster of an account conversation (#137): the agents the owner enrolled from the account's OAuth grants, as
+    // `artifact_chat_members` (migration 22) with `conversation_id` in place of `artifact_id`. The owner is not a row:
+    // they are always a participant, by their user id. A removed agent keeps its row (`disabled_at`), so history still
+    // names it; its alias is free again. New table only.
+    statements: [
+      'CREATE TABLE account_conversation_members (conversation_id TEXT NOT NULL, participant_id TEXT NOT NULL, alias TEXT NOT NULL, label TEXT NOT NULL, user_id TEXT NOT NULL, client_id TEXT NOT NULL, grant_id TEXT NOT NULL, disabled_at TEXT, created_at TEXT NOT NULL, PRIMARY KEY (conversation_id, participant_id), UNIQUE (conversation_id, user_id, grant_id))',
+      'CREATE UNIQUE INDEX account_conversation_alias ON account_conversation_members (conversation_id, alias COLLATE NOCASE) WHERE disabled_at IS NULL',
+    ],
+  },
+  {
+    // 29 was released before 27 and 28: the versions are a set, not a sequence.
+    version: 29,
+    name: 'chat-wakes',
+    // Waking an agent that a directed chat message addresses (`mcp/chat-wake.ts`). `wake` on a roster row is the
+    // owner's choice for that participant in that artifact (null: never woken). A wake is queued in the statement
+    // batch that stores the message, one per message and recipient, and holds no message text. Times are ms.
+    // An earlier release ignores both: the column is null for every row there is, and nothing reads the table.
+    statements: [
+      'ALTER TABLE artifact_chat_members ADD COLUMN wake TEXT',
+      `CREATE TABLE artifact_chat_wakes (
+        message_id TEXT NOT NULL,
+        recipient_id TEXT NOT NULL,
+        artifact_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        state TEXT NOT NULL,
+        reason TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        due_at INTEGER NOT NULL,
+        queued_at INTEGER NOT NULL,
+        fired_at INTEGER,
+        PRIMARY KEY (message_id, recipient_id)
+      )`,
+      'CREATE INDEX artifact_chat_wakes_due ON artifact_chat_wakes (state, due_at)',
+      'CREATE INDEX artifact_chat_wakes_fired ON artifact_chat_wakes (fired_at) WHERE fired_at IS NOT NULL',
+      // Where a connection (an agent token) takes its wakes as MCP events by webhook: one per token, its secret sealed.
+      'CREATE TABLE artifact_chat_wake_subscriptions (id TEXT PRIMARY KEY, token_id TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL, url TEXT NOT NULL, secret_enc TEXT NOT NULL, expires_at TEXT NOT NULL, verified_at TEXT NOT NULL)',
+    ],
+  },
+  {
+    version: 31,
+    name: 'artifact-chat-images',
+    // The images of the chat's directed messages (`mcp/chat-images.ts`): `message_id` null until a `send` names the
+    // upload, `data` the bytes as base64 text. A new table: an earlier release does not know it and leaves it alone.
+    statements: [
+      'CREATE TABLE artifact_chat_images (id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, sender_id TEXT NOT NULL, message_id TEXT, type TEXT NOT NULL, bytes INTEGER NOT NULL, width INTEGER, height INTEGER, data TEXT NOT NULL, created_at TEXT NOT NULL)',
+      'CREATE INDEX artifact_chat_images_message ON artifact_chat_images (artifact_id, message_id)',
+    ],
+  },
+  {
+    version: 32,
+    name: 'artifact-chat-marks',
+    // What happens to a directed message after it is sent (`mcp/chat-marks.ts`): one row per reaction, and one row
+    // per edited, deleted or pinned message. New tables: an earlier release does not know them and leaves them alone.
+    statements: [
+      'CREATE TABLE artifact_chat_reactions (message_id TEXT NOT NULL, participant_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (message_id, participant_id, emoji))',
+      'CREATE TABLE artifact_chat_marks (message_id TEXT PRIMARY KEY, edited_at TEXT, deleted_at TEXT, pinned_at TEXT, pinned_by TEXT)',
+    ],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

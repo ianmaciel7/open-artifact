@@ -3,7 +3,7 @@ name: open-artifacts
 description: Make and change Open Artifacts, live local pages the person views, edits, comments on and exports. Use when the person types `/open-artifacts <type> <what to make>`, or wants something to keep, change, comment on or present - a presentation, slide or pitch deck; app screens, a mockup, a landing page, a poster, flyer, graphic or design options; a design system or brand kit; a brainstorm or retro board, a flowchart or an architecture sketch; a spreadsheet, budget or tracker; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes; a short video, explainer, promo, motion graphics or GIF; a widget or mini game. Use also to keep or share a diagram you drew, or when a comment or request arrives from one of these pages. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type> <what to make>
 generated-by: open-artifacts 0.26.2
-etag: 6b3beb72a9440057
+etag: 4ff3f282a6fe26a1
 ---
 
 # Make an artifact: `/open-artifacts <type> <what to make>`
@@ -191,7 +191,8 @@ A library folder can hold instructions its owner wrote for every artifact in it.
   before writing. When you write through the tools, pass the `sha256` you read as `if_match`
   (`Artifact {action: "publish", url, files, if_match}`; `ArtifactData` `set` and `delete` of an existing document
   need it). On a hosted server, a file you leave out of `if_match` is written only over the version you last read or
-  wrote there, so read before you write: other agents may be working on the same artifact. On a `conflict`, merge your
+  wrote there, so read before you write: other agents may be working on the same artifact. Nothing is locked or
+  leased: `if_match` is the only guard, and a write over an old base is refused. On a `conflict`, merge your
   change into `current` and write again (`"*"` replaces a file whatever it holds, on purpose only);
   `executionStatus: "not_executed"` on it means nothing was written.
 - Some apps keep you to your workspace: there a folder or a file path outside it (an action's `file` or `out`,

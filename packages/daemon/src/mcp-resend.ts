@@ -25,19 +25,39 @@ const NOT_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EADDRN
 
 /** Whether a fetch's `error` shows that its request never reached the daemon (see {@link NOT_CONNECTED}). */
 export function neverSent(error: unknown): boolean {
-  // fetch throws `TypeError('fetch failed')` with the socket's error as its cause (an AggregateError of each address tried).
-  const seen = new Set<unknown>();
-  const pending: unknown[] = [error];
-  while (pending.length) {
-    const one = pending.shift();
-    if (!one || typeof one !== 'object' || seen.has(one)) continue;
-    seen.add(one);
-    const code = (one as { code?: unknown }).code;
-    if (typeof code === 'string' && NOT_CONNECTED.has(code)) return true;
-    pending.push((one as { cause?: unknown }).cause);
-    if (Array.isArray((one as { errors?: unknown }).errors)) pending.push(...(one as { errors: unknown[] }).errors);
+  return provedNotConnected(error, new Set());
+}
+
+function provedNotConnected(node: unknown, active: Set<object>): boolean {
+  if (!node || typeof node !== 'object') return false;
+  if (active.has(node)) return false;
+  active.add(node);
+  try {
+    const rec = node as { code?: unknown; cause?: unknown; errors?: unknown };
+    const hasRawCode = rec.code !== undefined && rec.code !== null && rec.code !== '';
+    const codeKnownNotConnected = typeof rec.code === 'string' && NOT_CONNECTED.has(rec.code);
+    if (hasRawCode && !codeKnownNotConnected) return false;
+
+    const hasErrors = Array.isArray(rec.errors);
+    const hasCause = rec.cause !== undefined && rec.cause !== null;
+
+    if (hasErrors) {
+      const list = rec.errors as unknown[];
+      if (!list.length) return false;
+      for (let i = 0; i < list.length; i++) {
+        if (!(i in list) || !provedNotConnected(list[i], active)) return false;
+      }
+      return hasCause ? provedNotConnected(rec.cause, active) : true;
+    }
+
+    if (hasCause) {
+      return provedNotConnected(rec.cause, active);
+    }
+
+    return codeKnownNotConnected;
+  } finally {
+    active.delete(node);
   }
-  return false;
 }
 
 /** The answer to a tool call whose connection broke after it was sent: its result is unknown, and it was not repeated. */

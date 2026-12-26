@@ -9,6 +9,7 @@ import {
   diffStats,
   groupVersions,
   isSameNameEdit,
+  inVersionNameEditor,
   nameFieldKeyAction,
   nameVersion,
   saveNameEdit,
@@ -289,6 +290,15 @@ describe('naming one version while another saves', () => {
 });
 
 describe('the history panel', () => {
+  it('recognizes the scoped version-name controls before Preview or Compare sees Escape', () => {
+    const inside = { closest: (selector: string) => selector === '[data-history-name-editor]' ? {} : null };
+    assert.equal(inVersionNameEditor(inside), true);
+    assert.equal(inVersionNameEditor({ closest: () => null }), false);
+    assert.equal(inVersionNameEditor(null), false);
+    assert.equal(inVersionNameEditor({}), false);
+    assert.equal(nameFieldKeyAction('Escape', { saving: false, held: true }), 'cancel');
+    assert.equal(nameFieldKeyAction('Escape', { saving: true, held: false }), 'ignore');
+  });
   const panel = readFileSync(join(import.meta.dirname, '..', 'src', 'history.tsx'), 'utf8');
 
   it('names through nameVersion, heads versions with versionHeading, and takes Enter with isComposingKey', () => {
@@ -298,5 +308,8 @@ describe('the history panel', () => {
     assert.ok((panel.match(/versionHeading\(/g) ?? []).length >= 3, 'the list label, the open version and the file view');
     assert.match(panel, /isComposingKey\(/);
     assert.match(panel, /maxLength=\{VERSION_NAME_MAX_LENGTH\}/);
+    assert.match(panel, /data-history-name-editor[\s\S]*?onKeyDown=/);
+    const views = readFileSync(join(import.meta.dirname, '..', '..', 'editor-kit', 'src', 'collab', 'HistoryViews.tsx'), 'utf8');
+    assert.equal((views.match(/inVersionNameEditor\(event\.target\)/g) ?? []).length, 2, 'both capture handlers yield to the name field');
   });
 });

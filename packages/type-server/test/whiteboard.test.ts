@@ -485,6 +485,9 @@ describe('whiteboard type server', () => {
   });
 
   it("serves db, comments and room to the runtime's local provider", async () => {
+    // The earlier CLI test writes directly to disk; that board may still have a pending watcher event.
+    // Give the provider its own board so exact next-sequence and no-echo assertions have no other writers.
+    const providerPage = (await server.open({ root: join(dir, 'Provider board'), type: 'whiteboard', title: 'Provider board' })).url;
     // The provider is browser code: give it a location, and track its sockets so the test can close them.
     const scope = globalThis as unknown as { location?: { href: string }; WebSocket: typeof WebSocket };
     const Native = scope.WebSocket;
@@ -496,10 +499,10 @@ describe('whiteboard type server', () => {
       }
     };
     const location = scope.location;
-    scope.location = { href: page };
+    scope.location = { href: providerPage };
     try {
-      const one = createLocalProvider({ base: page });
-      const two = createLocalProvider({ base: page });
+      const one = createLocalProvider({ base: providerPage });
+      const two = createLocalProvider({ base: providerPage });
       const [db1, db2, room1, room2, comments] = await Promise.all([one.get('db'), two.get('db'), one.get('room'), two.get('room'), one.get('comments')]);
       assert.ok(db1 && db2 && room1 && room2 && comments);
       const changes1: DbChangeEvent[] = [];
