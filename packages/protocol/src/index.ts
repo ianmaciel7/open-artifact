@@ -56,6 +56,7 @@ export * from './credentials.ts';
 export * from './harness.ts';
 export * from './type-server.ts';
 export * from './wake.ts';
+export * from './waiting.ts';
 export * from './link.ts';
 export * from './share.ts';
 export * from './sites.ts';

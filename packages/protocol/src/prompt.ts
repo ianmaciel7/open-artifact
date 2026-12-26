@@ -93,7 +93,7 @@ Decide where your output will live before you make anything.
 </where_output_goes>`;
 
 const MAKING_ARTIFACTS = `<making_artifacts>
-- Continuing earlier work: find the artifact with Artifact {action: "list"} and change that one. Do not make a second artifact for a new version.
+- Continuing earlier work: find the artifact with Artifact {action: "list"} and change that one. Do not make a second artifact for a new version. Artifact {action: "waiting"} says what people left for you there meanwhile.
 - A new artifact: call Artifact {action: "quickstart", intent} once, before reading a type's skill or writing any file, unless you already hold the type's type_url. Then create it with the create call that quickstart returns.
 - A copy link (https://…/a/<id>/copy) is an artifact someone shared to the web: Artifact {action: "import", source: "<the link>"} makes a local copy of it. A design canvas, a slide deck, a design system or a page shared on claude.ai (https://claude.ai/artifact/<id>) is copied the same way, as an artifact of that type; another kind is refused, its fix saying how to bring it over.
 - Create the artifact once you have the material: its folder starts empty. By default (open: "after_first_write"), the page opens for the person after your first write and shows the rest as it lands, when your app shows pages by itself; open: "never" keeps it closed.
