@@ -59,7 +59,7 @@ import {
 } from '../selection/model.ts';
 import { areasOfAllRanges, someAreaHasCell, hasOtherRanges } from '../selection/several-ranges.ts';
 import { shownUnderPatternOf, withShownUnderPattern } from '../format/number-format-choices.ts';
-import { selectedAreaAsSeen, cachedSelectedArea, peerFlagLook } from '../presence/selections.ts';
+import { selectedAreaAsSeen, selectedCommentAreaAsSeen, cachedSelectedArea, peerFlagLook } from '../presence/selections.ts';
 import { drawnFormatsOf } from '../format/conditional/drawn-looks.ts';
 import { conditionalFormatsGivenNow, areasOfRuleBeingEdited } from '../format/conditional/pane-reducer.ts';
 import {
@@ -311,7 +311,7 @@ export function gridViewOf(
   );
   let commentAreas = (state.comments ?? []).flatMap(
     ({ cells, isResolved }) =>
-      isResolved || cells.activeCell.sheetId !== sheetId ? [] : (selectedAreaAsSeen(cells, readsNow) ?? []),
+      isResolved || cells.activeCell.sheetId !== sheetId ? [] : (selectedCommentAreaAsSeen(cells, readsNow) ?? []),
   );
   let areasWrittenByAgent = state.writtenInTurnOfAgent.flatMap(
     (cells) => (cells.activeCell.sheetId !== sheetId ? [] : (cachedSelectedArea(cells, readsNow) ?? [])),
@@ -1341,7 +1341,7 @@ export function gridViewOf(
           };
     };
   let [flagBoxReaching, drawnBoxReaching] = [reachingBoxOf(boxWithFlagRoom), reachingBoxOf(drawnBoxOfSpans)];
-  let selectedAreaOf = (cells: SelectionCorners) => (cells.activeCell.sheetId === sheetId ? selectedAreaAsSeen(cells, readsNow) : null);
+  let selectedAreaOf = (cells: SelectionCorners) => (cells.activeCell.sheetId === sheetId ? selectedCommentAreaAsSeen(cells, readsNow) : null);
   let commentBoxOf = (cells: SelectionCorners) => {
     let area = selectedAreaOf(cells);
     let box = area === null ? null : drawnBoxOfSpans(spansOfArea(area));

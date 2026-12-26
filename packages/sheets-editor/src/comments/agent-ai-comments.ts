@@ -539,10 +539,14 @@ export function createHostComments(
           moves[handle] = {
             at,
           };
+      // A mark that disappeared must clear its old host position even if its card is closing.
+      for (let handle of Object.keys(toldPlaces.ofComments))
+        if (!Object.hasOwn(places.ofComments, handle)) moves[handle] = { at: null };
       if (!isAskingPlaces) collapsedCards = [];
       const expanded = expandedCommentHandle(uiState);
       const collapsesExpanded =
         expanded !== null && expanded !== collapsedHandle && expanded in toldPlaces.ofComments && !(expanded in places.ofComments);
+      if (collapsesExpanded) moves[expanded] = { ...moves[expanded], ...collapseCard(expanded)[expanded] };
       let movesBox =
         boxShutsPending === 0 && uiState.composer?.anchor === boxAnchor && JSON.stringify(places.ofBox) !== JSON.stringify(toldPlaces.ofBox);
       let { anchor, label, detail, area, sendToAgent }: Partial<ComposerUi> = uiState.composer ?? {};
@@ -554,10 +558,7 @@ export function createHostComments(
               ofBox: toldPlaces.ofBox,
             };
       setUi({
-        comments: {
-          ...moves,
-          ...(collapsesExpanded && collapseCard(expanded)),
-        },
+        comments: moves,
         ...(movesBox && {
           composer: {
             // The box moves only while the composer is open, so it has an anchor.

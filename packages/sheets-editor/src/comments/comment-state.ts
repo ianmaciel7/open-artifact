@@ -1,5 +1,5 @@
 import type { SheetId } from '@openartifactsai/sheets-core';
-import { selectedAreaAsSeen, selectionInRowOrder } from '../presence/selections.ts';
+import { commentSelectionAsSeen, selectedCommentAreaAsSeen, selectionInRowOrder } from '../presence/selections.ts';
 import { rangeSpansOnScreen, isSpanEndInSight, hitTestGrid } from '../grid/geometry.ts';
 import { isPointOnFillHandle } from '../selection/fill-handle.ts';
 import { selectedArea, mergedAreaOrCellOf, moveActiveCellTo, isSameCell } from '../selection/model.ts';
@@ -35,7 +35,7 @@ export function isActiveCellInComment(
   reads: WorkbookReads,
 ): boolean {
   let activeCellPosition = reads.positionOfCell(activeCell);
-  let commentArea = cells.activeCell.sheetId === activeCell.sheetId ? selectedAreaAsSeen(cells, reads) : null;
+  let commentArea = cells.activeCell.sheetId === activeCell.sheetId ? selectedCommentAreaAsSeen(cells, reads) : null;
   return (
     activeCellPosition !== null &&
     commentArea !== null &&
@@ -50,7 +50,7 @@ export function openCommentCountBySheet({ comments }: Pick<PageState, 'comments'
   for (let { handle, cells, isResolved } of comments ?? []) {
     let { sheetId } = cells.activeCell;
     // A comment set aside is not one yet: its sheet's tab does not count it.
-    if (handle !== PARKED_DRAFT && !isResolved && selectedAreaAsSeen(cells, reads) !== null) countBySheet.set(sheetId, (countBySheet.get(sheetId) ?? 0) + 1);
+    if (handle !== PARKED_DRAFT && !isResolved && selectedCommentAreaAsSeen(cells, reads) !== null) countBySheet.set(sheetId, (countBySheet.get(sheetId) ?? 0) + 1);
   }
   return countBySheet;
 }
@@ -62,7 +62,7 @@ export function doesCommentEndAtSelectionCorner(
   reads: WorkbookReads,
   layout: GridLayout,
 ): boolean {
-  let commentArea = cells.activeCell.sheetId === state.sheetId ? selectedAreaAsSeen(cells, reads) : null;
+  let commentArea = cells.activeCell.sheetId === state.sheetId ? selectedCommentAreaAsSeen(cells, reads) : null;
   if (commentArea === null || area === null) return false;
   let [commentSpans, areaSpans] = [rangeSpansOnScreen(commentArea, state, layout, state), rangeSpansOnScreen(area, state, layout, state)];
   return (
@@ -192,8 +192,8 @@ export function shutCommentLeftBehind(state: PageState, transition: PageTransiti
 export function goToComment(state: PageState, reads: ReadsWithTextMeasurer, handle: string): PageState {
   let isBlocked = state.mode.kind !== 'navigating' || isModalOpen(state) || state.dragging !== null;
   let commentCells = state.comments?.find((listed) => listed.handle === handle)?.cells;
-  let comment = commentCells === undefined ? undefined : selectionInRowOrder('seen', commentCells, reads);
-  if (isBlocked || comment === undefined || selectedArea(comment, reads) === null) return state;
+  let comment = commentCells === undefined ? null : commentSelectionAsSeen(commentCells, reads);
+  if (isBlocked || comment === null || selectedArea(comment, reads) === null) return state;
   let navigated = withoutOtherRanges(showSheet(state, reads, comment.activeCell.sheetId));
   if (navigated.sheetId !== comment.activeCell.sheetId) return state;
   return {

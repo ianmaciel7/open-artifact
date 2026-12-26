@@ -937,6 +937,54 @@ describe(TYPE, { skip: skip() }, () => {
     }
   });
 
+  it('keeps a disjoint range comment readable without jumping after a personal sort', { ...T, skip: browserOff }, async () => {
+    ctx.browserPromise ??= launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
+    const root = path.join(tmpDir('sheets-range-comment'), 'book');
+    const opened = await ctx.cli.json(['open', root, '--type', 'sheets', '--json']);
+    await ctx.cli.json(['update', root, edits(1, [
+      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: SALES },
+      { kind: 'setCellTable', sheet: 'Sheet1', cellTable: { columns: 'A:B', headerRows: '1', footerRows: null } },
+    ])]);
+    const { sheetId, cellTable } = tableOf(root);
+    const [b2, b3] = opsOf(root).find(op => op.kind === 'setCells').cells.filter(cell => cell.c === cellTable.lastColumn && cell.input.kind === 'number');
+    const anchor = `cells:${sheetId}/${b2.r}/${b2.c}:${b3.r}/${b3.c}`;
+    const id = 'c_0000000001', at = '2026-01-01T00:00:00Z', text = 'Check both Leeds amounts';
+    const thread = { id, anchor, label: 'Sheet1!B2:B3', location: {}, status: 'open', createdAt: at, updatedAt: at,
+      messages: [{ id: 'm_0000000001', author: { kind: 'person', name: 'Sam' }, text, at }] };
+    const file = path.join(root, 'comments.json');
+    fs.writeFileSync(file, JSON.stringify({ version: 1, threads: [thread] }));
+    await saveViews(root, opened.url, [{ name: 'By amount', filter: null, sortBy: [{ c: cellTable.lastColumn, direction: 'ascending' }] }]);
+    const page = await openSheet(opened.url, cellWith('Leeds'));
+    const marker = `document.querySelector('[data-comment-corner="${id}"]')`;
+    const amounts = `[...document.querySelectorAll('[role=gridcell]')].map(cell => cell.textContent).filter(text => /^(10|20|25|30)$/.test(text)).join(',')`;
+    const panel = "document.querySelector('[data-comments-panel-layer]')?.shadowRoot?.querySelector('[data-comments-panel]')";
+    try {
+      assert.ok(await page.waitFor(onGrid(`${marker} && ${amounts} === '10,25,30,20'`)), 'starting marker on adjacent Leeds rows');
+      await pickView(page, 'By amount');
+      assert.ok(await page.waitFor(onGrid(`${amounts} === '10,20,25,30'`)), 'Bath splits the Leeds rows');
+      assert.ok(await page.waitFor(onGrid(`!${marker}`)), 'no marker on a partial range');
+      await clickOnSheet(page, cellWith('York'));
+      const stayed = `(${cellWith('York')})?.getAttribute('aria-selected') === 'true'`;
+      assert.ok(await page.waitFor(stayed));
+      await page.evaluate(`document.querySelector('button[aria-label="Comment options"]').click()`);
+      const showAll = `[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.includes('Show all comments'))`;
+      assert.ok(await page.waitFor(showAll));
+      await page.evaluate(`(${showAll}).click()`);
+      assert.ok(await page.waitFor(`${panel}?.textContent.includes('${text}')`));
+      await page.evaluateAll(`${panel}?.querySelector('[data-cds=CommentCard]')?.click()`);
+      const card = `[...document.querySelectorAll('[data-comments-layer]')].map(el => el.shadowRoot?.querySelector('[data-comment-card]')).find(Boolean)`;
+      assert.ok(await page.waitFor(`(${card})?.textContent.includes('These cells cannot currently be located in the grid.')`), 'detached card explains the missing anchor');
+      assert.ok(await page.waitFor(onGrid(`(${card})?.textContent.includes('${text}') && ${stayed} && !${marker}`)), 'same comment, no jump');
+      assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).threads, [thread]);
+      await page.press('Escape');
+      await clickOnSheet(page, headingWith('City'));
+      await page.press('z', commandKey);
+      assert.ok(await page.waitFor(onGrid(`${marker} && ${amounts} === '10,25,30,20'`)), 'undo restores the original marker');
+      assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).threads, [thread]);
+      assert.deepEqual(page.problems, []);
+    } finally { await page.close(); }
+  });
+
   it('undo after a sort of one\'s own brings back the sort before it and leaves the workbook as it was', { ...T, skip: browserOff }, async () => {
     const root = path.join(tmpDir('sheets-undo-sort'), 'book');
     const opened = await ctx.cli.json(['open', root, '--type', 'sheets', '--json']);
