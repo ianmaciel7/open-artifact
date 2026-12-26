@@ -7,7 +7,7 @@ import type { McpStore } from './store.ts';
 import { chatMarksOf, deleteChatMessage, editChatMessage, pinChatMessage, reactToChatMessage } from './chat-marks.ts';
 import { assertSendableChatImages, attachChatImages, chatImageIds, chatImagesOf, dropChatImage, readChatImage, uploadChatImage } from './chat-images.ts';
 
-type Binding = ChatParticipant & { clientId: string; userId: string; grantId: string };
+type Binding = ChatParticipant & { clientId: string; userId: string; grantId: string; wake: string | null };
 type ChatRow = { id: string; thread_id: string; reply_to: string | null; sender_id: string; sender_label?: string | null; text: string; sent_at: string; ack_at?: string | null };
 /**
  * An enabled roster row (`m`) that may take part now: the owner's own row, or an agent's whose grant is still unrevoked.
@@ -53,9 +53,16 @@ export async function directedChat(
   artifactId: string,
   args: Record<string, unknown>,
   now: () => Date,
+  /**
+   * The site wakes agents (`HostConfig.chatWake` is set): a stored message queues a wake for each recipient the owner
+   * lets be woken, and `queued` is called once the batch is written, for the caller to say so (`chat-wake` event).
+   */
+  wake?: { queued(): void },
 ): Promise<Record<string, unknown>> {
   const roster = await driver.all<Binding>(
-    'SELECT m.participant_id AS id, m.alias, m.label, m.client_id AS clientId, m.user_id AS userId, m.grant_id AS grantId ' +
+    'SELECT m.participant_id AS id, m.alias, m.label, m.client_id AS clientId, m.user_id AS userId, m.grant_id AS grantId, ' +
+    // The owner's wake choice is read only on a site that wakes agents: elsewhere the statement is as it always was.
+    (wake ? 'm.wake ' : 'NULL AS wake ') +
     'FROM artifact_chat_members m WHERE m.artifact_id = ? AND ' + ACTIVE_CHAT_MEMBER + ' ORDER BY m.alias',
     [artifactId],
   );
@@ -182,19 +189,24 @@ export async function directedChat(
   const fingerprint = JSON.stringify(images.length ? [text, parent, [...selected.ids].sort(), images] : [text, parent, [...selected.ids].sort()]);
   // Roster resolution precedes this await. Recheck every binding in the same SQL statement as the message insert.
   const bindings = [...new Set([actor, ...selected.ids])];
+  const sentAt = now();
+  // Only when the site wakes agents and the owner chose one of these recipients: otherwise the batch is as before.
+  const wakes = !!wake && roster.some((p) => p.wake !== null && p.clientId !== '' && selected.ids.includes(p.id));
   await driver.batch([
     {
       sql: 'INSERT INTO artifact_chat_messages (id, artifact_id, thread_id, reply_to, sender_id, request_id, payload, text, sent_at) ' +
         'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM artifact_chat_members m WHERE m.artifact_id = ? ' +
         'AND m.participant_id IN (' + bindings.map(() => '?').join(', ') + ') AND ' + ACTIVE_CHAT_MEMBER + ') = ? ' +
         'ON CONFLICT (artifact_id, sender_id, request_id) DO NOTHING',
-      params: [id, artifactId, thread, parent, actor, args.request_id, fingerprint, text, now().toISOString(), artifactId, ...bindings, bindings.length],
+      params: [id, artifactId, thread, parent, actor, args.request_id, fingerprint, text, sentAt.toISOString(), artifactId, ...bindings, bindings.length],
     },
     ...selected.ids.map((recipient) => ({
       sql: 'INSERT INTO artifact_chat_deliveries (message_id, recipient_id) SELECT id, ? FROM artifact_chat_messages WHERE id = ?',
       params: [recipient, id],
     })),
     ...attachChatImages(artifactId, actor, images, id),
+    // Same batch as the message: a wake exists exactly when its message was stored by this call (none on a replay).
+    ...(wakes ? [queueChatWakes(artifactId, id, sentAt.getTime())] : []),
   ]);
   const row = await driver.get<{ id: string; thread_id: string; payload: string }>(
     'SELECT id, thread_id, payload FROM artifact_chat_messages WHERE artifact_id = ? AND sender_id = ? AND request_id = ?',
@@ -202,5 +214,20 @@ export async function directedChat(
   );
   if (!row) throw httpError('not_granted', 'The chat roster changed before sending.', { status: 403 });
   if (row.payload !== fingerprint) throw httpError('conflict', 'That request_id was already used for different content.', { status: 409 });
+  if (wakes && row.id === id) wake.queued();
   return { id: row.id, thread_id: row.thread_id, status: 'stored', replayed: row.id !== id };
+}
+
+/**
+ * Lives here, not in chat-wake.ts, so this module does not import the sender (and the webhook code behind it).
+ * The statement `send` adds to its batch: a wake for each recipient of message `id` that the owner lets be woken.
+ */
+export function queueChatWakes(artifactId: string, messageId: string, at: number): { sql: string; params: Array<string | number> } {
+  return {
+    sql: 'INSERT INTO artifact_chat_wakes (message_id, recipient_id, artifact_id, provider, state, attempts, due_at, queued_at) ' +
+      "SELECT d.message_id, d.recipient_id, ?, m.wake, 'queued', 0, ?, ? FROM artifact_chat_deliveries d " +
+      'JOIN artifact_chat_members m ON m.artifact_id = ? AND m.participant_id = d.recipient_id ' +
+      "WHERE d.message_id = ? AND m.wake IS NOT NULL AND m.client_id <> '' ON CONFLICT (message_id, recipient_id) DO NOTHING",
+    params: [artifactId, at, at, artifactId, messageId],
+  };
 }

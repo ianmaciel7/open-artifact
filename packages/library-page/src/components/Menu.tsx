@@ -4,6 +4,7 @@
  */
 import { type CSSProperties, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, ICON } from '../look.tsx';
+import { createDeferredClose, type DeferredCloseHandle } from './deferred-close.ts';
 
 /** What a menu's items are. */
 export const ITEMS = '[role^=menuitem]';
@@ -101,6 +102,9 @@ export function Menu({ anchor, point, label, onClose, onKey, children }: { ancho
  * is. The menu closes after the click, not during it: a link taken off the page first is not followed.
  */
 export function NewTabItem({ href, label, anchor, onClose, onEnter }: { href: string; label: string; anchor: HTMLElement; onClose(): void; onEnter?(): void }) {
+  const deferred = useRef<DeferredCloseHandle | null>(null);
+  if (!deferred.current) deferred.current = createDeferredClose();
+  useLayoutEffect(() => () => deferred.current?.cancel(), [anchor, href, onClose]);
   return (
     <>
       <a
@@ -118,7 +122,7 @@ export function NewTabItem({ href, label, anchor, onClose, onEnter }: { href: st
           event.currentTarget.click();
         }}
         onClick={() =>
-          setTimeout(() => {
+          deferred.current!.schedule(() => {
             onClose();
             anchor.focus({ preventScroll: true });
           })

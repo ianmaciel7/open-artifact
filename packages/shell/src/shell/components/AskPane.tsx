@@ -41,7 +41,9 @@ import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices } from './
 
 type RosterOptions = {
   enabled: boolean;
-  members: ChatPerson[];
+  members: Array<ChatPerson & { wake?: string | false }>;
+  /** The routes by which the site can wake agents: only with one is the choice shown. */
+  wake_routes?: string[];
   candidates: Array<{ ref: string; label: string; created_at: string }>;
 };
 
@@ -96,6 +98,12 @@ function ChatParticipants({ artifactId, ownName, onChanged }: { artifactId: stri
           {options.members.map((p, i) => <li key={p.id} className="flex h-9 items-center gap-2.5">
             <ChatAvatar at={i + 1} name={p.alias} agent={!p.person} />
             <span className="min-w-0 flex-1 truncate"><span className="font-medium text-fg">{p.label || p.alias}</span> <span className="text-fg-muted">@{p.alias}</span></span>
+            {options.wake_routes?.length && !p.person ? <select aria-label={'Avisar @' + p.alias + ' na hora'} title="Avisar na hora" disabled={busy} value={p.wake || ''}
+              className="h-7 max-w-28 shrink-0 rounded-control border border-line bg-surface px-1 text-xs text-fg outline-none focus:border-accent"
+              onChange={(e) => void change('set_wake', { member_id: p.id, wake: e.target.value || false }, e.target.value ? '@' + p.alias + ' será avisado na hora.' : '@' + p.alias + ' não será avisado na hora.')}>
+              <option value="">Não avisar</option>
+              {options.wake_routes.map((route) => <option key={route} value={route}>{route === 'webhook' ? 'Pelo app conectado' : 'Pela tarefa do Claude na nuvem'}</option>)}
+            </select> : null}
             <IconButton size="sm" label={'Remover @' + p.alias} icon={<X className="size-3.5" />} disabled={busy}
               onClick={() => void change('disable_member', { member_id: p.id }, '@' + p.alias + ' saiu da conversa.')} />
           </li>)}
