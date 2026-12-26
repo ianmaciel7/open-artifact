@@ -18,6 +18,8 @@ export interface PageEnv {
   changelog?: ChangelogReader;
   /** The host's way to the daemon's settings routes: with it the heading has a gear and the page a settings view. */
   settings?: SettingsApi;
+  /** The host's task routes (a site's): with them the page has a Tasks tab. */
+  tasks?: TasksApi;
 }
 
 /** The same snapshot each time: a new one per read makes React draw again forever. */

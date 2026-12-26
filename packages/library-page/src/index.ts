@@ -18,6 +18,7 @@ export {
   type SessionsSnapshot,
   type SettingsApi,
   type SettingsCall,
+  type TasksApi,
   type UpdateOffer,
   type UpdateState,
   type UpdateWord,

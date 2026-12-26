@@ -41,6 +41,7 @@ import { ItemLink } from '../item-link.ts';
 import { ChangelogFooter, ChangelogView, closeChangelog, useChangelog, VersionBadge, WhatsNewPanel } from '../changelog.tsx';
 import { UpdatePanel } from '../updates.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
+import { TasksView } from './TasksView.tsx';
 import { composing, Dialog } from './Dialog.tsx';
 import { contextMenuAnchor, Menu, NewTabItem, SubMenu, type MenuPoint } from './Menu.tsx';
 import { FolderHandoff } from './FolderHandoff.tsx';
@@ -1127,7 +1128,8 @@ export interface ArtifactsPageProps {
 
 /** The page. */
 export function ArtifactsPage({ canCreate, theme, platform, searchButton = true, createButton = true, createSession = true, tileGroups, headingTools, cardActions, settingsSections, pinToSidebar = false }: ArtifactsPageProps) {
-  const { t, api, settings: settingsRoutes } = usePageEnv();
+  const { t, api, settings: settingsRoutes, tasks: tasksApi } = usePageEnv();
+  const [tasksOpen, setTasksOpen] = useState(false);
   const canImport = typeof api.importLink === 'function';
   const sessionTitle = useSessionTitle();
   const status = usePage((s) => s.status);
@@ -1145,7 +1147,10 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const settingsAt = usePage((s) => s.settings);
   const openSettings = usePage((s) => s.openSettings);
   const closeSettings = usePage((s) => s.closeSettings);
-  const inSettings = settingsAt !== null && settingsRoutes !== undefined;
+  const inTasks = tasksApi !== undefined && tasksOpen;
+  const inSettingsView = settingsAt !== null && settingsRoutes !== undefined && !inTasks;
+  // The Tasks tab stands where the settings view does: the library's own keys, drops and menus rest under both.
+  const inSettings = inSettingsView || inTasks;
   const hasFolders = api.folders !== undefined;
   const folders = usePage((s) => s.folders);
   const limits = usePage((s) => s.limits);
@@ -2131,10 +2136,15 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           {settingsRoutes !== undefined && (
             <div className="oa-tabbar">
               <nav className="oa-tabs" aria-label={t('tab.label')}>
-                <button type="button" className="oa-tab" data-testid="tab-artifacts" aria-current={inSettings ? undefined : 'page'} onClick={() => inSettings && closeSettings()}>
+                <button type="button" className="oa-tab" data-testid="tab-artifacts" aria-current={inSettings ? undefined : 'page'} onClick={() => { setTasksOpen(false); if (inSettingsView) closeSettings(); }}>
                   {t('tab.artifacts')}
                 </button>
-                <button type="button" className="oa-tab" data-testid="tab-settings" aria-current={inSettings ? 'page' : undefined} onClick={() => !inSettings && openSettings()}>
+                {tasksApi !== undefined && (
+                  <button type="button" className="oa-tab" data-testid="tab-tasks" aria-current={inTasks ? 'page' : undefined} onClick={() => { closeSettings(); setTasksOpen(true); }}>
+                    {t('tasks.tab')}
+                  </button>
+                )}
+                <button type="button" className="oa-tab" data-testid="tab-settings" aria-current={inSettingsView ? 'page' : undefined} onClick={() => { setTasksOpen(false); if (!inSettingsView) openSettings(); }}>
                   {t('settings')}
                 </button>
               </nav>
@@ -2143,7 +2153,9 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           )}
           </>
           )}
-          {inSettings ? (
+          {inTasks && tasksApi !== undefined ? (
+            <TasksView api={tasksApi} />
+          ) : inSettings ? (
             <SettingsView sections={settingsSections} canCreate={canCreate} />
           ) : inFolder && current === undefined ? null : (
             <>
