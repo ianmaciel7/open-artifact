@@ -410,6 +410,45 @@ test('while the host is unreachable, writes wait (status shows them) and go once
   await waitFor(async () => (await status())?.code === null);
 });
 
+test('with the event stream down and nothing to send, the host is asked on a slow timer, not on every rescan', async () => {
+  const id = await create('Quiet card');
+  await publish(id);
+  const settled = async (): Promise<boolean> => {
+    const entry = (await status())?.artifacts.find((a) => a.id === id);
+    return !!entry && !entry.lastError && !entry.pending.length;
+  };
+  await waitFor(settled);
+  const asked = (): number => host.manifests.filter((asked) => asked === id).length;
+  const before = process.env.OPEN_ARTIFACTS_LINK_STREAM_DOWN_CHECK_MS;
+  try {
+    // The site answers, but its event stream does not: nothing tells this computer that the host changed.
+    host.failStreams = true;
+    host.dropStreams();
+    await waitFor(async () => (await status())?.connected === false);
+    await waitFor(settled);
+    const quiet = asked();
+    // Six rescans (400 ms each) go by: they read the folder only.
+    await new Promise((done) => setTimeout(done, 2500));
+    assert.equal(asked(), quiet, 'no manifest is asked for while nothing changed here and the slow timer has not run out');
+    assert.equal((await status())?.connected, false);
+
+    // A change on the host that no event announced is still found, once the slow timer runs out.
+    host.artifacts.get(id)!.files.set('index.html', Buffer.from('<h1>Changed on the host</h1>'));
+    process.env.OPEN_ARTIFACTS_LINK_STREAM_DOWN_CHECK_MS = '300';
+    await waitFor(() => local(id, 'index.html') === '<h1>Changed on the host</h1>');
+    // And a write made here still goes up at once.
+    process.env.OPEN_ARTIFACTS_LINK_STREAM_DOWN_CHECK_MS = '600000';
+    writeFileSync(join(rootOf(id), 'note.txt'), 'written with the stream down');
+    await waitFor(() => host.text(id, 'note.txt') === 'written with the stream down');
+  } finally {
+    if (before === undefined) delete process.env.OPEN_ARTIFACTS_LINK_STREAM_DOWN_CHECK_MS;
+    else process.env.OPEN_ARTIFACTS_LINK_STREAM_DOWN_CHECK_MS = before;
+    host.failStreams = false;
+  }
+  await waitFor(() => host.streamCount === 1);
+  await waitFor(async () => (await status())?.connected === true);
+});
+
 test('a wake reaches the owner’s inbox as a page’s does, once, and the stream resumes after the last acknowledged event', async () => {
   const id = await create('Wake card');
   await publish(id);

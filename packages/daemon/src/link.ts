@@ -259,6 +259,13 @@ const MIRROR_MASS_GONE = 5;
 
 /** How long an artifact whose host sent no event is not asked again (the rescan reads only the folder), ms. */
 const hostCheckMs = (): number => envMs('OPEN_ARTIFACTS_LINK_HOST_CHECK_MS', 60 * 60_000);
+/**
+ * How long an artifact with nothing to send is not asked again while its remote's event stream is down, ms. Without the
+ * stream nothing says that the host changed, so it is asked sooner than {@link hostCheckMs}, but not on every rescan:
+ * each ask is a request on the host, and a stream that stays down for hours would otherwise cost one for every linked
+ * artifact every 30 seconds. The stream coming back asks every artifact at once.
+ */
+const streamDownCheckMs = (): number => envMs('OPEN_ARTIFACTS_LINK_STREAM_DOWN_CHECK_MS', 10 * 60_000);
 
 /** The longest an event stream waits for a spent quota before it looks again, ms. */
 const STREAM_QUOTA_MAX_MS = 15 * 60_000;
@@ -1866,7 +1873,11 @@ export class LinkHub {
       this.o.log(`link: cannot watch ${record.root}: ${message(error)} (the rescan timer still syncs it)`);
     }
     if (this.rescanMs > 0) {
-      state.rescan = setInterval(() => this.schedule(id, 0), this.rescanMs);
+      // A pass that failed is tried again by its own timer, on its back-off or the host's Retry-After: the rescan leaves
+      // that wait alone, rather than ask a failing host again every time it fires.
+      state.rescan = setInterval(() => {
+        if (!state.retry) this.schedule(id, 0);
+      }, this.rescanMs);
       state.rescan.unref?.();
     }
     this.schedule(id, 0);
@@ -2006,8 +2017,10 @@ export class LinkHub {
     };
     await deferOnQuota(() => this.pushCapabilities(record, client));
     // Nothing to send, no word that the host changed, and its stream would say so: the host is not asked (each ask is a
-    // request and a database read on a cloud host's daily quota). It is asked again every few minutes all the same.
-    if (!deferred && !state.pending.length && !state.hostDirty && this.streams.get(remote.name)?.connected === true && Date.now() - state.hostCheckedAt < hostCheckMs()) return;
+    // request and a database read on a cloud host's daily quota). It is asked again once an hour all the same. With the
+    // stream down nothing would say so, so it is asked every few minutes: never on every rescan.
+    const quiet = this.streams.get(remote.name)?.connected === true ? hostCheckMs() : streamDownCheckMs();
+    if (!deferred && !state.pending.length && !state.hostDirty && Date.now() - state.hostCheckedAt < quiet) return;
     state.hostDirty = false;
     state.hostCheckedAt = Date.now();
     const manifest = await client.manifest(id);

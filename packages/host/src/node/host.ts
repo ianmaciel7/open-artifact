@@ -28,6 +28,7 @@ import { ConfigError, signInMethodsProblem } from '../core/config.ts';
 import { connectedAppRoutes } from '../core/mcp/oauth.ts';
 import { isMcpPath, MCP_MAX_BODY_BYTES } from '../core/mcp/routes.ts';
 import { startMcpWebhooks } from '../core/mcp/webhooks.ts';
+import { startChatWakes } from '../core/mcp/chat-wake.ts';
 import { nodeWebhookFetch } from './webhook-fetch.ts';
 import type { McpServices } from '../core/mcp/services.ts';
 import type { HostConfig } from '../core/types.ts';
@@ -401,6 +402,12 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
   const webhooks = mcpConfig.events?.delivery.includes('webhook')
     ? startMcpWebhooks({ catalog, config: mcpConfig, signingKeys: config.signingKeys, events, deps: mcp.webhooks ?? mcp.cimd, log })
     : null;
+  // Chat wakes (`OA_CHAT_WAKE_CLAUDE_URL` and its token): woken by this process's `chat-wake` events, and by its own timer.
+  const chatWebhook = mcpConfig.events?.delivery.includes('webhook') ? { signingKeys: config.signingKeys, local: mcpConfig.local, deps: mcp.webhooks ?? mcp.cimd } : undefined;
+  const chatWakes =
+    config.chatWake || chatWebhook
+      ? startChatWakes({ catalog, ...(config.chatWake ? { config: config.chatWake } : {}), ...(chatWebhook ? { webhook: chatWebhook } : {}), events, log })
+      : null;
   const handler: Handler<AppCtx> = (request, ctx) => (isMcpPath(new URL(request.url).pathname) ? handleMcp(request, ctx) : appHandler(request, ctx));
   const ctx: AppCtx = { config, catalog, now: () => new Date(), log, ...services, ...(link.siteTypes ? { siteTypes: link.siteTypes } : {}), ...(plugins ? { plugins } : {}) };
   const appOrigin = new URL(config.appOrigin);
@@ -482,6 +489,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         events.emit('access-changed', { id });
       }
       if (sessions || codes || trashed) log(`upkeep: purged ${sessions} expired session(s), ${codes} device code(s), ${trashed} artifact(s) from the trash`);
+      if (chatWakes) await chatWakes.wakes.purge();
       if (webhooks) {
         const expired = await webhooks.webhooks.purgeExpired();
         if (expired) log(`upkeep: removed ${expired} expired MCP webhook subscription(s)`);
@@ -511,6 +519,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         clearInterval(timer);
         link.stop();
         await webhooks?.stop();
+        await chatWakes?.stop();
         const closed = new Promise<void>((done) => server.close(() => done()));
         server.closeAllConnections();
         await rooms.stop();

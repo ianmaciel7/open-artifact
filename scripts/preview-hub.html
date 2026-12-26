@@ -182,14 +182,18 @@ function waited(current) {
 
 function currentCard(current) {
   const failed = current.state === 'failed';
+  const latest = state.changes.find((change) => change.number === current.number);
+  const moved = Boolean(current.commit) && Boolean(latest?.commit) && latest.commit !== current.commit;
   const actions = el('div', { className: 'row' });
   if (current.url) actions.append(el('a', { className: 'button primary', href: current.url, target: '_blank', rel: 'noopener noreferrer', id: 'open-current', textContent: 'Abrir' }));
-  const again = failed && state.changes.find((change) => change.number === current.number);
+  const again = failed && latest;
   if (again) actions.append(el('button', { type: 'button', id: 'again', textContent: 'Tentar de novo', disabled: asking !== null, onclick: () => (again.distrust ? ask(again) : open(again)) }));
   actions.append(el('button', { type: 'button', id: 'stop', textContent: failed ? 'Dispensar' : 'Parar', disabled: current.state === 'stopping', onclick: stop }));
   return [
     el('p', { className: `small ${failed ? 'failed' : current.state === 'ready' ? 'passed' : 'muted'}` }, `${STATES[current.state]}${waited(current)}`),
     el('h2', { id: 'current-title', tabIndex: -1, textContent: current.title }),
+    current.commit ? el('p', { className: 'muted small', textContent: `Versão ${current.commit.slice(0, 10)}` }) : null,
+    moved ? el('p', { className: 'warn small', textContent: `A mudança agora está na versão ${latest.commit.slice(0, 10)}.` }) : null,
     failed ? el('p', { textContent: DURING[current.failure.during] ?? '' }) : null,
     failed ? el('p', { className: 'muted small', textContent: current.failure.reason }) : null,
     failed && current.log ? el('details', { id: 'log' }, el('summary', { textContent: 'O que o programa disse' }), el('pre', { tabIndex: 0, textContent: current.log })) : null,
@@ -201,7 +205,9 @@ function currentCard(current) {
 
 function changeCard(change) {
   const { current } = state;
-  const mine = current?.number === change.number && current.state !== 'failed';
+  const sameNumber = current?.number === change.number && current.state !== 'failed';
+  const mine = sameNumber && current.commit === change.commit;
+  const outdated = sameNumber && Boolean(current.commit) && Boolean(change.commit) && current.commit !== change.commit;
   const busy = asking !== null || (current && !['ready', 'failed'].includes(current.state));
   const said = change.checks.state === 'failed' ? `Falhou: ${change.checks.failed.join(', ')}` : CHECKS[change.checks.state];
   return el(
@@ -215,6 +221,7 @@ function changeCard(change) {
       change.hosted === 'all' ? el('p', { className: 'warn small', textContent: 'Esta mudança só aparece no site hospedado. A prévia abre o app deste computador, onde ela não se vê.' }) : null,
       change.hosted === 'some' ? el('p', { className: 'warn small', textContent: 'Parte desta mudança só aparece no site hospedado, não na prévia.' }) : null,
       change.distrust ? el('p', { className: 'warn small', textContent: 'Código de fora do projeto: só abre depois do seu sim.' }) : null,
+      outdated ? el('p', { className: 'warn small', textContent: `${current.state === 'ready' ? 'A prévia aberta' : 'A prévia atual'} está na versão ${current.commit.slice(0, 10)}; a mudança agora está em ${change.commit.slice(0, 10)}.` }) : null,
       el(
         'div',
         { className: 'meta muted small' },
@@ -227,9 +234,9 @@ function changeCard(change) {
     el('button', {
       type: 'button',
       id: `open-${change.number}`,
-      textContent: asking === change.number ? 'Um momento…' : mine ? (current.state === 'ready' ? 'Aberta' : 'Preparando…') : 'Abrir prévia',
+      textContent: asking === change.number ? 'Um momento…' : mine ? (current.state === 'ready' ? 'Aberta' : 'Preparando…') : outdated ? 'Abrir nova versão' : 'Abrir prévia',
       disabled: Boolean(busy || mine),
-      title: mine ? '' : busy ? 'Uma prévia de cada vez: espere ou pare a que está sendo preparada.' : current?.state === 'ready' ? 'Fecha a prévia que está aberta e abre esta.' : '',
+      title: mine ? '' : busy ? 'Uma prévia de cada vez: espere ou pare a que está sendo preparada.' : outdated ? 'Fecha a prévia da versão anterior e abre esta.' : current?.state === 'ready' ? 'Fecha a prévia que está aberta e abre esta.' : '',
       'aria-describedby': `title-${change.number}`,
       onclick: () => (change.distrust ? ask(change) : open(change)),
     }),

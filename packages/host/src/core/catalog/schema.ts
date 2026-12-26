@@ -561,12 +561,40 @@ export const MIGRATIONS: readonly Migration[] = [
     ],
   },
   {
+    // 27 and 28 are taken by changes under review (account conversations); the versions are a set, not a sequence.
+    version: 29,
+    name: 'chat-wakes',
+    // Waking an agent that a directed chat message addresses (`mcp/chat-wake.ts`). `wake` on a roster row is the
+    // owner's choice for that participant in that artifact (null: never woken). A wake is queued in the statement
+    // batch that stores the message, one per message and recipient, and holds no message text. Times are ms.
+    // An earlier release ignores both: the column is null for every row there is, and nothing reads the table.
+    statements: [
+      'ALTER TABLE artifact_chat_members ADD COLUMN wake TEXT',
+      `CREATE TABLE artifact_chat_wakes (
+        message_id TEXT NOT NULL,
+        recipient_id TEXT NOT NULL,
+        artifact_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        state TEXT NOT NULL,
+        reason TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        due_at INTEGER NOT NULL,
+        queued_at INTEGER NOT NULL,
+        fired_at INTEGER,
+        PRIMARY KEY (message_id, recipient_id)
+      )`,
+      'CREATE INDEX artifact_chat_wakes_due ON artifact_chat_wakes (state, due_at)',
+      'CREATE INDEX artifact_chat_wakes_fired ON artifact_chat_wakes (fired_at) WHERE fired_at IS NOT NULL',
+      // Where a connection (an agent token) takes its wakes as MCP events by webhook: one per token, its secret sealed.
+      'CREATE TABLE artifact_chat_wake_subscriptions (id TEXT PRIMARY KEY, token_id TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL, url TEXT NOT NULL, secret_enc TEXT NOT NULL, expires_at TEXT NOT NULL, verified_at TEXT NOT NULL)',
+    ],
+  },
+  {
     version: 30,
     name: 'site-tasks',
     // A person's tasks and each one's history (`tasks/tasks.ts`, #510). Two new tables: an earlier release does not
     // know them and leaves them alone. `write_id` is the mark of the last write, which the history entry of that write
-    // is conditioned on. 27 and 28 are left to the account conversations already proposed with those numbers:
-    // `migrate` applies whatever is missing, in order, so a gap costs nothing.
+    // is conditioned on. 27 and 28 are left to the account conversations already proposed with those numbers.
     statements: [
       `CREATE TABLE tasks (
         id TEXT PRIMARY KEY,

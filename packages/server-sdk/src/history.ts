@@ -245,9 +245,17 @@ export class History {
     if (!version) return false;
     const note = text.trim();
     if ((version.note ?? '') === note) return true;
+    const hadNote = 'note' in version;
+    const previous = version.note;
     if (note === '') delete version.note;
     else version.note = note;
-    this.save();
+    try {
+      this.save();
+    } catch (error) {
+      if (hadNote) version.note = previous;
+      else delete version.note;
+      throw error;
+    }
     return true;
   }
 
