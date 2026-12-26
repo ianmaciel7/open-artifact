@@ -115,9 +115,11 @@ export class TaskStore {
     const who = checkBy(input);
     return this.mutate((doc) => {
       if (doc.tasks.length >= TASKS_MAX) throw new FrameError('too_large', `An artifact has at most ${TASKS_MAX} tasks.`, 409);
+      const id = `T-${doc.next}`;
+      if (numberOf(id) === 0) throw new FrameError('too_large', 'No more task numbers are available for this artifact.', 409);
       const at = new Date().toISOString();
       const task: StoredTask = {
-        id: `T-${doc.next}`,
+        id,
         title,
         state: 'aberta',
         createdBy: who.by,

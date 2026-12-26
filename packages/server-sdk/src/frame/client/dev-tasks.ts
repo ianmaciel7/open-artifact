@@ -90,9 +90,17 @@ export interface DevTasks {
     let adding = false;
     let showDone = false;
     let busy = false;
+    let titleEdit = 0;
+    let pendingFocus: { key: string; from: string } | null = null;
     const open = new Set<string>();
     const whole = new Map<string, Task>();
     const drafts = new Map<string, string>();
+    const draftEdits = new Map<string, number>();
+
+    const activeKey = (): string | undefined => {
+      const at = panel.active() as HTMLElement | null;
+      return at && element.contains(at) ? at.dataset.key : undefined;
+    };
 
     // The new task's form: made once, so what is typed stays.
     const form = el('form', 'dev-answer dev-tasks-new');
@@ -102,8 +110,12 @@ export interface DevTasks {
     field.placeholder = 'O que precisa ser feito?';
     field.setAttribute('aria-label', 'Título da nova tarefa');
     field.dataset.key = 'new-title';
+    field.addEventListener('input', () => {
+      titleEdit += 1;
+    });
     const make = el('button', 'dev-send', 'Criar');
     make.type = 'submit';
+    make.dataset.key = 'new-submit';
     form.append(field, make);
     form.addEventListener('submit', (ev) => {
       ev.preventDefault();
@@ -111,14 +123,20 @@ export interface DevTasks {
         said.textContent = 'Escreva o título da tarefa.';
         return field.focus();
       }
-      void send({ op: 'create', title: field.value }, (task) => {
-        field.value = '';
-        adding = false;
+      const sentTitle = field.value;
+      const sentEdit = titleEdit;
+      void send({ op: 'create', title: sentTitle }, (task) => {
+        const unchanged = titleEdit === sentEdit && field.value === sentTitle;
+        if (unchanged) {
+          field.value = '';
+          adding = false;
+        }
         open.add(task.id);
-        return [`${task.id} criada.`, `open:${task.id}`];
+        return [`${task.id} criada.`, unchanged ? `open:${task.id}` : undefined];
       });
     });
     const add = button('new', 'dev-toggle', 'Nova tarefa', () => {
+      pendingFocus = null;
       adding = !adding;
       draw();
       if (adding) field.focus();
@@ -139,9 +157,10 @@ export interface DevTasks {
       }
     }
 
-    /** Sends one change. `done` says what became of it and which control takes the focus. */
-    async function send(body: Record<string, unknown>, done: (task: Task) => [string, string]): Promise<void> {
+    /** Sends one change. `done` says what became of it and which control takes the focus if focus stayed put. */
+    async function send(body: Record<string, unknown>, done: (task: Task) => [string, string | undefined]): Promise<void> {
       if (busy) return;
+      const origin = activeKey();
       busy = true;
       element.setAttribute('aria-busy', 'true');
       said.textContent = '';
@@ -155,10 +174,15 @@ export interface DevTasks {
       whole.set(out.task.id, out.task);
       const [text, key] = done(out.task);
       said.textContent = text;
-      await load(key);
+      pendingFocus = key && origin && activeKey() === origin ? { key, from: origin } : null;
+      await load();
     }
 
     async function load(focus?: string): Promise<void> {
+      if (focus) {
+        const origin = activeKey();
+        pendingFocus = origin ? { key: focus, from: origin } : null;
+      }
       const n = ++read;
       const out = await ask<Listed>('tasks?all=1');
       if (n !== read) return;
@@ -166,7 +190,7 @@ export interface DevTasks {
         // Not this viewer's, or a server that keeps none: the tab is as it was without them.
         element.hidden = out.status === 403 || out.status === 404;
         failed = true;
-        return draw(focus);
+        return draw(true);
       }
       const ids = [...open].filter((id) => out.tasks.some((task) => task.id === id));
       const opened = await Promise.all(ids.map((id) => ask<{ task: Task }>(`tasks?task=${encodeURIComponent(id)}`)));
@@ -175,7 +199,7 @@ export interface DevTasks {
       element.hidden = false;
       failed = false;
       list = out;
-      draw(focus);
+      draw(true);
     }
 
     /** One entry of a task's history. */
@@ -211,14 +235,24 @@ export interface DevTasks {
       text.setAttribute('aria-label', `Comentário em ${task.id}`);
       text.dataset.key = `text:${task.id}`;
       text.value = drafts.get(task.id) ?? '';
-      text.addEventListener('input', () => drafts.set(task.id, text.value));
-      const became = (word: string): ((t: Task) => [string, string]) => (t) => {
-        drafts.delete(t.id);
-        return [`${t.id} ${word}.`, word === 'comentada' ? `text:${t.id}` : `open:${t.id}`];
+      text.addEventListener('input', () => {
+        drafts.set(task.id, text.value);
+        draftEdits.set(task.id, (draftEdits.get(task.id) ?? 0) + 1);
+      });
+      const became = (word: string, sentText: string, sentEdit: number): ((t: Task) => [string, string | undefined]) => (t) => {
+        const unchanged = (draftEdits.get(t.id) ?? 0) === sentEdit && (drafts.get(t.id) ?? '') === sentText;
+        if (unchanged) drafts.delete(t.id);
+        const nextFocus = !unchanged && word === 'comentada' ? undefined : word === 'comentada' ? `text:${t.id}` : `open:${t.id}`;
+        return [`${t.id} ${word}.`, nextFocus];
       };
       const comment = (): void => {
-        if (text.value.trim()) void send({ op: 'comment', task: task.id, text: text.value }, became('comentada'));
-        else text.focus();
+        if (text.value.trim()) {
+          const sentText = text.value;
+          const sentEdit = draftEdits.get(task.id) ?? 0;
+          void send({ op: 'comment', task: task.id, text: sentText }, became('comentada', sentText, sentEdit));
+        } else {
+          text.focus();
+        }
       };
       text.addEventListener('keydown', (ev) => {
         // As in the rest of the panel: Enter alone is a new line; with Ctrl or ⌘ it sends.
@@ -229,7 +263,9 @@ export interface DevTasks {
       });
       const done = task.state === 'feita';
       const turn = button(`turn:${task.id}`, '', done ? 'Reabrir' : 'Concluir', () => {
-        void send({ op: done ? 'reopen' : 'finish', task: task.id, ...(text.value.trim() ? { text: text.value } : {}) }, became(done ? 'reaberta' : 'concluída'));
+        const sentText = text.value;
+        const sentEdit = draftEdits.get(task.id) ?? 0;
+        void send({ op: done ? 'reopen' : 'finish', task: task.id, ...(sentText.trim() ? { text: sentText } : {}) }, became(done ? 'reaberta' : 'concluída', sentText, sentEdit));
       });
       turn.setAttribute('aria-label', `${done ? 'Reabrir' : 'Concluir'} ${task.id}: ${task.title}`);
       const row = el('div', 'dev-compose-row');
@@ -243,7 +279,7 @@ export interface DevTasks {
       const shown = open.has(task.id);
       const name = el('h4', '');
       const fold = button(`open:${task.id}`, 'dev-fold', '', () => {
-        if (open.delete(task.id)) return draw(`open:${task.id}`);
+        if (open.delete(task.id)) return draw(false, `open:${task.id}`);
         open.add(task.id);
         void ask<{ task: Task }>(`tasks?task=${encodeURIComponent(task.id)}`).then((out) => {
           if ('task' in out) whole.set(out.task.id, out.task);
@@ -264,11 +300,20 @@ export interface DevTasks {
       return row;
     }
 
-    /** Draws the part again; what had the focus takes it back (`focus`: that control does). */
-    function draw(focus?: string): void {
+    /** Draws the part again; what had the focus takes it back (`directFocus`: that control does). */
+    function draw(consumeFocus = false, directFocus?: string): void {
       const at = panel.active() as HTMLInputElement | HTMLTextAreaElement | null;
       const inside = !!at && element.contains(at);
-      const key = focus ?? (inside ? at.dataset.key : undefined);
+      const atKey = inside ? at.dataset.key : undefined;
+      let focus = directFocus;
+      if (consumeFocus && pendingFocus) {
+        const intent = pendingFocus;
+        pendingFocus = null;
+        if (!focus && inside && atKey === intent.from) focus = intent.key;
+      } else if (pendingFocus && (!inside || atKey !== pendingFocus.from)) {
+        pendingFocus = null;
+      }
+      const key = focus ?? atKey;
       const caret = inside && !focus && at.tagName === 'TEXTAREA' ? ([at.selectionStart ?? 0, at.selectionEnd ?? 0] as const) : null;
 
       const writes = list?.can_write === true;

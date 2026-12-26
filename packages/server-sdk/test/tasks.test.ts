@@ -121,6 +121,33 @@ describe('the tasks of an artifact', () => {
     assert.equal(store.finish('T-1', { by: agent }).task.state, 'feita');
   });
 
+  it('refuses to create an ID beyond nine digits without altering the file, while keeping T-999999999 readable', () => {
+    const store = new TaskStore(folder());
+    writeFileSync(store.file, JSON.stringify({ version: 1, next: 999_999_999, tasks: [] }, null, 2) + '\n');
+    const created = store.create({ title: 'Last valid id', by: agent });
+    assert.equal(created.task.id, 'T-999999999');
+    assert.equal(store.get('T-999999999').title, 'Last valid id');
+    assert.equal(store.list().tasks[0]?.id, 'T-999999999');
+    const before = readFileSync(store.file, 'utf8');
+    assert.throws(
+      () => store.create({ title: 'Overflow id', by: agent }),
+      (error: unknown) => (error as { code?: string; status?: number }).code === 'too_large' && (error as { status?: number }).status === 409,
+    );
+    assert.equal(readFileSync(store.file, 'utf8'), before);
+    assert.equal(store.get('T-999999999').history.length, 1);
+
+    // Sparse imported/repaired counter already past 9 digits also fails closed without touching bytes.
+    const sparse = new TaskStore(folder());
+    const rawSparse = `${JSON.stringify({ version: 1, next: 1_000_000_000, tasks: [] }, null, 2)}\n`;
+    writeFileSync(sparse.file, rawSparse);
+    assert.throws(
+      () => sparse.create({ title: 'Too big', by: agent }),
+      (error: unknown) => (error as { code?: string; status?: number }).code === 'too_large' && (error as { status?: number }).status === 409,
+    );
+    assert.equal(readFileSync(sparse.file, 'utf8'), rawSparse);
+    assert.deepEqual(sparse.list().tasks, []);
+  });
+
   it('no action changes or removes what is recorded', () => {
     const store = new TaskStore(folder());
     store.create({ title: 'A', by: agent });
