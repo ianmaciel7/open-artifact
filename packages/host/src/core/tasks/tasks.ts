@@ -19,8 +19,10 @@ import {
   SITE_TASK_EVENTS_MAX,
   SITE_TASK_OPEN_MAX,
   SITE_TASK_SAYS_MAX,
+  SITE_TASK_PRIORITIES,
   SITE_TASK_TEXT_MAX,
   SITE_TASK_TITLE_MAX,
+  siteTaskDay,
   siteTaskOwnerMay,
   siteTaskText,
   type SiteTask,
@@ -31,6 +33,7 @@ import {
   type SiteTaskList,
   type SiteTaskOutcome,
   type SiteTaskOwnerAction,
+  type SiteTaskPriority,
   type SiteTaskReason,
   type SiteTaskStatus,
 } from '@openartifactsai/protocol';
@@ -45,6 +48,8 @@ interface TaskDbRow {
   title: string;
   detail: string | null;
   status: string;
+  priority: string | null;
+  due_on: string | null;
   reason: string | null;
   outcome: string | null;
   opened_kind: string;
@@ -121,6 +126,21 @@ function optionalText(raw: unknown, what: string, max: number = SITE_TASK_TEXT_M
   return checked.text || null;
 }
 
+/** A priority of a request: one of the four, or null for none. */
+function priorityOf(raw: unknown): SiteTaskPriority | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (!(SITE_TASK_PRIORITIES as readonly unknown[]).includes(raw)) throw invalid(`priority is one of ${SITE_TASK_PRIORITIES.join(', ')}, or null for none.`);
+  return raw as SiteTaskPriority;
+}
+
+/** A day of a request, or null for none. */
+function dayOf(raw: unknown): string | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const day = siteTaskDay(raw);
+  if (!day) throw invalid('due_on is a day as 2026-12-30, or null for none.');
+  return day;
+}
+
 /** The start of the day (UTC offset `minutes` east) that `now` is in, as an instant. */
 function dayStart(now: Date, minutes: number): string {
   const local = new Date(now.getTime() + minutes * 60_000);
@@ -164,6 +184,8 @@ export class SiteTasks {
       ...(row.detail !== null ? { detail: row.detail } : {}),
       folder: row.folder_id && folderName !== undefined ? { id: row.folder_id, name: folderName } : null,
       status: row.status as SiteTaskStatus,
+      ...(row.priority ? { priority: row.priority as SiteTaskPriority } : {}),
+      ...(row.due_on ? { due_on: row.due_on } : {}),
       ...(row.status === 'voce' && row.reason ? { reason: row.reason as SiteTaskReason } : {}),
       ...(row.status === 'feito' && row.outcome ? { outcome: row.outcome as SiteTaskOutcome } : {}),
       opened_by: actorView(row.opened_kind, row.opened_label, row.opened_says),
@@ -238,11 +260,13 @@ export class SiteTasks {
    * A new task. The owner's is queued (`fila`); an agent's waits for the owner (`voce`, `aprovar`). An agent's
    * `requestKey` makes a retry answer with the task the first call made.
    */
-  async create(actor: Actor, input: { title: unknown; detail?: unknown; folderId?: unknown; requestKey?: unknown }): Promise<{ task: SiteTask; created: boolean }> {
+  async create(actor: Actor, input: { title: unknown; detail?: unknown; folderId?: unknown; requestKey?: unknown; priority?: unknown; dueOn?: unknown }): Promise<{ task: SiteTask; created: boolean }> {
     const owner = ownerOf(actor);
     const title = textOf(input.title, 'title', SITE_TASK_TITLE_MAX).replace(/\s*\n\s*/g, ' ');
     const detail = optionalText(input.detail, 'detail');
     const folderId = await this.#folder(owner, input.folderId);
+    const priority = priorityOf(input.priority);
+    const dueOn = dayOf(input.dueOn);
     let requestKey: string | null = null;
     if (input.requestKey !== undefined && input.requestKey !== null) {
       if (typeof input.requestKey !== 'string' || !/^[\w.:-]{8,128}$/.test(input.requestKey)) throw invalid('request_key is 8 to 128 letters, digits, or . _ : -');
@@ -262,9 +286,9 @@ export class SiteTasks {
     try {
       await this.#db.batch([
         {
-          sql: `INSERT INTO tasks (id, owner_user, folder_id, title, detail, status, reason, opened_kind, opened_label, opened_says, request_key, etag, write_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-          params: [id, owner, folderId, title, detail, status, actor.kind === 'owner' ? null : 'aprovar', actor.kind, actorLabel(actor), actorSays(actor), requestKey, writeId, at, at],
+          sql: `INSERT INTO tasks (id, owner_user, folder_id, title, detail, status, priority, due_on, reason, opened_kind, opened_label, opened_says, request_key, etag, write_id, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+          params: [id, owner, folderId, title, detail, status, priority, dueOn, actor.kind === 'owner' ? null : 'aprovar', actor.kind, actorLabel(actor), actorSays(actor), requestKey, writeId, at, at],
         },
         this.#event(id, writeId, actor, at, 'created', null, null, status),
       ]);
@@ -281,17 +305,17 @@ export class SiteTasks {
    * Moves a task the caller saw as `row` and writes the entry, or refuses with the task as it is now. `set` are the
    * columns that change besides the bookkeeping; `where` narrows the row further (the holder's token).
    */
-  async #move(row: TaskDbRow, actor: Actor, type: SiteTaskEventType, to: SiteTaskStatus, set: Record<string, SqlValue>, text: string | null = null, where: Record<string, SqlValue> = {}): Promise<SiteTask> {
+  async #move(row: TaskDbRow, actor: Actor, type: SiteTaskEventType, to: SiteTaskStatus, set: Record<string, SqlValue>, text: string | null = null, where: Record<string, SqlValue> = {}, inPlace = false): Promise<SiteTask> {
     const writeId = randomId('w', 9);
     const at = this.#ctx.now().toISOString();
-    const columns = { ...set, status: to, updated_at: at, write_id: writeId, closed_at: to === 'feito' ? at : null };
+    const columns = { ...set, status: to, updated_at: at, write_id: writeId, ...(inPlace ? {} : { closed_at: to === 'feito' ? at : null }) };
     const guards = { id: row.id, owner_user: row.owner_user, status: row.status, etag: Number(row.etag), ...where };
     await this.#db.batch([
       {
         sql: `UPDATE tasks SET ${Object.keys(columns).map((name) => `${name} = ?`).join(', ')}, etag = etag + 1 WHERE ${Object.keys(guards).map((name) => `${name} = ?`).join(' AND ')}`,
         params: [...Object.values(columns), ...Object.values(guards)],
       },
-      this.#event(row.id, writeId, actor, at, type, text, row.status as SiteTaskStatus, to),
+      this.#event(row.id, writeId, actor, at, type, text, inPlace ? null : (row.status as SiteTaskStatus), inPlace ? null : to),
     ]);
     const after = await this.#row(row.owner_user, row.id);
     if (after.write_id !== writeId) {
@@ -318,8 +342,32 @@ export class SiteTasks {
     return this.#one(after, actor);
   }
 
+  /**
+   * Changes what a task says about itself (title, detail, priority, day): the state stays, and each mark that changes
+   * gets its own `changed` entry, so the history shows who rewrote what. A field left out stays. The owner and their
+   * agents have the same hand here; a closed task takes none.
+   */
+  async edit(actor: Actor, seen: TaskDbRow | unknown, input: { title?: unknown; detail?: unknown; priority?: unknown; dueOn?: unknown }): Promise<SiteTask> {
+    let row = typeof seen === 'object' && seen !== null ? (seen as TaskDbRow) : await this.#row(ownerOf(actor), seen);
+    if (row.status === 'feito') throw httpError('conflict', 'The task is closed: it takes no change.', { status: 409, current: await this.#one(row, actor) });
+    const changes: [column: string, value: string | null][] = [];
+    if (input.title !== undefined) changes.push(['title', textOf(input.title, 'title', SITE_TASK_TITLE_MAX).replace(/\s*\n\s*/g, ' ')]);
+    if (input.detail !== undefined) changes.push(['detail', optionalText(input.detail, 'detail')]);
+    if (input.priority !== undefined) changes.push(['priority', priorityOf(input.priority)]);
+    if (input.dueOn !== undefined) changes.push(['due_on', dayOf(input.dueOn)]);
+    let task: SiteTask | undefined;
+    for (const [column, value] of changes) {
+      if ((row as unknown as Record<string, unknown>)[column] === value) continue;
+      // The old text of a title or a detail is not copied into the history: the entry says which one changed.
+      const text = column === 'title' || column === 'detail' ? column : `${column}=${value ?? ''}`;
+      task = await this.#move(row, actor, 'changed', row.status as SiteTaskStatus, { [column]: value }, text, {}, true);
+      row = await this.#row(row.owner_user, row.id);
+    }
+    return task ?? this.#one(row, actor);
+  }
+
   /** What the owner does from their page ({@link siteTaskOwnerMay} says which action fits which state). */
-  async ownerAct(person: UserPrincipal, input: { id: unknown; action: unknown; text?: unknown; etag?: unknown }): Promise<SiteTask> {
+  async ownerAct(person: UserPrincipal, input: { id: unknown; action: unknown; text?: unknown; etag?: unknown; title?: unknown; detail?: unknown; priority?: unknown; dueOn?: unknown }): Promise<SiteTask> {
     const actor: Actor = { kind: 'owner', person };
     const action = input.action as SiteTaskOwnerAction;
     if (action === 'comment') return this.comment(actor, input.id, input.text);
@@ -333,6 +381,8 @@ export class SiteTasks {
     const free = { holder_token: null, holder_label: null, holder_says: null };
     const noResult = { result: null, where_to_see: null, not_checked: null };
     switch (action) {
+      case 'set':
+        return this.edit(actor, row, input);
       case 'approve':
         return this.#move(row, actor, 'approved', 'fila', { reason: null }, text);
       case 'refuse':
@@ -346,7 +396,7 @@ export class SiteTasks {
       case 'reopen':
         return this.#move(row, actor, 'reopened', 'fila', { reason: null, outcome: null, ...free, ...noResult }, text);
       default:
-        throw invalid('action is one of approve, refuse, stop, check, send_back, reopen, comment.');
+        throw invalid('action is one of approve, refuse, stop, check, send_back, reopen, comment, set.');
     }
   }
 

@@ -11,7 +11,7 @@
  * No action here allows a task, closes one as done, or stops one: those are the person's, in their browser.
  */
 
-import { SITE_TASK_AGENT_ACTIONS, SITE_TASK_STATUSES, type SiteTaskStatus, type ToolCallResult } from '@openartifactsai/protocol';
+import { SITE_TASK_AGENT_ACTIONS, SITE_TASK_PRIORITIES, SITE_TASK_STATUSES, type SiteTaskStatus, type ToolCallResult } from '@openartifactsai/protocol';
 import { httpError, type BaseCtx } from '../http.ts';
 import { SiteTasks } from '../tasks/tasks.ts';
 import type { AgentPrincipal } from '../types.ts';
@@ -25,9 +25,10 @@ export const artifactTasksTool = {
   description:
     'The tasks your user keeps on this site: what they asked for, who is on it, and what waits for them. Work through a task: before you change anything for a request, take its task (or start one), say on it why you do what you do, and finish it with what you did. ' +
     'list {status?, folder_id?}: their tasks, what waits for them first; status is voce (waits for your user), fazendo (an agent has it), fila (queued, free to take) or feito (closed). read {task}: one task with its whole history. ' +
-    'start {title, detail?, folder_id?, request_key?}: open a task of your own; it waits for your user\'s go-ahead (voce, aprovar) and you do not work on it until it is queued and you took it: tell your user it waits for them. request_key (8 to 128 characters) makes a retry answer with the same task. ' +
+    'start {title, detail?, folder_id?, priority?, due_on?, request_key?}: open a task of your own; it waits for your user\'s go-ahead (voce, aprovar) and you do not work on it until it is queued and you took it: tell your user it waits for them. request_key (8 to 128 characters) makes a retry answer with the same task. ' +
     'take {task}: take a queued task; it is fazendo and yours. If another connection took it first, the call is refused with the task as it is: pick another. ' +
     'comment {task, text}: a question, a finding, or why; other agents and your user read it there. Say only what the history does not: the site records each change of state by itself. ' +
+    'edit {task, title?, detail?, priority?, due_on?}: rewrite what an open task says about itself; what you leave out stays, and null clears a priority, a day or a detail. Your user has the same hand on their page, and the history shows who changed what. ' +
     'finish {task, result, where_to_see?, not_checked?}: only for a task you took; say what you did, where to see it and what you did not check. It then waits for your user to check it: only they close it as done. ' +
     'release {task, reason}: give a task you took back to the queue. ' +
     'as: the name you go by (for example Claude Code), shown as your own word beside the connection\'s name. A task grants no access: every write still needs the role it needs. ' +
@@ -37,8 +38,10 @@ export const artifactTasksTool = {
     properties: {
       action: { type: 'string', enum: [...SITE_TASK_AGENT_ACTIONS] },
       task: { type: 'string', description: 'The task id (tsk_...), as list, read or start gave it.' },
-      title: { type: 'string', description: 'start: one line, at most 200 characters.' },
-      detail: { type: 'string', description: 'start: what is to be done and how to know it is done; at most 4,000 characters.' },
+      title: { type: 'string', description: 'start, edit: one line, at most 200 characters.' },
+      detail: { type: ['string', 'null'], description: 'start, edit: what is to be done and how to know it is done; at most 4,000 characters.' },
+      priority: { type: ['string', 'null'], enum: [...SITE_TASK_PRIORITIES, null], description: 'start, edit: how much it matters to your user.' },
+      due_on: { type: ['string', 'null'], description: 'start, edit: the day it is wanted by, as 2026-12-30. A wish: nothing happens when it passes.' },
       folder_id: { type: 'string', description: 'start: a library folder your user owns, to file the task under. list: only the tasks filed under it.' },
       request_key: { type: 'string', description: 'start: a stable key for this request, reused on a retry.' },
       status: { type: 'string', enum: [...SITE_TASK_STATUSES], description: 'list: only tasks in this state.' },
@@ -52,13 +55,14 @@ export const artifactTasksTool = {
     required: ['action'],
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  actions: { list: 'read', read: 'read', start: 'write', take: 'write', comment: 'write', finish: 'write', release: 'write' },
+  actions: { list: 'read', read: 'read', start: 'write', take: 'write', comment: 'write', edit: 'write', finish: 'write', release: 'write' },
 } as const;
 
 const ALLOWED: Record<string, readonly string[]> = {
   list: ['status', 'folder_id'],
   read: ['task'],
-  start: ['title', 'detail', 'folder_id', 'request_key', 'as'],
+  start: ['title', 'detail', 'folder_id', 'priority', 'due_on', 'request_key', 'as'],
+  edit: ['task', 'title', 'detail', 'priority', 'due_on', 'as'],
   take: ['task', 'as'],
   comment: ['task', 'text', 'as'],
   finish: ['task', 'result', 'where_to_see', 'not_checked', 'as'],
@@ -90,13 +94,15 @@ export async function artifactTasks(ctx: BaseCtx, agent: AgentPrincipal, args: R
     case 'read':
       return { task: await tasks.read(asker, args.task), note: TASK_TEXT_NOTE };
     case 'start': {
-      const { task, created } = await tasks.create(asker, { title: args.title, detail: args.detail, folderId: args.folder_id, requestKey: args.request_key });
+      const { task, created } = await tasks.create(asker, { title: args.title, detail: args.detail, folderId: args.folder_id, requestKey: args.request_key, priority: args.priority, dueOn: args.due_on });
       return { task, changed: created, next: 'It waits for your user: tell them to open the Tarefas tab of the site and press "Pode fazer". Do not work on it before it is queued (fila) and you took it.' };
     }
     case 'take':
       return { task: await tasks.take(agent, says, args.task), changed: true, note: TASK_TEXT_NOTE };
     case 'comment':
       return { task: await tasks.comment(asker, args.task, args.text), changed: true };
+    case 'edit':
+      return { task: await tasks.edit(asker, args.task, { title: args.title, detail: args.detail, priority: args.priority, dueOn: args.due_on }), changed: true };
     case 'finish':
       return { task: await tasks.finish(agent, says, args.task, { result: args.result, whereToSee: args.where_to_see, notChecked: args.not_checked }), changed: true, next: 'It waits for your user to check it on the Tarefas tab: only they close it as done.' };
     default:

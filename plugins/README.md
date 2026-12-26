@@ -640,7 +640,7 @@ On a site, the owner of an artifact can write a large generated set of files wit
 
 ### Hosted MCP tasks
 
-On a site that lists `ArtifactTasks`, work through a task: `take` a queued one (or `start` your own, which waits for the person's go-ahead), `comment` why you do what you do, and `finish` with the result, where to see it and what you did not check. Only the person approves or checks a task. Discover the actual server schema.
+On a site that lists `ArtifactTasks`, work through a task: `take` a queued one (or `start` your own, which waits for the person's go-ahead), `comment` why you do what you do, `edit` what it says about itself (title, detail, priority, day) as the person can, and `finish` with the result, where to see it and what you did not check. Only the person approves or checks a task. Discover the actual server schema.
 
 ### Hosted MCP folder operations
 

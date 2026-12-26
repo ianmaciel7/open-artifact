@@ -1688,7 +1688,7 @@ storage is keyed by that id (the whiteboard keeps its camera, saved copy, load m
 
 ### Hosted MCP tasks
 
-`ArtifactTasks` (list, read, start, take, comment, finish, release) works on the tasks a person keeps on a site: catalog tables `tasks` and `task_events` (migration 30), rules in `packages/host/src/core/tasks/tasks.ts`, the wire contract in `packages/protocol/src/site-tasks.ts`. The owner's side (create, approve, refuse, stop, check, send back, reopen, comment) is the app routes `/api/open-artifacts.tasks*` (`packages/host/src/core/app/tasks.ts`), browser session only. Every move is one conditional write on the task's state and etag plus its history entry, so two agents cannot both take a task.
+`ArtifactTasks` (list, read, start, take, comment, edit, finish, release) works on the tasks a person keeps on a site: catalog tables `tasks` and `task_events` (migration 30), rules in `packages/host/src/core/tasks/tasks.ts`, the wire contract in `packages/protocol/src/site-tasks.ts`. A task can carry a priority and a day it is wanted by; the owner (`set`) and their agents (`edit`) rewrite those, the title and the detail alike, one `changed` history entry per mark. The owner's side (create, approve, refuse, stop, check, send back, reopen, comment, set) is the app routes `/api/open-artifacts.tasks*` (`packages/host/src/core/app/tasks.ts`), browser session only. Every move is one conditional write on the task's state and etag plus its history entry, so two agents cannot both take a task.
 
 ### Hosted MCP folder operations
 

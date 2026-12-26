@@ -27,15 +27,26 @@ export type SiteTaskReason = 'aprovar' | 'conferir';
 export type SiteTaskOutcome = 'feita' | 'recusada' | 'parada';
 
 /** What the owner does to a task from their page. */
-export const SITE_TASK_OWNER_ACTIONS = ['approve', 'refuse', 'stop', 'check', 'send_back', 'reopen', 'comment'] as const;
+export const SITE_TASK_OWNER_ACTIONS = ['approve', 'refuse', 'stop', 'check', 'send_back', 'reopen', 'comment', 'set'] as const;
 export type SiteTaskOwnerAction = (typeof SITE_TASK_OWNER_ACTIONS)[number];
 
 /** What an agent does through `ArtifactTasks`. */
-export const SITE_TASK_AGENT_ACTIONS = ['list', 'read', 'start', 'take', 'comment', 'finish', 'release'] as const;
+export const SITE_TASK_AGENT_ACTIONS = ['list', 'read', 'start', 'take', 'comment', 'edit', 'finish', 'release'] as const;
 export type SiteTaskAgentAction = (typeof SITE_TASK_AGENT_ACTIONS)[number];
 
-/** The kinds of history entry. */
-export type SiteTaskEventType = 'created' | 'approved' | 'refused' | 'taken' | 'comment' | 'finished' | 'released' | 'checked' | 'sent_back' | 'stopped' | 'reopened';
+/** How much a task matters to its owner, the most first. A task has one or none. */
+export const SITE_TASK_PRIORITIES = ['urgent', 'high', 'medium', 'low'] as const;
+export type SiteTaskPriority = (typeof SITE_TASK_PRIORITIES)[number];
+
+/** A day as a task keeps it (`2026-12-30`): a real calendar day, no time and no zone. */
+export function siteTaskDay(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const at = new Date(`${raw}T00:00:00Z`);
+  return Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== raw ? null : raw;
+}
+
+/** The kinds of history entry. `changed` is the owner's `set`; its text is `priority=high` or `due_on=2026-12-30` (an empty value for none), or `title` or `detail`. */
+export type SiteTaskEventType = 'changed' | 'created' | 'approved' | 'refused' | 'taken' | 'comment' | 'finished' | 'released' | 'checked' | 'sent_back' | 'stopped' | 'reopened';
 
 /** The most code points of a title. */
 export const SITE_TASK_TITLE_MAX = 200;
@@ -79,6 +90,10 @@ export interface SiteTask {
   /** The folder it was filed under, while it exists; null for none. */
   folder: { id: string; name: string } | null;
   status: SiteTaskStatus;
+  /** The owner's word on how much it matters; absent for none. */
+  priority?: SiteTaskPriority;
+  /** The day the owner wants it by; absent for none. It is a wish: nothing happens when it passes. */
+  due_on?: string;
   /** While `voce`. */
   reason?: SiteTaskReason;
   /** While `feito`. */
@@ -127,6 +142,8 @@ export interface SiteTaskCreateRequest {
   title: string;
   detail?: string;
   folder_id?: string | null;
+  priority?: SiteTaskPriority | null;
+  due_on?: string | null;
 }
 
 /** `POST tasks.act`. */
@@ -134,6 +151,13 @@ export interface SiteTaskActRequest {
   id: string;
   action: SiteTaskOwnerAction;
   text?: string;
+  /** With `set`: a new title or detail. Left out, it stays. */
+  title?: string;
+  detail?: string | null;
+  /** With `set`: the new priority, null for none. Left out, it stays. */
+  priority?: SiteTaskPriority | null;
+  /** With `set`: the new day, null for none. Left out, it stays. */
+  due_on?: string | null;
   /** The task's `etag` as the page showed it: a change made meanwhile refuses the write (`conflict`, with the task as it is now). */
   etag?: number;
 }
@@ -161,6 +185,7 @@ export function siteTaskOwnerMay(task: Pick<SiteTask, 'status' | 'reason'>, acti
       return task.status === 'voce' && task.reason === 'conferir';
     case 'stop':
     case 'comment':
+    case 'set':
       return task.status !== 'feito';
     case 'reopen':
       return task.status === 'feito';

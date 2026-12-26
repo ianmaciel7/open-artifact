@@ -603,6 +603,8 @@ export const MIGRATIONS: readonly Migration[] = [
         title TEXT NOT NULL,
         detail TEXT,
         status TEXT NOT NULL,
+        priority TEXT,
+        due_on TEXT,
         reason TEXT,
         outcome TEXT,
         opened_kind TEXT NOT NULL,

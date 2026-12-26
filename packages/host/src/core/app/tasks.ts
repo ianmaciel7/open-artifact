@@ -49,7 +49,7 @@ export function taskRoutes(router: Router<AppCtx>): void {
   router.post(SITE_TASK_ROUTES.create, async (request, ctx) => {
     const { person } = await signedIn(request, ctx);
     const body = await bodyOf<SiteTaskCreateRequest>(request);
-    const { task } = await new SiteTasks(ctx).create({ kind: 'owner', person }, { title: body.title, detail: body.detail, folderId: body.folder_id });
+    const { task } = await new SiteTasks(ctx).create({ kind: 'owner', person }, { title: body.title, detail: body.detail, folderId: body.folder_id, priority: body.priority, dueOn: body.due_on });
     return json(task, noStore);
   });
 
@@ -59,7 +59,7 @@ export function taskRoutes(router: Router<AppCtx>): void {
     if (!(SITE_TASK_OWNER_ACTIONS as readonly unknown[]).includes(body.action)) {
       throw httpError('invalid_argument', `action is one of ${SITE_TASK_OWNER_ACTIONS.join(', ')}.`, { status: 400 });
     }
-    return json(await new SiteTasks(ctx).ownerAct(person, body), noStore);
+    return json(await new SiteTasks(ctx).ownerAct(person, { ...body, dueOn: body.due_on }), noStore);
   });
 
   // One closed task with its history, which the list leaves out.

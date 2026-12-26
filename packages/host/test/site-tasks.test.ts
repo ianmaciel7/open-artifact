@@ -148,6 +148,35 @@ describe('the site’s tasks', () => {
     assert.deepEqual(inFolder.tasks.map((task) => task.id), [filed.id]);
   });
 
+  it('the owner and an agent both rewrite an open task; each mark that changes leaves one entry; a closed task takes none', async () => {
+    const claude = agentOf(ada.user, 'agt_claude', 'Claude');
+    const made = (await (await post(ada.cookie, SITE_TASK_ROUTES.create, { title: 'Chart per subject', priority: 'low', due_on: '2026-12-30' })).json()) as SiteTask;
+    assert.equal(made.priority, 'low');
+    assert.equal(made.due_on, '2026-12-30');
+
+    const set = (await (await act(made.id, 'set', { priority: 'urgent', due_on: null, title: 'Chart by subject' })).json()) as SiteTask;
+    assert.equal(set.priority, 'urgent');
+    assert.equal(set.due_on, undefined);
+    assert.equal(set.title, 'Chart by subject');
+    assert.equal(set.status, 'fila');
+    assert.deepEqual(set.history!.filter((entry) => entry.type === 'changed').map((entry) => entry.text), ['title', 'priority=urgent', 'due_on=']);
+    // The same marks again change nothing and write nothing.
+    const same = (await (await act(made.id, 'set', { priority: 'urgent' })).json()) as SiteTask;
+    assert.equal(same.etag, set.etag);
+
+    const edited = (await call(claude, { action: 'edit', task: made.id, detail: 'One bar per subject.', priority: null, as: 'Claude Code' })).task;
+    assert.equal(edited.detail, 'One bar per subject.');
+    assert.equal(edited.priority, undefined);
+    assert.deepEqual(edited.history!.at(-1)!.by, { kind: 'agent', name: 'Claude', says: 'Claude Code' });
+
+    assert.equal((await act(made.id, 'set', { priority: 'soon' })).status, 400);
+    assert.equal((await act(made.id, 'set', { due_on: '2026-02-30' })).status, 400);
+    await refused(() => call(agentOf(bo.user, 'agt_bo', 'Bo bot'), { action: 'edit', task: made.id, title: 'Mine' }), 'not_found');
+    await act(made.id, 'stop');
+    assert.equal((await act(made.id, 'set', { priority: 'low' })).status, 409);
+    await refused(() => call(claude, { action: 'edit', task: made.id, title: 'Late' }), 'conflict');
+  });
+
   it('the hosted tools list ArtifactTasks with an effect for every action', () => {
     const tools = new HostTools({ ctx: app.ctx, services: {} as never, config: { issuer: app.config.appOrigin, resource: `${app.config.appOrigin}/mcp` } as never, agent: agentOf(ada.user, 'agt_claude', 'Claude') });
     const tool = tools.definitions().find((definition) => definition.name === 'ArtifactTasks') as { inputSchema: { properties: { action: { enum: string[] } } }; actions: Record<string, string> };
