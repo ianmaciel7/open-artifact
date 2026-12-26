@@ -39,9 +39,9 @@ function sameListing(a: FileListing, b: FileListing): boolean {
   return true;
 }
 
-async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string | null> {
+async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const subtle = globalThis.crypto?.subtle;
-  if (!subtle?.digest) return null;
+  if (typeof subtle?.digest !== 'function') throw new ArtifactError('unavailable', 'The browser cannot verify version file bytes.');
   const digest = new Uint8Array(await subtle.digest('SHA-256', bytes));
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
@@ -152,7 +152,7 @@ export async function versionSource(n: number, path: string, expected?: FileList
     throw new ArtifactError('conflict', `${path} changed while version ${n} was open.`);
   }
   const actualSha = await sha256Hex(bytes);
-  if (actualSha !== null && actualSha !== expectedSha) {
+  if (actualSha !== expectedSha) {
     throw new ArtifactError('conflict', `${path} changed while version ${n} was open.`, [{ path: fullPath, expected: expectedSha, actual: actualSha }]);
   }
   const currentFiles = await history.files(n);

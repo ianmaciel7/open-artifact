@@ -163,6 +163,26 @@ describe('versionSource revision binding', () => {
   const BOARD_B = 'project/b.dc.html';
   const TOKENS = 'project/ds/tokens.css';
 
+  it('refuses imported bytes when the browser cannot verify the digest', async () => {
+    const files = { [BOARD_B]: utf8('<div>v1</div>') };
+    startVersionStore(files);
+    const listing = listingOf(files);
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    assert.ok(original);
+    try {
+      for (const crypto of [undefined, {}, { subtle: {} }]) {
+        Object.defineProperty(globalThis, 'crypto', { configurable: true, value: crypto });
+        await assert.rejects(
+          () => versionSource(7, 'b.dc.html', listing),
+          (err: unknown) => isArtifactError(err, 'unavailable'),
+        );
+      }
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', original);
+    }
+    assert.equal(await versionSource(7, 'b.dc.html', listing), '<div>v1</div>');
+  });
+
   it('returns exact verified bytes (including empty files) when revision and digest hold steady', async () => {
     const empty = new Uint8Array(0);
     const store = startVersionStore({
