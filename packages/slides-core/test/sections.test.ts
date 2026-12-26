@@ -2,6 +2,19 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { moveSectionToGap, moveSectionsToGap, reconcileSections, sectionGroups, type SectionedDeck } from '../src/index.ts';
 
+import { sectionsMap } from '../src/sections.ts';
+
+it('preserves section keys and cleans up boundaries before storing entries', () => {
+  const sections = sectionsMap([
+    { key: 'constructor', description: 'first', start: 's1', before: 's2', seq: 2 },
+    { key: 'toString', description: 'last', before: null },
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(sections)), {
+    constructor: { description: 'first', start: 's1' },
+    toString: { description: 'last', before: null },
+  });
+});
+
 /** Three sections of two slides each: A = s1 s2, B = s3 s4, C = s5 s6. */
 function deck(): SectionedDeck {
   return {
