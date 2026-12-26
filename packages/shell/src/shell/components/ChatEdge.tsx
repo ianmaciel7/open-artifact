@@ -22,27 +22,49 @@ export interface ChatWidth {
   reset: () => void;
 }
 
+interface ActiveDrag {
+  pointer: number;
+  pointerType: string;
+  x: number;
+  from: number;
+  width: number;
+  moved: boolean;
+  target: HTMLDivElement;
+  captured: boolean;
+  stopListening: () => void;
+}
+
 /** How wide the Chat of this artifact is, in this window. */
 export function useChatWidth(artifactId: string): ChatWidth {
   const [chosen, setChosen] = useState(() => ({ id: artifactId, width: keptChatWidth(artifactId) }));
-  const [dragged, setDragged] = useState<number | null>(null);
+  const [dragged, setDragged] = useState<{ id: string; width: number } | null>(null);
   const [room, setRoom] = useState(() => window.innerWidth);
   useEffect(() => {
-    const onResize = (): void => setRoom(window.innerWidth);
+    const onResize = (): void => {
+      const next = window.innerWidth;
+      setRoom(next);
+      if (next < ASK_BESIDE_MIN) setDragged(null);
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  useEffect(() => setChosen((had) => (had.id === artifactId ? had : { id: artifactId, width: keptChatWidth(artifactId) })), [artifactId]);
+  useEffect(() => {
+    setDragged((had) => (had?.id === artifactId ? had : null));
+    setChosen((had) => (had.id === artifactId ? had : { id: artifactId, width: keptChatWidth(artifactId) }));
+  }, [artifactId]);
+  const drag = (width: number | null): void => setDragged(width === null ? null : { id: artifactId, width });
   const keep = (width: number): void => {
     setDragged(null);
     setChosen({ id: artifactId, width });
     keepChatWidth(artifactId, width);
   };
+  const current = chosen.id === artifactId ? chosen.width : keptChatWidth(artifactId);
+  const active = dragged?.id === artifactId ? dragged.width : null;
   return {
-    width: room < ASK_BESIDE_MIN ? null : chatFit(dragged ?? chosen.width, room),
+    width: room < ASK_BESIDE_MIN ? null : chatFit(active ?? current, room),
     max: chatMaxWidth(room),
-    drag: setDragged,
-    set: (width) => keep(chatChosen(width, chosen.width, room)),
+    drag,
+    set: (width) => keep(chatChosen(width, current, room)),
     reset: () => keep(CHAT_WIDTH.start),
   };
 }
@@ -50,19 +72,35 @@ export function useChatWidth(artifactId: string): ChatWidth {
 /** The edge of the pane with the id `controls`. */
 export function ChatEdge({ controls, size, width }: { controls: string; size: ChatWidth; width: number }) {
   const [dragging, setDragging] = useState(false);
-  const drag = useRef<{ pointer: number; x: number; from: number; width: number; moved: boolean } | null>(null);
+  const drag = useRef<ActiveDrag | null>(null);
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
   // The page is in a frame, which would take the pointer once over it: a layer over the window keeps it out meanwhile.
   const cover = useRef<DragCover | null>(null);
-  useEffect(() => () => cover.current?.hide(), []);
-  const end = (pointer: number, keep: boolean): void => {
+  const finish = (pointer: number, keep: boolean, notifyState: boolean): void => {
     const now = drag.current;
     if (!now || now.pointer !== pointer) return;
     drag.current = null;
+    now.stopListening();
     cover.current?.hide();
-    setDragging(false);
-    if (keep && now.moved) size.set(now.width);
-    else size.drag(null);
+    if (notifyState) setDragging(false);
+    if (now.captured) {
+      try {
+        if (typeof now.target.hasPointerCapture !== 'function' || now.target.hasPointerCapture(pointer)) {
+          now.target.releasePointerCapture?.(pointer);
+        }
+      } catch {
+        // Already released or cannot be released.
+      }
+    }
+    if (keep && now.moved) sizeRef.current.set(now.width);
+    else sizeRef.current.drag(null);
   };
+  const end = (pointer: number, keep: boolean): void => finish(pointer, keep, true);
+  useEffect(() => () => {
+    if (drag.current) finish(drag.current.pointer, false, false);
+    else cover.current?.hide();
+  }, []);
   return (
     <div
       role="separator"
@@ -80,23 +118,49 @@ export function ChatEdge({ controls, size, width }: { controls: string; size: Ch
         if (event.button !== 0 || drag.current) return;
         event.preventDefault();
         event.currentTarget.focus();
-        drag.current = { pointer: event.pointerId, x: event.clientX, from: width, width, moved: false };
-        (cover.current ??= dragCover(document, 'col-resize')).show();
+        const target = event.currentTarget;
+        const pointer = event.pointerId;
+        const pointerType = event.pointerType;
+        const doc = target.ownerDocument ?? document;
+        const view = doc.defaultView ?? window;
+        const onBlur = (): void => end(pointer, false);
+        const onWindowPointerMove = (move: PointerEvent): void => {
+          if (move.pointerId !== pointer) return;
+          if (move.pointerType === 'mouse' && move.buttons === 0) end(pointer, false);
+        };
+        const onWindowMouseMove = (move: MouseEvent): void => {
+          if (pointerType === 'mouse' && move.buttons === 0) end(pointer, false);
+        };
+        const stopListening = (): void => {
+          view.removeEventListener('blur', onBlur);
+          view.removeEventListener('pointermove', onWindowPointerMove, true);
+          view.removeEventListener('mousemove', onWindowMouseMove, true);
+        };
+        drag.current = { pointer, pointerType, x: event.clientX, from: width, width, moved: false, target, captured: false, stopListening };
+        view.addEventListener('blur', onBlur);
+        view.addEventListener('pointermove', onWindowPointerMove, true);
+        view.addEventListener('mousemove', onWindowMouseMove, true);
+        (cover.current ??= dragCover(doc, 'col-resize')).show();
         setDragging(true);
         try {
-          event.currentTarget.setPointerCapture(event.pointerId);
+          target.setPointerCapture(pointer);
+          if (drag.current?.pointer === pointer) drag.current.captured = true;
         } catch {
-          // The pointer is already gone, or cannot be kept.
+          end(pointer, false);
         }
       }}
       onPointerMove={(event) => {
         const now = drag.current;
         if (!now || event.pointerId !== now.pointer) return;
+        if (event.pointerType === 'mouse' && event.buttons === 0) {
+          end(now.pointer, false);
+          return;
+        }
         const by = now.x - event.clientX;
         if (!by && !now.moved) return;
         now.moved = true;
         now.width = now.from + by;
-        size.drag(now.width);
+        sizeRef.current.drag(now.width);
       }}
       onPointerUp={(event) => end(event.pointerId, true)}
       onPointerCancel={(event) => end(event.pointerId, false)}

@@ -299,6 +299,7 @@ export function AskPane() {
   const directedAvailable = !!boot.cloud && role === 'owner';
   const [roster, setRoster] = useState<ChatRoster | null>(null);
   const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [chatLoadedFor, setChatLoadedFor] = useState<string | null>(null);
   const [cursor, setCursor] = useState(0);
   const [menu, setMenu] = useState(true);
   const [reload, setReload] = useState(0);
@@ -307,23 +308,27 @@ export function AskPane() {
   const held = holdsDirectedDrafts(offeredFor, boot.id, directedAvailable);
   const readingChat = useRef<AbortController | null>(null);
   useEffect(() => {
-    setRoster(null); setChat([]); moveDraft(draft, boot.id);
+    setRoster(null); setChat([]); setChatLoadedFor(null); moveDraft(draft, boot.id);
   }, [boot.id]);
   useEffect(() => {
     if (directedAvailable) draft.setState({ offeredFor: boot.id });
   }, [boot.id, directedAvailable]);
   useEffect(() => {
     // Losing the owner's role (or the host) while the pane is open takes the directed history and its actions away.
-    if (!directedAvailable) { setRoster(null); setChat([]); return; }
+    if (!directedAvailable) { setRoster(null); setChat([]); setChatLoadedFor(null); return; }
     const controller = new AbortController();
     readingChat.current = controller;
     void chatRequest<ChatRoster>(boot.id, 'participants', {}, controller.signal).then(async (next) => {
       if (controller.signal.aborted) return;
       setRoster(next);
       const history = await chatRequest<{ items: ChatMessage[] }>(boot.id, 'history', {}, controller.signal);
-      if (!controller.signal.aborted) setChat(history.items);
+      if (!controller.signal.aborted) {
+        setChat(history.items);
+        setChatLoadedFor(boot.id);
+      }
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
+      setChatLoadedFor(null);
       if (error instanceof DirectedChatError && [401, 403, 404].includes(error.status)) { setRoster(null); setChat([]); return; }
       setChatStatus('Não foi possível consultar as mensagens dirigidas.');
     }).finally(() => {
@@ -435,6 +440,7 @@ export function AskPane() {
   const placeholder = t(boot.empty && !owner ? 'emptyBrief' : 'askPlaceholder');
 
   const takesOver = assignable && !!choices && !handsOver && !boot.empty;
+  const chatEmpty = !sent.length && !chat.length && !takesOver && (!directedAvailable || chatLoadedFor === boot.id);
   return (
     <aside
       id={paneId}
@@ -443,7 +449,7 @@ export function AskPane() {
       data-narrow={size.width === null ? '' : undefined}
       style={size.width === null ? undefined : { width: size.width }}
     >
-      {size.width === null ? null : <ChatEdge controls={paneId} size={size} width={size.width} />}
+      {size.width === null ? null : <ChatEdge key={boot.id} controls={paneId} size={size} width={size.width} />}
       <div className="chat-head">
         <h2>{t('ask')}</h2>
         <IconButton label={t('hideAsk')} icon={<X className="size-4" />} size="lg" onClick={() => showAsk(false)} />
@@ -456,7 +462,7 @@ export function AskPane() {
       <div className="chat-body">
         {takesOver ? <TakeOverPrompt choices={choices} /> : null}
         {/* Outside the list: it is no message. */}
-        {!sent.length && !chat.length && !takesOver ? <p className="chat-state">{t('chatEmpty')}</p> : null}
+        {chatEmpty ? <p className="chat-state">{t('chatEmpty')}</p> : null}
         <ol ref={log} className="chat-list">
           {sent.map((message, index) => (
             <Fragment key={message.id ?? `${message.at}-${index}`}>

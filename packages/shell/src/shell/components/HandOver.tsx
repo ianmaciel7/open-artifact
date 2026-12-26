@@ -7,7 +7,7 @@
  */
 
 import type { SessionModelsResult } from '@openartifactsai/protocol';
-import { UserCheck } from 'lucide-react';
+import { Send, UserCheck } from 'lucide-react';
 import { useEffect, useState, type MutableRefObject } from 'react';
 import { Button, cn } from '@openartifactsai/ui';
 import { api } from '../../lib/api.ts';
@@ -207,7 +207,7 @@ export function HandOverPicker({ choices, request, testid, size = 'md', disabled
           )}
         </select>
         {pick === STAY && stay ? (
-          <Button type="submit" size={size} variant="primary" className={buttonClass} disabled={busy || stay.disabled}>
+          <Button type="submit" size={size} variant="primary" className={buttonClass} disabled={busy || stay.disabled} icon={inChat ? undefined : <Send className="size-3.5" />}>
             {stay.button}
           </Button>
         ) : (
