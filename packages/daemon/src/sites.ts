@@ -875,7 +875,7 @@ export class SiteRegistry {
         throw error;
       }
       this.signIns.set(name, { sync: 'live', origin, added: true, ...(wroteUrl ? { wroteUrl } : {}) });
-      return { site: name, url: origin, sync: 'live', user_code: started.user_code, verification_uri: started.verification_uri, verification_uri_complete: started.verification_uri_complete, expires_in: started.expires_in, opened: started.opened };
+      return { site: name, url: origin, ...(live !== origin ? { liveUrl: live } : {}), sync: 'live', user_code: started.user_code, verification_uri: started.verification_uri, verification_uri_complete: started.verification_uri_complete, expires_in: started.expires_in, opened: started.opened };
     }
     this.o.save({ sites: { [name]: { url: origin, addedAt: new Date().toISOString() } } });
     try {
@@ -917,11 +917,13 @@ export class SiteRegistry {
         if (access?.offered && !access.scoped) reconnect = 'share';
       }
       // An address the person added already: its plain http, when it has it, was allowed then.
-      const started = await this.o.link.signIn(entry.remote ?? entry.id, entry.liveUrl ?? url, { browse, insecureHttp: true });
+      const live = entry.liveUrl ?? url;
+      const started = await this.o.link.signIn(entry.remote ?? entry.id, live, { browse, insecureHttp: true });
       this.signIns.set(entry.id, { sync, origin: url, added: false });
       return {
         site: entry.id,
         url,
+        ...(live !== url ? { liveUrl: live } : {}),
         sync,
         user_code: started.user_code,
         verification_uri: started.verification_uri,

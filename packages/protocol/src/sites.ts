@@ -668,6 +668,8 @@ export interface SiteProbe {
 export interface SiteSignInStart {
   site: string;
   url: string;
+  /** When `sync` is `live` and the site keeps live artifacts on another origin, that verified origin (where approval lives). */
+  liveUrl?: string;
   /** The protocol the approval is for. */
   sync: SyncMode;
   user_code: string;

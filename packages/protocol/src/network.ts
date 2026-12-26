@@ -215,3 +215,18 @@ export function isLoopbackHostName(hostname: string): boolean {
 export function isPrivateNetworkHostName(hostname: string): boolean {
   return httpAllowance(hostname) !== 'refused';
 }
+
+/**
+ * Whether `link` is a page of the site at `host`: same scheme, name and port (and `host` is `http:` or `https:`, so
+ * opaque `'null'` origins can never match). A page the site names somewhere else is not opened for the person; it is
+ * shown to them, address and all, to open themselves.
+ */
+export function pageOfSite(link: string, host: string): boolean {
+  try {
+    const target = new URL(host);
+    if (target.protocol !== 'https:' && target.protocol !== 'http:') return false;
+    return new URL(link).origin === target.origin;
+  } catch {
+    return false;
+  }
+}

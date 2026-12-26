@@ -144,6 +144,7 @@ test('one site, two origins: signed in for each way where it lives, the Link end
   started = await call<SiteSignInStart>(SITES_ROUTES.signIn, { site: 'official', sync: 'live', browse: false });
   assert.equal(started.code, undefined, JSON.stringify(started));
   // The second approval is at the live origin.
+  assert.equal(started.liveUrl, host.url);
   assert.ok(started.verification_uri.startsWith(host.url), started.verification_uri);
   await finish('official', approveLink(host));
   const view = await fresh();

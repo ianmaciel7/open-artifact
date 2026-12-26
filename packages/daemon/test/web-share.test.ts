@@ -893,3 +893,48 @@ test('a first share left uncommitted by a daemon that stopped is deleted at the 
   await until(() => r.fake.shares.get(share.id)?.status === 'revoked', 3000);
   await until(() => JSON.stringify(JSON.parse(readFileSync(files.sharePending(), 'utf8'))) === '{}', 3000);
 });
+
+test('device sign-in opens by itself only a page of the share endpoint itself', async () => {
+  const opened: string[] = [];
+  const r = await rig({}, { browse: (url) => (opened.push(url), true) });
+  // Legitimate approval page on the endpoint's own origin opens automatically.
+  const same = await r.hub.signIn();
+  assert.equal(same.opened, true);
+  assert.deepEqual(opened, [same.verification_uri_complete]);
+  r.hub.cancelSignIn();
+
+  // An approval page on another origin is never opened automatically, and its URL is still returned.
+  opened.length = 0;
+  const offSite = [
+    'https://elsewhere.example/device?user_code=AB-12',
+    `${r.fake.origin}.evil.example/device?user_code=AB-12`,
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+  ];
+  for (const elsewhere of offSite) {
+    let intercepted = false;
+    const hub = new WebShareHub({
+      store,
+      settings: () => ({ ...DEFAULT_SETTINGS, share: r.share }),
+      version: VERSION,
+      browse: (url) => (opened.push(url), true),
+      fetch: async (input, init) => {
+        const response = await fetch(input, init);
+        if (!String(input instanceof Request ? input.url : input).endsWith('/api/v1/device/start')) return response;
+        intercepted = true;
+        const body = (await response.json()) as Record<string, unknown>;
+        return Response.json({ ...body, verification_uri_complete: elsewhere }, { status: response.status });
+      },
+      log: () => undefined,
+      watch: false,
+    });
+    hubs.push(hub);
+    const shown = await hub.signIn();
+    assert.equal(intercepted, true, 'expected mock fetch to intercept /api/v1/device/start');
+    assert.equal(shown.opened, false, `${elsewhere} must not open automatically`);
+    assert.deepEqual(opened, [], `${elsewhere} must not reach browse`);
+    assert.equal(shown.verification_uri_complete, elsewhere, 'the person still gets the address to open themselves');
+    hub.cancelSignIn();
+  }
+});
+

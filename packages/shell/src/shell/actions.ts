@@ -29,7 +29,7 @@ import {
   problemBoot,
 } from './model.ts';
 import { applyCloudChange, cloudSentLine, isCloud, mayExport, roleOf } from '../lib/cloud.ts';
-import { checkHostAddress, checkName, connectFailure, publishFailure, publishedOf, unpublishFailure, type Failure, type Said } from '../lib/publish.ts';
+import { checkHostAddress, checkName, connectFailure, openApprovalPage, publishFailure, publishedOf, unpublishFailure, type Failure, type Said } from '../lib/publish.ts';
 import { offersWebShare, webShareFailureText, type WebShareFailure } from '../lib/web-share.ts';
 import { answerOf as grantAnswerOf, coveredAsks, isRequestAsk, withPending, type GrantAnswer } from './grant.ts';
 import { answerRequestAsk } from './sample-permission.ts';
@@ -808,7 +808,8 @@ export async function signInWebShare(): Promise<void> {
     return;
   }
   useShell.getState().patchWebShare({ signIn: { step: 'code', start } });
-  openExternal(start.verification_uri_complete);
+  // Only a page of the site itself opens by itself; one it names elsewhere is left for the person to open.
+  openApprovalPage({ url: start.endpoint, verification_uri_complete: start.verification_uri_complete }, openExternal);
   let misses = 0;
   while (current()) {
     try {
