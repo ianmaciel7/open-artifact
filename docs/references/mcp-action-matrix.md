@@ -72,7 +72,7 @@ frame host: see "Page actions". Reserved actions (`open-artifacts.*`) are never 
 | `upload` | all | no (`unsupported`) | `upload is not available on a hosted server.` |
 | `context` | all | yes |  |
 | `asking` | all | yes |  |
-| `snapshot` | all | yes, differs | Local: A PNG of the page as it draws now, to look at your own work (a design: args.board takes one artboard alone); returns its path as image. Hosted: A short-lived, read-only address of the page, to open with your own browser tool and look at your work (the server takes no pictures); returns `page_url`, `expires_at` and `read_only`, no image. |
+| `snapshot` | all | yes, differs | Local: A PNG of the page as it draws now, to look at your own work (a design: args.board takes one artboard alone); returns its path as image. Hosted: A short-lived, read-only address of the page, to open with your own browser tool and look at your work (the server takes no pictures); returns `page_url`, `expires_at` and `read_only`, no image. A design: with `board`, a page the owner or an editor has open draws that artboard, and the PNG comes back as an image (`not_open` when no such page is open). |
 | `versions` | `design`, `design-system`, `slides`, `whiteboard`, `data`, `motion` | yes |  |
 | `name-version` | `design`, `design-system`, `slides`, `whiteboard`, `data`, `motion` | yes |  |
 | `show` | `design` | yes |  |

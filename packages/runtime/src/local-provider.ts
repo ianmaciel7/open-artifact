@@ -317,12 +317,10 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
             json<import('./capabilities.ts').SystemCopyStatus>(API.systemCopy, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ namespace, action, ...(sourceToken ? { sourceToken } : {}) }) }),
         } : {}),
         ...(stores?.boardPicture ? {
-          boardPictures: {
-            onRequest: (listener: (request: { n: number; board: string }) => void) => subscribe('boardPicture', listener),
-            answer: async (n: number, picture: Blob | { error: string }): Promise<void> => {
-              const failed = picture instanceof Blob ? null : picture.error.slice(0, 300);
-              await json<unknown>(API.boardPicture, { method: 'POST', ...(failed === null ? { headers: { 'content-type': 'image/png' }, body: picture as Blob } : {}) }, { n: String(n), client, ...(failed === null ? {} : { error: failed }) });
-            },
+          onBoardPicture: (listener: (request: { n: number; board: string }) => void) => subscribe('boardPicture', listener),
+          answerBoardPicture: async (n: number, picture: Blob | { error: string }): Promise<void> => {
+            const failed = picture instanceof Blob ? null : picture.error.slice(0, 300);
+            await json<unknown>(API.boardPicture, { method: 'POST', ...(failed === null ? { headers: { 'content-type': 'image/png' }, body: picture as Blob } : {}) }, { n: String(n), client, ...(failed === null ? {} : { error: failed }) });
           },
         } : {}),
         title: async () => (await json<SessionResponse>(API.session)).artifact.title,

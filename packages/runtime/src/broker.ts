@@ -68,7 +68,7 @@ import { shellOrigin } from './shell.ts';
  * listen to `cap_ev`.
  */
 export const BROKERED_METHODS: { readonly [K in CapabilityName]: readonly string[] } = {
-  artifact: ['title', 'list', 'readText', 'readBytes', 'publish'],
+  artifact: ['title', 'list', 'readText', 'readBytes', 'publish', 'answerBoardPicture'],
   assets: ['upload'],
   user: ['me'],
   agent: ['send', 'status'],
@@ -90,7 +90,7 @@ export const BROKERED_METHODS: { readonly [K in CapabilityName]: readonly string
  * named here once per granted capability and forwards its events.
  */
 export const BROKERED_EVENTS = {
-  artifact: { onChange: 'files' },
+  artifact: { onChange: 'files', onBoardPicture: 'boardPicture' },
   agent: { onStatus: 'status' },
   room: { onPeers: 'peers', onMessage: 'message' },
   db: { onChange: 'change' },
@@ -319,6 +319,11 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
           readBytes: (path) => c('readBytes', [path]),
           publish: (batch) => c('publish', [batch]),
           onChange: (listener) => listen('artifact', BROKERED_EVENTS.artifact.onChange, listener),
+          // A design's owner or editor on a server that runs no browser: the agent's artboard pictures are drawn here.
+          ...(config.boardPicture === true ? {
+            onBoardPicture: (listener: (request: { n: number; board: string }) => void) => listen('artifact', BROKERED_EVENTS.artifact.onBoardPicture, listener),
+            answerBoardPicture: (n: number, picture: Blob | { error: string }) => c<void>('answerBoardPicture', [n, picture]),
+          } : {}),
         };
         return ns;
       }

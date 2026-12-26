@@ -9,16 +9,17 @@ import { session } from './session.ts';
 
 /** Starts answering picture requests, one at a time. Does nothing where the host does not ask this page. */
 export function startAgentPictures(): () => void {
-  const pictures = session().artifact.boardPictures;
-  if (!pictures) return () => {};
+  const artifact = session().artifact;
+  if (!artifact.onBoardPicture || !artifact.answerBoardPicture) return () => {};
+  const answer = artifact.answerBoardPicture.bind(artifact);
   let queue: Promise<void> = Promise.resolve();
-  return pictures.onRequest(({ n, board }) => {
+  return artifact.onBoardPicture(({ n, board }) => {
     queue = queue.then(async () => {
       try {
-        await pictures.answer(n, await boardPicture(board));
+        await answer(n, await boardPicture(board));
       } catch (error) {
         // The agent hears why; a failed answer (it stopped waiting) is nothing to tell the person.
-        await pictures.answer(n, { error: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
+        await answer(n, { error: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
       }
     });
   });

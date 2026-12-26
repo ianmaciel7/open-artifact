@@ -108,6 +108,7 @@ export function toolCallContent(result: ToolCallResult | null | undefined, struc
   const rest = image ? { ...all, image: { contentType: image.mimeType, in: 'the image block after this text' } } : all;
   const content: Record<string, unknown>[] = [{ type: 'text', text: JSON.stringify(rest, null, 2) }];
   if (image) content.push({ type: 'image', data: image.data, mimeType: image.mimeType });
+  for (const text of messages ?? []) content.push({ type: 'text', text });
   return { content, isError, ...(structured && !isError ? { structuredContent: rest } : {}) };
 }
 

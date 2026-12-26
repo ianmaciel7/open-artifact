@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { createTypeServer, type TypeServer, type TypeServerHosting, type Viewer } from '../src/index.ts';
+import type { Viewer } from '@openartifactsai/runtime/capabilities';
+import { createTypeServer, type TypeServer, type TypeServerHosting } from '../src/index.ts';
 
 /** A valid 3 × 2 PNG header and one data chunk: enough for the server, which reads the signature and the size. */
 function png(width: number, height: number): Buffer {
@@ -78,7 +79,7 @@ describe('snapshot of one artboard, drawn by an open page (hosted)', () => {
   };
   const answer = (token: string, client: string, n: number, body: Buffer | null, error?: string): Promise<Response> =>
     fetch(`${origin}/design/${token}/_api/design/board-picture?n=${n}&client=${client}${error ? `&error=${encodeURIComponent(error)}` : ''}`, {
-      method: 'POST', headers: { origin, ...(body ? { 'content-type': 'image/png' } : {}) }, ...(body ? { body } : {}),
+      method: 'POST', headers: { origin, ...(body ? { 'content-type': 'image/png' } : {}) }, ...(body ? { body: new Uint8Array(body) } : {}),
     });
   const snapshot = async (args: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> => {
     const res = await fetch(new URL('/__open-artifacts/actions/snapshot', server.url), {
