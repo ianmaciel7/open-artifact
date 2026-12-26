@@ -49,6 +49,10 @@ Windows CLI model execution also requires the installed .NET Framework 4 compile
 
 Check and Check (Windows) build on Node 24 for every pull request and push to main. Each OS uses four exhaustive test shards, reports test-file durations in CI logs, optionally balances by reviewed per-OS history, typechecks once, and keeps its original required check name as an aggregate gate requiring all four shards. Linux shard 1 validates the hosted bundle using the same built workspace (audit, dry-run and exact-SHA manifest, no upload/deployment), and can run the manual visual audit. Windows remains in a separate workflow so a slow Windows run does not block Linux. Neither workflow runs full E2E by default. Local `npm run check` is unchanged. See "Tests that also run on Windows" in `docs/references/build-test-release.md`.
 
+On pushes to `main`, the Release marker jobs record successful Linux and Windows checks under
+`refs/release-checks/{linux,windows}/<sha>`. Keep both workflows and `deploy/cloudflare/release-checks.mjs` in sync.
+See `docs/references/build-test-release.md` for the API fallback and the rules for pending or failed checks.
+
 ## Issues, branches and pull requests (mandatory)
 
 When you take an issue:

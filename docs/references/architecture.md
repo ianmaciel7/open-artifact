@@ -17,6 +17,14 @@ packages/daemon (local open-artifacts daemon, one per machine)
    └── Remote Link (syncs published artifacts to a self-hosted Node or Cloudflare site)
 ```
 
+## Cloudflare production activation
+
+After a successful push check on `main`, each OS workflow writes its own release marker for the tested commit.
+The build reads `refs/release-checks/linux/<sha>` and `refs/release-checks/windows/<sha>` with `git ls-remote`.
+Both must point to the exact commit. The GitHub API can also confirm both workflows. A reported failure stops
+activation. Once the API shows an absent or pending run, the gate waits for API confirmation even if markers exist.
+Without sufficient evidence before the deadline, the live version stays in place. See [build and release](build-test-release.md).
+
 ## Package map
 
 ### Core platform
