@@ -3,7 +3,7 @@
 One skill, `open-artifacts`, and a plugin for each agent app that carries it. Every plugin runs the same local
 Open Artifacts daemon: one artifact server and one page frame (the Shell at `http://127.0.0.1:<port>/a/<id>`) for
 every type, with each type's own editor and comments inside. `/open-artifacts slides …` makes a deck,
-`/open-artifacts design …` a design canvas, `/open-artifacts whiteboard …` a board, `/open-artifacts sheets …` a spreadsheet, `/open-artifacts data …` a dashboard, `/open-artifacts docs …` a doc, `/open-artifacts motion …` an animated film, `/open-artifacts page …` a free HTML page (a tool, mini game or explainer).
+`/open-artifacts design …` a design canvas, `/open-artifacts whiteboard …` a board, `/open-artifacts sheets …` a spreadsheet, `/open-artifacts data …` a dashboard, `/open-artifacts docs …` a doc, `/open-artifacts motion …` an animated film, `/open-artifacts page …` a free HTML page (a tool, mini game or explainer; comments are on by default unless `comments: false` is declared, and `comments: true` also grants the page's script access to threads).
 
 | Folder | For | Gives the agent | Comments sent from the page reach the agent |
 |---|---|---|---|
