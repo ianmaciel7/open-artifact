@@ -80,6 +80,16 @@ export const PAGE_CSS = `
 .oa-task-card-chips{display:flex;flex-wrap:wrap;gap:6px}
 .oa-task-card .oa-task-holder{width:auto;max-width:60%;text-align:right}
 .oa-task-more{margin:0;font-size:14px}
+.oa-task-bar-end{display:inline-flex;gap:8px}
+.oa-task-filter-add{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:14px;color:var(--oa-page-text-secondary)}
+.oa-task-filter-add select{box-sizing:border-box;min-width:0;max-width:100%;height:34px;padding:0 8px;border:1px solid var(--oa-page-border);border-radius:8px;background:var(--oa-page-bg);color:var(--oa-page-text-primary);font:inherit;font-size:13px}
+.oa-task-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px}
+.oa-task-filter{display:inline-flex;align-items:stretch;max-width:100%;border:1px solid var(--oa-page-border);border-radius:999px;overflow:hidden}
+.oa-task-filter>*{display:inline-flex;align-items:center;min-height:28px;padding:0 9px;border:0;border-left:1px solid var(--oa-page-border);background:none;color:var(--oa-page-text-primary);font:inherit;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.oa-task-filter>:first-child{border-left:0;color:var(--oa-page-text-secondary)}
+.oa-task-filter>button{cursor:pointer}
+.oa-task-filter>button:hover{background:var(--oa-page-hover-bg)}
+.oa-task-filter>button:focus-visible{outline:2px solid var(--oa-page-accent);outline-offset:-2px}
 .oa-task-sheet{overflow-y:auto;min-height:0}
 .oa-task-sheet h3{margin:18px 0 6px;color:var(--oa-page-text-tertiary);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
 .oa-task-props{display:grid;grid-template-columns:110px 1fr;gap:8px 12px;align-items:center;margin:0;font-size:14px}

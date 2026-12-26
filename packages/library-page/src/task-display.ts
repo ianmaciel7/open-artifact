@@ -3,15 +3,20 @@
  * {@link TASK_DISPLAY_KEY}.
  */
 import type { SiteTask } from '@openartifactsai/protocol';
+import { holderName } from './tasks-view.ts';
 
 /** What the Display panel holds. */
 export type TaskView = 'list' | 'board';
 export type TaskOrder = 'recent' | 'priority' | 'due' | 'title';
 export const TASK_MARKS = ['priority', 'status', 'folder', 'due', 'when', 'holder'] as const;
 export type TaskMark = (typeof TASK_MARKS)[number];
-export interface TaskDisplay { view: TaskView; order: TaskOrder; done: boolean; empty: boolean; hide: TaskMark[] }
+export const TASK_FILTER_FIELDS = ['priority', 'holder', 'folder'] as const;
+export type TaskFilterField = (typeof TASK_FILTER_FIELDS)[number];
+/** One filter: the tasks whose `field` is `value` (or is not, with `not`). An empty value is "none": no priority, no agent, no folder. */
+export interface TaskFilter { field: TaskFilterField; not: boolean; value: string }
+export interface TaskDisplay { view: TaskView; order: TaskOrder; done: boolean; empty: boolean; hide: TaskMark[]; filters: TaskFilter[] }
 export const TASK_DISPLAY_KEY = 'oa.tasks.display';
-export const TASK_DISPLAY: TaskDisplay = { view: 'list', order: 'recent', done: false, empty: true, hide: [] };
+export const TASK_DISPLAY: TaskDisplay = { view: 'list', order: 'recent', done: false, empty: true, hide: [], filters: [] };
 export const TASK_VIEWS: readonly TaskView[] = ['list', 'board'];
 export const TASK_ORDERS: readonly TaskOrder[] = ['recent', 'priority', 'due', 'title'];
 
@@ -26,6 +31,7 @@ export function readTaskDisplay(raw: string | null): TaskDisplay {
       done: kept.done === true,
       empty: kept.empty !== false,
       hide: Array.isArray(kept.hide) ? TASK_MARKS.filter((mark) => (kept.hide as unknown[]).includes(mark)) : [],
+      filters: readFilters(kept.filters),
     };
   } catch {
     return TASK_DISPLAY;
@@ -43,3 +49,40 @@ export function orderTasks(tasks: readonly SiteTask[], order: TaskOrder, locale:
   else list.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   return list;
 }
+
+/** The kept filters this version knows: one a field at most, the first one said. */
+function readFilters(kept: unknown): TaskFilter[] {
+  if (!Array.isArray(kept)) return [];
+  const filters: TaskFilter[] = [];
+  for (const one of kept as Partial<TaskFilter>[]) {
+    if (!one || typeof one !== 'object' || typeof one.value !== 'string') continue;
+    if (!TASK_FILTER_FIELDS.includes(one.field as TaskFilterField) || filters.some((filter) => filter.field === one.field)) continue;
+    filters.push({ field: one.field as TaskFilterField, not: one.not === true, value: one.value.slice(0, 200) });
+  }
+  return filters;
+}
+
+/** What a task has in `field`, as a filter's value: the folder's id, the agent's name as the row says it. */
+export function taskFilterValue(task: SiteTask, field: TaskFilterField): string {
+  if (field === 'priority') return task.priority ?? '';
+  if (field === 'folder') return task.folder?.id ?? '';
+  return holderName(task);
+}
+
+/** The tasks every filter keeps. */
+export function filterTasks(tasks: readonly SiteTask[], filters: readonly TaskFilter[]): SiteTask[] {
+  return tasks.filter((task) => filters.every((filter) => (taskFilterValue(task, filter.field) === filter.value) !== filter.not));
+}
+
+/** The values `field` has among `tasks`, each with how many tasks have it, most first; "none" comes last. */
+export function taskFilterValues(tasks: readonly SiteTask[], field: TaskFilterField): { value: string; label: string; count: number }[] {
+  const found = new Map<string, { value: string; label: string; count: number }>();
+  for (const task of tasks) {
+    const value = taskFilterValue(task, field);
+    const entry = found.get(value) ?? { value, label: field === 'folder' ? (task.folder?.name ?? '') : value, count: 0 };
+    entry.count += 1;
+    found.set(value, entry);
+  }
+  return [...found.values()].sort((a, b) => Number(a.value === '') - Number(b.value === '') || b.count - a.count || a.label.localeCompare(b.label));
+}
+

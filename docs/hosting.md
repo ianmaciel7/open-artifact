@@ -65,7 +65,8 @@ The product and the code use different words for the same things. The guides use
   first. Type a request and press **Ask** to queue one; an agent takes it with `ArtifactTasks`, and only you approve
   or check it. **List** and **Board** show the same tasks (a board column is a state). **Display** sets the order
   (last changed, priority, due day, name), whether done tasks and empty groups show, and which marks each task
-  carries; your browser keeps the choice. Opening a task shows the request, the result, its priority and due day,
+  carries. **Filter** keeps the tasks whose priority, agent or folder is (or is not) a value you pick; each filter
+  shows as a chip you can flip or remove. Your browser keeps these choices. Opening a task shows the request, the result, its priority and due day,
   what you can do to it in its state, and its history with a box to comment.
 - The home page is the [library page](library.md), titled with the site's name (its plugins' brand, else "Open
   Artifacts"), with your account (or **Sign in**) beside Upload and the site's links at the foot of the window. Its
