@@ -114,6 +114,18 @@ function bytesOf(length: number, seed: number): Buffer {
 
 // The real side is the oracle, and only a POSIX disk is one: Windows answers with its own paths (`\\?\C:\…`, `\`
 // in a listing) and error codes (EPERM for ENOTEMPTY, ENOENT for ENOTDIR).
+test('mkdtemp refills the suffix after the last complete alphabet', t => {
+  let calls = 0;
+  t.mock.method(crypto, 'getRandomValues', (bytes: Uint8Array) =>
+    ++calls === 1 ? bytes.fill(247).fill(248, 4) : bytes.fill(0));
+  const made = shimFs.mkdtempSync(shim.root + '/sample-');
+  try {
+    assert.ok(made.endsWith('sample-9999aa'));
+  } finally {
+    shimFs.rmSync(made, { recursive: true });
+  }
+});
+
 describe('fs differential', { skip: process.platform === 'win32' ? 'the SQLite file system answers as a POSIX disk does; a Windows disk is no oracle for it' : false }, () => {
   test('folders', () => {
     same('mkdir', ({ fs }, p) => fs.mkdirSync(p('a')));
@@ -335,18 +347,6 @@ describe('fs differential', { skip: process.platform === 'win32' ? 'the SQLite f
       fs.closeSync(fs.openSync(p('a/seq'), 'w'));
       return fs.readFileSync(p('a/seq'));
     });
-  });
-
-  test('mkdtemp refills the suffix after the last complete alphabet', t => {
-    let calls = 0;
-    t.mock.method(crypto, 'getRandomValues', (bytes: Uint8Array) =>
-      ++calls === 1 ? bytes.fill(247).fill(248, 4) : bytes.fill(0));
-    const made = shimFs.mkdtempSync(shim.root + '/sample-');
-    try {
-      assert.ok(made.endsWith('sample-9999aa'));
-    } finally {
-      shimFs.rmSync(made, { recursive: true });
-    }
   });
 
   test('mkdtemp', () => {
