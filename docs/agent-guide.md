@@ -169,6 +169,8 @@ Comments go to the session that owns the artifact. What is sent from an artifact
 
 In a comment box (a new comment, a reply or an edit) the person can type `@` to name someone in the room, or the agent while a session waits on the artifact. A comment that names the agent is sent to you like **Send to agent**; the people it names are in the message's `to`. A Docs follow-up submitted with **Send to agent** checked reaches you in the same thread, even when the person types only their question. Comments can be edited, and the All comments panel has an **Add comment** box in every type.
 
+The comment box's person-name suggestions match canonically equivalent Unicode spellings (composed and decomposed accents). Different accents remain distinct, and selecting a suggestion keeps its original label and key.
+
 Standard loop:
 1. Read threads: `ArtifactComments {action: "read", url}`. To select one, use its full ID or a unique prefix of at least three characters. Both forms apply the same rules for replies and changes of status. Read every open thread sent to you before you change anything; when one is unclear, ask in its thread (without `resolve`) before what depends on it.
 2. If the comment references what the user is looking at ("this box", "make it wider") and the anchor is ambiguous, check `Artifact {action: "call", url, name: "context"}` to see their current viewport/selection.
