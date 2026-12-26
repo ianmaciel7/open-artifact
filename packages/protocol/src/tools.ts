@@ -9,6 +9,15 @@
 
 import type { ActionKind } from './harness.ts';
 import type { TypeSourceKind } from './type-package.ts';
+import { typeIdOf } from './refs.ts';
+
+/** Only this explicit, well-formed query is metadata-only and may leave normal feedback undelivered. */
+export function isTypeActionDiscovery(args: unknown): boolean {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return false;
+  const input = args as Record<string, unknown>;
+  return input.action === 'read' && input.detail === 'actions' && typeIdOf(input.type_url) !== null
+    && Object.keys(input).every(key => ['action', 'type_url', 'detail'].includes(key));
+}
 
 /** A JSON Schema property, the subset the tool schemas use. */
 export interface JsonSchemaProperty {
@@ -201,6 +210,8 @@ export interface ArtifactArgs {
   intent?: string;
   scope?: 'types' | 'mine' | 'all';
   type_url?: string;
+  /** read of a type only: metadata and action schemas, without loading the instructions. */
+  detail?: 'actions';
   title?: string;
   folder?: string;
   /**
@@ -468,6 +479,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
       type: 'string',
       description: 'publish without url: the type to create from (open-artifacts://type/<id>, from quickstart). read without url: the type to describe.',
     },
+    detail: { type: 'string', enum: ['actions'], description: 'read with type_url and no path or url: metadata and known action schemas only; not authorization to execute them.' },
     title: { type: 'string', description: "publish without url: the new artifact's name. quickstart: the name it will have, to find similar ones." },
     folder: {
       type: 'string',
@@ -597,7 +609,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     '- list {scope: "mine" | "all" | "types", type?, query?}: find existing artifacts, or the installed types.',
     '- waiting {url? | library_folder?, limit?, cursor?}: what waits for you, oldest first: comments sent to you, the owner\'s notes, questions still waiting for your user and, on a hosted server, chat messages and requests to you; with the instructions of the library folders they are in. In all your artifacts (many are looked into some at a time: while more is true, call again with next_cursor), or in one artifact or library folder. It only looks. Call it when you start or come back to earlier work.',
     "- publish {type_url, title, folder?, open?}: create an artifact; the result carries its root folder and the type's instructions. publish {url, files, if_match?, check?}: write files when you have no file tools of your own. A page artifact also takes capabilities (on create or write): the runtime capabilities its page may use.",
-    "- read {url, path? | paths?, limit?, cursor?}: the artifact's record, files and actions, or some of its files with their sha256 (file listings page with limit and cursor). read {type_url}: a type's instructions, before creating; with path (reference/<file>), one of the reference files those instructions name.",
+    "- read {url, path? | paths?, limit?, cursor?}: the artifact's record, files and actions, or some of its files with their sha256 (file listings page with limit and cursor). read {type_url}: a type's instructions, before creating; with detail: actions, metadata and known action schemas only; with path (reference/<file>), one of the reference files those instructions name.",
     '- open {url, panel?}: show it to the person in the computer\'s browser (or the app, when it shows pages), once its content is written. When your app has a built-in browser, open view_url there instead. panel "share" or "export" opens its Share panel or Export tab for them.',
     "- call {url, name, args?}: run one of the type's actions (check, upload, ...). A long one answers {task, pending: true}; its result comes later as a message. When the type has a check, run it again after your last change, unless its instructions say otherwise.",
     '- adopt {url | folder}: take over an artifact, or add an existing folder. Only when the person asks.',
