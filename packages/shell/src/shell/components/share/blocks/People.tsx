@@ -6,10 +6,10 @@
  * site's own Shell's `artifact.share`): the block does not know which.
  */
 
-import type { CloudMember, ShareCloudView, ShareGuest, ShareRequest, ShareRole, ShareView, SitePeopleKind } from '@openartifactsai/protocol';
-import { ChevronDown } from 'lucide-react';
+import type { CloudAgentAccess, CloudMember, ShareCloudView, ShareGuest, ShareRequest, ShareRole, ShareView, SitePeopleKind } from '@openartifactsai/protocol';
+import { Bot, ChevronDown } from 'lucide-react';
 import { AddPeople as SharedAddPeople, CloudOwnerRow as SharedOwnerRow, GuestRow as SharedGuestRow, MemberRow as SharedMemberRow } from '../../../../components/CloudShare.tsx';
-import { avatarColor, initials } from '../../../../lib/format.ts';
+import { ago, avatarColor, initials } from '../../../../lib/format.ts';
 import { t } from '../../../../lib/i18n.ts';
 import { sortedGuests } from '../../../model.ts';
 import { useBoot, useShell } from '../../../store.ts';
@@ -83,6 +83,40 @@ export function AddPeople({ change, roles, kinds }: { change: ShareChange; roles
   return <SharedAddPeople share={{ change }} {...(roles ? { roles } : {})} {...(kinds ? { kinds } : {})} />;
 }
 
+/** What the line under an agent app's name says: when it connected, how many connections, its names in the chat. */
+export function agentLine(agent: CloudAgentAccess, when: string): string {
+  return [
+    when ? t('agentSince', { when }) : '',
+    agent.connections > 1 ? t('agentConnections', { count: agent.connections }) : '',
+    agent.aliases?.length ? t('agentInChat', { names: agent.aliases.map((alias) => `@${alias}`).join(', ') }) : '',
+  ].filter(Boolean).join(' · ');
+}
+
+/**
+ * The agent apps connected to the owner's account (`cloud.agents`, the owner's view only): each reaches the artifact as
+ * the owner, so it is in no list of people. Nothing to change here: a connection is ended where it was made.
+ */
+export function Agents({ agents }: { agents: readonly CloudAgentAccess[] }) {
+  if (!agents.length) return null;
+  return (
+    <div data-share-agents="">
+      <Label>{t('agentsWithAccess')}</Label>
+      <p className="mb-1 mt-0 text-xs text-fg-muted">{t('agentsWithAccessNote')}</p>
+      {agents.map((agent) => (
+        <div key={agent.id} className={ROW} data-share-agent="">
+          <div className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-2 text-fg-muted">
+            <Bot className="size-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate">{agent.label}</div>
+            <div className="text-xs text-fg-muted">{agentLine(agent, ago(agent.since))}</div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** The guests who joined through a link (or "No one has joined yet" on this network). */
 function Guests({ view, change, empty }: { view: ShareView; change: ShareChange; empty: boolean }) {
   const guests = sortedGuests(view);
@@ -120,6 +154,7 @@ export function PeopleBlock({ view, change, roles, kinds }: { view: ShareView; c
       ))}
       {!cloud.members.length ? <div className="pb-0.5 pt-1.5 text-xs text-fg-muted">{t('noMembers')}</div> : null}
       <Guests view={view} change={change} empty={false} />
+      {cloud.agents ? <Agents agents={cloud.agents} /> : null}
     </section>
   );
 }

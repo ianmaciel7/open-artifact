@@ -24,3 +24,16 @@ artifacts/
 # Persistent profile for npm run desktop (development only).
 /.desktop-dev/
 /.desktop-dev-workspace/
+
+# Local credentials and Wrangler state. Keep sanitized templates trackable.
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+!.env.example
+!.env.sample
+!.dev.vars.example
+!.dev.vars.sample
+.wrangler/
+wrangler.local.jsonc
+wrangler.local.toml

@@ -304,12 +304,32 @@ test('health answers on any host without a session; HEAD has no body', async () 
   try {
     const health = await app.fetch(HEALTH_PATH);
     assert.equal(health.status, 200);
+    assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(health.headers.get('referrer-policy'), 'same-origin');
     // Both markers: a daemon from before the rename checks `openArtifact === 1`.
     assert.deepEqual(await health.json(), { openArtifacts: 1, version: '0.0.0-test', openArtifact: 1 });
     assert.equal((await app.fetch(HEALTH_PATH, { method: 'HEAD' })).status, 200);
     const onContent = await app.fetch(`http://art-0000000000.content.localhost:4900${HEALTH_PATH}`);
     assert.equal(onContent.status, 200);
   } finally {
+    await app.close();
+  }
+});
+
+test('a catalog error on public health gives a generic, uncacheable 503', async (t) => {
+  const app = await makeApp();
+  try {
+    await app.site.ready();
+    t.mock.method(app.site.driver, 'get', async () => { throw new Error('private database diagnostic'); });
+    const health = await app.fetch(HEALTH_PATH);
+    assert.equal(health.status, 503);
+    assert.equal(health.headers.get('cache-control'), 'no-store');
+    assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(await health.json(), {
+      openArtifacts: 1, openArtifact: 1, version: '0.0.0-test', code: 'unavailable', message: 'The catalog does not answer.',
+    });
+  } finally {
+    t.mock.restoreAll();
     await app.close();
   }
 });
@@ -481,6 +501,8 @@ test('a configuration error answers every request with a 500 naming the variable
   );
   const answer = await site.fetch(new Request('http://artifacts.example.com/'), { waitUntil: () => undefined });
   assert.equal(answer.status, 500);
+  assert.equal(answer.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(answer.headers.get('referrer-policy'), 'same-origin');
   assert.match(await answer.text(), /OA_APP_ORIGIN/);
 });
 

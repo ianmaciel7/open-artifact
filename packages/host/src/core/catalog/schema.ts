@@ -616,6 +616,38 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE TABLE artifact_chat_wake_subscriptions (id TEXT PRIMARY KEY, token_id TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL, url TEXT NOT NULL, secret_enc TEXT NOT NULL, expires_at TEXT NOT NULL, verified_at TEXT NOT NULL)',
     ],
   },
+  {
+    version: 31,
+    name: 'artifact-chat-images',
+    // The images of the chat's directed messages (`mcp/chat-images.ts`): `message_id` null until a `send` names the
+    // upload, `data` the bytes as base64 text. A new table: an earlier release does not know it and leaves it alone.
+    statements: [
+      'CREATE TABLE artifact_chat_images (id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, sender_id TEXT NOT NULL, message_id TEXT, type TEXT NOT NULL, bytes INTEGER NOT NULL, width INTEGER, height INTEGER, data TEXT NOT NULL, created_at TEXT NOT NULL)',
+      'CREATE INDEX artifact_chat_images_message ON artifact_chat_images (artifact_id, message_id)',
+    ],
+  },
+  {
+    version: 32,
+    name: 'artifact-chat-marks',
+    // What happens to a directed message after it is sent (`mcp/chat-marks.ts`): one row per reaction, and one row
+    // per edited, deleted or pinned message. New tables: an earlier release does not know them and leaves them alone.
+    statements: [
+      'CREATE TABLE artifact_chat_reactions (message_id TEXT NOT NULL, participant_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (message_id, participant_id, emoji))',
+      'CREATE TABLE artifact_chat_marks (message_id TEXT PRIMARY KEY, edited_at TEXT, deleted_at TEXT, pinned_at TEXT, pinned_by TEXT)',
+    ],
+  },
+  {
+    // 30 is taken by #513 and 31, 32 by #512.
+    version: 33,
+    name: 'projects',
+    // A project (`projects.ts` in the protocol): a record of its own that points at the top-level folder its owner
+    // marked, one a folder (`folder_id` unique). `archived_at` set: archived, kept. A new table: an earlier release does
+    // not know it and changes no row of it. Should one delete the folder of a project, the row is left behind and reads
+    // as no project (no folder id is used twice).
+    statements: [
+      'CREATE TABLE projects (id TEXT PRIMARY KEY, folder_id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, view TEXT NOT NULL, created_by TEXT NOT NULL, etag INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT)',
+    ],
+  },
 ];
 
  /** Applies the migrations not yet applied; returns the versions it applied. */

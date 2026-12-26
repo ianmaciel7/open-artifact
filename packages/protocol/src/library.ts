@@ -80,7 +80,8 @@ export interface ArtifactRecord {
   dataPublish?: boolean | null;
   /**
    * A `page` artifact's declared runtime capabilities (`{name: true | config}`), as the agent gave them to `Artifact`
-   * publish; also in `.artifact.json`. Absent: none declared (the page has only `artifact` and `permissions`). Absent
+   * publish; also in `.artifact.json`. Absent: none declared (the page has only `artifact` and `permissions`; people
+   * still comment on it, which only `comments: false` turns off). Absent
    * for every other type.
    */
   capabilities?: Record<string, unknown> | null;

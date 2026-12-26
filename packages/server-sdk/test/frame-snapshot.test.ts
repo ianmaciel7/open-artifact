@@ -308,6 +308,20 @@ describe('frame-host snapshot', () => {
 
   // ---- the credential -------------------------------------------------------------------------------------------
 
+  it('a snapshot of a page that declares no comments shows no button and writes none, the shell\'s own call included', async () => {
+    assert.equal((await api(pages.get(COLOR)!, 'session')).json.comments.available, true, 'the owner may comment there');
+    const visit = site(COLOR).beginSnapshot();
+    try {
+      const prefix = visitPrefix(visit.url);
+      const s = await api(prefix, 'session');
+      assert.deepEqual(s.json.comments, { available: false, count: 0 });
+      const r = await api(prefix, 'cap', { cap: 'comments', method: 'create', args: [{ text: 'hi', anchor: {} }], client: 'snapclient01', brokerGen: s.json.brokerGen, shell: true });
+      assert.equal(r.json.error?.code, 'forbidden', r.text);
+    } finally {
+      visit.end();
+    }
+  });
+
   it('the credential is a read-only viewer of this artifact only, gone when the visit ends', async () => {
     const visit = site(MAIN).beginSnapshot();
     const prefix = visitPrefix(visit.url);
