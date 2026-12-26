@@ -167,6 +167,7 @@ export function SectionHandles({ items, boardPaths, onTitleHover }: { items: rea
         const left = camera.x + (item.x + 4 * scale) * camera.zoom;
         const bottom = camera.y + (item.y - gap + (anchor - 22) * (1 - scale)) * camera.zoom;
         const width = Math.min(item.w * camera.zoom - 8, Math.max(32, (item.title.length * 9 + 12) * visualScale));
+        const inputWidth = Math.min(item.w * camera.zoom - 8, Math.max(width, 160));
         const corner = 24;
         const right = camera.x + (item.x + item.w) * camera.zoom;
         const base = camera.y + (item.y + item.h) * camera.zoom;
@@ -179,7 +180,7 @@ export function SectionHandles({ items, boardPaths, onTitleHover }: { items: rea
             titleEdit?.id === id ? <input
               key={`section-title-${id}`} className="design-section-title-input" data-section-title-input={id}
               aria-label="Section title" dir="auto" maxLength={200} defaultValue={titleEdit.original}
-              style={{ left, top: bottom - 22 * visualScale, width: Math.min(item.w * camera.zoom - 8, Math.max(width, 160)),
+              style={{ left, top: bottom - 22 * visualScale, width: inputWidth > width && overlapsBoard(left, bottom - 22 * visualScale, inputWidth, 22 * visualScale) ? width : inputWidth,
                 height: 22 * visualScale, fontSize: 16 * visualScale }}
               ref={input => { if (input && input !== document.activeElement) { input.focus(); input.select(); } }}
               onPointerDown={e => e.stopPropagation()}
