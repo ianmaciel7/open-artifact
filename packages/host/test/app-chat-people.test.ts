@@ -80,3 +80,23 @@ test('two people with the same first name get different @aliases', async () => {
     assert.equal(mine.participants.find((p: any) => p.id === mine.self).alias, 'Ana2');
   } finally { await host.close(); }
 });
+
+test('alias numbering continues past 99 collisions', async () => {
+  const host = await makeMcpHost();
+  try {
+    const ian = await host.person('Ana');
+    const late = await host.person('Ana Nova');
+    const artifact = await host.artifact(ian.user);
+    const api = async (cookie: string, body: Record<string, unknown>) => (await host.fetch('/api/open-artifacts.artifacts.chat', { cookie, origin: APP, body: { ...body, id: artifact.id } })).json() as Promise<any>;
+    await host.catalog.upsertGrant({ artifactId: artifact.id, subjectKind: 'user', subject: late.user.id, role: 'commenter', createdBy: ian.user.id });
+    await api(ian.cookie, { action: 'enable_chat', alias: 'Ana', connection: '' });
+    for (let n = 2; n <= 100; n++) {
+      await host.catalog.driver.run(
+        "INSERT INTO artifact_chat_members (artifact_id, participant_id, alias, label, user_id, client_id, grant_id) VALUES (?, ?, ?, ?, ?, '', '')",
+        [artifact.id, `chatmember_seed_${n}`, `Ana${n}`, `Ana ${n}`, `usr_seed_${n}`],
+      );
+    }
+    const mine = await api(late.cookie, { action: 'participants' });
+    assert.equal(mine.participants.find((p: any) => p.id === mine.self).alias, 'Ana101');
+  } finally { await host.close(); }
+});

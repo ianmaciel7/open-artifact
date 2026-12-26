@@ -182,3 +182,31 @@ test('one emoji is told from text', async () => {
   assert.equal(oneEmoji('🇧🇷'), '🇧🇷');
   for (const no of ['', 'a', '🚀 ok', '+', '1']) assert.equal(oneEmoji(no), null);
 });
+
+test('replyPreview shows Mensagem apagada for deleted messages and Imagem for image-only messages', async () => {
+  const { replyPreview } = await import('../src/shell/directed-chat.ts');
+  assert.equal(replyPreview({ text: '', deleted_at: '2026-01-01T00:00:00.000Z' }), 'Mensagem apagada');
+  assert.equal(replyPreview({ text: 'old', deleted_at: '2026-01-01T00:00:00.000Z' }), 'Mensagem apagada');
+  assert.equal(replyPreview({ text: '' }), 'Imagem');
+  assert.equal(replyPreview({ text: 'Olá mundo' }), 'Olá mundo');
+});
+
+test('chatRequest passes artifact id in the query string for upload_image', async () => {
+  const { chatRequest } = await import('../src/shell/directed-chat.ts');
+  const seen: string[] = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    seen.push(String(url));
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    await chatRequest('art_test 1', 'upload_image', { data: 'abc' });
+    await chatRequest('art_test 1', 'participants');
+  } finally {
+    globalThis.fetch = orig;
+  }
+  assert.deepEqual(seen, [
+    '/api/open-artifacts.artifacts.chat?upload=image&id=art_test%201',
+    '/api/open-artifacts.artifacts.chat',
+  ]);
+});

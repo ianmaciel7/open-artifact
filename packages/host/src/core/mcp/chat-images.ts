@@ -38,10 +38,12 @@ export function sniffChatImage(b: Uint8Array): ChatImageType | null {
 }
 
 function decode(data: unknown): Uint8Array {
+  if (typeof data !== 'string' || !data) throw invalid('The image is not valid base64.');
   // Refuse by length before decoding: base64 is four characters for three bytes.
-  if (typeof data !== 'string' || !data || data.length > Math.ceil(CHAT_IMAGE_MAX_BYTES / 3) * 4 + 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+  if (data.length > Math.ceil(CHAT_IMAGE_MAX_BYTES / 3) * 4 + 4) {
     throw httpError('too_large', `Send one image of at most ${CHAT_IMAGE_MAX_BYTES} bytes, as base64.`, { status: 413 });
   }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw invalid('The image is not valid base64.');
   let raw: string;
   try { raw = atob(data); } catch { throw invalid('The image is not valid base64.'); }
   if (raw.length > CHAT_IMAGE_MAX_BYTES) throw httpError('too_large', `Send one image of at most ${CHAT_IMAGE_MAX_BYTES} bytes.`, { status: 413 });
@@ -90,6 +92,15 @@ export async function assertSendableChatImages(driver: SqlDriver, artifactId: st
       [id, artifactId, actor, actor, requestId]);
     if (!row) throw invalid('An image named here is not an unsent upload of yours.');
   }
+}
+
+/** SQL predicate (and params) proving every image in `ids` is still an unsent upload of `actor` in `artifactId`. */
+export function sendableChatImagesGuard(artifactId: string, actor: string, ids: string[]): { sql: string; params: (string | number)[] } | null {
+  if (!ids.length) return null;
+  return {
+    sql: `(SELECT COUNT(*) FROM artifact_chat_images i WHERE i.artifact_id = ? AND i.sender_id = ? AND i.message_id IS NULL AND i.id IN (${ids.map(() => '?').join(', ')})) = ?`,
+    params: [artifactId, actor, ...ids, ids.length],
+  };
 }
 
 /** The statements that put the images in message `messageId`, for the batch that stores it: nothing if it is not stored. */

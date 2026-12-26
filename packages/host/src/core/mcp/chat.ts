@@ -5,7 +5,7 @@ import { httpError } from '../http.ts';
 import type { AgentPrincipal, SqlDriver } from '../types.ts';
 import type { McpStore } from './store.ts';
 import { chatMarksOf, deleteChatMessage, editChatMessage, pinChatMessage, reactToChatMessage } from './chat-marks.ts';
-import { assertSendableChatImages, attachChatImages, chatImageIds, chatImagesOf, dropChatImage, readChatImage, uploadChatImage } from './chat-images.ts';
+import { assertSendableChatImages, attachChatImages, chatImageIds, chatImagesOf, dropChatImage, readChatImage, sendableChatImagesGuard, uploadChatImage } from './chat-images.ts';
 
 type Binding = ChatParticipant & { clientId: string; userId: string; grantId: string; wake: string | null };
 type ChatRow = { id: string; thread_id: string; reply_to: string | null; sender_id: string; sender_label?: string | null; text: string; sent_at: string; ack_at?: string | null };
@@ -192,13 +192,15 @@ export async function directedChat(
   const sentAt = now();
   // Only when the site wakes agents and the owner chose one of these recipients: otherwise the batch is as before.
   const wakes = !!wake && roster.some((p) => p.wake !== null && p.clientId !== '' && selected.ids.includes(p.id));
+  const imageGuard = sendableChatImagesGuard(artifactId, actor, images);
   await driver.batch([
     {
       sql: 'INSERT INTO artifact_chat_messages (id, artifact_id, thread_id, reply_to, sender_id, request_id, payload, text, sent_at) ' +
         'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM artifact_chat_members m WHERE m.artifact_id = ? ' +
-        'AND m.participant_id IN (' + bindings.map(() => '?').join(', ') + ') AND ' + ACTIVE_CHAT_MEMBER + ') = ? ' +
-        'ON CONFLICT (artifact_id, sender_id, request_id) DO NOTHING',
-      params: [id, artifactId, thread, parent, actor, args.request_id, fingerprint, text, sentAt.toISOString(), artifactId, ...bindings, bindings.length],
+        'AND m.participant_id IN (' + bindings.map(() => '?').join(', ') + ') AND ' + ACTIVE_CHAT_MEMBER + ') = ?' +
+        (imageGuard ? ' AND ' + imageGuard.sql : '') +
+        ' ON CONFLICT (artifact_id, sender_id, request_id) DO NOTHING',
+      params: [id, artifactId, thread, parent, actor, args.request_id, fingerprint, text, sentAt.toISOString(), artifactId, ...bindings, bindings.length, ...(imageGuard ? imageGuard.params : [])],
     },
     ...selected.ids.map((recipient) => ({
       sql: 'INSERT INTO artifact_chat_deliveries (message_id, recipient_id) SELECT id, ? FROM artifact_chat_messages WHERE id = ?',
@@ -212,7 +214,10 @@ export async function directedChat(
     'SELECT id, thread_id, payload FROM artifact_chat_messages WHERE artifact_id = ? AND sender_id = ? AND request_id = ?',
     [artifactId, actor, args.request_id],
   );
-  if (!row) throw httpError('not_granted', 'The chat roster changed before sending.', { status: 403 });
+  if (!row) {
+    if (images.length) await assertSendableChatImages(driver, artifactId, actor, images, args.request_id);
+    throw httpError('not_granted', 'The chat roster changed before sending.', { status: 403 });
+  }
   if (row.payload !== fingerprint) throw httpError('conflict', 'That request_id was already used for different content.', { status: 409 });
   if (wakes && row.id === id) wake.queued();
   return { id: row.id, thread_id: row.thread_id, status: 'stored', replayed: row.id !== id };

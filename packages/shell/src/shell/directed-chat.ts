@@ -19,7 +19,8 @@ export class DirectedChatError extends Error {
 }
 export async function chatRequest<T>(id: string, action: string, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
   // An image upload is the one large body: the host takes it at its own address.
-  const response = await fetch(action === 'upload_image' ? directedChatPath + '?upload=image' : directedChatPath, {
+  const url = action === 'upload_image' ? directedChatPath + '?upload=image&id=' + encodeURIComponent(id) : directedChatPath;
+  const response = await fetch(url, {
     method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ...args, id, action }), ...(signal ? { signal } : {}),
   });
@@ -146,6 +147,10 @@ export function chatTimeline<A extends { at: string }>(sent: readonly A[], chat:
 export function excerpt(text: string, max = 60): string {
   const line = text.replace(/\s+/g, ' ').trim();
   return line.length > max ? line.slice(0, max - 1).trimEnd() + '…' : line;
+}
+/** The one-line preview shown above a reply. */
+export function replyPreview(parent: Pick<ChatMessage, 'text' | 'deleted_at'>): string {
+  return parent.deleted_at ? 'Mensagem apagada' : excerpt(parent.text) || 'Imagem';
 }
 
 /** The local day a message belongs to, for the dividers of the conversation. */

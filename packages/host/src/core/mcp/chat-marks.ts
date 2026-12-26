@@ -49,11 +49,26 @@ export async function reactToChatMessage(driver: SqlDriver, artifactId: string, 
     await driver.run('DELETE FROM artifact_chat_reactions WHERE message_id = ? AND participant_id = ? AND emoji = ?', [id, actor, emoji]);
     return { message_id: id, emoji, reacted: false };
   }
-  if (message.deleted_at) throw invalid('A deleted message takes no reaction.');
-  const kinds = await driver.all<{ emoji: string }>('SELECT DISTINCT emoji FROM artifact_chat_reactions WHERE message_id = ?', [id]);
-  if (kinds.length >= CHAT_REACTIONS_PER_MESSAGE && !kinds.some((k) => k.emoji === emoji)) throw invalid('This message has all the different reactions it can take.');
-  await driver.run('INSERT INTO artifact_chat_reactions (message_id, participant_id, emoji, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
-    [id, actor, emoji, now().toISOString()]);
+  await driver.run(
+    'INSERT INTO artifact_chat_reactions (message_id, participant_id, emoji, created_at) ' +
+    'SELECT m.id, ?, ?, ? FROM artifact_chat_messages m ' +
+    'WHERE m.artifact_id = ? AND m.id = ? ' +
+    'AND (m.sender_id = ? OR EXISTS (SELECT 1 FROM artifact_chat_deliveries d WHERE d.message_id = m.id AND d.recipient_id = ?)) ' +
+    'AND NOT EXISTS (SELECT 1 FROM artifact_chat_marks k WHERE k.message_id = m.id AND k.deleted_at IS NOT NULL) ' +
+    'AND (EXISTS (SELECT 1 FROM artifact_chat_reactions r WHERE r.message_id = m.id AND r.emoji = ?) ' +
+    'OR (SELECT COUNT(DISTINCT r.emoji) FROM artifact_chat_reactions r WHERE r.message_id = m.id) < ?) ' +
+    'ON CONFLICT DO NOTHING',
+    [actor, emoji, now().toISOString(), artifactId, id, actor, actor, emoji, CHAT_REACTIONS_PER_MESSAGE],
+  );
+  const stored = await driver.get<{ ok: number }>(
+    'SELECT 1 AS ok FROM artifact_chat_reactions WHERE message_id = ? AND participant_id = ? AND emoji = ?',
+    [id, actor, emoji],
+  );
+  if (!stored) {
+    const after = await visible(driver, artifactId, actor, id);
+    if (after.deleted_at) throw invalid('A deleted message takes no reaction.');
+    throw invalid('This message has all the different reactions it can take.');
+  }
   return { message_id: id, emoji, reacted: true };
 }
 
@@ -65,11 +80,24 @@ export async function editChatMessage(driver: SqlDriver, artifactId: string, act
   if (message.sender_id !== actor) throw httpError('not_granted', 'Only its sender can edit a message.', { status: 403 });
   if (message.deleted_at) throw invalid('A deleted message cannot be edited.');
   const at = now().toISOString();
+  const notDeleted = 'NOT EXISTS (SELECT 1 FROM artifact_chat_marks k WHERE k.message_id = ? AND k.deleted_at IS NOT NULL)';
   await driver.batch([
-    { sql: 'UPDATE artifact_chat_messages SET text = ? WHERE id = ? AND artifact_id = ? AND sender_id = ?', params: [text, id, artifactId, actor] },
-    { sql: 'INSERT INTO artifact_chat_marks (message_id, edited_at) VALUES (?, ?) ON CONFLICT (message_id) DO UPDATE SET edited_at = excluded.edited_at', params: [id, at] },
+    {
+      sql: 'UPDATE artifact_chat_messages SET text = ? WHERE id = ? AND artifact_id = ? AND sender_id = ? AND ' + notDeleted,
+      params: [text, id, artifactId, actor, id],
+    },
+    {
+      sql: 'INSERT INTO artifact_chat_marks (message_id, edited_at) ' +
+        'SELECT m.id, ? FROM artifact_chat_messages m WHERE m.id = ? AND m.artifact_id = ? AND m.sender_id = ? AND ' + notDeleted + ' ' +
+        'ON CONFLICT (message_id) DO UPDATE SET edited_at = excluded.edited_at WHERE artifact_chat_marks.deleted_at IS NULL',
+      params: [at, id, artifactId, actor, id],
+    },
   ]);
-  return { message_id: id, edited_at: at };
+  const updated = await driver.get<{ edited_at: string | null; deleted_at: string | null }>(
+    'SELECT edited_at, deleted_at FROM artifact_chat_marks WHERE message_id = ?', [id]);
+  if (updated?.deleted_at) throw invalid('A deleted message cannot be edited.');
+  if (!updated?.edited_at) throw notVisible();
+  return { message_id: id, edited_at: updated.edited_at };
 }
 
 /** The sender deletes their own message: its words, images and reactions go; its place in the thread stays. */
@@ -100,13 +128,25 @@ export async function pinChatMessage(driver: SqlDriver, artifactId: string, acto
     return { message_id: id, pinned: false };
   }
   if (message.deleted_at) throw invalid('A deleted message cannot be pinned.');
-  const pinned = await driver.get<{ n: number }>(
-    'SELECT COUNT(*) AS n FROM artifact_chat_marks k JOIN artifact_chat_messages m ON m.id = k.message_id WHERE m.artifact_id = ? AND k.pinned_at IS NOT NULL AND k.message_id <> ?',
-    [artifactId, id]);
-  if ((pinned?.n ?? 0) >= CHAT_PINS_PER_ARTIFACT) throw invalid('This chat has all the pinned messages it can keep. Unpin one first.');
-  await driver.run('INSERT INTO artifact_chat_marks (message_id, pinned_at, pinned_by) VALUES (?, ?, ?) ' +
-    'ON CONFLICT (message_id) DO UPDATE SET pinned_at = COALESCE(artifact_chat_marks.pinned_at, excluded.pinned_at), pinned_by = COALESCE(artifact_chat_marks.pinned_by, excluded.pinned_by)',
-    [id, now().toISOString(), actor]);
+  await driver.run(
+    'INSERT INTO artifact_chat_marks (message_id, pinned_at, pinned_by) ' +
+    'SELECT m.id, ?, ? FROM artifact_chat_messages m ' +
+    'WHERE m.artifact_id = ? AND m.id = ? ' +
+    'AND (m.sender_id = ? OR EXISTS (SELECT 1 FROM artifact_chat_deliveries d WHERE d.message_id = m.id AND d.recipient_id = ?)) ' +
+    'AND NOT EXISTS (SELECT 1 FROM artifact_chat_marks k WHERE k.message_id = m.id AND k.deleted_at IS NOT NULL) ' +
+    'AND (EXISTS (SELECT 1 FROM artifact_chat_marks k WHERE k.message_id = m.id AND k.pinned_at IS NOT NULL) ' +
+    'OR (SELECT COUNT(*) FROM artifact_chat_marks k JOIN artifact_chat_messages pm ON pm.id = k.message_id WHERE pm.artifact_id = ? AND k.pinned_at IS NOT NULL AND k.message_id <> ?) < ?) ' +
+    'ON CONFLICT (message_id) DO UPDATE SET pinned_at = COALESCE(artifact_chat_marks.pinned_at, excluded.pinned_at), pinned_by = COALESCE(artifact_chat_marks.pinned_by, excluded.pinned_by) ' +
+    'WHERE artifact_chat_marks.deleted_at IS NULL',
+    [now().toISOString(), actor, artifactId, id, actor, actor, artifactId, id, CHAT_PINS_PER_ARTIFACT],
+  );
+  const stored = await driver.get<{ pinned_at: string | null; deleted_at: string | null }>(
+    'SELECT pinned_at, deleted_at FROM artifact_chat_marks WHERE message_id = ?', [id]);
+  if (stored?.deleted_at) throw invalid('A deleted message cannot be pinned.');
+  if (!stored?.pinned_at) {
+    await visible(driver, artifactId, actor, id);
+    throw invalid('This chat has all the pinned messages it can keep. Unpin one first.');
+  }
   return { message_id: id, pinned: true };
 }
 

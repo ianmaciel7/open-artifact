@@ -32,9 +32,12 @@ test('an image is uploaded, sent with a message, and read only by the people of 
     for (const c of (await api({ action: 'roster_options' })).candidates) await api({ action: 'enroll_member', connection: c.ref, alias: c.label });
 
     // The large body is accepted at its own address only, and only for an upload.
+    const uploadQuery = `?upload=image&id=${encodeURIComponent(artifact.id)}`;
     assert.equal((await post({ action: 'upload_image', data: b64(PNG) })).status, 400);
-    assert.equal((await post({ action: 'participants' }, '?upload=image')).status, 400);
-    const up = await api({ action: 'upload_image', data: b64(PNG), width: 1, height: 1 }, '?upload=image');
+    assert.equal((await post({ action: 'participants' }, uploadQuery)).status, 400);
+    assert.equal((await post({ action: 'upload_image', data: b64(PNG) }, '?upload=image')).status, 400);
+    assert.equal((await post({ action: 'upload_image', data: b64(PNG) }, '?upload=image&id=art_other')).status, 404);
+    const up = await api({ action: 'upload_image', data: b64(PNG), width: 1, height: 1 }, uploadQuery);
     assert.equal(up.image.type, 'image/png');
     assert.equal(up.image.bytes, PNG.length);
     assert.match(up.image.id, /^chatimg_/);
@@ -70,13 +73,105 @@ test('an image is uploaded, sent with a message, and read only by the people of 
     assert.equal(reply.status, 'stored');
     assert.equal((await api({ action: 'image', image_id: mine.image.id })).image.type, 'image/png');
 
-    // Not an image, too large, too many in one message, and dropping an unsent one.
-    assert.equal((await post({ action: 'upload_image', data: b64(new TextEncoder().encode('<svg/>')) }, '?upload=image')).status, 400);
+    // Invalid base64 is 400, not an image is 400, too large is 413, too many in one message, and dropping an unsent one.
+    assert.equal((await post({ action: 'upload_image', data: 'not-valid-base64!' }, uploadQuery)).status, 400);
+    assert.equal((await post({ action: 'upload_image', data: '' }, uploadQuery)).status, 400);
+    assert.equal((await post({ action: 'upload_image', data: b64(new TextEncoder().encode('<svg/>')) }, uploadQuery)).status, 400);
     const big = new Uint8Array(CHAT_IMAGE_MAX_BYTES + 1); big.set(PNG);
-    assert.equal((await post({ action: 'upload_image', data: b64(big) }, '?upload=image')).status, 413);
-    const spare = await api({ action: 'upload_image', data: b64(PNG) }, '?upload=image');
+    assert.equal((await post({ action: 'upload_image', data: b64(big) }, uploadQuery)).status, 413);
+    const spare = await api({ action: 'upload_image', data: b64(PNG) }, uploadQuery);
     assert.equal((await post({ action: 'send', to: ['Claude'], text: 'x', request_id: 'image-many-0001', images: Array(5).fill(spare.image.id) })).status, 400);
     assert.equal((await api({ action: 'drop_image', image_id: spare.image.id })).dropped, spare.image.id);
     assert.equal((await post({ action: 'image', image_id: spare.image.id })).status, 404);
+  } finally { await host.close(); }
+});
+
+test('upload_image checks artifact role before reading the request body', async () => {
+  const { artifactChatRoutes } = await import('../src/core/app/chat.ts');
+  const { Router } = await import('../src/core/http.ts');
+  const host = await makeMcpHost();
+  try {
+    const ian = await host.person('Ian');
+    const vera = await host.person('Vera');
+    const artifact = await host.artifact(ian.user);
+    await host.catalog.upsertGrant({ artifactId: artifact.id, subjectKind: 'user', subject: vera.user.id, role: 'viewer', createdBy: ian.user.id });
+
+    const router = new Router<typeof host.ctx & { access: typeof host.services.access }>();
+    artifactChatRoutes(router);
+
+    const spyRequest = (url: string, cookie: string) => {
+      let read = false;
+      const req = new Request(url, {
+        method: 'POST',
+        headers: { cookie, origin: APP, 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'upload_image', data: 'ignored' }),
+      });
+      for (const method of ['json', 'text', 'arrayBuffer', 'blob', 'bytes'] as const) {
+        const orig = req[method].bind(req);
+        Object.defineProperty(req, method, { value: () => { read = true; return orig(); } });
+      }
+      const body = req.body;
+      if (body) {
+        const origGetReader = body.getReader.bind(body);
+        Object.defineProperty(body, 'getReader', { value: (...args: Parameters<typeof body.getReader>) => { read = true; return origGetReader(...args); } });
+      }
+      return { req, wasRead: () => read || req.bodyUsed };
+    };
+
+    const unauthorized = spyRequest(`${APP}/api/open-artifacts.artifacts.chat?upload=image&id=${encodeURIComponent(artifact.id)}`, vera.cookie);
+    const res = await router.handle(unauthorized.req, { ...host.ctx, access: host.services.access });
+    assert.equal(res.status, 404);
+    assert.equal(unauthorized.wasRead(), false, 'body must not be read for unauthorized viewer');
+
+    // Missing id in query string also refuses before reading the body.
+    const missing = spyRequest(`${APP}/api/open-artifacts.artifacts.chat?upload=image`, ian.cookie);
+    const missingRes = await router.handle(missing.req, { ...host.ctx, access: host.services.access });
+    assert.equal(missingRes.status, 400);
+    assert.equal(missing.wasRead(), false, 'body must not be read when id query param is missing');
+  } finally { await host.close(); }
+});
+
+test('two concurrent sends naming the same image_id attach it to only one message', async () => {
+  const { directedChat } = await import('../src/core/mcp/chat.ts');
+  const host = await makeMcpHost({ env: { OA_OAUTH_CLIENTS: JSON.stringify([{ client_id: CONFIG_CLIENT, client_name: 'Claude', redirect_uris: [CONFIG_REDIRECT] }]) } });
+  try {
+    const { user, cookie } = await host.person('Ian');
+    const artifact = await host.artifact(user);
+    await host.connect(cookie, { clientId: CONFIG_CLIENT, redirectUri: CONFIG_REDIRECT });
+    const post = (body: Record<string, unknown>, query = '') => host.fetch('/api/open-artifacts.artifacts.chat' + query, { cookie, origin: APP, body: { ...body, id: artifact.id } });
+    const api = async (body: Record<string, unknown>, query = '') => (await post(body, query)).json() as Promise<any>;
+    await api({ action: 'enable_chat', alias: 'Ian', connection: '' });
+    for (const c of (await api({ action: 'roster_options' })).candidates) await api({ action: 'enroll_member', connection: c.ref, alias: c.label });
+    const up = await api({ action: 'upload_image', data: b64(PNG) }, `?upload=image&id=${encodeURIComponent(artifact.id)}`);
+
+    // Force the race: when the losing send reaches batch(), let the winning send commit first.
+    const real = host.catalog.driver;
+    let raced = false;
+    const racingDriver = {
+      ...real,
+      get: real.get.bind(real),
+      all: real.all.bind(real),
+      run: real.run.bind(real),
+      async batch(statements: Array<{ sql: string; params?: any[] }>) {
+        if (!raced && statements.some((s) => s.sql.includes('INSERT INTO artifact_chat_messages'))) {
+          raced = true;
+          await directedChat(real, { kind: 'owner', userId: user.id }, artifact.id, {
+            action: 'send', to: ['Claude'], text: '', request_id: 'race-winner-0001', images: [up.image.id],
+          }, () => host.ctx.now());
+        }
+        return real.batch(statements);
+      },
+    };
+    await assert.rejects(
+      () => directedChat(racingDriver, { kind: 'owner', userId: user.id }, artifact.id, {
+        action: 'send', to: ['Claude'], text: '', request_id: 'race-loser-00001', images: [up.image.id],
+      }, () => host.ctx.now()),
+      (err: any) => err.status === 400 && /unsent upload/.test(err.message),
+    );
+    const messages = await real.all<{ id: string; request_id: string }>('SELECT id, request_id FROM artifact_chat_messages WHERE artifact_id = ?', [artifact.id]);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0]!.request_id, 'race-winner-0001');
+    const attached = await real.get<{ message_id: string }>('SELECT message_id FROM artifact_chat_images WHERE id = ?', [up.image.id]);
+    assert.equal(attached?.message_id, messages[0]!.id);
   } finally { await host.close(); }
 });

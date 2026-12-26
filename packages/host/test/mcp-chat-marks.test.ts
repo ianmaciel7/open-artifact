@@ -83,3 +83,113 @@ test('participants react to what they see; only the sender edits and deletes', a
     assert.ok((await call(claude, { action: 'delete', message_id: reply.id })).deleted_at);
   } finally { await host.close(); }
 });
+
+test('edit, react and pin never race past a concurrent delete or exceed 20-item caps', async () => {
+  const { CHAT_PINS_PER_ARTIFACT, CHAT_REACTIONS_PER_MESSAGE, deleteChatMessage, editChatMessage, pinChatMessage, reactToChatMessage } = await import('../src/core/mcp/chat-marks.ts');
+  const host = await makeMcpHost({ env: { OA_OAUTH_CLIENTS: JSON.stringify([{ client_id: CONFIG_CLIENT, client_name: 'Claude', redirect_uris: [CONFIG_REDIRECT] }]) } });
+  try {
+    const { user, cookie } = await host.person('Ian');
+    const artifact = await host.artifact(user);
+    await host.connect(cookie, { clientId: CONFIG_CLIENT, redirectUri: CONFIG_REDIRECT });
+    const api = async (body: Record<string, unknown>) => (await host.fetch('/api/open-artifacts.artifacts.chat', { cookie, origin: APP, body: { ...body, id: artifact.id } })).json() as Promise<any>;
+    await api({ action: 'enable_chat', alias: 'Ian', connection: '' });
+    for (const c of (await api({ action: 'roster_options' })).candidates) await api({ action: 'enroll_member', connection: c.ref, alias: c.label });
+    const self = (await api({ action: 'participants' })).self as string;
+    const real = host.catalog.driver;
+    const now = () => host.ctx.now();
+
+    // Edit racing after delete must neither resurrect text nor set edited_at.
+    const m1 = await api({ action: 'send', to: ['Claude'], text: 'original', request_id: 'race-edit-00001' });
+    let deletedBeforeEdit = false;
+    const editRaceDriver = {
+      ...real,
+      get: real.get.bind(real),
+      all: real.all.bind(real),
+      run: real.run.bind(real),
+      async batch(statements: Array<{ sql: string; params?: any[] }>) {
+        if (!deletedBeforeEdit) {
+          deletedBeforeEdit = true;
+          await deleteChatMessage(real, artifact.id, self, { message_id: m1.id }, now);
+        }
+        return real.batch(statements);
+      },
+    };
+    await assert.rejects(
+      () => editChatMessage(editRaceDriver, artifact.id, self, { message_id: m1.id, text: 'resurrected' }, now),
+      (err: any) => err.status === 400 && /deleted/.test(err.message),
+    );
+    const afterEdit = await real.get<{ text: string; edited_at: string | null; deleted_at: string | null }>(
+      'SELECT m.text, k.edited_at, k.deleted_at FROM artifact_chat_messages m LEFT JOIN artifact_chat_marks k ON k.message_id = m.id WHERE m.id = ?', [m1.id]);
+    assert.equal(afterEdit?.text, '');
+    assert.equal(afterEdit?.edited_at, null);
+    assert.ok(afterEdit?.deleted_at);
+
+    // React racing after delete must not store a reaction.
+    const m2 = await api({ action: 'send', to: ['Claude'], text: 'para reagir', request_id: 'race-react-0001' });
+    let deletedBeforeReact = false;
+    const reactRaceDriver = {
+      ...real,
+      get: real.get.bind(real),
+      all: real.all.bind(real),
+      batch: real.batch.bind(real),
+      async run(sql: string, params?: any[]) {
+        if (!deletedBeforeReact && sql.includes('INSERT INTO artifact_chat_reactions')) {
+          deletedBeforeReact = true;
+          await deleteChatMessage(real, artifact.id, self, { message_id: m2.id }, now);
+        }
+        return real.run(sql, params);
+      },
+    };
+    await assert.rejects(
+      () => reactToChatMessage(reactRaceDriver, artifact.id, self, { message_id: m2.id, emoji: '👍' }, now),
+      (err: any) => err.status === 400 && /deleted/.test(err.message),
+    );
+    assert.deepEqual(await real.all('SELECT * FROM artifact_chat_reactions WHERE message_id = ?', [m2.id]), []);
+
+    // Pin racing after delete must not pin.
+    const m3 = await api({ action: 'send', to: ['Claude'], text: 'para fixar', request_id: 'race-pin-000001' });
+    let deletedBeforePin = false;
+    const pinRaceDriver = {
+      ...real,
+      get: real.get.bind(real),
+      all: real.all.bind(real),
+      batch: real.batch.bind(real),
+      async run(sql: string, params?: any[]) {
+        if (!deletedBeforePin && sql.includes('INSERT INTO artifact_chat_marks')) {
+          deletedBeforePin = true;
+          await deleteChatMessage(real, artifact.id, self, { message_id: m3.id }, now);
+        }
+        return real.run(sql, params);
+      },
+    };
+    await assert.rejects(
+      () => pinChatMessage(pinRaceDriver, artifact.id, self, { message_id: m3.id }, now),
+      (err: any) => err.status === 400 && /deleted/.test(err.message),
+    );
+    const afterPin = await real.get<{ pinned_at: string | null }>('SELECT pinned_at FROM artifact_chat_marks WHERE message_id = ?', [m3.id]);
+    assert.equal(afterPin?.pinned_at, null);
+
+    // 20-reaction and 20-pin caps are enforced atomically in SQL.
+    const emojis = ['😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣', '😊', '😇', '🙂', '🙃', '😉', '😌', '😍', '🥰', '😘', '😗', '😙', '😚'];
+    const m4 = await api({ action: 'send', to: ['Claude'], text: 'caps', request_id: 'race-caps-00001' });
+    for (const emoji of emojis) await reactToChatMessage(real, artifact.id, self, { message_id: m4.id, emoji }, now);
+    await assert.rejects(
+      () => reactToChatMessage(real, artifact.id, self, { message_id: m4.id, emoji: '👍' }, now),
+      (err: any) => err.status === 400,
+    );
+    const rxCount = await real.get<{ n: number }>('SELECT COUNT(DISTINCT emoji) AS n FROM artifact_chat_reactions WHERE message_id = ?', [m4.id]);
+    assert.equal(rxCount?.n, CHAT_REACTIONS_PER_MESSAGE);
+
+    for (let i = 0; i < CHAT_PINS_PER_ARTIFACT; i++) {
+      const m = await api({ action: 'send', to: ['Claude'], text: `p${i}`, request_id: `pin-cap-00000${String(i).padStart(2, '0')}` });
+      await pinChatMessage(real, artifact.id, self, { message_id: m.id }, now);
+    }
+    const extraPin = await api({ action: 'send', to: ['Claude'], text: 'extra', request_id: 'pin-cap-extra01' });
+    await assert.rejects(
+      () => pinChatMessage(real, artifact.id, self, { message_id: extraPin.id }, now),
+      (err: any) => err.status === 400,
+    );
+    const pinCount = await real.get<{ n: number }>('SELECT COUNT(*) AS n FROM artifact_chat_marks k JOIN artifact_chat_messages m ON m.id = k.message_id WHERE m.artifact_id = ? AND k.pinned_at IS NOT NULL', [artifact.id]);
+    assert.equal(pinCount?.n, CHAT_PINS_PER_ARTIFACT);
+  } finally { await host.close(); }
+});

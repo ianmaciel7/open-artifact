@@ -29,14 +29,17 @@ async function reference(artifactId: string, grantId: string): Promise<string> {
  * their own name, with an @alias made from it. Asked on each of their calls; it writes the first time only. A person
  * the owner removed keeps their disabled row, so they do not come back by themselves.
  */
-export async function joinChatAsPerson(driver: SqlDriver, artifactId: string, userId: string, name: string, now: string): Promise<void> {
+export async function joinChatAsPerson(driver: SqlDriver, artifactId: string, userId: string, name: string): Promise<void> {
   const mine = await driver.get<{ ok: number }>("SELECT 1 AS ok FROM artifact_chat_members WHERE artifact_id = ? AND user_id = ? AND grant_id = ''", [artifactId, userId]);
   if (mine) return;
   const taken = new Set((await driver.all<{ alias: string }>('SELECT alias FROM artifact_chat_members WHERE artifact_id = ? AND disabled_at IS NULL', [artifactId]))
     .map((row) => row.alias.toLowerCase()));
   const base = (name.normalize('NFD').replace(/[^A-Za-z0-9 _-]/g, '').trim().split(/\s+/)[0] ?? '').replace(/^[^A-Za-z]+/, '').slice(0, 24) || 'pessoa';
   let alias = base;
-  for (let n = 2; taken.has(alias.toLowerCase()) && n < 100; n++) alias = base + n;
+  for (let n = 2; taken.has(alias.toLowerCase()); n++) {
+    const suffix = String(n);
+    alias = base.slice(0, 32 - suffix.length) + suffix;
+  }
   // Only where the owner's own row exists (the chat is on) and is another person's; a lost race on the alias leaves
   // no row, and the next call tries again.
   await driver.run(
@@ -45,7 +48,6 @@ export async function joinChatAsPerson(driver: SqlDriver, artifactId: string, us
     "WHERE o.artifact_id = ? AND o.client_id = '' AND o.disabled_at IS NULL AND o.user_id = a.owner_user AND o.user_id <> ?) ON CONFLICT DO NOTHING",
     [artifactId, randomId('chatmember', 12), alias, name.trim().slice(0, 80) || alias, userId, artifactId, userId],
   );
-  void now;
 }
 
 /** Only after authenticating the artifact owner via same-origin browser session. Never exposes credentials or grant identifiers. */

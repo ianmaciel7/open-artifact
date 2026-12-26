@@ -110,7 +110,7 @@ export function toolCallContent(result: ToolCallResult | null | undefined, struc
   const content: Array<Record<string, string>> = [{ type: 'text', text: JSON.stringify(shown, null, 2) }];
   if (picture) content.push({ type: 'image', data: picture.data, mimeType: picture.type });
   for (const text of messages ?? []) content.push({ type: 'text', text });
-  return { content, isError, ...(structured && !isError ? { structuredContent: rest } : {}) };
+  return { content, isError, ...(structured && !isError ? { structuredContent: shown } : {}) };
 }
 
 /** Where MCP `tools/list` puts each tool's action kinds (`ToolDefinition.actions`): MCP has no field of its own for them. */

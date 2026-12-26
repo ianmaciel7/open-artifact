@@ -31,7 +31,7 @@ import { t, type MessageKey } from '../../lib/i18n.ts';
 import { ask, showAsk } from '../actions.ts';
 import { clearDraft, leaveDraft, moveDraft, requestKey, takeDraft } from '../ask-draft.ts';
 import { DirectedChatError, applyChatMention, chatRequest, chatTimeline, clockTime, continuesRun, dayKey, dayLabel, defaultAlias, directedRoute, excerpt, holdsDirectedDrafts, mentionPrefix, nextMentionFocus, receiptLine, showsDirectedChat, unreceivedIds, type ChatMessage, type ChatPerson, type ChatRoster } from '../directed-chat.ts';
-import { QUICK_REACTIONS, oneEmoji, chatMessageLink, linkedChatMessage, pinnedMessages, reactionNames } from '../directed-chat.ts';
+import { QUICK_REACTIONS, oneEmoji, chatMessageLink, linkedChatMessage, pinnedMessages, reactionNames, replyPreview } from '../directed-chat.ts';
 import { CHAT_IMAGES_PER_MESSAGE, chatImageSource, uploadChatImage, type ChatImage } from '../chat-image.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
@@ -400,7 +400,9 @@ export function AskPane() {
   const held = holdsDirectedDrafts(offeredFor, boot.id, directedAvailable);
   const readingChat = useRef<AbortController | null>(null);
   useEffect(() => {
-    setRoster(null); setChat([]); setChatOff(false); setPeople(false); setFresh(new Set()); marking.current.clear(); moveDraft(draft, boot.id);
+    setRoster(null); setChat([]); setChatOff(false); setPeople(false); setFresh(new Set());
+    setEditing(null); setDeleting(null); setPictures([]); setUploading(0); setRowMenu(null); setAllEmoji(false); setShownId(null);
+    marking.current.clear(); moveDraft(draft, boot.id);
   }, [boot.id]);
   useEffect(() => {
     if (directedAvailable) draft.setState({ offeredFor: boot.id });
@@ -493,8 +495,8 @@ export function AskPane() {
       setUploading((n) => n + 1);
       uploadChatImage(artifactId, file).then(
         (image) => { if (useShell.getState().boot?.id === artifactId) setPictures((prev) => [...prev, image]); },
-        () => setChatStatus('Não foi possível enviar a imagem. Use PNG, JPEG, WebP ou GIF.'),
-      ).finally(() => setUploading((n) => n - 1));
+        () => { if (useShell.getState().boot?.id === artifactId) setChatStatus('Não foi possível enviar a imagem. Use PNG, JPEG, WebP ou GIF.'); },
+      ).finally(() => { if (useShell.getState().boot?.id === artifactId) setUploading((n) => Math.max(0, n - 1)); });
     }
   };
   const removePicture = (id: string): void => {
@@ -722,7 +724,7 @@ export function AskPane() {
                     </div>}
                     {message.reply_to && message.reply_to !== before?.id ? <div className="flex items-center gap-1 truncate text-[11px] text-fg-muted">
                       <CornerUpLeft aria-hidden className="size-3 shrink-0" />
-                      <span className="min-w-0 truncate">{parent ? `${nameOf(parent)}: ${excerpt(parent.text) || 'Imagem'}` : 'Resposta'}</span>
+                      <span className="min-w-0 truncate">{parent ? `${nameOf(parent)}: ${replyPreview(parent)}` : 'Resposta'}</span>
                     </div> : null}
                     {message.pinned_at && !gone ? <div className="flex items-center gap-1 text-[11px] text-fg-subtle"><Pin aria-hidden className="size-3" />Fixada</div> : null}
                     {gone ? <div className="italic leading-relaxed text-fg-subtle">Mensagem apagada</div> : null}
@@ -737,7 +739,7 @@ export function AskPane() {
                         const mine = r.by.includes(roster.self);
                         const who = reactionNames(r.by, roster);
                         return <button key={r.emoji} type="button" aria-pressed={mine} title={who} aria-label={`${r.emoji} ${r.by.length}: ${who}`} onClick={() => react(message, r.emoji)}
-                          className={cn('flex h-6 items-center gap-1 rounded-full border px-1.5 text-xs transition-[transform,background-color,border-color] duration-100 active:scale-95 motion-safe:animate-[oa-rise_160ms_ease-out] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
+                          className={cn('flex h-6 items-center gap-1 rounded-full border px-1.5 text-xs transition-[transform,background-color,border-color] duration-100 motion-safe:active:scale-95 motion-safe:animate-[oa-rise_160ms_ease-out] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
                             mine ? 'border-accent bg-accent/10 text-fg' : 'border-line bg-surface text-fg-muted hover:bg-hover')}>
                           <span aria-hidden>{r.emoji}</span><span className="tabular-nums">{r.by.length}</span>
                         </button>;
@@ -770,7 +772,7 @@ export function AskPane() {
             {QUICK_REACTIONS.map((emoji) => <button key={emoji} type="button" aria-label={'Reagir com ' + emoji}
               aria-pressed={!!rowMenu.message.reactions?.some((r) => r.emoji === emoji && r.by.includes(roster?.self ?? ''))}
               onClick={() => { react(rowMenu.message, emoji); setRowMenu(null); }}
-              className="grid size-8 place-items-center rounded-control text-base transition-transform duration-100 hover:bg-hover hover:scale-110 active:scale-95 aria-pressed:bg-accent/10 focus-visible:outline-2 focus-visible:outline-accent">{emoji}</button>)}
+              className="grid size-8 place-items-center rounded-control text-base hover:bg-hover motion-safe:transition-transform motion-safe:duration-100 motion-safe:hover:scale-110 motion-safe:active:scale-95 aria-pressed:bg-accent/10 focus-visible:outline-2 focus-visible:outline-accent">{emoji}</button>)}
             <button type="button" aria-label="Mais emojis" aria-expanded={allEmoji} onClick={() => setAllEmoji((open) => !open)}
               className="grid size-8 place-items-center rounded-control border border-line bg-surface-2 text-fg-muted transition-colors duration-100 hover:bg-hover aria-expanded:border-accent aria-expanded:text-fg focus-visible:outline-2 focus-visible:outline-accent"><Plus aria-hidden className="size-4" /></button>
           </div> : null}
