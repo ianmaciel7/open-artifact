@@ -404,6 +404,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     : null;
   // Chat wakes (`OA_CHAT_WAKE_CLAUDE_URL` and its token): woken by this process's `chat-wake` events, and by its own timer.
   const chatWebhook = mcpConfig.events?.delivery.includes('webhook') ? { signingKeys: config.signingKeys, local: mcpConfig.local, deps: mcp.webhooks ?? mcp.cimd } : undefined;
+  if (config.chatWakeProblem) log(`config: waking Claude from the chat is off: ${config.chatWakeProblem}`);
   const chatWakes =
     config.chatWake || chatWebhook
       ? startChatWakes({ catalog, ...(config.chatWake ? { config: config.chatWake } : {}), ...(chatWebhook ? { webhook: chatWebhook } : {}), events, log })
