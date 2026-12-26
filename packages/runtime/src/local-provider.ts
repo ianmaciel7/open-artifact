@@ -319,7 +319,9 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
         ...(stores?.boardPicture ? {
           onBoardPicture: (listener: (request: { n: number; board: string }) => void) => subscribe('boardPicture', listener),
           answerBoardPicture: async (n: number, picture: Blob | { error: string }): Promise<void> => {
-            const failed = picture instanceof Blob ? null : picture.error.slice(0, 300);
+            // Called through the Shell's broker too, so what arrives is checked, not trusted to be typed.
+            const why = picture instanceof Blob ? null : (picture as { error?: unknown } | null)?.error;
+            const failed = picture instanceof Blob ? null : (typeof why === 'string' && why ? why : 'no reason given').slice(0, 300);
             await json<unknown>(API.boardPicture, { method: 'POST', ...(failed === null ? { headers: { 'content-type': 'image/png' }, body: picture as Blob } : {}) }, { n: String(n), client, ...(failed === null ? {} : { error: failed }) });
           },
         } : {}),

@@ -1857,6 +1857,13 @@ describe('MCP tools', () => {
     await host.catalog.upsertGrant({ artifactId: mine.id, subjectKind: 'user', subject: ada.id, role: 'viewer', createdBy: bo.id });
     const shared = await host.tool(adaToken, 'Artifact', { action: 'call', url: `open-artifacts://artifact/${mine.id}`, name: 'snapshot' });
     assert.ok(!shared.error, JSON.stringify(shared));
+    // One artboard of a design is drawn by its owner's or an editor's open page, from what that page holds: a
+    // viewer's agent is refused before any page is asked.
+    const canvas = await host.artifact(bo, {}, { type: 'design' });
+    await host.catalog.upsertGrant({ artifactId: canvas.id, subjectKind: 'user', subject: ada.id, role: 'viewer', createdBy: bo.id });
+    const peeked = await host.tool(adaToken, 'Artifact', { action: 'call', url: `open-artifacts://artifact/${canvas.id}`, name: 'snapshot', args: { board: 'Main' } });
+    assert.equal((peeked.error as { code: string }).code, 'not_granted', JSON.stringify(peeked));
+    assert.match((peeked.error as { message: string }).message, /owner and editors only/);
     const { user: dee, cookie } = await host.person('Dee');
     await host.catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: dee.id, role: 'editor', createdBy: ada.id });
     const commentsOnly = (await host.connect(cookie, { scope: 'comments' })).access_token;

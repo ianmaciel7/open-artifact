@@ -1850,6 +1850,12 @@ export class HostTools {
     const { artifact, role } = effect === 'read' ? await this.#reach(args.url, 'viewer', 'artifacts.read', `run ${name}`) : await this.#reach(args.url, 'editor', 'artifacts.write', `run ${name}`);
     if (name === SNAPSHOT_LINK_ACTION.name) {
       // One artboard of a design: a page the person has open draws it (the type server asks it); nothing else changes.
+      // The picture is what the owner's or an editor's page holds now, unsaved edits included, and that page does
+      // the work: so only for the owner and editors, as a page's snapshot is ({@link maySnapshotPage}). A viewer's or
+      // a commenter's agent is refused before anything is asked of anyone's page.
+      if (artifact.type === 'design' && given.board !== undefined && !maySnapshotPage(role)) {
+        throw httpError('not_granted', `The person is a ${role} of this design; a picture of one artboard is drawn by its owner's or an editor's open page, so it is for the owner and editors only.`, { fix: 'Call snapshot without board for a read-only address.' });
+      }
       if (artifact.type === 'design' && type && given.board !== undefined) {
         const problem = checkArgs(name, { type: 'object', properties: { board: { type: 'string' } }, additionalProperties: false }, given);
         if (problem) throw invalid(`${problem} With board, snapshot takes board alone.`);

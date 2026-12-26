@@ -1578,7 +1578,11 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
           return sendJson(res, 200, { taken: false });
         }
         const png = await readBody(req, PAGE_PICTURE_BYTES);
-        if (png.length < 24 || !png.subarray(0, 8).equals(PNG_SIGNATURE)) throw new HttpError(400, 'invalid', 'The picture is not a PNG.');
+        if (png.length < 24 || !png.subarray(0, 8).equals(PNG_SIGNATURE) || png.subarray(12, 16).toString('latin1') !== 'IHDR' || png.readUInt32BE(16) === 0 || png.readUInt32BE(20) === 0) {
+          throw new HttpError(400, 'invalid', 'The picture is not a PNG.');
+        }
+        // The body took time to arrive: the agent may have stopped waiting meanwhile.
+        if (pictureWaits.get(Number(url.searchParams.get('n'))) !== wait) throw new HttpError(404, 'not_found', 'No picture is waited for from this page any more.');
         wait.done(png);
         return sendJson(res, 200, { taken: true });
       }
@@ -2369,7 +2373,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     }
     if (name === 'snapshot') {
       // Hosted: no browser here. One artboard of a design can still be drawn, by a page the person has open.
-      if (hosting && type === 'design' && args.board !== undefined) return sendJson(res, 200, await pagePicture(root, type, opened, args));
+      if (hosting && type === 'design' && args.board !== undefined) return sendJson(res, 200, await pagePicture(root, type, opened?.root === root ? opened : [...byId.values()].find((a) => a.root === root), args));
       if (hosting) throw unsupported('snapshot');
       return sendJson(res, 200, await snapshot(root, type, opened, args));
     }
