@@ -9,7 +9,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { createTypeServer, type TypeServer } from '../src/index.ts';
+import { createTypeServer, type TypeServer, type TypeServerHosting } from '../src/index.ts';
 import { findChrome } from '../src/snapshot.ts';
 
 const SOURCE = `<!doctype html><html><body><x-dc>
@@ -141,5 +141,56 @@ describe('inspect: an artboard by element', () => {
     assert.equal(one.status, 200, JSON.stringify(one.body));
     assert.deepEqual(one.body.computed, { display: 'flex', 'padding-top': '8px' });
     assert.equal(one.body.tree[0]!.children, undefined);
+  });
+});
+
+describe('inspect: on a hosted server', () => {
+  let dir: string;
+  let server: TypeServer;
+  let root: string;
+
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-inspect-hosted-'));
+    const assets = join(dir, 'assets');
+    await mkdir(join(assets, 'editors', 'design'), { recursive: true });
+    await writeFile(join(assets, 'editors', 'design', 'index.html'), '<!doctype html><title>Design</title>');
+    await mkdir(join(assets, 'shell'), { recursive: true });
+    await writeFile(join(assets, 'shell/index.html'), '<script>window.boot = /*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'support.js'), '');
+    root = join(dir, 'artifacts', 'art_d');
+    const hosting: TypeServerHosting = {
+      hostAllowed: () => true,
+      resolve: async () => null,
+      artifactOfHost: () => 'art_d',
+      pageBase: () => 'https://art-d.pages.test/',
+      shellUrl: (id) => `https://app.test/a/${id}`,
+      ownerName: () => 'Ada',
+    };
+    server = createTypeServer({ assetsDir: assets, secret: 's', idleMs: 0, downloadsDir: join(dir, 'downloads'), lanAddresses: () => [], types: ['design'], hosting });
+    await server.listen(0);
+    await server.open({ id: 'art_d', root, type: 'design', title: 'Hosted' });
+    const canvasFile = join(root, 'project', 'canvas.json');
+    const canvas = JSON.parse(await readFile(canvasFile, 'utf8')) as Record<string, unknown>;
+    await writeFile(canvasFile, JSON.stringify({ ...canvas, boards: { 'Main.dc.html': { x: 0, y: 0, w: 300, h: 200 } }, order: ['Main.dc.html'] }));
+    await writeFile(join(root, 'project', 'Main.dc.html'), SOURCE);
+  });
+
+  after(async () => {
+    await server.stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('answers the tree and says the server draws no page, whatever browser the computer has', async () => {
+    const res = await fetch(new URL('/__open-artifacts/actions/inspect', server.url), {
+      method: 'POST',
+      headers: { authorization: 'Bearer s', 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'art_d', root, args: { board: 'Main' } }),
+    });
+    const body = (await res.json()) as Answer;
+    assert.equal(res.status, 200, JSON.stringify(body));
+    assert.equal(body.measured, false);
+    assert.match(body.unavailable!, /A hosted server draws no page/);
+    assert.deepEqual(body.tree[0]!.children!.map((node) => node.tag), ['h1', 'p']);
+    assert.equal(body.tree[0]!.box, undefined);
   });
 });
