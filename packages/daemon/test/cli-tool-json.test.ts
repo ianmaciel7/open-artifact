@@ -130,3 +130,52 @@ test('JSON given and empty (argument, stdin, a file with nothing or a byte order
     stopDaemonOf(home);
   }
 });
+
+test('unexpected, duplicate or incomplete caller flags are refused before the daemon starts', { timeout: 60_000 }, async () => {
+  const home = tempDir('open-artifacts-tool-json-');
+  const file = join(home, 'request.json');
+  writeFileSync(file, LIST, 'utf8');
+  const refused: [string[], string?][] = [
+    [['artifact', LIST, 'extra']],
+    [['artifact', LIST, '--workspce', home]],
+    [['artifact', LIST, '--workspace']],
+    [['artifact', LIST, '--workspace', '--session', 'agent']],
+    [['data', '-', '--session'], LIST],
+    [['comments', '--file', file, '--harness', 'cli', '--harness', 'other']],
+    [['comments', '--file', file, '--session-env', '']],
+    [['comments', '--file', file, '--session-env', 'bad-name']],
+    [['artifact', LIST, '--session-env', 'lower']],
+    [['artifact', LIST, '--session-env', 'bad-name', '--session', 'manual']],
+    [['data', '--file', join(home, 'missing.json'), '--unknown', 'fixture']],
+  ];
+  try {
+    for (const [args, input] of refused) {
+      const result = await run(args, home, input);
+      assert.equal(result.code, 1, result.out + result.err);
+      assert.match(result.err, /unexpected, duplicate or incomplete caller arguments/);
+      assert.equal(existsSync(join(home, 'daemon.json')), false, 'no daemon was started');
+    }
+  } finally {
+    stopDaemonOf(home);
+  }
+});
+
+test('documented caller flags still work after inline JSON, stdin and a file', { timeout: 60_000 }, async () => {
+  const home = tempDir('open-artifacts-tool-json-');
+  const file = join(home, 'request.json');
+  writeFileSync(file, LIST, 'utf8');
+  const scope = ['--workspace', home, '--harness', 'cli'];
+  try {
+    for (const [args, input] of [
+      [['artifact', LIST, ...scope], undefined],
+      [['artifact', '-', ...scope], LIST],
+      [['artifact', '--file', file, ...scope], undefined],
+    ] as [string[], string?][]) {
+      const result = await run(args, home, input);
+      assert.equal(result.code, 0, result.err);
+      assert.equal((JSON.parse(result.out) as { error?: unknown }).error, undefined);
+    }
+  } finally {
+    stopDaemonOf(home);
+  }
+});
