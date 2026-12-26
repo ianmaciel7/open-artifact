@@ -3,6 +3,7 @@
  * their results written to the store and failures shown as toasts.
  */
 
+import { linkedChatMessage } from './directed-chat.ts';
 import { artifactIdOf, type ArtifactRequest, type ArtifactView, type FrameDeniedReason, type GrantAskEvent, type HostDestination, type ShareView, type ShareRequest, type ShellBoot, type WebShareStatusView } from '@openartifactsai/protocol';
 import { errorToast, toast } from '@openartifactsai/ui';
 import { ApiError, answerOf, api, errorText, subscribeLibraryEvents } from '../lib/api.ts';
@@ -1144,7 +1145,8 @@ export function openAskByItself(barHidden: boolean): void {
   } catch {
     // No storage: as if never closed.
   }
-  if (askOpensByItself(state.boot, { width: window.innerWidth, barHidden, closed })) state.setAskOpen(true);
+  // A link to one chat message opens the chat, even where the person closed it before.
+  if (linkedChatMessage(location.href) || askOpensByItself(state.boot, { width: window.innerWidth, barHidden, closed })) state.setAskOpen(true);
 }
 
 // ---- the consent dialog --------------------------------------------------------------------------------------------
