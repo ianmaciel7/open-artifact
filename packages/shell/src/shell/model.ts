@@ -1086,7 +1086,16 @@ const REQUEST_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01
 
 /** A fresh export request id (matches `CHROME_REQUEST`). */
 export function exportRequestId(random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))): string {
-  return [...random(24)].map((b) => REQUEST_ALPHABET[b % REQUEST_ALPHABET.length]).join('');
+  const digits = REQUEST_ALPHABET.repeat(4);
+  let id = '';
+  for (let attempt = 0; id.length < 24; attempt++) {
+    if (attempt >= 32) throw new Error('Unable to generate an export request ID.');
+    for (const byte of random(24 - id.length)) {
+      if (byte < digits.length) id += digits[byte];
+      if (id.length === 24) break;
+    }
+  }
+  return id;
 }
 
 /** How long Edit details waits for the page to say whether a new title was saved. */

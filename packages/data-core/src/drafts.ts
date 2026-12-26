@@ -99,8 +99,17 @@ export function draftText(value: unknown): string {
 }
 
 /** A new draft id: twelve random base-36 characters. */
-export function newDraftId(bytes: Uint8Array = crypto.getRandomValues(new Uint8Array(12))): string {
-  return [...bytes].map((byte) => (byte % 36).toString(36)).join('');
+export function newDraftId(bytes?: Uint8Array): string {
+  // A supplied fixture is deterministic, including bytes outside the sampling range.
+  if (bytes) return [...bytes].map(byte => (byte % 36).toString(36)).join('');
+  const digits = '0123456789abcdefghijklmnopqrstuvwxyz'.repeat(7);
+  let id = '';
+  while (id.length < 12) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(12 - id.length))) {
+      if (byte < digits.length) id += digits[byte];
+    }
+  }
+  return id;
 }
 
 /** Plain code-unit order, the same everywhere. */
