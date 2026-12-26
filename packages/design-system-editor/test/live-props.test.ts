@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { controlFor, initialProps, liveScript, LivePropsLink, parseDefault } from '../src/lib/live-props.ts';
+import { controlFor, initialProps, liveScript, LivePropsLink, parseDefault, literalSelectOptions, literalSelectRead, literalSelectValue } from '../src/lib/live-props.ts';
 
 describe('controlFor', () => {
   it('maps declared types to controls', () => {
@@ -33,6 +33,37 @@ describe('initial props', () => {
       ]),
       { variant: 'ghost', tone: 'info', children: 'Label', title: 'Title' },
     );
+  });
+});
+
+describe('typed literal select values', () => {
+  it('keeps mixed literal prop types and an empty string distinct from an omitted optional prop', () => {
+    const control = controlFor({ name: 'variant', type: "1 | '1' | true | 'true' | '' | 'primary'" });
+    if (control?.kind !== 'select') assert.fail('expected selectable literals');
+    const choices = literalSelectOptions(control, true);
+    assert.equal(choices.length, 7);
+    assert.equal(new Set(choices.map((option) => option.value)).size, choices.length);
+    assert.equal(new Set(choices.map((option) => option.label)).size, choices.length);
+    assert.notEqual(literalSelectValue(control, ''), literalSelectValue(control, undefined));
+    for (const value of [1, '1', true, 'true', '', 'primary', undefined]) {
+      assert.strictEqual(literalSelectRead(control, literalSelectValue(control, value)), value);
+    }
+    assert.equal(literalSelectRead(control, 'unknown'), undefined);
+    assert.equal(literalSelectOptions(control, false).length, 6, 'required props have no omit option');
+    const frame = bootFrame(liveScript('DS', 'Button', { variant: 1 }, 'typed-1'));
+    for (const [rev, value] of ['1', true, 'true', ''].entries()) {
+      const decoded = literalSelectRead(control, literalSelectValue(control, value));
+      frame.deliver({ id: 'typed-1', openArtifactsProps: { variant: decoded }, rev: rev + 1 });
+    }
+    assert.deepEqual(frame.renders, [{ variant: 1 }, { variant: '1' }, { variant: true }, { variant: 'true' }, { variant: '' }]);
+  });
+
+  it('keeps ordinary variant labels and defaults unchanged', () => {
+    const control = controlFor({ name: 'size', type: "'sm' | 'md' | 'lg'" });
+    if (control?.kind !== 'select') assert.fail('expected selectable literals');
+    assert.deepEqual(literalSelectOptions(control, false).map((option) => option.label), ['sm', 'md', 'lg']);
+    const props = initialProps([{ name: 'size', type: "'sm' | 'md' | 'lg'", optional: false, defaultValue: "'md'" }]);
+    assert.equal(literalSelectRead(control, literalSelectValue(control, props.size)), 'md');
   });
 });
 

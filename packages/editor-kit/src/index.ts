@@ -28,5 +28,6 @@ export * from './file-drop.ts';
 export * from './right-drag-pan.ts';
 export * from './wheel-zoom.ts';
 export * from './design-systems.ts';
+export * from './system-choice.ts';
 export { createFollower, IDLE_FOLLOW, viewOf as followView, type Follower, type FollowCamera, type FollowHost, type FollowRect, type FollowState, type Heading } from './follow.ts';
 export { FOLD_OWNS_ESCAPE } from './toolbar-fold.ts';

@@ -17,6 +17,7 @@ npm run build                  # Full build: cli, support, editors, types, shell
 node scripts/build-skill.mjs   # The skill (skills/open-artifacts/) and its OMP rendering (plugins/omp/skills/)
 node scripts/build-plugins.mjs # Build unified skill + dist/plugins/<name>/ + marketplace manifests
 node scripts/preview-pr.mjs 12  # See pull request 12 running on localhost (CONTRIBUTING.md, See a pull request running)
+node scripts/preview-hub.mjs    # The same from a local page that lists the open pull requests (npm run previews)
 node scripts/build-action-matrix.mjs   # docs/references/mcp-action-matrix.md (--check: fail when stale, write nothing)
 node scripts/editor-typography.mjs --write   # the chrome typography table in docs/references/editor-typography-audit.md
 ```
@@ -153,14 +154,13 @@ daemon under test does not look for the command lines of Paseo and Orca, apps th
 offers or starts a session in one running on the machine (`hostProgram` in `packages/daemon/src/host-starters.ts`), nor does it fetch release notes from the web. A
 test that needs one gives the daemon a stand-in (`DaemonOptions.hostStarters`, or the variable pointed at a script).
 
-The Check workflow (`.github/workflows/ci.yml`) runs `npm ci`, `npm run build` and `npm run check` on Node 24 (the
-release workflows' version), on Ubuntu, for every pull request and every push to
-`main`. Check (Windows) (`.github/workflows/ci-windows.yml`) runs the same steps on Windows. It is a workflow of its
-own, with its own concurrency group, so a slow or stuck run there never keeps the next Check run waiting; a new push
-replaces its run in progress, and a run is stopped after 20 minutes. Its job checks out with LF line endings. Neither
-workflow runs the E2E suites on pull requests or pushes; they need Chrome. Linux Check offers the `visual_audit` manual input for just the visual audit suite. Run other suites yourself for the types a change touches. The Cloudflare
+The Linux job also reuses its built workspace output for a shadow hosted-release gate: install the locked Cloudflare tooling, audit both dependency trees, bundle the Worker, fingerprint the deployment inputs and exact checkout SHA, run Wrangler dry-run, and verify the same files. This step does not upload an artifact, create resources, or deploy. The production Workers Builds trigger and release-check gate remain unchanged.
+
+The Check workflows run four parallel exhaustive shards per OS on Node 24, with independent builds, the original `npm test` globs and native `--test-shard` before the globs; no tests removed. The first shard typechecks and Linux also performs the same hosted shadow validation and optional visual audit exactly once. All Linux shards install the Cloudflare dependencies before tests, matching production validation. The original `Node 24` / `Node 24 (Windows)` named aggregate gates fail unless their four jobs succeed. Local `npm run check` remains unchanged. Windows uses LF checkout, has its own concurrency group so a slow Windows run does not block Linux, cancels obsolete runs, and has a 20-minute timeout per shard. Neither workflow runs the full E2E suites automatically, which require Chrome. Run other suites yourself for the types a change touches. The Cloudflare
 suites also need `cd deploy/cloudflare && npm ci`; without it they skip, and `npm run e2e` lists them after its totals
 with the reason.
+
+Every CI shard emits `OA_TEST_TIMING` rows using the Node 24 native reporter; only relative test-file paths and durations are logged. To build a reviewed timing profile, first verify all four successful jobs for the same OS and exact SHA, download their complete logs, check out that SHA, then run `node scripts/test-shard-history.mjs linux <sha> <log1> <log2> <log3> <log4>` (or `win32`). It rejects missing and duplicate files. Commit the reviewed profile separately; no paid service, remote cache, or artifact upload. The planner uses longest predicted duration first; a new file gets a conservative 95th-percentile weight. Missing/malformed history, under 80% coverage, empty shards, or excessive argument length falls back to native sharding for every shard of that OS. Local `npm test` and required gates stay unchanged. Historical estimates are not proof of real speedup; compare all successful jobs on the same revision and measure the critical path including setup and queue.
 
 Cloudflare's Workers Builds also sets `CI=true`, and has no browser. A test that fails without Chrome when `CI` is set, so that it
 cannot go quiet in GitHub Actions, skips when `WORKERS_CI` is set too; otherwise it stops every production release
@@ -171,8 +171,11 @@ Check and Check (Windows) both passed for that exact commit. On a push to `main`
 Release marker. It runs only when the tests passed, and creates a ref named after the commit:
 `refs/release-checks/linux/<sha>` or `refs/release-checks/windows/<sha>`. The gate reads the two refs with
 `git ls-remote`, without a token. It also asks the GitHub API, which can confirm a pass or report a failure sooner, but
-the gate does not depend on it: without a token GitHub answers only 60 API requests an hour from one address, and
-Cloudflare's build machines share theirs with others. No proof by the deadline means no release.
+the gate does not depend on it when it cannot be read: without a token GitHub answers only 60 API requests an hour from one
+address, and Cloudflare's build machines share theirs with others. When the API observes an absent or pending run,
+markers alone are not accepted even after a later API error; the gate waits until the API confirms both workflows
+succeeded. If the API never reads absence or pending, both markers suffice (proving the commit passed once, not the
+latest rerun). No proof by the deadline means no release.
 
 - To see a commit's markers: `git ls-remote origin "refs/release-checks/*/<sha>"`.
 - The markers are not branches or tags. They start no workflow, and an ordinary clone or fetch does not bring them.
@@ -213,6 +216,15 @@ The unit tests pass on Windows, and a new test has to as well. What usually brea
   the runner's screen to 1920x1080 (`Set-DisplayResolution`). The desktop suite is not part of Check (Windows).
 - **The room in Node.** The room's SQLite file system uses POSIX paths, as in workerd. The product room host suite
   loads hosted code with POSIX path handling on every platform. The standalone room suite is skipped on Windows.
+- **A test file that passes and never exits.** Something it opened is still running, often a stream's heartbeat
+  whose client abort was lost. Under Node a `Request` made from another (`new Request(request, …)`) follows its signal
+  through a weak reference, so a request that nothing holds may be collected and the abort never reach a stream that
+  outlives the handler: hold the request for as long as the stream lives (the hub's `#stream`, the Worker fixture). It
+  happens only after a garbage collection, so it shows as an occasional timeout (seen on Windows' runners, #321).
+  `site.test.ts` runs the core suites through `child-suite.ts`: a file stopped at its 120 s limit fails with how many
+  of its tests passed, whether one was still running (`child-suite-reporter.ts`; the TAP writes a test only once it
+  has finished, so a file that is only slow would otherwise look like one that left something open), and the kinds of
+  Node's active resources still open in it at 90 s (`site-app-hooks.ts`).
 
 E2E tests copy built `artifact-types/` folders into isolated temporary directories outside the repo and drive them with Node's WebSocket client over Chrome DevTools Protocol (see `e2e/README.md`).
 

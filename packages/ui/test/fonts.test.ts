@@ -105,6 +105,21 @@ describe('font search', () => {
     assert.equal(normalizeFontName('  Ròboto_Slab!! '), 'roboto slab');
   });
 
+  it('searches and looks up names written in other scripts', () => {
+    const scripts = ['Noto Sans', '思源黑体', '思源宋体', 'Альфа Сериф', 'नोटो देवनागरी'].map(
+      (family, rank) => ({ family, rank, category: 'sans-serif' }) as unknown as GoogleFont,
+    );
+    const names = (query: string) => searchFonts(scripts, query).map((font) => font.family);
+    assert.deepEqual(names('思源黑体'), ['思源黑体']);
+    assert.deepEqual(names('思源'), ['思源黑体', '思源宋体']);
+    assert.deepEqual(names('未知'), []);
+    assert.deepEqual(names('альфа'), ['Альфа Сериф']);
+    assert.deepEqual(names('देवनागरी'), ['नोटो देवनागरी']);
+    assert.equal(findGoogleFont(scripts, '思源宋体')?.family, '思源宋体');
+    assert.equal(findGoogleFont(scripts, '未知'), undefined);
+    assert.equal(normalizeFontName('  Альфа_Сериф! '), 'альфа сериф');
+  });
+
   it('scores exact > prefix > word > substring > initials', () => {
     const scores = ['roboto', 'robo', 'mono', 'boto', 'pd'].map((q) => fontMatchScore(q === 'pd' ? 'Playfair Display' : q === 'mono' ? 'Roboto Mono' : 'Roboto', q));
     assert.deepEqual(scores, [100, 80, 60, 40, 30]);

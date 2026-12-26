@@ -77,6 +77,28 @@ you had to choose, say in one line what you chose and why.
    Fix what is visibly broken, in one pass, not a loop. Then tell the person in a line what you tried and what you
    could not.
 
+## Edit an existing Page incrementally
+
+- Read the current file manifest and only the relevant source files/regions (plus affected dependencies). Use stable
+  identifiers from the selection or comment; confirm the artifact, base hash and target before changing. Do not replace
+  all of index.html for a single text, color or component change. When using files publish, send only changed files,
+  use their exact if_match hashes and preserve unrelated bytes, data, comments, capabilities and history.
+- Explain the scope if shared styling, structure or JavaScript affects other regions. Never assume matching CSS
+  selector is unique. A local patch is not proof of a local rendered change; inspect and compare the same state.
+- The experimental #389 draft patch primitive is **not** a hosted MCP action or a replacement for publish. Only in a
+  separate authorized sandboxed preview may a supported, complete inert operation (leaf text/hex color on a stable
+  target) apply without reloading; reject unknown operations, scripts, ambiguous targets and stale versions.
+  The static preview host accepts only reviewed inert body fragments with explicit unique data-oa-edit-id targets; it refuses scripts, external assets, unsupported elements and ambiguous targets. It is not a live Page and is not wired to user or agent actions. Show applied/rejected/cancelled states. Draft confirmation/cancel must be explicit. Until a real draft capability is
+  advertised, do not call invented tools or claim hot updates: the existing Page publish/reload contract remains.
+- Document the actual scope and keep preview, committed version, history/Undo and user review distinct. Reuse
+  the domain-native actions for other artifact types. Measure first usable update and total completion separately;
+  preserve input, focus, scroll and reduced-motion behavior, report untested runtime/host cases.
+
+References: [Figma Make engineering](https://www.figma.com/blog/how-we-brought-code-to-the-figma-platform/),
+[Figma MCP selection context](https://developers.figma.com/docs/figma-mcp-server/trigger-specific-tools/),
+[Claude Artifacts](https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them),
+[Agentation AFS](https://www.agentation.com/schema). These support the workflow, not an assertion of identical implementation.
+
 ## Design it
 
 Nothing styles a page for you: what you leave undecided shows as a browser default. Before you write `index.html`,
@@ -102,8 +124,11 @@ Capabilities are never written in the page. You declare them with the `capabilit
 | `capabilities` | Means |
 | --- | --- |
 | left out | Keep the current declaration. |
-| `{}` | Declare none: the page keeps only `artifact` and `permissions`. |
+| `{}` | Declare none: the page keeps only `artifact` and `permissions`. People can still comment on it. |
 | `{"db": true, "assets": true}` | This is the whole set from now on (it replaces the previous one). |
+
+People can comment on every page: the Comments button is there without declaring anything. Declare `"comments": true`
+only when the page's own script uses the threads, and `"comments": false` only when the person wants no comments.
 
 A value is `true` or an object of options. Open views reload with the new set. The declaration lives in the
 artifact's record and its `.artifact.json`; a page cannot change it, not even by replacing its own `index.html`.
@@ -166,7 +191,7 @@ What each capability does here, and what does not work on this computer, is in
 - `<root>/db/`: the page's database (`db`), one JSON file per document. Read and write it with `ArtifactData`, or
   from the page; do not edit it by hand while the page is open.
 - `<root>/_blobs/`: files people upload through `assets`.
-- `<root>/comments.json`: comment threads (`comments`); answer them with `ArtifactComments`.
+- `<root>/comments.json`: the comment threads people leave on the page; answer them with `ArtifactComments`.
 - `.artifact.json`, names starting with `.` or `_`, `db/`, `history/` and `comments.json` belong to Open Artifacts:
   never write them yourself.
 - `<root>/history/`: on this computer, each `Artifact publish` keeps a version of the page's files (never `db/`).
@@ -178,7 +203,7 @@ What each capability does here, and what does not work on this computer, is in
 
 - Do not use Alt+I as a shortcut of the page: it is reserved on every page (it turns on inspect mode, which shows the
   person each element's name, size and distances), and outside a text field the page never receives it. Alt+C is
-  reserved the same way when the page declares `comments`. While the person inspects, G and Esc outside a text field
+  reserved the same way (comment mode) unless the page declares `comments: false`. While the person inspects, G and Esc outside a text field
   are taken too; a page that handles Esc itself calls `preventDefault()`.
 - One self-contained document. Inline your CSS and scripts, or put them in files beside it. Scripts and fonts from a
   CDN may not load: the page runs on its own origin, a site that hosts it loads them only from the CDNs its operator

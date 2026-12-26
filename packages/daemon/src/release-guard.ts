@@ -9,8 +9,10 @@
  *
  * Pages: the Library's `ArtifactView`, the Shell boot and the Type API's `artifact` answer carry the same state
  * ({@link releaseView}: `read_only`, `type_release`, `type_version`). The Shell shows a line saying how to update; the
- * built-in type server asks the daemon at each open and serves such an artifact with every role turned `viewer`, the
- * role a share-link viewer has, so its page routes and sockets refuse writes as they do a viewer's.
+ * built-in type server asks the daemon at each open, and again before each design system write (#73), and serves such
+ * an artifact with every role turned `viewer`, the role a share-link viewer has, so its page routes and sockets refuse
+ * writes as they do a viewer's. An answer older than the newest applied is dropped, and a design system write that the
+ * daemon cannot answer for is refused (`503 unavailable`, retryable) rather than let through (#381).
  *
  * Comments are not guarded: `ArtifactComments` (read, reply, resolve, reopen) stays allowed on such an artifact. The
  * comment format is the platform's, not the type's: `comments.json`, kept by `@openartifactsai/server-sdk`'s

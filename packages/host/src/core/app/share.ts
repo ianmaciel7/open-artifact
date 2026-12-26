@@ -10,7 +10,7 @@
  * computer (the Link token's agent principal) as who acted.
  */
 
-import type { CloudMember, GeneralAccess, ShareCloudView, ShareGuest, ShareRequest, ShareRole, ShareView } from '@openartifactsai/protocol';
+import type { CloudAgentAccess, CloudMember, GeneralAccess, ShareCloudView, ShareGuest, ShareRequest, ShareRole, ShareView } from '@openartifactsai/protocol';
 import { shellPath } from '@openartifactsai/protocol';
 import { principalRef, refKey, type CachedAccess } from '../authz/access.ts';
 import { capRole, peopleKindOf, peopleKindOn, roleAtLeast } from '../authz/roles.ts';
@@ -27,6 +27,7 @@ import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import type { AppCtx, AppServices } from './services.ts';
 import { personOf, reach } from './views.ts';
 import { folderLinkVisit } from './folder-share.ts';
+import { MCP_PATH } from '../mcp/config.ts';
 
 /** The link roles, most powerful first. */
 export const SHARE_ROLES: readonly ShareRole[] = ['editor', 'commenter', 'viewer'];
@@ -158,6 +159,43 @@ export function memberOf(grant: Pick<GrantRecord, 'subjectKind' | 'subject' | 'r
   }
 }
 
+/** Most agent apps one share view lists. */
+const AGENTS_SHOWN = 30;
+
+/**
+ * The agent apps that reach `artifact` as its owner: the owner's OAuth connections to this host's MCP endpoint that are
+ * still in use (not revoked, and their refresh not run out; one whose access token ran out comes back by itself, so it
+ * counts), one entry for each app, with its `@names` in the artifact's directed chat. Never a token or a grant id.
+ */
+async function agentsOf(ctx: ShareCtx, artifact: ArtifactRow): Promise<CloudAgentAccess[]> {
+  const now = ctx.now().toISOString();
+  const driver = ctx.catalog.driver;
+  const apps = await driver.all<{ client_id: string; label: string; since: string; n: number }>(
+    `SELECT g.client_id, COALESCE(MAX(c.name), 'Connected app') AS label, MIN(t.created_at) AS since, COUNT(*) AS n
+       FROM oauth_grants g JOIN agent_tokens t ON t.id = g.token_id LEFT JOIN oauth_clients c ON c.id = g.client_id
+      WHERE g.user_id = ? AND t.user_id = ? AND g.resource = ? AND t.revoked_at IS NULL
+        AND (t.access_expires_at > ? OR t.refresh_expires_at IS NULL OR t.refresh_expires_at > ?)
+      GROUP BY g.client_id ORDER BY label, g.client_id LIMIT ${AGENTS_SHOWN}`,
+    [artifact.ownerUser, artifact.ownerUser, ctx.config.appOrigin + MCP_PATH, now, now],
+  );
+  if (!apps.length) return [];
+  const named = await driver.all<{ client_id: string; alias: string }>(
+    "SELECT client_id, alias FROM artifact_chat_members WHERE artifact_id = ? AND client_id <> '' AND disabled_at IS NULL ORDER BY alias",
+    [artifact.id],
+  );
+  return Promise.all(apps.map(async (app) => {
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(['share-agent', app.client_id]))));
+    const aliases = [...new Set(named.filter((m) => m.client_id === app.client_id).map((m) => m.alias))];
+    return {
+      id: Array.from(hash.slice(0, 8), (n) => n.toString(16).padStart(2, '0')).join(''),
+      label: app.label,
+      since: app.since,
+      connections: Number(app.n),
+      ...(aliases.length ? { aliases } : {}),
+    };
+  }));
+}
+
 /**
  * The share view as this viewer may see it. A manager sees every link (made on first look); anyone else sees the
  * address of a link only while it works and only up to their own role, so nobody can hand out more than they have.
@@ -218,6 +256,8 @@ export async function shareViewOf(ctx: ShareCtx, artifact: ArtifactRow, viewer: 
       ...(owner?.avatar ? { avatar: owner.avatar } : {}),
     },
     members,
+    // The connections are the owner's own: nobody else is told which apps the owner uses.
+    ...(viewer.role === 'owner' ? { agents: await agentsOf(ctx, artifact) } : {}),
     canManage: manager,
     settings: { ...artifact.settings },
   };

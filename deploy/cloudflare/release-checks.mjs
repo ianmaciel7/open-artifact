@@ -6,8 +6,10 @@
 // address, and build machines share addresses, so it often answers nothing but 403.
 // Git reads are not API requests. GitHub limits anonymous ones too, without saying at what number.
 //
-// The rules: a "no" from either source ends the release at once; a "yes" for both workflows from either source passes;
-// a missing marker or a source that cannot be read is not an answer, and the gate asks again until its deadline.
+// The rules: a "no" from either source ends the release at once; a complete "yes" from the GitHub API passes; if the API
+// observes an absent or pending run, markers alone are not accepted (even after a later API error) until the API confirms
+// success; if the API never observes absence or pending, both markers pass as a fallback. A missing marker or unreadable
+// source is not an answer, and the gate asks again until its deadline.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
@@ -60,25 +62,35 @@ export async function listMarkers({ url, sha, timeout }) {
 }
 
 /** Check the latest push run of each required workflow for the exact commit being deployed. */
-export async function releaseCheckState(github, repo, sha) {
+export async function releaseCheckState(github, repo, sha, { onIncomplete } = {}) {
   requireSha(sha);
   const query = new URLSearchParams({ head_sha: sha, event: 'push', branch: 'main', per_page: '1' });
   const answers = await Promise.allSettled(workflows.map(async file => {
     const body = await github('/repos/' + repo + '/actions/workflows/' + file + '/runs?' + query);
     if (!Array.isArray(body?.workflow_runs)) throw new Unreadable('no workflow result from ' + file);
     const [run] = body.workflow_runs;
-    if (!run) return false;
+    if (!run) {
+      onIncomplete?.('absent');
+      return false;
+    }
     if (run.head_sha !== sha || run.head_branch !== 'main' || run.event !== 'push') {
       throw new Error('Workflow ' + file + ' did not identify the exact main commit.');
     }
-    if (run.status !== 'completed') return false;
+    if (run.status !== 'completed') {
+      onIncomplete?.('pending');
+      return false;
+    }
     if (run.conclusion !== 'success') throw new Error('Required workflow ' + file + ' ended with ' + run.conclusion + '.');
     return true;
   }));
   // A refusal counts even when the other lookup could not be read.
   const errors = answers.filter(({ status }) => status === 'rejected').map(({ reason }) => reason);
-  const error = errors.find(reason => !(reason instanceof Unreadable)) ?? errors[0];
-  if (error) throw error;
+  const refusal = errors.find(reason => !(reason instanceof Unreadable));
+  if (refusal) throw refusal;
+  if (errors.length) {
+    const waits = errors.map(reason => reason.wait).filter(wait => typeof wait === 'number' && Number.isFinite(wait));
+    throw new Unreadable(errors.map(reason => reason.message).join('; '), waits.length ? Math.max(...waits) : null);
+  }
   return answers.every(({ value }) => value);
 }
 
@@ -105,13 +117,35 @@ export function releaseDeadline(checkedOutAt, now) {
   return age >= 0 && age < BUILD_LIMIT ? checkedOutAt + WAIT_UNTIL : now + WAIT_UNKNOWN_START;
 }
 
+/** Parses a non-negative integer header safely, or returns null when absent or malformed. */
+function headerNumber(headers, name) {
+  const raw = headers.get(name);
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  if (!/^\d{1,16}$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
 /** How long GitHub asks to wait before the next request, or null when it does not say. */
 function requestedWait(headers, now) {
-  const after = headers.get('retry-after');
-  if (after !== null && /^\d+$/.test(after.trim())) return Number(after) * 1000;
-  const reset = headers.get('x-ratelimit-reset');
-  if (headers.get('x-ratelimit-remaining') === '0' && /^\d+$/.test(reset ?? '')) return Math.max(0, Number(reset) * 1000 - now) + 1000;
-  return null;
+  const after = headerNumber(headers, 'retry-after');
+  const reset = headerNumber(headers, 'x-ratelimit-reset');
+  const remaining = headerNumber(headers, 'x-ratelimit-remaining');
+  const hints = [];
+  if (after !== null && after <= Number.MAX_SAFE_INTEGER / 1000) hints.push(after * 1000);
+  if (remaining === 0 && reset !== null && reset <= (Number.MAX_SAFE_INTEGER - 1000) / 1000) hints.push(Math.max(0, reset * 1000 - now) + 1000);
+  return hints.length ? Math.max(...hints) : null;
+}
+
+/** Safe allowlisted numeric rate-limit metadata for diagnostics. */
+function rateLimitHints(headers) {
+  const hints = ['x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-used', 'x-ratelimit-reset', 'retry-after']
+    .flatMap(name => {
+      const n = headerNumber(headers, name);
+      return n === null ? [] : [name + '=' + n];
+    });
+  return hints.length ? ' [' + hints.join(', ') + ']' : '';
 }
 
 /** Asks the public GitHub API once, without a token. Returns its answer, or throws `Unreadable`. */
@@ -124,11 +158,11 @@ function githubReader({ fetch, now }) {
         signal: AbortSignal.timeout(LAST_REQUEST_TIMEOUT),
       });
       if (response.ok) return await response.json();
-    } catch (error) {
-      throw new Unreadable(error.message);
+    } catch {
+      throw new Unreadable('transport or JSON failure');
     }
-    const spent = response.headers.get('x-ratelimit-remaining') === '0' ? ', this address used up its hourly requests' : '';
-    throw new Unreadable('HTTP ' + response.status + spent, requestedWait(response.headers, now()));
+    const spent = headerNumber(response.headers, 'x-ratelimit-remaining') === 0 ? ', this address used up its hourly requests' : '';
+    throw new Unreadable('HTTP ' + response.status + spent + rateLimitHints(response.headers), requestedWait(response.headers, now()));
   };
 }
 
@@ -144,7 +178,9 @@ export async function waitForReleaseChecks({ repo, sha, deadline, list = listMar
   const until = Math.max(deadline, now() + REQUEST_TIMEOUT);
   const github = githubReader({ fetch, now });
   let askApiAt = now();
+  let retryApiAfter = 0;
   let api = 'not asked';
+  let apiSawIncomplete = false;
   let said;
 
   // Both return true for a yes, and throw only to refuse. Otherwise the text says what is known so far.
@@ -153,7 +189,7 @@ export async function waitForReleaseChecks({ repo, sha, deadline, list = listMar
     try {
       const timeout = Math.max(LAST_REQUEST_TIMEOUT, Math.min(REQUEST_TIMEOUT, until - now()));
       const missing = missingMarkers(await list({ url: 'https://github.com/' + repo, sha, timeout }), sha);
-      markers = 'missing ' + missing.join(' and ');
+      markers = missing.length ? 'missing ' + missing.join(' and ') : 'present (waiting for GitHub API confirmation)';
       return missing.length === 0;
     } catch (error) {
       if (!(error instanceof Unreadable)) throw error;
@@ -161,25 +197,37 @@ export async function waitForReleaseChecks({ repo, sha, deadline, list = listMar
       return false;
     }
   };
-  const apiPasses = async () => {
-    if (now() < askApiAt) return false;
-    askApiAt = now() + API_INTERVAL;
+  const apiPasses = async finalLook => {
+    const current = now();
+    if (current < (finalLook ? retryApiAfter : askApiAt)) return false;
+    askApiAt = current + API_INTERVAL;
     try {
-      if (await releaseCheckState(github, repo, sha)) return true;
+      const passed = await releaseCheckState(github, repo, sha, {
+        onIncomplete: () => {
+          apiSawIncomplete = true;
+        },
+      });
+      if (passed) return true;
+      apiSawIncomplete = true;
       api = 'not finished';
     } catch (error) {
       if (!(error instanceof Unreadable)) throw error;
-      api = 'could not be read (' + error.message + ')';
-      askApiAt = now() + Math.max(API_INTERVAL, error.wait ?? 0);
+      api = apiSawIncomplete
+        ? 'not finished; latest lookup could not be read (' + error.message + ')'
+        : 'could not be read (' + error.message + ')';
+      const wait = error.wait ?? 0;
+      askApiAt = current + Math.max(API_INTERVAL, wait);
+      if (wait > 0) retryApiAfter = Math.max(retryApiAfter, current + wait);
     }
     return false;
   };
 
   log('Waiting at most ' + Math.round((until - now()) / 1000) + ' s for the push checks of ' + sha + '.');
   for (;;) {
-    const [byMarkers, byApi] = await Promise.all([markersPass(), apiPasses()]);
-    if (byMarkers) return 'release markers';
+    const finalLook = deadline - now() <= 0;
+    const [byMarkers, byApi] = await Promise.all([markersPass(), apiPasses(finalLook)]);
     if (byApi) return 'GitHub API';
+    if (byMarkers && !apiSawIncomplete) return 'release markers';
     const known = 'release markers: ' + markers + '; GitHub API: ' + api;
     if (known !== said) log('Not yet. ' + (said = known) + '.');
     const left = deadline - now();

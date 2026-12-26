@@ -80,6 +80,8 @@ async function gate({ markers = () => '', api = () => spent, minutes = 10 }) {
         seen.apiCalls.push(elapsed());
         const reply = api(seen.apiCalls.length, elapsed(), time);
         if (reply instanceof Error) throw reply;
+        if (reply === null) return Response.json({ workflow_runs: [] });
+        if (Array.isArray(reply.workflow_runs)) return Response.json(reply);
         if (typeof reply.http === 'number') return new Response('{}', { status: reply.http, headers: reply.headers });
         return Response.json({ workflow_runs: [reply] });
       },
@@ -238,4 +240,139 @@ test('the wait is counted from the start of the build, which Cloudflare ends at 
   for (const reached of [2, 8, 12, 17]) assert.equal(releaseDeadline(start, start + reached * MINUTE), start + 17.5 * MINUTE);
   // A checkout time that cannot be this build's.
   for (const wrong of [-5, 25, 60 * 24]) assert.equal(releaseDeadline(start, start + wrong * MINUTE), start + (wrong + 8) * MINUTE);
+});
+
+test('does not accept markers when the API observes absence or pending, even after a later 403', async () => {
+  const queued = { ...valid, status: 'queued', conclusion: null };
+  // 1. Both markers + API returns empty workflow_runs: [] (absence).
+  const absent = await gate({ markers: () => both, api: () => null });
+  assert.equal(absent.source, null);
+  assert.equal(absent.minutes, 10);
+  assert.match(absent.error.message, /waiting for GitHub API confirmation.*GitHub API: not finished/);
+
+  // 2. Both markers + API returns in_progress or queued (pending).
+  for (const run of [pending, queued]) {
+    const seen = await gate({ markers: () => both, api: () => run });
+    assert.equal(seen.source, null);
+    assert.equal(seen.minutes, 10);
+    assert.match(seen.error.message, /GitHub API: not finished/);
+  }
+
+  // 3. Both markers + one workflow valid and the other absent.
+  const partialAbsent = await gate({ markers: () => both, api: call => (call % 2 ? valid : null) });
+  assert.equal(partialAbsent.source, null);
+  assert.equal(partialAbsent.minutes, 10);
+
+  // 4. Both markers + one workflow unreadable (403) and the other absent or pending.
+  for (const incomplete of [null, pending]) {
+    const mixed = await gate({ markers: () => both, api: call => (call % 2 ? spent : incomplete) });
+    assert.equal(mixed.source, null);
+    assert.equal(mixed.minutes, 10);
+    assert.match(mixed.error.message, /not finished; latest lookup could not be read/);
+  }
+
+  // 5. Both markers + API observes absence, then returns 403 forever: observation is preserved.
+  const absentThen403 = await gate({ markers: () => both, api: call => (call <= 2 ? null : spent) });
+  assert.equal(absentThen403.source, null);
+  assert.equal(absentThen403.minutes, 10);
+  assert.match(absentThen403.error.message, /not finished; latest lookup could not be read \(.*HTTP 403/);
+
+  // 6. Both markers + API observes pending, then returns 403 forever: observation is preserved.
+  const pendingThen403 = await gate({ markers: () => both, api: call => (call <= 2 ? pending : spent) });
+  assert.equal(pendingThen403.source, null);
+  assert.equal(pendingThen403.minutes, 10);
+  assert.match(pendingThen403.error.message, /not finished; latest lookup could not be read \(.*HTTP 403/);
+
+  // 7. Both markers + API observes pending, then 403, then green: releases via GitHub API.
+  const pending403Green = await gate({
+    markers: () => both,
+    api: call => (call <= 2 ? pending : call <= 4 ? spent : valid),
+  });
+  assert.equal(pending403Green.error, null);
+  assert.equal(pending403Green.source, 'GitHub API');
+
+  // 8. Both markers + API observes absence, then failure: refuses immediately on failure.
+  const absentThenFail = await gate({
+    markers: () => both,
+    api: call => (call <= 2 ? null : { ...valid, conclusion: 'failure' }),
+  });
+  assert.equal(absentThenFail.source, null);
+  assert.match(absentThenFail.error.message, /ended with failure/);
+  assert.ok(absentThenFail.minutes < 2);
+
+  // 9. Markers appear after API observed pending (before next API poll): waits for API green.
+  const markersAppear = await gate({
+    markers: minutes => (minutes < 0.3 ? '' : both),
+    api: (_, minutes) => (minutes < 1 ? pending : valid),
+  });
+  assert.equal(markersAppear.error, null);
+  assert.equal(markersAppear.source, 'GitHub API');
+  assert.ok(markersAppear.minutes >= 1);
+
+  // 10. Both sources green prefers GitHub API; one valid + one 403 (never absent/pending) falls back to markers.
+  const bothGreen = await gate({ markers: () => both, api: () => valid });
+  assert.deepEqual([bothGreen.error, bothGreen.source, bothGreen.minutes], [null, 'GitHub API', 0]);
+  const oneValidOne403 = await gate({ markers: () => both, api: call => (call === 1 ? valid : spent) });
+  assert.deepEqual([oneValidOne403.error, oneValidOne403.source, oneValidOne403.minutes], [null, 'release markers', 0]);
+});
+
+test('preserves the longest wait when both API lookups fail in either order', async () => {
+  for (const first503 of [true, false]) {
+    const seen = await gate({
+      minutes: 61 / 60,
+      api: (call, _, time) => {
+        const isFirst = call === 1;
+        const use503 = first503 ? isFirst : !isFirst;
+        if (use503) return { http: 503 };
+        return { http: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(time / 1000 + 300) } };
+      },
+    });
+    assert.equal(seen.source, null);
+    assert.equal(seen.apiCalls.length, 2, seen.apiCalls.join());
+    assert.match(seen.error.message, /HTTP 503/);
+    assert.match(seen.error.message, /HTTP 403/);
+    assert.match(seen.error.message, /x-ratelimit-remaining=0/);
+  }
+});
+
+test('takes the longer of retry-after and reset, ignores malformed headers, and sanitizes transport errors', async () => {
+  const bothHeaders = await gate({
+    minutes: 2,
+    api: (call, _, time) => (call <= 2
+      ? { http: 403, headers: { 'retry-after': '10', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(time / 1000 + 180) } }
+      : valid),
+  });
+  assert.equal(bothHeaders.source, null);
+  assert.equal(bothHeaders.apiCalls.length, 2);
+  assert.match(bothHeaders.error.message, /retry-after=10/);
+
+  const malformed = await gate({
+    minutes: 1,
+    api: () => ({ http: 429, headers: { 'retry-after': 'not-a-number', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '99999999999999999999' } }),
+  });
+  assert.equal(malformed.apiCalls.length, 4);
+
+  const rawLeak = await gate({
+    minutes: 0.5,
+    api: () => new Error('secret-token-value'),
+  });
+  assert.doesNotMatch(rawLeak.error.message, /secret-token-value/);
+  assert.match(rawLeak.error.message, /transport or JSON failure/);
+});
+
+test('checks the API once more at the deadline unless GitHub asked to wait longer', async () => {
+  const lateGreen = await gate({
+    minutes: 100 / 60,
+    api: (_, minutes) => (minutes < 91 / 60 ? pending : valid),
+  });
+  assert.equal(lateGreen.error, null);
+  assert.equal(lateGreen.source, 'GitHub API');
+  assert.ok(lateGreen.apiCalls.at(-1) >= 100 / 60 - 1e-6);
+
+  const respectWait = await gate({
+    minutes: 100 / 60,
+    api: call => (call <= 2 ? pending : { http: 429, headers: { 'retry-after': '120' } }),
+  });
+  assert.equal(respectWait.source, null);
+  assert.equal(respectWait.apiCalls.length, 4);
 });

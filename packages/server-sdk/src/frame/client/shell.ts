@@ -85,6 +85,9 @@ type Any = any;
   let pageWin: Window | null = null;
   let contentOrigin = '';
   let ver = '';
+  let draftPick: { base: string; broker: number; frame: HTMLIFrameElement } | null = null;
+  let draftPreview: { dispose(): void } | null = null;
+  let draftPending: { nonce: string; dispose(): void } | null = null;
   /** The broker generation: a call stamped with another is refused. */
   let gen = 1;
   let ready = false;
@@ -201,6 +204,7 @@ type Any = any;
       toPage({ __frame_room_ev: true, kind: 'peers', peers });
     } else if (m.t === 'files') {
       if (m.from === client) {
+        if (m.ver !== ver) closeElementDraft();
         ver = m.ver;
         return;
       }
@@ -219,12 +223,18 @@ type Any = any;
    * on its own `files` event).
    */
   async function rewired(m: Extract<FrameEvent, { t: 'rewired' }>): Promise<void> {
+    closeElementDraft();
     gen = m.brokerGen;
     dropSamples();
     toPage({ __frame_cap_rewired: true, caps: m.caps.map((c) => (c === 'artifact' ? 'self' : c)).concat(m.caps.includes('artifact') ? ['artifact'] : []), brokerGen: gen });
     try {
       const r = await fetch(api('session'), { credentials: 'same-origin' });
-      if (r.ok) session = (await r.json()) as FrameSession;
+      if (r.ok) {
+        const next = (await r.json()) as FrameSession;
+        const switched = !!session?.comments?.available !== !!next.comments?.available;
+        session = next;
+        if (switched) commentsSwitched();
+      }
     } catch {
       // keep the old one
     }
@@ -331,6 +341,7 @@ type Any = any;
    * scrolled boxes, focus, selection; then the input that comes meanwhile), for at most {@link RELOAD_CAPTURE_MS}.
    */
   function reloadPage(nextVer: string): void {
+    closeElementDraft();
     if (!frame) return;
     ver = nextVer;
     const n = ++reloads;
@@ -529,7 +540,7 @@ type Any = any;
     }
     if (m.__frame_comments_request === true) return commentsRequest(m);
     if (m.__open_artifacts_comments_placed === true) {
-      if (session?.grants.includes('comments')) onPlaced(m.map);
+      if (session?.comments?.available) onPlaced(m.map);
       return;
     }
     if (m.__frame_escape === true) return onEscape();
@@ -603,8 +614,9 @@ type Any = any;
   }
   function toggleCommentsByKey(fromPage: boolean): void {
     if (!session?.comments?.available && !devShown()) return;
-    // A page without comments of its own has the Dev panel's.
-    const own = !!session?.comments?.available;
+    // The Dev panel's owner keeps the key for the panel's comments, unless the page declares `comments` of its own (or
+    // comment mode is on, which the key then leaves).
+    const own = !!session?.comments?.available && (comments.on || !devShown() || session.grants.includes('comments'));
     const on = own ? !comments.on : !notes.on;
     if (own) setMode(on);
     else setNoting(on);
@@ -672,6 +684,11 @@ type Any = any;
     // Usage telemetry the type pages send on their own: nothing to report it to locally, so it is dropped quietly.
     if (capName === 'analytics') return reply({ result: null });
     if (session && !session.grants.includes(capName) && !(capName in session.stubs)) {
+      // The person's click in comment mode, on a page that declares no `comments`: the runtime names the element and
+      // this shell's composer opens there. Only that, and only while the person has the mode on.
+      if (capName === 'comments' && m.method === 'compose' && a.click === true && comments.on && session.comments?.available) {
+        return reply({ result: commentsUi('compose', { anchor: a.anchor, at: a.at, label: a.label, detail: a.detail, click: true }) });
+      }
       return reply({ error: { code: 'not_granted', message: `${capName}: ${UNDECLARED_MESSAGE}` } });
     }
     // A stubbed `sample` goes the usual way below, to its one error.
@@ -1679,6 +1696,8 @@ type Any = any;
     threads: [] as PageThread[],
     /** The threads were listed at least once. */
     listed: false,
+    /** Bumped on every capability switch and thread-list fetch so stale responses are dropped. */
+    refreshSeq: 0,
     /** The page registered custom anchors (`customAnchors`). */
     custom: false,
     /** …and wants its pins drawn outside comment mode too (`pinsOutsideMode`). */
@@ -1755,9 +1774,38 @@ type Any = any;
     toPage({ __frame_comments: true, offered: available, available, showsList: available, on: comments.on, listOpen: comments.listOpen, count: comments.count });
   }
 
+  /**
+   * The artifact's Comments were turned off, or on again, while it is open here. Off: comment mode, the list and the
+   * card end, so the page has its clicks back, and nothing read before is kept (the threads first: closing a card hands
+   * the page the pins again). On: the threads are read.
+   */
+  function commentsSwitched(): void {
+    comments.refreshSeq += 1;
+    const available = !!session?.comments?.available;
+    if (!available) {
+      comments.threads = [];
+      comments.listed = false;
+      comments.count = 0;
+      setMode(false);
+      setList(false);
+      closeCard();
+      moves.clear();
+      setPlaced({});
+      views?.setThreads([]);
+      pushThreads();
+    }
+    // The views' own Comments button, where no bar has one.
+    if (views) $('comments-ui').hidden = !available;
+    else if (available && !outer) ui();
+    sendCommentsState();
+    sendReport();
+    if (available) void refreshThreads();
+  }
+
   function setMode(on: boolean): void {
-    if (!session?.comments?.available) return;
     on = !!on;
+    // Always off when asked: a page must not stay in a mode nobody can leave.
+    if (on && !session?.comments?.available) return;
     if (on === comments.on) return;
     // One of the two takes the page's clicks at a time.
     if (on) {
@@ -1777,7 +1825,7 @@ type Any = any;
   }
 
   function setList(open: boolean): void {
-    if (comments.listOpen === !!open) return;
+    if (comments.listOpen === !!open || (open && !session?.comments?.available)) return;
     const views = open ? needUi() : ui();
     if (open && !views) return;
     comments.listOpen = !!open;
@@ -1819,14 +1867,18 @@ type Any = any;
 
   async function refreshThreads(): Promise<void> {
     if (!session?.comments?.available) return;
+    const seq = ++comments.refreshSeq;
+    let nextThreads: PageThread[];
     try {
       const r = await cap('comments', 'list', { all: true }, true);
-      comments.threads = r.threads || [];
-      comments.listed = true;
+      // Stale (superseded by a newer read or capability switch) or turned off while the list was on its way.
+      if (seq !== comments.refreshSeq || !session?.comments?.available) return;
+      nextThreads = r.threads || [];
     } catch {
       return;
     }
-    
+    comments.threads = nextThreads;
+    comments.listed = true;
     setCount(comments.threads.reduce((n, t) => (t.resolved ? n : n + (t.messages?.length || 0)), 0));
     if (comments.threads.length) ui()?.setThreads(comments.threads);
     else views?.setThreads(comments.threads);
@@ -1927,6 +1979,12 @@ type Any = any;
   /** A comment for the agent: a page that takes it itself (onSendToAgent) says so; otherwise the server wakes the agent. */
   /** `own`: from the shell's comments UI (see {@link cap}); a page's call returns what the page may see. */
   async function sendToAgent(a: Record<string, unknown>, own = false): Promise<unknown> {
+    // A page that declares no `comments` has no listener to ask, and is not shown what the person wrote.
+    if (!session?.grants.includes('comments')) {
+      const out = await cap('comments', 'sendToAgent', a, own);
+      void refreshThreads();
+      return out;
+    }
     const ticket = randomId(10);
     const asked = new Promise<Any>((resolve) => {
       let timer = setTimeout(() => {
@@ -2088,13 +2146,17 @@ type Any = any;
   ];
   /** How a point of the plan stands: its mark and its word. */
   const DEV_PLAN: Record<DevPlanState, { word: string; icon: string }> = {
-    confirmado: { word: 'Confirmado', icon: DEV_ICONS.ok },
+    confirmado: { word: 'Feito', icon: DEV_ICONS.ok },
     execucao: { word: 'Em execução', icon: DEV_ICONS.doing },
     duvida: { word: 'Dúvida', icon: DEV_ICONS.doubt },
     planejado: { word: 'Planejado', icon: DEV_ICONS.planned },
   };
   /** The point of the plan that holds the questions (the server's name for it, dev.ts). */
   const DEV_PLAN_ASKS = 'perguntas';
+  /** Work marked done is not a verification or approval; an empty question queue is only that. */
+  function devPlanWord(node: DevPlanNode): string {
+    return node.key === DEV_PLAN_ASKS && node.state === 'confirmado' ? 'Sem perguntas pendentes' : DEV_PLAN[node.state].word;
+  }
   /** The agent's work by status: in the order it is stacked, and that of the board's columns; and how many cards of each show before "Ver mais". */
   const DEV_GROUPS: readonly (readonly [DevCardStatus, string])[] = [
     ['voce', 'Esperando você'],
@@ -2502,7 +2564,13 @@ type Any = any;
     comment.title = 'Clique no lugar da página e escreva ali';
     comment.addEventListener('click', () => (notes.on ? escapeNotes() : setNoting(true)));
     dev.comment = comment;
-    head.append(title, comment, away, close);
+    const draft = devEl('button', 'dev-comment', 'Prévia de edição') as HTMLButtonElement;
+    draft.id = 'devDraft';
+    draft.type = 'button';
+    draft.title = 'Selecione um elemento para experimentar texto e cor sem gravar a página';
+    draft.hidden = !localElementDraft();
+    draft.addEventListener('click', beginElementDraft);
+    head.append(title, comment, draft, away, close);
     const tabs = devEl('div', 'dev-tabs');
     tabs.setAttribute('role', 'tablist');
     tabs.setAttribute('aria-label', 'Partes do painel Dev');
@@ -2686,6 +2754,9 @@ type Any = any;
 
   /** Shows or hides the button as the session says; a panel left open closes when the session takes it away. */
   function syncDev(): void {
+    if (!localElementDraft()) closeElementDraft();
+    const draft = document.getElementById('devDraft') ?? dev.win?.document.getElementById('devDraft');
+    if (draft) draft.hidden = !localElementDraft();
     if (!devShown()) {
       for (const id of [...dev.waiting.keys()]) dropDevWait(id);
       dev.kept.clear();
@@ -2762,6 +2833,7 @@ type Any = any;
    * Shell is asked to take the focus (`dev_refocus`).
    */
   function closeDev(refocus: boolean): void {
+    closeElementDraft();
     if (!dev.open || !dev.panel || !dev.button) return;
     if (dev.tick !== null) clearInterval(dev.tick);
     dev.tick = null;
@@ -2852,6 +2924,7 @@ type Any = any;
    * beside the page. Closed by the person, the panel comes back where it was ({@link dockDev}).
    */
   function openDevWindow(pointer: boolean): void {
+    closeElementDraft();
     if (!dev.open || !dev.panel || !devShown()) return;
     if (dev.win) return frontDev();
     let win: Window | null = null;
@@ -3617,7 +3690,7 @@ type Any = any;
         if (node !== folded[0]) continue;
         const more = devKeep(devEl('button', 'dev-more', `Ver mais (${folded.length})`) as HTMLButtonElement, 'more:feito');
         more.type = 'button';
-        more.setAttribute('aria-label', `Ver mais de Confirmado: ${folded.length}`);
+        more.setAttribute('aria-label', `Ver mais de Feito: ${folded.length}`);
         more.addEventListener('click', () => {
           dev.more.add('feito');
           drawDevPlan();
@@ -3631,7 +3704,7 @@ type Any = any;
       const button = devKeep(devEl('button', 'dev-node') as HTMLButtonElement, `node:${node.key}`);
       button.type = 'button';
       const text = devEl('span', 'dev-node-text');
-      text.append(devEl('span', '', node.title), ' ', devEl('small', '', DEV_PLAN[node.state].word));
+      text.append(devEl('span', '', node.title), ' ', devEl('small', '', devPlanWord(node)));
       button.append(devMark(node.state), text);
       button.addEventListener('click', () => goDevPoint(node.key));
       const row = devEl('li', '');
@@ -3657,7 +3730,7 @@ type Any = any;
     const title = devKeep(devEl('h3', ''), 'point');
     // Focusable from here only: going in puts the focus on what one went into.
     title.tabIndex = -1;
-    title.append(node.title, ' ', devEl('small', '', DEV_PLAN[node.state].word));
+    title.append(node.title, ' ', devEl('small', '', devPlanWord(node)));
     const head = devEl('div', 'dev-inside-head');
     head.append(devMark(node.state), title);
     out.append(bar, head);
@@ -3679,8 +3752,8 @@ type Any = any;
         list.append(row);
       }
       const cut = node.answered - node.decided.length;
-      part('Já decidido', list, ...(cut > 0 ? [none(`Mostrando as últimas ${node.decided.length} de ${node.answered}.`)] : []));
-    } else part('Já decidido', none('Nenhuma decisão ligada a este ponto.'));
+      part('Respostas registradas', list, ...(cut > 0 ? [none(`Mostrando as últimas ${node.decided.length} de ${node.answered}.`)] : []));
+    } else part('Respostas registradas', none('Nenhuma resposta ligada a este ponto.'));
     part('Rascunho do que o agente entendeu', node.draft ? devEl('p', 'dev-detail', node.draft) : none('Ainda sem rascunho.'));
     return out;
   }
@@ -3942,6 +4015,71 @@ type Any = any;
     });
   }
 
+  /** Local owner-only visual sample. No hosted ACL, no persist, no source read. */
+  function localElementDraft(): boolean {
+    return !!session?.dev && session.key === 'page' && session.me.id === 'local' &&
+      session.me.isOwner && !session.snapshot && !session.sandbox &&
+      LOCAL_ORIGIN.test(location.origin) && LOCAL_ORIGIN.test(session.shellOrigin);
+  }
+  function closeElementDraft(): void {
+    if (draftPick) { draftPick = null; setNoting(false); }
+    const pending = draftPending;
+    pending?.dispose();
+    const open = draftPreview;
+    draftPreview = null;
+    if (pending || open) tellNotes('', true);
+    open?.dispose();
+  }
+  function beginElementDraft(): void {
+    if (!localElementDraft() || !frame || !ready || !dev.open || dev.win)
+      return toast('A prévia está disponível no painel Dev local, junto da página.');
+    if (notes.on || notes.views?.open() || writingNote())
+      return toast('Termine o comentário atual antes de selecionar.');
+    closeElementDraft();
+    draftPick = { base: ver, broker: gen, frame };
+    setNoting(true);
+    if (!notes.on) draftPick = null;
+  }
+  function showElementDraft(raw: unknown, pick: NonNullable<typeof draftPick>, nonce: string): void {
+    const current = () => localElementDraft() && dev.open && !dev.win &&
+      frame === pick.frame && ver === pick.base && gen === pick.broker && ready;
+    const open = window.__openArtifactsFrameComments?.openElementDraft;
+    if (!open || !current()) return;
+    const show = (): void => {
+      if (!current() || notes.on) return;
+      try {
+        draftPreview = open(raw, pick.base, randomId(20), current, () => {
+          const wasOpen = draftPreview !== null;
+          draftPreview = null;
+          if (current()) { if (wasOpen) tellNotes('', true); document.getElementById('devDraft')?.focus(); }
+        });
+      } catch {
+        if (current()) tellNotes('', true);
+        toast('Escolha um texto com identificador estável. Este elemento não tem uma prévia disponível.');
+      }
+    };
+    // Give the selected original element a brief paint before the centered modal can cover it.
+    // Reduced-motion users go straight to the sample; no extra interaction is required.
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { show(); return; }
+    const dispose = (): void => {
+      if (draftPending?.dispose !== dispose) return;
+      draftPending = null;
+      clearTimeout(timer);
+      document.removeEventListener('pointerdown', interrupt, true);
+      document.removeEventListener('keydown', interrupt, true);
+    };
+    const interrupt = (ev: Event): void => { if (ev.isTrusted) closeElementDraft(); };
+    const timer = setTimeout(() => {
+      if (draftPending?.dispose !== dispose) return;
+      dispose();
+      if (current() && !notes.on && document.visibilityState !== 'hidden') show();
+      else if (current()) tellNotes('', true);
+    }, 160);
+    draftPending = { nonce, dispose };
+    document.addEventListener('pointerdown', interrupt, true);
+    document.addEventListener('keydown', interrupt, true);
+  }
+
   /** The person puts a comment on the page: the next click there (or Enter on the focused element) says where. */
   function setNoting(on: boolean): void {
     if (on === notes.on) return;
@@ -3957,6 +4095,7 @@ type Any = any;
       notes.nonce = randomId(20);
     }
     notes.on = on;
+    if (!on) draftPick = null;
     if (!on && notes.views && notes.views.draftText() !== null) notes.views.close();
     dev.comment?.setAttribute('aria-pressed', String(on));
     // What to do next is said at the foot of the page, which may be on another screen.
@@ -3985,7 +4124,9 @@ type Any = any;
     }
     notes.bar.hidden = !asks;
     // Said once the bar is shown, so it is read out.
-    if (asks) (notes.bar.children[0] as HTMLElement).textContent = dev.keyboard ? 'Vá com Tab até onde está o problema e aperte Enter. Esc cancela.' : 'Clique onde está o problema.';
+    if (asks) (notes.bar.children[0] as HTMLElement).textContent = draftPick
+      ? 'Selecione um texto com identificador estável para a prévia. Esc cancela.'
+      : dev.keyboard ? 'Vá com Tab até onde está o problema e aperte Enter. Esc cancela.' : 'Clique onde está o problema.';
   }
 
   /** Esc, or Cancelar: the box, the card or the asking for a place ends, whichever is there. */
@@ -4006,7 +4147,17 @@ type Any = any;
    * only for the asking under way, is cut to the server's limits, and does no more than open an empty box there.
    */
   function onNoteAt(m: Any): void {
+    if (draftPending && m.nonce === draftPending.nonce && m.cancelled === true && m.draft === null) {
+      closeElementDraft(); return;
+    }
     if (!notes.on || m.nonce !== notes.nonce) return;
+    if (draftPick) {
+      const pick = draftPick;
+      setNoting(false);
+      if (m.draft !== null && m.draft !== undefined) showElementDraft(m.draft, pick, notes.nonce);
+      else { if (!m.cancelled) toast('Este elemento não tem uma prévia disponível. Escolha um texto com identificador estável.'); refocusNotes(); }
+      return;
+    }
     if (m.place === null) return escapeNotes();
     const raw = isObj(m.place) ? m.place : null;
     const label = typeof raw?.label === 'string' ? raw.label.trim().slice(0, DEV_PLACE_MAX.label) : '';
@@ -4062,15 +4213,15 @@ type Any = any;
   }
 
   /** Tells the page the notes it places, and whether one is being placed; `reveal`: one to bring into view. */
-  function tellNotes(reveal = ''): void {
+  function tellNotes(reveal = '', clearDraftHighlight = false): void {
     const pins = notePins();
     // Nothing to say to a page that was told nothing.
-    if (!notes.told && !notes.on && !pins.length) return;
-    const message = { __open_artifacts_notes: true, on: notes.on, ...(notes.on ? { nonce: notes.nonce } : {}), pins };
+    if (!notes.told && !notes.on && !pins.length && !clearDraftHighlight) return;
+    const message = { __open_artifacts_notes: true, on: notes.on, ...(notes.on ? { nonce: notes.nonce, ...(draftPick ? { draft: true } : {}) } : {}), pins };
     const told = JSON.stringify(message);
-    if (told === notes.told && !reveal) return;
+    if (told === notes.told && !reveal && !clearDraftHighlight) return;
     notes.told = told;
-    toPage(reveal ? { ...message, reveal } : message);
+    toPage({ ...message, ...(reveal ? { reveal } : {}), ...(clearDraftHighlight ? { clearDraftHighlight: true } : {}) });
   }
 
   /** The notes were read: their pins, the button, and the forms' pictures follow. */
@@ -4702,7 +4853,7 @@ type Any = any;
   });
   hearDevHand(document);
   // The panel's own window is run from here: it does not outlive this document.
-  window.addEventListener('pagehide', () => dockDev(false));
+  window.addEventListener('pagehide', () => { closeElementDraft(); dockDev(false); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => toPage({ __frame_theme: { theme: theme() } }));
   window.addEventListener('resize', () => {
     layoutDev();

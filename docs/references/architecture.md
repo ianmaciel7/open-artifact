@@ -463,7 +463,10 @@ at a file that exists in this repository.
   (`HostFeedbackEvents`: one agent token with `comments`, wakes on artifacts in its `mcp_seen` (the manifest each token
   last read or wrote, which is also the implicit `if_match` of a hosted publish: a file left out of `if_match` is
   written only over the etag the token last saw, and the write is all or nothing, `ArtifactFiles.write` with
-  `atomic`, checked in the artifact's write queue); a claim marks outbox
+  `atomic`, checked in the artifact's write queue; a guard on a file the publish does not write goes with it as
+  `guards` and is checked in that same queue, on Node and in the Cloudflare room (`node/files.ts`), so a writer that
+  goes through the queue cannot land in between; a change made to the folder outside the queue is not covered; there
+  are no leases or locks, #136); a claim marks outbox
   rows delivered and acked with `events_token`/`events_seq`, migration 16, and those rows are the replay log; cursor
   `<seq>.<id>`, `eventId` `fb_<outbox id>`), `core/mcp/webhooks.ts` (`McpWebhooks`: subscriptions and deliveries in
   `mcp_event_subscriptions`/`mcp_event_deliveries` and `outbox.events_pending`, migration 17; reserve, then a 2xx
@@ -471,6 +474,17 @@ at a file that exists in this repository.
   (`serveModernPost`, `mcpEventStreamHandler`). On Cloudflare the Worker hands an `events/stream` (by its `Mcp-Method`
   header) to the site hub, which serves it from the `outbox` events it hears; the hub also runs webhook delivery from
   its alarm (`oa_webhook_users`, `oa_hub_due`, at most 10 POSTs an alarm) and the hourly cron's sweep.
+- **Chat wakes** (`packages/host/src/core/mcp/chat-wake.ts`, #503). Two routes over one queue, each a value of the
+  roster row's `wake`: `claude-routine` (off without `OA_CHAT_WAKE_CLAUDE_URL` and `OA_CHAT_WAKE_CLAUDE_TOKEN`,
+  `HostConfig.chatWake`) and `webhook` (the `artifact.chat_message` MCP event, on with webhook delivery,
+  `HostConfig.chatWakeWebhook`; `ChatWakeSubscriptions` keeps one verified address per connection in
+  `artifact_chat_wake_subscriptions` and the POST is signed with a stable `chat_evt_…` id). `ArtifactChat send` (`chat.ts`) queues one row per message and
+  recipient in `artifact_chat_wakes` (migration 29) in the batch that stores the message, only for a roster row whose
+  owner set `wake` (`set_wake`, `app/chat-roster.ts`), and emits `chat-wake`. `ChatWakes.run` reads each due row again
+  (acknowledged, choice or grant gone, artifact trashed, six agent messages in a row, the hourly limit) and POSTs the
+  artifact's address and the message's id, never its text, to the owner's scheduled task in Claude's cloud. Node runs
+  it from `startChatWakes` (its own timer for retries); the Cloudflare hub from its alarm (`'chat-wakes'` in its due
+  table, beside webhook delivery), and the hourly sweep asks for a run. See `docs/integrating/artifact-chat.md`.
 - **Request ledger** (`packages/daemon/src/requests.ts`): where each request and comment thread a page sent stands, by its id (`waiting`, `taken`, `drafted`, `done`, `stopped`, `failed`), a file per artifact under `requests/`. For Chat-pane messages (`ask_…`), it also keeps the person's `text` and the agent's `reply` / `repliedAt` (captured from the session's `Stop` hook via `hook-reply.ts`, or recorded explicitly with `ArtifactComments {action: "reply", url, thread_id: "ask_…", text}`), so the Shell and Desktop render two-way Ask replies and restore them across reloads (`ArtifactView.requests` and `request/state`; stripped from untrusted `TypeApiPresence.requests`). It is the one place that state is kept: `Inbox`'s `queued`/`taken`/`returned` options, the router's live delivery and the hub's `turnEnded`/`pollTook` tell it, and nothing else works the state out. Pages read it by id (`TypeApiPresence.requests` → `AgentStatus.requests`; `request/state` on the event stream and `ArtifactView.requests` for the Shell). What waits for an artifact follows its owner (`WakeRouter.follow`: a message that comes to wait in an inbox whose session no longer owns the artifact moves on). `packages/daemon/test/request-ledger.model.test.ts` plays seeded random sequences of sends, attaches, polls, hooks, give-backs and owner changes against a real daemon and checks after every step that each request is in exactly one place and that the ledger agrees with the inboxes. On a site the catalog's `request_states` table is the same record (`Catalog.requestsOf`), written with the outbox row; the owner's daemon reports changes over `link.requests` (`LinkHub.requestState`), and both hosts give it in `typeApi.presence`. A site also counts it per folder, read only (`GET folders.requests`, `packages/host/src/core/app/folder-requests.ts` over `Catalog.requestCountsOf`): the artifacts of a folder's subtree the asker may ask about, each with how many requests stand in each state, no ids or texts. See [wake.md](../integrating/wake.md#where-each-request-stands).
 
 - **What the person typed and selected** (`wake.request.parts`; `normalizeUserText`, `normalizeSelectionSnapshot` and
@@ -710,7 +724,18 @@ at a file that exists in this repository.
   `folder_note_stale` with the note there now. The author, app and time come from the token and the clock. MCP
   `ArtifactFolders` (`set_note`, `list_notes`, `read`) and the Link's `folder.note` (`hello.features.folderNotes`, the
   `link` scope: it changes nobody's access) share it; the daemon's `folders.note` relays `open-artifacts folder note`.
-  `plainCredential` (protocol `credentials.ts`) refuses a text that plainly holds a token or private key. Both routers register all of it
+  `plainCredential` (protocol `credentials.ts`) refuses a text that plainly holds a token or private key. **Projects**
+  (migration 33's `projects`, protocol `projects.ts`; no write route, marking tool action or page yet): a record of
+  its own that points at a top-level folder its owner marked (`folder_id` unique), with a kind, the view its work list
+  opens in, an `etag` and `archived_at`. `Catalog.markProject` is idempotent and writes only for the folder's own owner
+  (`INSERT … SELECT … FROM folders … ON CONFLICT DO NOTHING`, so of two marks at once one project is made);
+  `archiveProject` keeps it, `removeProject` takes the mark off, `listProjectsOf` lists a person's across their folders. A
+  folder that is a project is neither deleted (`deleteFolder`, `deleteEmptyPrivateFolder`) nor moved under another
+  (`moveFolder`): `folder_is_project`. A mark changes no folder row and grants nothing. Who is in a project is `projectRole`
+  (`core/authz/projects.ts`, pure): the folder's own owner and the people a share of that folder names; a link gives
+  nothing there, and a site admin is in none by being one. `projectFor` (`core/app/projects.ts`) is the read built on it:
+  `ArtifactFolders` `read` of a folder that is a project adds `project` (`id`, `folder_id`, `kind`, `view`, `etag`, the dates,
+  and the reader's `role`) for the people in it, and nothing for anyone else; no tool action marks one. Both routers register all of it
   (`app/routes.ts`, `packages/host-cloudflare/src/site.ts`, `AGENT_ROUTES` in `host-cloudflare/src/agents.ts`). The site's home page is
   the library page: `SiteHome` (`packages/shell/src/home/components/SiteHome.tsx`) mounts the whole `ArtifactsPage` on
   `siteApi` (the page's routes over the Library API, `site-library.ts`) and `siteHost` (opening, `folderLink`, `shareFolder`),
@@ -1426,6 +1451,9 @@ compared with the store and each artifact missing here is fetched with `link.exp
 and back on the site is restored in its folder; one gone from the site goes to the trash here, or, with edits not yet
 sent, becomes local only (the owner is told). An artifact nobody changed is asked on the site at most every
 `OPEN_ARTIFACTS_LINK_HOST_CHECK_MS` (1 h: the event stream says what changed); the 30 s rescan reads only the folder.
+While the remote's event stream is down that interval is `OPEN_ARTIFACTS_LINK_STREAM_DOWN_CHECK_MS` (10 min), and the
+stream coming back asks every artifact once. The rescan timer skips an artifact whose failed pass waits for its retry
+(back-off, or the host's `Retry-After`).
 A Link's list (`link.artifacts`) reads the owner's artifacts by the owner index, and a stream's outbox queries read
 the partial index `outbox_pending` (messages not yet acknowledged), not every message ever sent; the hourly upkeep's
 list of trash past its time (`listTrashedBefore`) reads the partial index `artifacts_trashed`, not every artifact.
@@ -1674,8 +1702,22 @@ storage is keyed by that id (the whiteboard keeps its camera, saved copy, load m
 
 ### Hosted MCP folder operations
 
-Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders, set_instructions, set_note, list_notes) only when requested. A folder's instructions (its owner's text for every artifact in it) come with folder and artifact reads and creates as `folder_instructions`, labelled with who wrote them (`packages/protocol/src/folder-instructions.ts`); `set_instructions` writes those of a private folder. The hand-off note of a site's folder comes with a folder read as `folder_note` and with an artifact's answers as `folder_note_pointer` (`packages/protocol/src/folder-notes.ts`); `set_note` writes it over the note it names (`follows`). Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
+Use `ArtifactFolders` (list, read, create, rename, move, delete empty folders, set_instructions, set_note, list_notes) only when requested. A folder's instructions (its owner's text for every artifact in it) come with folder and artifact reads and creates as `folder_instructions`, labelled with who wrote them (`packages/protocol/src/folder-instructions.ts`); `set_instructions` writes those of a private folder. A top-level folder its owner marked as a project reads with `project` (`kind`, `view`, the reader's `role`) for the people in it. The hand-off note of a site's folder comes with a folder read as `folder_note` and with an artifact's answers as `folder_note_pointer` (`packages/protocol/src/folder-notes.ts`); `set_note` writes it over the note it names (`follows`). Move to root with explicit `to: null`; moves changing access require the person to approve the returned preview. For `Artifact publish`, send the explicit `library_folder` and a stable `idempotency_key` for retries. Verify the resulting location with a separate read; if a create is incomplete, reconcile its returned ID instead of creating a duplicate. The local daemon uses its native CLI; discover the actual server schema before calling.
 
-The Linux Check workflow offers a manual `visual_audit` input for Chromium checks on synthetic Design fixtures. The runner uses a local type server, not a deployment or a signed-in browser.
+The hosted shadow gate in Linux Check reuses the compiled workspace and creates a deterministic SHA-256 manifest of the Worker, WASM, assets, lockfiles and deployment template. Wrangler dry-run consumes that bundle; the manifest is checked again afterward. This is not yet an authenticated production handoff; current deployment safeguards still apply.
+
+CI partitions the full test-file suite across four independent builds per OS; aggregate gates retain their names and require all four groups. Linux shard 1 owns the hosted shadow gate and optional visual audit. The Linux Check workflow offers a manual `visual_audit` input for Chromium checks on synthetic Design fixtures. The runner uses a local type server, not a deployment or a signed-in browser.
 
 The local type-server `design-sections` command reads the Design canvas index and derives membership through Design core without writing files. The `design-section-<create|rename|resize|move|add|detach|remove>` commands post to the open artifact's `actions/design-section-<name>` route, which applies one `editDesignSections` edit under the given canvas SHA-256 and copies only the changed section and artboard fields into the file's JSON.
+
+
+### CI test timing (development only)
+
+The Node 24 shard runner discovers current test globs from the root package script. Its optional reviewed, per-platform timing profile influences scheduling only; absent or invalid history uses native sharding. No production runtime or deployment authorization is changed. See [build-test-release](build-test-release.md).
+
+
+### Experimental static Page draft host
+
+The isolated static draft primitive in server-sdk does not use the live frame, capability broker, persistence or MCP. Its host constructs a separate script-disabled CSP-restricted iframe from a bounded inert HTML fragment with stable target identity. It is a testable foundation only; an authenticated draft-session transport, permission checks and revision-guarded commit are future integration work.
+
+An owner-local Page Dev selection can open an isolated rendered sample for explicit text/color changes only when a supported leaf has a stable `data-oa-edit-id`. The sample is not a live Page edit, does not save or publish, and is discarded on revision/session change. Hosted permission and agent transport remain disabled.

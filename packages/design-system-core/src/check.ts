@@ -16,6 +16,7 @@ import {
   hasMarker,
   indexVersionProblem,
   isAssetGroupName,
+  isAssetTileSize,
   listSections,
   normalizeSystemIndex,
   parseBundleHeader,
@@ -45,8 +46,31 @@ const CAPS: Record<string, number> = {
 /** Embeds a preview may not use. */
 const PREVIEW_EMBEDS = /<(iframe|frame|object|embed|portal|noscript)\b/i;
 
-/** Checks a design system's files. */
-export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists?: (id: string) => boolean): SystemDiagnostic[] {
+/** The signature of a WOFF2 file (`wOF2`): its tables are Brotli-compressed, so its licence flags cannot be read here. */
+const WOFF2_SIGNATURE = [0x77, 0x4f, 0x46, 0x32];
+
+/** Whether the first bytes of a font file are a WOFF2 file's, whose licence (OS/2 `fsType`) stays unknown. */
+export function fontLicenseUnreadable(head: Uint8Array): boolean {
+  return WOFF2_SIGNATURE.every((byte, i) => head[i] === byte);
+}
+
+/**
+ * Checks a design system's files. `fileHead`, when the caller can read the
+ * folder, gives the first `length` bytes of a file under `project/` (or
+ * `null`), and `fileSha256` gives its lowercase hex SHA-256 (or `null`): a
+ * font listed in `type.fonts` whose licence cannot be read (a WOFF2 file) is
+ * then an error until its entry carries both `"licenseConfirmed": true` and
+ * `"licenseConfirmedSha256"` matching the file's current bytes (issue #34).
+ * When `fileHead` is provided and returns `null` or fewer than 4 bytes for a
+ * listed file, that is also an error (distinct from `fileHead === undefined`
+ * in the page's Files view or a hosted check).
+ */
+export function checkDesignSystem(
+  files: ReadonlyMap<string, string>,
+  blobExists?: (id: string) => boolean,
+  fileHead?: (path: string, length: number) => Uint8Array | null,
+  fileSha256?: (path: string) => string | null,
+): SystemDiagnostic[] {
   const out: SystemDiagnostic[] = [];
   const add = (file: string, level: SystemDiagnostic['level'], message: string): void => {
     out.push({ file, level, message });
@@ -134,7 +158,7 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
         }
         const name = index.assetGroups[key]!.name;
         if (!isAssetGroupName(group.name ?? name)) issue(`assetGroups.${key} needs a valid group folder name.`);
-        if (group.tile !== undefined && !['xs', 's', 'm', 'l', 'xl'].includes(String(group.tile))) add('design-system.json', 'error', `Invalid tile size in ${name}.`);
+        if (group.tile !== undefined && !isAssetTileSize(group.tile)) add('design-system.json', 'error', `Invalid tile size in ${name}.`);
         if (group.order !== undefined && (!Array.isArray(group.order) || group.order.some((item) => typeof item !== 'string'))) add('design-system.json', 'error', `Expected a list of file names in ${name}.order.`);
         records(group.files, `assetGroups.${key}.files`, `assets/${name}/`);
       }
@@ -158,6 +182,51 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
       for (const note of notes) add('tokens.json', note.level === 'warning' ? 'error' : note.level, note.message);
       for (const font of tokens.fonts) {
         if (!files.has(font.file) && !restored.has(font.file)) add('tokens.json', 'error', `Font file ${font.file} is missing.`);
+        else if (fileHead && files.has(font.file)) {
+          const head = fileHead(font.file, WOFF2_SIGNATURE.length);
+          if (!head || head.length < WOFF2_SIGNATURE.length) {
+            add(
+              'tokens.json',
+              'error',
+              `${font.file} could not be read (missing, unreadable or shorter than ${WOFF2_SIGNATURE.length} bytes), so its font licence cannot be verified.`,
+            );
+          } else if (fontLicenseUnreadable(head)) {
+            const actual = fileSha256?.(font.file)?.toLowerCase() ?? null;
+            if (!font.licenseConfirmed && font.licenseConfirmedSha256) {
+              add(
+                'tokens.json',
+                'error',
+                `${font.file} is a WOFF2 file with licenseConfirmedSha256 but without "licenseConfirmed": true. Ask the person to confirm that its licence lets ${font.family} be used and embedded in pages and exports; once they do, set both "licenseConfirmed": true and "licenseConfirmedSha256" matching the file. Without their answer, leave it out of type.fonts.`,
+              );
+            } else if (!font.licenseConfirmed) {
+              const digestHint = actual ? ` and "licenseConfirmedSha256": "${actual}"` : ' and "licenseConfirmedSha256" set to the file\'s SHA-256';
+              add(
+                'tokens.json',
+                'error',
+                `${font.file} is a WOFF2 file: its licence cannot be read, so it stays unknown. Ask the person to confirm that its licence lets ${font.family} be used and embedded in pages and exports; once they do, add "licenseConfirmed": true${digestHint} to its type.fonts entry. Without their answer, leave it out of type.fonts.`,
+              );
+            } else if (!font.licenseConfirmedSha256) {
+              const digestHint = actual ? `"${actual}"` : 'the file\'s SHA-256';
+              add(
+                'tokens.json',
+                'error',
+                `${font.file} is a WOFF2 file with "licenseConfirmed": true, but without "licenseConfirmedSha256" binding it to the file's current bytes. Ask the person to confirm these exact bytes let ${font.family} be used and embedded in pages and exports; once they do, add "licenseConfirmedSha256": ${digestHint} to its type.fonts entry. Without their answer, leave it out of type.fonts.`,
+              );
+            } else if (!actual) {
+              add(
+                'tokens.json',
+                'error',
+                `${font.file} is a WOFF2 file whose SHA-256 could not be read to verify licenseConfirmedSha256. Confirm the file is readable (regular file, not a symlink) and matches the confirmed SHA-256.`,
+              );
+            } else if (actual !== font.licenseConfirmedSha256) {
+              add(
+                'tokens.json',
+                'error',
+                `${font.file} is a WOFF2 file whose bytes changed since its licence was confirmed (confirmed SHA-256 ${font.licenseConfirmedSha256}, current ${actual}). Ask the person to confirm the new file lets ${font.family} be used and embedded in pages and exports; once they do, update "licenseConfirmedSha256" to "${actual}". Without their answer, leave it out of type.fonts.`,
+              );
+            }
+          }
+        }
       }
     } catch (error) {
       add('tokens.json', 'error', `tokens.json is not valid JSON: ${String(error)}`);

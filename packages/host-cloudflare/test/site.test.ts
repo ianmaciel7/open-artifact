@@ -11,10 +11,11 @@
  *   cookies, the Worker's call headers), the 32 MiB import cap, a configuration error, the debug stats gate.
  */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { appRouter, artifactChatPath, connectedAppRoutes, Router, siteTypeApiPath, siteTypeRoutes, type AppCtx, type UserRecord } from '@openartifactsai/host';
 import { LINK_API_PREFIX, LINK_FOLDER_ROUTES, LINK_ROUTES, readSiteDiscovery, SITE_DISCOVERY_PATH, SITE_TYPE_ROUTES, type HomeBoot } from '@openartifactsai/protocol';
 import { CLOUDFLARE_IMPORT_MAX_BYTES, HEALTH_PATH, IMPORT_PATH, STATS_PATH, Site, productRouter } from '../src/site.ts';
@@ -28,6 +29,7 @@ import { packageOf, UID } from '../../host/test/site-type-fixture.ts';
 import { cloudflareMcpServices } from '../src/agents.ts';
 import { bootOf, makeApp, OWNER_KEY, type SiteTestApp } from './site-app-fixture.ts';
 import { fakeD1 } from './d1-fake.ts';
+import { OPEN_REPORT_ENV, runSuite, suiteProblem, tapCounts, openReport, unfinishedTests, type SuiteRun } from './child-suite.ts';
 
 const repo = fileURLToPath(new URL('../../..', import.meta.url));
 // `--import` takes a URL: a Windows path is not one.
@@ -51,19 +53,101 @@ const NODE_ONLY_PLUGIN_TESTS = [
 /** The core suites run against the Worker, and how many of their tests pass at least. */
 const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-access': 1, 'app-folders': 7, 'app-folders-cost': 1, 'app-folders-api': 4, 'app-folders-share': 8, 'app-folder-page': 7, 'app-folder-requests': 3, 'app-folder-guests': 7, 'app-trash-empty': 7 };
 
+// Each in a child process (`child-suite.ts`): one that passes its tests but does not exit fails, saying so and what was
+// still open in it (#321).
 for (const [suite, least] of Object.entries(CORE_SUITES)) {
   test(`the core's ${suite} tests pass against the Worker`, () => {
-    const skip = [...FAKE_TOKEN_TESTS, ...NODE_ONLY_PLUGIN_TESTS];
-    const args = ['--import', hooks, '--test', '--test-reporter=tap', ...skip.map((name) => `--test-skip-pattern=^${name}$`), join(repo, `packages/host/test/${suite}.test.ts`)];
-    const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-    const child = spawnSync(process.execPath, args, { cwd: repo, encoding: 'utf8', env, timeout: 120_000 });
-    const output = `${child.stdout}\n${child.stderr}`;
-    const passed = Number(/^# pass (\d+)/m.exec(output)?.[1] ?? 0);
-    const failed = Number(/^# fail (\d+)/m.exec(output)?.[1] ?? -1);
-    assert.equal(failed, 0, output.slice(-4000));
-    assert.ok(passed >= least, `${passed} passed:\n${output.slice(-2000)}`);
+    const run = runSuite(join(repo, `packages/host/test/${suite}.test.ts`), { imports: [hooks], skip: [...FAKE_TOKEN_TESTS, ...NODE_ONLY_PLUGIN_TESTS], cwd: repo });
+    const problem = suiteProblem(run, least);
+    if (problem) assert.fail(problem);
   });
 }
+
+test('a child test file that passes its tests but does not exit fails, with what was still open in it (#321)', () => {
+  const fixture = fileURLToPath(new URL('./child-suite-fixture.ts', import.meta.url));
+  // The report comes after 1.5 s; the limit leaves room for a slow or loaded machine to start the file and get there.
+  const run = runSuite(fixture, { imports: [hooks], cwd: repo, limitMs: 20_000, env: { [OPEN_REPORT_ENV]: '1500' } });
+  assert.equal(run.timedOut, true, run.output);
+  assert.equal(tapCounts(run.output).ok, 2, run.output);
+  assert.equal(run.output.match(/^open-artifacts-test: started$/gm)?.length, 2, run.output);
+  assert.equal(unfinishedTests(run.output), 0, run.output);
+  assert.match(openReport(run.output) ?? '', /(^| )Timeout=\d+/, run.output);
+  const problem = suiteProblem(run, 2);
+  assert.ok(problem, 'never a pass');
+  assert.match(problem, /^The test file passed all 2 of its tests that finished, then did not exit within 20 s and was stopped: something it left open kept it alive\. Still open in its process when it reported: [^\n]*Timeout=/);
+  assert.doesNotMatch(problem, /open-artifacts-test:/);
+});
+
+test("the verdict on a child test file's run: a pass only when it exited with 0, its trailer says none failed and enough passed", () => {
+  const tap = (lines: string[]): string => `TAP version 13\n${lines.join('\n')}\n`;
+  const trailer = (pass: number, fail: number): string[] => [`1..${pass + fail}`, `# tests ${pass + fail}`, `# pass ${pass}`, `# fail ${fail}`];
+  const run = (output: string, patch: Partial<SuiteRun> = {}): SuiteRun => ({ status: 0, signal: null, timedOut: false, limitMs: 120_000, output, ...patch });
+  const passed = tap(['ok 1 - a', 'ok 2 - b', ...trailer(2, 0)]);
+  assert.equal(suiteProblem(run(passed), 2), null);
+  assert.match(suiteProblem(run(passed), 3)!, /^Only 2 test\(s\) passed, fewer than the 3 expected\./);
+  assert.match(suiteProblem(run(passed, { status: 1 }), 2)!, /^No test failed, but the test file exited with 1\./);
+  assert.match(suiteProblem(run(tap(['ok 1 - a', 'not ok 2 - b', ...trailer(1, 1)]), { status: 1 }), 1)!, /^1 test\(s\) failed\./);
+  assert.match(suiteProblem(run(tap(['ok 1 - a']), { status: 1 }), 1)!, /has no trailer/);
+  // Stopped at the limit: never a pass, whatever passed before.
+  const hung = run(tap(['ok 1 - a', 'ok 2 - b', '# \\# open-artifacts-open: PipeWrap=2 Timeout=1']), { status: null, signal: 'SIGTERM', timedOut: true });
+  assert.match(suiteProblem(hung, 1)!, /^The test file passed all 2 of its tests that finished, then did not exit within 120 s and was stopped: something it left open kept it alive\. Still open in its process when it reported: PipeWrap=2 Timeout=1\./);
+  // A test still running when it was stopped: the TAP writes a test only once it has finished, so the reporter's
+  // lines show it; a test with subtests shows in the TAP itself, announced and never finished.
+  const mark = (...words: string[]): string => words.map((word) => `open-artifacts-test: ${word}`).join('\n');
+  const running = run(`${tap(['ok 1 - a'])}${mark('started', 'finished', 'started')}\n`, { status: null, signal: 'SIGTERM', timedOut: true, limitMs: 15_000 });
+  assert.equal(unfinishedTests(running.output), 1);
+  assert.match(suiteProblem(running, 1)!, /^The test file passed all 1 of its tests that finished, then did not exit within 15 s and was stopped: it was still running a test, or something it left open kept it alive\. /);
+  assert.doesNotMatch(suiteProblem(running, 1)!, /open-artifacts-test:/);
+  const nested = run(tap(['# Subtest: a', 'ok 1 - a', '# Subtest: b', '    # Subtest: b1', '    ok 1 - b1']), { status: null, signal: 'SIGTERM', timedOut: true });
+  assert.equal(unfinishedTests(nested.output), 1);
+  assert.match(suiteProblem(nested, 1)!, /: it was still running a test, or something it left open kept it alive\. /);
+  const finished = run(`${tap(['# Subtest: a', 'ok 1 - a', '# Subtest: b', 'ok 2 - b'])}${mark('started', 'finished', 'started', 'finished')}\n`, { status: null, signal: 'SIGTERM', timedOut: true });
+  assert.equal(unfinishedTests(finished.output), 0);
+  assert.match(suiteProblem(finished, 1)!, /^The test file passed all 2 of its tests that finished, then did not exit within 120 s and was stopped: something it left open kept it alive\. /);
+  const quiet = run(tap(['ok 1 - a']), { status: null, signal: 'SIGTERM', timedOut: true });
+  assert.match(suiteProblem(quiet, 1)!, /Its process gave no report of what was open/);
+  const failing = run(tap(['ok 1 - a', 'not ok 2 - b']), { status: null, signal: 'SIGTERM', timedOut: true });
+  assert.match(suiteProblem(failing, 1)!, /^The test file did not exit within 120 s and was stopped, with 1 test\(s\) passed and 1 failed before that\./);
+  // Only the kinds and counts are read back: anything else on the line is not.
+  assert.equal(openReport('# \\# open-artifacts-open: Timeout=1 secret: abc'), null);
+});
+
+test('a Library stream through the Worker ends when its client aborts, even after a garbage collection (#321)', async () => {
+  // Under Node a Request made from another follows its signal through a weak reference: once collected, the abort
+  // never reached the core's stream, whose heartbeat (and the hub's) then kept the test process alive for good.
+  setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc') as () => void;
+  const app = await makeApp();
+  const abort = new AbortController();
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    const ada = await app.person('Ada');
+    const stream = await app.fetch('/api/open-artifacts.events', { cookie: ada.cookie, signal: abort.signal });
+    assert.equal(stream.status, 200);
+    reader = stream.body!.getReader();
+    assert.match(new TextDecoder().decode((await reader.read()).value), /^: hello/);
+    for (let i = 0; i < 3; i++) {
+      gc();
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    abort.abort();
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const ended = await Promise.race([
+      (async () => {
+        for (;;) if ((await reader!.read()).done) return true;
+      })(),
+      new Promise<false>((done) => {
+        late = setTimeout(() => done(false), 3_000);
+      }),
+    ]);
+    clearTimeout(late);
+    assert.equal(ended, true, 'the stream ended once its client aborted');
+  } finally {
+    // Ends it in any case, so a failure here does not leave this file running.
+    await reader?.cancel().catch(() => undefined);
+    await app.close();
+  }
+});
 
 test("the Worker's router has the core's routes, the Link and connected-app routes, the import route first (its cap), and the site type routes only with pages", () => {
   const app = appRouter().routes().map((r) => `${r.method} ${r.pattern}`);
@@ -220,12 +304,32 @@ test('health answers on any host without a session; HEAD has no body', async () 
   try {
     const health = await app.fetch(HEALTH_PATH);
     assert.equal(health.status, 200);
+    assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(health.headers.get('referrer-policy'), 'same-origin');
     // Both markers: a daemon from before the rename checks `openArtifact === 1`.
     assert.deepEqual(await health.json(), { openArtifacts: 1, version: '0.0.0-test', openArtifact: 1 });
     assert.equal((await app.fetch(HEALTH_PATH, { method: 'HEAD' })).status, 200);
     const onContent = await app.fetch(`http://art-0000000000.content.localhost:4900${HEALTH_PATH}`);
     assert.equal(onContent.status, 200);
   } finally {
+    await app.close();
+  }
+});
+
+test('a catalog error on public health gives a generic, uncacheable 503', async (t) => {
+  const app = await makeApp();
+  try {
+    await app.site.ready();
+    t.mock.method(app.site.driver, 'get', async () => { throw new Error('private database diagnostic'); });
+    const health = await app.fetch(HEALTH_PATH);
+    assert.equal(health.status, 503);
+    assert.equal(health.headers.get('cache-control'), 'no-store');
+    assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(await health.json(), {
+      openArtifacts: 1, openArtifact: 1, version: '0.0.0-test', code: 'unavailable', message: 'The catalog does not answer.',
+    });
+  } finally {
+    t.mock.restoreAll();
     await app.close();
   }
 });
@@ -397,6 +501,8 @@ test('a configuration error answers every request with a 500 naming the variable
   );
   const answer = await site.fetch(new Request('http://artifacts.example.com/'), { waitUntil: () => undefined });
   assert.equal(answer.status, 500);
+  assert.equal(answer.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(answer.headers.get('referrer-policy'), 'same-origin');
   assert.match(await answer.text(), /OA_APP_ORIGIN/);
 });
 

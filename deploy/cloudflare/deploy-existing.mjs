@@ -6,7 +6,10 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync, statSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseDeadline, waitForReleaseChecks } from './release-checks.mjs';
+import { releaseCheckState, releaseDeadline, waitForReleaseChecks } from './release-checks.mjs';
+import { assertManualPromotionMain, manualPromotionReader } from './promotion-main-guard.mjs';
+
+import { assertProductionRouting, ensureProductionRouting } from './route-policy.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 // The fifth argument is optional and no longer a gate: older build settings still pass a version ID there.
@@ -17,11 +20,19 @@ if (!/^[0-9a-f]{32}$/i.test(accountId ?? '') || !uuid.test(databaseId ?? '') || 
 }
 const token = process.env.CLOUDFLARE_API_TOKEN;
 if (!token) throw new Error('Workers Builds deploy token missing.');
+const manualGithub = process.env.OA_MANUAL_PROMOTION === '1' ? manualPromotionReader({ token: process.env.GH_TOKEN }) : null;
 const config = JSON.parse(readFileSync(join(here, 'wrangler.jsonc'), 'utf8').split('\n').filter(line => !line.trimStart().startsWith('//')).join('\n'));
 if (config.name !== 'open-artifacts' || config.d1_databases.length !== 1 || config.d1_databases[0].binding !== 'DB' || config.migrations.at(-1)?.tag !== 'v1') throw new Error('Unexpected deployment template.');
 const account = 'https://api.cloudflare.com/client/v4/accounts/' + accountId;
-const api = async (path) => {
-  const response = await fetch(account + path, { headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(30000) });
+const api = async (path, init = {}) => {
+  const headers = { Authorization: 'Bearer ' + token, ...init.headers };
+  if (init.body !== undefined) headers['content-type'] = 'application/json';
+  const response = await fetch(account + path, {
+    method: init.method ?? 'GET',
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    signal: AbortSignal.timeout(30000),
+  });
   const body = await response.json();
   if (!response.ok || !body.success) throw new Error('Cloudflare preflight failed: ' + response.status + ' ' + path);
   return body.result;
@@ -50,10 +61,15 @@ function repository() {
   return match[1];
 }
 async function assertTestsPassed(sha) {
-  // Git gives a file the time it was checked out, which is when this build began.
-  const checkedOutAt = statSync(fileURLToPath(import.meta.url)).mtimeMs;
-  const source = await waitForReleaseChecks({ repo: repository(), sha, deadline: releaseDeadline(checkedOutAt, Date.now()) });
-  console.log('Required Linux and Windows push checks passed for ' + sha + ' (read from: ' + source + ').');
+  if (manualGithub) {
+    if (!(await releaseCheckState(manualGithub, repository(), sha))) throw new Error('Exact push gates are no longer complete; nothing will be activated.');
+    console.log('Required Linux and Windows push checks passed for ' + sha + ' (read from: GitHub API).');
+  } else {
+    // Git gives a file the time it was checked out, which is when this build began.
+    const checkedOutAt = statSync(fileURLToPath(import.meta.url)).mtimeMs;
+    const source = await waitForReleaseChecks({ repo: repository(), sha, deadline: releaseDeadline(checkedOutAt, Date.now()) });
+    console.log('Required Linux and Windows push checks passed for ' + sha + ' (read from: ' + source + ').');
+  }
 }
 const current = await api(script + '/settings');
 const bindings = current.bindings ?? [];
@@ -64,7 +80,7 @@ config.d1_databases[0].database_id = databaseId;
 config.vars = { OA_APP_ORIGIN: appOrigin, OA_CONTENT_ORIGIN: contentOrigin };
 config.keep_vars = true;
 config.workers_dev = true;
-config.preview_urls = true;
+config.preview_urls = false;
 // Versions upload/deploy do not change route or cron settings. Do not deploy triggers.
 delete config.triggers;
 delete config.routes;
@@ -74,6 +90,7 @@ writeFileSync(local, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
 const temp = mkdtempSync(join(tmpdir(), 'oa-release-'));
 const outputFile = join(temp, 'wrangler-output.jsonl');
 const env = { ...process.env, CI: 'true', WRANGLER_OUTPUT_FILE_PATH: outputFile };
+if (manualGithub) delete env.GH_TOKEN;
 const wrangler = join(here, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 const run = (...args) => {
   const result = spawnSync(process.execPath, [wrangler, ...args, '--config', local], { cwd: here, env, stdio: 'inherit' });
@@ -83,6 +100,7 @@ const run = (...args) => {
 try {
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: here, encoding: 'utf8' }).trim();
   await assertTestsPassed(sha);
+  await ensureProductionRouting({ api, script });
   run('versions', 'upload', '--dry-run', '--keep-vars');
   // Capture the structured version ID, never infer it from other deployments.
   writeFileSync(outputFile, '');
@@ -99,8 +117,15 @@ try {
     if (original.type === 'durable_object_namespace' && actual.namespace_id !== original.namespace_id) throw new Error('Durable Object namespace changed: ' + original.name);
     if (original.type === 'plain_text' && actual.text !== original.text) throw new Error('Runtime variable changed: ' + original.name);
   }
+  // Guarded direct promotion only: legacy builds keep their existing gate.
+  if (manualGithub) {
+    await assertTestsPassed(sha);
+    await assertManualPromotionMain({ github: manualGithub, repo: repository(), sha, env: process.env });
+  }
+  assertProductionRouting(await api(script + '/subdomain'));
   await assertActiveVersion();
   run('versions', 'deploy', version + '@100%', '--yes');
+  assertProductionRouting(await api(script + '/subdomain'));
   console.log('Activated version ' + version + ' for commit ' + sha + ' (was ' + baseline + ')');
 } finally {
   rmSync(temp, { recursive: true, force: true });

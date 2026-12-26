@@ -33,6 +33,8 @@ import {
   FOLDER_ERRORS,
   FOLDER_ID,
   LIBRARY_ROUTES,
+  artifactIdOf,
+  folderHandoffText,
   folderInstructionsField,
   folderInstructionsOf,
   type AppliedFolderInstructions,
@@ -46,7 +48,6 @@ import {
   type FolderShareStatus,
   type FolderSuggestionsResponse,
   type FolderRefView,
-  type FolderCheckpointSourceView,
   type FolderView,
   type FoldersResponse,
   type ArtifactView,
@@ -92,7 +93,10 @@ const valuesOf = (args: string[], name: string): string[] | undefined => {
 
 const usage = (line: string): OpenArtifactsError => new OpenArtifactsError('invalid_argument', `Usage: open-artifacts ${line}`);
 
-const looksLikeArtifact = (value: string): boolean => /^art_|^open-artifacts:\/\//.test(value);
+const looksLikeArtifact = (value: string): boolean => {
+  const trimmed = value.trim();
+  return artifactIdOf(trimmed) !== null || /^art_|^open-artifacts?:\/\//.test(trimmed);
+};
 const looksLikeFolder = (value: string): boolean => /^fld_/.test(value);
 
 const USAGE =
@@ -117,37 +121,13 @@ const everyValueOf = (args: string[], name: string): string[] => {
   return values;
 };
 
-/** One checkpoint source as text: one that is not available shows by id only, and says it is not. */
-function sourceLine(source: FolderCheckpointSourceView, at: number): string {
-  const role = source.role ? `, ${source.role}` : ', no longer a reference';
-  const since = source.sinceCheckpoint === 'changed' ? ', changed since this checkpoint was recorded' : source.sinceCheckpoint === 'unchanged' ? ', unchanged since this checkpoint was recorded' : ', not known whether it changed since';
-  if (source.state === 'available') return `  ${at}. ${source.title ?? source.artifact} (${source.artifact})${role}${since}`;
-  return `  ${at}. ${source.artifact}${role}: ${source.state === 'trashed' ? 'in the trash' : 'no longer in the library'}, not available`;
-}
-
-/**
- * A folder's checkpoint as the summary a next collaborator is given, to copy or open explicitly: the next test, the
- * decisions and open questions, the sources to open as they are now, and what it cannot know. It never says that a
- * source was read.
- */
-export function folderHandoffText(view: FolderView): string {
-  const c = view.checkpoint;
-  if (!c) return `No checkpoint is recorded for ${view.name} (${view.id}): open-artifacts folder checkpoint ${view.id} --next <text>.`;
-  const list = (title: string, items: string[]) => (items.length ? [`${title}:`, ...items.map((item) => `  - ${item}`)] : [`${title}: none recorded.`]);
-  return [
-    `Handoff for ${view.name} (${view.id}), recorded ${c.at}.`,
-    `Next test: ${c.next}`,
-    ...list('Decisions', c.decisions),
-    ...list('Open questions', c.questions),
-    ...(c.sources.length ? ['Open these as they are now (no revision is pinned):', ...c.sources.map((s, i) => sourceLine(s, i + 1))] : ['Sources: none selected.']),
-    'Unknown: whether anyone has opened or read these sources, and what changed in a source marked changed (unchanged means the same file paths, sizes and modification times, not that what they hold was compared); it records only what was written here.',
-  ].join('\n');
-}
+/** The summary `folder handoff` prints: the protocol's, so the library page copies the same words. */
+export { folderHandoffText };
 
 /** A folder's references as `folders.update` takes them back. */
 const refsBody = (refs: readonly FolderRefView[] | undefined) => (refs ?? []).map((ref) => ({ artifact: ref.artifact, role: ref.role }));
 
-const artifactId = (value: string): string => value.replace(/^open-artifacts:\/\/artifact\//, '');
+const artifactId = (value: string): string => artifactIdOf(value) ?? value.trim().replace(/^open-artifacts?:\/\/artifact\//, '');
 
 /** The instructions that apply in a folder as text, saying whose they are and which folder they were written on. */
 export function folderInstructionsText(applied: AppliedFolderInstructions): string {
@@ -417,7 +397,7 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
     case 'home': {
       const [id, artifact] = args;
       if (!id || !artifact || args.length > 2) throw usage('folder home <id> <artifact>|none');
-      const home = artifact === 'none' ? null : artifact.replace(/^open-artifacts:\/\/artifact\//, '');
+      const home = artifact === 'none' ? null : artifactId(artifact);
       return update({ id, home }, home ? `${home} is its home page.` : 'No home page.');
     }
     case 'ref': {
@@ -570,7 +550,7 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
     if (exclude || include) {
       io.personOnly('folder-share', `open-artifacts folder share ${id} ${exclude ? `--exclude ${exclude.join(' ')}` : `--include ${include!.join(' ')}`}${at}`);
       if (!sharedOn) throw usage(`folder share ${id} --exclude|--include <item>… --site <site>`);
-      const strip = (list: string[]): string[] => list.map((a) => a.replace(/^open-artifacts:\/\/artifact\//, ''));
+      const strip = (list: string[]): string[] => list.map(artifactId);
       const view = await io.call<FolderShareStatus>(R.foldersShareExclude, { id, site: sharedOn, ...(exclude ? { exclude: strip(exclude) } : {}), ...(include ? { include: strip(include) } : {}) });
       return shown(view, json ? undefined : exclude ? 'Left out of the share from the next send.' : 'In the share again from the next send.');
     }

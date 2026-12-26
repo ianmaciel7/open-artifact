@@ -29,6 +29,8 @@ export interface HostEventMap {
   'agent-changed': { userId: string };
   /** The owner's computer said where a request or comment thread sent from artifact `id` stands. */
   'request-state': { id: string; request: string; kind: 'request' | 'thread'; state: RequestState };
+  /** A directed chat message of artifact `id` queued a wake for a participant its owner lets be woken (`mcp/chat-wake.ts`). */
+  'chat-wake': { id: string };
 }
 
 export type HostEventName = keyof HostEventMap;
