@@ -15,6 +15,14 @@ test('D1 quota errors are recognized by their documented text, reads and writes'
   assert.equal(isD1QuotaError('exceeded D1 free tier daily row write limit'), false);
 });
 
+test('D1 quota recognition checks marker order and keeps descriptions on the same line', () => {
+  const description = "EXCEEDED D1'S FREE TIER DAILY ROW WRITE LIMIT";
+  assert.equal(isD1WriteQuotaError(new Error("outer error\r\nd1_error:" + description)), true);
+  assert.equal(isD1QuotaError(new Error(description + '\nD1_ERROR: unavailable')), false);
+  assert.equal(isD1QuotaError(new Error('D1_ERROR:\n' + description)), false);
+  assert.equal(isD1QuotaError(new Error(description + ' D1_ERROR: unavailable')), false);
+});
+
 test('the quota resets at the next 00:00 UTC', () => {
   assert.equal(secondsUntilQuotaReset(Date.parse('2026-12-12T23:59:30Z')), 30);
   assert.equal(secondsUntilQuotaReset(Date.parse('2026-12-12T00:00:00Z')), 86_400);
