@@ -730,6 +730,13 @@ describe('page artifacts on the site', () => {
     const told = changed.length;
     await services.setCapabilities(page.id, { db: true }, LINK_AUTHOR);
     assert.equal(changed.length, told, 'the Link\'s own change is not sent back to it');
+    // Nothing said of comments: whoever may comment still does, a viewer does not, and the page's script gets none.
+    for (const [who, role, comments] of [[ada, 'owner', true], [eve, 'editor', true], [bob, 'viewer', false]] as const) {
+      const session = await sessionOf(page, user(who), role);
+      assert.equal(session.comments.available, comments, role);
+      assert.equal(session.grants.includes('comments'), false, role);
+    }
+    await services.setCapabilities(page.id, { db: true, comments: false }, LINK_AUTHOR);
     assert.equal((await sessionOf(page, user(ada), 'owner')).comments.available, false, 'the open core read the new declaration');
   });
 

@@ -81,7 +81,10 @@ export function copyPathRefusal(path: string): string | null {
   return null;
 }
 
-/** Rebuilds `.artifact.json` cleanly, preserving `typeUid` and `typeSource` and resetting `page` capabilities to `{}`. */
+/**
+ * Rebuilds `.artifact.json` cleanly, preserving `typeUid` and `typeSource` and resetting `page` capabilities to `{}` (but
+ * for `comments: false`, which grants nothing: comments its owner turned off stay off in the copy).
+ */
 export function rewriteCopyArtifactMarker(input: {
   id: string;
   title: string;
@@ -90,12 +93,13 @@ export function rewriteCopyArtifactMarker(input: {
 }): Record<string, unknown> {
   const typeUid = typeof input.sourceMarker.typeUid === 'string' && input.sourceMarker.typeUid.trim() ? input.sourceMarker.typeUid.trim() : undefined;
   const typeSource = typeof input.sourceMarker.typeSource === 'string' && input.sourceMarker.typeSource.trim() ? input.sourceMarker.typeSource.trim() : undefined;
+  const declared = input.sourceMarker.capabilities;
   return {
     type: input.type,
     id: input.id,
     title: input.title,
     release: null,
-    ...(input.type === 'page' ? { capabilities: {} } : {}),
+    ...(input.type === 'page' ? { capabilities: isRecord(declared) && declared.comments === false ? { comments: false } : {} } : {}),
     ...(typeUid ? { typeUid } : {}),
     ...(typeSource ? { typeSource } : {}),
   };

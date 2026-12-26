@@ -267,6 +267,11 @@ interface ShellOptions {
   /** The comment views' bundle (comments.js); none: it did not load. */
   views?: Views;
   dev?: { duvidas: boolean };
+  /** The viewer may comment (`session.comments.available`), and the capabilities the page declares. */
+  comments?: boolean;
+  grants?: string[];
+  /** Answers `POST cap`, given the body sent. */
+  cap?: (body: Any) => unknown;
   snapshot?: boolean;
   duvidas?: Route;
   /** Answers `GET dev/andamento`. */
@@ -408,14 +413,14 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     contentOrigin: CONTENT,
     shellOrigin: HERE,
     brokerGen: 3,
-    grants: [],
+    grants: opts.grants ?? [],
     stubs: {},
     configs: {},
     capabilities: {},
     flags: {},
     readyTimeoutS: 60,
     me: { id: 'u', name: 'Me', avatarUrl: null, color: '#000' },
-    comments: { available: false, count: 0 },
+    comments: { available: opts.comments ?? false, count: 0 },
     agent: { available: false, name: null },
     ...(opts.dev ? { dev: opts.dev } : {}),
     ...(opts.snapshot ? { snapshot: true } : {}),
@@ -425,6 +430,7 @@ async function innerShell(opts: ShellOptions = {}): Promise<Shell> {
     const path = url.pathname.replace(/^\/f\/art_x\/api\/frame\//, '') + url.search;
     fetched.push({ method: init?.method ?? 'GET', path });
     if (path === 'session') return json(session);
+    if (path === 'cap' && opts.cap) return json({ result: await opts.cap(JSON.parse(String(init!.body))) });
     if (path === 'dev/duvidas/answer') {
       const body = JSON.parse(String(init?.body ?? 'null'));
       answers.push(body);
@@ -581,12 +587,14 @@ interface Views {
   draft: Any;
   text: string;
   active: string | null;
+  listOpen: boolean;
+  mode: boolean;
   /** The person sends the box's words; whether they were written. */
   send(text: string): Promise<boolean>;
 }
 function fakeViews(): Views {
   const views: Views = {
-    host: null, bridge: null, options: null, threads: [], placed: {}, draft: null, text: '', active: null,
+    host: null, bridge: null, options: null, threads: [], placed: {}, draft: null, text: '', active: null, listOpen: false, mode: false,
     mount(host, bridge, options) {
       assert.equal(views.host, null, 'mounted once');
       Object.assign(views, { host, bridge, options });
@@ -608,6 +616,10 @@ function fakeViews(): Views {
         },
         close: () => set(null, null),
         outsidePress: () => undefined,
+        setList: (open: boolean) => void (views.listOpen = open),
+        setMode: (on: boolean) => void (views.mode = on),
+        setPageButton: () => undefined,
+        setMovable: () => undefined,
         active: () => views.active,
         open: () => views.draft !== null || views.active !== null,
         draftText: () => (views.draft === null ? null : views.text),
@@ -2932,6 +2944,23 @@ describe('the Dev panel’s notes: the owner writes what is wrong and sees what 
     assert.equal(comment(locked).shown, false);
   });
 
+  it("Alt+C stays the panel's where the page declares no comments, though people may comment on it; a page that declares them has it", async () => {
+    const press = (shell: Shell): void => shell.key({ key: 'c', code: 'KeyC', keyCode: 67, altKey: true });
+    const mode = (shell: Shell): boolean | undefined => shell.toPage.filter((m) => m.__open_artifacts_comments && m.op === 'mode').at(-1)?.on;
+    const cap = (): unknown => ({ threads: [] });
+    const kept = await opened({ views: fakeViews(), notes: () => notes([]), comments: true, cap });
+    kept.fromPage({ __frame_connect: true });
+    kept.fromPage({ __frame_ready: true });
+    press(kept);
+    assert.equal(told(kept).on, true);
+    assert.notEqual(mode(kept), true);
+    const theirs = await innerShell({ dev: { duvidas: false }, comments: true, grants: ['comments'], cap });
+    theirs.fromPage({ __frame_connect: true });
+    theirs.fromPage({ __frame_ready: true });
+    press(theirs);
+    assert.equal(mode(theirs), true);
+  });
+
   it('the notes read again, well or not, leave the form and the focus in it alone', async () => {
     let fail = false;
     const shell = await opened({ notes: () => (fail ? json({ error: { code: 'upstream_error', message: 'down' } }, 500) : notes([note(1)])) });
@@ -3237,6 +3266,213 @@ describe('the Dev panel docked beside the page', () => {
     by(shell, 'devTab-voce').click();
     await shell.until(() => asks(shell).length === 1, 'the list again');
     assert.equal(body.scrollTop, 130);
+  });
+});
+
+describe('inner shell: comments on a page that declares none', () => {
+  const ANCHOR = { path: 'main > p:nth-of-type(2)', x: 0.5, y: 0.25 };
+  const compose = (shell: Shell, id: string, more: Record<string, unknown> = {}): void =>
+    shell.fromPage({ __frame_cap: true, cap: 'comments', id, method: 'compose', args: [{ anchor: ANCHOR, at: { x: 10, y: 20 }, label: 'p "Due"', click: true, ...more }], brokerGen: 3 });
+  const answer = (shell: Shell, id: string): Any => shell.toPage.find((m) => m.__frame_cap_r && m.id === id);
+  const start = async (views: Views, calls: Any[], grants: string[] = []): Promise<Shell> => {
+    const shell = await innerShell({
+      views, comments: true, grants, outer: { draws: ['comments'] },
+      cap: (body) => (calls.push(body), body.method === 'list' ? { threads: [] } : { status: 'sent' }),
+    });
+    shell.fromPage({ __frame_connect: true });
+    shell.fromPage({ __frame_ready: true });
+    return shell;
+  };
+
+  it('the bar has the Comments button; in comment mode a click on an element opens the composer there', async () => {
+    const views = fakeViews();
+    const calls: Any[] = [];
+    const shell = await start(views, calls);
+    const reported = (): Any => shell.toOuter.filter((m) => m.openArtifacts === 'chrome_report').at(-1)?.report?.comments;
+    assert.equal(reported().available, true);
+    // Only the person's own mode lets the page name a place, and nothing else of `comments` is the page's.
+    compose(shell, 'early');
+    await shell.until(() => !!answer(shell, 'early'), 'the refusal');
+    assert.equal(answer(shell, 'early').error.code, 'not_granted');
+    assert.equal(views.draft === null, true, 'no composer');
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_mode', on: true });
+    assert.equal(reported().on, true);
+    compose(shell, 'scripted', { click: false });
+    shell.fromPage({ __frame_cap: true, cap: 'comments', id: 'list', method: 'list', args: [{}], brokerGen: 3 });
+    compose(shell, 'click');
+    await shell.until(() => !!answer(shell, 'click'), 'the composer');
+    assert.equal(answer(shell, 'scripted').error.code, 'not_granted');
+    assert.equal(answer(shell, 'list').error.code, 'not_granted');
+    assert.deepEqual(answer(shell, 'click').result, { opened: true });
+    assert.deepEqual(views.draft.anchor, ANCHOR);
+    // Its pin goes where the page says the element is.
+    shell.fromPage({ __open_artifacts_comments_placed: true, map: { composer: { x: 10, y: 20 } } });
+    assert.deepEqual(views.placed, { composer: { x: 10, y: 20 } });
+  });
+
+  it('what the person sends to the agent goes straight there: only a page that declares comments is asked first', async () => {
+    const asked = (shell: Shell): Any[] => shell.toPage.filter((m) => m.__open_artifacts_comments && m.op === 'send');
+    const [views, calls] = [fakeViews(), [] as Any[]];
+    const shell = await start(views, calls);
+    shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_mode', on: true });
+    assert.deepEqual({ ...(await views.bridge.sendToAgent({ text: 'Private words' })) }, { status: 'sent' });
+    assert.equal(asked(shell).length, 0);
+    assert.deepEqual(calls.filter((c) => c.method === 'sendToAgent').map((c) => [c.shell, c.args[0].text]), [[true, 'Private words']]);
+    const theirs = fakeViews();
+    const declared = await start(theirs, [], ['comments']);
+    declared.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_mode', on: true });
+    void theirs.bridge.sendToAgent({ text: 'Hello' });
+    assert.equal(asked(declared)[0].payload.text, 'Hello');
+  });
+
+  describe('turned off (`comments: false`) while the page is open', () => {
+    const THREAD = { id: 't1', anchor: ANCHOR, label: 'p "Due"', resolved: false, agent: null, messages: [{ id: 'm1', author: { kind: 'person', name: 'Ann' }, text: 'Late', at: '2026-01-01T00:00:00Z' }] };
+    const reported = (shell: Shell): Any => shell.toOuter.filter((m) => m.openArtifacts === 'chrome_report').at(-1)?.report?.comments;
+    const modes = (shell: Shell): Any[] => shell.toPage.filter((m) => m.__open_artifacts_comments && m.op === 'mode').map((m) => m.on);
+    const lists = (shell: Shell): Any[] => shell.toPage.filter((m) => m.__open_artifacts_comments && m.op === 'threads').map((m) => m.threads.length);
+    const open = async (views: Views, more: ShellOptions = {}): Promise<Shell> => {
+      const shell = await innerShell({ views, comments: true, outer: { draws: ['comments'] }, cap: () => ({ threads: [THREAD] }), ...more });
+      shell.fromPage({ __frame_connect: true });
+      shell.fromPage({ __frame_ready: true });
+      await shell.until(() => views.threads.length === 1, 'the thread');
+      return shell;
+    };
+    const turn = (shell: Shell, available: boolean, brokerGen: number): void => {
+      shell.session.comments = { available, count: 0 };
+      shell.event({ t: 'rewired', brokerGen, caps: [], reason: 'files' });
+    };
+
+    it('comment mode, the list and the open card go; the page has its clicks back, also after it loads again', async () => {
+      const views = fakeViews();
+      const shell = await open(views);
+      shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_mode', on: true });
+      shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_list', open: true });
+      shell.fromPage({ __open_artifacts_comments_placed: true, map: { t1: { x: 10, y: 20 } } });
+      views.draft = { anchor: ANCHOR };
+      assert.deepEqual([modes(shell).at(-1), views.mode, views.listOpen], [true, true, true]);
+      turn(shell, false, 4);
+      await shell.until(() => reported(shell).available === false, 'the button to go');
+      assert.deepEqual(reported(shell), { available: false, on: false, open: false, count: 0, pageButton: false });
+      assert.equal(modes(shell).at(-1), false, 'the page is told');
+      assert.deepEqual([views.mode, views.listOpen, views.draft, views.active, views.placed, views.threads], [false, false, null, null, {}, []]);
+      assert.equal(lists(shell).at(-1), 0, 'the page keeps no pins');
+      const said = modes(shell).length;
+      shell.fromPage({ __frame_connect: true });
+      assert.equal(modes(shell).length, said, 'the page that loads again is not put in comment mode');
+      // Nothing opens them again: not the bar, not the page.
+      shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_mode', on: true });
+      shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_list', open: true });
+      shell.fromPage({ __frame_comments_request: true, show: true });
+      assert.deepEqual([modes(shell).length, views.mode, views.listOpen], [said, false, false]);
+    });
+
+    it('a list of threads on its way when they are turned off is not kept or given to the page', async () => {
+      const views = fakeViews();
+      let hold = false;
+      const held: (() => void)[] = [];
+      const shell = await open(views, { cap: () => (hold ? new Promise((resolve) => held.push(() => resolve({ threads: [THREAD, THREAD] }))) : { threads: [THREAD] }) });
+      hold = true;
+      shell.event({ t: 'comments' });
+      await shell.until(() => held.length === 1, 'the read');
+      turn(shell, false, 4);
+      await shell.until(() => reported(shell).available === false, 'the button to go');
+      held[0]!();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepEqual(views.threads, []);
+      assert.equal(lists(shell).at(-1), 0);
+      assert.equal(reported(shell).count, 0);
+    });
+
+    it('turned on again: the button, and the threads read anew, comment mode off', async () => {
+      const views = fakeViews();
+      const shell = await open(views);
+      shell.fromOuter({ openArtifacts: 'chrome_cmd', cmd: 'comments_mode', on: true });
+      turn(shell, false, 4);
+      await shell.until(() => reported(shell).available === false, 'the button to go');
+      turn(shell, true, 5);
+      await shell.until(() => reported(shell).available === true && views.threads.length === 1, 'the comments');
+      assert.deepEqual([reported(shell).on, reported(shell).count, modes(shell).at(-1)], [false, 1, false]);
+    });
+
+    it('with no bar around it, the views’ own Comments button goes and comes back too', async () => {
+      const views = fakeViews();
+      const shell = await open(views, { outer: undefined });
+      assert.equal(!!views.host!.hidden, false);
+      turn(shell, false, 4);
+      await shell.until(() => views.host!.hidden === true, 'the button to go');
+      turn(shell, true, 5);
+      await shell.until(() => views.host!.hidden === false, 'the button to come back');
+    });
+
+    it('a list of threads started before turning off and back on does not replace the newer list', async () => {
+      const views = fakeViews();
+      const STALE = { ...THREAD, id: 'stale', messages: [{ ...THREAD.messages[0]!, text: 'Old' }] };
+      const FRESH = { ...THREAD, id: 'fresh', messages: [{ ...THREAD.messages[0]!, text: 'New' }] };
+      let step = 0;
+      let releaseStale: (() => void) | undefined;
+      const shell = await open(views, {
+        cap: () => {
+          step += 1;
+          if (step === 1) return { threads: [THREAD] };
+          if (step === 2) return new Promise((resolve) => { releaseStale = () => resolve({ threads: [STALE, STALE] }); });
+          return { threads: [FRESH] };
+        },
+      });
+      // Fetch #2 starts while comments are on and hangs.
+      shell.event({ t: 'comments' });
+      await shell.until(() => !!releaseStale, 'the stale read');
+      // Turn off, then back on (fetch #3 resolves with FRESH).
+      turn(shell, false, 4);
+      await shell.until(() => reported(shell).available === false, 'the button to go');
+      turn(shell, true, 5);
+      await shell.until(() => reported(shell).available === true && views.threads.some((t) => t.id === 'fresh'), 'the fresh read');
+      // Late arrival of fetch #2 must be ignored.
+      releaseStale!();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepEqual(views.threads.map((t) => t.id), ['fresh']);
+      assert.equal(lists(shell).at(-1), 1);
+      assert.equal(reported(shell).count, 1);
+      const lastThreads = shell.toPage.filter((m) => m.__open_artifacts_comments && m.op === 'threads').at(-1)?.threads;
+      assert.deepEqual(lastThreads, [{ id: 'fresh', anchor: ANCHOR, resolved: false, active: false }]);
+    });
+
+    it('a newer fetch (empty list or error) is not overwritten by an older in-flight list', async () => {
+      const views = fakeViews();
+      const STALE = { ...THREAD, id: 'stale' };
+      const pending: (() => void)[] = [];
+      let mode: 'init' | 'hold' | 'empty' | 'fail' = 'init';
+      const shell = await open(views, {
+        cap: () => {
+          if (mode === 'init') return { threads: [THREAD] };
+          if (mode === 'hold') return new Promise((resolve) => pending.push(() => resolve({ threads: [STALE] })));
+          if (mode === 'empty') return { threads: [] };
+          return Promise.reject(new Error('network error'));
+        },
+      });
+      // Case 1: older fetch held, newer fetch fails -> older must not overwrite current THREAD.
+      mode = 'hold';
+      shell.event({ t: 'comments' });
+      await shell.until(() => pending.length === 1, 'the first held read');
+      mode = 'fail';
+      shell.event({ t: 'comments' });
+      await new Promise((r) => setTimeout(r, 30));
+      pending.shift()!();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepEqual(views.threads.map((t) => t.id), ['t1']);
+      assert.equal(reported(shell).count, 1);
+      // Case 2: older fetch held, newer fetch returns legitimate empty list -> empty list stays.
+      mode = 'hold';
+      shell.event({ t: 'comments' });
+      await shell.until(() => pending.length === 1, 'the second held read');
+      mode = 'empty';
+      shell.event({ t: 'comments' });
+      await shell.until(() => views.threads.length === 0, 'the empty list');
+      pending.shift()!();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepEqual(views.threads, []);
+      assert.equal(lists(shell).at(-1), 0);
+      assert.equal(reported(shell).count, 0);
+    });
   });
 });
 
