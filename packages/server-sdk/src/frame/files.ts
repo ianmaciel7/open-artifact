@@ -241,6 +241,13 @@ export class FileStore {
     return sha256;
   }
 
+  /** The host or watcher reported an external write. Re-read affected cached files. */
+  invalidateExternalChanges(paths: readonly string[]): void {
+    if (!paths.length) { this.cache.clear(); return; }
+    for (const rel of this.cache.keys())
+      if (paths.some(path => rel === path || rel.startsWith(path + '/'))) this.cache.delete(rel);
+  }
+
   /** The current listing. */
   manifest(): FileManifest {
     const files: Record<string, FileEntry> = {};

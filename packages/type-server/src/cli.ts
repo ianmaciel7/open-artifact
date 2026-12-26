@@ -235,9 +235,20 @@ async function cmdShareDir(args: Args): Promise<number> {
 }
 
 function openInBrowser(url: string): void {
-  const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
-  const argv = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
-  spawn(command, argv, { stdio: 'ignore', detached: true }).unref();
+  // One argument of a program started directly, never a command interpreter's line (Windows: the URL handler).
+  let href: string;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+    href = parsed.href;
+  } catch {
+    return;
+  }
+  const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? `${process.env.SystemRoot || 'C:\\Windows'}\\System32\\rundll32.exe` : 'xdg-open';
+  const argv = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', href] : [href];
+  const child = spawn(command, argv, { stdio: 'ignore', detached: true, shell: false });
+  child.on('error', () => undefined);
+  child.unref();
 }
 
 /**

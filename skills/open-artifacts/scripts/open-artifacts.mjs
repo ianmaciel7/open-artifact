@@ -151,10 +151,19 @@ function take(name, hasValue) {
 
 /** Opens a link in the system browser. */
 function browse(url) {
-  const [command, argv] =
-    process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : ['xdg-open', [url]];
+  // One argument of a program started directly, never a command interpreter's line (Windows: the URL handler).
+  let href;
   try {
-    const child = spawn(command, argv, { detached: true, stdio: 'ignore', windowsHide: true });
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    href = parsed.href;
+  } catch {
+    return false;
+  }
+  const [command, argv] =
+    process.platform === 'darwin' ? ['open', [href]] : process.platform === 'win32' ? [`${process.env.SystemRoot || 'C:\\Windows'}\\System32\\rundll32.exe`, ['url.dll,FileProtocolHandler', href]] : ['xdg-open', [href]];
+  try {
+    const child = spawn(command, argv, { detached: true, stdio: 'ignore', windowsHide: true, shell: false });
     child.on('error', () => undefined);
     child.unref();
     return true;

@@ -21,6 +21,8 @@ Workers Builds runs `deploy-existing.mjs` on each push to the production branch.
 
 Workers Builds sets `CI=true` and has no browser. If the production command runs `npm test` before this script, a test that fails without Chrome whenever `CI` is set stops every release before the gate: let such a test skip when `WORKERS_CI` is set. GitHub's runs of the same commit, which the gate requires, still run it.
 
+A commit is published only when its own two runs pass, so each push to `main` is checked in a concurrency group of its own commit. A commit whose runs do not end within the wait (many merges at once, busy runners) is not published, and nothing tries again by itself: the next push to `main` publishes everything before it, or retry that commit's build in the Worker's Builds view once its checks are green. On GitHub, a commit can carry several `Workers Builds: open-artifacts` check runs, and the list shows only the latest: read the production build, the one that runs for minutes, or the active version, before saying a commit is live.
+
 The optional fifth argument is a legacy compatibility input, not an approval gate. The final deployed-version read reduces the chance of overlap but is not an atomic lock; keep releases serialized and do not run manual and automated activations at the same time.
 
 After a release, verify the active version and commit against the build log, and validate the authenticated library UI. To undo a bad release, roll back to the previous version (the build log names it) from the Worker's Deployments view or with `wrangler rollback`.

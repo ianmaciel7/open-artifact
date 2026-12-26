@@ -2014,6 +2014,34 @@ describe('MCP tools', () => {
     assert.equal(host.actions.filter((a) => a.id === row.id && a.name === 'open-artifacts.comments.resolve').length, 1);
   });
 
+  it('discovers type action metadata without reading the skill or consuming feedback', async (t) => {
+    const input = { action: 'read', type_url: 'open-artifacts://type/whiteboard' };
+    const full = await host.tool(adaToken, 'Artifact', input);
+    assert.equal(full.error, undefined);
+    assert.match(String(full.instructions), /never call the local upload action/);
+    const row = await host.artifact(ada);
+    const url = 'open-artifacts://artifact/' + row.id;
+    const wake = await host.catalog.appendOutbox({ artifactId: row.id, toUser: ada.id, kind: 'wake', payload: { requests: [{ id: 'discover-wake', text: 'Still waiting' }] } });
+    const skills = t.mock.method(host.services.types, 'skill');
+    const meta = await host.tool(adaToken, 'Artifact', { ...input, detail: 'actions' });
+    assert.equal(meta.error, undefined, JSON.stringify(meta.error));
+    assert.equal(skills.mock.callCount(), 0);
+    assert.equal(Object.hasOwn(meta, 'instructions'), false);
+    assert.equal(meta.messages, undefined);
+    assert.deepEqual(meta.actions, full.actions);
+    assert.deepEqual({ ...meta, instructions: full.instructions, next: full.next }, full);
+    assert.match(String(meta.next), /not permission/);
+    assert.ok((await host.catalog.listOutbox(ada.id)).some(r => r.id === wake.id));
+    for (const invalid of [{ ...input, detail: 'bad' }, { ...input, detail: 'actions', path: 'reference/elements.md' }, { ...input, detail: 'actions', paths: [] }, { ...input, action: 'publish', detail: 'actions' }]) {
+      assert.partialDeepStrictEqual(await host.tool(adaToken, 'Artifact', invalid), { error: { code: 'invalid_argument' } });
+    }
+    // Invalid arguments retain the ordinary call's feedback behavior; a user-supplied flag cannot bypass it.
+    const invalid = await host.tool(adaToken, 'Artifact', { ...input, url, detail: 'actions' });
+    assert.partialDeepStrictEqual(invalid, { error: { code: 'invalid_argument' } });
+    assert.match((invalid.messages as string[]).join(' '), /Still waiting/);
+    assert.ok(!(await host.catalog.listOutbox(ada.id)).some(r => r.id === wake.id));
+  });
+
   it('hands a wake to one MCP caller once, and never to a Link that comes after', async () => {
     const row = await host.artifact(ada, undefined, { title: 'Wakeful' });
     const url = `open-artifacts://artifact/${row.id}`;
