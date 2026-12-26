@@ -27,6 +27,13 @@ holds the keyboard focus. Where nothing hovers (a touch screen), the buttons
 stay hidden and a long press on the message opens the same menu as a
 right-click.
 
+By the keyboard: the row's menu opens on the first reaction; left and right
+walk the reactions, Home and End reach the ends, and down goes on to the menu's
+rows. In the emoji search the arrows move through what was found and Enter
+picks it. The question before deleting starts on **Cancelar**, and Escape
+answers the same. A screen reader hears the day and **Novas** dividers, and is
+told when mention suggestions open.
+
 The participants section lists the agents in the conversation like people (a
 square avatar, the name, the `@alias`, a remove button) and, under **Add
 agent**, each connection not in it yet with the alias it would answer to and

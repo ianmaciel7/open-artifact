@@ -35,8 +35,16 @@ const bundled: EmojiDataResolver = async () => {
 
 export default function ChatEmojiPicker({ onPick }: { onPick: (emoji: string) => void }) {
   return <EmojiPicker.Root locale="pt" columns={8} resolveEmojiData={bundled} onEmojiSelect={({ emoji }) => onPick(emoji)}
-    // The menu around it reads keys for its own items: what is typed here stays here.
-    onKeyDown={(event) => { if (event.key !== 'Escape' && event.key !== 'Tab') event.stopPropagation(); }}
+    // The menu around it reads keys for its own items: what is typed here stays here. The picker itself listens on
+    // the document, which a stopped key never reaches, so Enter and the arrows are handed to it there.
+    onKeyDown={(event) => {
+      if (event.key === 'Escape' || event.key === 'Tab') return;
+      event.stopPropagation();
+      if (event.key !== 'Enter' && !event.key.startsWith('Arrow')) return;
+      const handed = new KeyboardEvent('keydown', { key: event.key, cancelable: true });
+      document.dispatchEvent(handed);
+      if (handed.defaultPrevented) event.preventDefault();
+    }}
     className="mb-1 flex h-64 w-[17.5rem] max-w-full flex-col border-y border-line pt-1 motion-safe:animate-[oa-rise_160ms_ease-out]">
     <EmojiPicker.Search aria-label="Buscar emoji" placeholder="Buscar emoji" autoFocus
       className="mx-1 mb-1 h-8 rounded-control border border-line bg-surface-2 px-2 text-xs text-fg outline-none placeholder:text-fg-subtle focus:border-accent" />

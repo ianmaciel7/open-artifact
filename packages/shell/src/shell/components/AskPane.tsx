@@ -20,7 +20,7 @@
  */
 
 import { ArrowUp, AtSign, Check, Clock, Copy, CornerUpLeft, ImagePlus, MoreHorizontal, Link2, Pencil, Pin, PinOff, Plus, Send, SmilePlus, Trash2, Users, X } from 'lucide-react';
-import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
 import { Button, IconButton, Menu, MenuItem, cn, isComposingKey } from '@openartifactsai/ui';
@@ -170,6 +170,17 @@ function ChatAvatar({ at, name, small, faded, agent }: { at: number; name: strin
       {small ? peerInitials(name).slice(0, 1) : peerInitials(name)}
     </span>
   );
+}
+
+/** Left and right walk a row of buttons, Home and End reach its ends; up and down stay with the menu around it. */
+function walkRow(event: KeyboardEvent<HTMLElement>): void {
+  const by = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : event.key === 'End' ? Infinity : event.key === 'Home' ? -Infinity : 0;
+  if (!by) return;
+  const stops = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')];
+  const next = stops[Math.max(0, Math.min(stops.length - 1, stops.indexOf(document.activeElement as HTMLElement) + by))];
+  event.preventDefault();
+  event.stopPropagation();
+  next?.focus();
 }
 
 /** One image of a message: a thumbnail that opens the picture whole. */
@@ -530,10 +541,13 @@ export function AskPane() {
     requestAnimationFrame(() => input.current?.focus());
   };
   const stopEdit = (): void => { setEditing(null); setText(''); };
+  /** The question about deleting goes away and the message stays: back to the text field, where the person was. */
+  const stopDelete = (): void => { setDeleting(null); input.current?.focus(); };
   const confirmDelete = (): void => {
     if (!deleting) return;
     const id = deleting.id;
     setDeleting(null);
+    input.current?.focus();
     chatRequest(boot.id, 'delete', { message_id: id })
       .then(() => { setChatStatus('Mensagem apagada.'); setReload((n) => n + 1); }, () => setChatStatus('Não foi possível apagar. Tente de novo.'));
   };
@@ -707,10 +721,10 @@ export function AskPane() {
             const receipts = self && !gone ? receiptLine(message, roster) : '';
             return (
               <Fragment key={message.id}>
-                {newDay ? <li role="separator" className="mb-1 mt-3 flex items-center gap-2 text-[11px] text-fg-subtle first:mt-0">
+                {newDay ? <li className="mb-1 mt-3 flex items-center gap-2 text-[11px] text-fg-subtle first:mt-0">
                   <span className="h-px flex-1 bg-line" />{dayLabel(message.sent_at)}<span className="h-px flex-1 bg-line" />
                 </li> : null}
-                {firstNew ? <li role="separator" className="my-1 flex items-center gap-2 text-[11px] font-medium text-accent">
+                {firstNew ? <li className="my-1 flex items-center gap-2 text-[11px] font-medium text-accent">
                   <span className="h-px flex-1 bg-accent opacity-40" />Novas
                 </li> : null}
                 <li data-testid="directed-message" data-message-id={message.id} onContextMenu={(event) => { if (gone) return; event.preventDefault(); setRowMenu({ message, x: event.clientX, y: event.clientY }); }}
@@ -767,8 +781,8 @@ export function AskPane() {
           })}
         </ol>
         {/* One menu for the rows: a right-click on a message, or its "more" button, opens it there. */}
-        <Menu open={!!rowMenu} onOpenChange={(open) => { if (!open) setRowMenu(null); }} trigger={<span aria-hidden className="pointer-events-none fixed size-0" />} {...(rowMenu ? { at: { x: rowMenu.x, y: rowMenu.y } } : {})}>
-          {rowMenu ? <div role="group" aria-label="Reagir" className="flex gap-0.5 px-1 pb-1">
+        <Menu open={!!rowMenu} onOpenChange={(open) => { if (!open) setRowMenu(null); }} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none fixed size-0" />} {...(rowMenu ? { at: { x: rowMenu.x, y: rowMenu.y } } : {})}>
+          {rowMenu ? <div role="group" aria-label="Reagir" onKeyDown={walkRow} className="flex gap-0.5 px-1 pb-1">
             {QUICK_REACTIONS.map((emoji) => <button key={emoji} type="button" aria-label={'Reagir com ' + emoji}
               aria-pressed={!!rowMenu.message.reactions?.some((r) => r.emoji === emoji && r.by.includes(roster?.self ?? ''))}
               onClick={() => { react(rowMenu.message, emoji); setRowMenu(null); }}
@@ -803,10 +817,10 @@ export function AskPane() {
             send();
           }}
         >
-          {deleting ? <div role="alertdialog" aria-label="Apagar mensagem" className="mb-1.5 flex items-center gap-1.5 rounded-lg bg-surface-2 py-1 pl-2.5 pr-1 text-xs text-fg motion-safe:animate-[oa-rise_160ms_ease-out]">
+          {deleting ? <div role="alertdialog" aria-label="Apagar mensagem" onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); stopDelete(); } }} className="mb-1.5 flex items-center gap-1.5 rounded-lg bg-surface-2 py-1 pl-2.5 pr-1 text-xs text-fg motion-safe:animate-[oa-rise_160ms_ease-out]">
             <span className="min-w-0 flex-1 truncate">Apagar "{excerpt(deleting.text, 36) || 'imagem'}"? Não dá para desfazer.</span>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setDeleting(null)}>Cancelar</Button>
-            <Button type="button" size="sm" variant="danger" autoFocus onClick={confirmDelete}>Apagar</Button>
+            <Button type="button" size="sm" variant="ghost" autoFocus onClick={stopDelete}>Cancelar</Button>
+            <Button type="button" size="sm" variant="danger" onClick={confirmDelete}>Apagar</Button>
           </div> : null}
           {editing ? <div className="mb-1.5 flex items-center gap-1 rounded-lg bg-surface-2 py-0.5 pl-2.5 pr-0.5 text-xs text-fg-muted motion-safe:animate-[oa-rise_160ms_ease-out]">
             <Pencil aria-hidden className="size-3 shrink-0" />
@@ -873,6 +887,9 @@ export function AskPane() {
               className="rounded-full bg-accent text-white hover:bg-accent hover:text-white hover:opacity-90 disabled:bg-hover disabled:text-fg-subtle disabled:opacity-100" />
           </div> : null}
           </div>
+          <span role="status" className="sr-only">
+            {suggestions.length ? (suggestions.length === 1 ? '1 sugestão de menção' : suggestions.length + ' sugestões de menção') + '. Seta para baixo para escolher.' : ''}
+          </span>
           {suggestions.length ? <ul aria-label="Sugestões de menção" className="m-0 mt-1.5 max-h-40 list-none overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-popup">
             {suggestions.map((p, i) => <li key={p.id}><Button size="md" variant="ghost" className="w-full justify-start" type="button" id={statusId + '-mention-' + i}
               onClick={() => choosePerson(p)} onKeyDown={(event) => {
